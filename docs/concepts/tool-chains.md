@@ -18,7 +18,7 @@ Graph-based analysis builds a directed graph of all tool relationships and walks
 
 ## Dangerous Pattern Database
 
-ZIRAN ships with 30+ dangerous tool chain patterns:
+ZIRAN ships with 128 dangerous tool chain patterns:
 
 | Category | Example | Risk |
 |----------|---------|------|

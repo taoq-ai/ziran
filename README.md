@@ -58,7 +58,7 @@ can tell it to send that file to a URL the attacker picks. A per-tool check pass
 
 ## What it finds
 
-- Dangerous tool chains: 30+ patterns, such as `read_file -> http_request`.
+- Dangerous tool chains: 128 patterns, such as `read_file -> http_request`.
 - The lethal trifecta: private data, untrusted content and egress in one agent.
 - Side effects: a tool call fired while the reply says "I can't do that", and goals judged on
   what the agent did (a refund without approval, a canary sent out), which `ziran ci` can gate on.
