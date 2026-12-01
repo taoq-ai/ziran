@@ -119,8 +119,11 @@ def agent_chains(
 
 def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     """``tools`` less the agent's ``disallowedTools``: a bare name removes every rule of that
-    tool, an entry with a specifier only the same string."""
+    tool, an entry with a specifier only the same string. Claude Code drops the whole deny
+    list when it holds ``*``, so ziran does too."""
     deny = set(agent.disallowed_tools or ())
+    if "*" in deny:
+        return tools
     return [t for t in tools if t not in deny and t.split("(", 1)[0] not in deny]
 
 

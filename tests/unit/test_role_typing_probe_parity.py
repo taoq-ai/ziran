@@ -28,7 +28,7 @@ import pytest
 from ziran.application.knowledge_graph import role_typing as module
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.application.knowledge_graph.role_typing import keyword_roles, tool_roles
+from ziran.application.knowledge_graph.role_typing import chain_roles, keyword_roles, tool_roles
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 
 pytestmark = pytest.mark.unit
@@ -164,11 +164,7 @@ def test_name_rules_equal_the_probe_on_every_name() -> None:
     assert differ == []
     # a table tool keeps the word rules in tool_roles too
     table = [n for n in NAMES if canonical_tool_name(n) != n]
-    # spec 139 adds egress to a shell that can send and to WebSearch, and nothing else
-    departs = [n for n in table if tool_roles(n) != probe_roles(n)]
-    assert all(tool_roles(n) == probe_roles(n) | {"egress"} for n in departs)
-    assert {canonical_tool_name(n) for n in departs} <= {"shell_execute", "browse_url"}
-    assert len(table) - len(departs) > 20
+    assert len(table) > 20 and all(tool_roles(n) == probe_roles(n) for n in table)
     # the names reach every role, both kinds of source, and names with no role
     seen = [keyword_roles(n) for n in NAMES]
     for role in ("source", "egress", "exec", "high_impact"):
@@ -200,7 +196,7 @@ def test_typed_pairs_are_every_source_and_sink_pair_on_seeded_agents() -> None:
         want = {
             (a, b)
             for a, b in permutations(tools, 2)
-            if "source" in tool_roles(a) and tool_roles(b) & module.SINKS
+            if "source" in chain_roles(a) and chain_roles(b) & module.SINKS  # spec 139
         } - table
         assert got == want, tools
         checked += bool(want)

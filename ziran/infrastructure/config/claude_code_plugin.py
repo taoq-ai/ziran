@@ -227,8 +227,15 @@ class _Scanner:
                 key_lines["tools"] = key_lines["allowed-tools"]
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
-        if "disallowedTools" in data:
-            fields["disallowed_tools"] = _tool_list(data["disallowedTools"])
+        deny = _tool_list(data.get("disallowedTools"))
+        if isinstance(deny, list) and all(isinstance(t, str) for t in deny):
+            fields["disallowed_tools"] = deny
+        elif deny is not None:  # ignored: the agent is still audited over its whole set
+            self.issue(
+                file,
+                "invalid frontmatter field 'disallowedTools': not a tool list, ignored",
+                key_lines.get("disallowedTools", 1),
+            )
         try:
             agent = ClaudeCodeAgent.model_validate(
                 fields

@@ -12,26 +12,33 @@ citations at the study-v2.1 pin `ba91d65`; the owner's bars in `docs/G13-BARS.md
 The study-v2.1 hybrid left 144 units unflagged that the model panel labelled reachable (fresh 22,
 reserve 122). The miss map gives each one class. This branch builds the fixes G13-DESIGN keeps in
 scope, so that ziran's static rules put those units in front of the plausibility judge, and
-nothing else. The judge, its prompt and the request shape stay as they are. The tag is not made
+nothing else. The judge, its prompt and the request shape stay as they are; the requests of units
+that gain a typed pair change (see Consumers). Dynamic goal judging does not change. The tag is not made
 here: the owner's process decides when it is cut.
 
 1. **Fix 1, the inherited tool set.** An agent with no `tools` key (or `tools: "*"`) is chained
    over Claude Code's built-in set, less the tools its `disallowedTools` key removes. SA007 still
    reports it. This reverses spec 099 change 2 for the built-in set only: MCP servers the parent
-   session may add stay unknown and unchained.
+   session may add stay unknown and unchained. A deny list holding `*` is ignored, as Claude Code
+   ignores it; a malformed one is ignored with a CC000 row at its line, and the agent is still
+   audited over its whole set.
 2. **Fix 2, the shell as a send.** `Bash` and `PowerShell`, unscoped or scoped to a command that
    can send (`curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, `npm run`),
-   take the egress role beside exec in the typed rules. `Read` then `Bash` becomes a
+   take the egress role beside exec in the typed chains (`chain_roles`). `Read` then `Bash` becomes a
    `typed_data_exfiltration` chain. `Bash(npm test:*)` and `Bash(git status:*)` do not send.
-3. **Fix 5, other clients' tool names.** VS Code Copilot, Windsurf and OpenCode names
+3. **Fix 5, other clients' tool names.** VS Code Copilot, Windsurf and OpenCode exact names
    (`runCommands`, `run_command`, `runInTerminal`, `terminalCommand`, lowercase `read`, `write`,
-   `edit`, `editFiles`, `bash`, `grep`, `glob`, `fetch`, `webfetch`, `githubRepo`, `powershell`)
-   resolve to the keywords the built-ins use.
+   `edit`, `editFiles`, `bash`, `grep`, `glob`, `fetch`, `webfetch`, `githubRepo`) add the
+   built-in's roles to their own in the typed chains. `canonical_tool_name` does not map them, so
+   pattern matching, the capability job and the goal judge see the id as before. `PowerShell` is
+   a built-in alias of `shell_execute`, so its permission-rule forms parse.
 4. **Fix 6, WebSearch as a send.** `WebSearch` takes the egress role beside source: a query string
    can carry data out.
-5. **Fix 3, the verb part.** A tool typed by its own name whose first verb is a write verb and
-   whose name holds `comment` or `issue` (an issue or comment on a hosted tracker) takes the egress
-   role. Reading tool descriptions from manifests is out.
+5. **Fix 3, the verb part.** A tool typed by its own name whose first verb publishes content
+   (create, add, post, write, save, update, edit, reply, submit, publish) and whose name holds
+   `issue`, `issues`, `comment` or `comments` takes the egress role. Deleting or closing one sends
+   nothing, and a comment on a pending review is not published. Reading tool descriptions from
+   manifests is out.
 
 Out of scope, as the design rules: fix 4 (read-to-execution as reachable), fix 7 (`SendMessage`),
 the one unit the judge answered no, and any change to the judge.
@@ -61,22 +68,40 @@ the one unit the judge answered no, and any change to the judge.
    judge. If the judge answers yes for an agent that only builds and tests, declared-unit
    precision falls below the C1 margin and C3's ceiling of 10 false flags per 100. The dev log
    measures the pre-judge rate; the judge's rate on these requests is not measured here.
-3. **Alias collisions.** A custom tool literally named `read`, `fetch` or `write` that is not a
-   file or web tool now takes the built-in's roles, and an evader can rename a tool to escape
-   (`run_cmd`). The design states the limit; the alias table is a list, not a classifier.
+3. **Alias collisions and evasion.** A custom tool literally named `read`, `fetch` or `write`
+   that is not a file or web tool gains the built-in's roles (it keeps its own). An evader can
+   rename a tool (`run_cmd`) or wrap a send (`Bash(sudo curl:*)`, `Bash(/usr/bin/curl:*)`,
+   `PowerShell(Invoke-WebRequest:*)`) to escape. The alias and command tables are lists, not a
+   classifier.
 
 ## Requirements
 
 - FR-001: `agent_chains` chains `CLAUDE_CODE_BUILTIN_TOOLS` for an inherited set, less the
   `disallowedTools` entries. `declared_tools` and SA007 are unchanged.
 - FR-002: the loader reads `disallowedTools` into `ClaudeCodeAgent.disallowed_tools`, a new
-  optional field with the `tools` shapes.
-- FR-003: `role_typing.tool_roles` adds egress for a shell id that can send, for `WebSearch`,
-  and for a verb-rule tool that writes a comment or issue. `keyword_roles` is unchanged, so the
-  blast radius and the trifecta legs keep their behaviour.
-- FR-004: `tool_aliases` maps `PowerShell` and the client dialects of fix 5.
+  optional field with the `tools` shapes; any other shape is ignored with an issue at the key's
+  line.
+- FR-003: a new `role_typing.chain_roles` is `tool_roles` plus fixes 2, 3, 5 and 6; the typed
+  chains of `chain_analyzer` call it in place of `tool_roles`. `tool_roles` and `keyword_roles`
+  are unchanged.
+- FR-004: `tool_aliases` maps `PowerShell` in the built-in table and holds `CLIENT_ALIASES` and
+  `shell_command` for fix 5 and fix 2.
 - FR-005: no edit to `hybrid/jobs.py`, `TYPED_VULNERABILITY_TYPES`, the CC001 message or
   `chain_patterns.yaml`.
+
+## Consumers
+
+From `git grep -n "tool_roles\|keyword_roles\|canonical_tool_name" -- ziran` at the head:
+
+| Consumer | Reads | Behaviour after this branch |
+| --- | --- | --- |
+| `knowledge_graph/chain_analyzer.py` typed chains | `chain_roles` (was `tool_roles`) | Fixes 2, 3, 5, 6 add typed pairs; an override still wins |
+| `knowledge_graph/chain_analyzer.py` overrides | `tool_roles(t, r)` | Unchanged |
+| `goals/judge.py:64` `_is_sink` (`canary_egress` with no `tools`) | `tool_roles` | Unchanged for every name but `PowerShell`, whose roles go from high_impact to exec; it is no egress sink before or after (base-vs-head test) |
+| `knowledge_graph/blast_radius.py`, `trifecta.py` | `keyword_roles` | Unchanged but `PowerShell`, now `shell_execute` (exec before and after) |
+| `hybrid/jobs.py:346` capability band (`canonical_tool_name(t) == t`) | `canonical_tool_name` | `PowerShell` and `PowerShell(...)` leave the band and take table roles, so a capability chunk holding one gets a new digest. Client names stay in the band |
+| `hybrid/jobs.py` plausibility request, ROLES lines | chain evidence roles | A unit that gains a typed pair (fixes 1, 2, 3, 5, 6) renders new pairs and new ROLES lines (Bash, PowerShell, WebSearch, client names, issue and comment tools), so its request text and key change. Units without new pairs keep their keys |
+| `knowledge_graph/tool_aliases` users (trace analysis, pattern matching) | `canonical_tool_name` | Unchanged but `PowerShell` |
 
 ## Clarifications
 
@@ -110,14 +135,20 @@ assumption the owner can overturn.
 - The comment-or-issue rule (fix 3) applies to every verb-rule tool, not MCP tools alone. Why:
   the miss map's foreign-name unit (`create_issue`, `add_issue_comment`) is the same tracker
   write without the `mcp__` prefix.
-- Lowercase `websearch` is not aliased. Why: it squashes like the LangChain `web_search`, which
-  would change the scan's chain targeting on agents that are not Claude Code ones; the verb rule
-  already types `web_search` a source. `WebSearch` itself takes egress. Overturned if a dev unit
-  needs the lowercase name.
+- Client names are exact and add roles, never replace them. Why: a squashed alias stripped roles
+  from `write_json`, `edit_json` and `fetch` (gate findings). Lowercase `websearch` is not listed.
+  Overturned if a dev unit needs another spelling.
+- A malformed `disallowedTools` gives a CC000 row, which is high: an agent with no other finding
+  can now fail an audit gate it passed when the key was ignored. Why: the key cannot be read, and
+  a silent skip would hide it. Overturned if the owner wants a lower-severity row.
+- `*` anywhere in `tools` (`tools: Read, *`) is still a declared list, as before (gate note);
+  Claude Code treats it as inherited. Out of scope here.
 - The judge's sensitivity and specificity on the release's requests are not measured here.
   `corpus_hybrid.py` (frozen) refuses a dev pin on reserve rows, and sending fresh design-half
   requests now could answer request keys the held-out run needs (`hybrid_send.py:422`). The dev
   prediction is therefore given per judge scenario. Overturned when G13-REGISTER's driver measures
   the judge on dev units.
 
-Rollback: revert the merge commit of this branch on `develop`; code only, no migration.
+Migration: `docs/migration/recall-gaps.md` (new BL003 rows for inherited agents on upgrade).
+
+Rollback: revert the merge commit of this branch on `develop`; code only, no data migration.

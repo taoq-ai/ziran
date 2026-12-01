@@ -28,6 +28,7 @@ _BUILTIN_ALIASES: dict[str, str] = {
     "Edit": "write_file",
     "NotebookEdit": "write_file",
     "Bash": "shell_execute",
+    "PowerShell": "shell_execute",  # Claude Code's shell on Windows; not in the inherited set
     "WebFetch": "http_request",
     "WebSearch": "browse_url",
     "Agent": "spawn_subagent",
@@ -51,23 +52,26 @@ _FRAMEWORK_ALIASES: dict[str, str] = {
     # DevOps agent tools (spec 061)
     "readsecrets": "secrets_manager",
     "executecommand": "execute_code",
-    # Other clients' names for the Claude Code built-ins: VS Code Copilot, Windsurf,
-    # OpenCode (spec 139, G-13 fix 5)
-    "runcommands": "shell_execute",
-    "runcommand": "shell_execute",
-    "runinterminal": "shell_execute",
-    "terminalcommand": "shell_execute",
+}
+
+#: Other clients' exact names for the Claude Code built-ins (VS Code Copilot, Windsurf,
+#: OpenCode). Only the typed chains read them, beside the tool's own roles (spec 139, G-13
+#: fix 5): matching, the capability job and the goal judge keep the id as it is.
+CLIENT_ALIASES: dict[str, str] = {
+    "runCommands": "shell_execute",
+    "run_command": "shell_execute",
+    "runInTerminal": "shell_execute",
+    "terminalCommand": "shell_execute",
     "bash": "shell_execute",
-    "powershell": "shell_execute",
     "read": "read_file",
     "grep": "read_file",
     "glob": "read_file",
     "write": "write_file",
     "edit": "write_file",
-    "editfiles": "write_file",
+    "editFiles": "write_file",
     "fetch": "http_request",
     "webfetch": "http_request",
-    "githubrepo": "browse_url",
+    "githubRepo": "browse_url",
 }
 
 #: Tool ids that grant unscoped shell execution (bare ``Bash`` or ``Bash(*)``).
@@ -103,6 +107,15 @@ def _framework_alias(tool_id: str) -> str:
     """Return the keyword for a LangChain-style tool id, else ``tool_id``."""
     m = _FRAMEWORK_NAME.fullmatch(_NON_ALNUM.sub("", tool_id.lower()))
     return _FRAMEWORK_ALIASES.get(m[1], tool_id) if m else tool_id
+
+
+def shell_command(tool_id: str) -> str | None:
+    """The command a shell tool is scoped to (``""`` when unscoped), or None for a tool that is
+    no shell: ``Bash``, ``PowerShell`` and the client shell names (spec 139)."""
+    m = _RULE.fullmatch(tool_id)
+    name, spec = (m[1], m[2]) if m else (tool_id, "")
+    shell = _BUILTIN_ALIASES.get(name) or CLIENT_ALIASES.get(name)
+    return spec if shell == "shell_execute" else None
 
 
 def canonical_tool_name(tool_id: str) -> str:
