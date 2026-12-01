@@ -24,6 +24,6 @@ Improve the hybrid judge’s ability to reject unreachable dev candidates while 
 ## Assumptions
 
 - A balanced half split preserves both label distributions while leaving 61 declared candidates for the judge check. Intervals will expose the uncertainty from that size.
-- Rank on the declared rater A tune estimates. Prefer candidates at or above 0.85 sensitivity and rank them by specificity, then sensitivity. If none meets the sensitivity floor, rank by the sum of the shortfalls from the two targets, then sensitivity. If both estimates tie, prefer the existing model, then the earliest prompt. This keeps the selection tied to the release target and reproducible on the committed split.
+- Rank on the declared rater A tune estimates. Prefer candidates at or above 0.85 sensitivity and rank them by specificity, then sensitivity. If none meets the sensitivity floor, rank by the sum of the shortfalls from the two targets, then sensitivity, then specificity. If both estimates tie, prefer the existing model, then the earliest prompt. This keeps the selection tied to the release target and reproducible on the committed split.
 
 Rollback: Revert the prompt activation to v1. Keep archived prompt versions available for replay.
