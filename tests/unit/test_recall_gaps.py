@@ -188,6 +188,10 @@ def test_reading_an_issue_or_writing_a_file_is_not_egress(tool: str) -> None:
     assert "egress" not in tool_roles(tool)
 
 
+def test_a_tracker_name_with_no_write_verb_stays_an_actor() -> None:
+    assert tool_roles("mcp__tracker__issues") == frozenset({"high_impact"})
+
+
 def test_a_role_override_still_wins() -> None:
     assert tool_roles("Bash", ["exec"]) == frozenset({"exec"})
     assert tool_roles("mcp__github__issue_write", ["high_impact"]) == frozenset({"high_impact"})
