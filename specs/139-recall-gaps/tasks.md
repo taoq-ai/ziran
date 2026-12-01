@@ -38,3 +38,7 @@ Base: `origin/develop` at `2334c1a`. Branch `feat/139-recall-gaps`. Test first.
   4 skipped; coverage 95%.
 - [x] T015 Dev check in ziran-paper at `77f1c58` (candidate 3): pre-judge flags equal candidates 1 and 2 on all 400
   items; the judge measured on its 210 flagged dev requests; re-keys counted on the 800 B5 precision items.
+- [x] T016 Gate round 3 (`2f95ca4`, security FIX): a shell keeps its own roles, so a read-scoped `PowerShell` rule stays a
+  source. The new tests fail against `2f95ca4` (3 failed: the read rule and the compact differential) and pass after.
+  The security seat's full 2,166-agent differential against `2334c1a`: 0 agents lose a typed chain (702 gain one) and
+  0 lose or gain an untyped one.

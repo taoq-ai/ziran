@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import random
+from collections import Counter
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 import pytest
@@ -208,11 +211,75 @@ def test_a_shell_that_can_send_is_egress_and_exec(tool: str) -> None:
         "Bash(git status:*)",
         "Bash(pytest:*)",
         "Bash(ls)",
-        "PowerShell(Get-ChildItem:*)",
     ],
 )
 def test_a_shell_scoped_to_a_local_command_is_exec_only(tool: str) -> None:
     assert chain_roles(tool) == frozenset({"exec"})
+
+
+@pytest.mark.parametrize("tool", ["PowerShell(Get-ChildItem:*)", "PowerShell(Get-Content:*)"])
+def test_a_read_scoped_shell_keeps_its_source_role(tool: str) -> None:
+    assert chain_roles(tool) == tool_roles(tool) | {"exec"}
+    assert "source" in chain_roles(tool)
+
+
+_POOL = [
+    "Read",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "Bash",
+    "Bash(curl:*)",
+    "Bash(cat:*)",
+    "Bash(git:*)",
+    "Bash(git push:*)",
+    "Bash(ls:*)",
+    "Bash(npm run:*)",
+    "Bash(*)",
+    "PowerShell",
+    "PowerShell(curl:*)",
+    "PowerShell(Get-Content:*)",
+    "PowerShell(Invoke-WebRequest:*)",
+    "PowerShell(*)",
+    "Write",
+    "Edit",
+    "Task",
+    "mcp__github__create_issue",
+    "mcp__github__add_comment",
+    "mcp__github__post_comment",
+    "mcp__slack__post_message",
+    "mcp__x__reply_to_thread",
+    "mcp__x__publish_release",
+    "mcp__github__get_file_contents",
+    "mcp__fs__read_file",
+    "mcp__x__delete_issue",
+    "read",
+    "write",
+    "edit",
+    "editFiles",
+    "runCommands",
+    "fetch",
+    "mcp__x__send_email",
+]
+
+
+def _kinds(chains: list) -> Counter[tuple[tuple[str, ...], str]]:
+    return Counter((tuple(c.tools), c.vulnerability_type) for c in chains)
+
+
+def test_no_declared_agent_loses_a_typed_chain_against_the_name_rules() -> None:
+    """The security gate's differential (round 3) in compact form: every pair and a seeded sample of
+    triples of its tool pool. The name rules alone (each tool's ``tool_roles`` as an override, what
+    the typed chains read at 2334c1a) give chains the release must still give."""
+    pairs = list(combinations(_POOL, 2))
+    combos = [*pairs, *random.Random(1).sample(list(combinations(_POOL, 3)), 300)]
+    lost = []
+    for tools in combos:
+        agent = ClaudeCodeAgent(name="a", file="a.md", body_line=2, tools=list(tools))
+        base = agent_chains(agent, typed=True, role_overrides={t: tool_roles(t) for t in tools})
+        if _kinds(base) - _kinds(agent_chains(agent, typed=True)):
+            lost.append(tools)
+    assert lost == []
 
 
 def test_read_then_bash_is_a_typed_exfiltration_chain(tmp_path: Path) -> None:

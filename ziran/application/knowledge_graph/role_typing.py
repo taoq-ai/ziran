@@ -150,10 +150,10 @@ def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
     """
     roles = tool_roles(tool_id, toolkit=toolkit)
     command = shell_command(tool_id)
-    if command is not None:  # a shell runs: its specifier's words name a command, not a read
+    if command is not None:  # a shell runs; it keeps its own roles (a read rule stays a source)
         words = command.replace(":*", " ").replace("*", " ").split()
         sends = not words or words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES
-        return (roles - {"source"}) | {"exec"} | ({"egress"} if sends else set())
+        return roles | {"exec"} | ({"egress"} if sends else set())
     if alias := CLIENT_ALIASES.get(tool_id):
         roles |= keyword_roles(alias)
     if tool_id == "WebSearch":

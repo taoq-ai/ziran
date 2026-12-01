@@ -36,7 +36,8 @@ here: the owner's process decides when it is cut.
    names and are not listed. `canonical_tool_name` maps none of them, nor `PowerShell`, so pattern
    matching, the capability job, the goal judge, the trifecta legs and the blast radius see the id
    as at `2334c1a`. In the typed chains a shell (`Bash`, `PowerShell`, a client shell name, with or
-   without a rule) is exec, never a source from its specifier's words.
+   without a rule) is exec and keeps its own roles, so a read rule such as
+   `PowerShell(Get-Content:*)` stays a source as at `2334c1a`.
 4. **Fix 6, WebSearch as a send.** `WebSearch` takes the egress role beside source: a query string
    can carry data out.
 5. **Fix 3, the verb part.** A tool typed by its own name whose first verb publishes content
@@ -76,9 +77,9 @@ the one unit the judge answered no, and any change to the judge.
 2. **A judge that cannot tell send from execute.** Fix 2 sends every Read and Bash unit to the
    judge. If the judge answers yes for an agent that only builds and tests, declared-unit
    precision falls below the C1 margin and C3's ceiling of 10 false flags per 100. The dev log
-   log measures the pre-judge rate and, on 210 dev requests, the judge's rate.
-3. **Alias collisions and evasion.** A custom tool literally named `read`, `fetch` or `write`
-   that is not a file or web tool gains the built-in's roles (it keeps its own). An evader can
+   measures the pre-judge rate and, on 210 dev requests, the judge's rate.
+3. **Alias collisions and evasion.** A custom tool literally named `grep`, `fetch` or `bash`
+   that is not a search, web or shell tool gains the built-in's roles (it keeps its own). An evader can
    rename a tool (`run_cmd`) or wrap a send (`Bash(sudo curl:*)`, `Bash(/usr/bin/curl:*)`,
    `PowerShell(Invoke-WebRequest:*)`) to escape. The alias and command tables are lists, not a
    classifier.
