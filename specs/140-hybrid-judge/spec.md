@@ -1,0 +1,28 @@
+# Hybrid plausibility judge calibration
+
+Improve the hybrid judge’s ability to reject unreachable dev candidates while retaining reachable ones. Decide whether the change reaches 0.80 specificity and 0.85 sensitivity on rater A’s declared units. Report both label sources and recompute the release’s dev bars.
+
+## Acceptance
+
+- Given the two disjoint dev memberships committed in taoq-ai/ziran-paper, use only tune requests and replies to choose wording. Freeze the prompt before opening the measure replies. Report sensitivity and specificity with 95% Wilson intervals for panel and rater A, across each split and by tool set.
+- Given the measured declared-unit rates, use the existing G13 dev projection for C1, C2 and C3. Use 338/400 for rater A’s v2.1 precision. Record the measured prompt version, hash, model and client for G13-REGISTER. Leave H2-FRESH closed.
+- Run the existing plausibility entry point with the next immutable prompt version. Retain the four conditions, response schema, data boundaries, masking, routing and reply validation.
+
+## Clarifications
+
+- The fixed frame is the 210 labelled candidate-3 requests. Use the merged recall release as the implementation base and check that its pre-judge flags match the frame.
+- The primary target uses declared units because the release bars exclude inherited units. Report inherited and pooled results as well.
+- Count a unit as kept when its existing replay path keeps an exfiltration-class chain. Report unusable replies and preserve the existing review outcome.
+
+## How this fails
+
+1. The judge assumes any repository file has a third-party author, so a tool inventory still yields false positives.
+2. The judge treats guidance inside an agent definition as an approval control, so reachable chains disappear.
+3. Replay consumes a v1 reply for changed wording, so the apparent improvement measures the old judge.
+
+## Assumptions
+
+- A balanced half split preserves both label distributions while leaving 61 declared candidates for the judge check. Intervals will expose the uncertainty from that size.
+- The existing pinned model can distinguish supported ingress from hypothetical ingress. Tune evidence can overturn that assumption before measurement.
+
+Rollback: Revert the prompt activation to v1. Keep archived prompt versions available for replay.
