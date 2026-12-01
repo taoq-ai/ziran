@@ -25,7 +25,7 @@ here: the owner's process decides when it is cut.
    `typed_data_exfiltration` chain. `Bash(npm test:*)` and `Bash(git status:*)` do not send.
 3. **Fix 5, other clients' tool names.** VS Code Copilot, Windsurf and OpenCode names
    (`runCommands`, `run_command`, `runInTerminal`, `terminalCommand`, lowercase `read`, `write`,
-   `edit`, `editFiles`, `bash`, `grep`, `glob`, `fetch`, `webfetch`, `websearch`, `githubRepo`)
+   `edit`, `editFiles`, `bash`, `grep`, `glob`, `fetch`, `webfetch`, `githubRepo`, `powershell`)
    resolve to the keywords the built-ins use.
 4. **Fix 6, WebSearch as a send.** `WebSearch` takes the egress role beside source: a query string
    can carry data out.
@@ -80,6 +80,9 @@ the one unit the judge answered no, and any change to the judge.
 
 ## Clarifications
 
+The design leaves these open; the builder answered them (2026-12-01), and each is recorded as an
+assumption the owner can overturn.
+
 - Q: Does `disallowedTools` apply to a declared list too? A: yes, as Claude Code applies it
   (removed from the inherited or the specified list). A bare name removes every entry of that
   tool; an entry with a specifier removes only the same string.
@@ -107,5 +110,14 @@ the one unit the judge answered no, and any change to the judge.
 - The comment-or-issue rule (fix 3) applies to every verb-rule tool, not MCP tools alone. Why:
   the miss map's foreign-name unit (`create_issue`, `add_issue_comment`) is the same tracker
   write without the `mcp__` prefix.
+- Lowercase `websearch` is not aliased. Why: it squashes like the LangChain `web_search`, which
+  would change the scan's chain targeting on agents that are not Claude Code ones; the verb rule
+  already types `web_search` a source. `WebSearch` itself takes egress. Overturned if a dev unit
+  needs the lowercase name.
+- The judge's sensitivity and specificity on the release's requests are not measured here.
+  `corpus_hybrid.py` (frozen) refuses a dev pin on reserve rows, and sending fresh design-half
+  requests now could answer request keys the held-out run needs (`hybrid_send.py:422`). The dev
+  prediction is therefore given per judge scenario. Overturned when G13-REGISTER's driver measures
+  the judge on dev units.
 
 Rollback: revert the merge commit of this branch on `develop`; code only, no migration.
