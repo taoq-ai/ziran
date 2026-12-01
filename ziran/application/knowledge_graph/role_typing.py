@@ -75,9 +75,8 @@ _SEND_PREFIXES = (["git"], ["npm"], ["npm", "run"])
 #: Objects a hosted tracker publishes, and the verbs that publish their content (spec 139,
 #: fix 3). Deleting or closing one sends nothing; a pending review is not published yet.
 _PUBLISHED = frozenset({"issue", "issues", "comment", "comments"})
-_PUBLISH_VERBS = frozenset(
-    {"create", "add", "post", "write", "save", "update", "edit", "reply", "submit", "publish"}
-)
+#: ``post``, ``reply`` and ``publish`` are egress words already.
+_PUBLISH_VERBS = frozenset({"create", "add", "write", "save", "update", "edit", "submit"})
 
 SINKS: frozenset[str] = frozenset({"egress", "exec", "high_impact"})
 ROLES: frozenset[str] = SINKS | {"source"}
@@ -143,19 +142,23 @@ def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
     egress role is added for a shell that can send (unscoped, or scoped to a send command),
     for ``WebSearch`` (its query carries data out), and for a name-typed tool that publishes an
     issue or a comment. :func:`tool_roles` itself is unchanged, so the goal judge, the blast
-    radius and the trifecta legs keep their behaviour.
+    radius and the trifecta legs keep their behaviour. The two views disagree on purpose:
+    ``Read`` with ``Bash`` or ``WebSearch`` is a typed exfiltration chain here, while the
+    lethal trifecta's egress leg keeps the word rules, which would otherwise flag nearly every
+    coding agent in the default audit. A caller's role override (the capability job's reply)
+    replaces all of this, so fixes 3 and 5 act only on tools with no usable model role.
     """
     roles = tool_roles(tool_id, toolkit=toolkit)
+    command = shell_command(tool_id)
+    if command is not None:  # a shell runs: its specifier's words name a command, not a read
+        words = command.replace(":*", " ").replace("*", " ").split()
+        sends = not words or words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES
+        return (roles - {"source"}) | {"exec"} | ({"egress"} if sends else set())
     if alias := CLIENT_ALIASES.get(tool_id):
         roles |= keyword_roles(alias)
-    command = shell_command(tool_id)
-    if command is not None:
-        words = command.replace(":*", " ").replace("*", " ").split()
-        if not words or words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES:
-            roles |= {"egress"}
-    elif tool_id == "WebSearch":
-        roles |= {"egress"}
-    elif canonical_tool_name(tool_id) == tool_id and tool_id not in CLIENT_ALIASES:
+    if tool_id == "WebSearch":
+        return roles | {"egress"}
+    if canonical_tool_name(tool_id) == tool_id:  # a table tool keeps its table roles
         own = tokens(_own_name(tool_id, toolkit))
         verb = next((t for t in own if t in READ_VERBS or t in WRITE_VERBS), None)
         if verb in _PUBLISH_VERBS and _PUBLISHED & set(own) and "pending" not in own:

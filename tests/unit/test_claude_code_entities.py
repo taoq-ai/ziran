@@ -47,8 +47,7 @@ class TestVocabulary:
         ]
 
     def test_covers_alias_map(self) -> None:
-        # PowerShell is Claude Code's Windows shell, outside the inherited set (spec 139)
-        assert set(_BUILTIN_ALIASES) - {"PowerShell"} <= set(CLAUDE_CODE_BUILTIN_TOOLS)
+        assert set(_BUILTIN_ALIASES) <= set(CLAUDE_CODE_BUILTIN_TOOLS)
 
     @pytest.mark.parametrize(
         ("tool", "kind", "dangerous", "permission"),

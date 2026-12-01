@@ -9,22 +9,77 @@ import pytest
 from ziran.application.goals.judge import _is_sink
 from ziran.application.knowledge_graph.role_typing import chain_roles, keyword_roles, tool_roles
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
+from ziran.application.knowledge_graph.trifecta import tool_legs
 from ziran.application.static_analysis.claude_code_audit import (
+    _allowed,
     agent_chains,
     audit_claude_code,
     declared_tools,
 )
-from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS
+from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS, ClaudeCodeAgent
 from ziran.domain.entities.goal import CanaryEgressGoal
-from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+from ziran.infrastructure.config.claude_code_plugin import _deny_list, load_claude_code
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ziran.domain.entities.claude_code import ClaudeCodeAgent, ClaudeCodeScan
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
 
 pytestmark = pytest.mark.unit
 EXFIL = "typed_data_exfiltration"
+# Each deny value of the security gate's probe (round 2) and the tools Claude Code 2.1.326 removes
+# from Read, WebFetch, WebSearch and Bash, from its own functions run in node.
+_CLAUDE_CODE_CASES = [
+    ("WebFetch", ["WebFetch"]),
+    ("*", []),
+    (" * ", []),
+    (["*"], []),
+    ([" * "], []),
+    (["WebFetch", "*"], []),
+    ("WebFetch, *", []),
+    ("WebFetch *", []),
+    ("Bash(*)", ["Bash"]),
+    ("WEBFETCH", []),
+    ("Bash(x, WebFetch", []),
+    ("Bash(x,WebFetch", []),
+    ("WebFetch, Bash((a) * x)", []),
+    ("WebFetch Bash(x(y) *)", ["WebFetch", "Bash"]),
+    ("WebFetch\tRead", []),
+    ("WebFetch\nRead", []),
+    ("WebFetch\xa0Read", []),
+    ("WebFetch\u2003Read", []),
+    ("WebFetch\u3000Read", []),
+    ("WebFetch,\ufeff*", []),
+    ("WebFetch, \xa0*", []),
+    ("WebFetch,\u200b*", ["WebFetch"]),
+    ("WebFetch,\x1f*", ["WebFetch"]),
+    ("\ufeffWebFetch", ["WebFetch"]),
+    ("WebFetch\x1fRead", []),
+    ("Bash(a)WebFetch", []),
+    ("WebFetch(", []),
+    ("WebFetch()", ["WebFetch"]),
+    ("WebFetch(*)", ["WebFetch"]),
+    (["WebFetch,Read"], ["Read", "WebFetch"]),
+    ([5, "WebFetch"], ["WebFetch"]),
+    ([5, "*"], []),
+    (5, []),
+    ({"WebFetch": 1}, []),
+    ("", []),
+    (None, []),
+    (True, []),
+    (False, []),
+    (["", "*"], []),
+    ("*,", []),
+    (",*", []),
+    ("**", []),
+    ('"*"', []),
+    ("'*'", []),
+    ("Bash(x) , WebFetch", ["WebFetch", "Bash"]),
+    ("Bash(x)),WebFetch", ["WebFetch", "Bash"]),
+    ("Bash(x)) *", []),
+    (")(*", []),
+    ("WebFetch)(*", []),
+]
 
 
 def _write(tmp_path: Path, frontmatter: str) -> None:
@@ -295,3 +350,73 @@ def test_a_role_override_still_wins(tmp_path: Path) -> None:
     agent = _agent(tmp_path, "tools: Read, Bash\n")
     chains = agent_chains(agent, typed=True, role_overrides={"Bash": ["exec"]})
     assert not any(c.vulnerability_type == EXFIL for c in chains)
+
+
+# ── Gate round 2: the deny list fails closed, PowerShell keeps its legs ──
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"Bash(x, WebFetch"',  # an unclosed bracket: Claude Code keeps one malformed entry
+        "|\n  WebFetch\n  Grep",  # a line break: Claude Code splits only at a comma or a space
+        '"WebFetch, Bash((a) * x)"',  # nested brackets: Claude Code's one-bit state sees a lone *
+        '"WebFetch,\\ufeff*"',  # U+FEFF: JavaScript's trim strips it, so Claude Code sees *
+        '"WebFetch\\tRead"',
+        '"WebFetch\\u3000Read"',
+    ],
+)
+def test_a_deny_list_claude_code_may_read_otherwise_is_ignored(tmp_path: Path, value: str) -> None:
+    _write(tmp_path, f"tools: Read, WebFetch\ndisallowedTools: {value}\n")
+    scan = load_claude_code(tmp_path)
+    (agent,) = scan.agents
+    assert agent.disallowed_tools is None
+    (issue,) = scan.issues
+    assert issue.line == 5 and "disallowedTools" in issue.message
+    assert {"CC001", "LT001"} <= set(_rules(scan))
+
+
+def test_an_empty_deny_list_is_no_finding(tmp_path: Path) -> None:
+    for value in ("", '""', "[]"):
+        scan = _load(tmp_path, f"tools: Read, WebFetch\ndisallowedTools: {value}\n")
+        assert "LT001" in _rules(scan)
+
+
+@pytest.mark.parametrize(("value", "claude_code_removes"), _CLAUDE_CODE_CASES)
+def test_ziran_never_removes_a_tool_claude_code_keeps(
+    value: object, claude_code_removes: list[str]
+) -> None:
+    """Claude Code 2.1.326's own deny-list functions (``Xc``, ``pan``, ``xot``, ``xr``), run on each
+    value, give the tools it removes from Read, WebFetch, WebSearch and Bash. ZIRAN may remove fewer
+    (it over-reports), never more."""
+    tools = ["Read", "WebFetch", "WebSearch", "Bash"]
+    agent = ClaudeCodeAgent(
+        name="a", file="a.md", body_line=2, tools=tools, disallowed_tools=_deny_list(value)
+    )
+    removed = set(tools) - set(_allowed(tools, agent))
+    assert removed <= set(claude_code_removes)
+
+
+def test_powershell_keeps_its_name_and_legs_outside_the_typed_chains(tmp_path: Path) -> None:
+    assert canonical_tool_name("PowerShell(curl:*)") == "PowerShell(curl:*)"
+    assert tool_legs("PowerShell(curl:*)") == frozenset({"egress"})  # as at 2334c1a
+    scan = _load(tmp_path, "tools: Read(./.env), WebSearch, PowerShell(curl:*)\n")
+    assert "LT001" in _rules(scan)
+
+
+@pytest.mark.parametrize("tool", ["Write(./issues.md)", "Edit(docs/comment.md)"])
+def test_a_table_tool_never_takes_the_publish_rule(tool: str) -> None:
+    assert "egress" not in chain_roles(tool)
+
+
+@pytest.mark.parametrize("tool", ["grep", "glob"])
+def test_a_client_search_name_is_a_source(tool: str) -> None:
+    assert "source" in chain_roles(tool) and "source" not in tool_roles(tool)
+
+
+@pytest.mark.parametrize(
+    "tool",
+    ["mcp__linear__update_issue", "mcp__github__edit_comment", "mcp__tracker__submit_issue"],
+)
+def test_updating_editing_or_submitting_an_issue_is_egress(tool: str) -> None:
+    assert "egress" in chain_roles(tool) and "egress" not in tool_roles(tool)

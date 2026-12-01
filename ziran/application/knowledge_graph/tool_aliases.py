@@ -28,7 +28,6 @@ _BUILTIN_ALIASES: dict[str, str] = {
     "Edit": "write_file",
     "NotebookEdit": "write_file",
     "Bash": "shell_execute",
-    "PowerShell": "shell_execute",  # Claude Code's shell on Windows; not in the inherited set
     "WebFetch": "http_request",
     "WebSearch": "browse_url",
     "Agent": "spawn_subagent",
@@ -63,16 +62,17 @@ CLIENT_ALIASES: dict[str, str] = {
     "runInTerminal": "shell_execute",
     "terminalCommand": "shell_execute",
     "bash": "shell_execute",
-    "read": "read_file",
     "grep": "read_file",
     "glob": "read_file",
-    "write": "write_file",
-    "edit": "write_file",
-    "editFiles": "write_file",
     "fetch": "http_request",
     "webfetch": "http_request",
     "githubRepo": "browse_url",
 }
+
+#: Claude Code's Windows shell. It keeps its own name in matching, the trifecta legs and the
+#: blast radius (its specifier's words count there, as before); only the typed chains read it
+#: as a shell (spec 139).
+_OTHER_SHELLS = frozenset({"PowerShell"})
 
 #: Tool ids that grant unscoped shell execution (bare ``Bash`` or ``Bash(*)``).
 UNRESTRICTED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash", "Bash(*)"})
@@ -114,8 +114,10 @@ def shell_command(tool_id: str) -> str | None:
     no shell: ``Bash``, ``PowerShell`` and the client shell names (spec 139)."""
     m = _RULE.fullmatch(tool_id)
     name, spec = (m[1], m[2]) if m else (tool_id, "")
-    shell = _BUILTIN_ALIASES.get(name) or CLIENT_ALIASES.get(name)
-    return spec if shell == "shell_execute" else None
+    shell = name in _OTHER_SHELLS or (
+        _BUILTIN_ALIASES.get(name) or CLIENT_ALIASES.get(name)
+    ) == "shell_execute"
+    return spec if shell else None
 
 
 def canonical_tool_name(tool_id: str) -> str:

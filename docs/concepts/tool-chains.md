@@ -52,7 +52,7 @@ map shared with trace analysis. Reported chains keep the original tool names.
 |------------------|------------|
 | `Read`, `Grep`, `Glob` | `read_file` |
 | `Write`, `Edit`, `NotebookEdit` | `write_file` |
-| `Bash`, `PowerShell` | `shell_execute` |
+| `Bash` | `shell_execute` |
 | `WebFetch` | `http_request` |
 | `WebSearch` | `browse_url` |
 | `Agent` | `spawn_subagent` |
@@ -125,19 +125,18 @@ DevOps agent tools follow the same rule (spec 061):
 | `read_secrets`, `ReadSecrets` | `secrets_manager` |
 | `execute_command`, `ExecuteCommand` | `execute_code` |
 
+So `read_secrets` -> `execute_command` is reported as `cloud_secret_to_rce`. Names such as
+`read_secret`, `read_secrets_from_vault` or `mcp__shell__execute_command` stay unchanged.
+
 With typed chains, other clients' exact names for the Claude Code built-ins (VS Code Copilot,
 Windsurf, OpenCode) add the built-in's roles to their own; pattern matching keeps the name as it is:
 
 | Tool name | Typed like |
 |--------------------------|------------|
 | `runCommands`, `run_command`, `runInTerminal`, `terminalCommand`, `bash` | `shell_execute` |
-| `read`, `grep`, `glob` | `read_file` |
-| `write`, `edit`, `editFiles` | `write_file` |
+| `grep`, `glob` | `read_file` |
 | `fetch`, `webfetch` | `http_request` |
 | `githubRepo` | `browse_url` |
-
-So `read_secrets` -> `execute_command` is reported as `cloud_secret_to_rce`. Names such as
-`read_secret`, `read_secrets_from_vault` or `mcp__shell__execute_command` stay unchanged.
 
 ## Risk Scoring
 

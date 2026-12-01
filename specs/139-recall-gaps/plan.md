@@ -10,7 +10,10 @@ first.
    unchanged `tool_roles`), `tool_aliases.py` (`PowerShell` in the built-in table,
    `CLIENT_ALIASES`, `shell_command`), and one call in `chain_analyzer.py` (typed chains read
    `chain_roles`).
-3. Gate round 1 (d022bac): the goal judge keeps `tool_roles`; scoped PowerShell; `*` and
+3. Gate round 2 (70be11a): the deny list fails closed against Claude Code's own split;
+   `PowerShell` leaves the built-in table (its legs stay as at `2334c1a`, typed chains read it as a
+   shell); dead aliases and redundant verbs removed; consumers and re-keys corrected.
+4. Gate round 1 (d022bac): the goal judge keeps `tool_roles`; scoped PowerShell; `*` and
    malformed deny lists; publish verbs only; client names add roles; consumers listed in the spec.
 5. Docs: `docs/concepts/tool-chains.md`, `docs/reference/cli.md`, and a migration page for this
    release, `docs/migration/recall-gaps.md`.
