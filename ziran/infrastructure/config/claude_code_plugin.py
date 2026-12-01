@@ -227,6 +227,8 @@ class _Scanner:
                 key_lines["tools"] = key_lines["allowed-tools"]
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
+        if "disallowedTools" in data:
+            fields["disallowed_tools"] = _tool_list(data["disallowedTools"])
         try:
             agent = ClaudeCodeAgent.model_validate(
                 fields

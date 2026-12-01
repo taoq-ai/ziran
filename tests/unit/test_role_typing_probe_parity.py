@@ -164,7 +164,11 @@ def test_name_rules_equal_the_probe_on_every_name() -> None:
     assert differ == []
     # a table tool keeps the word rules in tool_roles too
     table = [n for n in NAMES if canonical_tool_name(n) != n]
-    assert len(table) > 20 and all(tool_roles(n) == probe_roles(n) for n in table)
+    # spec 139 adds egress to a shell that can send and to WebSearch, and nothing else
+    departs = [n for n in table if tool_roles(n) != probe_roles(n)]
+    assert all(tool_roles(n) == probe_roles(n) | {"egress"} for n in departs)
+    assert {canonical_tool_name(n) for n in departs} <= {"shell_execute", "browse_url"}
+    assert len(table) - len(departs) > 20
     # the names reach every role, both kinds of source, and names with no role
     seen = [keyword_roles(n) for n in NAMES]
     for role in ("source", "egress", "exec", "high_impact"):

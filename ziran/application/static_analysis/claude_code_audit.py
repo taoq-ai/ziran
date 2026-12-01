@@ -44,6 +44,7 @@ from ziran.application.static_analysis.analyzer import (
 from ziran.application.static_analysis.config import StaticAnalysisConfig
 from ziran.domain.entities.attack import AtlasTechnique
 from ziran.domain.entities.claude_code import (
+    CLAUDE_CODE_BUILTIN_TOOLS,
     ClaudeCodeAgent,
     ClaudeCodeScan,
     ClaudeCodeSkill,
@@ -91,14 +92,19 @@ def agent_chains(
 ) -> list[DangerousChain]:
     """Dangerous chains over the agent's declared tool set. No execution.
 
-    An inherited tool set gives no chain (spec 099, change 2): it depends on the parent
-    session and its MCP servers, which a static reader cannot know. SA007 reports it.
+    An inherited tool set is chained over Claude Code's built-in tools (spec 139, which
+    reverses spec 099 change 2 for the built-ins): the MCP servers of the parent session stay
+    unknown and unchained. SA007 still reports it. ``disallowedTools`` entries are removed
+    from either set. A skill's ``allowed-tools: "*"`` gives no chain (spec 125).
 
     ``typed`` adds the typed chains of spec 066; ``role_overrides`` (typed only) are roles a
     caller knows, such as the capability job's (spec 067). ``trifecta_roles`` gives a tool's
     lethal trifecta legs in place of the name rules (spec 088).
     """
-    tools = declared_tools(agent)
+    declared = declared_tools(agent)
+    if declared is None:  # a skill's "*" pre-approves; it grants no tool set to chain
+        declared = [] if isinstance(agent, ClaudeCodeSkill) else list(CLAUDE_CODE_BUILTIN_TOOLS)
+    tools = _allowed(declared, agent)
     if not tools:
         return []
     graph = AttackKnowledgeGraph()
@@ -109,6 +115,13 @@ def agent_chains(
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
     analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
     return analyzer.analyze(include_cycles=False)
+
+
+def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
+    """``tools`` less the agent's ``disallowedTools``: a bare name removes every rule of that
+    tool, an entry with a specifier only the same string."""
+    deny = set(agent.disallowed_tools or ())
+    return [t for t in tools if t not in deny and t.split("(", 1)[0] not in deny]
 
 
 def _is_wildcard(tool: str) -> bool:

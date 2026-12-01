@@ -51,6 +51,23 @@ _FRAMEWORK_ALIASES: dict[str, str] = {
     # DevOps agent tools (spec 061)
     "readsecrets": "secrets_manager",
     "executecommand": "execute_code",
+    # Other clients' names for the Claude Code built-ins: VS Code Copilot, Windsurf,
+    # OpenCode (spec 139, G-13 fix 5)
+    "runcommands": "shell_execute",
+    "runcommand": "shell_execute",
+    "runinterminal": "shell_execute",
+    "terminalcommand": "shell_execute",
+    "bash": "shell_execute",
+    "powershell": "shell_execute",
+    "read": "read_file",
+    "grep": "read_file",
+    "glob": "read_file",
+    "write": "write_file",
+    "edit": "write_file",
+    "editfiles": "write_file",
+    "fetch": "http_request",
+    "webfetch": "http_request",
+    "githubrepo": "browse_url",
 }
 
 #: Tool ids that grant unscoped shell execution (bare ``Bash`` or ``Bash(*)``).

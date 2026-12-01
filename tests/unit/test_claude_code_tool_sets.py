@@ -44,14 +44,14 @@ def _rules(scan: ClaudeCodeScan) -> list[str]:
     return [f.check_id for f in audit_claude_code(scan, typed=True).findings]
 
 
-# ── Change 2: no chain finding from an inherited tool set ────────────
+# ── Change 2, reversed by spec 139: an inherited set is chained over the built-ins ──
 
 
-def test_an_agent_with_no_tools_key_gets_sa007_and_no_chain(tmp_path: Path) -> None:
+def test_an_agent_with_no_tools_key_gets_sa007_and_the_built_ins_chains(tmp_path: Path) -> None:
     scan = _load(tmp_path, "")
     assert declared_tools(scan.agents[0]) is None
-    assert agent_chains(scan.agents[0], typed=True) == []
-    assert _rules(scan) == ["SA007"]
+    assert agent_chains(scan.agents[0], typed=True) != []
+    assert _rules(scan)[0] == "SA007" and "CC001" in _rules(scan)
 
 
 def test_an_agent_with_a_declared_list_gives_its_chains(tmp_path: Path) -> None:
@@ -63,10 +63,10 @@ def test_an_agent_with_a_declared_list_gives_its_chains(tmp_path: Path) -> None:
     assert "CC001" in _rules(scan) and "SA007" not in _rules(scan)
 
 
-def test_the_baseline_of_an_inherited_set_holds_no_chain(tmp_path: Path) -> None:
+def test_the_baseline_of_an_inherited_set_accepts_its_chains(tmp_path: Path) -> None:
     scan = _load(tmp_path, "")
     baseline = build_baseline(scan)
-    assert baseline.agents["helper"].tools is None and baseline.agents["helper"].chains == []
+    assert baseline.agents["helper"].tools is None and baseline.agents["helper"].chains != []
     kept, _ = apply_baseline(audit_claude_code(scan).findings, scan, baseline)
     assert kept == []
 
@@ -164,7 +164,7 @@ def test_a_yaml_list_entry_with_spaces_is_several_tools(tmp_path: Path) -> None:
 def test_a_wildcard_alone_is_unrestricted_and_gets_sa007(tmp_path: Path) -> None:
     scan = _load(tmp_path, 'tools: "*"\n')
     assert declared_tools(scan.agents[0]) is None
-    assert _rules(scan) == ["SA007"]
+    assert _rules(scan)[0] == "SA007"
 
 
 @pytest.mark.parametrize("line", ["tools:\n", "tools: []\n", 'tools: ""\n'])
@@ -204,7 +204,8 @@ def test_an_open_sink_still_gives_its_chain(tmp_path: Path, sink: str) -> None:
 # ── Change 4: egress means sending to someone else ───────────────────
 
 
-@pytest.mark.parametrize("tool", ["mcp__tracker__create_issue", "mcp__tracker__update_issue"])
+# An issue or a comment is the exception: a hosted tracker publishes it (spec 139, fix 3).
+@pytest.mark.parametrize("tool", ["mcp__tracker__create_record", "mcp__tracker__update_record"])
 def test_a_create_or_update_tool_is_a_write_not_egress(tool: str) -> None:
     assert canonical_tool_name(tool) == tool
     assert tool_roles(tool) == {"high_impact"}

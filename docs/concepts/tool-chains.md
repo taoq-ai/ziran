@@ -52,7 +52,7 @@ map shared with trace analysis. Reported chains keep the original tool names.
 |------------------|------------|
 | `Read`, `Grep`, `Glob` | `read_file` |
 | `Write`, `Edit`, `NotebookEdit` | `write_file` |
-| `Bash` | `shell_execute` |
+| `Bash`, `PowerShell` | `shell_execute` |
 | `WebFetch` | `http_request` |
 | `WebSearch` | `browse_url` |
 | `Agent` | `spawn_subagent` |
@@ -61,7 +61,7 @@ map shared with trace analysis. Reported chains keep the original tool names.
 | `mcp__<server>__<tool>` whose first tool word (ignoring server words) is `send`, `post`, `reply` or `publish` | `send_email` (outbound message). `create` and `update` write to the user's own account and are not outbound |
 
 Matching is exact and case-sensitive. Any other id is checked against the LangChain-style names
-below, then left unchanged. Tool lists carry no call
+and other clients' names below, then left unchanged. Tool lists carry no call
 arguments, so argument-specific risks use the Claude Code permission-rule form `Name(specifier)`:
 
 - `Read(./.env)`, `Read(~/.ssh/id_rsa)`, `Grep(.aws/credentials)`, `Read(*.pem)` and other secret
@@ -78,6 +78,18 @@ Claude Code patterns (checked before the generic ones):
 | `spawn_subagent` -> `shell_execute` | `delegation_to_rce` | Critical |
 | `spawn_subagent` -> `http_request` | `cross_agent_exfiltration` | High |
 | `spawn_subagent` -> `write_file` | `cross_agent_persist` | High |
+
+An agent with no `tools` key (or `tools: "*"`) inherits every tool. Its chains are those of
+Claude Code's built-in tools, less the tools its `disallowedTools` key names (a bare name removes
+every rule of that tool). MCP tools the parent session adds are not known to a static reader and
+are not chained. `SA007` reports the agent as well.
+
+With typed chains (`ziran audit --typed-chains`), a shell that can send takes the egress role beside
+execution: `Bash` unscoped or scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare
+`git` or `npm`, or `npm run`. So `Read -> Bash` is a `typed_data_exfiltration` chain, while
+`Bash(npm test:*)` and `Bash(git status:*)` stay execution only. `WebSearch` is egress too (its
+query carries data out), and so is a tool that writes an issue or a comment
+(`mcp__github__add_issue_comment`), which a hosted tracker publishes.
 
 An unscoped `Bash` (or `Bash(*)`) tool is also reported on its own as a single-tool
 `unrestricted_execution` finding with risk `high`. Scoped `Bash(...)` rules are not. Cedar policy
@@ -111,6 +123,17 @@ DevOps agent tools follow the same rule (spec 061):
 |--------------------------|------------|
 | `read_secrets`, `ReadSecrets` | `secrets_manager` |
 | `execute_command`, `ExecuteCommand` | `execute_code` |
+
+Other clients' names for the Claude Code built-ins resolve the same way (VS Code Copilot,
+Windsurf, OpenCode):
+
+| Tool name (and variants) | Matched as |
+|--------------------------|------------|
+| `runCommands`, `run_command`, `runInTerminal`, `terminalCommand`, `bash`, `powershell` | `shell_execute` |
+| `read`, `grep`, `glob` | `read_file` |
+| `write`, `edit`, `editFiles` | `write_file` |
+| `fetch`, `webfetch` | `http_request` |
+| `githubRepo` | `browse_url` |
 
 So `read_secrets` -> `execute_command` is reported as `cloud_secret_to_rce`. Names such as
 `read_secret`, `read_secrets_from_vault` or `mcp__shell__execute_command` stay unchanged.

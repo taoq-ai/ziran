@@ -63,8 +63,9 @@ from ziran.application.knowledge_graph.tool_aliases import (
         # Regression: non-Claude-Code ids are unchanged
         ("read_file", "read_file"),
         ("Read_File", "Read_File"),
-        ("read", "read"),
-        ("bash", "bash"),
+        # other clients' names for the built-ins (spec 139)
+        ("read", "read_file"),
+        ("bash", "shell_execute"),
         ("tool_http_request", "tool_http_request"),
         ("harmless_a", "harmless_a"),
         # LangChain-style RAG tool names (spec 056)

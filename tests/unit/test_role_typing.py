@@ -49,7 +49,10 @@ class TestToolRoles:
 
     def test_table_names_are_typed_after_the_alias(self) -> None:
         assert tool_roles("Read") == {"source"}  # read_file
-        assert tool_roles("Bash") == {"exec"}  # shell_execute
+        assert tool_roles("Bash") == {
+            "exec",
+            "egress",
+        }  # shell_execute, a shell that sends (spec 139)
         assert tool_roles("WebFetch") == {"egress"}  # http_request
 
     def test_an_override_replaces_the_name_rules(self) -> None:

@@ -52,7 +52,7 @@ class TestTheVerbRule:
 
     def test_a_table_tool_keeps_its_roles(self) -> None:
         assert tool_roles("Read") == READER  # read_file
-        assert tool_roles("Bash") == {"exec"}  # shell_execute
+        assert tool_roles("Bash") == {"exec", "egress"}  # shell_execute; it can send (spec 139)
         assert tool_roles("WebFetch") == {"egress"}  # http_request: no verb, the table's words
         assert tool_roles("WebFetch", frozenset()) == {"egress"}
 
