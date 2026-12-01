@@ -13,7 +13,7 @@ Improve the hybrid judge’s ability to reject unreachable dev candidates while 
 - The fixed frame is the 210 labelled candidate-3 requests. Use the merged recall release as the implementation base and check that its pre-judge flags match the frame.
 - The primary target uses declared units because the release bars exclude inherited units. Report inherited and pooled results as well.
 - Count a unit as kept when its existing replay path keeps an exfiltration-class chain. Report unusable replies and preserve the existing review outcome.
-- Use Codex 0.172.0 for the dev matrix. Astra tune uses two workers, a 900-second
+- Use Codex 0.172.0 for the dev matrix. Astra tune uses one or two workers, a 900-second
   per-request timeout, and at most two timeout retries. If the observed high-effort median
   projects more than about six hours for the full tune matrix, run Astra at medium effort
   with separate outcomes. G13-REGISTER owns the registered pin.
