@@ -4,7 +4,7 @@ Improve the hybrid judge’s ability to reject unreachable dev candidates while 
 
 ## Acceptance
 
-- Given the two disjoint dev memberships committed in taoq-ai/ziran-paper, compare the prompt variants on tune with gpt-5.6-luna at low and gpt-6.2-astra at high reasoning effort. Report every candidate's tune result. Freeze one prompt and model before any measure request. Report sensitivity and specificity with 95% Wilson intervals for panel and rater A, across each split and by tool set.
+- Given the two disjoint dev memberships committed in taoq-ai/ziran-paper, compare the prompt variants on tune with gpt-5.6-luna at low reasoning effort and gpt-6.2-astra at the effort set by the timing rule below. Report every candidate's tune result. Freeze one prompt and model before any measure request. Report sensitivity and specificity with 95% Wilson intervals for panel and rater A, across each split and by tool set.
 - Given the measured declared-unit rates, use the existing G13 dev projection for C1, C2 and C3. Use 338/400 for rater A’s v2.1 precision. Record the measured prompt version, hash, model and client for G13-REGISTER. Leave H2-FRESH closed.
 - Run the existing plausibility entry point with the next immutable prompt version. Retain the four conditions, response schema, data boundaries, masking, routing and reply validation.
 
