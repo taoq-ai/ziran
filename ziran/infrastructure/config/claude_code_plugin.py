@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -89,6 +90,28 @@ def _tool_list(value: object) -> object:
     if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
         return value
     return [t for e in entries for t in _split_tools(e)]
+
+
+#: One deny entry ZIRAN reads as Claude Code does: a plain tool name, or one balanced
+#: ``Name(spec)`` with no other bracket, or ``*`` (spec 139).
+_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|\*")
+
+
+def _deny_list(value: object) -> list[str] | None:
+    """A ``disallowedTools`` value as entries, or None when ZIRAN cannot read it the way Claude
+    Code does. Failing closed matters here: a misread deny list hides chains, so any entry
+    that is not a plain name, a balanced ``Name(spec)`` or ``*``, and any separator but ``,``
+    and the space (a tab, a line break, a Unicode space, a format character), drops the whole
+    list. An empty value is an empty list."""
+    if value is None or value == "" or value == []:
+        return [] if value is not None else None
+    raw = [value] if isinstance(value, str) else value
+    if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
+        return None
+    if any(not (c == " " or (c.isprintable() and not c.isspace())) for t in raw for c in t):
+        return None
+    entries = [t for e in raw for t in _split_tools(e) if t]
+    return entries if all(_DENY_ENTRY.fullmatch(t) for t in entries) else None
 
 
 def _real(path: Path) -> Path:
@@ -227,6 +250,15 @@ class _Scanner:
                 key_lines["tools"] = key_lines["allowed-tools"]
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
+        deny = _deny_list(data.get("disallowedTools"))
+        if deny is not None:
+            fields["disallowed_tools"] = deny
+        elif data.get("disallowedTools") is not None:  # the agent keeps its whole set
+            self.issue(
+                file,
+                "invalid frontmatter field 'disallowedTools': not a tool list, ignored",
+                key_lines.get("disallowedTools", 1),
+            )
         try:
             agent = ClaudeCodeAgent.model_validate(
                 fields

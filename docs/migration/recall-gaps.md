@@ -1,0 +1,37 @@
+# Migration: inherited tool sets are chained again
+
+**Applies to:** the first release that holds spec 139. Not breaking: it adds findings.
+
+## What changed in `ziran audit`
+
+- **An agent with no `tools` key (or `tools: "*"`) gets chain rows again.** They are the chains of Claude Code's
+  built-in tools, less the tools its `disallowedTools` key names. MCP tools the parent session adds are still unknown
+  and not chained. `SA007` still reports the agent. A `disallowedTools` list that holds `*` is ignored.
+- **A `disallowedTools` value ZIRAN cannot read the way Claude Code does is ignored.** That is a value that is not a
+  string or a list of strings, or one with an entry that is not a plain tool name, a balanced `Name(spec)` or `*`,
+  or with a separator other than a comma or a space (a tab, a line break, a Unicode space). The agent is audited over
+  its whole tool set, and a `CC000` row points at the key's line.
+- **With `--typed-chains`, more tools can send.** A shell that can send (`Bash` or `PowerShell`, unscoped or scoped
+  to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, or `npm run`), `WebSearch`, and a tool
+  that publishes an issue or a comment take the egress role. Some other clients' names for the built-ins
+  (`runCommands`, `run_command`, `grep`, `fetch` and others) add the built-in's roles to their own.
+
+## What you will see
+
+- An audit gate that passed on an agent with no `tools` key can now fail on its `CC001` and `LT001` rows. An
+  existing `--baseline` reports a `BL003` row for each of those chains, since the baseline was recorded when the
+  agent had none.
+- With `--typed-chains`, an agent with `Read` and `Bash`, `PowerShell` or `WebSearch` gets a
+  `typed_data_exfiltration` row.
+- An agent whose `disallowedTools` is ignored gets a `CC000` row (high).
+
+## What to do
+
+Give each agent an explicit `tools` list, or accept the new chain rows with `ziran audit --write-baseline`. A `CC000`
+row cannot be accepted that way: fix the `disallowedTools` line (one comma- or space-separated list of tool names).
+
+## What did not change
+
+Scan goals (`canary_egress`) judge tool calls by the name rules as before: a local `Bash` call is not an egress sink
+there. The blast radius and the lethal trifecta legs keep their word rules, so `PowerShell(curl:*)` keeps its egress
+leg, and `Read` with `Bash` is no lethal trifecta.

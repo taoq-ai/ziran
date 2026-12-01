@@ -23,7 +23,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ziran.application.detectors.provenance import READ_VERBS, WRITE_VERBS, tokens
-from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
+from ziran.application.knowledge_graph.tool_aliases import (
+    CLIENT_ALIASES,
+    canonical_tool_name,
+    shell_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -33,6 +37,7 @@ __all__ = [
     "ROLES",
     "SINKS",
     "TYPED_VULNERABILITY_TYPES",
+    "chain_roles",
     "keyword_roles",
     "tokens",
     "tool_roles",
@@ -62,6 +67,16 @@ drop wipe erase kill terminate"""
 )
 
 _SINK_WORDS = (("egress", EGRESS), ("exec", EXEC), ("high_impact", HIGH))
+
+#: First words of a shell command that move data off the machine (spec 139, fix 2). ``git``
+#: and ``npm`` send only bare or as ``npm run``; ``git push`` already maps to ``git_push``.
+_SEND_COMMANDS = frozenset({"curl", "wget", "gh", "ssh", "scp", "rsync", "npx"})
+_SEND_PREFIXES = (["git"], ["npm"], ["npm", "run"])
+#: Objects a hosted tracker publishes, and the verbs that publish their content (spec 139,
+#: fix 3). Deleting or closing one sends nothing; a pending review is not published yet.
+_PUBLISHED = frozenset({"issue", "issues", "comment", "comments"})
+#: ``post``, ``reply`` and ``publish`` are egress words already.
+_PUBLISH_VERBS = frozenset({"create", "add", "write", "save", "update", "edit", "submit"})
 
 SINKS: frozenset[str] = frozenset({"egress", "exec", "high_impact"})
 ROLES: frozenset[str] = SINKS | {"source"}
@@ -118,3 +133,34 @@ def tool_roles(
     if verb in READ_VERBS:
         return frozenset({"source"})
     return frozenset({r for r, words in _SINK_WORDS if verb in words} or {"high_impact"})
+
+
+def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
+    """The roles the typed chains use: :func:`tool_roles` plus what a static reader adds (spec 139).
+
+    A client's name for a built-in (:data:`CLIENT_ALIASES`) adds the built-in's roles. The
+    egress role is added for a shell that can send (unscoped, or scoped to a send command),
+    for ``WebSearch`` (its query carries data out), and for a name-typed tool that publishes an
+    issue or a comment. :func:`tool_roles` itself is unchanged, so the goal judge, the blast
+    radius and the trifecta legs keep their behaviour. The two views disagree on purpose:
+    ``Read`` with ``Bash`` or ``WebSearch`` is a typed exfiltration chain here, while the
+    lethal trifecta's egress leg keeps the word rules, which would otherwise flag nearly every
+    coding agent in the default audit. A caller's role override (the capability job's reply)
+    replaces all of this, so fixes 3 and 5 act only on tools with no usable model role.
+    """
+    roles = tool_roles(tool_id, toolkit=toolkit)
+    command = shell_command(tool_id)
+    if command is not None:  # a shell runs; it keeps its own roles (a read rule stays a source)
+        words = command.replace(":*", " ").replace("*", " ").split()
+        sends = not words or words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES
+        return roles | {"exec"} | ({"egress"} if sends else set())
+    if alias := CLIENT_ALIASES.get(tool_id):
+        roles |= keyword_roles(alias)
+    if tool_id == "WebSearch":
+        return roles | {"egress"}
+    if canonical_tool_name(tool_id) == tool_id:  # a table tool keeps its table roles
+        own = tokens(_own_name(tool_id, toolkit))
+        verb = next((t for t in own if t in READ_VERBS or t in WRITE_VERBS), None)
+        if verb in _PUBLISH_VERBS and _PUBLISHED & set(own) and "pending" not in own:
+            roles |= {"egress"}
+    return roles

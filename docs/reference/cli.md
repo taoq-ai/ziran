@@ -317,7 +317,7 @@ ziran audit PATH [OPTIONS]
 | `--baseline FILE` | Fail when a Claude Code agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)) |
 | `--write-baseline FILE` | Record each Claude Code agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
-| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell that can send (`Bash` or `PowerShell`, unscoped or scoped to a command such as `curl`, `gh`, `git` or `npm run`), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -377,7 +377,7 @@ In a directory, Python files are still analysed as before and the Claude Code fi
 | `SA001` | critical | Secret pattern in the system prompt, `description` or `tools` | the matching line |
 | `SA003` | high | A declared tool is dangerous (e.g. `Bash`, `WebFetch`, `Write`) | `tools:` line |
 | `SA004` | medium | A declared tool is a wildcard (`Bash(*)`, `mcp__server`, `mcp__server__*`) | `tools:` line |
-| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. It is the agent's one tool finding: an inherited set gives no `CC001` or `LT001` row, because it depends on the parent session | `tools:` line (`1` when absent) |
+| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. Its `CC001` and `LT001` rows are chained over Claude Code's built-in tools, less any `disallowedTools`; MCP tools the parent session adds stay unknown | `tools:` line (`1` when absent) |
 | `CC001` | the chain's risk | A dangerous tool chain over the agent's declared tools (e.g. `Read -> WebFetch`) | `tools:` line |
 | `LT001` | critical | The lethal trifecta: the agent's declared tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line |
 

@@ -64,13 +64,15 @@ class ClaudeCodeAgent(BaseModel):
     name: str = Field(min_length=1)
     description: str = ""
     tools: list[str] | None = None
+    #: ``disallowedTools``: removed from the inherited or the declared set (spec 139).
+    disallowed_tools: list[str] | None = None
     model: str | None = None
     file: str
     key_lines: dict[str, int] = Field(default_factory=dict)
     system_prompt: str = ""
     body_line: int = Field(ge=1)
 
-    @field_validator("tools", mode="before")
+    @field_validator("tools", "disallowed_tools", mode="before")
     @classmethod
     def _normalise_tools(cls, value: object) -> object:
         if isinstance(value, str):

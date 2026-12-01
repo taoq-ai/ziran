@@ -24,6 +24,7 @@ from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, NodeTy
 from ziran.application.knowledge_graph.role_typing import (
     SINKS,
     TYPED_VULNERABILITY_TYPES,
+    chain_roles,
     tool_roles,
 )
 from ziran.application.knowledge_graph.tool_aliases import (
@@ -441,7 +442,7 @@ class ToolChainAnalyzer:
         origin: dict[str, str] = {}
         for tid, _ in tool_nodes:
             override = self._role_overrides.get(tid)
-            roles[tid] = tool_roles(tid) if override is None else override
+            roles[tid] = chain_roles(tid) if override is None else override
             if override is not None:
                 origin[tid] = "override"
             else:

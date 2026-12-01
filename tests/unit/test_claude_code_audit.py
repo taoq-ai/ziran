@@ -97,8 +97,9 @@ class TestAgentChains:
         assert chains[0].vulnerability_type == "unrestricted_execution"
         assert chains[0].risk_level == "high"
 
-    def test_an_inherited_tool_set_gives_no_chain(self) -> None:
-        assert agent_chains(_agent(name="generalist")) == []  # spec 099: SA007 reports it
+    def test_an_inherited_tool_set_is_chained_over_the_built_ins(self) -> None:
+        chains = agent_chains(_agent(name="generalist"))  # spec 139 (was none, spec 099)
+        assert ["Read", "WebFetch"] in [c.tools for c in chains]
 
     def test_every_built_in_tool_declared_is_fast(self) -> None:
         start = time.monotonic()
@@ -202,4 +203,5 @@ class TestAuditClaudeCode:
         assert first.agent is None
         assert first.message == "m"
         order = [f.check_id for f in report.findings]
-        assert order == ["CC000", "SA001", "SA007"]  # an inherited set gives no chain (spec 099)
+        assert order[:3] == ["CC000", "SA001", "SA007"]  # then the built-ins' chains (spec 139)
+        assert set(order[3:]) == {"CC001", "LT001"}

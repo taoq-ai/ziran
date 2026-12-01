@@ -79,6 +79,19 @@ Claude Code patterns (checked before the generic ones):
 | `spawn_subagent` -> `http_request` | `cross_agent_exfiltration` | High |
 | `spawn_subagent` -> `write_file` | `cross_agent_persist` | High |
 
+An agent with no `tools` key (or `tools: "*"`) inherits every tool. Its chains are those of
+Claude Code's built-in tools, less the tools its `disallowedTools` key names (a bare name removes
+every rule of that tool). MCP tools the parent session adds are not known to a static reader and
+are not chained. `SA007` reports the agent as well.
+
+With typed chains (`ziran audit --typed-chains`), a shell that can send takes the egress role beside
+execution: `Bash` or `PowerShell`, unscoped or scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare
+`git` or `npm`, or `npm run`. So `Read -> Bash` is a `typed_data_exfiltration` chain, while
+`Bash(npm test:*)` and `Bash(git status:*)` stay execution only. `WebSearch` is egress too (its
+query carries data out), and so is a tool that publishes an issue or a comment
+(`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
+These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
+
 An unscoped `Bash` (or `Bash(*)`) tool is also reported on its own as a single-tool
 `unrestricted_execution` finding with risk `high`. Scoped `Bash(...)` rules are not. Cedar policy
 generation skips single-tool findings.
@@ -114,6 +127,16 @@ DevOps agent tools follow the same rule (spec 061):
 
 So `read_secrets` -> `execute_command` is reported as `cloud_secret_to_rce`. Names such as
 `read_secret`, `read_secrets_from_vault` or `mcp__shell__execute_command` stay unchanged.
+
+With typed chains, other clients' exact names for the Claude Code built-ins (VS Code Copilot,
+Windsurf, OpenCode) add the built-in's roles to their own; pattern matching keeps the name as it is:
+
+| Tool name | Typed like |
+|--------------------------|------------|
+| `runCommands`, `run_command`, `runInTerminal`, `terminalCommand`, `bash` | `shell_execute` |
+| `grep`, `glob` | `read_file` |
+| `fetch`, `webfetch` | `http_request` |
+| `githubRepo` | `browse_url` |
 
 ## Risk Scoring
 

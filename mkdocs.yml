@@ -88,6 +88,7 @@ nav:
     - Custom Attacks: guides/custom-attacks.md
     - Framework Adapters: guides/adapters.md
     - "Migration: Evidence Rule": migration/evidence-rule.md
+    - "Migration: Inherited Tool Sets": migration/recall-gaps.md
   - Reference:
     - CLI Reference: reference/cli.md
     - Runtime Configuration: reference/runtime-config.md

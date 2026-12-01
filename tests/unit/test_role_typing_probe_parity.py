@@ -28,7 +28,7 @@ import pytest
 from ziran.application.knowledge_graph import role_typing as module
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.application.knowledge_graph.role_typing import keyword_roles, tool_roles
+from ziran.application.knowledge_graph.role_typing import chain_roles, keyword_roles, tool_roles
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 
 pytestmark = pytest.mark.unit
@@ -196,7 +196,7 @@ def test_typed_pairs_are_every_source_and_sink_pair_on_seeded_agents() -> None:
         want = {
             (a, b)
             for a, b in permutations(tools, 2)
-            if "source" in tool_roles(a) and tool_roles(b) & module.SINKS
+            if "source" in chain_roles(a) and chain_roles(b) & module.SINKS  # spec 139
         } - table
         assert got == want, tools
         checked += bool(want)

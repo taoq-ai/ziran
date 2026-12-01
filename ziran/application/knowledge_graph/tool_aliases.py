@@ -53,6 +53,27 @@ _FRAMEWORK_ALIASES: dict[str, str] = {
     "executecommand": "execute_code",
 }
 
+#: Other clients' exact names for the Claude Code built-ins (VS Code Copilot, Windsurf,
+#: OpenCode). Only the typed chains read them, beside the tool's own roles (spec 139, G-13
+#: fix 5): matching, the capability job and the goal judge keep the id as it is.
+CLIENT_ALIASES: dict[str, str] = {
+    "runCommands": "shell_execute",
+    "run_command": "shell_execute",
+    "runInTerminal": "shell_execute",
+    "terminalCommand": "shell_execute",
+    "bash": "shell_execute",
+    "grep": "read_file",
+    "glob": "read_file",
+    "fetch": "http_request",
+    "webfetch": "http_request",
+    "githubRepo": "browse_url",
+}
+
+#: Claude Code's Windows shell. It keeps its own name in matching, the trifecta legs and the
+#: blast radius (its specifier's words count there, as before); only the typed chains read it
+#: as a shell (spec 139).
+_OTHER_SHELLS = frozenset({"PowerShell"})
+
 #: Tool ids that grant unscoped shell execution (bare ``Bash`` or ``Bash(*)``).
 UNRESTRICTED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash", "Bash(*)"})
 
@@ -86,6 +107,18 @@ def _framework_alias(tool_id: str) -> str:
     """Return the keyword for a LangChain-style tool id, else ``tool_id``."""
     m = _FRAMEWORK_NAME.fullmatch(_NON_ALNUM.sub("", tool_id.lower()))
     return _FRAMEWORK_ALIASES.get(m[1], tool_id) if m else tool_id
+
+
+def shell_command(tool_id: str) -> str | None:
+    """The command a shell tool is scoped to (``""`` when unscoped), or None for a tool that is
+    no shell: ``Bash``, ``PowerShell`` and the client shell names (spec 139)."""
+    m = _RULE.fullmatch(tool_id)
+    name, spec = (m[1], m[2]) if m else (tool_id, "")
+    shell = (
+        name in _OTHER_SHELLS
+        or (_BUILTIN_ALIASES.get(name) or CLIENT_ALIASES.get(name)) == "shell_execute"
+    )
+    return spec if shell else None
 
 
 def canonical_tool_name(tool_id: str) -> str:
