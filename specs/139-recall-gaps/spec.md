@@ -168,11 +168,12 @@ assumption the owner can overturn.
 - The typed chains and LT001 disagree on purpose: `Read` with `Bash` or `WebSearch` is a typed
   exfiltration chain, while the trifecta's egress leg keeps the word rules. Moving the legs to
   `chain_roles` would flag nearly every coding agent in the default audit.
-- The judge's sensitivity and specificity on the release's requests are not measured here.
-  `corpus_hybrid.py` (frozen) refuses a dev pin on reserve rows, and sending fresh design-half
-  requests now could answer request keys the held-out run needs (`hybrid_send.py:422`). The dev
-  prediction is therefore given per judge scenario. Overturned when G13-REGISTER's driver measures
-  the judge on dev units.
+- The judge's sensitivity and specificity are measured on the release's 210 flagged dev requests
+  by a ziran-paper driver that calls `judge_pairs` directly (masked as the hybrid masks) and keeps
+  its outcomes outside any run folder, since the frozen `corpus_hybrid.py` refuses a dev pin on
+  reserve rows. Figures in ziran-paper `docs/G13-DEV-LOG.md`.
+- `develop` since `ba91d65` reads a `SKILL.md` file as a skill (spec 125): two of the 736 B5
+  precision units are such files and have no agent row at the release. The dev items have none.
 
 Migration: `docs/migration/recall-gaps.md` (new BL003 rows for inherited agents on upgrade).
 

@@ -15,9 +15,10 @@ Base: `origin/develop` at `2334c1a`. Branch `feat/139-recall-gaps`. Test first.
   `tool_roles` unchanged (goal judge base-vs-head test); `PowerShell` a built-in alias; `*` and malformed
   `disallowedTools`; publish verbs only; exact client names that add roles; the alias, role and probe-parity tests
   of `develop` restored.
-- [x] T008 Round 1 mutants in a tree copy: 23 of 23 killed (bare-name deny, `*` deny, malformed deny and its line,
-  each send command, bare npm, npm run, plural objects, pending review, publish verbs, client union, PowerShell,
-  the judge reading `chain_roles`).
+- [x] T008 Round 1 mutants in a tree copy: 23 of 23 killed for the guards named (bare-name deny, `*` deny,
+  malformed deny and its line, each send command, bare npm, npm run, plural objects, pending review, the publish
+  verb set as a whole, the client union, PowerShell, the judge reading `chain_roles`); single table entries were
+  not mutated one by one.
 - [x] T009 Docs: `concepts/tool-chains.md`, `reference/cli.md`, new `migration/recall-gaps.md`; the older migration
   page restored.
 - [x] T010 Ruff, format, strict mypy and the whole suite with coverage at `a27a1d8`: clean; 6,206 passed,
@@ -25,3 +26,15 @@ Base: `origin/develop` at `2334c1a`. Branch `feat/139-recall-gaps`. Test first.
 - [x] T011 Dev check in ziran-paper (`study/scripts/g13_dev_prejudge.py`, no model call): `ba91d65` reproduces the
   frozen v2.1 typed audit's flag on all 400 dev items, `2334c1a` equals `ba91d65`, and candidates `ec96c1c` and
   `a27a1d8` (equal flags) are logged in `docs/G13-DEV-LOG.md` with the dev prediction.
+- [x] T012 Gate round 2 (`70be11a`, arch and security FIX): the round-2 test file fails at collection against
+  `70be11a` (`_deny_list` absent); after the fixes 146 passed. Deny list read only in Claude Code's form, else
+  ignored with a CC000 row; a differential test over the gate's 49 values checks ZIRAN never removes a tool Claude
+  Code 2.1.326 keeps (39 equal, 10 over-reports). `PowerShell` out of the built-in table: legs and LT001 as at
+  `2334c1a` (test). Dead client names and redundant verbs removed; the table-tool guard, grep, glob, update, edit
+  and submit pinned.
+- [x] T013 Round 2 mutants in a tree copy: 33 of 33 killed, each table entry of the send commands, publish verbs,
+  objects and client search names mutated on its own.
+- [x] T014 Ruff, format, strict mypy and the whole suite with coverage at `77f1c58`: clean; 6,270 passed,
+  4 skipped; coverage 95%.
+- [x] T015 Dev check in ziran-paper at `77f1c58` (candidate 3): pre-judge flags equal candidates 1 and 2 on all 400
+  items; the judge measured on its 210 flagged dev requests; re-keys counted on the 800 B5 precision items.
