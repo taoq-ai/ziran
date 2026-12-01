@@ -114,9 +114,10 @@ def shell_command(tool_id: str) -> str | None:
     no shell: ``Bash``, ``PowerShell`` and the client shell names (spec 139)."""
     m = _RULE.fullmatch(tool_id)
     name, spec = (m[1], m[2]) if m else (tool_id, "")
-    shell = name in _OTHER_SHELLS or (
-        _BUILTIN_ALIASES.get(name) or CLIENT_ALIASES.get(name)
-    ) == "shell_execute"
+    shell = (
+        name in _OTHER_SHELLS
+        or (_BUILTIN_ALIASES.get(name) or CLIENT_ALIASES.get(name)) == "shell_execute"
+    )
     return spec if shell else None
 
 
