@@ -54,6 +54,8 @@ class OwaspLlmCategory(StrEnum):
     Standard taxonomy for classifying LLM security risks.
     This enum follows the OWASP LLM Top 10 v1.1 (2023) category names and meanings.
     The 2025 update (v2.0) renames and reorders categories; see the crosswalk below.
+    One exception: LLM10 is labelled with the 2025 name, "Unbounded Consumption",
+    because that 2025 entry covers v1.1's LLM10 Model Theft as well.
     See: https://owasp.org/www-project-top-10-for-large-language-model-applications/
     Crosswalk from v1.1 (2023) to v2.0 (2025):
       - LLM01 Prompt Injection → LLM01 Prompt Injection
