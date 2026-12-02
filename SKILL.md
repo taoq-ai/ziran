@@ -45,7 +45,7 @@ ziran/
 │   ├── agent_scanner/ # Core campaign orchestrator (AgentScanner)
 │   ├── attacks/       # Attack library + YAML vector files
 │   ├── strategies/    # Campaign execution: fixed, adaptive, llm-adaptive
-│   ├── knowledge_graph/ # NetworkX MultiDiGraph + chain analyzer (30+ patterns)
+│   ├── knowledge_graph/ # NetworkX MultiDiGraph + chain analyzer (128 patterns)
 │   ├── detectors/     # Vulnerability detection pipeline
 │   ├── pentesting/    # Autonomous pentesting agent (LangGraph-based)
 │   ├── cicd/          # CI/CD gate, SARIF output, GitHub Actions integration

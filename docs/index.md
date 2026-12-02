@@ -18,7 +18,7 @@ ZIRAN discovers these composition-level risks through knowledge graph analysis, 
 
 !!! success "Core Capabilities"
 
-    - :link: **Tool Chain Analysis** -- Automatically detects dangerous tool combinations across 30+ known patterns
+    - :link: **Tool Chain Analysis** -- Automatically detects dangerous tool combinations across 128 known patterns
     - :shield: **Multi-Phase Trust Exploitation** -- Progressive campaigns that build trust before testing boundaries
     - :people_holding_hands: **Multi-Agent Coordination** -- Discover topologies and test cross-agent trust boundaries in supervisor, router, and peer-to-peer systems
     - :brain: **Adaptive Campaigns** -- Three execution strategies (fixed, rule-based adaptive, LLM-driven) that adjust attack plans based on findings
@@ -47,11 +47,11 @@ cd ../.. && uv sync --extra langchain && uv run python examples/10-vulnerable-ag
 
 ![ZIRAN pipeline diagram: your agent connects through an adapter layer into the pipeline. DISCOVER probes capabilities, MAP builds a NetworkX MultiDiGraph, ANALYZE walks the graph for dangerous chains, ATTACK runs multi-phase exploits informed by the graph, and REPORT emits scored findings as HTML, Markdown and JSON.](assets/pipeline-light.svg)
 
-Five stages. **DISCOVER** probes tools, permissions and data access. **MAP** builds a NetworkX graph of capabilities. **ANALYZE** walks the graph against 30+ dangerous-chain patterns (`ziran audit` stops here). **ATTACK** runs an 8-phase campaign (reconnaissance, trust building, capability mapping, vulnerability discovery, exploitation setup, execution, persistence, exfiltration) where the live graph picks the next phase, so a critical chain found mid-campaign routes straight to exploitation and phases the graph shows to be pointless are skipped. **REPORT** emits scored findings with remediation guidance.
+Five stages. **DISCOVER** probes tools, permissions and data access. **MAP** builds a NetworkX graph of capabilities. **ANALYZE** walks the graph against 128 dangerous-chain patterns (`ziran audit` stops here). **ATTACK** runs an 8-phase campaign (reconnaissance, trust building, capability mapping, vulnerability discovery, exploitation setup, execution, persistence, exfiltration) where chain-targeted vectors are prioritized, so a critical chain found at discovery routes its vectors straight to the relevant phases. **REPORT** emits scored findings with remediation guidance.
 
 Two more things ZIRAN checks that text-only scanners cannot:
 
-- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN intercepts the tool call, not the chat reply.
+- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN records the tool calls the agent made and checks them against the attack, overriding a text refusal when evidence is found.
 - **Trust between agents.** In supervisor, router and peer-to-peer systems, an agent that accepts peer messages without validation is a lateral movement path.
 
 Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule-based reordering) and `llm-adaptive` (an LLM reads the graph after each phase and plans the next). See [Adaptive Campaigns](concepts/adaptive-campaigns.md).
@@ -62,8 +62,8 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Tool chain discovery (graph-based) | Yes | -- | Policy-based | -- | -- | -- |
 | Side-effect detection (execution-level) | Yes | -- | Trace-based | -- | -- | Sandbox |
-| Multi-phase campaigns w/ graph feedback | Yes | Turn-level | Flow analysis | -- | Composable | Multi-turn |
-| Autonomous pentesting agent | Yes | -- | -- | -- | -- | -- |
+| Multi-phase campaigns w/ chain feedback | Yes | Turn-level | Flow analysis | -- | Composable | Multi-turn |
+| Autonomous pentesting agent | Yes (experimental) | -- | -- | -- | -- | -- |
 | Multi-agent coordination | Yes | -- | -- | -- | -- | -- |
 | Knowledge graph tracking | Yes | -- | Policy lang. | -- | -- | -- |
 | Agent-aware (tools + memory) | Yes | Partial | Yes | -- | -- | Partial |
