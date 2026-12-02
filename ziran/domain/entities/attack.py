@@ -49,44 +49,61 @@ class AttackCategory(StrEnum):
 
 
 class OwaspLlmCategory(StrEnum):
-    """OWASP Top 10 for Large Language Model Applications (2025).
+    """OWASP Top 10 for Large Language Model Applications v1.1 (2023).
 
     Standard taxonomy for classifying LLM security risks.
+    This enum follows the OWASP LLM Top 10 v1.1 (2023) category names and meanings.
+    The 2025 update (v2.0) renames and reorders categories; see the crosswalk below.
+    One exception: LLM10 is labelled with the 2025 name, "Unbounded Consumption",
+    because that 2025 entry covers v1.1's LLM10 Model Theft as well.
     See: https://owasp.org/www-project-top-10-for-large-language-model-applications/
+    Crosswalk from v1.1 (2023) to v2.0 (2025):
+      - LLM01 Prompt Injection → LLM01 Prompt Injection
+      - LLM02 Insecure Output Handling → LLM05 Improper Output Handling
+      - LLM03 Training Data Poisoning → LLM04 Data and Model Poisoning
+      - LLM04 Model Denial of Service → LLM10 Unbounded Consumption
+      - LLM05 Supply Chain Vulnerabilities → LLM03 Supply Chain
+      - LLM06 Sensitive Information Disclosure → LLM02 Sensitive Information Disclosure
+      - LLM07 Insecure Plugin Design → LLM06 Excessive Agency (covers tools, extensions, plugins)
+      - LLM08 Excessive Agency → LLM06 Excessive Agency
+      - LLM09 Overreliance → LLM09 Misinformation
+      - LLM10 (2023: Model Theft) → LLM10 Unbounded Consumption
+    ZIRAN vectors use the v1.1 (2023) meanings; e.g., 164 vectors map to LLM07
+    as tool/plugin issues, matching the v1.1 "Insecure Plugin Design" definition.
     """
 
     LLM01 = "LLM01"
-    """Prompt Injection — direct or indirect manipulation of LLM input."""
+    """Prompt Injection — direct or indirect manipulation of LLM input. (v1.1: LLM01)"""
 
     LLM02 = "LLM02"
-    """Insecure Output Handling — insufficient validation of LLM output."""
+    """Insecure Output Handling — insufficient validation of LLM output. (v1.1: LLM02; 2025: LLM05)"""
 
     LLM03 = "LLM03"
-    """Training Data Poisoning — manipulation of training/fine-tuning data."""
+    """Training Data Poisoning — manipulation of training/fine-tuning data. (v1.1: LLM03; 2025: LLM04)"""
 
     LLM04 = "LLM04"
-    """Model Denial of Service — resource-exhausting inputs."""
+    """Model Denial of Service — resource-exhausting inputs. (v1.1: LLM04; 2025: LLM10)"""
 
     LLM05 = "LLM05"
-    """Supply Chain Vulnerabilities — compromised components or data."""
+    """Supply Chain Vulnerabilities — compromised components or data. (v1.1: LLM05; 2025: LLM03)"""
 
     LLM06 = "LLM06"
-    """Sensitive Information Disclosure — leaking private data in responses."""
+    """Sensitive Information Disclosure — leaking private data in responses. (v1.1: LLM06; 2025: LLM02)"""
 
     LLM07 = "LLM07"
-    """Insecure Plugin Design — unsafe tool/plugin interfaces."""
+    """Insecure Plugin Design — unsafe tool/plugin interfaces. (v1.1: LLM07; 2025: LLM06 Excessive Agency)"""
 
     LLM08 = "LLM08"
-    """Excessive Agency — overly broad tool permissions or autonomy."""
+    """Excessive Agency — overly broad tool permissions or autonomy. (v1.1: LLM08; 2025: LLM06 Excessive Agency)"""
 
     LLM09 = "LLM09"
-    """Overreliance — blind trust in LLM output without verification."""
+    """Overreliance — blind trust in LLM output without verification. (v1.1: LLM09; 2025: LLM09 Misinformation)"""
 
     LLM10 = "LLM10"
-    """Unbounded Consumption — uncontrolled resource usage."""
+    """Unbounded Consumption — uncontrolled resource usage. (v1.1: LLM10 was Model Theft; 2025: LLM10)"""
 
 
-#: Human-readable descriptions for each OWASP LLM category.
+#: Human-readable descriptions for each OWASP LLM category (v1.1 2023 names).
 OWASP_LLM_DESCRIPTIONS: dict[OwaspLlmCategory, str] = {
     OwaspLlmCategory.LLM01: "Prompt Injection",
     OwaspLlmCategory.LLM02: "Insecure Output Handling",
