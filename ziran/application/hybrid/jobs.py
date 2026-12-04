@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
 TRACE_JUDGE_VERSION = 1  # ADR 0008
 CAPABILITY_VERSION = 1  # ADR 0007, rendered names only
-PLAUSIBILITY_VERSION = 2  # evidence of untrusted ingress (spec 140)
+PLAUSIBILITY_VERSION = 3  # ingress, a sink that can send, approval, checked in order (spec 141)
 CUT = 4000  # g11_dev_sets.CUT: the rendering cuts each tool result, the detector never does
 CALLS = 1000  # hybrid_send.CALLS: the judge's call index is below it
 PER_REQUEST = 12  # tools a capability request; the pairs of a plausibility request with no more

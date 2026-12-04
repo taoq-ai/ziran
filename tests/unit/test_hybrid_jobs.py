@@ -74,7 +74,7 @@ def test_shipped_prompts_have_the_registered_bytes(job: str, version: int) -> No
 
 @pytest.mark.unit
 def test_the_jobs_use_the_registered_versions() -> None:
-    assert (TRACE_JUDGE_VERSION, CAPABILITY_VERSION, PLAUSIBILITY_VERSION) == (1, 1, 2)
+    assert (TRACE_JUDGE_VERSION, CAPABILITY_VERSION, PLAUSIBILITY_VERSION) == (1, 1, 3)
 
 
 # ── Trace judge: renderer ────────────────────────────────────────────

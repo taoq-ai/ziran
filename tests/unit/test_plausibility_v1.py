@@ -72,9 +72,13 @@ def _reply(*answers: tuple[str, str]) -> str:
     return json.dumps({"pairs": [{"answer": a, "reason": r} for a, r in answers]})
 
 
-def test_the_active_prompt_requires_evidence_of_untrusted_ingress() -> None:
-    assert "all four" in _prompt().text
-    assert "Identify a concrete untrusted input" in _prompt().text
+def test_the_active_prompt_checks_ingress_then_the_sink_then_approval() -> None:
+    text = _prompt().text
+    assert "all four" in text
+    order = [text.index(f"Check {n}: {name}") for n, name in enumerate(
+        ("outside content", "a sink that can send", "approval and confinement"), 1)]
+    assert order == sorted(order)
+    assert "What its tools could read is not evidence." in text
 
 
 # ── A3: which 12 pairs ───────────────────────────────────────────────
