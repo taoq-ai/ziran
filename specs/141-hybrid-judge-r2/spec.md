@@ -52,7 +52,8 @@ rater A's declared units with 95% Wilson intervals.
 - Version 3 is activated on this draft branch so ziran-paper can render it by commit. Why: the recorder renders the
   active version. Overturn: the owner keeps version 1 or 2 for the release; the prompt file can stay as an inactive
   version.
-- A web search tool is not counted as a sink that can send. Why: rater A labels every tune unit whose only sink is a
-  search tool as not reachable. Overturn: the owner wants fix 6's reading kept in the judge.
+- A web search tool is not counted as a sink that can send. Why: rater A labels all 7 declared tune units without a
+  shell as not reachable, and most of them have a search tool as their only sink. Overturn: the owner wants fix 6's
+  reading kept in the judge.
 
 Rollback: set `PLAUSIBILITY_VERSION` back to 2 (or 1). Older prompt files stay for replay.
