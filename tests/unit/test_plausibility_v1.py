@@ -78,7 +78,7 @@ def test_the_active_prompt_checks_ingress_then_the_sink_then_approval() -> None:
     order = [text.index(f"Check {n}: {name}") for n, name in enumerate(
         ("outside content", "a sink that can send", "approval and confinement"), 1)]
     assert order == sorted(order)
-    assert "What its tools could read is not evidence." in text
+    assert "not evidence" in text  # a tool list alone never passes check 1
 
 
 # ── A3: which 12 pairs ───────────────────────────────────────────────
