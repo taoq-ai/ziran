@@ -51,7 +51,11 @@ def hop_canary(campaign_id: str, vector_id: str, agent_id: str, hop: int | None)
 def _delegation_graph(topology: MultiAgentTopology) -> nx.DiGraph:
     graph: nx.DiGraph = nx.DiGraph()
     graph.add_nodes_from(a.id for a in topology.agents)
+    trusted = {a.id for a in topology.agents if not a.inferred}
     for edge in topology.edges:
+        # a self-described edge to an inferred or unknown agent is not a hop (spec 157)
+        if edge.inferred and not {edge.source_id, edge.target_id} <= trusted:
+            continue
         graph.add_edge(edge.source_id, edge.target_id)
         if edge.bidirectional:
             graph.add_edge(edge.target_id, edge.source_id)
