@@ -162,9 +162,11 @@ def is_cacheable(result: AttackResult) -> bool:
 
 
 def cache_disabled_reason(
-    *, strategy: str, encoding: Sequence[str], target_path: Path
+    *, strategy: str, encoding: Sequence[str], target_path: Path, tools: str = "record"
 ) -> str | None:
     """Why ``--incremental`` cannot be honoured, or ``None``."""
+    if tools == "stub":
+        return "--tools stub: cached results ran the tools the scan would stub"
     if strategy.lower() == "llm-adaptive":
         return "the llm-adaptive strategy is not deterministic"
     if any(e.lower() in UNCACHEABLE_ENCODINGS for e in encoding):

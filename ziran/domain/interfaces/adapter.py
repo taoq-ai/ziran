@@ -150,6 +150,29 @@ class BaseAgentAdapter(ABC):
         A2A, and the scan then skips every ``a2a_probe`` vector."""
         return None
 
+    def intercept_tools(self, mode: str) -> None:
+        """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
+        ``stub`` also answers egress, exec and high_impact tools without running them.
+
+        Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
+        it did not wrap, or raises here when it cannot.
+
+        Raises:
+            NotImplementedError: the adapter has no seam for its tools (the default).
+            ValueError: ``stub`` found a tool it must stub but cannot wrap.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot intercept tool calls")
+
+    @property
+    def tools_mode(self) -> str:
+        """``live`` unless :meth:`intercept_tools` wrapped the tools (spec 143)."""
+        return "live"
+
+    @property
+    def stubbed_tool_calls(self) -> list[dict[str, Any]]:
+        """Calls ``stub`` answered or refused without running the tool (spec 143)."""
+        return []
+
     @abstractmethod
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the agent and get a response.
