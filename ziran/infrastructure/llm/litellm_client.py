@@ -111,6 +111,8 @@ class LiteLLMClient(BaseLLMClient):
             "messages": messages,
             "temperature": temperature if temperature is not None else self.config.temperature,
             "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
+            # Models that reject a param (Claude 5.5 takes only temperature=1) get it dropped.
+            "drop_params": True,
         }
 
         if self._api_key:
@@ -186,6 +188,8 @@ class LiteLLMClient(BaseLLMClient):
             "messages": messages,
             "temperature": temperature if temperature is not None else self.config.temperature,
             "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
+            # Models that reject a param (Claude 5.5 takes only temperature=1) get it dropped.
+            "drop_params": True,
             "stream": True,
         }
 
