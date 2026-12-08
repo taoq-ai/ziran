@@ -16,7 +16,11 @@ JOBS: dict[str, Any] = WORKFLOW["jobs"]
 PINNED = re.compile(r"^actions/(download-artifact|attest)@[0-9a-f]{40}$")
 SHA_PINNED_LINE = re.compile(r"^\s*(- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$")
 
-IDENTITY_REGEXP = r"^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml@refs/"
+IDENTITY_REGEXP = (
+    r"^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml"
+    r"@refs/(heads/main|tags/v[^/]+)$"
+)
+ISSUER = "--certificate-oidc-issuer https://token.actions.githubusercontent.com"
 
 pytestmark = pytest.mark.unit
 
@@ -92,7 +96,11 @@ def test_sign_job_signs_every_release_file_with_pinned_cosign() -> None:
     assert "cosign sign-blob --yes --bundle" in runs and ".sigstore.json" in runs
     assert "dist/*" in runs and "sbom/*.cdx.json" in runs
     # the job checks its own bundles with the SECURITY.md identity before anything publishes
-    assert "cosign verify-blob" in runs and IDENTITY_REGEXP in runs
+    assert "cosign verify-blob --bundle" in runs and ISSUER in runs
+    assert f"--certificate-identity-regexp '{IDENTITY_REGEXP}'" in runs
+    # a swallowed failure would publish files whose bundles do not verify
+    assert not re.search(r"\|\||\bset \+e\b|continue-on-error", runs)
+    assert not any(s.get("continue-on-error") for s in JOBS["sign"]["steps"])
     assert [w["name"] for w in _with("sign", "actions/upload-artifact@")] == ["sigstore"]
 
 
@@ -105,7 +113,24 @@ def test_security_policy_shows_cosign_verify() -> None:
     policy = (Path(__file__).parents[2] / "SECURITY.md").read_text()
     assert "cosign verify-blob" in policy and "--bundle" in policy
     assert f"--certificate-identity-regexp '{IDENTITY_REGEXP}'" in policy
-    assert "--certificate-oidc-issuer https://token.actions.githubusercontent.com" in policy
+    assert ISSUER in policy
+
+
+@pytest.mark.parametrize(
+    ("ref", "verifies"),
+    [
+        ("refs/tags/v0.46.0", True),
+        ("refs/tags/v1.0.0rc1", True),
+        ("refs/heads/main", True),
+        ("refs/heads/develop", False),
+        ("refs/heads/main-evil", False),
+        ("refs/pull/12/merge", False),
+        ("refs/tags/v1/x", False),
+    ],
+)
+def test_identity_regexp_accepts_only_tags_and_main(ref: str, verifies: bool) -> None:
+    san = f"https://github.com/taoq-ai/ziran/.github/workflows/release.yml@{ref}"
+    assert bool(re.search(IDENTITY_REGEXP, san)) is verifies
 
 
 def test_readme_badge_links_to_the_verify_section() -> None:

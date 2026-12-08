@@ -67,7 +67,7 @@ release. Verify the wheel with its bundle:
 gh release download v<version> --repo taoq-ai/ziran --pattern '*.whl.sigstore.json'
 cosign verify-blob ziran-dist/ziran-<version>-py3-none-any.whl \
   --bundle ziran-<version>-py3-none-any.whl.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml@refs/' \
+  --certificate-identity-regexp '^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml@refs/(heads/main|tags/v[^/]+)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

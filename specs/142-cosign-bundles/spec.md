@@ -63,6 +63,7 @@ Signing container images, keyed signatures, SLSA level claims, changing the `att
   `id-token: write`; `attest` also keeps its no-`run`-step rule. Overturn: the owner wants one job.
 - The installer's default cosign (v3.1.5 at v4.1.4) is used. Why: its bundles are the Sigstore
   bundle format `verify-blob --bundle` reads. Overturn: a cosign v3 bundle that fails to verify.
-- The identity regexp ends at `@refs/`, accepting tag pushes and `workflow_dispatch` re-runs. Why:
-  both are legitimate release paths; the issuer and workflow path still pin the signer.
-  Overturn: the owner wants tag refs only.
+- The identity regexp ends in `@refs/(heads/main|tags/v[^/]+)$`, accepting tag pushes and
+  `workflow_dispatch` re-runs from `main`, and refusing any other branch or a pull ref. Why: those
+  two are the release paths (gate review on cc74203). Overturn: the owner wants tag refs only, or
+  dispatches releases from another branch.

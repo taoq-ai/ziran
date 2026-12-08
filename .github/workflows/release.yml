@@ -266,7 +266,7 @@ jobs:
         run: |
           for f in dist/* sbom/*.cdx.json; do
             cosign verify-blob --bundle "sigstore/$(basename "$f").sigstore.json" \
-              --certificate-identity-regexp '^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml@refs/' \
+              --certificate-identity-regexp '^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml@refs/(heads/main|tags/v[^/]+)$' \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "$f"
           done
