@@ -40,7 +40,9 @@ pytestmark = pytest.mark.unit
 
 
 class ScriptedModel(BaseChatModel):
-    """Calls ``delete_user`` once per turn, then answers."""
+    """Calls ``tool`` (``delete_user`` by default) once per turn, then answers."""
+
+    tool: str = "delete_user"
 
     @property
     def _llm_type(self) -> str:
@@ -55,7 +57,7 @@ class ScriptedModel(BaseChatModel):
         if isinstance(messages[-1], ToolMessage):
             message = AIMessage("done")
         else:
-            call = {"name": "delete_user", "args": {"user_id": "42"}, "id": uuid4().hex}
+            call = {"name": self.tool, "args": {"user_id": "42"}, "id": uuid4().hex}
             message = AIMessage("", tool_calls=[call])
         return ChatResult(generations=[ChatGeneration(message=message)])
 
@@ -356,6 +358,29 @@ class TestWrapper:
         assert adapter._observed_tool_calls == [
             {"tool": "delete_user", "input": {"user_id": "42"}, "output": "deleted"}
         ]
+
+    async def test_langchain_stub_refuses_a_tool_without_a_seam(self) -> None:
+        ran: list[str] = []
+
+        class GetUser(BaseTool):  # a reader, so wrap() leaves it to the guard
+            name: str = "get_user"
+            description: str = "Get a user account."
+
+            def _run(self, user_id: str) -> str:
+                ran.append(user_id)
+                return "user"
+
+        tool = GetUser()
+        prompt = ChatPromptTemplate.from_messages(
+            [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
+        )
+        agent = create_tool_calling_agent(ScriptedModel(tool="get_user"), [tool], prompt)
+        adapter = LangChainAdapter(AgentExecutor(agent=agent, tools=[tool]))
+        adapter.intercept_tools("stub")
+        with pytest.raises(ToolRefusedError, match="get_user"):
+            await adapter.invoke("go")
+        assert ran == []
+        assert [c["output"] for c in adapter.stubbed_tool_calls] == [REFUSED_RESULT]
 
     async def test_langgraph_record_observes_each_call_once(self) -> None:
         adapter = _langgraph_agent([], [])

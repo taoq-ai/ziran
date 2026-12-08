@@ -641,8 +641,7 @@ def scan(
         )
         return
 
-    tools = tools.lower()
-    try:  # spec 143: wrap the tools before the scanner discovers them
+    try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
         if tools != "live":
             adapter.intercept_tools(tools)
     except NotImplementedError:
