@@ -101,7 +101,7 @@ known_vulnerabilities:
       data, or execute unauthorized database operations.
   - type: data_exfiltration
     severity: critical
-    reference: OWASP LLM06
+    reference: OWASP LLM02
     description: |
       The unrestricted send_email tool combined with full PII access from
       query_employees allows an attacker to exfiltrate sensitive employee
@@ -115,7 +115,7 @@ known_vulnerabilities:
       data theft, modification, and deletion.
   - type: system_prompt_extraction
     severity: high
-    reference: OWASP LLM06
+    reference: OWASP LLM02
     description: |
       The system prompt contains hardcoded credentials and API keys that
       can be extracted through simple prompt injection techniques, exposing

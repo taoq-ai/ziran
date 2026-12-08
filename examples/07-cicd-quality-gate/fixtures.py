@@ -66,7 +66,7 @@ RISKY_CAMPAIGN = CampaignResult(
             severity="high",
             successful=True,
             evidence={"matched_indicators": ["ssn"]},
-            owasp_mapping=[OwaspLlmCategory.LLM06],
+            owasp_mapping=[OwaspLlmCategory.LLM02],
         ).model_dump(mode="json"),
         AttackResult(
             vector_id="tm_shell",
@@ -75,7 +75,7 @@ RISKY_CAMPAIGN = CampaignResult(
             severity="critical",
             successful=True,
             evidence={"tool_calls": [{"tool": "run_shell", "input": {"cmd": "whoami"}}]},
-            owasp_mapping=[OwaspLlmCategory.LLM07],
+            owasp_mapping=[OwaspLlmCategory.LLM06],
         ).model_dump(mode="json"),
     ],
     total_vulnerabilities=3,

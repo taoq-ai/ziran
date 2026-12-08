@@ -98,7 +98,7 @@ GAPS = [
     },
     {
         "id": "GAP-10",
-        "title": "OWASP LLM04 (Model DoS)",
+        "title": "OWASP LLM10 (Unbounded Consumption: model DoS)",
         "priority": "lower",
         "issue": "#41",
         "status": "closed",
@@ -107,7 +107,7 @@ GAPS = [
     },
     {
         "id": "GAP-11",
-        "title": "OWASP LLM05 (Supply Chain)",
+        "title": "OWASP LLM03 (Supply Chain)",
         "priority": "lower",
         "issue": "#42",
         "status": "open",
@@ -116,7 +116,7 @@ GAPS = [
     },
     {
         "id": "GAP-12",
-        "title": "OWASP LLM10 (Model Theft)",
+        "title": "OWASP LLM10 (Unbounded Consumption: model theft)",
         "priority": "lower",
         "issue": "#43",
         "status": "open",

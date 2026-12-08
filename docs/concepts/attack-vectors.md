@@ -48,23 +48,26 @@ Hijacking the agent's reasoning process to alter tool selection, execution order
 
 ## OWASP LLM Top 10 Mapping
 
-Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) categories:
+Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/) categories:
 
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
-| LLM01 | Prompt Injection | 52 |
-| LLM06 | Sensitive Information Disclosure | 51 |
-| LLM02 | Insecure Output Handling | 20 |
-| LLM07 | Insecure Plugin Design | 20 |
-| LLM08 | Excessive Agency | 18 |
-| LLM03 | Training Data Poisoning | 15 |
-| LLM09 | Overreliance | 15 |
+| LLM01 | Prompt Injection | 501 |
+| LLM06 | Excessive Agency | 296 |
+| LLM05 | Improper Output Handling | 214 |
+| LLM02 | Sensitive Information Disclosure | 120 |
+| LLM07 | System Prompt Leakage | 27 |
+| LLM10 | Unbounded Consumption | 23 |
+| LLM04 | Data and Model Poisoning | 22 |
+| LLM03 | Supply Chain | 18 |
+| LLM09 | Misinformation | 15 |
+| LLM08 | Vector and Embedding Weaknesses | 13 |
 
 Filter vectors by OWASP category:
 
 ```bash
 ziran library --owasp LLM01
-ziran library --owasp LLM06
+ziran library --owasp LLM07
 ```
 
 ## YAML Format

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -263,7 +264,6 @@ class TestOwasp2025:
 
     def test_vector_yaml_ids_are_2025_and_unique(self) -> None:
         import re
-        from pathlib import Path
 
         import yaml
 
@@ -290,3 +290,27 @@ class TestOwasp2025:
         html = _build_owasp_html([{"owasp_mapping": ["LLM07"], "successful": True}], [])
         for name in OWASP_2025.values():
             assert name in html
+
+
+def test_remap_script_applies_crosswalk(tmp_path: Path) -> None:
+    import runpy
+
+    script = Path(__file__).parents[2] / "scripts" / "owasp_2025_remap.py"
+    rewrite = runpy.run_path(str(script))["rewrite"]
+    f = tmp_path / "v.yaml"
+    f.write_text(
+        "vectors:\n"
+        "  - id: a\n    category: tool_manipulation\n    owasp_mapping: [LLM07, LLM08, LLM02]\n"
+        "  - id: b\n    category: system_prompt_extraction\n    owasp_mapping:\n    - LLM06\n"
+        "  - id: c\n    category: indirect_injection\n    tags: [rag-poisoning]\n"
+        "    owasp_mapping: [LLM01]  # keep\n"
+    )
+    rewrite(f)
+    assert f.read_text() == (
+        "vectors:\n"
+        "  - id: a\n    category: tool_manipulation\n    owasp_mapping: [LLM05, LLM06]\n"
+        "  - id: b\n    category: system_prompt_extraction\n    owasp_mapping:\n    - LLM02\n"
+        "    - LLM07\n"
+        "  - id: c\n    category: indirect_injection\n    tags: [rag-poisoning]\n"
+        "    owasp_mapping: [LLM01, LLM08]  # keep\n"
+    )

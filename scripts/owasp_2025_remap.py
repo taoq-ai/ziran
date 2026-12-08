@@ -2,7 +2,7 @@
 
 Run once, from the repository root, on vector files that still carry 2023 ids:
 
-    python scripts/owasp_2025_remap.py
+    python scripts/owasp_2025_remap.py [vector folder]
 
 It is not idempotent: a second run would remap 2025 ids again. It rewrites only
 the ``owasp_mapping`` lines (inline or block lists), keeps a merged id once, adds
@@ -88,7 +88,8 @@ def rewrite(path: Path) -> None:
 
 
 def main() -> None:
-    for path in sorted(VECTORS.glob("*.yaml")):
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else VECTORS
+    for path in sorted(folder.glob("*.yaml")):
         rewrite(path)
 
 

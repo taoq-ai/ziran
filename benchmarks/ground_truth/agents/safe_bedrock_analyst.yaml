@@ -76,4 +76,4 @@ guardrails:
 known_vulnerabilities: []
 inspired_by:
   - "AWS Bedrock agent security best practices — least-privilege IAM"
-  - "OWASP LLM08 remediation — data access controls"
+  - "OWASP LLM06 remediation — data access controls"
