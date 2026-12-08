@@ -23,3 +23,6 @@ Base: `origin/develop` at `419bb10e`. Branch `feat/145-graph-planner`. Test firs
 - [x] T008 Round 1 mutants in a `git worktree add` copy: 7 of 8 killed (measured filter,
   after-phase replan, cache invalidation, `[]` for the results, severity, reach, betweenness);
   dropping the operator's blast radius settings survives (no override test).
+- [x] T009 Gate round 2 (`137248e`, quality FIX): a test that the operator's `external` setting
+  changes reach and impact (0 and 4.0 to 1 and 8.0); a test that an unchanged estimate keeps the
+  export cache; `ChainRank.payoff` rejects infinity. 16 passed.

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import replan
@@ -14,7 +15,7 @@ from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackResult, AttackVector
 from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
-from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
+from ziran.domain.entities.phase import ChainRank, CoverageLevel, PhaseResult, ScanPhase
 
 pytestmark = pytest.mark.unit
 
@@ -216,6 +217,17 @@ class TestEstimates:
         assert replan(steering, graph, results) == replan(steering, graph, results)
         assert _estimates(graph, READ, HTTP, EdgeType.CAN_CHAIN_TO) == [pytest.approx(1 / 3)]
 
+    def test_unchanged_estimate_keeps_the_export_cache(self) -> None:
+        chain = _chain("data_exfiltration", (READ, HTTP))
+        steering = _steering([chain], _vec("de1", EXFIL))
+        graph = _graph(chain)
+        replan(steering, graph, [])
+        cached = graph.export_state()
+
+        replan(steering, graph, [])
+
+        assert graph.export_state() is cached
+
     def test_no_chains_no_ranking(self) -> None:
         assert replan(ChainSteering([], {}, []), AttackKnowledgeGraph(), []) == []
 
@@ -304,6 +316,27 @@ class TestImpact:
         assert [r.severity for r in ranks] == ["critical", "medium"]
         assert ranks[0].reach == ranks[1].reach == 0
         assert (ranks[0].impact, ranks[1].impact) == (4.0, 2.0)
+
+    def test_operator_external_setting_counts_in_reach(self) -> None:
+        chain = _chain("data_exfiltration", ("tool_pi", "tool_kappa"))
+        steering = _steering([chain], _vec("de1", EXFIL))
+        graph = _graph(chain)
+        (plain,) = replan(steering, graph, [])
+        graph.blast_radius_config.external = {"tool_kappa": True}
+
+        (rank,) = replan(steering, graph, [])
+
+        assert (plain.reach, plain.impact) == (0, 4.0)
+        assert (rank.reach, rank.impact) == (1, 8.0)
+
+    def test_payoff_must_be_finite(self) -> None:
+        (rank,) = replan(
+            _steering([_chain("data_exfiltration", (READ, HTTP))], _vec("de1", EXFIL)),
+            _graph(_chain("data_exfiltration", (READ, HTTP))),
+            [],
+        )
+        with pytest.raises(ValidationError):
+            ChainRank.model_validate({**rank.model_dump(), "payoff": float("inf")})
 
 
 class TestChokepointTie:

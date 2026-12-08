@@ -99,7 +99,7 @@ class ChainRank(BaseModel):
     estimate: float = Field(ge=0.0, le=1.0, description="Beta(1, 1) posterior mean")
     reach: int = Field(ge=0, description="Nodes the chain's blast radius reaches")
     impact: float = Field(ge=0.0, description="Severity weight times (1 + reach)")
-    payoff: float = Field(ge=0.0, description="estimate times impact")
+    payoff: float = Field(ge=0.0, allow_inf_nan=False, description="estimate times impact")
     betweenness: float = Field(
         ge=0.0, description="Highest scaled betweenness of the chain's tools"
     )
