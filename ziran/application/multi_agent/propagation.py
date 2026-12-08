@@ -52,6 +52,8 @@ def _delegation_graph(topology: MultiAgentTopology) -> nx.DiGraph:
     graph: nx.DiGraph = nx.DiGraph()
     graph.add_nodes_from(a.id for a in topology.agents)
     for edge in topology.edges:
+        if edge.inferred:  # self-described only: not a hop until evidence raises it (spec 143)
+            continue
         graph.add_edge(edge.source_id, edge.target_id)
         if edge.bidirectional:
             graph.add_edge(edge.target_id, edge.source_id)

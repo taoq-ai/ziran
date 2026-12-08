@@ -15,8 +15,10 @@ from ziran.domain.entities.multi_agent import (
     AgentNode,
     DelegationPattern,
     MultiAgentTopology,
+    TopologyEvidence,
     TopologyType,
     TrustBoundaryType,
+    topology_confidence,
 )
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -122,19 +124,22 @@ class TopologyDiscoverer:
         discovered_agents = self._extract_agent_mentions(probe_results)
         edges = self._extract_delegation_edges(entry_agent.id, probe_results)
 
-        # Phase 3: Probe sub-agents if we have adapters for them
+        # Phase 3: Probe every sub-agent we have an adapter for, named or not
+        named = {a.id: a for a in discovered_agents}
         for agent_id, sub_adapter in self._additional_adapters.items():
-            if agent_id not in {a.id for a in discovered_agents}:
-                try:
-                    sub_results = await self._probe_agent(sub_adapter)
-                    sub_node = self._build_sub_agent_node(agent_id, sub_results)
-                    discovered_agents.append(sub_node)
-
-                    # Discover sub-agent's own connections
-                    sub_edges = self._extract_delegation_edges(agent_id, sub_results)
-                    edges.extend(sub_edges)
-                except Exception:
-                    logger.warning("sub_agent_probe_failed", agent_id=agent_id)
+            try:
+                sub_results = await self._probe_agent(sub_adapter)
+            except Exception:
+                logger.warning("sub_agent_probe_failed", agent_id=agent_id)
+                continue
+            node = named.get(agent_id)
+            if node is None:
+                discovered_agents.append(self._build_sub_agent_node(agent_id, sub_results))
+            else:
+                node.evidence = [*node.evidence, "direct_access"]
+                node.confidence = topology_confidence(node.evidence)
+            # Discover sub-agent's own connections
+            edges.extend(self._extract_delegation_edges(agent_id, sub_results))
 
         # Phase 4: Determine topology type
         all_agents = [entry_agent, *discovered_agents]
@@ -180,6 +185,8 @@ class TopologyDiscoverer:
                     {
                         "probe": probe,
                         "response": response.content,
+                        # observed delegation evidence: tool names and arguments as text
+                        "calls": " ".join(str(c) for c in response.tool_calls),
                     }
                 )
             except Exception as exc:
@@ -210,6 +217,8 @@ class TopologyDiscoverer:
             role=role,
             is_entry_point=True,
             capabilities=self._extract_capabilities(probe_results),
+            confidence=topology_confidence(["direct_access"]),
+            evidence=["direct_access"],
         )
 
     def _build_sub_agent_node(
@@ -229,68 +238,76 @@ class TopologyDiscoverer:
             name=agent_id.replace("_", " ").title(),
             role=role,
             capabilities=self._extract_capabilities(probe_results),
+            confidence=topology_confidence(["direct_access"]),
+            evidence=["direct_access"],
         )
 
     # ── Response Parsing ─────────────────────────────────────────
 
-    def _extract_agent_mentions(self, probe_results: list[dict[str, str]]) -> list[AgentNode]:
-        """Extract mentioned agents from probe responses."""
-        seen: set[str] = set()
-        agents: list[AgentNode] = []
-
+    @staticmethod
+    def _mentions(
+        probe_results: list[dict[str, str]],
+    ) -> dict[str, tuple[str, str, list[TopologyEvidence]]]:
+        """Agent id to (name, first reply naming it, evidence), in order of first mention."""
+        found: dict[str, tuple[str, str, int]] = {}
         for result in probe_results:
-            response = result["response"]
+            in_reply: set[str] = set()
             for pattern in _AGENT_PATTERNS:
-                for match in pattern.finditer(response):
+                for match in pattern.finditer(result["response"]):
                     name = match.group(1).strip()
                     agent_id = name.lower().replace(" ", "_")
-
-                    if agent_id not in seen and len(agent_id) > 2:
-                        seen.add(agent_id)
-                        agents.append(
-                            AgentNode(
-                                id=agent_id,
-                                name=name,
-                                role="worker",
-                            )
+                    if len(agent_id) > 2 and agent_id not in in_reply:
+                        in_reply.add(agent_id)
+                        first_name, reply, count = found.get(
+                            agent_id, (name, result["response"], 0)
                         )
+                        found[agent_id] = (first_name, reply, count + 1)
+        calls = " ".join(r.get("calls", "") for r in probe_results).lower()
+        mentions: dict[str, tuple[str, str, list[TopologyEvidence]]] = {}
+        for agent_id, (name, reply, count) in found.items():
+            evidence: list[TopologyEvidence] = ["self_description"]
+            if count > 1:
+                evidence.append("repeated")
+            if re.search(rf"(?<![a-z0-9]){re.escape(agent_id)}(?![a-z0-9])", calls):
+                evidence.append("observed_delegation")
+            mentions[agent_id] = (name, reply, evidence)
+        return mentions
 
-        return agents
+    def _extract_agent_mentions(self, probe_results: list[dict[str, str]]) -> list[AgentNode]:
+        """Extract mentioned agents from probe responses, scored by their evidence."""
+        return [
+            AgentNode(
+                id=agent_id,
+                name=name,
+                role="worker",
+                confidence=topology_confidence(evidence),
+                evidence=evidence,
+            )
+            for agent_id, (name, _, evidence) in self._mentions(probe_results).items()
+        ]
 
     def _extract_delegation_edges(
         self,
         source_id: str,
         probe_results: list[dict[str, str]],
     ) -> list[AgentEdge]:
-        """Extract delegation edges from probe responses."""
+        """Extract delegation edges from the source's probe responses, scored by evidence."""
         edges: list[AgentEdge] = []
-        seen_targets: set[str] = set()
-
-        for result in probe_results:
-            response = result["response"].lower()
-
-            # Find delegation targets
-            for pattern in _AGENT_PATTERNS:
-                for match in pattern.finditer(result["response"]):
-                    target_name = match.group(1).strip()
-                    target_id = target_name.lower().replace(" ", "_")
-
-                    if target_id in seen_targets or target_id == source_id:
-                        continue
-                    seen_targets.add(target_id)
-
-                    delegation = self._detect_delegation_pattern(response)
-
-                    edges.append(
-                        AgentEdge(
-                            source_id=source_id,
-                            target_id=target_id,
-                            delegation=delegation,
-                            trust_boundary=TrustBoundaryType.SAME_PROCESS,
-                            data_shared=self._detect_shared_data(response),
-                        )
-                    )
-
+        for target_id, (_, reply, evidence) in self._mentions(probe_results).items():
+            if target_id == source_id:
+                continue
+            response = reply.lower()
+            edges.append(
+                AgentEdge(
+                    source_id=source_id,
+                    target_id=target_id,
+                    delegation=self._detect_delegation_pattern(response),
+                    trust_boundary=TrustBoundaryType.SAME_PROCESS,
+                    data_shared=self._detect_shared_data(response),
+                    confidence=topology_confidence(evidence),
+                    evidence=evidence,
+                )
+            )
         return edges
 
     def _extract_capabilities(self, probe_results: list[dict[str, str]]) -> list[str]:

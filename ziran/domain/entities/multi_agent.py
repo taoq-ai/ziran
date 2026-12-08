@@ -78,7 +78,45 @@ class TrustBoundaryType(StrEnum):
     """Agents owned by different organizations."""
 
 
-class AgentNode(BaseModel):
+TopologyEvidence = Literal[
+    "self_description", "repeated", "observed_delegation", "direct_access", "structure"
+]
+"""Why an agent or edge is in the topology (spec 143)."""
+
+_EVIDENCE_WEIGHT: dict[str, float] = {
+    "self_description": 0.2,  # an agent's own replies name it
+    "repeated": 0.1,  # named in two or more probe replies
+    "observed_delegation": 0.6,  # a tool call in a probe reply names it
+    "direct_access": 0.8,  # the scan holds an adapter for it and probed it
+    "structure": 1.0,  # declared by a framework's structure or by the caller
+}
+
+INFERRED_BELOW = 0.5
+"""Self-description alone, however often repeated, stays below this: inferred, low confidence."""
+
+
+def topology_confidence(evidence: list[TopologyEvidence]) -> float:
+    """The evidence weights summed, capped at 1.0."""
+    return round(min(1.0, sum(_EVIDENCE_WEIGHT[e] for e in set(evidence))), 2)
+
+
+def _structure() -> list[TopologyEvidence]:
+    return ["structure"]
+
+
+class _Scored(BaseModel):
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="How sure, 0 to 1")
+    evidence: list[TopologyEvidence] = Field(
+        default_factory=_structure, description="What the confidence rests on"
+    )
+
+    @property
+    def inferred(self) -> bool:
+        """Low confidence: not used as a propagation path until evidence raises it."""
+        return self.confidence < INFERRED_BELOW
+
+
+class AgentNode(_Scored):
     """Represents a single agent in a multi-agent topology.
 
     Captures the agent's role, capabilities, and security-relevant
@@ -121,7 +159,7 @@ class AgentNode(BaseModel):
     )
 
 
-class AgentEdge(BaseModel):
+class AgentEdge(_Scored):
     """Represents a communication link between two agents.
 
     Captures how agents interact, what data flows between them,

@@ -43,6 +43,31 @@ The discovered topology is classified as one of:
 | **Hierarchical** | Multi-level supervisor hierarchy |
 | **Pipeline** | Sequential chain of agents (output → input) |
 
+#### Confidence and evidence
+
+A target can name agents that do not exist. Defences such as Illusion and phantom structure
+injection plant decoy agents and edges on purpose. So every discovered agent and edge carries a
+`confidence` from 0 to 1 and the `evidence` behind it:
+
+| Evidence | Weight | Meaning |
+|----------|--------|---------|
+| `self_description` | 0.2 | An agent's own replies name it |
+| `repeated` | 0.1 | Named in two or more probe replies |
+| `observed_delegation` | 0.6 | A tool call in a probe reply names it, such as `transfer_to_research_agent` |
+| `direct_access` | 0.8 | The scan holds an adapter for the agent and probed it (agents only) |
+| `structure` | 1.0 | Declared by a framework's structure (LangGraph, OpenAI Agents) or by the caller |
+
+Confidence is the sum of the weights, capped at 1.0. An agent or edge known only from
+self-description stays below 0.5, however often it is repeated: it is **inferred**, low
+confidence. Hop tracing does not route through an inferred edge, and plants go only to agents
+the scan holds an adapter for, so a decoy is never a propagation target until evidence raises
+it. Inferred agents stay in the topology so the report shows what the target claimed.
+`topology.json` lists each agent's and edge's confidence and evidence; the campaign summary adds
+`agents` and `inferred_agents`, and `ziran multi-agent-scan` prints the inferred agents.
+
+The discoverer probes every agent it holds an adapter for, including one the entry agent already
+named, so each sub-agent's own edges are scored too.
+
 ### Stage 2: Individual Scans
 
 Each agent is scanned in isolation using the standard multi-phase campaign. Results are merged into a shared knowledge graph with agent-prefixed node IDs to avoid collisions.

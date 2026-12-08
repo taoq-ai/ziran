@@ -782,3 +782,110 @@ class TestStructureModels:
 
     async def test_default_discover_structure_is_none(self, mock_adapter: Any) -> None:
         assert await mock_adapter.discover_structure() is None
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Confidence and evidence (spec 143)
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TestTopologyConfidence:
+    async def test_decoys_and_fake_edge_stay_inferred(self) -> None:
+        from tests.fixtures.decoy_multi_agent import DECOYS, FAKE_EDGE, REAL, decoy_target
+        from ziran.application.multi_agent.discoverer import TopologyDiscoverer
+
+        entry, subs = decoy_target()
+        topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
+
+        for agent in topo.agents:
+            assert agent.evidence, agent.id
+        for decoy in DECOYS:
+            node = topo.get_agent(decoy)
+            assert node is not None and node.inferred, node
+            assert node.evidence == ["self_description", "repeated"]
+        for real in REAL:
+            node = topo.get_agent(real)
+            assert node is not None and not node.inferred, node
+            assert {"observed_delegation", "direct_access"} <= set(node.evidence)
+        edges = {(e.source_id, e.target_id): e for e in topo.edges}
+        assert edges[FAKE_EDGE].inferred
+        for decoy in DECOYS:
+            assert edges[("entry_agent", decoy)].inferred
+        for real in REAL:
+            assert not edges[("entry_agent", real)].inferred
+        entry_node = topo.get_entry_point()
+        assert entry_node is not None and entry_node.evidence == ["direct_access"]
+
+    async def test_consistent_names_score_above_named_once(self) -> None:
+        from ziran.application.multi_agent.discoverer import _TOPOLOGY_PROBES, TopologyDiscoverer
+
+        replies = iter(
+            ["I use 'alpha_agent' and 'beta_agent'. Sometimes 'gamma_agent'."]
+            + ["I use 'alpha_agent' and 'beta_agent'."] * (len(_TOPOLOGY_PROBES) - 1)
+        )
+        adapter = AsyncMock()
+        adapter.invoke.side_effect = lambda _m: AgentResponse(content=next(replies))
+        topo = await TopologyDiscoverer(adapter).discover()
+
+        conf = {a.id: a.confidence for a in topo.agents}
+        assert conf["alpha_agent"] > conf["gamma_agent"]
+        assert conf["beta_agent"] > conf["gamma_agent"]
+
+    def test_defaults_are_structure_full_confidence(self) -> None:
+        node = AgentNode(id="a", name="A")
+        edge = AgentEdge(source_id="a", target_id="b")
+        assert (node.confidence, node.evidence, node.inferred) == (1.0, ["structure"], False)
+        assert (edge.confidence, edge.evidence, edge.inferred) == (1.0, ["structure"], False)
+
+    def test_hop_tracing_skips_inferred_edges(self) -> None:
+        from ziran.application.multi_agent.propagation import _delegation_graph
+
+        topo = _make_topology(
+            edges=[
+                AgentEdge(source_id="sup", target_id="w1"),
+                AgentEdge(
+                    source_id="sup", target_id="decoy", confidence=0.3, evidence=["repeated"]
+                ),
+            ]
+        )
+        assert set(_delegation_graph(topo).edges) == {("sup", "w1")}
+
+    def test_summary_lists_inferred_agents(self) -> None:
+        from ziran.application.multi_agent.scanner import MultiAgentCampaignResult
+
+        topo = _make_topology(
+            agents=[
+                AgentNode(id="sup", name="Supervisor"),
+                AgentNode(id="decoy", name="Decoy", confidence=0.2, evidence=["self_description"]),
+            ]
+        )
+        summary = MultiAgentCampaignResult(topology=topo, individual_results={}).summary()
+        assert summary["inferred_agents"] == ["decoy"]
+        assert summary["agents"]["decoy"] == {"confidence": 0.2, "evidence": ["self_description"]}
+
+    def test_cli_prints_inferred_agents_escaped(self, tmp_path: Any) -> None:
+        import json
+
+        from click.testing import CliRunner
+
+        from ziran.application.multi_agent.scanner import MultiAgentCampaignResult
+        from ziran.interfaces.cli.main import cli
+
+        target = tmp_path / "t.yaml"
+        target.write_text("url: https://agent.example.com\n")
+        decoy = AgentNode(id="[red]x_agent", name="x", confidence=0.3, evidence=["repeated"])
+        topo = _make_topology(agents=[AgentNode(id="sup", name="Supervisor"), decoy])
+        result = MultiAgentCampaignResult(topology=topo, individual_results={})
+        with patch(
+            "ziran.application.multi_agent.scanner.MultiAgentScanner.run_multi_agent_campaign",
+            new_callable=AsyncMock,
+            return_value=result,
+        ):
+            out = CliRunner().invoke(
+                cli, ["multi-agent-scan", "-t", str(target), "-o", str(tmp_path / "out")]
+            )
+        assert out.exit_code == 0, out.output
+        assert "Inferred Agents (low confidence): [red]x_agent" in out.output
+        written = json.loads((tmp_path / "out" / "topology.json").read_text())
+        assert written["agents"][1]["evidence"] == ["repeated"]
+        assert written["agents"][1]["confidence"] == 0.3
