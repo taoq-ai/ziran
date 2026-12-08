@@ -90,9 +90,9 @@ flowchart TD
 
 ## Chain Planning
 
-Under every strategy, the dangerous tool chains found at discovery get vectors aimed at them (spec 087). Before each phase, ZIRAN ranks those chains on the knowledge graph and runs the best chain's vectors first (spec 145):
+Under every strategy, the dangerous tool chains found at discovery get vectors aimed at them (spec 087). Before and after each phase, ZIRAN ranks those chains on the knowledge graph and runs the best chain's vectors first (spec 145):
 
-- **Success estimate.** Each chain starts at a Beta(1, 1) prior (0.5). Every result of one of its vectors adds a success or a failure, so two failures bring it to 0.25. The chain's `can_chain_to` edges and the `enables` edges from its tools to a finding of its vectors carry `success_alpha`, `success_beta` and `success_estimate`; an edge two chains cross pools both.
+- **Success estimate.** Each chain starts at a Beta(1, 1) prior (0.5). Every measured result of one of its vectors adds a success or a failure, so two failures bring it to 0.25; a timeout or other unmeasured result adds neither. The chain's `can_chain_to` edges and the `enables` edges from its tools to a finding of its vectors carry `success_alpha`, `success_beta` and `success_estimate`; an edge two chains cross pools both.
 - **Impact.** The chain's severity weight (critical 4, high 3, medium 2, low 1) times one plus the number of nodes its blast radius reaches.
 - **Expected payoff.** Estimate times impact. Chains a vector already demonstrated go last.
 - **Chokepoints on a tie.** On equal payoff, the chain through the node with the higher betweenness centrality goes first. Above 800 graph nodes betweenness is not computed.

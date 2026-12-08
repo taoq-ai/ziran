@@ -14,3 +14,12 @@ Base: `origin/develop` at `419bb10e`. Branch `feat/145-graph-planner`. Test firs
   `docs/index.md` graph feedback row.
 - [x] T006 Ruff, format and strict mypy clean at `6cfbf70`; the whole suite with coverage on the
   same code (`fd6283e`): 6,291 passed, 5 skipped, coverage 94.82%.
+- [x] T007 Gate round 1 (`fff76eb`, quality and arch FIX): unmeasured results skipped
+  (`trials._measured`); `campaign_context` replans so the last phase reaches the edges;
+  betweenness from the export cache; blast radius with the operator's settings; the export cache
+  dropped only on a changed estimate. Tests: earlier failures through `PhaseExecutor`, timeouts
+  leave the prior, a one-phase campaign's edges, the phase graph state, reach and severity apart.
+  13 passed; whole suite at `447f6c5`: 6,297 passed, 5 skipped; ruff, format, strict mypy clean.
+- [x] T008 Round 1 mutants in a `git worktree add` copy: 7 of 8 killed (measured filter,
+  after-phase replan, cache invalidation, `[]` for the results, severity, reach, betweenness);
+  dropping the operator's blast radius settings survives (no override test).

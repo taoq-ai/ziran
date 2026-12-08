@@ -100,7 +100,9 @@ class ChainRank(BaseModel):
     reach: int = Field(ge=0, description="Nodes the chain's blast radius reaches")
     impact: float = Field(ge=0.0, description="Severity weight times (1 + reach)")
     payoff: float = Field(ge=0.0, description="estimate times impact")
-    betweenness: float = Field(ge=0.0, description="Highest betweenness of the chain's tools")
+    betweenness: float = Field(
+        ge=0.0, description="Highest scaled betweenness of the chain's tools"
+    )
     demonstrated: bool = Field(description="A chosen vector succeeded; ranked last")
 
 

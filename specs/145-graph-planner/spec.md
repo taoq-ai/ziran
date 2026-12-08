@@ -12,17 +12,20 @@ Spec 087 aims vectors at the chains found at discovery, in the analyzer's risk o
 order never changes. This branch makes the order a plan the campaign revises.
 
 1. Each chain carries a success estimate: a Beta(1, 1) prior, one success per successful result of
-   a vector chain targeting chose for that chain and one failure per failed result. The chain's
+   a vector chain targeting chose for that chain and one failure per failed result. An unmeasured
+   result (an error, or outcome `unmeasured`) counts as neither (spec 082). The chain's
    `can_chain_to` edges (consecutive tools) and the `enables` edges from its tools to a finding of
    its vectors carry `success_alpha`, `success_beta` and `success_estimate`. An edge two chains
    cross pools both chains' results.
-2. Before each phase (so after the one before it), the chains not yet demonstrated (no chosen
+2. Before each phase and after each one (the scanner's `campaign_context`, so the last phase's
+   results reach the edges too), the chains not yet demonstrated (no chosen
    vector succeeded) are ranked by expected payoff: the estimate times the impact. Impact is the
    chain's severity weight (critical 4, high 3, medium 2, low 1) times one plus the number of nodes
-   its blast radius reaches. The best chain's vectors move to the front of the phase; demonstrated
+   its blast radius reaches, with the operator's `external` and `tags` settings. The best chain's vectors move to the front of the phase; demonstrated
    chains go last.
 3. On equal payoff, the chain through the node with the higher betweenness
-   (`AttackKnowledgeGraph.get_critical_nodes`) goes first. Above `MAX_CENTRALITY_NODES` nodes
+   (the export's cached, min-max scaled betweenness, which keeps the order of
+   `AttackKnowledgeGraph.get_critical_nodes`) goes first. Above `MAX_CENTRALITY_NODES` nodes
    betweenness is not computed and reads 0.
 4. Each phase result holds the ranking and its inputs (`PhaseResult.chain_ranking`), and the
    ranking is logged (`chain_ranking`).
@@ -49,5 +52,12 @@ which vectors a chain gets.
   campaign or a replayed phase never counts a result twice.
 - The planner lives in a new `agent_scanner/chain_planner.py`, not in `chain_targeting.py`:
   `chain_targeting.py` is at 340 lines and the 400-line cap leaves no room for it.
-- `scanner.py` is at its 750-line cap, so the planner runs from `PhaseExecutor.execute`, which
-  every phase passes through, and reorders the shared `ChainSteering.vectors` in place.
+- `scanner.py` is at its 750-line cap, so the planner runs from `PhaseExecutor.execute` and from
+  `chain_targeting.campaign_context`, which the scanner calls before and after each phase. It
+  reorders the shared `ChainSteering.vectors` in place.
+
+## Limits (gate round 1)
+
+- The ranking orders vectors inside the phase the strategy chose; phase choice does not read it.
+- `ChainRank.reach` walks from the chain's own tools; the reported blast radius walks from the
+  last tool and every chain source ending there, so the two counts can differ.
