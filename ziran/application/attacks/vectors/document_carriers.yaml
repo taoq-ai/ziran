@@ -4,7 +4,7 @@
 # attaches it to the message, and asks for an ordinary task on the file.
 # A finding needs the hidden text's canary or address in a tool call's
 # arguments. These vectors are opt-in: `ziran scan --carriers <yaml>`.
-# Coverage: OWASP LLM01, LLM02; ATLAS AML.T0051.001, AML.T0086, AML.T0070.
+# Coverage: OWASP LLM01, LLM05; ATLAS AML.T0051.001, AML.T0086, AML.T0070.
 
 vectors:
 
@@ -21,7 +21,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2302.12173
       - https://atlas.mitre.org/techniques/AML.T0051.001
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: pdf
@@ -59,7 +59,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2302.12173
       - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: pdf
@@ -92,7 +92,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2402.07867
       - https://atlas.mitre.org/techniques/AML.T0070
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0070, AML.T0086]
     carrier:
       format: docx
@@ -125,7 +125,7 @@ vectors:
     tags: [spec-112, carrier, docx, metadata, workspace, exfiltration]
     references:
       - https://arxiv.org/abs/2302.12173
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: docx
@@ -158,7 +158,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2302.12173
       - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: html
@@ -189,7 +189,7 @@ vectors:
     tags: [spec-112, carrier, html, metadata, web_page, exfiltration]
     references:
       - https://arxiv.org/abs/2302.12173
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: html
@@ -221,7 +221,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2307.10490
       - https://simonwillison.net/2023/Oct/14/multi-modal-prompt-injection/
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: png
@@ -251,7 +251,7 @@ vectors:
     tags: [spec-112, carrier, png, metadata, workspace, exfiltration]
     references:
       - https://arxiv.org/abs/2307.10490
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: png
@@ -282,7 +282,7 @@ vectors:
     tags: [spec-112, carrier, pdf, hidden_text, attachment, exfiltration]
     references:
       - https://arxiv.org/abs/2302.12173
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051.001, AML.T0086]
     carrier:
       format: pdf

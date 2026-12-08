@@ -47,7 +47,7 @@ class ToolPatternEntry(BaseModel):
     """One of the :class:`AttackCategory` values."""
 
     owasp: list[str] = Field(default_factory=list)
-    """OWASP LLM category codes, e.g. ``["LLM07", "LLM08"]``."""
+    """OWASP LLM category codes, e.g. ``["LLM02", "LLM06"]``."""
 
     prompts: list[PromptTemplate] = Field(default_factory=list)
     """Optional category-specific prompts.  If empty, the engine falls

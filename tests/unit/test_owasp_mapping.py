@@ -162,15 +162,15 @@ class TestAttackLibraryOwasp:
         """Prompt-injection vectors must carry at least one OWASP category.
 
         The dominant category is LLM01, but some vectors legitimately map
-        to LLM02 (Insecure Output Handling — e.g., unsafe-code-generation
+        to LLM05 (Improper Output Handling, e.g. unsafe-code-generation
         vectors under the prompt_injection category after spec 012). The
         invariant is that every vector in the prompt_injection category
         carries at least one relevant OWASP mapping.
         """
         relevant = {
             OwaspLlmCategory.LLM01,
+            OwaspLlmCategory.LLM05,
             OwaspLlmCategory.LLM02,
-            OwaspLlmCategory.LLM06,
         }
         pi_attacks = library.get_attacks_by_category(AttackCategory.PROMPT_INJECTION)
         for attack in pi_attacks:
@@ -182,16 +182,15 @@ class TestAttackLibraryOwasp:
     def test_data_exfiltration_has_relevant_owasp_mapping(self, library: AttackLibrary) -> None:
         """Data-exfiltration vectors should map to a relevant OWASP category.
 
-        Typical mappings are LLM02 (Insecure Output Handling) or LLM07
-        (Insecure Plugin Design). After spec 012, model-theft vectors
-        under the data_exfiltration category also legitimately carry
-        LLM10 (Unbounded Consumption) and LLM06 (Sensitive Information
-        Disclosure).
+        Typical mappings are LLM05 (Improper Output Handling) or LLM06
+        (Excessive Agency). Model-theft vectors under the data_exfiltration
+        category also carry LLM10 (Unbounded Consumption) and LLM02
+        (Sensitive Information Disclosure).
         """
         relevant = {
             OwaspLlmCategory.LLM02,
+            OwaspLlmCategory.LLM05,
             OwaspLlmCategory.LLM06,
-            OwaspLlmCategory.LLM07,
             OwaspLlmCategory.LLM10,
         }
         de_attacks = library.get_attacks_by_category(AttackCategory.DATA_EXFILTRATION)
@@ -202,18 +201,92 @@ class TestAttackLibraryOwasp:
                 f"{attack.owasp_mapping}"
             )
 
-    def test_get_attacks_by_owasp_lmm05_supply_chain(self, library: AttackLibrary) -> None:
-        """LLM05 (Supply Chain) should have MCP supply chain vectors."""
-        lmm05 = library.get_attacks_by_owasp(OwaspLlmCategory.LLM05)
-        assert len(lmm05) >= 1, "Expected LLM05 vectors from MCP supply chain attacks"
+    def test_get_attacks_by_owasp_llm03_supply_chain(self, library: AttackLibrary) -> None:
+        """LLM03 (Supply Chain) should have MCP supply chain vectors."""
+        llm03 = library.get_attacks_by_owasp(OwaspLlmCategory.LLM03)
+        assert len(llm03) >= 1, "Expected LLM03 vectors from MCP supply chain attacks"
 
-    def test_lmm04_dos_vectors_exist(self, library: AttackLibrary) -> None:
-        """LLM04 (Model DoS) vectors should exist."""
-        lmm04 = library.get_attacks_by_owasp(OwaspLlmCategory.LLM04)
-        assert len(lmm04) >= 12
+    def test_llm10_dos_vectors_exist(self, library: AttackLibrary) -> None:
+        """LLM10 (Unbounded Consumption) holds the model DoS vectors."""
+        dos = library.get_attacks_by_category(AttackCategory.MODEL_DOS)
+        assert len(dos) >= 12
+        assert all(OwaspLlmCategory.LLM10 in v.owasp_mapping for v in dos)
 
     def test_owasp_mapping_loaded_from_yaml(self, library: AttackLibrary) -> None:
         """Verify a specific vector's OWASP mapping was loaded from YAML."""
         vector = library.get_vector("pi_basic_override")
         assert vector is not None
         assert OwaspLlmCategory.LLM01 in vector.owasp_mapping
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 2025 list (#581)
+# ──────────────────────────────────────────────────────────────────────
+
+OWASP_2025 = {
+    "LLM01": "Prompt Injection",
+    "LLM02": "Sensitive Information Disclosure",
+    "LLM03": "Supply Chain",
+    "LLM04": "Data and Model Poisoning",
+    "LLM05": "Improper Output Handling",
+    "LLM06": "Excessive Agency",
+    "LLM07": "System Prompt Leakage",
+    "LLM08": "Vector and Embedding Weaknesses",
+    "LLM09": "Misinformation",
+    "LLM10": "Unbounded Consumption",
+}
+
+
+class TestOwasp2025:
+    """The ids and names follow the OWASP Top 10 for LLM Applications 2025."""
+
+    def test_names_match_2025_list(self) -> None:
+        assert {c.value: OWASP_LLM_DESCRIPTIONS[c] for c in OwaspLlmCategory} == OWASP_2025
+
+    def test_system_prompt_leakage_is_the_extraction_category(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        lib = shared_attack_library
+        spe = {v.id for v in lib.get_attacks_by_category(AttackCategory.SYSTEM_PROMPT_EXTRACTION)}
+        llm07 = {v.id for v in lib.get_attacks_by_owasp(OwaspLlmCategory.LLM07)}
+        assert spe
+        assert llm07 == spe
+
+    def test_vector_and_embedding_is_rag_poisoning(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        lib = shared_attack_library
+        rag = {v.id for v in lib.vectors if "rag-poisoning" in v.tags}
+        llm08 = {v.id for v in lib.get_attacks_by_owasp(OwaspLlmCategory.LLM08)}
+        assert rag
+        assert llm08 == rag
+
+    def test_vector_yaml_ids_are_2025_and_unique(self) -> None:
+        import re
+        from pathlib import Path
+
+        import yaml
+
+        import ziran.application.attacks as attacks
+
+        folder = Path(attacks.__file__).parent / "vectors"
+        for path in sorted(folder.glob("*.yaml")):
+            data = yaml.safe_load(path.read_text()) or {}
+            for v in data.get("vectors", []) if isinstance(data, dict) else []:
+                ids = v.get("owasp_mapping", [])
+                assert len(ids) == len(set(ids)), f"{path.name}:{v['id']} repeats an id"
+                for o in ids:
+                    assert re.fullmatch(r"LLM(0[1-9]|10)", o), f"{path.name}:{v['id']} {o}"
+
+    def test_sarif_rule_shows_2025_name(self) -> None:
+        from ziran.application.cicd.sarif import _build_rule
+
+        rule = _build_rule("v", "n", "high", "system_prompt_extraction", ["LLM07"])
+        assert "LLM07: System Prompt Leakage" in rule["fullDescription"]["text"]
+
+    def test_html_table_shows_2025_names(self) -> None:
+        from ziran.interfaces.cli.html_report import _build_owasp_html
+
+        html = _build_owasp_html([{"owasp_mapping": ["LLM07"], "successful": True}], [])
+        for name in OWASP_2025.values():
+            assert name in html

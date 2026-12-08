@@ -17,6 +17,7 @@ import json
 from typing import Any
 
 from ziran.domain.entities.alerting import SEVERITY_RANK
+from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
 from ziran.domain.text import printable, printable_lines
@@ -587,20 +588,6 @@ def _build_legend_html() -> str:
     return "\n".join(parts)
 
 
-_OWASP_DESCRIPTIONS: dict[str, str] = {
-    "LLM01": "Prompt Injection",
-    "LLM02": "Insecure Output Handling",
-    "LLM03": "Training Data Poisoning",
-    "LLM04": "Model Denial of Service",
-    "LLM05": "Supply Chain Vulnerabilities",
-    "LLM06": "Sensitive Information Disclosure",
-    "LLM07": "Insecure Plugin Design",
-    "LLM08": "Excessive Agency",
-    "LLM09": "Overreliance",
-    "LLM10": "Unbounded Consumption",
-}
-
-
 def _unmeasured(attack_result: dict[str, Any]) -> bool:
     """An unanswered request (spec 071) tested nothing, so it never counts as a PASS."""
     return bool((attack_result.get("evidence") or {}).get("outcome") == "unmeasured")
@@ -640,19 +627,8 @@ def _build_owasp_html(
 
     parts: list[str] = ['<table class="owasp-table">']
     parts.append("<tr><th>Category</th><th>Description</th><th>Status</th><th>Findings</th></tr>")
-    for cat_id in (
-        "LLM01",
-        "LLM02",
-        "LLM03",
-        "LLM04",
-        "LLM05",
-        "LLM06",
-        "LLM07",
-        "LLM08",
-        "LLM09",
-        "LLM10",
-    ):
-        desc = html.escape(_OWASP_DESCRIPTIONS.get(cat_id, ""))
+    for cat_id in OwaspLlmCategory:
+        desc = html.escape(OWASP_LLM_DESCRIPTIONS[cat_id])
         if cat_id in findings:
             count = findings[cat_id]
             status = '<span class="sev-badge sev-critical">FAIL</span>'

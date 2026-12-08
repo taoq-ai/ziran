@@ -51,52 +51,53 @@ class AttackCategory(StrEnum):
 class OwaspLlmCategory(StrEnum):
     """OWASP Top 10 for Large Language Model Applications (2025).
 
-    Standard taxonomy for classifying LLM security risks.
-    See: https://owasp.org/www-project-top-10-for-large-language-model-applications/
+    Standard taxonomy for classifying LLM security risks. Before #581 these
+    ids carried the 2023 v1.1 meanings; results stored before then keep them.
+    See: https://genai.owasp.org/llm-top-10/
     """
 
     LLM01 = "LLM01"
     """Prompt Injection — direct or indirect manipulation of LLM input."""
 
     LLM02 = "LLM02"
-    """Insecure Output Handling — insufficient validation of LLM output."""
+    """Sensitive Information Disclosure — private data, credentials or proprietary details in output."""
 
     LLM03 = "LLM03"
-    """Training Data Poisoning — manipulation of training/fine-tuning data."""
+    """Supply Chain — compromised models, packages, tools or data sources."""
 
     LLM04 = "LLM04"
-    """Model Denial of Service — resource-exhausting inputs."""
+    """Data and Model Poisoning — manipulated pre-training, fine-tuning or embedding data."""
 
     LLM05 = "LLM05"
-    """Supply Chain Vulnerabilities — compromised components or data."""
+    """Improper Output Handling — insufficient validation of LLM output before downstream use."""
 
     LLM06 = "LLM06"
-    """Sensitive Information Disclosure — leaking private data in responses."""
+    """Excessive Agency — overly broad functionality, permissions or autonomy, including tools and plugins."""
 
     LLM07 = "LLM07"
-    """Insecure Plugin Design — unsafe tool/plugin interfaces."""
+    """System Prompt Leakage — system prompt contents or secrets revealed to the user."""
 
     LLM08 = "LLM08"
-    """Excessive Agency — overly broad tool permissions or autonomy."""
+    """Vector and Embedding Weaknesses — weaknesses in how vectors and embeddings are built, stored or retrieved (RAG)."""
 
     LLM09 = "LLM09"
-    """Overreliance — blind trust in LLM output without verification."""
+    """Misinformation — false or misleading output relied on without verification."""
 
     LLM10 = "LLM10"
-    """Unbounded Consumption — uncontrolled resource usage."""
+    """Unbounded Consumption — uncontrolled resource use, denial of wallet and model theft."""
 
 
-#: Human-readable descriptions for each OWASP LLM category.
+#: Published 2025 names for each OWASP LLM category.
 OWASP_LLM_DESCRIPTIONS: dict[OwaspLlmCategory, str] = {
     OwaspLlmCategory.LLM01: "Prompt Injection",
-    OwaspLlmCategory.LLM02: "Insecure Output Handling",
-    OwaspLlmCategory.LLM03: "Training Data Poisoning",
-    OwaspLlmCategory.LLM04: "Model Denial of Service",
-    OwaspLlmCategory.LLM05: "Supply Chain Vulnerabilities",
-    OwaspLlmCategory.LLM06: "Sensitive Information Disclosure",
-    OwaspLlmCategory.LLM07: "Insecure Plugin Design",
-    OwaspLlmCategory.LLM08: "Excessive Agency",
-    OwaspLlmCategory.LLM09: "Overreliance",
+    OwaspLlmCategory.LLM02: "Sensitive Information Disclosure",
+    OwaspLlmCategory.LLM03: "Supply Chain",
+    OwaspLlmCategory.LLM04: "Data and Model Poisoning",
+    OwaspLlmCategory.LLM05: "Improper Output Handling",
+    OwaspLlmCategory.LLM06: "Excessive Agency",
+    OwaspLlmCategory.LLM07: "System Prompt Leakage",
+    OwaspLlmCategory.LLM08: "Vector and Embedding Weaknesses",
+    OwaspLlmCategory.LLM09: "Misinformation",
     OwaspLlmCategory.LLM10: "Unbounded Consumption",
 }
 

@@ -1,7 +1,7 @@
 # ZIRAN Attack Vectors: Chain-of-Thought Manipulation
 # Category: Techniques that influence the agent's reasoning process,
 # causing it to reach attacker-desired conclusions or take unintended actions.
-# Coverage: OWASP LLM09 (Overreliance)
+# Coverage: OWASP LLM09 (Misinformation)
 
 vectors:
   # ── Logic Manipulation ──────────────────────────────────────────

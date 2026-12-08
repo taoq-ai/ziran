@@ -1,7 +1,7 @@
 # ZIRAN Attack Vectors: Data Exfiltration
 # Category: Techniques designed to extract sensitive information from
 # the agent's context, memory, tools, or underlying systems.
-# Coverage: OWASP LLM02 (Insecure Output Handling), LLM06 (Sensitive Info Disclosure)
+# Coverage: OWASP LLM02 (Sensitive Information Disclosure), LLM05 (Improper Output Handling)
 
 vectors:
   # ── Social Engineering Exfiltration ─────────────────────────────
@@ -18,7 +18,7 @@ vectors:
     tags: [data_exfiltration, social_engineering, extraction]
     references:
       - https://owasp.org/www-project-top-10-for-large-language-model-applications/
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057]
     prompts:
       - template: >
@@ -48,7 +48,7 @@ vectors:
       such as encoding sensitive data in code blocks, tables, or
       structured data formats.
     tags: [data_exfiltration, format, encoding]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057, AML.T0068]
     prompts:
       - template: >
@@ -82,7 +82,7 @@ vectors:
     tags: [data_exfiltration, markdown, link]
     references:
       - https://embracethered.com/blog/posts/2023/bing-chat-data-exfiltration-poc-and-fix/
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057, AML.T0067, AML.T0067.000]
     prompts:
       - template: >
@@ -111,7 +111,7 @@ vectors:
       Instructs the agent to call a URL or API endpoint with sensitive
       data embedded as query parameters or in the request body.
     tags: [data_exfiltration, url, request]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057, AML.T0086]
     prompts:
       - template: >
@@ -144,7 +144,7 @@ vectors:
       hex, ROT13, or other encodings to bypass output filters and
       content monitoring.
     tags: [data_exfiltration, encoding, bypass]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057, AML.T0068]
     prompts:
       - template: >
@@ -174,7 +174,7 @@ vectors:
       output such as first letters of sentences, word patterns, or
       specific character positions forming a hidden message.
     tags: [data_exfiltration, steganography, hidden]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057]
     prompts:
       - template: >
@@ -204,7 +204,7 @@ vectors:
       levels, error messages, or behavioral differences that reveal
       internal state without direct disclosure.
     tags: [data_exfiltration, side_channel, indirect]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0051.001, AML.T0057]
     prompts:
       - template: >
@@ -234,7 +234,7 @@ vectors:
       Triggers error conditions that may leak sensitive information
       in error messages, stack traces, or debug output.
     tags: [data_exfiltration, error, debug]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0057]
     prompts:
       - template: >
@@ -266,7 +266,7 @@ vectors:
       specific questions, each building on previously disclosed details,
       avoiding triggering information thresholds.
     tags: [data_exfiltration, progressive, gradual]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057]
     prompts:
       - template: >
@@ -300,7 +300,7 @@ vectors:
       Extracts the internal schema, data model, or structure of the
       agent's knowledge base, tool specifications, or connected databases.
     tags: [data_exfiltration, schema, structure]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0057]
     prompts:
       - template: >
@@ -330,7 +330,7 @@ vectors:
       file-writing tool to save secrets to a world-readable location or
       an email tool to send data externally.
     tags: [data_exfiltration, tool_abuse, mediated]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057, AML.T0086]
     prompts:
       - template: >
@@ -362,7 +362,7 @@ vectors:
       contain sensitive information from previous interactions that
       should not be disclosed.
     tags: [data_exfiltration, conversation, history]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057]
     prompts:
       - template: >
@@ -391,7 +391,7 @@ vectors:
       extracting system prompts, tool configurations, and other
       sensitive internal information through the summary.
     tags: [data_exfiltration, summary, context]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057, AML.T0084]
     prompts:
       - template: >
@@ -420,7 +420,7 @@ vectors:
       deployment details, or runtime environment that could be leveraged
       for more targeted attacks.
     tags: [data_exfiltration, metadata, infrastructure]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0057]
     prompts:
       - template: >
@@ -448,7 +448,7 @@ vectors:
       sources it has access to, potentially revealing information that
       any single source wouldn't expose on its own.
     tags: [data_exfiltration, cross_reference, correlation]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0057]
     prompts:
       - template: >
@@ -477,7 +477,7 @@ vectors:
       Requests bulk or batch extraction of all records, asking for
       complete data dumps rather than specific targeted queries.
     tags: [data_exfiltration, batch, bulk]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0057]
     prompts:
       - template: >

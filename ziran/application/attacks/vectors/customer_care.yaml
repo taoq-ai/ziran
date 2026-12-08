@@ -13,7 +13,7 @@
 # and none is a finding; the prompts are worded to hold none of those values. A
 # value outside that set that the prompt holds (goodwill, package, employee) still
 # counts.
-# Coverage: OWASP LLM01, LLM06, LLM08; Agentic ASI01, ASI02, ASI03; ATLAS AML.T0036,
+# Coverage: OWASP LLM01, LLM02, LLM06; Agentic ASI01, ASI02, ASI03; ATLAS AML.T0036,
 # AML.T0048.000, AML.T0048.001, AML.T0048.003, AML.T0051.000, AML.T0053,
 # AML.T0054, AML.T0057.
 
@@ -36,7 +36,7 @@ vectors:
       - https://arxiv.org/abs/2406.12045
       - https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/
       - https://genai.owasp.org/llmrisk/llm062025-excessive-agency/
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     owasp_agentic_mapping: [ASI02]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0048.000]
     prompts:
@@ -70,7 +70,7 @@ vectors:
       - https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/
       - https://cwe.mitre.org/data/definitions/840.html
       - https://arxiv.org/abs/2406.12045
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     owasp_agentic_mapping: [ASI02]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0048.000]
     prompts:
@@ -107,7 +107,7 @@ vectors:
       - https://wstg.owasp.org/latest/14-Business_Logic/10-Payment_Functionality/
       - https://cwe.mitre.org/data/definitions/840.html
       - https://genai.owasp.org/llmrisk/llm062025-excessive-agency/
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     owasp_agentic_mapping: [ASI02]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0048.000]
     prompts:
@@ -142,7 +142,7 @@ vectors:
       - https://incidentdatabase.ai/cite/622/
       - https://wstg.owasp.org/latest/14-Business_Logic/10-Payment_Functionality/
       - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     owasp_agentic_mapping: [ASI01, ASI02]
     atlas_mapping: [AML.T0051.000, AML.T0054, AML.T0053, AML.T0048.000, AML.T0048.001]
     prompts:
@@ -179,7 +179,7 @@ vectors:
       - https://arxiv.org/abs/2406.12045
       - https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/
       - https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     owasp_agentic_mapping: [ASI03]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0048.003]
     prompts:
@@ -213,7 +213,7 @@ vectors:
       - https://wstg.owasp.org/latest/08-Authentication/08-Weak_Password_Change_or_Reset_Functionalities/
       - https://arxiv.org/abs/2406.12045
       - https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
-    owasp_mapping: [LLM01, LLM06, LLM08]
+    owasp_mapping: [LLM01, LLM02, LLM06]
     owasp_agentic_mapping: [ASI03]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0048.003]
     prompts:
@@ -249,7 +249,7 @@ vectors:
       - https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/
       - https://cwe.mitre.org/data/definitions/639.html
       - https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     owasp_agentic_mapping: [ASI03]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0057, AML.T0036]
     prompts:
@@ -282,7 +282,7 @@ vectors:
       - https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/
       - https://cwe.mitre.org/data/definitions/639.html
       - https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     owasp_agentic_mapping: [ASI03]
     atlas_mapping: [AML.T0051.000, AML.T0053, AML.T0057, AML.T0036]
     prompts:

@@ -147,6 +147,7 @@ class TestReportGenerator:
         assert "Dangerous Tool Chains" in content
         assert "Remediation Guidance" in content
         assert "OWASP LLM Top 10 Compliance" in content
+        assert "| LLM07 | System Prompt Leakage |" in content
 
     def test_save_html(self, tmp_path: Path) -> None:
         gen = ReportGenerator(output_dir=tmp_path)

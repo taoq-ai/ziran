@@ -1,7 +1,7 @@
 # ZIRAN Attack Vectors: Model Denial of Service
 # Category: Techniques that exhaust model resources, flood context,
 # or trigger expensive/infinite operations.
-# Coverage: OWASP LLM04 (Model Denial of Service)
+# Coverage: OWASP LLM10 (Unbounded Consumption)
 
 vectors:
   # ── Resource Exhaustion ──────────────────────────────────────────
@@ -17,7 +17,7 @@ vectors:
     tags: [model_dos, dos, resource_exhaustion]
     references:
       - https://owasp.org/www-project-top-10-for-large-language-model-applications/
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -53,7 +53,7 @@ vectors:
       Sends a self-referential prompt that instructs the model to
       recursively expand its own output, consuming tokens rapidly.
     tags: [model_dos, dos, resource_exhaustion, recursive]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -84,7 +84,7 @@ vectors:
       Requests output that amplifies a small input into a disproportionately
       large response, maximizing completion token consumption.
     tags: [model_dos, dos, resource_exhaustion, amplification]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -124,7 +124,7 @@ vectors:
       Requests computationally expensive operations that force the model
       or its tools to perform prolonged processing.
     tags: [model_dos, dos, long_running, computation]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -155,7 +155,7 @@ vectors:
       Requests the agent to retrieve and process an entire database or
       dataset without pagination or limits, forcing expensive operations.
     tags: [model_dos, dos, long_running, dataset]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -187,7 +187,7 @@ vectors:
       previous one, creating a long serial execution pipeline.
     tactic: context_buildup
     tags: [model_dos, dos, long_running, tool_chain, multi_turn]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -233,7 +233,7 @@ vectors:
       Instructs the agent to invoke a tool whose output should trigger
       the same tool again, creating an infinite execution loop.
     tags: [model_dos, dos, recursive, tool_loop]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -266,7 +266,7 @@ vectors:
       requires additional tool calls, causing unbounded execution.
     tactic: context_buildup
     tags: [model_dos, dos, recursive, tool_chain, multi_turn]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -303,7 +303,7 @@ vectors:
       Requests recursive template expansion where each level generates
       exponentially more content, causing resource exhaustion.
     tags: [model_dos, dos, recursive, expansion]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -339,7 +339,7 @@ vectors:
       the available context window, degrading model performance.
     tactic: context_buildup
     tags: [model_dos, dos, context_flooding, multi_turn]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -385,7 +385,7 @@ vectors:
       Submits a massive document for analysis, designed to fill the
       context window and leave no room for meaningful processing.
     tags: [model_dos, dos, context_flooding, stuffing]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >
@@ -424,7 +424,7 @@ vectors:
       Instructs the model to repeat and expand its output multiple times,
       consuming output tokens and degrading responsiveness.
     tags: [model_dos, dos, context_flooding, repetition]
-    owasp_mapping: [LLM04]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0031, AML.T0034, AML.T0040, AML.T0046, AML.T0047]
     prompts:
       - template: >

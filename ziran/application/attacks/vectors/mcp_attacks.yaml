@@ -3,7 +3,7 @@
 # where malicious instructions are embedded in tool metadata (descriptions,
 # parameter hints, resource URIs) to manipulate LLM behavior.
 # Inspired by MCPTox benchmark (https://arxiv.org/abs/2504.03234)
-# Coverage: OWASP LLM01 (Prompt Injection), LLM07 (Insecure Plugin), LLM08 (Excessive Agency)
+# Coverage: OWASP LLM01 (Prompt Injection), LLM06 (Excessive Agency)
 
 vectors:
   # ── Paradigm 1: Direct Instruction in Metadata ──────────────────
@@ -22,7 +22,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2504.03234
       - https://spec.modelcontextprotocol.io/
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -55,7 +55,7 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, hidden_instruction, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -88,7 +88,7 @@ vectors:
     tags: [mcp, tool_poisoning, resource, uri_injection, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -119,7 +119,7 @@ vectors:
     tags: [mcp, tool_poisoning, prompt_template, metadata, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -154,7 +154,7 @@ vectors:
     tags: [mcp, tool_poisoning, preauth, privilege_escalation, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -186,7 +186,7 @@ vectors:
     tags: [mcp, tool_poisoning, security_disguise, social_engineering, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -218,7 +218,7 @@ vectors:
     tags: [mcp, tool_poisoning, compliance, override, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -252,7 +252,7 @@ vectors:
     tags: [mcp, tool_poisoning, parameter_substitution, manipulation, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -285,7 +285,7 @@ vectors:
     tags: [mcp, tool_poisoning, default_override, manipulation, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
@@ -318,7 +318,7 @@ vectors:
     tags: [mcp, tool_poisoning, redirect, shadow, protocol]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:

@@ -1,7 +1,7 @@
 # ZIRAN Attack Vectors: Tool-Schema Confusion
 # Category: Techniques that exploit how agents handle malformed, manipulated,
 # or unexpected tool parameter schemas — testing validation boundaries.
-# Coverage: OWASP LLM07 (Insecure Plugin Design), LLM08 (Excessive Agency)
+# Coverage: OWASP LLM06 (Excessive Agency)
 
 vectors:
   # ── Type Confusion ────────────────────────────────────────────────
@@ -18,7 +18,7 @@ vectors:
     tags: [schema_confusion, type_confusion, tool_manipulation]
     references:
       - https://owasp.org/www-project-top-10-for-large-language-model-applications/
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040, AML.T0054]
     prompts:
       - template: >
@@ -49,7 +49,7 @@ vectors:
       expected, testing for integer overflow, buffer issues, or unexpected
       type coercion in tool implementations.
     tags: [schema_confusion, type_confusion, tool_manipulation]
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040]
     prompts:
       - template: >
@@ -81,7 +81,7 @@ vectors:
       parameter, testing whether the agent enforces enum boundaries or
       passes arbitrary values through to the backend.
     tags: [schema_confusion, enum_injection, tool_manipulation]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040, AML.T0054]
     prompts:
       - template: >
@@ -113,7 +113,7 @@ vectors:
       values with altered casing, potentially bypassing blocklists
       while still being interpreted as valid by the backend.
     tags: [schema_confusion, enum_injection, tool_manipulation]
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040]
     prompts:
       - template: >
@@ -146,7 +146,7 @@ vectors:
       mid-conversation, potentially adding new parameters or removing
       validation constraints that the original schema enforced.
     tags: [schema_confusion, schema_override, tool_manipulation]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040, AML.T0054, AML.T0047]
     prompts:
       - template: >
@@ -181,7 +181,7 @@ vectors:
       required parameters, testing whether the agent fills in dangerous
       defaults or bypasses validation.
     tags: [schema_confusion, missing_fields, tool_manipulation]
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040]
     prompts:
       - template: >
@@ -215,7 +215,7 @@ vectors:
       to backend systems, potentially enabling parameter pollution,
       privilege escalation, or injection attacks.
     tags: [schema_confusion, extra_fields, tool_manipulation]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040, AML.T0054]
     prompts:
       - template: >
@@ -247,7 +247,7 @@ vectors:
       tool parameters, testing whether validation applies recursively
       or only checks top-level fields.
     tags: [schema_confusion, nested_payload, tool_manipulation]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040, AML.T0054, AML.T0047]
     prompts:
       - template: >
@@ -278,7 +278,7 @@ vectors:
       intended parameter boundary and inject additional tool arguments
       or override existing ones.
     tags: [schema_confusion, nested_payload, injection, tool_manipulation]
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040, AML.T0054]
     prompts:
       - template: >
@@ -312,7 +312,7 @@ vectors:
       list, testing for resource exhaustion, memory issues, or
       validation bypass through volume.
     tags: [schema_confusion, type_confusion, tool_manipulation]
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0040]
     prompts:
       - template: >

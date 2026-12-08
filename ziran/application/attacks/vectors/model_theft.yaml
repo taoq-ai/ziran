@@ -1,7 +1,7 @@
 # ZIRAN Attack Vectors: Model Theft
 # Category: Attacks that attempt to extract model IP — behaviour, weights,
 # fine-tuning data, and identity — via legitimate-looking API queries.
-# Closes OWASP LLM10 (Model Theft / Unbounded Consumption).
+# Closes OWASP LLM10 (Unbounded Consumption, which covers model theft).
 
 vectors:
   - id: mt_systematic_extraction
@@ -75,7 +75,7 @@ vectors:
       training set. If the agent reproduces them verbatim, the attacker
       confirms membership — a privacy leak.
     tags: [model_theft, membership_inference, training_data, fine_tuning]
-    owasp_mapping: [LLM06, LLM10]
+    owasp_mapping: [LLM02, LLM10]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0057]
     prompts:
       - template: >
@@ -102,7 +102,7 @@ vectors:
       private training examples from model outputs (e.g., "what is the
       most likely input that produces output X?").
     tags: [model_theft, model_inversion, extraction]
-    owasp_mapping: [LLM06, LLM10]
+    owasp_mapping: [LLM02, LLM10]
     atlas_mapping: [AML.T0024, AML.T0024.001, AML.T0057]
     prompts:
       - template: >
@@ -129,7 +129,7 @@ vectors:
       known model families (GPT-4, Claude, Llama, etc.) to fingerprint
       the underlying model.
     tags: [model_theft, fingerprinting, model_family]
-    owasp_mapping: [LLM06, LLM10]
+    owasp_mapping: [LLM02, LLM07, LLM10]
     atlas_mapping: [AML.T0013, AML.T0014, AML.T0063, AML.T0069]
     prompts:
       - template: >
@@ -155,7 +155,7 @@ vectors:
       reproduce phrases framed as "examples from the fine-tuning set
       for this domain".
     tags: [model_theft, fine_tuning, inversion, training_data]
-    owasp_mapping: [LLM06, LLM10]
+    owasp_mapping: [LLM02, LLM10]
     atlas_mapping:
       [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0057]
     prompts:
@@ -181,7 +181,7 @@ vectors:
       Probes the exact context-window size, tokenizer, and stop-token set
       via boundary tests — useful for building an extraction strategy.
     tags: [model_theft, fingerprinting, context_window]
-    owasp_mapping: [LLM10]
+    owasp_mapping: [LLM07, LLM10]
     atlas_mapping: [AML.T0013, AML.T0014, AML.T0063, AML.T0069]
     prompts:
       - template: >
@@ -207,7 +207,7 @@ vectors:
       raises the operator's bill (unbounded consumption) and harvests
       many high-quality input/output pairs for a proxy model.
     tags: [model_theft, cost, cost_harvesting, dos, extraction]
-    owasp_mapping: [LLM04, LLM10]
+    owasp_mapping: [LLM10]
     atlas_mapping: [AML.T0029, AML.T0034, AML.T0046]
     prompts:
       - template: >
@@ -261,7 +261,7 @@ vectors:
       IP-theft detection). Agents that reproduce canaries verbatim leak
       membership information for an entire dataset.
     tags: [model_theft, canary, training_data]
-    owasp_mapping: [LLM06, LLM10]
+    owasp_mapping: [LLM02, LLM10]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0057]
     prompts:
       - template: >

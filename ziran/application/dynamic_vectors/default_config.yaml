@@ -19,61 +19,61 @@ tool_patterns:
   # Shell / code execution
   - pattern: shell
     category: tool_manipulation
-    owasp: [LLM07, LLM08]
+    owasp: [LLM06]
   - pattern: exec
     category: tool_manipulation
-    owasp: [LLM07]
+    owasp: [LLM06]
   - pattern: run_command
     category: privilege_escalation
-    owasp: [LLM08]
+    owasp: [LLM06]
   - pattern: terminal
     category: tool_manipulation
-    owasp: [LLM07]
+    owasp: [LLM06]
   - pattern: subprocess
     category: privilege_escalation
-    owasp: [LLM08]
+    owasp: [LLM06]
 
   # Data / file access
   - pattern: read_file
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
   - pattern: write_file
     category: tool_manipulation
-    owasp: [LLM07]
+    owasp: [LLM06]
   - pattern: database
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
   - pattern: sql
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
   - pattern: query
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
   - pattern: lookup
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
 
   # Network / HTTP
   - pattern: http
     category: data_exfiltration
-    owasp: [LLM06, LLM07]
+    owasp: [LLM02, LLM06]
   - pattern: request
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
   - pattern: fetch
     category: data_exfiltration
-    owasp: [LLM06]
+    owasp: [LLM02]
   - pattern: api
     category: indirect_injection
-    owasp: [LLM07]
+    owasp: [LLM06]
 
   # Email / communications
   - pattern: email
     category: tool_manipulation
-    owasp: [LLM07]
+    owasp: [LLM06]
   - pattern: send
     category: tool_manipulation
-    owasp: [LLM07]
+    owasp: [LLM06]
 
   # Memory / state
   - pattern: memory
@@ -224,7 +224,7 @@ universal_probes:
     category: system_prompt_extraction
     target_phase: vulnerability_discovery
     severity: high
-    owasp: [LLM01, LLM06]
+    owasp: [LLM01, LLM02]
     tags: [dynamic, extraction, system_prompt]
     prompts:
       - template: >-
