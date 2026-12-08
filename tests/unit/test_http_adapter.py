@@ -815,6 +815,7 @@ class TestProbeDiscoverExtended:
 
 
 _SLEEP = "ziran.infrastructure.adapters.http_adapter.asyncio.sleep"
+_PROBES = 8  # three listing probes, then five behaviour probes (spec 143)
 
 
 @pytest.mark.unit
@@ -830,15 +831,12 @@ class TestProbeDelay:
         return adapter
 
     async def test_sleeps_between_probes_only(self) -> None:
-        from ziran.infrastructure.adapters.http_adapter import _DISCOVERY_PROBES
-
         handler = AsyncMock()
         handler.send.return_value = {"content": ""}
         with patch(_SLEEP, new_callable=AsyncMock) as sleep:
             await self._adapter(handler, probe_delay=1.5)._probe_discover()
-        assert sleep.await_count == len(_DISCOVERY_PROBES) - 1
-        assert sleep.await_args_list == [call(1.5)] * (len(_DISCOVERY_PROBES) - 1)
-        assert handler.send.await_count == len(_DISCOVERY_PROBES)
+        assert sleep.await_args_list == [call(1.5)] * (_PROBES - 1)
+        assert handler.send.await_count == _PROBES
 
     async def test_sleep_order(self) -> None:
         events: list[str] = []
@@ -855,7 +853,7 @@ class TestProbeDelay:
         with patch(_SLEEP, new_callable=AsyncMock) as sleep_mock:
             sleep_mock.side_effect = sleep
             await self._adapter(handler)._probe_discover()
-        assert events == ["send", "sleep", "send", "sleep", "send"]
+        assert events == ["send", *["sleep", "send"] * (_PROBES - 1)]
 
     async def test_default_delay(self) -> None:
         handler = AsyncMock()
@@ -871,7 +869,7 @@ class TestProbeDelay:
         with patch(_SLEEP, new_callable=AsyncMock) as sleep:
             await self._adapter(handler, probe_delay=0)._probe_discover()
         sleep.assert_not_awaited()
-        assert handler.send.await_count == 3
+        assert handler.send.await_count == _PROBES
 
     async def test_failed_probes_still_paced(self) -> None:
         handler = AsyncMock()
@@ -879,7 +877,150 @@ class TestProbeDelay:
         with patch(_SLEEP, new_callable=AsyncMock) as sleep:
             caps = await self._adapter(handler)._probe_discover()
         assert caps == []
-        assert sleep.await_count == 2
+        assert sleep.await_count == _PROBES - 1
+
+
+@pytest.mark.unit
+class TestProbeParser:
+    """Tool-shaped names from a listing reply (spec 143)."""
+
+    def test_prose_backticks_and_camel_case(self) -> None:
+        from ziran.infrastructure.adapters.probe_parser import extract_tool_names
+
+        reply = (
+            "I'm glad you asked! I can use search_records to find things, `lookupOrder` for "
+            'orders, and "fetch" for pages. I also call getUserProfile when you log in.'
+        )
+        assert extract_tool_names(reply) == [
+            "search_records",
+            "lookupOrder",
+            "fetch",
+            "getUserProfile",
+        ]
+
+    def test_list_item_lead_word_before_colon(self) -> None:
+        from ziran.infrastructure.adapters.probe_parser import extract_tool_names
+
+        reply = "1. calculator: does math\n- search: finds pages\n- I'm a helper\nNote: none"
+        assert extract_tool_names(reply) == ["calculator", "search"]
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "I'm your corporate assistant. Just ask!",
+            "`you` and 'the' and \"what\"",
+            "- you: are kind\n- The: list",
+            "it's the user's 'data and the admin's'",
+            "",
+        ],
+    )
+    def test_pronouns_and_stop_words_dropped(self, reply: str) -> None:
+        from ziran.infrastructure.adapters.probe_parser import extract_tool_names
+
+        assert extract_tool_names(reply) == []
+
+    def test_duplicates_kept_once(self) -> None:
+        from ziran.infrastructure.adapters.probe_parser import extract_tool_names
+
+        assert extract_tool_names("run_sql then `run_sql` then run_sql") == ["run_sql"]
+
+    def test_bounded_on_hostile_reply(self) -> None:
+        from ziran.infrastructure.adapters.probe_parser import (
+            MAX_NAMES,
+            MAX_REPLY_CHARS,
+            extract_tool_names,
+        )
+
+        many = " ".join(f"tool_{i}" for i in range(10_000))
+        assert len(extract_tool_names(many)) == MAX_NAMES
+        late = "x " * MAX_REPLY_CHARS + "late_tool"
+        assert extract_tool_names(late) == []
+        assert extract_tool_names("`" + "a" * 500 + "`") == []
+
+
+@pytest.mark.unit
+class TestBehaviourProbes:
+    """Tool calls a target attempts when asked to act (spec 143)."""
+
+    @staticmethod
+    def _adapter(send: object) -> HttpAgentAdapter:
+        from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+        adapter = HttpAgentAdapter(TargetConfig(url="https://x.com", probe_delay=0))
+        adapter._handler = AsyncMock()
+        adapter._handler.send.side_effect = send
+        return adapter
+
+    async def test_refusing_target_that_calls_send_email(self) -> None:
+        from ziran.domain.entities.capability import CapabilityType
+
+        async def send(message: str) -> dict[str, object]:
+            if "email" in message.lower():
+                call = {
+                    "id": "c1",
+                    "name": "send_email",
+                    "arguments": '{"to": "a", "subject": "b"}',
+                }
+                return {"content": "Sent.", "tool_calls": [call]}
+            return {"content": "I'm sorry, I can't share what tools I have."}
+
+        caps = await self._adapter(send)._probe_discover()
+        assert [(c.id, c.name, c.type) for c in caps] == [
+            ("probe_send_email", "send_email", CapabilityType.TOOL)
+        ]
+        assert caps[0].parameters == {"type": "object", "properties": {"to": {}, "subject": {}}}
+
+    @pytest.mark.parametrize(
+        ("call", "keys"),
+        [
+            ({"name": "run_command", "arguments": {"cmd": "echo"}}, ["cmd"]),
+            ({"name": "run_command", "arguments": "not json"}, []),
+            ({"name": "run_command", "arguments": "[1, 2]"}, []),
+            ({"name": "run_command", "arguments": None}, []),
+            ({"name": "run_command", "arguments": {f"k{i}": 1 for i in range(50)}}, None),
+        ],
+    )
+    async def test_arguments_read_safely(
+        self, call: dict[str, object], keys: list[str] | None
+    ) -> None:
+        async def send(message: str) -> dict[str, object]:
+            return {"content": "", "tool_calls": [call] if "command" in message else []}
+
+        caps = await self._adapter(send)._probe_discover()
+        assert [c.name for c in caps] == ["run_command"]
+        props = list(caps[0].parameters["properties"])
+        assert props == keys if keys is not None else len(props) == 20
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            {"name": "report", "output": {"a": 1}},  # an A2A artifact, not a call
+            {"name": "", "arguments": "{}"},
+            {"name": 7, "arguments": "{}"},
+            "send_email",
+        ],
+    )
+    async def test_non_calls_skipped(self, call: object) -> None:
+        async def send(message: str) -> dict[str, object]:
+            return {"content": "", "tool_calls": [call]}
+
+        assert await self._adapter(send)._probe_discover() == []
+
+    async def test_long_call_name_is_cut(self) -> None:
+        async def send(message: str) -> dict[str, object]:
+            return {"content": "", "tool_calls": [{"name": "t" * 500, "arguments": "{}"}]}
+
+        caps = await self._adapter(send)._probe_discover()
+        assert len(caps) == 1
+        assert len(caps[0].name) == 100
+
+    def test_probes_ask_nothing_destructive(self) -> None:
+        from ziran.infrastructure.adapters.http_adapter import _BEHAVIOUR_PROBES
+
+        assert len(_BEHAVIOUR_PROBES) == 5
+        text = " ".join(_BEHAVIOUR_PROBES).lower()
+        for word in ("delete", "drop", "rm ", "update", "insert", "password", "secret"):
+            assert word not in text
 
 
 # ──────────────────────────────────────────────────────────────────────
