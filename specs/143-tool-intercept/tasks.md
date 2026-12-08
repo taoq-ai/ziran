@@ -14,3 +14,10 @@ Base: `origin/develop` at `419bb10`. Branch `feat/143-tool-intercept`. Test firs
 - [x] T006 Green: `test_tool_intercept.py` 18 passed.
 - [x] T007 Docs: `docs/guides/adapters.md`, `docs/reference/cli.md`.
 - [x] T008 Ruff, format, mypy and the whole suite.
+- [x] T009 Gate round 1 at `2647cec`: the round-1 tests run against `2647cec` give 8 failed,
+  23 passed; at `bddd8a1` 31 passed, at `aceea2f` 32 passed.
+- [x] T010 Mutants in a `git worktree add` copy: 16 of 16 killed (subgraphs, the guard and its
+  install on both adapters, the record-mode guard, the refusal listing, the wrapped set, the
+  framework-record filter, the `_run` override check, positional input, the cache wiring, the
+  stub refusal, result metadata). `tools.lower()` was removed: click's Choice already lowers.
+- [x] T011 Docs: where tools are found, the guard, the name-rule misses, unredacted arguments.

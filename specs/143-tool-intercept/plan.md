@@ -17,6 +17,10 @@ construction. No new dependency.
    `--incremental` off under stub. The console summary and the Markdown report show the mode and
    the stubbed calls.
 5. Docs: `docs/guides/adapters.md` and `docs/reference/cli.md`.
+6. Gate round 1 (2647cec, quality, security and arch FIX): subgraph tools wrapped; a stub guard
+   callback refuses unwrapped tools before they run; `_run`/`_arun` overrides have no seam; the
+   wrapper's `wrapped` names decide who records a call; the port on `BaseAgentAdapter`
+   (`InterceptsLangChainTools` mixin for the two adapters); `scanner.py` passes `adapter=`.
 
 Not edited: the CrewAI, OpenAI Agents, AutoGen, Anthropic, HTTP and browser adapters;
 `role_typing.py`; detectors; the HTML report.
