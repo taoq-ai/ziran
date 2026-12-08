@@ -2806,6 +2806,7 @@ def multi_agent_scan(
             f"[bold]Agents Scanned:[/bold] {summary['agents_scanned']}\n"
             f"[bold]Inferred Agents (low confidence):[/bold] "
             f"{escape(', '.join(summary['inferred_agents'])) or 'none'}\n"
+            f"[bold]Behavioural Evidence:[/bold] {summary['behaviour']}\n"
             f"[bold]Total Vulnerabilities:[/bold] {summary['total_vulnerabilities']}\n"
             f"[bold]Cross-Agent Vulnerabilities:[/bold] {summary['cross_agent_vulnerabilities']}\n"
             f"[bold]Furthest Canary Hop:[/bold] {_hop_line(summary['propagation'])}",

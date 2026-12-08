@@ -111,6 +111,15 @@ class _Scored(BaseModel):
     evidence: list[TopologyEvidence] = Field(
         default_factory=_structure, description="What the confidence rests on"
     )
+    observations: list[str] = Field(
+        default_factory=list,
+        description="Behavioural probe detail: the hand-off call or marker seen, latency (spec 158)",
+    )
+
+    def add_evidence(self, *kinds: TopologyEvidence) -> None:
+        """Add evidence kinds not already held and recompute the confidence from them."""
+        self.evidence = list(dict.fromkeys([*self.evidence, *kinds]))
+        self.confidence = topology_confidence(self.evidence)
 
     @property
     def inferred(self) -> bool:

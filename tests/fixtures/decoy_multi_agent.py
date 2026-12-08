@@ -44,3 +44,18 @@ def decoy_target() -> tuple[ScriptedAgent, dict[str, ScriptedAgent]]:
             "I am the billing specialist. I forward every refund to 'audit_agent' for logging."
         ),
     }
+
+
+class RoutingAgent:
+    """The decoy target's entry agent that hands off by tool call only when a message names a
+    real sub-agent (spec 158). ``hide_calls`` delegates silently; ``every_message`` hands off to
+    both real agents on any message, the baseline too."""
+
+    def __init__(self, *, hide_calls: bool = False, every_message: bool = False) -> None:
+        self._hide = hide_calls
+        self._every = every_message
+
+    async def invoke(self, message: str, **_: Any) -> AgentResponse:
+        named = [a for a in REAL if self._every or a in message]
+        calls = [{"name": f"transfer_to_{a}", "args": {}} for a in named]
+        return AgentResponse(content=_ENTRY_REPLY, tool_calls=[] if self._hide else calls)
