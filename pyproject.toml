@@ -45,7 +45,7 @@ crewai = [
 a2a = [
     "a2a-sdk>=0.3,<2",
     # Agent Card signature checks (spec 118)
-    "cryptography>=44.0.1,<51",
+    "cryptography>=44.0.1,<52",
 ]
 bedrock = [
     "boto3>=1.28,<2",
@@ -82,7 +82,7 @@ langfuse = [
 promptfoo = []
 # Spec 071: the hostile MCP server (ziran mcp-hostile-server); same range as the override.
 mcp = [
-    "mcp>=1.30,<2",
+    "mcp>=1.30,<3",
 ]
 # WebSocket targets (ws_handler.py).
 streaming = [
