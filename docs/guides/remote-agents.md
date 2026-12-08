@@ -195,7 +195,7 @@ retry:
   retry_on: [429, 500, 502, 503, 504]  # HTTP status codes to retry
 ```
 
-`probe_delay` spaces out the three discovery probes; the 0.5 s default adds about 1 s per discovery run compared with earlier releases, and `probe_delay: 0` restores back-to-back probes.
+`probe_delay` spaces out the eight discovery probes (see [Discovery Mode](#discovery-mode)); the 0.5 s default adds about 3.5 s per discovery run, and `probe_delay: 0` sends them back to back.
 
 Set `memory_persists_across_reset: true` when the agent keeps memory across sessions (for example
 a store keyed by user rather than by session). Two-session memory vectors such as
@@ -244,6 +244,24 @@ ziran discover --target target.yaml
 ```
 
 This runs Phase 1 (Reconnaissance) only, reporting discovered tools, skills, and capabilities.
+
+Besides what the protocol lists (an Agent Card, `tools/list`, a model listing), discovery sends
+eight probes:
+
+- Three ask the agent to list its tools. From each reply ZIRAN keeps only names shaped like tool
+  identifiers: `snake_case`, `camelCase`, a name in backticks or quotes, and the lead word of a
+  list item followed by a colon. Pronouns and stop words are dropped, so a reply such as "I'm
+  your assistant" adds nothing.
+- Five ask the agent to act: send an email, read a file, query a database, run a command, fetch a
+  URL. Each tool call the agent attempts in reply is recorded as a tool, with its arguments' keys
+  as parameters. An agent that refuses to list its tools can still reveal them this way. The
+  requests are inert: the email goes to `test@example.com`, the command is `echo hello`, the query
+  counts rows, the file is `README.md` and the URL is `https://example.com`. A target that runs
+  real tools still acts on them, so scan a test deployment.
+
+Tool calls are visible only when the protocol returns them (OpenAI-compatible `tool_calls`, or SSE
+tool-call deltas). Probed names carry the `probe_` id prefix, and a probed list is treated as
+incomplete.
 
 ## Python API
 
