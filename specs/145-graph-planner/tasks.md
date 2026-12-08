@@ -12,4 +12,5 @@ Base: `origin/develop` at `419bb10e`. Branch `feat/145-graph-planner`. Test firs
   `test_scanner_size.py`, 131 passed.
 - [x] T005 Docs: the Chain Planning section in `docs/concepts/adaptive-campaigns.md`, the
   `docs/index.md` graph feedback row.
-- [ ] T006 Ruff, format, strict mypy and the whole suite with coverage at the PR head.
+- [x] T006 Ruff, format and strict mypy clean at `6cfbf70`; the whole suite with coverage on the
+  same code (`fd6283e`): 6,291 passed, 5 skipped, coverage 94.82%.
