@@ -245,6 +245,24 @@ class AttackKnowledgeGraph:
         for a, b in itertools.permutations(tool_ids, 2):
             self.add_edge(a, b, EdgeType.CAN_CHAIN_TO, {"risk_score": 0.5, "co_resident": True})
 
+    def set_success_estimate(
+        self, source: str, target: str, edge_type: str, alpha: int, beta: int
+    ) -> None:
+        """Put a Beta(*alpha*, *beta*) success estimate on every *edge_type* edge source -> target.
+
+        A missing edge stays missing: the estimate annotates the graph and adds no structure.
+        The export cache is dropped only when a value changes, so a repeated call keeps it.
+        """
+        new = {
+            "success_alpha": alpha,
+            "success_beta": beta,
+            "success_estimate": alpha / (alpha + beta),
+        }
+        for data in (self.graph.get_edge_data(source, target) or {}).values():
+            if data.get("edge_type") == edge_type and any(data.get(k) != v for k, v in new.items()):
+                data.update(new)
+                self._invalidate_cache()
+
     def has_co_resident_tools(self) -> bool:
         """Whether :meth:`add_co_resident_tools` added any edge (survives export and import)."""
         return any(d.get("co_resident") for _, _, d in self.graph.edges(data=True))

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.chain_planner import replan
 from ziran.application.knowledge_graph import trifecta
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.role_typing import tokens
@@ -206,7 +207,12 @@ def campaign_context(
     capabilities: Sequence[AgentCapability],
     steering: ChainSteering,
 ) -> CampaignContext:
-    """The context the scanner passes to every strategy call."""
+    """The context the scanner passes to every strategy call, the chain plan brought up to date.
+
+    The scanner builds it before and after each phase, so the last phase's results also reach
+    the graph's estimates (spec 145).
+    """
+    replan(steering, scanner.graph, scanner._attack_results)
     return CampaignContext(
         completed_phases=list(phase_results),
         available_phases=list(remaining),

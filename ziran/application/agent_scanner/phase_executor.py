@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
+from ziran.application.agent_scanner.chain_planner import replan
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.progress import (
     ProgressEmitter,
@@ -132,7 +133,8 @@ class PhaseExecutor:
                 Used for incremental checkpointing; ``None`` preserves the
                 original between-phase-only behaviour.
             capabilities: Discovered capability set, part of the cache keys (spec 049).
-            steering: Chains found at discovery; their vectors run first (spec 087).
+            steering: Chains found at discovery; their vectors run first (spec 087), best
+                expected payoff first (spec 145).
 
         Returns:
             Phase result with all findings.
@@ -170,6 +172,13 @@ class PhaseExecutor:
                     before=before,
                     after=len(attacks),
                 )
+
+        # Rank the chains on the results so far before anyone reads their vectors (spec 145)
+        ranking = replan(steering, self._graph, attack_results) if steering is not None else []
+        if ranking:
+            logger.info(
+                "chain_ranking", phase=phase.value, ranking=[r.model_dump() for r in ranking]
+            )
 
         # Apply strategy-based attack prioritization and filtering
         if strategy is not None:
@@ -372,6 +381,7 @@ class PhaseExecutor:
             vulnerabilities_found=vulnerabilities,
             graph_state=self._graph.export_state(),
             duration_seconds=duration,
+            chain_ranking=ranking,
             token_usage={
                 "prompt_tokens": phase_tokens.prompt_tokens,
                 "completion_tokens": phase_tokens.completion_tokens,
