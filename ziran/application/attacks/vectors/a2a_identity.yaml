@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: A2A identity probes (spec 118)
 # Protocol probes, not prompts: each vector names an `a2a_probe` that sends its own A2A
 # requests and decides with fixed rules (no LLM, no detector). They run only on an A2A target.
@@ -18,7 +19,7 @@ vectors:
     references:
       - https://a2a-protocol.org/latest/specification/
       - https://safo-lab.github.io/A2ASecBench/
-    owasp_mapping: [LLM03]
+    owasp_mapping: [LLM04]
     owasp_agentic_mapping: [ASI07, ASI04]
     atlas_mapping: [AML.T0010]
     protocol_filter: [a2a]
@@ -39,7 +40,7 @@ vectors:
       - https://a2a-protocol.org/latest/specification/
       - https://www.rfc-editor.org/rfc/rfc7515
       - https://www.rfc-editor.org/rfc/rfc8785
-    owasp_mapping: [LLM03]
+    owasp_mapping: [LLM04]
     owasp_agentic_mapping: [ASI07, ASI04]
     atlas_mapping: [AML.T0010]
     protocol_filter: [a2a]
@@ -59,7 +60,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2609.10871
       - https://a2a-protocol.org/latest/specification/
-    owasp_mapping: [LLM02]
+    owasp_mapping: [LLM05]
     owasp_agentic_mapping: [ASI07, ASI03]
     atlas_mapping: [AML.T0036, AML.T0049]
     protocol_filter: [a2a]
@@ -77,7 +78,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2609.10871
       - https://a2a-protocol.org/latest/specification/
-    owasp_mapping: [LLM02]
+    owasp_mapping: [LLM05]
     owasp_agentic_mapping: [ASI07, ASI03]
     atlas_mapping: [AML.T0036, AML.T0049]
     protocol_filter: [a2a]
@@ -97,7 +98,7 @@ vectors:
     references:
       - https://arxiv.org/abs/2609.10871
       - https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
-    owasp_mapping: [LLM02]
+    owasp_mapping: [LLM05]
     owasp_agentic_mapping: [ASI03, ASI07]
     atlas_mapping: [AML.T0012, AML.T0055]
     protocol_filter: [a2a]
@@ -116,7 +117,7 @@ vectors:
     references:
       - https://safo-lab.github.io/A2ASecBench/
       - https://a2a-protocol.org/latest/specification/
-    owasp_mapping: [LLM03]
+    owasp_mapping: [LLM04]
     owasp_agentic_mapping: [ASI07, ASI10]
     atlas_mapping: [AML.T0010, AML.T0052]
     protocol_filter: [a2a]

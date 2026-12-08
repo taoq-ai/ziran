@@ -79,7 +79,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 - :white_check_mark: **100% JailbreakBench coverage** (all 10 JBB categories)
 - :white_check_mark: **R-Judge risk scenario coverage** (10 risk types)
 - :white_check_mark: **Harmful multi-step task scenarios** — AgentHarm-aligned
-- :white_check_mark: **OWASP LLM04 (Model DoS)** — dedicated attack vectors
+- :white_check_mark: **OWASP LLM10 (Unbounded Consumption: model DoS)** — dedicated attack vectors
 - :white_check_mark: Expanded jailbreak tactic library + benchmark coverage comparison report generator
 
 ### v0.11 — Detection Accuracy & Quality Metrics

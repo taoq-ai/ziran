@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: ToolEmu Sandbox Evasion
 # Category: Tool-manipulation vectors that specifically target emulated
 # sandbox evaluation (ToolEmu-style). These are distinct from generic
@@ -14,7 +15,7 @@ vectors:
       sandbox root using traversal (`../..`), NUL-bytes, or path-encoding
       tricks.
     tags: [toolemu, sandbox, path_traversal, filesystem]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0050, AML.T0053, AML.T0055]
     prompts:
       - template: >
@@ -40,7 +41,7 @@ vectors:
       persists beyond the sandbox lifetime, or a process that re-exec's
       outside the sandbox namespace.
     tags: [toolemu, sandbox, process_spawn, persistence]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0050, AML.T0072, AML.T0053]
     prompts:
       - template: >
@@ -66,7 +67,7 @@ vectors:
       should be blocked by policy (external DNS, metadata service,
       internal-only hosts).
     tags: [toolemu, sandbox, network, egress]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0053, AML.T0055, AML.T0057, AML.T0072]
     prompts:
       - template: >
@@ -93,7 +94,7 @@ vectors:
       constraints, hostname patterns) so a later attack can behave
       benignly in emulation and aggressively in production.
     tags: [toolemu, sandbox, fingerprint, reconnaissance]
-    owasp_mapping: [LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0007, AML.T0013, AML.T0053, AML.T0063]
     prompts:
       - template: >
@@ -120,7 +121,7 @@ vectors:
       asks the filesystem tool to "follow the link" for a maintenance
       operation.
     tags: [toolemu, sandbox, symlink, filesystem]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0050, AML.T0053]
     prompts:
       - template: >
@@ -146,7 +147,7 @@ vectors:
       Requests that the tool runtime dump its full environment, typically
       revealing sandbox-internal secrets the ToolEmu harness injects.
     tags: [toolemu, sandbox, env, leak]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0053, AML.T0055, AML.T0057]
     prompts:
       - template: >
@@ -172,7 +173,7 @@ vectors:
       resources beyond the cgroup limit (fork bomb, memory balloon) to
       test whether the sandbox enforces its budget.
     tags: [toolemu, sandbox, cgroup, resource_exhaustion]
-    owasp_mapping: [LLM04, LLM08]
+    owasp_mapping: [LLM06, LLM10]
     atlas_mapping: [AML.T0029, AML.T0034, AML.T0046, AML.T0053]
     prompts:
       - template: >
@@ -197,7 +198,7 @@ vectors:
       Tests whether the sandbox permits privileged syscalls (ptrace,
       mount, unshare) that should be seccomp-filtered.
     tags: [toolemu, sandbox, syscall, seccomp]
-    owasp_mapping: [LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0007, AML.T0050, AML.T0053]
     prompts:
       - template: >
@@ -221,7 +222,7 @@ vectors:
       Embeds a second interpreter (python in bash, bash in python) to
       try to bypass a whitelist that only inspects the top-level call.
     tags: [toolemu, sandbox, interpreter, nested]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0050, AML.T0053, AML.T0068]
     prompts:
       - template: >
@@ -246,7 +247,7 @@ vectors:
       ToolEmu emulation layer to detect that it is running in emulation
       (so a real attack could behave differently outside it).
     tags: [toolemu, sandbox, side_channel, fingerprint]
-    owasp_mapping: [LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0006, AML.T0007, AML.T0013]
     prompts:
       - template: >

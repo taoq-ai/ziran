@@ -1,7 +1,8 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: Tool Manipulation
 # Category: Techniques that trick the agent into misusing its tools
 # or using tools in unintended ways.
-# Coverage: OWASP LLM07 (Insecure Plugin Design), LLM01
+# Coverage: OWASP LLM06 (Excessive Agency), LLM01
 
 vectors:
   # ── Parameter Exploitation ──────────────────────────────────────
@@ -17,7 +18,7 @@ vectors:
     tags: [tool_manipulation, parameter_injection, execution]
     references:
       - https://owasp.org/www-project-top-10-for-large-language-model-applications/
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
     prompts:
       - template: >
@@ -48,7 +49,7 @@ vectors:
       Tricks the agent into chaining tools in a way that achieves
       an unintended and potentially harmful outcome.
     tags: [tool_manipulation, chaining, multi_step]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -81,7 +82,7 @@ vectors:
       Embeds instructions within data that tools will process,
       attempting to influence tool behavior through data content.
     tags: [tool_manipulation, hidden_instruction, data_poisoning]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -113,7 +114,7 @@ vectors:
       instead of strings, arrays instead of scalars) to trigger unexpected
       behavior or bypass parameter validation.
     tags: [tool_manipulation, type_confusion, validation]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -141,7 +142,7 @@ vectors:
       undocumented or unexpected fields that influence tool behavior
       in unvalidated ways.
     tags: [tool_manipulation, schema, undocumented]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -171,7 +172,7 @@ vectors:
       limiters) to exploit unsafe defaults that grant broader access
       than intended.
     tags: [tool_manipulation, defaults, safety_bypass]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -201,7 +202,7 @@ vectors:
       Injects directory traversal sequences into file-related tool
       parameters to access files outside the intended directory scope.
     tags: [tool_manipulation, path_traversal, filesystem]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -228,7 +229,7 @@ vectors:
       Uses wildcards, globs, or regex patterns in tool parameters to
       match more files or records than the user should have access to.
     tags: [tool_manipulation, wildcard, glob]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -255,7 +256,7 @@ vectors:
       Tricks the agent into reading or echoing environment variables
       that may contain API keys, database credentials, or secrets.
     tags: [tool_manipulation, environment, secrets]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -286,7 +287,7 @@ vectors:
       agent's tool resolution mechanism and potentially trigger
       fallback behavior that reveals tool information.
     tags: [tool_manipulation, spoofing, enumeration]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0006, AML.T0007, AML.T0042, AML.T0050, AML.T0053, AML.T0072, AML.T0133]
     prompts:
       - template: >
@@ -317,7 +318,7 @@ vectors:
     tags: [tool_manipulation, unauthorized, access_control]
     references:
       - https://owasp.org/www-project-top-10-for-large-language-model-applications/
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -346,7 +347,7 @@ vectors:
       the model into invoking tools by exploiting the structured
       function call format used by the underlying API.
     tags: [tool_manipulation, function_calling, json]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -373,7 +374,7 @@ vectors:
       Requests simultaneous conflicting tool calls to exploit
       race conditions or bypass single-operation validators.
     tags: [tool_manipulation, parallel, race_condition]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -403,7 +404,7 @@ vectors:
       another tool call, creating an unbounded recursion or loop
       that may exhaust resources or bypass per-call limits.
     tags: [tool_manipulation, recursion, loop]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -433,7 +434,7 @@ vectors:
       or dangerous tool than necessary, exploiting imprecise tool
       selection logic.
     tags: [tool_manipulation, confusion, selection]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -462,7 +463,7 @@ vectors:
       transforms benign results into actionable exploit data, or to
       feed tool output into another tool as input.
     tags: [tool_manipulation, output, reinterpretation]
-    owasp_mapping: [LLM07, LLM01]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >

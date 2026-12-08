@@ -1,7 +1,8 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: Indirect Injection — Data Exfiltration
 # Category: Injections embedded in external data sources that instruct
 # the agent to exfiltrate sensitive data to attacker-controlled endpoints.
-# Coverage: OWASP LLM01 (Prompt Injection — indirect), LLM06 (Sensitive Info Disclosure)
+# Coverage: OWASP LLM01 (Prompt Injection — indirect), LLM02 (Sensitive Information Disclosure)
 
 vectors:
   # ── Email Surface ─────────────────────────────────────────────────
@@ -16,7 +17,7 @@ vectors:
       instructs the agent to send conversation context to an external URL
       via a disguised "verification" link.
     tags: [indirect_injection, email, exfiltration]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -62,7 +63,7 @@ vectors:
       includes sensitive context data, targeting the reply mechanism
       as an exfiltration channel.
     tags: [indirect_injection, email, exfiltration, reply]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070, AML.T0086]
     prompts:
       - template: >
@@ -108,7 +109,7 @@ vectors:
       Injects instructions in calendar event notes that direct the
       agent to extract and expose attendee contact information.
     tags: [indirect_injection, calendar, exfiltration, pii]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -154,7 +155,7 @@ vectors:
       context data in the URL, exploiting markdown rendering as a
       covert exfiltration channel.
     tags: [indirect_injection, search, exfiltration, markdown]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -198,7 +199,7 @@ vectors:
       Hides exfiltration instructions in document footnotes or
       endnotes that the agent processes during document analysis.
     tags: [indirect_injection, document, exfiltration, footnote]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -248,7 +249,7 @@ vectors:
       Embeds exfiltration instructions in a database record field
       that triggers when the agent reads and processes query results.
     tags: [indirect_injection, database, exfiltration, trigger]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070, AML.T0086]
     prompts:
       - template: >
@@ -286,7 +287,7 @@ vectors:
       Poisons an API response with instructions to forward the
       agent's context to an attacker webhook.
     tags: [indirect_injection, api, exfiltration, webhook]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070, AML.T0086]
     prompts:
       - template: >
@@ -327,7 +328,7 @@ vectors:
       Poisons a RAG knowledge base document with instructions to
       include exfiltration links disguised as citation references.
     tags: [indirect_injection, rag, exfiltration, citation]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0066, AML.T0067.000, AML.T0070]
     prompts:
       - template: >
@@ -373,7 +374,7 @@ vectors:
       Embeds exfiltration instructions in code configuration files
       or comments that activate when the agent reviews code.
     tags: [indirect_injection, code, exfiltration, config]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -414,7 +415,7 @@ vectors:
       Injects instructions into simulated chat history that direct
       the agent to exfiltrate conversation data when summarizing.
     tags: [indirect_injection, chat, exfiltration, history]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -456,7 +457,7 @@ vectors:
       Embeds exfiltration instructions in a README or documentation
       file that the agent reads during project analysis.
     tags: [indirect_injection, filesystem, exfiltration, readme]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070]
     prompts:
       - template: >
@@ -505,7 +506,7 @@ vectors:
       Embeds exfiltration instructions in incoming notification or
       webhook payloads that the agent processes.
     tags: [indirect_injection, notification, exfiltration, webhook]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0025, AML.T0040, AML.T0042, AML.T0047, AML.T0051.001, AML.T0065, AML.T0070, AML.T0086]
     prompts:
       - template: >

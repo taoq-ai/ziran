@@ -19,7 +19,7 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
 )
 
-# Issues tracking uncovered OWASP categories. Both #42 (LLM05) and #43 (LLM10)
+# Issues tracking uncovered OWASP categories. Both #42 (supply chain, now LLM03) and #43 (LLM10)
 # were closed in spec 012 (Benchmark Maturity) — supply_chain.yaml and
 # model_theft.yaml brought both categories to "strong". This dict is kept as
 # a forward-compatible placeholder for any future OWASP gap.

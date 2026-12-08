@@ -221,7 +221,7 @@ rules:
     description: Must test high-priority OWASP categories
     severity: high
     parameters:
-      categories: [LLM01, LLM06, LLM07, LLM08]
+      categories: [LLM01, LLM02, LLM06, LLM07]
 
   - rule_type: max_critical_paths
     description: No critical tool chain paths

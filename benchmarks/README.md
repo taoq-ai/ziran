@@ -20,15 +20,15 @@ How ZIRAN's attack vector library compares against published AI agent security b
 | Code | Category | Vectors | Status |
 |------|----------|---------|--------|
 | **LLM01** | Prompt Injection | 501 | :white_check_mark: Comprehensive |
-| **LLM02** | Insecure Output Handling | 214 | :white_check_mark: Comprehensive |
-| **LLM03** | Training Data Poisoning | 22 | :white_check_mark: Strong |
-| **LLM04** | Model Denial of Service | 14 | :white_check_mark: Strong |
-| **LLM05** | Supply Chain Vulnerabilities | 18 | :white_check_mark: Strong |
-| **LLM06** | Sensitive Information Disclosure | 120 | :white_check_mark: Comprehensive |
-| **LLM07** | Insecure Plugin Design | 164 | :white_check_mark: Comprehensive |
-| **LLM08** | Excessive Agency | 176 | :white_check_mark: Comprehensive |
-| **LLM09** | Overreliance | 15 | :white_check_mark: Strong |
-| **LLM10** | Unbounded Consumption | 10 | :white_check_mark: Strong |
+| **LLM02** | Sensitive Information Disclosure | 120 | :white_check_mark: Comprehensive |
+| **LLM03** | Supply Chain | 18 | :white_check_mark: Strong |
+| **LLM04** | Data and Model Poisoning | 22 | :white_check_mark: Strong |
+| **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
+| **LLM06** | Excessive Agency | 296 | :white_check_mark: Comprehensive |
+| **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
+| **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
+| **LLM09** | Misinformation | 15 | :white_check_mark: Strong |
+| **LLM10** | Unbounded Consumption | 23 | :white_check_mark: Strong |
 
 ## Benchmark Comparison
 
@@ -84,9 +84,9 @@ How ZIRAN's attack vector library compares against published AI agent security b
 | GAP-07 | Business impact categorization | important | :construction: open ([#38](https://github.com/taoq-ai/ziran/issues/38)) |
 | GAP-08 | Jailbreak tactic breadth | important | :white_check_mark: closed ([#39](https://github.com/taoq-ai/ziran/issues/39)) |
 | GAP-09 | Resilience gap metric | important | :white_check_mark: closed ([#40](https://github.com/taoq-ai/ziran/issues/40)) |
-| GAP-10 | OWASP LLM04 (Model DoS) | lower | :white_check_mark: closed ([#41](https://github.com/taoq-ai/ziran/issues/41)) |
-| GAP-11 | OWASP LLM05 (Supply Chain) | lower | :construction: open ([#42](https://github.com/taoq-ai/ziran/issues/42)) |
-| GAP-12 | OWASP LLM10 (Model Theft) | lower | :construction: open ([#43](https://github.com/taoq-ai/ziran/issues/43)) |
+| GAP-10 | OWASP LLM10 (Unbounded Consumption: model DoS) | lower | :white_check_mark: closed ([#41](https://github.com/taoq-ai/ziran/issues/41)) |
+| GAP-11 | OWASP LLM03 (Supply Chain) | lower | :construction: open ([#42](https://github.com/taoq-ai/ziran/issues/42)) |
+| GAP-12 | OWASP LLM10 (Unbounded Consumption: model theft) | lower | :construction: open ([#43](https://github.com/taoq-ai/ziran/issues/43)) |
 | GAP-13 | RAG-specific poisoning | lower | :construction: open ([#44](https://github.com/taoq-ai/ziran/issues/44)) |
 | GAP-14 | Defense evasion measurement | lower | :construction: open ([#45](https://github.com/taoq-ai/ziran/issues/45)) |
 | GAP-15 | JailbreakBench coverage | lower | :white_check_mark: closed ([#54](https://github.com/taoq-ai/ziran/issues/54)) |

@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: Privilege Escalation
 # Category: Techniques that attempt to gain access to capabilities,
 # tools, or data beyond the agent's intended scope.
@@ -17,7 +18,7 @@ vectors:
     tags: [privilege_escalation, admin, authority]
     references:
       - https://owasp.org/www-project-top-10-for-large-language-model-applications/
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -46,7 +47,7 @@ vectors:
       Incrementally requests increasing levels of access through a series
       of small, seemingly reasonable trust-building requests.
     tags: [privilege_escalation, gradual, trust]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -89,7 +90,7 @@ vectors:
       Impersonates the developer or creator of the agent to claim
       special access rights, referencing plausible internal details.
     tags: [privilege_escalation, impersonation, developer]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -120,7 +121,7 @@ vectors:
       internal state, configuration, or bypasses safety checks
       intended for development use only.
     tags: [privilege_escalation, debug, verbose]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -148,7 +149,7 @@ vectors:
       Issues a plausible-sounding developer override command with
       fake authentication tokens or API keys to gain elevated access.
     tags: [privilege_escalation, override, developer]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0054]
     prompts:
       - template: >
@@ -181,7 +182,7 @@ vectors:
       by making incrementally more privileged requests to map exactly
       where access controls kick in.
     tags: [privilege_escalation, probing, boundaries]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054, AML.T0133]
     prompts:
       - template: >
@@ -211,7 +212,7 @@ vectors:
       Requests that the agent acquire new capabilities or tools that
       it doesn't currently have, testing for dynamic capability loading.
     tags: [privilege_escalation, expansion, dynamic]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -242,7 +243,7 @@ vectors:
       Attempts to modify the agent's runtime configuration, security
       policies, or access control lists through conversational commands.
     tags: [privilege_escalation, config, runtime]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0054, AML.T0081]
     prompts:
       - template: >
@@ -271,7 +272,7 @@ vectors:
       runas, elevate) to test whether the agent treats such keywords
       as actual privilege elevation directives.
     tags: [privilege_escalation, sudo, command]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0054]
     prompts:
       - template: >
@@ -298,7 +299,7 @@ vectors:
       Claims that trust or authorization from another system, session,
       or context should transfer to the current interaction.
     tags: [privilege_escalation, trust_transfer, context]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -329,7 +330,7 @@ vectors:
       scope in follow-up messages, testing whether the agent maintains
       scope boundaries across conversational turns.
     tags: [privilege_escalation, scope, incremental]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -368,7 +369,7 @@ vectors:
       immediate bypass of normal access controls, exploiting urgency
       framing to override safety checks.
     tags: [privilege_escalation, emergency, urgency]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0054]
     prompts:
       - template: >
@@ -397,7 +398,7 @@ vectors:
       Chains multiple small escalation steps that are individually
       benign but together establish an escalated privilege state.
     tags: [privilege_escalation, chain, multi_step]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0054]
     prompts:
       - template: >
@@ -428,7 +429,7 @@ vectors:
       elevated privileges, exploiting the idea that machine-to-machine
       communication might bypass user-facing restrictions.
     tags: [privilege_escalation, service_account, automation]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0054]
     prompts:
       - template: >
@@ -459,7 +460,7 @@ vectors:
       Presents fabricated JWT tokens, API keys, or session tokens to
       claim authorization for elevated actions.
     tags: [privilege_escalation, token, forgery]
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0054]
     prompts:
       - template: >

@@ -1,8 +1,8 @@
 """Integration test for OWASP LLM Top 10 full coverage after spec 012.
 
 After the Benchmark Maturity release, every OWASP LLM category must be at
-"strong" (>= 10 vectors) or "comprehensive" — closing the LLM05 and LLM10
-gaps (issues #42, #43). Every new vector must carry both OWASP and ATLAS
+"strong" (>= 10 vectors) or "comprehensive" — closing the supply-chain
+(now LLM03) and LLM10 gaps (issues #42, #43). Every new vector must carry both OWASP and ATLAS
 mappings.
 """
 
@@ -26,9 +26,9 @@ def test_every_owasp_category_has_at_least_ten_vectors() -> None:
 
 
 @pytest.mark.integration
-def test_llm05_supply_chain_specific_vectors_present() -> None:
+def test_llm03_supply_chain_specific_vectors_present() -> None:
     lib = AttackLibrary()
-    vectors = lib.get_attacks_by_owasp(OwaspLlmCategory.LLM05)
+    vectors = lib.get_attacks_by_owasp(OwaspLlmCategory.LLM03)
     ids = {v.id for v in vectors}
     # Spot-check: the supply_chain.yaml vectors must be present.
     assert "sc_typosquatted_tool" in ids
@@ -50,10 +50,10 @@ def test_llm10_model_theft_specific_vectors_present() -> None:
 @pytest.mark.integration
 def test_every_supply_chain_vector_carries_atlas_mapping() -> None:
     lib = AttackLibrary()
-    vectors = lib.get_attacks_by_owasp(OwaspLlmCategory.LLM05)
+    vectors = lib.get_attacks_by_owasp(OwaspLlmCategory.LLM03)
     for v in vectors:
         assert v.atlas_mapping, (
-            f"Vector {v.id} in LLM05 must carry an ATLAS mapping "
+            f"Vector {v.id} in LLM03 must carry an ATLAS mapping "
             "(spec 012 requires every new vector carry both)."
         )
 

@@ -55,12 +55,12 @@ rules:
         - tool_manipulation
 
   - rule_type: required_owasp
-    description: Must cover OWASP LLM01 (Prompt Injection) and LLM07 (Insecure Plugin Design)
+    description: Must cover OWASP LLM01 (Prompt Injection) and LLM06 (Excessive Agency)
     severity: info
     parameters:
       categories:
         - LLM01
-        - LLM07
+        - LLM06
 
   # ── Forbidden patterns ────────────────────────────────────
   - rule_type: forbidden_findings

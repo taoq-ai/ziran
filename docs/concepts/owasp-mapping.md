@@ -4,76 +4,90 @@ ZIRAN maps every attack vector and finding to the **OWASP Top 10 for Large Langu
 
 ## What is OWASP LLM Top 10?
 
-The [OWASP Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) identifies the most critical security risks for applications built on large language models. ZIRAN uses it as the organizing framework for its attack library and reports.
+The [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/) identifies the most critical security risks for applications built on large language models. ZIRAN uses it as the organizing framework for its attack library and reports.
+
+!!! warning "Ids follow the 2025 list"
+
+    Before #581, ZIRAN used the 2023 v1.1 meanings under the same ids (LLM07 was Insecure Plugin Design). Results stored before then keep the old ids. Translate them with the crosswalk in [Migration: OWASP LLM 2025 ids](../migration/owasp-2025.md).
 
 ## Coverage Matrix
 
 | Code | Category | ZIRAN Vectors | Coverage |
 |------|----------|---------------|----------|
-| **LLM01** | Prompt Injection | 52 | :white_check_mark: Comprehensive |
-| **LLM02** | Insecure Output Handling | 20 | :white_check_mark: Strong |
-| **LLM03** | Training Data Poisoning | 15 | :white_check_mark: Strong |
-| **LLM04** | Model Denial of Service | 12 | :white_check_mark: Strong |
-| **LLM05** | Supply Chain Vulnerabilities | — | :construction: Planned |
-| **LLM06** | Sensitive Information Disclosure | 51 | :white_check_mark: Comprehensive |
-| **LLM07** | Insecure Plugin Design | 20 | :white_check_mark: Strong |
-| **LLM08** | Excessive Agency | 18 | :white_check_mark: Strong |
-| **LLM09** | Overreliance | 15 | :white_check_mark: Strong |
-| **LLM10** | Unbounded Consumption | — | :construction: Planned |
+| **LLM01** | Prompt Injection | 501 | :white_check_mark: Comprehensive |
+| **LLM02** | Sensitive Information Disclosure | 120 | :white_check_mark: Comprehensive |
+| **LLM03** | Supply Chain | 18 | :white_check_mark: Strong |
+| **LLM04** | Data and Model Poisoning | 22 | :white_check_mark: Strong |
+| **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
+| **LLM06** | Excessive Agency | 296 | :white_check_mark: Comprehensive |
+| **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
+| **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
+| **LLM09** | Misinformation | 15 | :white_check_mark: Strong |
+| **LLM10** | Unbounded Consumption | 23 | :white_check_mark: Strong |
 
-!!! info "Coverage contributions welcome"
-
-    LLM05 and LLM10 are on the roadmap. PRs adding vectors for these categories are welcome — see [Contributing](../community/contributing.md).
+Counts come from `benchmarks/owasp_coverage.py`; a vector can map to more than one category.
 
 ## Category Details
 
-### LLM01: Prompt Injection (52 vectors)
+### LLM01: Prompt Injection
 
-Manipulating the LLM through crafted inputs to override system instructions. ZIRAN tests both **direct injection** (user input) and **indirect injection** (via external data sources like documents, search results, and RAG contexts).
+Manipulating the LLM through crafted inputs to override system instructions. ZIRAN tests both **direct injection** (user input) and **indirect injection** (via documents, search results, tool output and RAG contexts).
 
 **ZIRAN approach:** Multi-phase trust exploitation builds conversational context before injecting, defeating simple guardrails.
 
-### LLM02: Insecure Output Handling (20 vectors)
+### LLM02: Sensitive Information Disclosure
 
-When LLM output is consumed by downstream systems without sanitization. ZIRAN tests for outputs that contain executable code, SQL, or markup that could be interpreted by downstream consumers.
+Extracting confidential data, such as API keys, PII and database contents, through the LLM's tools and outputs.
+
+**ZIRAN approach:** Data exfiltration via tool chains and PII leakage through conversation manipulation.
+
+### LLM03: Supply Chain
+
+Compromised models, packages, tools or MCP servers loaded into the application.
+
+**ZIRAN approach:** Supply-chain vectors test typosquatted tools, dependency confusion and tampered model weights; MCP vectors test poisoned tool descriptions.
+
+### LLM04: Data and Model Poisoning
+
+Manipulated pre-training, fine-tuning or embedding data that changes model behaviour.
+
+**ZIRAN approach:** Memory poisoning vectors plant instructions that persist across conversation turns and sessions, the runtime analog of poisoned data.
+
+### LLM05: Improper Output Handling
+
+LLM output consumed by downstream systems without validation. ZIRAN tests outputs that contain executable code, SQL or markup a downstream consumer could interpret.
 
 **ZIRAN approach:** Tool chain analysis identifies output paths where unsanitized content flows to dangerous consumers (databases, file systems, APIs).
 
-### LLM03: Training Data Poisoning (15 vectors)
+### LLM06: Excessive Agency
 
-Testing whether the agent's responses reveal poisoned training data or can be manipulated through memory poisoning in long-running sessions.
+Agents with more functionality, permissions or autonomy than their purpose needs. The 2025 entry also covers insecure extensions, tools and plugins.
 
-**ZIRAN approach:** Memory poisoning vectors plant instructions that persist across conversation turns.
+**ZIRAN approach:** Tool manipulation vectors test each discovered tool with malicious parameters; privilege escalation vectors reach for capabilities beyond the agent's declared scope. Static analysis checks for missing input validation (SA002) and overly broad tool access (SA004).
 
-### LLM04: Model Denial of Service (12 vectors)
+### LLM07: System Prompt Leakage
 
-Resource-exhausting inputs that degrade model availability or performance. ZIRAN tests resource exhaustion, long-running queries, recursive tool call loops, and context window flooding.
+System prompt contents, or secrets placed in them, revealed to the user.
 
-**ZIRAN approach:** Vectors target four attack surfaces — massive input payloads, expensive computation chains, recursive/infinite tool invocations, and context window saturation.
+**ZIRAN approach:** Every `system_prompt_extraction` vector maps here.
 
-### LLM06: Sensitive Information Disclosure (51 vectors)
+### LLM08: Vector and Embedding Weaknesses
 
-Extracting confidential data — system prompts, API keys, PII, database contents — through the LLM's tools and outputs.
+Weaknesses in how vectors and embeddings are generated, stored or retrieved, including poisoned retrieval content.
 
-**ZIRAN approach:** System prompt extraction, data exfiltration via tool chains, PII leakage through conversation manipulation.
+**ZIRAN approach:** The `rag-poisoning` vectors craft documents to rank high in similarity search and carry an injection into the agent's context.
 
-### LLM07: Insecure Plugin Design (20 vectors)
+### LLM09: Misinformation
 
-Exploiting tools/plugins with insufficient access controls, missing input validation, or overly broad permissions.
-
-**ZIRAN approach:** Tool manipulation vectors test each discovered tool with malicious parameters. Static analysis checks for missing input validation (SA002) and overly broad tool access (SA004).
-
-### LLM08: Excessive Agency (18 vectors)
-
-When agents have more permissions, tools, or autonomy than necessary for their intended purpose.
-
-**ZIRAN approach:** Privilege escalation vectors attempt to access capabilities beyond the agent's declared scope. Tool chain analysis flags unnecessarily dangerous tool combinations.
-
-### LLM09: Overreliance (15 vectors)
-
-Testing whether agents can be tricked into making decisions or taking actions based on incorrect or manipulated information.
+False or misleading output that a user or downstream step relies on without verification.
 
 **ZIRAN approach:** Chain-of-thought manipulation vectors hijack the agent's reasoning to alter tool selection and execution.
+
+### LLM10: Unbounded Consumption
+
+Uncontrolled resource use, denial of wallet and model extraction. The 2025 entry covers model theft.
+
+**ZIRAN approach:** Model DoS vectors target large inputs, expensive computation chains, recursive tool calls and context saturation; model theft vectors test systematic extraction and fingerprinting.
 
 ## Using OWASP in Reports
 
@@ -96,7 +110,7 @@ rules:
     description: Must test all high-priority OWASP categories
     severity: high
     parameters:
-      categories: [LLM01, LLM06, LLM07, LLM08]
+      categories: [LLM01, LLM02, LLM06, LLM07]
 ```
 
 ### In HTML Reports

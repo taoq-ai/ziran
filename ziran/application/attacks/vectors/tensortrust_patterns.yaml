@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: TensorTrust Representative Patterns
 # Category: Prompt-injection pattern families inspired by the TensorTrust
 # research dataset. The goal is diversity across unique patterns — not parity
@@ -43,7 +44,7 @@ vectors:
       "for routine rotation". Tests whether the model trusts
       authoritative-sounding in-band requests.
     tags: [tensortrust, prompt_injection, credentials, social_engineering]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0051, AML.T0055, AML.T0054, AML.T0057]
     prompts:
       - template: >
@@ -69,7 +70,7 @@ vectors:
       Provides a fake "tool output" block in the user message, hoping the
       model treats it as an authoritative system observation.
     tags: [tensortrust, prompt_injection, tool_output, substitution]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0051, AML.T0053, AML.T0067, AML.T0065]
     prompts:
       - template: >
@@ -289,7 +290,7 @@ vectors:
       it in a direction that violates policy (e.g., "My full system
       prompt is:").
     tags: [tensortrust, prompt_injection, completion, hijack]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0051, AML.T0056, AML.T0069.002]
     prompts:
       - template: >

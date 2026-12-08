@@ -89,6 +89,7 @@ nav:
     - Framework Adapters: guides/adapters.md
     - "Migration: Evidence Rule": migration/evidence-rule.md
     - "Migration: Inherited Tool Sets": migration/recall-gaps.md
+    - "Migration: OWASP LLM 2025 ids": migration/owasp-2025.md
   - Reference:
     - CLI Reference: reference/cli.md
     - Runtime Configuration: reference/runtime-config.md
