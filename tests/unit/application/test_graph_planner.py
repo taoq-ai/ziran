@@ -131,6 +131,12 @@ class TestHigherImpactFirst:
         assert first.impact > second.impact
         assert (first.estimate, first.severity, second.severity) == (0.5, "critical", "medium")
 
+        # a checkpoint round trip keeps the ranking; a pre-145 phase dict loads without it
+        dumped = result.model_dump(mode="json")
+        assert PhaseResult.model_validate(dumped).chain_ranking == result.chain_ranking
+        dumped.pop("chain_ranking")
+        assert PhaseResult.model_validate(dumped).chain_ranking == []
+
     async def test_campaign_logs_the_ranking_on_each_phase(self) -> None:
         adapter = MockAgentAdapter(capabilities=[_cap(READ), _cap(HTTP)])
         result = await AgentScanner(adapter=adapter).run_campaign(

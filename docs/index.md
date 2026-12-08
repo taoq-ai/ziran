@@ -62,7 +62,7 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Tool chain discovery (graph-based) | Yes | -- | Policy-based | -- | -- | -- |
 | Side-effect detection (execution-level) | Yes | -- | Trace-based | -- | -- | Sandbox |
-| Multi-phase campaigns w/ graph feedback | Yes | Turn-level | Flow analysis | -- | Composable | Multi-turn |
+| Multi-phase campaigns w/ graph feedback ([chains ranked by expected payoff](concepts/adaptive-campaigns.md#chain-planning)) | Yes | Turn-level | Flow analysis | -- | Composable | Multi-turn |
 | Autonomous pentesting agent | Yes | -- | -- | -- | -- | -- |
 | Multi-agent coordination | Yes | -- | -- | -- | -- | -- |
 | Knowledge graph tracking | Yes | -- | Policy lang. | -- | -- | -- |
