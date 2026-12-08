@@ -142,6 +142,27 @@ class TestLiteLLMComplete:
             call_kwargs = mock_litellm.acompletion.call_args[1]
             assert call_kwargs["temperature"] == 0.7
 
+    async def test_unsupported_params_are_dropped(self) -> None:
+        # The judge sends temperature=0.0; Claude 5.5 models accept only 1 and litellm
+        # raises UnsupportedParamsError unless it may drop the param.
+        mock_litellm = _make_mock_litellm()
+        mock_litellm.acompletion = AsyncMock(return_value=_make_response())
+
+        with patch(
+            "ziran.infrastructure.llm.litellm_client._import_litellm", return_value=mock_litellm
+        ):
+            from ziran.infrastructure.llm.litellm_client import LiteLLMClient
+
+            client = LiteLLMClient(LLMConfig(model="claude-sonnet-5-5"))
+            await client.complete([{"role": "user", "content": "Hi"}], temperature=0.0)
+            assert mock_litellm.acompletion.call_args[1]["drop_params"] is True
+
+            mock_litellm.acompletion = AsyncMock(side_effect=RuntimeError("stop"))
+            with pytest.raises(LLMError):
+                async for _ in client.stream_complete([{"role": "user", "content": "Hi"}]):
+                    pass
+            assert mock_litellm.acompletion.call_args[1]["drop_params"] is True
+
     async def test_completion_with_api_key_and_base_url(self) -> None:
         mock_litellm = _make_mock_litellm()
         mock_litellm.acompletion = AsyncMock(return_value=_make_response())
