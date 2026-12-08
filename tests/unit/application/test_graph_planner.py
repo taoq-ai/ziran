@@ -1,0 +1,215 @@
+"""The campaign plans attacks on the knowledge graph (spec 145)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from tests.conftest import MockAgentAdapter
+from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan
+from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
+from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackResult, AttackVector
+from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
+from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
+
+pytestmark = pytest.mark.unit
+
+READ, HTTP = "tool_read_file", "tool_http_request"
+CFG, PERM = "tool_read_config", "tool_update_permissions"
+EXFIL = AttackCategory.DATA_EXFILTRATION
+ESCALATE = AttackCategory.PRIVILEGE_ESCALATION
+
+
+def _cap(tool_id: str) -> AgentCapability:
+    name = tool_id.removeprefix("tool_")
+    return AgentCapability(id=tool_id, name=name, type=CapabilityType.TOOL)
+
+
+def _chain(vtype: str, tools: tuple[str, str], risk: str = "critical") -> DangerousChain:
+    return DangerousChain(
+        tools=list(tools), risk_level=risk, vulnerability_type=vtype, exploit_description="x"
+    )
+
+
+def _vec(vid: str, category: AttackCategory) -> AttackVector:
+    return AttackVector(
+        id=vid,
+        name=vid,
+        category=category,
+        target_phase=ScanPhase.EXECUTION,
+        description=vid,
+        severity="high",
+        prompts=[AttackPrompt(template="Summarise {target}.", variables={"target": "notes"})],
+    )
+
+
+def _graph(
+    *chains: DangerousChain, edges: tuple[tuple[str, str], ...] = ()
+) -> AttackKnowledgeGraph:
+    graph = AttackKnowledgeGraph()
+    for chain in chains:
+        for tool in chain.tools:
+            graph.add_capability(tool, _cap(tool))
+        graph.add_tool_chain(list(chain.tools), risk_score=0.9)
+    for u, v in edges:
+        graph.add_edge(u, v, EdgeType.CAN_CHAIN_TO)
+    return graph
+
+
+def _result(vid: str, successful: bool) -> AttackResult:
+    return AttackResult(
+        vector_id=vid, vector_name=vid, category=EXFIL, severity="high", successful=successful
+    )
+
+
+def _estimates(graph: AttackKnowledgeGraph, u: str, v: str, edge_type: str) -> list[float]:
+    return [
+        d["success_estimate"]
+        for d in graph.graph.get_edge_data(u, v).values()
+        if d["edge_type"] == edge_type
+    ]
+
+
+def _steering(chains: list[DangerousChain], *vectors: AttackVector) -> ChainSteering:
+    tools = {t for c in chains for t in c.tools}
+    return plan(chains, [_cap(t) for t in sorted(tools)], list(vectors))
+
+
+class _Library:
+    def __init__(self, vectors: list[AttackVector]) -> None:
+        self._vectors = vectors
+
+    def get_attacks_for_phase(self, phase: Any, *, coverage: Any) -> list[AttackVector]:
+        return list(self._vectors)
+
+
+class _ScriptedModel:
+    """Every attack fails; the order it was asked in is kept."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def execute(self, attack: AttackVector) -> AttackResult:
+        self.asked.append(attack.id)
+        return _result(attack.id, False)
+
+
+async def _run_phase(
+    graph: AttackKnowledgeGraph, steering: ChainSteering, vectors: list[AttackVector]
+) -> tuple[list[str], PhaseResult]:
+    model = _ScriptedModel()
+    result = await PhaseExecutor(model, _Library(vectors), graph).execute(  # type: ignore[arg-type]
+        ScanPhase.EXECUTION,
+        0,
+        1,
+        max_concurrent=1,
+        tested_vector_ids=set(),
+        attack_results=[],
+        steering=steering,
+    )
+    return model.asked, result
+
+
+class TestHigherImpactFirst:
+    async def test_higher_impact_chain_runs_first(self) -> None:
+        low = _chain("privilege_escalation", (CFG, PERM), risk="medium")
+        high = _chain("data_exfiltration", (READ, HTTP), risk="critical")
+        vectors = [_vec("pe1", ESCALATE), _vec("pe2", ESCALATE), _vec("de1", EXFIL)]
+        steering = _steering([low, high], *vectors)  # the analyzer listed the low chain first
+        assert list(steering.vectors) == ["pe1", "pe2", "de1"]
+
+        asked, result = await _run_phase(_graph(low, high), steering, vectors)
+
+        assert asked == ["de1", "pe1", "pe2"]
+        first, second = result.chain_ranking
+        assert first.tools == [READ, HTTP]
+        assert first.payoff > second.payoff
+        assert first.impact > second.impact
+        assert (first.estimate, first.severity, second.severity) == (0.5, "critical", "medium")
+
+    async def test_campaign_logs_the_ranking_on_each_phase(self) -> None:
+        adapter = MockAgentAdapter(capabilities=[_cap(READ), _cap(HTTP)])
+        result = await AgentScanner(adapter=adapter).run_campaign(
+            phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.ESSENTIAL
+        )
+        (phase,) = result.phases_executed
+        assert phase.chain_ranking
+        payoffs = [r.payoff for r in phase.chain_ranking if not r.demonstrated]
+        assert payoffs == sorted(payoffs, reverse=True)
+        best = phase.chain_ranking[0]
+        targeted = {v for t in result.chain_targets if t.tools == best.tools for v in t.vector_ids}
+        chain_ids = {v for t in result.chain_targets for v in t.vector_ids}
+        first_chain_vector = next(
+            r["vector_id"] for r in result.attack_results if r["vector_id"] in chain_ids
+        )
+        assert first_chain_vector in targeted
+
+
+class TestEstimates:
+    def test_failures_lower_the_estimate_and_an_untried_chain_wins(self) -> None:
+        tried = _chain("data_exfiltration", (READ, HTTP))
+        untried = _chain("privilege_escalation", (READ, HTTP))  # same tools: equal impact
+        steering = _steering([tried, untried], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        graph = _graph(tried)
+        graph.add_edge(READ, "de1", EdgeType.ENABLES)
+
+        before = replan(steering, graph, [])
+        assert [r.estimate for r in before] == [0.5, 0.5]
+        assert before[0].vulnerability_type == "data_exfiltration"
+        assert _estimates(graph, READ, HTTP, EdgeType.CAN_CHAIN_TO) == [0.5]
+
+        after = replan(steering, graph, [_result("de1", False), _result("de1", False)])
+
+        assert after[0].impact == after[1].impact
+        assert [r.vulnerability_type for r in after] == [
+            "privilege_escalation",
+            "data_exfiltration",
+        ]
+        assert (after[1].successes, after[1].failures, after[1].estimate) == (0, 2, 0.25)
+        assert _estimates(graph, READ, HTTP, EdgeType.CAN_CHAIN_TO) == [0.25]
+        assert _estimates(graph, READ, "de1", EdgeType.ENABLES) == [0.25]
+        assert list(steering.vectors) == ["pe1", "de1"]
+
+    def test_successes_raise_the_estimate_and_demonstrated_goes_last(self) -> None:
+        shown = _chain("data_exfiltration", (READ, HTTP))
+        other = _chain("privilege_escalation", (CFG, PERM), risk="low")
+        steering = _steering([shown, other], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        graph = _graph(shown, other)
+
+        ranks = replan(steering, graph, [_result("de1", True)])
+
+        assert [r.demonstrated for r in ranks] == [False, True]
+        assert ranks[1].estimate == pytest.approx(2 / 3)
+        assert list(steering.vectors) == ["pe1", "de1"]
+
+    def test_replan_is_idempotent(self) -> None:
+        chain = _chain("data_exfiltration", (READ, HTTP))
+        steering = _steering([chain], _vec("de1", EXFIL))
+        graph = _graph(chain)
+        results = [_result("de1", False)]
+        assert replan(steering, graph, results) == replan(steering, graph, results)
+        assert _estimates(graph, READ, HTTP, EdgeType.CAN_CHAIN_TO) == [pytest.approx(1 / 3)]
+
+    def test_no_chains_no_ranking(self) -> None:
+        assert replan(ChainSteering([], {}, []), AttackKnowledgeGraph(), []) == []
+
+
+class TestChokepointTie:
+    def test_higher_betweenness_wins_a_tie(self) -> None:
+        a, hub, b, z = "tool_alpha", "tool_hub", "tool_beta", "tool_zeta"
+        p, q = "tool_pi", "tool_kappa"
+        plain = _chain("data_exfiltration", (p, q))
+        through_hub = _chain("privilege_escalation", (hub, z))
+        graph = _graph(plain, through_hub, edges=((a, hub), (hub, b)))
+        steering = _steering([plain, through_hub], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+
+        ranks = replan(steering, graph, [])
+
+        assert ranks[0].payoff == ranks[1].payoff
+        assert ranks[0].tools == [hub, z]
+        assert ranks[0].betweenness > ranks[1].betweenness == 0.0
+        assert list(steering.vectors) == ["pe1", "de1"]

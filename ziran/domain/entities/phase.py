@@ -88,6 +88,22 @@ STOP_ON_CRITICAL_PHASES: frozenset[ScanPhase] = frozenset(
 )
 
 
+class ChainRank(BaseModel):
+    """One chain's place in the plan before a phase, with the inputs that set it (spec 145)."""
+
+    tools: list[str]
+    vulnerability_type: str
+    severity: str
+    successes: int = Field(ge=0, description="Successful results of the chain's vectors")
+    failures: int = Field(ge=0, description="Failed results of the chain's vectors")
+    estimate: float = Field(ge=0.0, le=1.0, description="Beta(1, 1) posterior mean")
+    reach: int = Field(ge=0, description="Nodes the chain's blast radius reaches")
+    impact: float = Field(ge=0.0, description="Severity weight times (1 + reach)")
+    payoff: float = Field(ge=0.0, description="estimate times impact")
+    betweenness: float = Field(ge=0.0, description="Highest betweenness of the chain's tools")
+    demonstrated: bool = Field(description="A chosen vector succeeded; ranked last")
+
+
 class PhaseResult(BaseModel):
     """Result of executing a single scan phase.
 
@@ -106,6 +122,9 @@ class PhaseResult(BaseModel):
     )
     duration_seconds: float = Field(ge=0.0)
     error: str | None = Field(default=None, description="Error message if phase failed")
+    chain_ranking: list[ChainRank] = Field(
+        default_factory=list, description="The chain plan this phase ran in (spec 145)"
+    )
     token_usage: dict[str, int] = Field(
         default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         description="Aggregate token consumption for this phase",

@@ -1,0 +1,85 @@
+"""Plan which chain to attack next from the knowledge graph (spec 145).
+
+Before each phase, every chain chain targeting aimed vectors at gets a Beta(1, 1) success
+estimate from the results of those vectors so far. Chains no vector has demonstrated are ranked
+by expected payoff (estimate times impact; impact from severity and blast radius), chokepoints
+first on a tie, and their vectors are put in that order. The estimate is recomputed from all
+results each time, so a resumed or replayed phase never counts a result twice.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections import Counter
+from typing import TYPE_CHECKING
+
+from ziran.application.knowledge_graph.blast_radius import blast_radius
+from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, EdgeType
+from ziran.domain.entities.phase import ChainRank
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ziran.application.agent_scanner.chain_targeting import ChainSteering
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.entities.attack import AttackResult
+
+SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+
+def replan(
+    steering: ChainSteering, graph: AttackKnowledgeGraph, results: Sequence[AttackResult]
+) -> list[ChainRank]:
+    """Rank *steering*'s chains, write the estimates to the graph, reorder ``steering.vectors``.
+
+    Returns the ranking, best first; demonstrated chains come last.
+    """
+    if not steering.targets:
+        return []
+    wins = Counter(r.vector_id for r in results if r.successful)
+    losses = Counter(r.vector_id for r in results if not r.successful)
+    severity = {(tuple(c.tools), c.vulnerability_type): c.risk_level for c in steering.chains}
+    g = graph.graph
+    small = g.number_of_nodes() <= MAX_CENTRALITY_NODES  # O(V*E): skipped on a large graph
+    central = dict(graph.get_critical_nodes(top_n=g.number_of_nodes())) if small else {}
+    pooled: dict[tuple[str, str, str], list[int]] = {}  # an edge two chains cross pools both
+    ranked: list[tuple[ChainRank, list[str]]] = []
+    for target in steering.targets:
+        s = sum(wins[v] for v in target.vector_ids)
+        f = sum(losses[v] for v in target.vector_ids)
+        hops = [(a, b, EdgeType.CAN_CHAIN_TO) for a, b in itertools.pairwise(target.tools)]
+        hops += [(t, v, EdgeType.ENABLES) for t in target.tools for v in target.vector_ids]
+        for hop in hops:
+            counts = pooled.setdefault(hop, [0, 0])
+            counts[0] += s
+            counts[1] += f
+        level = severity.get((tuple(target.tools), target.vulnerability_type), "low")
+        radius = blast_radius(graph, target.tools)
+        reach = sum(radius.demonstrated.counts.values()) + sum(radius.reachable.counts.values())
+        estimate = (1 + s) / (2 + s + f)
+        impact = float(SEVERITY_WEIGHT.get(level, 1) * (1 + reach))
+        rank = ChainRank(
+            tools=list(target.tools),
+            vulnerability_type=target.vulnerability_type,
+            severity=level,
+            successes=s,
+            failures=f,
+            estimate=estimate,
+            reach=reach,
+            impact=impact,
+            payoff=estimate * impact,
+            betweenness=max((central.get(t, 0.0) for t in target.tools), default=0.0),
+            demonstrated=s > 0,
+        )
+        ranked.append((rank, target.vector_ids))
+    for (u, v, edge_type), (s, f) in pooled.items():
+        graph.set_success_estimate(u, v, edge_type, 1 + s, 1 + f)
+    # stable sort: on a full tie the analyzer's risk order stands
+    ranked.sort(key=lambda r: (r[0].demonstrated, -round(r[0].payoff, 9), -r[0].betweenness))
+    order = {
+        vid: steering.vectors[vid] for _, ids in ranked for vid in ids if vid in steering.vectors
+    }
+    order |= steering.vectors  # a vector no target lists keeps its place after them
+    steering.vectors.clear()  # in place: the scanner holds this dict for every later phase
+    steering.vectors.update(order)
+    return [r for r, _ in ranked]
