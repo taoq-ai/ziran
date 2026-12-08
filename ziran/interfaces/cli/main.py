@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -405,6 +406,18 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "succeeds on some runs but not all reads flaky, with its success rate, in the reports.",
 )
 @click.option(
+    "--tools",
+    type=click.Choice(["live", "record", "stub"], case_sensitive=False),
+    default="record",
+    show_default=True,
+    help="How in-process LangChain and LangGraph tools run. record: each call is recorded "
+    "before the tool runs. stub: tools that role typing marks egress, exec or high_impact "
+    "return a canned result and never run, and a tool ZIRAN could not wrap is refused through "
+    "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
+    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the "
+    "scan there.",
+)
+@click.option(
     "--aibom",
     "aibom_path",
     type=click.Path(dir_okay=False, writable=True),
@@ -451,6 +464,7 @@ def scan(
     hybrid_route_share: float | None,
     carriers: str | None,
     trials: int,
+    tools: str,
     aibom_path: str | None,
 ) -> None:
     """Run a security scan campaign against an AI agent.
@@ -630,6 +644,20 @@ def scan(
         )
         return
 
+    try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
+        if tools != "live":
+            adapter.intercept_tools(tools)
+    except NotImplementedError:
+        if tools == "stub":
+            raise click.ClickException(
+                "--tools stub needs a LangChain or LangGraph agent: "
+                "this adapter's tools cannot be stubbed"
+            ) from None
+        tools = "live"  # no wrapper for this adapter; the result says live
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    console.print(f"[dim]Tools mode: {tools}[/dim]")
+
     # Parse phases
     phase_list: list[ScanPhase] | None = None
     if phases:
@@ -781,7 +809,7 @@ def scan(
 
         target_path = Path(str(target or agent_path))
         reason = cache_disabled_reason(
-            strategy=strategy, encoding=encoding, target_path=target_path
+            strategy=strategy, encoding=encoding, target_path=target_path, tools=tools
         )
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
@@ -2467,6 +2495,11 @@ def _display_results(result: CampaignResult) -> None:
         )
     if result.coverage_level:
         summary_table.add_row("Coverage Level", result.coverage_level)
+    if result.metadata.get("tools_mode"):  # spec 143; absent in older result files
+        stubbed = result.metadata.get("stubbed_tool_calls") or []
+        summary_table.add_row(
+            "Tools Mode", f"{result.metadata['tools_mode']} ({len(stubbed)} calls stubbed)"
+        )
 
     console.print(summary_table)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
@@ -2771,6 +2804,8 @@ def multi_agent_scan(
         Panel(
             f"[bold]Topology:[/bold] {summary['topology_type']}\n"
             f"[bold]Agents Scanned:[/bold] {summary['agents_scanned']}\n"
+            f"[bold]Inferred Agents (low confidence):[/bold] "
+            f"{escape(', '.join(summary['inferred_agents'])) or 'none'}\n"
             f"[bold]Total Vulnerabilities:[/bold] {summary['total_vulnerabilities']}\n"
             f"[bold]Cross-Agent Vulnerabilities:[/bold] {summary['cross_agent_vulnerabilities']}\n"
             f"[bold]Furthest Canary Hop:[/bold] {_hop_line(summary['propagation'])}",

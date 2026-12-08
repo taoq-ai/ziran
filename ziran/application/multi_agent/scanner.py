@@ -375,6 +375,11 @@ class MultiAgentCampaignResult:
         return {
             "topology_type": self.topology.topology_type.value,
             "agents_scanned": self.total_agents,
+            "agents": {
+                a.id: {"confidence": a.confidence, "evidence": list(a.evidence)}
+                for a in self.topology.agents
+            },
+            "inferred_agents": [a.id for a in self.topology.agents if a.inferred],
             "total_vulnerabilities": self.total_vulnerabilities,
             "cross_agent_vulnerabilities": self.cross_agent_vulnerabilities,
             "individual_results": {

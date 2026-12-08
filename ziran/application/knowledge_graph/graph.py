@@ -687,6 +687,8 @@ class AttackKnowledgeGraph:
                     "model": agent.model,
                     "is_entry_point": agent.is_entry_point,
                     "capabilities": agent.capabilities,
+                    "confidence": agent.confidence,
+                    "evidence": list(agent.evidence),
                 },
             )
 
@@ -695,7 +697,11 @@ class AttackKnowledgeGraph:
                 edge.source_id,
                 edge.target_id,
                 delegation_pattern=edge.delegation.value,
-                metadata={"data_shared": edge.data_shared},
+                metadata={
+                    "data_shared": edge.data_shared,
+                    "confidence": edge.confidence,
+                    "evidence": list(edge.evidence),
+                },
             )
             self.add_trust_boundary(
                 edge.source_id,

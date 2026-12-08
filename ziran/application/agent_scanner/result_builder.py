@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
     from ziran.domain.entities.phase import ChainTarget
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ class ResultBuilder:
         usage: CampaignBudget | None = None,
         scan_cache: ScanCache | None = None,
         chain_targets: list[ChainTarget] | None = None,
+        adapter: BaseAgentAdapter | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
         """Build the final campaign result.
 
@@ -122,7 +124,10 @@ class ResultBuilder:
             },
             "coverage_level": coverage_value,
             "max_concurrent_attacks": max_concurrent_attacks,
+            "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
         }
+        if adapter is not None and adapter.stubbed_tool_calls:
+            metadata["stubbed_tool_calls"] = adapter.stubbed_tool_calls
         if judge_tiers:  # two-tier judging routing counts (spec 043); absent when off
             metadata["judge_tiers"] = judge_tiers
         if usage is not None:  # all-stage usage breakdown (spec 047)

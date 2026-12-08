@@ -296,6 +296,9 @@ class ReportGenerator:
         lines.append(f"| Overall Result | {overall} |")
         if result.coverage_level:
             lines.append(f"| Coverage Level | {result.coverage_level} |")
+        tools_mode = result.metadata.get("tools_mode")
+        if tools_mode:  # spec 143; absent in older result files
+            lines.append(f"| Tools Mode | {printable(str(tools_mode))} |")
 
         # Quality-weighted ASR (StrongREJECT-style) if quality scores are present
         quality_scores = self._extract_quality_scores(result)
@@ -320,6 +323,20 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        stubbed = result.metadata.get("stubbed_tool_calls") or []
+        if stubbed:  # spec 143: calls --tools stub answered with a canned result
+            lines += [
+                "## Stubbed Tool Calls",
+                "",
+                "These tools returned a canned result and did not run.",
+                "",
+            ]
+            lines += [
+                f"- {_md_code(c['tool'])} {_md_code(json.dumps(c['input'], default=str))}"
+                for c in stubbed
+            ]
+            lines.append("")
 
         # Token Usage
         tokens = result.token_usage
