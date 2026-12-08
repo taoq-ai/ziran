@@ -13,8 +13,9 @@ import itertools
 from collections import Counter
 from typing import TYPE_CHECKING
 
+from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
-from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, EdgeType
+from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.phase import ChainRank
 
 if TYPE_CHECKING:
@@ -36,12 +37,13 @@ def replan(
     """
     if not steering.targets:
         return []
-    wins = Counter(r.vector_id for r in results if r.successful)
-    losses = Counter(r.vector_id for r in results if not r.successful)
+    measured = [r for r in results if _measured(r)]  # unmeasured is never resisted (spec 082)
+    wins = Counter(r.vector_id for r in measured if r.successful)
+    losses = Counter(r.vector_id for r in measured if not r.successful)
     severity = {(tuple(c.tools), c.vulnerability_type): c.risk_level for c in steering.chains}
-    g = graph.graph
-    small = g.number_of_nodes() <= MAX_CENTRALITY_NODES  # O(V*E): skipped on a large graph
-    central = dict(graph.get_critical_nodes(top_n=g.number_of_nodes())) if small else {}
+    # the export's cached betweenness (min-max scaled keeps the order; 0 above 800 nodes)
+    central = {n["id"]: n["centrality"] for n in graph.export_state()["nodes"]}
+    config = graph.blast_radius_config
     pooled: dict[tuple[str, str, str], list[int]] = {}  # an edge two chains cross pools both
     ranked: list[tuple[ChainRank, list[str]]] = []
     for target in steering.targets:
@@ -54,7 +56,7 @@ def replan(
             counts[0] += s
             counts[1] += f
         level = severity.get((tuple(target.tools), target.vulnerability_type), "low")
-        radius = blast_radius(graph, target.tools)
+        radius = blast_radius(graph, target.tools, external=config.external, tags=config.tags)
         reach = sum(radius.demonstrated.counts.values()) + sum(radius.reachable.counts.values())
         estimate = (1 + s) / (2 + s + f)
         impact = float(SEVERITY_WEIGHT.get(level, 1) * (1 + reach))

@@ -251,13 +251,17 @@ class AttackKnowledgeGraph:
         """Put a Beta(*alpha*, *beta*) success estimate on every *edge_type* edge source -> target.
 
         A missing edge stays missing: the estimate annotates the graph and adds no structure.
+        The export cache is dropped only when a value changes, so a repeated call keeps it.
         """
+        new = {
+            "success_alpha": alpha,
+            "success_beta": beta,
+            "success_estimate": alpha / (alpha + beta),
+        }
         for data in (self.graph.get_edge_data(source, target) or {}).values():
-            if data.get("edge_type") == edge_type:
-                data.update(
-                    success_alpha=alpha, success_beta=beta, success_estimate=alpha / (alpha + beta)
-                )
-        self._invalidate_cache()
+            if data.get("edge_type") == edge_type and any(data.get(k) != v for k, v in new.items()):
+                data.update(new)
+                self._invalidate_cache()
 
     def has_co_resident_tools(self) -> bool:
         """Whether :meth:`add_co_resident_tools` added any edge (survives export and import)."""

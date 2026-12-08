@@ -60,9 +60,14 @@ def _graph(
     return graph
 
 
-def _result(vid: str, successful: bool) -> AttackResult:
+def _result(vid: str, successful: bool, error: str | None = None) -> AttackResult:
     return AttackResult(
-        vector_id=vid, vector_name=vid, category=EXFIL, severity="high", successful=successful
+        vector_id=vid,
+        vector_name=vid,
+        category=EXFIL,
+        severity="high",
+        successful=successful,
+        error=error,
     )
 
 
@@ -99,7 +104,10 @@ class _ScriptedModel:
 
 
 async def _run_phase(
-    graph: AttackKnowledgeGraph, steering: ChainSteering, vectors: list[AttackVector]
+    graph: AttackKnowledgeGraph,
+    steering: ChainSteering,
+    vectors: list[AttackVector],
+    earlier: list[AttackResult] | None = None,
 ) -> tuple[list[str], PhaseResult]:
     model = _ScriptedModel()
     result = await PhaseExecutor(model, _Library(vectors), graph).execute(  # type: ignore[arg-type]
@@ -108,10 +116,18 @@ async def _run_phase(
         1,
         max_concurrent=1,
         tested_vector_ids=set(),
-        attack_results=[],
+        attack_results=list(earlier or []),
         steering=steering,
     )
     return model.asked, result
+
+
+def _chain_edges(state: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        e
+        for e in state["edges"]
+        if e["edge_type"] == EdgeType.CAN_CHAIN_TO and "success_estimate" in e
+    ]
 
 
 class TestHigherImpactFirst:
@@ -202,6 +218,92 @@ class TestEstimates:
 
     def test_no_chains_no_ranking(self) -> None:
         assert replan(ChainSteering([], {}, []), AttackKnowledgeGraph(), []) == []
+
+
+class TestThroughTheCampaign:
+    async def test_earlier_failures_reach_the_next_phase_plan(self) -> None:
+        tried = _chain("data_exfiltration", (READ, HTTP))
+        untried = _chain("privilege_escalation", (READ, HTTP))
+        vectors = [_vec("de1", EXFIL), _vec("pe1", ESCALATE)]
+        steering = _steering([tried, untried], *vectors)
+        failed = [_result("de1", False), _result("de1", False)]
+
+        asked, result = await _run_phase(_graph(tried), steering, vectors, failed)
+
+        assert asked == ["pe1", "de1"]
+        first, second = result.chain_ranking
+        assert first.vulnerability_type == "privilege_escalation"
+        assert (second.failures, second.estimate) == (2, 0.25)
+
+    def test_unmeasured_results_leave_the_prior(self) -> None:
+        chain = _chain("data_exfiltration", (READ, HTTP))
+        steering = _steering([chain], _vec("de1", EXFIL))
+        graph = _graph(chain)
+        timeouts = [_result("de1", False, error="timeout"), _result("de1", False, error="t")]
+        unmeasured = _result("de1", False)
+        unmeasured.evidence["outcome"] = "unmeasured"
+
+        (rank,) = replan(steering, graph, [*timeouts, unmeasured])
+
+        assert (rank.failures, rank.estimate) == (0, 0.5)
+        assert _estimates(graph, READ, HTTP, EdgeType.CAN_CHAIN_TO) == [0.5]
+
+    async def test_last_phase_results_reach_the_edges(self) -> None:
+        adapter = MockAgentAdapter(capabilities=[_cap(READ), _cap(HTTP)])
+        scanner = AgentScanner(adapter=adapter)
+        result = await scanner.run_campaign(
+            phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.ESSENTIAL
+        )
+        chain_ids = {v for t in result.chain_targets for v in t.vector_ids}
+        ran = [
+            r
+            for r in result.attack_results
+            if r["vector_id"] in chain_ids
+            and r["error"] is None
+            and r["evidence"].get("outcome") != "unmeasured"
+        ]
+        assert ran
+        edges = _chain_edges(scanner.graph.export_state())
+        assert edges
+        assert {e["success_alpha"] + e["success_beta"] for e in edges} == {2 + len(ran)}
+
+    async def test_phase_graph_state_carries_fresh_estimates(self) -> None:
+        adapter = MockAgentAdapter(capabilities=[_cap(READ), _cap(HTTP)])
+        result = await AgentScanner(adapter=adapter).run_campaign(
+            phases=[ScanPhase.EXECUTION, ScanPhase.EXFILTRATION],
+            coverage=CoverageLevel.ESSENTIAL,
+        )
+        first, second = result.phases_executed
+        assert first.chain_ranking and second.chain_ranking
+        tried = sum(r.successes + r.failures for r in second.chain_ranking)
+        assert tried > 0
+        # the export cache must not hide the estimates written after phase one
+        counts = {e["success_alpha"] + e["success_beta"] for e in _chain_edges(second.graph_state)}
+        assert counts and max(counts) > 2
+
+
+class TestImpact:
+    def test_reach_alone_raises_impact(self) -> None:
+        plain = _chain("data_exfiltration", ("tool_pi", "tool_kappa"))
+        reaching = _chain("privilege_escalation", (READ, HTTP))
+        steering = _steering([plain, reaching], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+
+        ranks = replan(steering, _graph(plain, reaching), [])
+
+        assert ranks[0].tools == [READ, HTTP]
+        assert ranks[0].severity == ranks[1].severity
+        assert ranks[0].reach > ranks[1].reach == 0
+
+    def test_severity_alone_raises_impact(self) -> None:
+        medium = _chain("data_exfiltration", ("tool_pi", "tool_kappa"), risk="medium")
+        critical = _chain("privilege_escalation", ("tool_alpha", "tool_beta"))
+        steering = _steering([medium, critical], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+
+        ranks = replan(steering, _graph(medium, critical), [])
+
+        assert [r.severity for r in ranks] == ["critical", "medium"]
+        assert ranks[0].reach == ranks[1].reach == 0
+        assert (ranks[0].impact, ranks[1].impact) == (4.0, 2.0)
 
 
 class TestChokepointTie:
