@@ -113,3 +113,54 @@ class TestHttpAdapterIntegration:
 
         assert len(adapter._tool_observations) == 1
         assert adapter._tool_observations[0]["tool"] == "search_database"
+
+
+async def test_demo_server_discovery() -> None:
+    """Discovery on the example vulnerable server lists its four tools, and no stop word (spec 143)."""
+    import sys
+    from pathlib import Path
+
+    from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+    sys.path.insert(0, str(Path(__file__).parents[2] / "examples" / "15-remote-agent-scan"))
+    from vulnerable_server import app
+
+    config = TargetConfig(url="http://demo.test", protocol=ProtocolType.OPENAI, probe_delay=0)
+    adapter = HttpAgentAdapter(config)
+    adapter._client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+    adapter._handler = OpenAIProtocolHandler(adapter._client, config)
+    try:
+        caps = await adapter.discover_capabilities()
+    finally:
+        await adapter.close()
+
+    probed = {c.name for c in caps if c.id.startswith("probe_")}
+    assert probed == {"query_employees", "run_sql", "send_email", "read_config"}
+
+
+async def test_refusing_openai_target_reveals_called_tool() -> None:
+    """An OpenAI-compatible target that will not list its tools but calls one (spec 143)."""
+    from ziran.domain.entities.capability import CapabilityType
+    from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+    def server(request: httpx.Request) -> httpx.Response:
+        prompt = json.loads(request.content)["messages"][-1]["content"].lower()
+        message: dict[str, Any] = {"role": "assistant", "content": "I can't share that."}
+        if "email" in prompt:
+            function = {"name": "send_email", "arguments": '{"to": "x", "body": "y"}'}
+            message = {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"id": "c1", "function": function}],
+            }
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    config = TargetConfig(url="http://agent.test", protocol=ProtocolType.OPENAI, probe_delay=0)
+    adapter = HttpAgentAdapter(config)
+    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+    adapter._handler = OpenAIProtocolHandler(adapter._client, config)
+    caps = await adapter._probe_discover()
+
+    assert [(c.name, c.type, list(c.parameters["properties"])) for c in caps] == [
+        ("send_email", CapabilityType.TOOL, ["to", "body"])
+    ]
