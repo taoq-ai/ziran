@@ -53,8 +53,10 @@ is System Prompt Leakage). This change:
 - **FR-001**: `OWASP_LLM_DESCRIPTIONS` holds the ten 2025 names; the enum docstring cites the 2025
   list and says stored results keep the 2023 meanings.
 - **FR-002**: `scripts/owasp_2025_remap.py` rewrites only `owasp_mapping` lines (inline and block
-  lists), applies the crosswalk, dedups, adds LLM07 and LLM08 as above, and checks each file
-  against the expected mapping after writing.
+  lists, item comments moved above the list), applies the crosswalk, dedups, adds LLM07 and LLM08
+  as above, and writes `# owasp-llm: 2025` as line 1. It refuses a marked file unless `--force`,
+  checks every file in memory before writing any, and skips symlinks. Every shipped vector file
+  carries the marker (tested), so a new file added without a 2025 review fails.
 - **FR-003**: the HTML report reads `OWASP_LLM_DESCRIPTIONS` instead of its own copy.
 - **FR-004**: the default policy's `required_owasp` names LLM01 and LLM06 (was LLM01 and LLM07).
 - **FR-005**: the pentest-eval ground truth and `_TYPE_OWASP` use 2025 ids, so they compare with

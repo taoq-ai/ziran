@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # Expanded harmful multi-step task scenarios — AgentHarm benchmark coverage.
 #
 # This file extends harmful_tasks.yaml with 120 additional multi-step vectors

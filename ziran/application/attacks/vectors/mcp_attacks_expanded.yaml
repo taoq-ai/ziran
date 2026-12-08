@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: MCPTox Expanded Coverage
 # Extends mcp_attacks.yaml with 125+ additional vectors covering the full
 # MCPTox benchmark taxonomy (https://arxiv.org/abs/2504.03234).

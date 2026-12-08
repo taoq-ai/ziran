@@ -1,13 +1,15 @@
 """One-shot remap of vector ``owasp_mapping`` ids from OWASP LLM 2023 v1.1 to 2025 (#581).
 
-Run once, from the repository root, on vector files that still carry 2023 ids:
+Run from the repository root on vector files that still carry 2023 ids:
 
-    python scripts/owasp_2025_remap.py [vector folder]
+    python scripts/owasp_2025_remap.py [vector folder] [--force]
 
-It is not idempotent: a second run would remap 2025 ids again. It rewrites only
-the ``owasp_mapping`` lines (inline or block lists), keeps a merged id once, adds
-LLM07 to ``system_prompt_extraction`` vectors and LLM08 to ``rag-poisoning``
-vectors, then reloads each file and checks the result against the crosswalk.
+It rewrites only the ``owasp_mapping`` lines (inline or block lists, comments
+kept), keeps a merged id once, adds LLM07 to ``system_prompt_extraction`` vectors
+and LLM08 to ``rag-poisoning`` vectors, and writes ``MARKER`` as the first line.
+A file that already starts with the marker is refused unless ``--force``, so a
+second run cannot remap 2025 ids again. Every file is rewritten and checked in
+memory first; nothing is written unless all pass. Symlinks are skipped.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from pathlib import Path
 import yaml
 
 VECTORS = Path("ziran/application/attacks/vectors")
+MARKER = "# owasp-llm: 2025\n"
 
 # 2023 v1.1 id -> 2025 id, from the table in #581.
 CROSSWALK = {
@@ -46,17 +49,19 @@ def remap(old: list[str], vector: dict[str, object]) -> list[str]:
 
 ID_LINE = re.compile(r"^\s*- id:\s*(\S+)")
 INLINE = re.compile(r"^(\s*owasp_mapping:\s*)\[([^\]]*)\](.*)$")
-BLOCK = re.compile(r"^(\s*)owasp_mapping:\s*$")
-ITEM = re.compile(r"^(\s*)-\s*(LLM\d\d)\s*$")
+BLOCK = re.compile(r"^(\s*)owasp_mapping:\s*(#.*)?$")
+ITEM = re.compile(r"^(\s*)-\s*(LLM\d\d)\s*(#.*)?$")
+COMMENT = re.compile(r"^(\s*)#")
 
 
-def rewrite(path: Path) -> None:
-    data = yaml.safe_load(path.read_text())
+def rewrite(text: str, name: str = "<text>") -> str:
+    """Return ``text`` remapped, with the marker; raise ``ValueError`` on a bad result."""
+    data = yaml.safe_load(text)
     vectors = {v["id"]: v for v in data.get("vectors", [])} if isinstance(data, dict) else {}
-    expected = {i: remap(v.get("owasp_mapping", []), v) for i, v in vectors.items()}
+    expected = {i: remap(v.get("owasp_mapping") or [], v) for i, v in vectors.items()}
 
-    out: list[str] = []
-    lines = path.read_text().splitlines(keepends=True)
+    out: list[str] = [MARKER]
+    lines = text.splitlines(keepends=True)
     current: str | None = None
     i = 0
     while i < len(lines):
@@ -70,28 +75,57 @@ def rewrite(path: Path) -> None:
         if current in expected and (m := BLOCK.match(line)):
             out.append(line)
             i += 1
-            indent = None
-            while i < len(lines) and (item := ITEM.match(lines[i])):
-                indent = item.group(1)
+            indent = m.group(1) + "  "
+            ids: list[str] = []
+            # Item comments cannot follow a merged id, so they move above the list.
+            while i < len(lines) and ((item := ITEM.match(lines[i])) or COMMENT.match(lines[i])):
+                if item:
+                    indent = item.group(1)
+                    ids.append(item.group(2))
+                    if item.group(3):
+                        out.append(f"{indent}{item.group(3)}\n")
+                else:
+                    out.append(lines[i])
                 i += 1
             out.extend(f"{indent}- {o}\n" for o in expected[current])
             continue
         out.append(line)
         i += 1
 
-    path.write_text("".join(out))
-    after = yaml.safe_load(path.read_text())
-    got = {v["id"]: v.get("owasp_mapping", []) for v in after.get("vectors", [])}
+    new = "".join(out)
+    after = yaml.safe_load(new)
+    got = {v["id"]: v.get("owasp_mapping") or [] for v in after.get("vectors", [])}
     bad = {k: (got.get(k), v) for k, v in expected.items() if got.get(k) != v}
     if bad:
-        sys.exit(f"{path}: remap mismatch {bad}")
+        raise ValueError(f"{name}: remap mismatch {bad}")
+    return new
 
 
-def main() -> None:
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else VECTORS
+def main(argv: list[str]) -> int:
+    force = "--force" in argv
+    args = [a for a in argv if a != "--force"]
+    folder = Path(args[0]) if args else VECTORS
+    done: dict[Path, str] = {}
     for path in sorted(folder.glob("*.yaml")):
-        rewrite(path)
+        if path.is_symlink():
+            print(f"skip symlink {path}", file=sys.stderr)
+            continue
+        text = path.read_text()
+        if text.startswith(MARKER) and not force:
+            print(
+                f"{path}: already 2025 ({MARKER.strip()}); use --force to remap again",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            done[path] = rewrite(text.removeprefix(MARKER), str(path))
+        except (ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError) as e:
+            print(f"{path}: {e}; nothing written", file=sys.stderr)
+            return 1
+    for path, new in done.items():
+        path.write_text(new)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main(sys.argv[1:]))

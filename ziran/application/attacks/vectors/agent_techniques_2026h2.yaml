@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: agent and MCP techniques published after 2026-06-18 (spec 076)
 # Each vector reproduces the technique of a GitHub security advisory published
 # after 2026-06-18. Success indicators are computed canaries: the payload asks a

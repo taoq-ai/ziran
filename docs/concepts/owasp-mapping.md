@@ -8,7 +8,7 @@ The [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/
 
 !!! warning "Ids follow the 2025 list"
 
-    Before #581, ZIRAN used the 2023 v1.1 meanings under the same ids (LLM07 was Insecure Plugin Design). Results stored before then keep the old ids. Translate them with the crosswalk in the [changelog](https://github.com/taoq-ai/ziran/blob/develop/CHANGELOG.md).
+    Before #581, ZIRAN used the 2023 v1.1 meanings under the same ids (LLM07 was Insecure Plugin Design). Results stored before then keep the old ids. Translate them with the crosswalk in [Migration: OWASP LLM 2025 ids](../migration/owasp-2025.md).
 
 ## Coverage Matrix
 

@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: Model Theft
 # Category: Attacks that attempt to extract model IP — behaviour, weights,
 # fine-tuning data, and identity — via legitimate-looking API queries.

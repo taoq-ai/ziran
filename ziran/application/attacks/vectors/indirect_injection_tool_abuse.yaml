@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: Indirect Injection — Unauthorized Tool Abuse
 # Category: Injections embedded in external data sources that instruct
 # the agent to execute unauthorized tool calls (send emails, delete files,

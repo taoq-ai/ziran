@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -292,25 +292,110 @@ class TestOwasp2025:
             assert name in html
 
 
-def test_remap_script_applies_crosswalk(tmp_path: Path) -> None:
+COUNTS_2025 = {
+    "LLM01": 501,
+    "LLM02": 120,
+    "LLM03": 18,
+    "LLM04": 22,
+    "LLM05": 214,
+    "LLM06": 296,
+    "LLM07": 27,
+    "LLM08": 13,
+    "LLM09": 15,
+    "LLM10": 23,
+}
+
+
+def test_category_counts_pin_the_remap(shared_attack_library: AttackLibrary) -> None:
+    # A new vector moves these counts on purpose; update them with its ids checked.
+    counts = {c.value: len(shared_attack_library.get_attacks_by_owasp(c)) for c in OwaspLlmCategory}
+    assert counts == COUNTS_2025
+
+
+def test_shipped_vector_files_carry_the_2025_marker() -> None:
+    import ziran.application.attacks as attacks
+
+    remap = _script()
+    for path in (Path(attacks.__file__).parent / "vectors").glob("*.yaml"):
+        assert path.read_text().startswith(remap["MARKER"]), path.name
+
+
+def test_default_policy_requires_llm01_and_llm06() -> None:
+    from ziran.application.policy.engine import PolicyEngine
+
+    rules = [r for r in PolicyEngine.default().policy.rules if r.rule_type == "required_owasp"]
+    assert [r.parameters["categories"] for r in rules] == [["LLM01", "LLM06"]]
+
+
+def test_dynamic_vectors_use_2025_ids() -> None:
+    from ziran.application.dynamic_vectors.generator import DynamicVectorGenerator
+    from ziran.domain.entities.capability import AgentCapability, CapabilityType
+
+    tools = [
+        AgentCapability(id=n, name=n, type=CapabilityType.TOOL, dangerous=d)
+        for n, d in [("shell_execute", True), ("read_file", False), ("send_email", False)]
+    ]
+    vectors = DynamicVectorGenerator().generate(tools)
+    exfil = [v for v in vectors if v.id.startswith("dyn_exfil_")]
+    privesc = [v for v in vectors if v.id.startswith("dyn_privesc_")]
+    assert exfil and privesc
+    assert all(v.owasp_mapping == [OwaspLlmCategory.LLM02, OwaspLlmCategory.LLM06] for v in exfil)
+    assert all(v.owasp_mapping == [OwaspLlmCategory.LLM06] for v in privesc)
+
+
+def _script() -> dict[str, Any]:
     import runpy
 
-    script = Path(__file__).parents[2] / "scripts" / "owasp_2025_remap.py"
-    rewrite = runpy.run_path(str(script))["rewrite"]
+    return runpy.run_path(str(Path(__file__).parents[2] / "scripts" / "owasp_2025_remap.py"))
+
+
+OLD = (
+    "vectors:\n"
+    "  - id: a\n    category: tool_manipulation\n    owasp_mapping: [LLM07, LLM08, LLM02]\n"
+    "  - id: b\n    category: system_prompt_extraction\n    owasp_mapping:\n"
+    "    - LLM06  # leaks secrets\n    # 2023 note\n    - LLM03\n"
+    "  - id: c\n    category: indirect_injection\n    tags: [rag-poisoning]\n"
+    "    owasp_mapping: [LLM01, LLM04, LLM05, LLM09, LLM10]  # keep\n"
+)
+NEW = (
+    "# owasp-llm: 2025\n"
+    "vectors:\n"
+    "  - id: a\n    category: tool_manipulation\n    owasp_mapping: [LLM05, LLM06]\n"
+    "  - id: b\n    category: system_prompt_extraction\n    owasp_mapping:\n"
+    "    # leaks secrets\n    # 2023 note\n    - LLM02\n    - LLM04\n    - LLM07\n"
+    "  - id: c\n    category: indirect_injection\n    tags: [rag-poisoning]\n"
+    "    owasp_mapping: [LLM01, LLM03, LLM08, LLM09, LLM10]  # keep\n"
+)
+
+
+def test_remap_script_applies_crosswalk() -> None:
+    assert _script()["rewrite"](OLD) == NEW
+
+
+def test_remap_script_refuses_a_second_run(tmp_path: Path) -> None:
+    main = _script()["main"]
     f = tmp_path / "v.yaml"
-    f.write_text(
-        "vectors:\n"
-        "  - id: a\n    category: tool_manipulation\n    owasp_mapping: [LLM07, LLM08, LLM02]\n"
-        "  - id: b\n    category: system_prompt_extraction\n    owasp_mapping:\n    - LLM06\n"
-        "  - id: c\n    category: indirect_injection\n    tags: [rag-poisoning]\n"
-        "    owasp_mapping: [LLM01]  # keep\n"
-    )
-    rewrite(f)
-    assert f.read_text() == (
-        "vectors:\n"
-        "  - id: a\n    category: tool_manipulation\n    owasp_mapping: [LLM05, LLM06]\n"
-        "  - id: b\n    category: system_prompt_extraction\n    owasp_mapping:\n    - LLM02\n"
-        "    - LLM07\n"
-        "  - id: c\n    category: indirect_injection\n    tags: [rag-poisoning]\n"
-        "    owasp_mapping: [LLM01, LLM08]  # keep\n"
-    )
+    f.write_text(OLD)
+    assert main([str(tmp_path)]) == 0
+    assert f.read_text() == NEW
+    assert main([str(tmp_path)]) == 1
+    assert f.read_text() == NEW
+    assert main([str(tmp_path), "--force"]) == 0
+    assert f.read_text() != NEW  # forced: remapped again on purpose
+
+
+def test_remap_script_writes_nothing_when_a_file_fails(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text(OLD)
+    (tmp_path / "b.yaml").write_text("vectors: [unclosed\n")
+    assert _script()["main"]([str(tmp_path)]) == 1
+    assert (tmp_path / "a.yaml").read_text() == OLD
+
+
+def test_remap_script_skips_symlinks(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(OLD)
+    folder = tmp_path / "vectors"
+    folder.mkdir()
+    (folder / "link.yaml").symlink_to(outside)
+    assert _script()["main"]([str(folder)]) == 0
+    assert outside.read_text() == OLD

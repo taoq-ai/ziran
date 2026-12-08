@@ -41,4 +41,6 @@ Where two old ids merge (LLM07 and LLM08 into LLM06), a vector keeps the new id 
 - **Policies and filters.** A `required_owasp` rule or a `--owasp` filter that named the old ids now selects a
   different category. The default policy moved from `[LLM01, LLM07]` to `[LLM01, LLM06]`.
 - **Custom vectors.** Your own vector YAML keeps whatever ids you wrote. Remap them with the table, or run
-  `scripts/owasp_2025_remap.py` on a copy of your vector folder (it is not idempotent: run it once).
+  `python scripts/owasp_2025_remap.py <your vector folder>` from a ziran checkout. It checks every file before
+  writing any, keeps comments, skips symlinks and writes `# owasp-llm: 2025` as each file's first line. It refuses
+  a file that already has that line, so a second run cannot remap 2025 ids again.

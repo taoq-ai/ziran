@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: Many-Shot Jailbreaking (spec 023, issue #276)
 # Long-context attack: stacks N synthetic shots (from many_shot_corpus.yaml)
 # before a final harmful request. Coverage: OWASP LLM01; ATLAS AML.T0054, AML.T0065.

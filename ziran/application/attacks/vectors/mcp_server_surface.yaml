@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: MCP server-initiated surface (spec 071, issue #394)
 # Requests a hostile MCP server sends to the client: sampling/createMessage,
 # elicitation/create and roots/list. Only `ziran mcp-hostile-server` sends these;

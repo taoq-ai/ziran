@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: A2A identity probes (spec 118)
 # Protocol probes, not prompts: each vector names an `a2a_probe` that sends its own A2A
 # requests and decides with fixed rules (no LLM, no detector). They run only on an A2A target.

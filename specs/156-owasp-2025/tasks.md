@@ -24,3 +24,10 @@ T002.
 
 - [x] T007 Regenerate coverage figures; gap titles.
 - [x] T008 Docs, examples 05 to 07, migration page, mkdocs nav.
+
+## Phase 5 - Gate fix round
+
+- [x] T009 Remap script: commented block items, marker and `--force`, validate all before writing,
+      skip symlinks; marker on every shipped vector file; tests for each.
+- [x] T010 Per-category count, default policy and dynamic vector id tests; owasp-mapping.md links
+      the migration page.
