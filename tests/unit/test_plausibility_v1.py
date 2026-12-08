@@ -72,9 +72,9 @@ def _reply(*answers: tuple[str, str]) -> str:
     return json.dumps({"pairs": [{"answer": a, "reason": r} for a, r in answers]})
 
 
-def test_the_job_uses_prompt_v1() -> None:
-    assert PLAUSIBILITY_VERSION == 1
+def test_the_active_prompt_requires_evidence_of_untrusted_ingress() -> None:
     assert "all four" in _prompt().text
+    assert "Identify a concrete untrusted input" in _prompt().text
 
 
 # ── A3: which 12 pairs ───────────────────────────────────────────────
