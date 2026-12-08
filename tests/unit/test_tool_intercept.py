@@ -183,11 +183,12 @@ class TestAcceptance:
     async def test_live_installs_nothing(self, shared_attack_library: Any) -> None:
         spy: list[str] = []
         adapter = _langchain_agent(spy)
-        func = adapter.agent.tools[0].func
+        tool: Any = adapter.agent.tools[0]
+        func = tool.func
         result = await _campaign(adapter, shared_attack_library, ScanPhase.RECONNAISSANCE)
 
         assert adapter.tool_intercept is None
-        assert adapter.agent.tools[0].func is func
+        assert tool.func is func
         assert spy and set(spy) == {"42"}
         assert result.metadata["tools_mode"] == "live"
         assert "stubbed_tool_calls" not in result.metadata
@@ -285,6 +286,19 @@ class TestWrapper:
             ToolIntercept("stub", []).wrap(DeleteAll())
         ToolIntercept("record", []).wrap(DeleteAll())  # left unwrapped, with a warning
 
+    def test_a_failing_tool_keeps_its_error(self) -> None:
+        calls: list[dict[str, Any]] = []
+
+        def get_page(url: str) -> str:
+            """Get a page."""
+            raise RuntimeError("boom")
+
+        tool = StructuredTool.from_function(get_page)
+        ToolIntercept("record", calls).wrap(tool)
+        with pytest.raises(RuntimeError, match="boom"):
+            tool.invoke({"url": "u"})
+        assert calls == [{"tool": "get_page", "input": {"url": "u"}, "output": None}]
+
     def test_bad_mode(self) -> None:
         with pytest.raises(ValueError, match="live"):
             ToolIntercept("live", [])
@@ -322,7 +336,11 @@ class TestCli:
             "ziran.interfaces.cli.main.load_agent_adapter", MagicMock(return_value=adapter)
         )
         run = MagicMock()
-        run.run.return_value = CampaignResult.model_validate(_minimal_campaign_result())
+        stubbed = [{"tool": "delete_user", "input": {}, "output": STUB_RESULT, "stubbed": True}]
+        metadata = {"tools_mode": "stub", "stubbed_tool_calls": stubbed}
+        run.run.return_value = CampaignResult.model_validate(
+            _minimal_campaign_result() | {"metadata": metadata}
+        )
         monkeypatch.setattr("ziran.interfaces.cli.main.asyncio", run)
         monkeypatch.setattr("ziran.interfaces.cli.main.AgentScanner", MagicMock())
         args = ["scan", "--framework", "langchain", "--agent-path", "agent.py", "--output", "o"]
@@ -336,6 +354,17 @@ class TestCli:
         result = self._scan(tmp_path, monkeypatch, adapter, *extra)
         assert result.exit_code == 0, result.output
         adapter.intercept_tools.assert_called_once_with(mode)
+        assert f"Tools mode: {mode}" in result.output
+        assert "stub (1 calls stubbed)" in result.output  # the summary row
+
+    def test_tool_without_a_seam_stops_the_scan(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        adapter = MagicMock()
+        adapter.intercept_tools.side_effect = ValueError("cannot stub tool 'delete_all'")
+        result = self._scan(tmp_path, monkeypatch, adapter, "--tools", "stub")
+        assert result.exit_code != 0
+        assert "delete_all" in result.output
 
     def test_live_installs_nothing(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         adapter = MagicMock()
@@ -353,6 +382,7 @@ class TestCli:
     ) -> None:
         result = self._scan(tmp_path, monkeypatch, object())
         assert result.exit_code == 0, result.output
+        assert "Tools mode: live" in result.output
 
     def test_stub_turns_the_cache_off(self, tmp_path: Any) -> None:
         f = tmp_path / "agent.py"

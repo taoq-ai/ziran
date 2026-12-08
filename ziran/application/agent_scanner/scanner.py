@@ -486,7 +486,6 @@ class AgentScanner:
             tool_intercept=getattr(self.adapter, "tool_intercept", None),
         )
         self._discovered_chains = dangerous_chains
-
         duration = campaign_result.metadata["duration_seconds"]
 
         logger.info(
