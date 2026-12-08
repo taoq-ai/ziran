@@ -58,3 +58,18 @@ gh attestation verify ziran-dist/ziran-<version>-*.whl \
 Each command exits 0 and prints the verified attestation when the file is the one the release
 workflow built. PyPI also holds its own [PEP 740](https://peps.python.org/pep-0740/)
 attestations for each file, made at upload through Trusted Publishing.
+
+Every release after v0.45.0 also carries a [cosign](https://docs.sigstore.dev/cosign/) keyless
+bundle for the wheel, the sdist and the SBOM: `<file>.sigstore.json`, attached to the GitHub
+release. Verify the wheel with its bundle:
+
+```bash
+gh release download v<version> --repo taoq-ai/ziran --pattern '*.whl.sigstore.json'
+cosign verify-blob ziran-dist/ziran-<version>-py3-none-any.whl \
+  --bundle ziran-<version>-py3-none-any.whl.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/taoq-ai/ziran/\.github/workflows/release\.yml@refs/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The SBOM takes the same command with `ziran-v<version>.cdx.json` and its bundle. It prints
+`Verified OK` when this repository's release workflow signed that exact file.
