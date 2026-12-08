@@ -483,7 +483,7 @@ class AgentScanner:
             usage=self._budget,
             scan_cache=self.config.get("scan_cache"),
             chain_targets=steering.targets,
-            tool_intercept=getattr(self.adapter, "tool_intercept", None),
+            adapter=self.adapter,
         )
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]

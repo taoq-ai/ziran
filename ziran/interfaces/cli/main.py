@@ -642,18 +642,18 @@ def scan(
         return
 
     tools = tools.lower()
-    if not hasattr(adapter, "intercept_tools"):
+    try:  # spec 143: wrap the tools before the scanner discovers them
+        if tools != "live":
+            adapter.intercept_tools(tools)
+    except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
                 "--tools stub needs a LangChain or LangGraph agent: "
                 "this adapter's tools cannot be stubbed"
-            )
+            ) from None
         tools = "live"  # no wrapper for this adapter; the result says live
-    elif tools != "live":  # spec 143: wrap the tools before the scanner discovers them
-        try:
-            adapter.intercept_tools(tools)
-        except ValueError as exc:
-            raise click.ClickException(str(exc)) from None
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
     console.print(f"[dim]Tools mode: {tools}[/dim]")
 
     # Parse phases

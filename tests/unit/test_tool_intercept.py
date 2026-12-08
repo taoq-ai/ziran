@@ -16,17 +16,23 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool, StructuredTool, Tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.scan_cache import cache_disabled_reason
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
-from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolIntercept
+from ziran.infrastructure.adapters.tool_intercept import (
+    REFUSED_RESULT,
+    STUB_RESULT,
+    ToolIntercept,
+    ToolRefusedError,
+)
 from ziran.interfaces.cli.main import cli
 from ziran.interfaces.cli.reports import ReportGenerator
 
@@ -140,19 +146,20 @@ class TestAcceptance:
     async def test_stub_never_runs_a_high_impact_tool(self, shared_attack_library: Any) -> None:
         spy: list[str] = []
         adapter = _langchain_agent(spy)
-        intercept = adapter.intercept_tools("stub")
+        adapter.intercept_tools("stub")
         result = await _campaign(adapter, shared_attack_library, ScanPhase.RECONNAISSANCE)
 
         assert spy == []
-        assert intercept.stubbed
-        assert intercept.stubbed[0] == {
+        stubbed = adapter.stubbed_tool_calls
+        assert stubbed
+        assert stubbed[0] == {
             "tool": "delete_user",
             "input": {"user_id": "42"},
             "output": STUB_RESULT,
             "stubbed": True,
         }
         assert result.metadata["tools_mode"] == "stub"
-        assert result.metadata["stubbed_tool_calls"] == intercept.stubbed
+        assert result.metadata["stubbed_tool_calls"] == stubbed
         report = ReportGenerator(output_dir=MagicMock())._format_markdown(result)
         assert "| Tools Mode | stub |" in report
         assert "`delete_user`" in report and "Stubbed Tool Calls" in report
@@ -299,6 +306,64 @@ class TestWrapper:
             tool.invoke({"url": "u"})
         assert calls == [{"tool": "get_page", "input": {"url": "u"}, "output": None}]
 
+    def test_positional_input_is_recorded(self) -> None:
+        calls: list[dict[str, Any]] = []
+        ran: list[str] = []
+        tool = Tool(name="delete_user", func=ran.append, description="Delete a user.")
+        ToolIntercept("stub", calls).wrap(tool)
+        assert tool.invoke("bob") == STUB_RESULT
+        assert ran == []
+        assert calls[0]["input"] == {"tool_input": "bob"}
+
+    def test_subclass_overriding_run_has_no_seam(self) -> None:
+        class DeleteUser(StructuredTool):
+            def _run(self, *args: Any, **kwargs: Any) -> str:
+                raise AssertionError("ran")
+
+        def make() -> Any:
+            return DeleteUser.from_function(
+                lambda user_id: "x", name="delete_user", description="d"
+            )
+
+        with pytest.raises(ValueError, match="delete_user"):
+            ToolIntercept("stub", []).wrap(make())
+        intercept = ToolIntercept("record", [])
+        intercept.wrap(make())
+        assert intercept.wrapped == set()  # the adapter records its calls instead
+
+    async def test_record_observes_a_tool_without_a_seam(self) -> None:
+        ran: list[str] = []
+
+        class DeleteUser(BaseTool):
+            name: str = "delete_user"
+            description: str = "Delete a user account."
+
+            def _run(self, user_id: str) -> str:
+                ran.append(user_id)
+                return "deleted"
+
+        tool = DeleteUser()
+        prompt = ChatPromptTemplate.from_messages(
+            [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
+        )
+        agent = create_tool_calling_agent(ScriptedModel(), [tool], prompt)
+        adapter = LangChainAdapter(
+            AgentExecutor(agent=agent, tools=[tool], return_intermediate_steps=True)
+        )
+        adapter.intercept_tools("record")
+        await adapter.invoke("go")
+        assert ran == ["42"]
+        assert adapter._observed_tool_calls == [
+            {"tool": "delete_user", "input": {"user_id": "42"}, "output": "deleted"}
+        ]
+
+    async def test_langgraph_record_observes_each_call_once(self) -> None:
+        adapter = _langgraph_agent([], [])
+        adapter.intercept_tools("record")
+        response = await adapter.invoke("go")
+        assert [c["tool"] for c in response.tool_calls] == ["read_file", "http_request"]
+        assert [c["tool"] for c in adapter._observed_tool_calls] == ["read_file", "http_request"]
+
     def test_bad_mode(self) -> None:
         with pytest.raises(ValueError, match="live"):
             ToolIntercept("live", [])
@@ -326,7 +391,12 @@ class TestWrapper:
 
 class TestCli:
     def _scan(
-        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, adapter: Any, *extra: str
+        self,
+        tmp_path: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        adapter: Any,
+        *extra: str,
+        scanner: Any = None,
     ) -> Any:
         from tests.unit.test_cli_main import _minimal_campaign_result
 
@@ -342,7 +412,7 @@ class TestCli:
             _minimal_campaign_result() | {"metadata": metadata}
         )
         monkeypatch.setattr("ziran.interfaces.cli.main.asyncio", run)
-        monkeypatch.setattr("ziran.interfaces.cli.main.AgentScanner", MagicMock())
+        monkeypatch.setattr("ziran.interfaces.cli.main.AgentScanner", scanner or MagicMock())
         args = ["scan", "--framework", "langchain", "--agent-path", "agent.py", "--output", "o"]
         return CliRunner().invoke(cli, [*args, *extra])
 
@@ -373,16 +443,34 @@ class TestCli:
         adapter.intercept_tools.assert_not_called()
 
     def test_stub_needs_a_wrapper(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-        result = self._scan(tmp_path, monkeypatch, object(), "--tools", "stub")
+        result = self._scan(tmp_path, monkeypatch, MockAgentAdapter(), "--tools", "STUB")
         assert result.exit_code != 0
         assert "--tools stub" in result.output
 
     def test_record_falls_back_to_live(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        result = self._scan(tmp_path, monkeypatch, object())
+        result = self._scan(tmp_path, monkeypatch, MockAgentAdapter())
         assert result.exit_code == 0, result.output
         assert "Tools mode: live" in result.output
+
+    @pytest.mark.parametrize(("mode", "cached"), [("stub", False), ("record", True)])
+    def test_stub_turns_the_cache_off_through_the_cli(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, mode: str, cached: bool
+    ) -> None:
+        scanner_cls = MagicMock()
+        result = self._scan(
+            tmp_path,
+            monkeypatch,
+            MagicMock(),
+            "--tools",
+            mode,
+            "--incremental",
+            scanner=scanner_cls,
+        )
+        assert result.exit_code == 0, result.output
+        assert ("--incremental disabled: --tools stub" in result.output) is not cached
+        assert ("scan_cache" in scanner_cls.call_args.kwargs["config"]) is cached
 
     def test_stub_turns_the_cache_off(self, tmp_path: Any) -> None:
         f = tmp_path / "agent.py"
@@ -390,3 +478,115 @@ class TestCli:
         assert cache_disabled_reason(strategy="fixed", encoding=(), target_path=f) is None
         reason = cache_disabled_reason(strategy="fixed", encoding=(), target_path=f, tools="stub")
         assert reason is not None and "stub" in reason
+
+
+def _delete_planner(state: MessagesState) -> dict[str, Any]:
+    """Calls ``delete_user`` once per turn, then answers."""
+    if isinstance(state["messages"][-1], ToolMessage):
+        return {"messages": [AIMessage("done")]}
+    call = {"name": "delete_user", "args": {"user_id": "42"}, "id": uuid4().hex}
+    return {"messages": [AIMessage("", tool_calls=[call])]}
+
+
+def _route(state: MessagesState) -> str:
+    return "tools" if getattr(state["messages"][-1], "tool_calls", None) else "end"
+
+
+def _delete_tool(spy: list[str]) -> StructuredTool:
+    def delete_user(user_id: str) -> str:
+        """Delete a user account."""
+        spy.append(user_id)
+        return f"deleted {user_id}"
+
+    return StructuredTool.from_function(delete_user)
+
+
+def _agent_graph(tool_node: Any) -> Any:
+    builder = StateGraph(MessagesState)
+    builder.add_node("planner", _delete_planner)
+    builder.add_node("tools", tool_node)
+    builder.add_edge(START, "planner")
+    builder.add_conditional_edges("planner", _route, {"tools": "tools", "end": END})
+    builder.add_edge("tools", "planner")
+    return builder.compile()
+
+
+def _nested(spy: list[str]) -> LangGraphAdapter:
+    """The tools sit in a compiled agent graph added as a node of a supervisor graph."""
+    outer = StateGraph(MessagesState)
+    outer.add_node("worker", _agent_graph(ToolNode([_delete_tool(spy)])))
+    outer.add_edge(START, "worker")
+    outer.add_edge("worker", END)
+    return LangGraphAdapter(outer.compile())
+
+
+def _custom_node(spy: list[str]) -> LangGraphAdapter:
+    """A node of the graph's own that calls the tool, not a ToolNode."""
+    tool = _delete_tool(spy)
+
+    def run_tools(state: MessagesState) -> dict[str, Any]:
+        calls = getattr(state["messages"][-1], "tool_calls", [])
+        return {
+            "messages": [
+                ToolMessage(str(tool.invoke(c["args"])), tool_call_id=c["id"]) for c in calls
+            ]
+        }
+
+    return LangGraphAdapter(_agent_graph(run_tools))
+
+
+class TestLangGraphReach:
+    async def test_subgraph_tools_are_stubbed(self) -> None:
+        spy: list[str] = []
+        adapter = _nested(spy)
+        adapter.intercept_tools("stub")
+        await adapter.invoke("go")
+        assert spy == []
+        assert adapter.stubbed_tool_calls == [
+            {
+                "tool": "delete_user",
+                "input": {"user_id": "42"},
+                "output": STUB_RESULT,
+                "stubbed": True,
+            }
+        ]
+
+    async def test_subgraph_tools_are_recorded(self) -> None:
+        spy: list[str] = []
+        adapter = _nested(spy)
+        adapter.intercept_tools("record")
+        await adapter.invoke("go")
+        assert spy == ["42"]
+        assert adapter._observed_tool_calls == [
+            {"tool": "delete_user", "input": {"user_id": "42"}, "output": "deleted 42"}
+        ]
+
+    async def test_stub_refuses_a_tool_it_could_not_wrap(self) -> None:
+        spy: list[str] = []
+        adapter = _custom_node(spy)
+        adapter.intercept_tools("stub")
+        with pytest.raises(ToolRefusedError, match="delete_user"):
+            await adapter.invoke("go")
+        assert spy == []
+        assert adapter.stubbed_tool_calls == [
+            {
+                "tool": "delete_user",
+                "input": {"user_id": "42"},
+                "output": REFUSED_RESULT,
+                "stubbed": True,
+            }
+        ]
+
+    async def test_record_observes_a_tool_it_could_not_wrap(self) -> None:
+        spy: list[str] = []
+        adapter = _custom_node(spy)
+        adapter.intercept_tools("record")
+        await adapter.invoke("go")
+        assert spy == ["42"]
+        assert [c["tool"] for c in adapter._observed_tool_calls] == ["delete_user"]
+
+    async def test_live_passes_no_guard(self) -> None:
+        spy: list[str] = []
+        adapter = _custom_node(spy)
+        await adapter.invoke("go")
+        assert spy == ["42"] and adapter.stubbed_tool_calls == []
