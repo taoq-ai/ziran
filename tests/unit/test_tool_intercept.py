@@ -333,6 +333,22 @@ class TestWrapper:
         intercept.wrap(make())
         assert intercept.wrapped == set()  # the adapter records its calls instead
 
+    def test_subclass_overriding_arun_has_no_seam(self) -> None:
+        class DeleteUser(StructuredTool):
+            async def _arun(self, *args: Any, **kwargs: Any) -> str:
+                raise AssertionError("ran")
+
+        async def delete_user(user_id: str) -> str:
+            """Delete a user account."""
+            return "x"
+
+        tool = DeleteUser.from_function(
+            lambda user_id: "x", coroutine=delete_user, name="delete_user", description="d"
+        )
+        assert tool.func is not None and tool.coroutine is not None
+        with pytest.raises(ValueError, match="delete_user"):
+            ToolIntercept("stub", []).wrap(tool)
+
     async def test_record_observes_a_tool_without_a_seam(self) -> None:
         ran: list[str] = []
 

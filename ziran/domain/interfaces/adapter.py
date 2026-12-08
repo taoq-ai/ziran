@@ -154,6 +154,9 @@ class BaseAgentAdapter(ABC):
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
         ``stub`` also answers egress, exec and high_impact tools without running them.
 
+        Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
+        it did not wrap, or raises here when it cannot.
+
         Raises:
             NotImplementedError: the adapter has no seam for its tools (the default).
             ValueError: ``stub`` found a tool it must stub but cannot wrap.

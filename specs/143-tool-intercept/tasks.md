@@ -21,3 +21,6 @@ Base: `origin/develop` at `419bb10`. Branch `feat/143-tool-intercept`. Test firs
   framework-record filter, the `_run` override check, positional input, the cache wiring, the
   stub refusal, result metadata). `tools.lower()` was removed: click's Choice already lowers.
 - [x] T011 Docs: where tools are found, the guard, the name-rule misses, unredacted arguments.
+- [x] T012 Gate round 2 at `5afd2a0`: a test for the `_arun` half of the no-seam check (its
+  reversal killed in a worktree copy); the guard's known misses in the docs, the `--tools` help,
+  the port docstring and the Assumptions.

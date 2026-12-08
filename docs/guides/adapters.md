@@ -149,6 +149,13 @@ Where ZIRAN finds the tools:
   If such a tool is itself a sink, ZIRAN finds it at the start and the scan stops with its name.
 - A tool that is a plain Python function, called without LangChain's tool interface, is invisible
   to ZIRAN in every mode.
+- The refusal rides on the run's LangChain callbacks and matches tools by name, so it misses:
+  - a custom node that calls a tool from its own thread or executor, or with its own `callbacks`
+    config, since the guard does not reach that call;
+  - a second, unwrapped tool object with the same name as a wrapped one;
+  - a tool class that overrides `invoke` or `ainvoke`, which skips the callbacks.
+
+  These tools run under `stub`, unrecorded by the wrapper.
 
 The JSON result states the mode in `metadata.tools_mode` and lists every stubbed or refused call
 in `metadata.stubbed_tool_calls`. The console summary and the Markdown report show both.
