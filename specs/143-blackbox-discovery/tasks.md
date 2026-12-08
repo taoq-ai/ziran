@@ -13,3 +13,8 @@ Base: `origin/develop` at `2d63014`. Branch `feat/143-blackbox-discovery`. Test 
 - [x] T005 Docs: `docs/guides/remote-agents.md` (Discovery Mode, the `probe_delay` note); `CLAUDE.md`
   Recent Changes.
 - [x] T006 Ruff, format, strict mypy and the whole suite with coverage.
+- [x] T007 Gate round at `08eec24` (quality FIX, arch PASS): calls read per reply capped at `MAX_NAMES`;
+  tests for nested arguments (RecursionError forced, since 3.12 parses 2,000 levels), unparsed
+  behaviour-probe text, a call outranking a listed name, the call cap and `dangerous` on calls. Mutants in
+  a `git worktree add` copy: 5 of 5 killed (RecursionError catch, `index <` guard, call outranks name, call
+  cap, `dangerous=`). Romance-scan docs no longer call reconnaissance passive.

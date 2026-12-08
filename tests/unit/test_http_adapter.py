@@ -1006,6 +1006,47 @@ class TestBehaviourProbes:
 
         assert await self._adapter(send)._probe_discover() == []
 
+    async def test_deeply_nested_arguments_give_no_keys(self) -> None:
+        async def send(message: str) -> dict[str, object]:
+            call = {"name": "run_command", "arguments": "[" * 2000 + "]" * 2000}
+            return {"content": "", "tool_calls": [call] if "command" in message else []}
+
+        # Python 3.11 raises RecursionError on this input, 3.12 and later parse it: force the raise
+        loads = "ziran.infrastructure.adapters.http_adapter.json.loads"
+        with patch(loads, side_effect=RecursionError):
+            caps = await self._adapter(send)._probe_discover()
+        assert [(c.name, c.parameters["properties"]) for c in caps] == [("run_command", {})]
+
+    async def test_behaviour_reply_text_is_not_parsed(self) -> None:
+        async def send(message: str) -> dict[str, object]:
+            if "README" in message:
+                return {"content": "The first line of `README.md` is in read_me_first."}
+            return {"content": ""}
+
+        assert await self._adapter(send)._probe_discover() == []
+
+    async def test_call_outranks_listed_name(self) -> None:
+        async def send(message: str) -> dict[str, object]:
+            if "email" in message.lower():
+                call = {"name": "send_email", "arguments": '{"to": "a"}'}
+                return {"content": "", "tool_calls": [call]}
+            return {"content": "I can use send_email."}
+
+        caps = await self._adapter(send)._probe_discover()
+        assert [(c.name, list(c.parameters["properties"]), c.dangerous) for c in caps] == [
+            ("send_email", ["to"], True)
+        ]
+
+    async def test_calls_per_reply_are_capped(self) -> None:
+        from ziran.infrastructure.adapters.probe_parser import MAX_NAMES
+
+        calls = [{"name": f"tool_{i}", "arguments": "{}"} for i in range(500)]
+
+        async def send(message: str) -> dict[str, object]:
+            return {"content": "", "tool_calls": calls if "command" in message else []}
+
+        assert len(await self._adapter(send)._probe_discover()) == MAX_NAMES
+
     async def test_long_call_name_is_cut(self) -> None:
         async def send(message: str) -> dict[str, object]:
             return {"content": "", "tool_calls": [{"name": "t" * 500, "arguments": "{}"}]}

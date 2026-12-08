@@ -33,7 +33,7 @@ from ziran.domain.interfaces.adapter import (
 )
 from ziran.domain.probe_markers import mark_probe
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.infrastructure.adapters.probe_parser import extract_tool_names
+from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, extract_tool_names
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -696,7 +696,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 for name in extract_tool_names(content):
                     cap = _listed_tool(name)
                     discovered.setdefault(cap.id, cap)
-            for call in result.get("tool_calls") or []:
+            for call in (result.get("tool_calls") or [])[:MAX_NAMES]:
                 if (called := _called_tool(call)) is not None:
                     discovered[called.id] = called  # a call outranks a name in prose
         return list(discovered.values())

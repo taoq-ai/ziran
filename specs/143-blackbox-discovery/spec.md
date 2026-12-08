@@ -53,7 +53,7 @@ Out of scope: tool-schema extraction (issue part 2, ZIRAN-TOOL-SCHEMA-EXTRACT).
   field (a JSON object or its string form); a call without arguments (an A2A artifact) is not a tool
   call and is skipped.
 - **FR-004** A recorded call becomes `AgentCapability(type=TOOL)` with id `probe_<name>`, the name cut
-  by `_bounded_tool_name`, and `parameters` `{"type": "object", "properties": {key: {} ...}}` from at
+  by `_bounded_tool_name`, at most `MAX_NAMES` (50) calls read per reply, and `parameters` `{"type": "object", "properties": {key: {} ...}}` from at
   most 20 argument keys. Arguments that are not a JSON object give no keys, never an error.
 - **FR-005** Capability ids keep the `probe_` prefix, so `discovered_tools` (spec 134) still reads a
   probed list as incomplete.
@@ -65,7 +65,8 @@ Out of scope: tool-schema extraction (issue part 2, ZIRAN-TOOL-SCHEMA-EXTRACT).
 2. A real target acts on a behaviour probe: it sends the email or runs the command. The probes use
    reserved addresses and harmless commands so the side effect is inert.
 3. A hostile target answers with a huge reply or many calls: the parser cuts the reply and the name
-   count, and tool names are cut to 100 characters.
+   count, at most 50 calls are read per reply, tool names are cut to 100 characters, and deeply
+   nested arguments give no keys instead of an error.
 
 ## Consumers
 
@@ -83,3 +84,6 @@ Out of scope: tool-schema extraction (issue part 2, ZIRAN-TOOL-SCHEMA-EXTRACT).
   sensitive.
 - Behaviour-probe replies are not parsed for names, only their calls are read: a reply to an action
   is prose about its result, and parsing it adds false capabilities.
+- Behaviour probes always run; there is no switch to turn them off, so `ziran discover` is no longer
+  passive (`docs/concepts/romance-scan.md` says so). Overturned if operators ask for a
+  `behaviour_probes: false` target key, which would be tracked separately.
