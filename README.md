@@ -4,6 +4,7 @@
 [![PyPI](https://img.shields.io/pypi/v/ziran.svg)](https://pypi.org/project/ziran/)
 [![License](https://img.shields.io/badge/License-FSL--1.1--ALv2-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![Signed releases](https://img.shields.io/badge/releases-Sigstore%20signed-green.svg)](SECURITY.md#verifying-a-release)
 
 ZIRAN tests AI agents for vulnerabilities that appear when their tools combine. It maps each tool
 an agent can call to a capability, puts the capabilities in a graph and walks it for dangerous
