@@ -85,6 +85,7 @@ class ResultBuilder:
         usage: CampaignBudget | None = None,
         scan_cache: ScanCache | None = None,
         chain_targets: list[ChainTarget] | None = None,
+        tool_intercept: Any = None,
     ) -> tuple[CampaignResult, list[Any]]:
         """Build the final campaign result.
 
@@ -122,7 +123,11 @@ class ResultBuilder:
             },
             "coverage_level": coverage_value,
             "max_concurrent_attacks": max_concurrent_attacks,
+            # spec 143: an adapter's ToolIntercept, or none (tools ran unwrapped)
+            "tools_mode": tool_intercept.mode if tool_intercept is not None else "live",
         }
+        if tool_intercept is not None and tool_intercept.stubbed:
+            metadata["stubbed_tool_calls"] = list(tool_intercept.stubbed)
         if judge_tiers:  # two-tier judging routing counts (spec 043); absent when off
             metadata["judge_tiers"] = judge_tiers
         if usage is not None:  # all-stage usage breakdown (spec 047)

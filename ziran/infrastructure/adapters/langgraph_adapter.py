@@ -25,6 +25,7 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_adapter import tool_to_capability
+from ziran.infrastructure.adapters.tool_intercept import ToolIntercept, intercept
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -64,6 +65,13 @@ class LangGraphAdapter(BaseAgentAdapter):
         self._thread_id: str = uuid4().hex
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+        self.tool_intercept: ToolIntercept | None = None
+
+    def intercept_tools(self, mode: str) -> ToolIntercept:
+        """Wrap the tools of every ``ToolNode`` (each once) so calls are recorded or stubbed."""
+        tools = [t for _, node in self._tool_nodes() for t in node.tools_by_name.values()]
+        self.tool_intercept = intercept(tools, mode, self._observed_tool_calls)
+        return self.tool_intercept
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Run one turn of the graph and report its tool calls, answer and token usage.
@@ -88,7 +96,8 @@ class LangGraphAdapter(BaseAgentAdapter):
             for m in ai_messages
             for tc in m.tool_calls
         ]
-        self._observed_tool_calls.extend(tool_calls)
+        if self.tool_intercept is None:  # the wrapper has observed them already
+            self._observed_tool_calls.extend(tool_calls)
 
         content = str(ai_messages[-1].text) if ai_messages else ""
         usage: list[Any] = [m.usage_metadata or {} for m in ai_messages]

@@ -126,6 +126,39 @@ neither.
   later attacks see earlier attacks' history. Each attack's tool calls are still attributed
   to it.
 
+### Tool interception (LangChain and LangGraph)
+
+`ziran scan --tools` decides how the agent's own tools run during a scan:
+
+| Mode | What happens |
+|------|--------------|
+| `record` (default) | Each tool's `func` (and `coroutine`) is wrapped after the agent is built. The wrapper records the call's tool name and arguments before the tool runs, then its result. The tool runs as it would without ZIRAN. |
+| `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result and never runs. Other tools, such as `read_file` or `get_weather`, still run. |
+| `live` | No wrapper is installed. |
+
+The JSON result states the mode in `metadata.tools_mode` and lists every stubbed call in
+`metadata.stubbed_tool_calls`. The console summary and the Markdown report show both.
+
+From Python:
+
+```python
+adapter = LangChainAdapter(agent_executor)
+intercept = adapter.intercept_tools("stub")  # or "record"
+# ... run the scan; intercept.stubbed lists the calls that did not run
+```
+
+Limits:
+
+- Stubbing reads the tool's name only. A name with no listed verb (`calculator`) types as
+  `high_impact` and is stubbed; a destructive tool named like a reader (`get_and_delete`) runs.
+- A tool with no `func` or `coroutine` (a `BaseTool` subclass with its own `_run`) cannot be
+  wrapped. Under `stub` the scan stops and names it; under `record` it runs unrecorded with a
+  warning.
+- The other adapters run their tools without a wrapper; the result reads `live`, and
+  `--tools stub` stops the scan.
+- `--incremental` is off under `stub`, and the stubbed list covers one invocation (not the calls
+  before a `--resume`).
+
 ### CrewAI
 
 ```python

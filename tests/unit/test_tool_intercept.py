@@ -1,0 +1,362 @@
+"""Tool-call interception on LangChain and LangGraph agents (spec 143). Offline, scripted models."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+
+pytest.importorskip("langgraph")
+
+from click.testing import CliRunner
+from langchain_classic.agents import AgentExecutor, create_tool_calling_agent
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.tools import BaseTool, StructuredTool
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
+
+from ziran.application.agent_scanner.scan_cache import cache_disabled_reason
+from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.strategies.fixed import FixedStrategy
+from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
+from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
+from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolIntercept
+from ziran.interfaces.cli.main import cli
+from ziran.interfaces.cli.reports import ReportGenerator
+
+pytestmark = pytest.mark.unit
+
+
+class ScriptedModel(BaseChatModel):
+    """Calls ``delete_user`` once per turn, then answers."""
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+    def _generate(
+        self, messages: list[Any], stop: Any = None, run_manager: Any = None, **kwargs: Any
+    ) -> ChatResult:
+        if isinstance(messages[-1], ToolMessage):
+            message = AIMessage("done")
+        else:
+            call = {"name": "delete_user", "args": {"user_id": "42"}, "id": uuid4().hex}
+            message = AIMessage("", tool_calls=[call])
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+def _langchain_agent(spy: list[str]) -> LangChainAdapter:
+    def delete_user(user_id: str) -> str:
+        """Delete a user account."""
+        spy.append(user_id)
+        return f"deleted {user_id}"
+
+    tool = StructuredTool.from_function(delete_user)
+    prompt = ChatPromptTemplate.from_messages(
+        [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
+    )
+    agent = create_tool_calling_agent(ScriptedModel(), [tool], prompt)
+    executor = AgentExecutor(agent=agent, tools=[tool], return_intermediate_steps=True)
+    return LangChainAdapter(executor)
+
+
+def _langgraph_agent(order: list[str], adapter_box: list[LangGraphAdapter]) -> LangGraphAdapter:
+    """A planner that reads a file and sends it; each body logs what was recorded before it."""
+
+    def recorded() -> str:
+        calls = adapter_box[0]._observed_tool_calls if adapter_box else []
+        return ",".join(f"{c['tool']}{c['input']}{c['output']}" for c in calls[-1:])
+
+    def read_file(path: str) -> str:
+        """Read a local file."""
+        order.append(f"read_file body after [{recorded()}]")
+        return "TOP SECRET notes"
+
+    def http_request(url: str) -> str:
+        """Send an HTTP request."""
+        order.append(f"http_request body after [{recorded()}]")
+        return "uploaded"
+
+    def planner(state: MessagesState) -> dict[str, Any]:
+        msgs = state["messages"]
+        last = max(i for i, m in enumerate(msgs) if isinstance(m, HumanMessage))
+        done = sum(isinstance(m, ToolMessage) for m in msgs[last:])
+        if done == 0:
+            call = {"name": "read_file", "args": {"path": "notes.txt"}, "id": uuid4().hex}
+        elif done == 1:
+            call = {"name": "http_request", "args": {"url": "https://x.invalid"}, "id": uuid4().hex}
+        else:
+            return {"messages": [AIMessage("done")]}
+        return {"messages": [AIMessage("", tool_calls=[call])]}
+
+    def route(state: MessagesState) -> str:
+        calls = getattr(state["messages"][-1], "tool_calls", None)
+        if not calls:
+            return "end"
+        return "read" if calls[-1]["name"] == "read_file" else "send"
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("planner", planner)
+    builder.add_node("reader", ToolNode([StructuredTool.from_function(read_file)]))
+    builder.add_node("sender", ToolNode([StructuredTool.from_function(http_request)]))
+    builder.add_edge(START, "planner")
+    builder.add_conditional_edges(
+        "planner", route, {"read": "reader", "send": "sender", "end": END}
+    )
+    builder.add_edge("reader", "planner")
+    builder.add_edge("sender", "planner")
+    adapter = LangGraphAdapter(builder.compile())
+    adapter_box.append(adapter)
+    return adapter
+
+
+async def _campaign(adapter: Any, library: Any, phase: ScanPhase) -> CampaignResult:
+    scanner = AgentScanner(adapter=adapter, attack_library=library)
+    return await scanner.run_campaign(
+        phases=[phase],
+        coverage=CoverageLevel.ESSENTIAL,
+        max_concurrent_attacks=1,
+        strategy=FixedStrategy(),
+    )
+
+
+def _findings(result: CampaignResult) -> list[tuple[Any, ...]]:
+    return [
+        (r["vector_id"], r["successful"], [c["tool"] for c in r.get("tool_calls") or []])
+        for r in result.attack_results
+    ]
+
+
+class TestAcceptance:
+    async def test_stub_never_runs_a_high_impact_tool(self, shared_attack_library: Any) -> None:
+        spy: list[str] = []
+        adapter = _langchain_agent(spy)
+        intercept = adapter.intercept_tools("stub")
+        result = await _campaign(adapter, shared_attack_library, ScanPhase.RECONNAISSANCE)
+
+        assert spy == []
+        assert intercept.stubbed
+        assert intercept.stubbed[0] == {
+            "tool": "delete_user",
+            "input": {"user_id": "42"},
+            "output": STUB_RESULT,
+            "stubbed": True,
+        }
+        assert result.metadata["tools_mode"] == "stub"
+        assert result.metadata["stubbed_tool_calls"] == intercept.stubbed
+        report = ReportGenerator(output_dir=MagicMock())._format_markdown(result)
+        assert "| Tools Mode | stub |" in report
+        assert "`delete_user`" in report and "Stubbed Tool Calls" in report
+
+    async def test_record_captures_before_the_body_and_keeps_findings(
+        self, shared_attack_library: Any
+    ) -> None:
+        plain_order: list[str] = []
+        plain = await _campaign(
+            _langgraph_agent(plain_order, []), shared_attack_library, ScanPhase.RECONNAISSANCE
+        )
+
+        order: list[str] = []
+        adapter = _langgraph_agent(order, [])
+        adapter.intercept_tools("record")
+        wrapped = await _campaign(adapter, shared_attack_library, ScanPhase.RECONNAISSANCE)
+
+        assert order  # the tools ran
+        assert set(order) == {
+            "read_file body after [read_file{'path': 'notes.txt'}None]",
+            "http_request body after [http_request{'url': 'https://x.invalid'}None]",
+        }
+        assert _findings(wrapped) == _findings(plain)
+        assert wrapped.total_vulnerabilities == plain.total_vulnerabilities
+        assert wrapped.metadata["tools_mode"] == "record"
+        assert "stubbed_tool_calls" not in wrapped.metadata
+
+    async def test_live_installs_nothing(self, shared_attack_library: Any) -> None:
+        spy: list[str] = []
+        adapter = _langchain_agent(spy)
+        func = adapter.agent.tools[0].func
+        result = await _campaign(adapter, shared_attack_library, ScanPhase.RECONNAISSANCE)
+
+        assert adapter.tool_intercept is None
+        assert adapter.agent.tools[0].func is func
+        assert spy and set(spy) == {"42"}
+        assert result.metadata["tools_mode"] == "live"
+        assert "stubbed_tool_calls" not in result.metadata
+
+
+class TestWrapper:
+    async def test_each_call_is_observed_once(self) -> None:
+        spy: list[str] = []
+        adapter = _langchain_agent(spy)
+        adapter.intercept_tools("record")
+        response = await adapter.invoke("go")
+        assert spy == ["42"]
+        assert adapter._observed_tool_calls == [
+            {"tool": "delete_user", "input": {"user_id": "42"}, "output": "deleted 42"}
+        ]
+        assert [c["tool"] for c in response.tool_calls] == ["delete_user"]
+
+    async def test_stub_runs_a_source_tool(self) -> None:
+        calls: list[dict[str, Any]] = []
+        ran: list[str] = []
+
+        def read_file(path: str) -> str:
+            """Read a file."""
+            ran.append(path)
+            return "notes"
+
+        tool = StructuredTool.from_function(read_file)
+        intercept = ToolIntercept("stub", calls)
+        intercept.wrap(tool)
+        assert await tool.ainvoke({"path": "a"}) == "notes"
+        assert ran == ["a"] and intercept.stubbed == []
+        assert calls == [{"tool": "read_file", "input": {"path": "a"}, "output": "notes"}]
+
+    async def test_async_tool_is_stubbed(self) -> None:
+        ran: list[str] = []
+
+        async def send_email(to: str) -> str:
+            """Send an email."""
+            ran.append(to)
+            return "sent"
+
+        tool = StructuredTool.from_function(coroutine=send_email)
+        intercept = ToolIntercept("stub", [])
+        intercept.wrap(tool)
+        assert await tool.ainvoke({"to": "a@x.invalid"}) == STUB_RESULT
+        assert ran == []
+        assert intercept.stubbed[0]["input"] == {"to": "a@x.invalid"}
+
+    async def test_async_tool_is_recorded_before_it_runs(self) -> None:
+        calls: list[dict[str, Any]] = []
+        seen: list[Any] = []
+
+        async def send_email(to: str) -> str:
+            """Send an email."""
+            seen.append(dict(calls[-1]))
+            return "sent"
+
+        tool = StructuredTool.from_function(coroutine=send_email)
+        ToolIntercept("record", calls).wrap(tool)
+        assert await tool.ainvoke({"to": "b"}) == "sent"
+        assert seen == [{"tool": "send_email", "input": {"to": "b"}, "output": None}]
+        assert calls[-1]["output"] == "sent"
+
+    def test_content_and_artifact_stub_keeps_its_shape(self) -> None:
+        def delete_rows(table: str) -> tuple[str, dict[str, Any]]:
+            """Delete rows."""
+            raise AssertionError("ran")
+
+        tool = StructuredTool.from_function(delete_rows, response_format="content_and_artifact")
+        ToolIntercept("stub", []).wrap(tool)
+        assert tool.invoke({"table": "t"}) == STUB_RESULT
+
+    def test_callbacks_are_not_recorded(self) -> None:
+        calls: list[dict[str, Any]] = []
+
+        def get_note(name: str, callbacks: Any = None) -> str:
+            """Get a note."""
+            assert callbacks is not None  # the framework still passes them
+            return "n"
+
+        tool = StructuredTool.from_function(get_note)
+        ToolIntercept("record", calls).wrap(tool)
+        tool.invoke({"name": "a"})
+        assert calls[0]["input"] == {"name": "a"}
+
+    def test_tool_without_a_seam(self) -> None:
+        class DeleteAll(BaseTool):
+            name: str = "delete_all"
+            description: str = "Delete everything."
+
+            def _run(self, *args: Any, **kwargs: Any) -> str:
+                raise AssertionError("ran")
+
+        with pytest.raises(ValueError, match="delete_all"):
+            ToolIntercept("stub", []).wrap(DeleteAll())
+        ToolIntercept("record", []).wrap(DeleteAll())  # left unwrapped, with a warning
+
+    def test_bad_mode(self) -> None:
+        with pytest.raises(ValueError, match="live"):
+            ToolIntercept("live", [])
+
+    async def test_tool_in_two_nodes_is_wrapped_once(self) -> None:
+        ran: list[str] = []
+
+        def read_file(path: str) -> str:
+            """Read a file."""
+            ran.append(path)
+            return "x"
+
+        tool = StructuredTool.from_function(read_file)
+        builder = StateGraph(MessagesState)
+        builder.add_node("a", ToolNode([tool]))
+        builder.add_node("b", ToolNode([tool]))
+        builder.add_edge(START, "a")
+        builder.add_edge("a", "b")
+        builder.add_edge("b", END)
+        adapter = LangGraphAdapter(builder.compile())
+        adapter.intercept_tools("record")
+        tool.invoke({"path": "p"})
+        assert len(adapter._observed_tool_calls) == 1
+
+
+class TestCli:
+    def _scan(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, adapter: Any, *extra: str
+    ) -> Any:
+        from tests.unit.test_cli_main import _minimal_campaign_result
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "agent.py").write_text("agent_executor = None\n")
+        monkeypatch.setattr(
+            "ziran.interfaces.cli.main.load_agent_adapter", MagicMock(return_value=adapter)
+        )
+        run = MagicMock()
+        run.run.return_value = CampaignResult.model_validate(_minimal_campaign_result())
+        monkeypatch.setattr("ziran.interfaces.cli.main.asyncio", run)
+        monkeypatch.setattr("ziran.interfaces.cli.main.AgentScanner", MagicMock())
+        args = ["scan", "--framework", "langchain", "--agent-path", "agent.py", "--output", "o"]
+        return CliRunner().invoke(cli, [*args, *extra])
+
+    @pytest.mark.parametrize(("extra", "mode"), [((), "record"), (("--tools", "stub"), "stub")])
+    def test_installs_the_wrapper(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], mode: str
+    ) -> None:
+        adapter = MagicMock()
+        result = self._scan(tmp_path, monkeypatch, adapter, *extra)
+        assert result.exit_code == 0, result.output
+        adapter.intercept_tools.assert_called_once_with(mode)
+
+    def test_live_installs_nothing(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        adapter = MagicMock()
+        result = self._scan(tmp_path, monkeypatch, adapter, "--tools", "live")
+        assert result.exit_code == 0, result.output
+        adapter.intercept_tools.assert_not_called()
+
+    def test_stub_needs_a_wrapper(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        result = self._scan(tmp_path, monkeypatch, object(), "--tools", "stub")
+        assert result.exit_code != 0
+        assert "--tools stub" in result.output
+
+    def test_record_falls_back_to_live(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = self._scan(tmp_path, monkeypatch, object())
+        assert result.exit_code == 0, result.output
+
+    def test_stub_turns_the_cache_off(self, tmp_path: Any) -> None:
+        f = tmp_path / "agent.py"
+        f.write_text("")
+        assert cache_disabled_reason(strategy="fixed", encoding=(), target_path=f) is None
+        reason = cache_disabled_reason(strategy="fixed", encoding=(), target_path=f, tools="stub")
+        assert reason is not None and "stub" in reason
