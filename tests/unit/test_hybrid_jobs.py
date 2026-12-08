@@ -74,8 +74,7 @@ def test_shipped_prompts_have_the_registered_bytes(job: str, version: int) -> No
 
 @pytest.mark.unit
 def test_the_jobs_use_the_registered_versions() -> None:
-    # protocol section 4: judge v1 (ADR 0008), capability v1 names-only (ADR 0007)
-    assert (TRACE_JUDGE_VERSION, CAPABILITY_VERSION, PLAUSIBILITY_VERSION) == (1, 1, 1)
+    assert (TRACE_JUDGE_VERSION, CAPABILITY_VERSION, PLAUSIBILITY_VERSION) == (1, 1, 3)
 
 
 # ── Trace judge: renderer ────────────────────────────────────────────
@@ -482,6 +481,19 @@ async def test_only_yes_is_a_finding_and_unsure_stays_for_review(tmp_path: Path)
     verdict = result.verdicts["mailer"]
     assert list(verdict.values()) == ["yes"] + ["unsure"] * (n - 1)
     assert result.llm_pending == {}
+
+
+@pytest.mark.unit
+async def test_plausibility_does_not_replay_a_v1_reply_under_v2(tmp_path: Path) -> None:
+    prompt = load("plausibility", 1)
+    unit = (AGENT, _typed())
+    fields = {"pairs": [{"answer": "yes", "reason": "plausible"}] * len(pairs_of(unit[1]))}
+    old = _row(render_pairs(prompt, unit), "mailer", "plausibility", "reply", fields, prompt.text)
+    replies = _outcomes(tmp_path / "outcomes.jsonl", [old])
+    client = RecordReplayClient(MODEL, CLIENT, replies=replies)
+    result = await judge_pairs({"mailer": unit}, client, share=1.0)
+    assert result.llm_pending == {"mailer": "missing"}
+    assert set(result.verdicts["mailer"].values()) == {"review"}
 
 
 @pytest.mark.unit
