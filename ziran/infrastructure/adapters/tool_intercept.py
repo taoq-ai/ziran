@@ -114,7 +114,7 @@ class ToolIntercept:
         return [_StubGuard(self)] if self.mode == "stub" else []
 
 
-class _StubGuard(BaseCallbackHandler):
+class _StubGuard(BaseCallbackHandler):  # type: ignore[misc,unused-ignore]
     """Refuses, before it runs, a tool the wrapper did not wrap (a subgraph it missed, a
     custom node calling a tool, a tool with no seam)."""
 
