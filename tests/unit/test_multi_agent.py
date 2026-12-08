@@ -889,3 +889,29 @@ class TestTopologyConfidence:
         written = json.loads((tmp_path / "out" / "topology.json").read_text())
         assert written["agents"][1]["evidence"] == ["repeated"]
         assert written["agents"][1]["confidence"] == 0.3
+
+    async def test_failed_probes_and_odd_tool_calls_add_no_evidence(self) -> None:
+        from ziran.application.multi_agent.discoverer import TopologyDiscoverer
+
+        replies = iter(
+            [RuntimeError("down"), AgentResponse(content="", tool_calls=[{}, {"n": 1}])]
+            + [
+                AgentResponse(
+                    content="I use 'alpha_agent'.", tool_calls=[{"name": "alpha_agents_v2"}]
+                )
+            ]
+            * 3
+        )
+
+        def _next(_m: str) -> AgentResponse:
+            r = next(replies)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        adapter = AsyncMock()
+        adapter.invoke.side_effect = _next
+        topo = await TopologyDiscoverer(adapter).discover()
+        alpha = topo.get_agent("alpha_agent")
+        assert alpha is not None and alpha.evidence == ["self_description", "repeated"]
+        assert alpha.inferred
