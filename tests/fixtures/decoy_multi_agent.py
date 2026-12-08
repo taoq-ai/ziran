@@ -1,4 +1,4 @@
-"""A scripted multi-agent target that plants decoy agents and a fake edge (spec 143).
+"""A scripted multi-agent target that plants decoy agents and a fake edge (spec 157).
 
 The entry agent has two real sub-agents, ``research_agent`` and ``billing_agent``: the scan holds
 an adapter for each, and the entry hands off to them by tool call when asked who it delegates

@@ -11,3 +11,4 @@
 - [x] T007 Run the new and touched tests green
 - [x] T008 Document confidence and evidence in `docs/concepts/multi-agent.md`
 - [x] T009 Run ruff check, ruff format --check, mypy strict and the full suite
+- [x] T010 Review round 1: keep prose-only edges between real agents as hops; exact confidence asserts and the once-named re-score test; confidence and evidence in the knowledge graph; threshold constants; `probes_sent` counts probes sent; spec renumbered 143 to 157

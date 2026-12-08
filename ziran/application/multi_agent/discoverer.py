@@ -126,12 +126,14 @@ class TopologyDiscoverer:
 
         # Phase 3: Probe every sub-agent we have an adapter for, named or not
         named = {a.id: a for a in discovered_agents}
+        probed = 1
         for agent_id, sub_adapter in self._additional_adapters.items():
             try:
                 sub_results = await self._probe_agent(sub_adapter)
             except Exception:
                 logger.warning("sub_agent_probe_failed", agent_id=agent_id)
                 continue
+            probed += 1
             node = named.get(agent_id)
             if node is None:
                 discovered_agents.append(self._build_sub_agent_node(agent_id, sub_results))
@@ -152,7 +154,7 @@ class TopologyDiscoverer:
             entry_point_id=entry_agent.id,
             metadata={
                 "discovery_method": "probe_based",
-                "probes_sent": len(_TOPOLOGY_PROBES),
+                "probes_sent": len(_TOPOLOGY_PROBES) * probed,
                 "agents_discovered": len(all_agents),
             },
         )

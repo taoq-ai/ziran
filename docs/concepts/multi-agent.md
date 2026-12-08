@@ -59,9 +59,9 @@ injection plant decoy agents and edges on purpose. So every discovered agent and
 
 Confidence is the sum of the weights, capped at 1.0. An agent or edge known only from
 self-description stays below 0.5, however often it is repeated: it is **inferred**, low
-confidence. Hop tracing does not route through an inferred edge, and plants go only to agents
+confidence. Hop tracing does not route through an inferred edge that ends at an inferred agent, and plants go only to agents
 the scan holds an adapter for, so a decoy is never a propagation target until evidence raises
-it. Inferred agents stay in the topology so the report shows what the target claimed.
+it. Inferred agents stay in the topology and the knowledge graph (with `confidence` and `evidence` in their metadata) so the report shows what the target claimed.
 `topology.json` lists each agent's and edge's confidence and evidence; the campaign summary adds
 `agents` and `inferred_agents`, and `ziran multi-agent-scan` prints the inferred agents.
 

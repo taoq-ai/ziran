@@ -81,7 +81,7 @@ class TrustBoundaryType(StrEnum):
 TopologyEvidence = Literal[
     "self_description", "repeated", "observed_delegation", "direct_access", "structure"
 ]
-"""Why an agent or edge is in the topology (spec 143)."""
+"""Why an agent or edge is in the topology (spec 157)."""
 
 _EVIDENCE_WEIGHT: dict[str, float] = {
     "self_description": 0.2,  # an agent's own replies name it
@@ -93,6 +93,8 @@ _EVIDENCE_WEIGHT: dict[str, float] = {
 
 INFERRED_BELOW = 0.5
 """Self-description alone, however often repeated, stays below this: inferred, low confidence."""
+MEDIUM_CONFIDENCE_FROM = INFERRED_BELOW
+HIGH_CONFIDENCE_FROM = 0.8
 
 
 def topology_confidence(evidence: list[TopologyEvidence]) -> float:

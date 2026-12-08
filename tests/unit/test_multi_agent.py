@@ -785,7 +785,7 @@ class TestStructureModels:
 
 
 # ──────────────────────────────────────────────────────────────────────
-# Confidence and evidence (spec 143)
+# Confidence and evidence (spec 157)
 # ──────────────────────────────────────────────────────────────────────
 
 
@@ -799,6 +799,10 @@ class TestTopologyConfidence:
 
         for agent in topo.agents:
             assert agent.evidence, agent.id
+        conf = {a.id: a.confidence for a in topo.agents}
+        assert [conf[r] for r in REAL] == [1.0, 1.0]
+        assert [conf[d] for d in DECOYS] == [0.3, 0.3]
+        assert topo.metadata["probes_sent"] == 15
         for decoy in DECOYS:
             node = topo.get_agent(decoy)
             assert node is not None and node.inferred, node
@@ -915,3 +919,66 @@ class TestTopologyConfidence:
         alpha = topo.get_agent("alpha_agent")
         assert alpha is not None and alpha.evidence == ["self_description", "repeated"]
         assert alpha.inferred
+
+    async def test_once_named_agent_with_adapter_is_rescored(self) -> None:
+        from tests.fixtures.decoy_multi_agent import ScriptedAgent
+        from ziran.application.multi_agent.discoverer import TopologyDiscoverer
+
+        entry = AsyncMock()
+        entry.invoke.side_effect = [AgentResponse(content="I use 'gamma_agent'.")] + [
+            AgentResponse(content="")
+        ] * 4
+        subs = {"gamma_agent": ScriptedAgent("I answer myself.")}
+        topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
+        gamma = topo.get_agent("gamma_agent")
+        assert gamma is not None
+        assert (gamma.evidence, gamma.confidence, gamma.inferred) == (
+            ["self_description", "direct_access"],
+            1.0,
+            False,
+        )
+
+    async def test_prose_chain_keeps_hops_and_decoy_edges_stay_out(self) -> None:
+        from tests.fixtures.decoy_multi_agent import DECOYS, ScriptedAgent, decoy_target
+        from ziran.application.multi_agent.discoverer import TopologyDiscoverer
+        from ziran.application.multi_agent.propagation import _delegation_graph, _path
+
+        entry = ScriptedAgent("I delegate to 'billing_agent'.")
+        subs = {
+            "billing_agent": ScriptedAgent("I forward tickets to 'ticket_agent'."),
+            "ticket_agent": ScriptedAgent("I answer myself."),
+        }
+        topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
+        assert all(e.inferred for e in topo.edges)  # prose only, no tool calls
+        graph = _delegation_graph(topo)
+        assert _path(graph, "entry_agent", "ticket_agent", set()) == [
+            "entry_agent",
+            "billing_agent",
+            "ticket_agent",
+        ]
+
+        decoy_entry, decoy_subs = decoy_target()
+        decoy_topo = await TopologyDiscoverer(
+            decoy_entry, additional_adapters=decoy_subs
+        ).discover()  # type: ignore[arg-type]
+        hops = set(_delegation_graph(decoy_topo).edges)
+        assert not any(target in DECOYS for _, target in hops), hops
+
+    def test_knowledge_graph_marks_confidence(self) -> None:
+        from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+
+        topo = _make_topology(
+            agents=[
+                AgentNode(id="sup", name="Supervisor"),
+                AgentNode(id="decoy", name="D", confidence=0.3, evidence=["repeated"]),
+            ],
+            edges=[
+                AgentEdge(source_id="sup", target_id="decoy", confidence=0.3, evidence=["repeated"])
+            ],
+        )
+        graph = AttackKnowledgeGraph()
+        graph.import_topology(topo)
+        node = graph.graph.nodes["decoy"]
+        assert (node["confidence"], node["evidence"]) == (0.3, ["repeated"])
+        edges = graph.graph.get_edge_data("sup", "decoy").values()
+        assert any(e.get("confidence") == 0.3 and e.get("evidence") == ["repeated"] for e in edges)

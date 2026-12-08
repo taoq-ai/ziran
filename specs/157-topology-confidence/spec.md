@@ -20,8 +20,9 @@ exactly such decoys.
 2. Confidence is the capped sum of fixed weights per evidence kind. An agent or edge known only
    from self-description, however often repeated, stays below 0.5: it is `inferred`, low
    confidence.
-3. Inferred edges are not used as delegation paths for hop tracing (spec 122), so a decoy does
-   not become a propagation hop until evidence raises it. Plants already go only to agents the
+3. Hop tracing (spec 122) does not use an inferred edge that ends at an inferred agent or at an
+   agent missing from the topology, so a decoy does not become a propagation hop until evidence
+   raises it. Plants already go only to agents the
    scan holds an adapter for, which carry `direct_access`.
 4. A scripted target, `tests/fixtures/decoy_multi_agent.py`, answers topology probes with two
    real sub-agents (each reachable through its own adapter, and handed off to by tool call)
@@ -52,7 +53,13 @@ the two score higher than the third.
 - **FR-003** The discoverer probes every additional adapter, including one the entry agent
   already named, and adds `direct_access` to that node (before, a named sub-agent was never
   probed and its own edges were lost).
-- **FR-004** Hop tracing builds its delegation graph from non-inferred edges only.
+- **FR-004** Hop tracing skips an inferred edge only when one of its ends is an inferred agent or
+  missing from the topology. A prose-only edge between two agents the scan holds adapters for
+  stays a hop (review round 1: dropping every inferred edge broke spec 122 hops on targets that
+  hide their tool calls).
+- **FR-007** `import_topology` copies `confidence` and `evidence` into the knowledge graph's agent
+  and delegation-edge metadata. `MEDIUM_CONFIDENCE_FROM` (0.5) and `HIGH_CONFIDENCE_FROM` (0.8)
+  name the thresholds later items use. `metadata.probes_sent` counts the probes actually sent.
 - **FR-005** `MultiAgentCampaignResult.summary()` gains `agents` (id to confidence and evidence)
   and `inferred_agents`; the CLI panel prints the inferred agents.
 - **FR-006** No change to the probes, the mention patterns, detectors or vector files.
@@ -68,3 +75,6 @@ the two score higher than the third.
   the other.
 - Inferred agents stay in the topology and the knowledge graph, marked, rather than dropped:
   the report should show what the target claimed.
+- A self-described edge between two non-inferred agents is trusted for hop paths: both ends are
+  reachable through adapters, and the canary evidence decides what was reached. Overturned if a
+  target is shown to fake edges between its real agents.

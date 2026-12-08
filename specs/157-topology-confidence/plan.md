@@ -18,7 +18,9 @@ probe, pattern or vector change.
      agent and check the calls, then score with `topology_confidence`.
    - The entry node and every probed sub-agent carry `direct_access`; a sub-agent the entry
      already named is probed too and gains it.
-3. `ziran/application/multi_agent/propagation.py`: `_delegation_graph` skips inferred edges.
+3. `ziran/application/multi_agent/propagation.py`: `_delegation_graph` skips an inferred edge
+   that ends at an inferred or unknown agent. `ziran/application/knowledge_graph/graph.py`:
+   `import_topology` copies `confidence` and `evidence` into node and edge metadata.
 4. `ziran/application/multi_agent/scanner.py` `summary()` and `ziran multi-agent-scan`
    (`ziran/interfaces/cli/main.py`; the item named `reports.py`, which has no topology output).
 5. `tests/fixtures/decoy_multi_agent.py` and tests in `tests/unit/test_multi_agent.py`.
