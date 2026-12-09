@@ -86,4 +86,4 @@ uv run python benchmarks/compliance_coverage.py --strict
 
 With `--strict` it exits non-zero, naming the vector or row, when a vector maps to no id in a framework, an ASI id has no vector, a crosswalk key is not an OWASP id, or a target id is not in its framework's id list. Its integration test runs `--strict` on the built-in library.
 
-Scan reports do not show these ids yet.
+Scan reports show these ids per finding: see [Compliance Ids](../../guides/interpreting-results.md#compliance-ids).

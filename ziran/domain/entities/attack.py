@@ -10,7 +10,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
@@ -1173,3 +1180,13 @@ class AttackResult(BaseModel):
         description="A finding's corroboration level (spec 162); None when unmeasured: not a "
         "finding, or not judged (an A2A probe, an older result). Never a pass.",
     )
+
+    @computed_field(  # type: ignore[prop-decorator]
+        description="NIST AI RMF, EU AI Act and ISO/IEC 42001 ids this result is evidence toward, "
+        "derived from its OWASP ids (spec 168); never a conformity claim"
+    )
+    @property
+    def compliance(self) -> dict[str, list[str]]:
+        from ziran.domain.entities.compliance import framework_ids  # it imports this module
+
+        return framework_ids([*self.owasp_mapping, *self.owasp_agentic_mapping])

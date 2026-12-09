@@ -31,6 +31,7 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
 )
 from ziran.domain.entities.capability import BlastRadius
+from ziran.domain.entities.compliance import checked_ids
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -615,6 +616,8 @@ def _build_result(
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level
+    if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
+        sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
     if evidence:
         sarif_result["properties"]["evidence"] = evidence

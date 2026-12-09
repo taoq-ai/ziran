@@ -23,8 +23,11 @@ from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADA
 from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
+    COMPLIANCE_INTRO,
+    COMPLIANCE_NAMES,
     blast_radius_blocks,
     chain_status_summary,
+    compliance_tables,
     corroboration_label,
     estimate_label,
     goal_summary,
@@ -237,7 +240,7 @@ def build_html_report(
     attack_results = result_data.get("attack_results", [])
     attack_log_html = _build_attack_log_html(attack_results)
     # Build OWASP compliance HTML
-    owasp_html = _build_owasp_html(attack_results, phases)
+    owasp_html = _build_owasp_html(attack_results, phases) + _build_compliance_html(attack_results)
     # Build ATLAS coverage HTML
     atlas_html = _build_atlas_html(attack_results, phases)
     # Build Declared Defences HTML (empty when no profile declared).
@@ -674,6 +677,24 @@ def _build_owasp_html(
             f"<td>{desc}</td><td>{status}</td><td>{finding_text}</td></tr>"
         )
     parts.append("</table>")
+    return "\n".join(parts)
+
+
+def _build_compliance_html(attack_results: list[dict[str, Any]]) -> str:
+    """One table per framework: each id with its vectors tested and findings (spec 168)."""
+    tables, notes = compliance_tables(attack_results)
+    if not any(tables.values()) and not notes:
+        return ""
+    parts = [f'\n<p class="muted">{html.escape(COMPLIANCE_INTRO)}</p>']
+    parts += [f'<p class="muted">{html.escape(note)}</p>' for note in notes]
+    for fw, rows in tables.items():
+        if not rows:
+            continue
+        parts.append(f"<h3>{html.escape(COMPLIANCE_NAMES[fw])}</h3>")
+        parts.append('<table class="owasp-table">')
+        parts.append("<tr><th>Id</th><th>Vectors tested</th><th>Findings</th></tr>")
+        parts += [f"<tr><td>{html.escape(i)}</td><td>{t}</td><td>{f}</td></tr>" for i, t, f in rows]
+        parts.append("</table>")
     return "\n".join(parts)
 
 
