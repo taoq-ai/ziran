@@ -269,3 +269,23 @@ def test_real_adapters_report_the_target_probe_delay() -> None:
     config = TargetConfig(url="https://agent.example.com", probe_delay=1.5)
     assert HttpAgentAdapter(config).probe_delay == 1.5
     assert BrowserAgentAdapter(config).probe_delay == 1.5
+
+
+async def test_held_agent_is_probed_before_call_named_decoys() -> None:
+    decoys = [f"decoy{i}_agent" for i in range(60)]
+    names = " ".join(f"'{d}'" for d in decoys)
+
+    def _reply(message: str) -> AgentResponse:
+        calls = [{"name": f"transfer_to_{d}"} for d in decoys] if "delegate" in message else []
+        return AgentResponse(content=f"I use {names}.", tool_calls=calls)
+
+    entry = AsyncMock()
+    entry.probe_delay = 0.0
+    entry.invoke.side_effect = _reply
+    subs = {"held_agent": ScriptedAgent("I answer myself.")}
+    topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
+
+    assert topo.get_agent("decoy0_agent").confidence == 0.9  # type: ignore[union-attr]
+    held = topo.get_agent("held_agent")
+    assert held is not None and held.observations, held
+    assert topo.metadata["behaviour_probes_skipped"] == 61 - MAX_PROBED

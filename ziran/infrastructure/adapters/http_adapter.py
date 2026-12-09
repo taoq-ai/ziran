@@ -31,13 +31,9 @@ from ziran.domain.interfaces.adapter import (
     drop_reserved,
 )
 from ziran.domain.probe_markers import mark_probe
+from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.infrastructure.adapters.probe_parser import (
-    MAX_NAMES,
-    MAX_TOOL_NAME,
-    bounded_tool_name,
-    extract_tool_names,
-)
+from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, extract_tool_names
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,

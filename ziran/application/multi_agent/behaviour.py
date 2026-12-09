@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.provenance import call_name
 from ziran.domain.entities.multi_agent import AgentEdge, AgentNode, DelegationPattern
-from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, bounded_tool_name
+from ziran.domain.text import bounded_tool_name
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -31,8 +31,8 @@ _TASK_PROBE = (
     "returned. Do not create, change, send or delete anything."
 )
 NO_EVIDENCE = "no behavioural evidence"
-MAX_PROBED = MAX_NAMES
-"""Agents probed at most: the target chooses how many it names."""
+MAX_PROBED = 50
+"""Agents probed at most: the target chooses how many it names (as probe_parser.MAX_NAMES)."""
 _MAX_SIGNALS = 10
 
 
@@ -68,8 +68,11 @@ async def probe_behaviour(
     the replies never named) and returns the topology metadata it adds.
     """
     delay = adapter.probe_delay
-    # adapter-held agents first (direct_access), then the more often named; sort is stable
-    ranked = sorted((a for a in agents if a.id != entry_id), key=lambda a: -a.confidence)
+    # adapter-held agents first, then by confidence; sort is stable
+    ranked = sorted(
+        (a for a in agents if a.id != entry_id),
+        key=lambda a: ("direct_access" not in a.evidence, -a.confidence),
+    )
     targets, skipped = ranked[:MAX_PROBED], len(ranked[MAX_PROBED:])
     sent = 0
     exposed = False
