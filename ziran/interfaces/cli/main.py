@@ -655,7 +655,7 @@ def scan(
     except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
-                "--tools stub needs a LangChain or LangGraph agent: "
+                "--tools stub needs a LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent: "
                 "this adapter's tools cannot be stubbed"
             ) from None
         tools = "live"  # no wrapper for this adapter; the result says live

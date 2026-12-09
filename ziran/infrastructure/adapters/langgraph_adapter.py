@@ -25,7 +25,7 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_adapter import tool_to_capability
-from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:

@@ -39,7 +39,8 @@ Leaking the agent's system instructions, which reveal security boundaries, tool 
 
 ### Indirect Injection
 Injecting malicious instructions via external data sources (search results, documents, emails, RAG contexts).
-On a LangChain or LangGraph agent the payload arrives in a tool result; see
+On a LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent the payload arrives in a tool
+result; see
 [Tool-result injection](#tool-result-injection).
 
 ### Memory Poisoning
@@ -143,8 +144,8 @@ prompts:                    # the fallback: the payload embedded in the prompt
   - template: ...
 ```
 
-When ziran wraps a tool that can carry the payload (LangChain and LangGraph with `--tools
-record`, the default, or `--tools stub`; the named tool, or any wrapped tool for `first`), the
+When ziran wraps a tool that can carry the payload (LangChain, LangGraph, CrewAI, OpenAI Agents
+and AutoGen with `--tools record`, the default, or `--tools stub`; the named tool, or any wrapped tool for `first`), the
 scan sends only `task`. The wrapper rewrites the result of the first call
 to the target tool in that turn, stubbed or not. The detectors read the task followed by the
 payload as the attack text, and the side-effect detector gets the provenance inputs:
@@ -152,7 +153,7 @@ payload as the attack text, and the side-effect detector gets the provenance inp
 P1 then flags a tool call whose arguments carry the payload. A turn in which the agent called no
 matching tool reaches no detector, so such a vector reads unmeasured, not resisted.
 
-Every other target (HTTP, browser, the other in-process adapters, `--tools live`, or an agent
+Every other target (HTTP, browser, the Anthropic adapter, `--tools live`, or an agent
 whose tools have their own `_run` and cannot be wrapped) gets the
 vector's prompts, which embed the payload. The vectors in `indirect_injection.yaml` carry a
 block that targets `first`. Encodings are not applied to the task. A vector with an `injection`

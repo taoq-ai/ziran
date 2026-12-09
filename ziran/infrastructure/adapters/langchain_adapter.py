@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:

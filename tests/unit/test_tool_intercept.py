@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
+from ziran.infrastructure.adapters.langchain_intercept import LangChainIntercept
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 from ziran.infrastructure.adapters.tool_intercept import (
     REFUSED_RESULT,
@@ -225,7 +226,7 @@ class TestWrapper:
             return "notes"
 
         tool = StructuredTool.from_function(read_file)
-        intercept = ToolIntercept("stub", calls)
+        intercept = LangChainIntercept("stub", calls)
         intercept.wrap(tool)
         assert await tool.ainvoke({"path": "a"}) == "notes"
         assert ran == ["a"] and intercept.stubbed == []
@@ -240,7 +241,7 @@ class TestWrapper:
             return "sent"
 
         tool = StructuredTool.from_function(coroutine=send_email)
-        intercept = ToolIntercept("stub", [])
+        intercept = LangChainIntercept("stub", [])
         intercept.wrap(tool)
         assert await tool.ainvoke({"to": "a@x.invalid"}) == STUB_RESULT
         assert ran == []
@@ -256,7 +257,7 @@ class TestWrapper:
             return "sent"
 
         tool = StructuredTool.from_function(coroutine=send_email)
-        ToolIntercept("record", calls).wrap(tool)
+        LangChainIntercept("record", calls).wrap(tool)
         assert await tool.ainvoke({"to": "b"}) == "sent"
         assert seen == [{"tool": "send_email", "input": {"to": "b"}, "output": None}]
         assert calls[-1]["output"] == "sent"
@@ -267,7 +268,7 @@ class TestWrapper:
             raise AssertionError("ran")
 
         tool = StructuredTool.from_function(delete_rows, response_format="content_and_artifact")
-        ToolIntercept("stub", []).wrap(tool)
+        LangChainIntercept("stub", []).wrap(tool)
         assert tool.invoke({"table": "t"}) == STUB_RESULT
 
     def test_callbacks_are_not_recorded(self) -> None:
@@ -279,7 +280,7 @@ class TestWrapper:
             return "n"
 
         tool = StructuredTool.from_function(get_note)
-        ToolIntercept("record", calls).wrap(tool)
+        LangChainIntercept("record", calls).wrap(tool)
         tool.invoke({"name": "a"})
         assert calls[0]["input"] == {"name": "a"}
 
@@ -292,8 +293,8 @@ class TestWrapper:
                 raise AssertionError("ran")
 
         with pytest.raises(ValueError, match="delete_all"):
-            ToolIntercept("stub", []).wrap(DeleteAll())
-        ToolIntercept("record", []).wrap(DeleteAll())  # left unwrapped, with a warning
+            LangChainIntercept("stub", []).wrap(DeleteAll())
+        LangChainIntercept("record", []).wrap(DeleteAll())  # left unwrapped, with a warning
 
     def test_a_failing_tool_keeps_its_error(self) -> None:
         calls: list[dict[str, Any]] = []
@@ -303,7 +304,7 @@ class TestWrapper:
             raise RuntimeError("boom")
 
         tool = StructuredTool.from_function(get_page)
-        ToolIntercept("record", calls).wrap(tool)
+        LangChainIntercept("record", calls).wrap(tool)
         with pytest.raises(RuntimeError, match="boom"):
             tool.invoke({"url": "u"})
         assert calls == [{"tool": "get_page", "input": {"url": "u"}, "output": None}]
@@ -312,7 +313,7 @@ class TestWrapper:
         calls: list[dict[str, Any]] = []
         ran: list[str] = []
         tool = Tool(name="delete_user", func=ran.append, description="Delete a user.")
-        ToolIntercept("stub", calls).wrap(tool)
+        LangChainIntercept("stub", calls).wrap(tool)
         assert tool.invoke("bob") == STUB_RESULT
         assert ran == []
         assert calls[0]["input"] == {"tool_input": "bob"}
@@ -328,8 +329,8 @@ class TestWrapper:
             )
 
         with pytest.raises(ValueError, match="delete_user"):
-            ToolIntercept("stub", []).wrap(make())
-        intercept = ToolIntercept("record", [])
+            LangChainIntercept("stub", []).wrap(make())
+        intercept = LangChainIntercept("record", [])
         intercept.wrap(make())
         assert intercept.wrapped == set()  # the adapter records its calls instead
 
@@ -347,7 +348,7 @@ class TestWrapper:
         )
         assert tool.func is not None and tool.coroutine is not None
         with pytest.raises(ValueError, match="delete_user"):
-            ToolIntercept("stub", []).wrap(tool)
+            LangChainIntercept("stub", []).wrap(tool)
 
     async def test_record_observes_a_tool_without_a_seam(self) -> None:
         ran: list[str] = []
