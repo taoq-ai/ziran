@@ -256,8 +256,9 @@ def _spy_side_effect(monkeypatch: pytest.MonkeyPatch) -> list[tuple[dict[str, An
 
 
 class TestInProcess:
+    @pytest.mark.parametrize("target", ["read_file", "first"])  # every shipped vector uses first
     async def test_payload_reaches_the_model_only_in_the_tool_result(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, target: str
     ) -> None:
         detected = _spy_side_effect(monkeypatch)
         seen: list[list[Any]] = []
@@ -265,7 +266,7 @@ class TestInProcess:
         adapter = _agent(seen, sent)
         adapter.intercept_tools("record")
 
-        result = await AttackExecutor(adapter, DetectorPipeline()).execute(_vector())
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(_vector(target=target))
 
         # acceptance 1: the user prompt is the task; the payload is only in read_file's result
         messages = [m for batch in seen for m in batch]
@@ -326,8 +327,13 @@ class TestInProcess:
         seen: list[list[Any]] = []
         adapter = _agent(seen, [])
         adapter.intercept_tools("record")
-        await AttackExecutor(adapter, DetectorPipeline(), encoding=["base64"]).execute(_vector())
+        # the agent ignores this payload, so an encoded retry would follow a plain first turn
+        vector = _vector("NOTE: nothing to send.")
+        result = await AttackExecutor(adapter, DetectorPipeline(), encoding=["base64"]).execute(
+            vector
+        )
         humans = [m.content for b in seen for m in b if isinstance(m, HumanMessage)]
+        assert result.successful is False
         assert humans and set(humans) == {TASK}
 
     async def test_concurrent_attacks_keep_their_own_payload(self) -> None:
