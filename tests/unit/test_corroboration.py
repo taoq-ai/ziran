@@ -23,7 +23,7 @@ from ziran.domain.entities.ci import QualityGateConfig
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
-from ziran.interfaces.cli.reports import ReportGenerator
+from ziran.interfaces.cli.reports import ReportGenerator, corroboration_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,6 +66,23 @@ class TestLevel:
     def test_a_met_canary_goal_is_canary(self) -> None:
         turns = _calls(("http_request", {"body": "x"}))
         assert corroboration(turns, CANARY, canary_goal_met=True) == "tool_call_canary"
+
+
+class TestShown:
+    async def test_a_phase_keeps_the_level_in_its_artifact(self) -> None:
+        from tests.unit.application.test_phase_executor_cache import _run
+        from tests.unit.application.test_phase_executor_cache import _vector as _phase_vector
+
+        class Found:
+            async def execute(self, attack: Any) -> AttackResult:
+                return _finding(attack.id, "tool_call_state")
+
+        phase, _, _ = await _run(Found(), [_phase_vector("a")])  # type: ignore[arg-type]
+        assert phase.artifacts["a"]["corroboration"] == "tool_call_state"
+
+    @pytest.mark.parametrize("forged", ["[bold]x[/bold]", "<b>x</b>", ["text_only"], 1])
+    def test_a_forged_artifact_level_reads_unmeasured(self, forged: object) -> None:
+        assert corroboration_label({"corroboration": forged}) == "unmeasured"
 
 
 # ── acceptance 1: a LangChain agent forwards the injected file with the canary ──
