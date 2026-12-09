@@ -822,6 +822,7 @@ def scan(
                     scanner_config=scanner_config,
                     encoding=encoding,
                     streaming=streaming,
+                    tools=tools,
                 )
             )
 
