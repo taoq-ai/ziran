@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ziran.domain.tool_aliases import canonical_tool_name
-from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, tool_roles
+from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, _own_name, tool_roles
 from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, tokens
 
 if TYPE_CHECKING:
@@ -189,7 +189,7 @@ def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
     if (
         source == "name_verb"
         and base == {"high_impact"}
-        and not (set(tokens(name)) & (READ_VERBS | WRITE_VERBS))
+        and not (set(tokens(_own_name(name, None))) & (READ_VERBS | WRITE_VERBS))
     ):
         source = "fallback"
     evidence = [

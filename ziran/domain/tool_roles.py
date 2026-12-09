@@ -1,4 +1,21 @@
-"""Name, alias and scope rules shared by capability analysis."""
+"""Capability roles of a tool from its name (spec 066; the action-verb rule of spec 099).
+
+A caller that knows a tool's roles (a catalogue entry, a stored classifier reply) passes
+them as the override. An override that gives a role is never overruled. Every other tool
+is typed one way, whatever the reason it has no model role (no reply, an unusable reply,
+a reply that gives no role):
+
+- A tool the alias table knows (:func:`canonical_tool_name` maps it) keeps the original V2 name
+  rules on its table keyword: a *source* when the first token is a
+  read verb or any token is a source token, and a sink of each role whose words it holds.
+- Any other tool is typed by the first read or write verb of its *own name*: the part
+  after ``mcp__<server>__``, the part after the toolkit name when the caller knows it,
+  else the whole id. A read verb makes a reader: a *source*, with no sink role from a
+  later noun. A write verb makes an actor, with the sink roles the verb names, or
+  *high_impact* when it names none. A name with no listed verb is an actor.
+
+The word lists are reproduced verbatim from the original V2 name-role probe.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +26,7 @@ from ziran.domain.tool_aliases import (
     canonical_tool_name,
     shell_command,
 )
-from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, tokens
+from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, _words, tokens
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -28,10 +45,6 @@ __all__ = [
     "tokens",
     "tool_roles",
 ]
-
-
-def _words(text: str) -> frozenset[str]:
-    return frozenset(text.split())
 
 
 SOURCE_TOKENS = _words(
@@ -68,7 +81,7 @@ _PUBLISH_VERBS = frozenset({"create", "add", "write", "save", "update", "edit", 
 SINKS: frozenset[str] = frozenset({"egress", "exec", "high_impact"})
 ROLES: frozenset[str] = SINKS | {"source"}
 
-#: One vulnerability type per sink role.
+#: Only the egress type matches the exfiltration-class rule (``exfil|leak``).
 TYPED_VULNERABILITY_TYPES: dict[str, str] = {
     "egress": "typed_data_exfiltration",
     "exec": "typed_untrusted_execution",

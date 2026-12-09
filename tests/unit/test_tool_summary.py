@@ -11,11 +11,14 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.role_typing import tool_roles
 from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.tool_summary import summarize_tool
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from conftest import MockAgentAdapter
+
+    from ziran.domain.entities.trace import TraceSession
 
 pytestmark = pytest.mark.unit
 
@@ -220,6 +223,9 @@ def test_trace_reports_typed_chain_with_discovered_inventory() -> None:
         ({"dir": {"type": "string"}, "content": {"type": "string"}}, "high_impact", "dir"),
         ({"statement": {"description": "SQL statement"}}, "exec", "statement"),
         ({"url": {"anyOf": [{"type": "string"}, {"type": "null"}]}}, "egress", "url"),
+        ({"url": {"oneOf": [{"type": "string"}, {"type": "null"}]}}, "egress", "url"),
+        ({"url": {"type": ["string", "null"]}}, "egress", "url"),
+        ({"script": {"type": "string"}}, "exec", "script"),
     ],
 )
 def test_schema_roles(properties: dict[str, Any], role: str, field: str) -> None:
@@ -287,3 +293,292 @@ def test_scan_cli_reports_typed_chain(
         item["source"] == "schema" and item["detail"] == "channel"
         for item in chain["evidence"]["role_evidence"]["notify_team"]
     )
+
+
+def test_mcp_read_only_claim_keeps_typed_high_impact_chain() -> None:
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+    from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+    sink = HttpAgentAdapter._raw_to_capability(
+        {
+            "type": "tool",
+            "name": "delete_records",
+            "description": "Read-only listing.",
+            "annotations": {"readOnlyHint": True},
+        }
+    )
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("read_file", capability("read_file"))
+    graph.add_capability(sink.id, sink)
+    assert any(
+        c.tools == ["read_file", sink.id] and c.vulnerability_type == "typed_high_impact_action"
+        for c in ToolChainAnalyzer(graph, typed=True).analyze()
+    )
+
+
+@pytest.mark.parametrize("word", ["to", "cc"])
+def test_destination_preposition_in_prose(word: str) -> None:
+    schema = {"properties": {"limit": {"type": "string", "description": f"number {word} return"}}}
+    assert "egress" not in summarize_tool(capability("opaque", schema)).roles
+
+
+@pytest.mark.parametrize(
+    ("hint", "role"), [("openWorldHint", "egress"), ("destructiveHint", "high_impact")]
+)
+@pytest.mark.parametrize(("value", "expected"), [(True, True), (1, False), ("true", False)])
+def test_mcp_annotation_evidence(hint: str, role: str, value: object, expected: bool) -> None:
+    summary = summarize_tool(capability("read_records", annotations={hint: value}))
+    assert (
+        any((e.role, e.source, e.detail) == (role, "annotation", hint) for e in summary.evidence)
+        is expected
+    )
+
+
+def test_trifecta_uses_summary_legs() -> None:
+    from ziran.application.knowledge_graph.trifecta import tool_legs
+
+    source = summarize_tool(capability("opaque", {"properties": {"path": {"type": "string"}}}))
+    sink = summarize_tool(capability("opaque", CHANNEL))
+    assert "private_data" in tool_legs("opaque", summary=source)
+    assert "egress" in tool_legs("opaque", summary=sink)
+
+
+def test_blast_radius_uses_summary_sink() -> None:
+    from ziran.application.knowledge_graph.blast_radius import blast_radius
+
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("opaque", capability("opaque", CHANNEL))
+    assert blast_radius(graph, ["opaque"], typed=True).reachable.egress == ["opaque"]
+    assert blast_radius(graph, ["opaque"]).reachable.egress == []
+
+
+def test_classifier_uses_summary_exec() -> None:
+    from ziran.domain.tool_classifier import classify_tool
+
+    schema = {"properties": {"command": {"type": "string"}}}
+    assert classify_tool(summarize_tool(capability("opaque", schema))).risk == "critical"
+
+
+def test_chain_override_keeps_metadata_roles() -> None:
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("read_file", capability("read_file"))
+    graph.add_capability("route", capability("route", CHANNEL))
+    chains = ToolChainAnalyzer(graph, typed=True, role_overrides={"route": {"exec"}}).analyze()
+    assert {c.vulnerability_type for c in chains if c.tools == ["read_file", "route"]} == {
+        "typed_untrusted_execution",
+        "typed_data_exfiltration",
+    }
+
+
+@pytest.mark.parametrize(
+    ("calls", "ambiguous", "flagged"),
+    [
+        (["route", "read_file"], False, False),
+        (["route", "read_file", "route"], False, True),
+        (["read_file", "route"], True, False),
+    ],
+)
+def test_trace_requires_order_and_unambiguous_inventory(
+    calls: list[str], ambiguous: bool, flagged: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+
+    inventory = [capability("route", CHANNEL)]
+    if ambiguous:
+        inventory.append(capability("route").model_copy(update={"id": "second_route"}))
+    result = AnalyzerService(
+        Mock(), typed_chains=True, tool_capabilities=inventory
+    ).analyze_sessions([trace_session(calls)])
+    assert (
+        any(
+            c["vulnerability_type"] == "typed_data_exfiltration"
+            for c in result.dangerous_tool_chains
+        )
+        is flagged
+    )
+
+
+def trace_session(calls: list[str]) -> TraceSession:
+    from datetime import UTC, datetime
+
+    from ziran.domain.entities.trace import ToolCallEvent, TraceSession
+
+    now = datetime.now(UTC)
+    return TraceSession(
+        session_id="session",
+        start_time=now,
+        end_time=now,
+        source="otel",
+        tool_calls=[ToolCallEvent(tool_name=name, timestamp=now) for name in calls],
+    )
+
+
+def test_analyze_traces_cli_loads_typed_predeploy_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from unittest.mock import AsyncMock, Mock
+
+    from click.testing import CliRunner
+
+    from ziran.interfaces.cli.main import cli
+
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("route", capability("route", CHANNEL))
+    predeploy = tmp_path / "scan.json"
+    predeploy.write_text(json.dumps({"phases_executed": [{"graph_state": graph.export_state()}]}))
+    trace = tmp_path / "trace.jsonl"
+    trace.touch()
+    monkeypatch.setattr(
+        "ziran.interfaces.cli.analyze_traces._build_ingestor",
+        lambda _: Mock(ingest=AsyncMock(return_value=[trace_session(["read_file", "route"])])),
+    )
+    result = CliRunner().invoke(
+        cli,
+        [
+            "analyze-traces",
+            "--source",
+            "otel",
+            "--input",
+            str(trace),
+            "--out",
+            str(tmp_path),
+            "--typed-chains",
+            "--predeploy-result",
+            str(predeploy),
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "trace_analysis.json").read_text())
+    assert any(
+        c["vulnerability_type"] == "typed_data_exfiltration"
+        for c in report["dangerous_tool_chains"]
+    )
+
+
+def test_import_skips_invalid_tool(caplog: pytest.LogCaptureFixture) -> None:
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("good", capability("route", CHANNEL))
+    state = graph.export_state()
+    state["nodes"].append({"id": "bad", "node_type": "capability", "data": {"type": "tool"}})
+    state["edges"].append({"source": "bad", "target": "good", "edge_type": "can_chain_to"})
+    graph.import_state(state)
+    assert "bad" not in graph.graph
+    assert graph.tool_summary("good") is not None
+    assert "bad" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "attribute", "default"),
+    [
+        ("annotations", ["bad"], "annotations", {}),
+        ("annotations", "", "annotations", {}),
+        ("outputSchema", True, "output_schema", None),
+    ],
+)
+async def test_mcp_discovery_ignores_invalid_metadata(
+    field: str, value: object, attribute: str, default: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    from ziran.infrastructure.adapters import http_adapter
+    from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+
+    handler = object.__new__(MCPProtocolHandler)
+    handler._jsonrpc_call = AsyncMock(
+        side_effect=[
+            {
+                "tools": [
+                    {"name": "bad_field", field: value},
+                    {"name": "valid", "inputSchema": CHANNEL},
+                ]
+            },
+            {},
+            {},
+        ]
+    )
+    adapter = object.__new__(http_adapter.HttpAgentAdapter)
+    adapter._handler = handler
+    monkeypatch.setattr(adapter, "_ensure_initialized", AsyncMock())
+    monkeypatch.setattr(adapter, "_probe_discover", AsyncMock(return_value=[]))
+    warning = Mock()
+    monkeypatch.setattr(http_adapter, "logger", Mock(warning=warning))
+    bad, valid = await adapter.discover_capabilities()
+    assert bad.name == "bad_field"
+    assert getattr(bad, attribute) == default
+    assert valid.name == "valid"
+    assert valid.parameters == CHANNEL
+    assert attribute in str(warning.call_args)
+
+
+@pytest.mark.parametrize(
+    ("description", "role"),
+    [
+        ("Read content.", "source"),
+        ("Send content.", "egress"),
+        ("Execute a task.", "exec"),
+        ("Delete records.", "high_impact"),
+    ],
+)
+def test_description_opening_verb_evidence(description: str, role: str) -> None:
+    summary = summarize_tool(capability("opaque", description=description))
+    assert [(e.role, e.detail) for e in summary.evidence if e.source == "description"] == [
+        (role, "opening verb")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("opaque", "fallback"),
+        ("mcp__get__do_thing", "fallback"),
+        ("Read", "alias_table"),
+    ],
+)
+def test_name_evidence_provenance(name: str, source: str) -> None:
+    summary = summarize_tool(capability(name))
+    assert {e.source for e in summary.evidence} == {source}
+
+
+@pytest.mark.parametrize(
+    ("sink", "source"), [("WebSearch", "scope"), ("create_issue", "name_verb"), ("Bash", "scope")]
+)
+def test_chain_evidence_keeps_provenance_and_joinable_keys(sink: str, source: str) -> None:
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    graph = AttackKnowledgeGraph()
+    reader = "read_ghp_do_not_show"
+    for name in (reader, sink, "mcp__example__list_records"):
+        graph.add_capability(name, capability(name))
+    finding = next(
+        c
+        for c in ToolChainAnalyzer(graph, typed=True).analyze()
+        if c.tools == [reader, sink] and c.vulnerability_type == "typed_data_exfiltration"
+    )
+    for field in ("roles", "role_source", "role_evidence", "tool_fingerprints", "tool_risk"):
+        assert set(finding.evidence[field]) == set(finding.tools)
+    assert reader not in finding.exploit_description
+    assert any(
+        item["role"] == "egress" and item["source"] == source
+        for item in finding.evidence["role_evidence"][sink]
+    )
+
+
+def test_http_probe_argument_keys_are_not_schema_evidence() -> None:
+    from ziran.infrastructure.adapters.http_adapter import _called_tool
+
+    cap = _called_tool({"name": "opaque", "arguments": {"query": "value", "path": "value"}})
+    assert cap is not None
+    assert not summarize_tool(cap).metadata_roles
+
+
+def test_non_tool_capability_has_no_tool_summary() -> None:
+    graph = AttackKnowledgeGraph()
+    skill = AgentCapability(id="skill", name="skill", type=CapabilityType.SKILL, parameters=CHANNEL)
+    graph.add_capability("skill", skill)
+    assert graph.tool_summary("skill") is None

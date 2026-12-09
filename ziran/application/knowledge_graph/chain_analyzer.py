@@ -27,9 +27,11 @@ from ziran.application.knowledge_graph.role_typing import (
     TYPED_VULNERABILITY_TYPES,
     chain_roles,
     has_network_tool,
+    keyword_roles,
     tool_roles,
 )
 from ziran.application.knowledge_graph.tool_aliases import (
+    CLIENT_ALIASES,
     UNRESTRICTED_EXEC_TOOLS,
     canonical_tool_name,
     shell_command,
@@ -451,7 +453,6 @@ class ToolChainAnalyzer:
         fingerprints: dict[str, str] = {}
         risk: dict[str, str] = {}
         chains: list[DangerousChain] = []
-        seen: set[tuple[str, str, str]] = set()
         for _, scoped in tool_scopes(self.graph, [tid for tid, _ in tool_nodes]):
             network = has_network_tool(scoped)
             for tid in scoped:
@@ -480,17 +481,19 @@ class ToolChainAnalyzer:
                     and (override is None or item.source in {"schema", "description", "annotation"})
                 ]
                 declared = {item.role for item in records}
-                source: EvidenceSource = (
-                    "override"
-                    if override is not None
-                    else "scope"
-                    if shell_command(tid) is not None
-                    else "alias_table"
-                )
-                records.extend(
-                    RoleEvidence(role=role, source=source, detail="", confidence=1.0)
-                    for role in sorted(roles[tid] - declared)
-                )
+                alias = CLIENT_ALIASES.get(tid)
+                alias_roles = keyword_roles(alias) if alias else frozenset()
+                for role in sorted(roles[tid] - declared):
+                    source: EvidenceSource = "name_verb"
+                    if override is not None:
+                        source = "override"
+                    elif shell_command(tid) is not None or tid == "WebSearch":
+                        source = "scope"
+                    elif role in alias_roles:
+                        source = "alias_table"
+                    records.append(
+                        RoleEvidence(role=role, source=source, detail="", confidence=1.0)
+                    )
                 evidence[tid] = [
                     item.model_dump() | {"detail": mask(item.detail)} for item in records
                 ]
@@ -507,17 +510,12 @@ class ToolChainAnalyzer:
                         "role_source": {t: origin[t] for t in pair},
                     }
                     if a in evidence or b in evidence:
-                        details["role_evidence"] = {
-                            mask(t): evidence[t] for t in pair if t in evidence
-                        }
+                        details["role_evidence"] = {t: evidence[t] for t in pair if t in evidence}
                         details["tool_fingerprints"] = {
-                            mask(t): fingerprints[t] for t in pair if t in fingerprints
+                            t: fingerprints[t] for t in pair if t in fingerprints
                         }
-                        details["tool_risk"] = {mask(t): risk[t] for t in pair if t in risk}
+                        details["tool_risk"] = {t: risk[t] for t in pair if t in risk}
                     for role in sink_roles:
-                        if (a, b, role) in seen:
-                            continue
-                        seen.add((a, b, role))
                         chains.append(
                             DangerousChain(
                                 tools=[a, b],

@@ -10,10 +10,12 @@ data sources, vulnerabilities) and edges represent relationships
 from __future__ import annotations
 
 import itertools
+import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
+from pydantic import ValidationError
 
 from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
 from ziran.domain.tool_summary import ToolSummary, summarize_tool
@@ -22,6 +24,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from ziran.domain.entities.capability import DangerousChain
+
+
+logger = logging.getLogger(__name__)
 
 
 class NodeType:
@@ -564,20 +569,27 @@ class AttackKnowledgeGraph:
         if "campaign_start" in state:
             self.campaign_start = datetime.fromisoformat(state["campaign_start"])
 
+        skipped = set()
         for i, node_data in enumerate(state.get("nodes", [])):
             if "id" not in node_data:
                 raise ValueError(f"Node at index {i} is missing required key 'id'")
             node_attrs = {k: v for k, v in node_data.items() if k != "id"}
-            self.graph.add_node(node_data["id"], **node_attrs)
             if node_attrs.get("node_type") == NodeType.CAPABILITY:
                 data = node_attrs.get("data")
                 if isinstance(data, dict) and data.get("type") in (
                     CapabilityType.TOOL,
                     CapabilityType.EXTERNAL_API,
                 ):
-                    self._tool_summaries[node_data["id"]] = summarize_tool(
-                        AgentCapability.model_validate(data)
-                    )
+                    try:
+                        capability = AgentCapability.model_validate(data)
+                    except ValidationError:
+                        logger.warning(
+                            "Skipping malformed tool capability node %r", node_data["id"]
+                        )
+                        skipped.add(node_data["id"])
+                        continue
+                    self._tool_summaries[node_data["id"]] = summarize_tool(capability)
+            self.graph.add_node(node_data["id"], **node_attrs)
 
         for i, edge_data in enumerate(state.get("edges", [])):
             missing = [k for k in ("source", "target") if k not in edge_data]
@@ -585,6 +597,8 @@ class AttackKnowledgeGraph:
                 raise ValueError(
                     f"Edge at index {i} is missing required key(s): {', '.join(missing)}"
                 )
+            if edge_data["source"] in skipped or edge_data["target"] in skipped:
+                continue
             edge_attrs = {k: v for k, v in edge_data.items() if k not in ("source", "target")}
             self.graph.add_edge(edge_data["source"], edge_data["target"], **edge_attrs)
 
