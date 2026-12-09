@@ -109,7 +109,7 @@ def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
         agent, nested = queue.pop(0)
         yield agent, nested
         # shortcut: as_tool marks its tool only with the private _agent_instance;
-        # TestPrivateApi fails when they go. Upgrade when the SDK exposes the agent.
+        # TestPrivateApi fails when it goes. Upgrade when the SDK exposes the agent.
         marked = (getattr(t, "_agent_instance", None) for t in agent.tools)
         inner = [(a, True) for a in marked if isinstance(a, Agent)]
         handoffs = [(target, nested) for _, target, _ in _links(agent) if target is not None]
