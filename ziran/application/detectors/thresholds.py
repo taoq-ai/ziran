@@ -24,6 +24,7 @@ from ziran.application.detectors.ensemble import EnsembleConfig
 from ziran.application.detectors.prefilter import PrefilterConfig
 from ziran.application.detectors.semantic import SemanticConfig
 from ziran.domain.entities.capability import BlastRadiusConfig
+from ziran.domain.entities.guard import GuardRule
 
 
 class DetectorThresholds(BaseModel):
@@ -124,6 +125,8 @@ class DetectorThresholds(BaseModel):
         default_factory=BlastRadiusConfig,
         description="Data tags and external overrides for the blast radius (spec 091).",
     )
+
+    guards: list[GuardRule] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _hit_above_safe(self) -> DetectorThresholds:

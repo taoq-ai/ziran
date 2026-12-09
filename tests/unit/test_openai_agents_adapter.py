@@ -244,3 +244,28 @@ class TestWiring:
         monkeypatch.setattr(builtins, "__import__", fake_import)
         with pytest.raises(ImportError, match="uv sync --extra openai-agents"):
             load_agent_adapter("openai-agents", str(EXAMPLE))
+
+
+def test_declared_guardrails_and_approval() -> None:
+    from agents import InputGuardrail, OutputGuardrail
+
+    def gate(*_args: Any) -> Any:
+        raise AssertionError("extraction must never call a guard")
+
+    @function_tool(needs_approval=gate)
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    guarded = Agent(
+        name="guarded",
+        tools=[send_email],
+        input_guardrails=[InputGuardrail(gate)],
+        output_guardrails=[OutputGuardrail(gate)],
+    )
+    facts = OpenAIAgentsAdapter(guarded).discover_guards()
+    assert {(f.tool, f.kind, f.rule) for f in facts} == {
+        ("tool_send_email", "guardrail", "input_guardrails"),
+        ("tool_send_email", "guardrail", "output_guardrails"),
+        ("tool_send_email", "human_approval", "needs_approval"),
+    }

@@ -21,6 +21,7 @@ from ziran.application.knowledge_graph.chain_patterns import (
     ChainPatternRegistry,
 )
 from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, NodeType
+from ziran.application.knowledge_graph.guards import denied, guard_matches
 from ziran.application.knowledge_graph.role_typing import (
     SINKS,
     TYPED_VULNERABILITY_TYPES,
@@ -154,6 +155,10 @@ class ToolChainAnalyzer:
 
         # Cache tool nodes and pattern matches for the duration of this call
         tool_nodes = self._get_tool_nodes()
+        guards = self.graph.guards
+        blocked = {n for n, _ in tool_nodes if guards and denied(guards, n)}
+        if blocked:
+            tool_nodes = [(n, d) for n, d in tool_nodes if n not in blocked]
         pattern_cache: dict[tuple[str, str], ChainPatternInfo | None] = {}
 
         # Compute centrality once for all chains
@@ -170,6 +175,8 @@ class ToolChainAnalyzer:
         if include_cycles:
             chains.extend(self._find_chain_cycles(tool_nodes, pattern_cache))
         chains.extend(self._find_unrestricted_execution(tool_nodes))
+        if blocked:
+            chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
         if self._typed:
             chains.extend(self._find_typed_chains(tool_nodes, chains))
         tool_ids = [tid for tid, _ in tool_nodes]
@@ -180,6 +187,15 @@ class ToolChainAnalyzer:
         seen: set[tuple[tuple[str, ...], str, Any]] = set()
         unique: list[DangerousChain] = []
         for chain in chains:
+            if guards:
+                path = set(chain.graph_path) | set(chain.tools)
+                applicable = [
+                    g.model_dump(mode="json", exclude_none=True)
+                    for g in guards
+                    if any(guard_matches(g, n) for n in path)
+                ]
+                if applicable:
+                    chain.evidence["guards"] = applicable
             key = (tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
             if key not in seen:
                 seen.add(key)

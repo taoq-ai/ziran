@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -178,6 +179,47 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
             dangerous_count=sum(1 for c in result if c.dangerous),
         )
         return result
+
+    def discover_guards(self) -> list[Guard]:
+        """List declared controls without evaluating callbacks or loading remote tools."""
+        facts = []
+        for _, agent, _ in _walk(self.agent):
+            if agent is None:
+                continue
+            for tool in agent.tools:
+                target = f"tool_{tool.name}"
+                for attr in ("input_guardrails", "output_guardrails"):
+                    if getattr(agent, attr, None):
+                        facts.append(
+                            Guard(kind="guardrail", tool=target, source="openai_agents", rule=attr)
+                        )
+                approval = getattr(tool, "needs_approval", False)
+                config = getattr(tool, "tool_config", None)
+                hosted = (
+                    config.get("require_approval", "always")
+                    if isinstance(config, dict) and config.get("type") == "mcp"
+                    else None
+                )
+                if (
+                    approval is True
+                    or callable(approval)
+                    or hosted == "always"
+                    or (isinstance(hosted, dict) and ("always" in hosted or "never" not in hosted))
+                ):
+                    facts.append(
+                        Guard(
+                            kind="human_approval",
+                            tool=target,
+                            source="openai_agents",
+                            rule="require_approval" if hosted is not None else "needs_approval",
+                        )
+                    )
+                for attr in ("tool_input_guardrails", "tool_output_guardrails"):
+                    if getattr(tool, attr, None):
+                        facts.append(
+                            Guard(kind="guardrail", tool=target, source="openai_agents", rule=attr)
+                        )
+        return facts
 
     async def discover_structure(self) -> MultiAgentTopology:
         """Agents of the handoff tree as nodes, handoffs as edges, the wrapped agent as entry."""

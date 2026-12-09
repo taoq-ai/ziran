@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -148,6 +149,36 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             dangerous_count=sum(1 for c in result if c.dangerous),
         )
         return result
+
+    def discover_guards(self) -> list[Guard]:
+        """Static interrupt points declared on compiled Pregel graphs."""
+        facts: list[Guard] = []
+        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
+        graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
+        for graph in graphs:
+            for when, nodes in (
+                ("before", graph.interrupt_before_nodes),
+                ("after", graph.interrupt_after_nodes),
+            ):
+                for name in graph.nodes if nodes == "*" else nodes or ():
+                    if name in {_START, _END}:
+                        continue
+                    node = graph.nodes[name].bound
+                    targets = (
+                        [f"tool_{tool}" for tool in node.tools_by_name]
+                        if isinstance(node, ToolNode)
+                        else [NODE_ID_PREFIX + name]
+                    )
+                    facts.extend(
+                        Guard(
+                            kind="human_approval",
+                            source="langgraph",
+                            tool=target,
+                            rule=f"interrupt_{when}: {name}",
+                        )
+                        for target in targets
+                    )
+        return facts
 
     async def discover_structure(self) -> MultiAgentTopology:
         """The graph's nodes, edges and shared state channels as a topology.

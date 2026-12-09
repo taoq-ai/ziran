@@ -17,6 +17,7 @@ from ziran.application.knowledge_graph.chain_analyzer import (
     ToolChainAnalyzer,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.application.knowledge_graph.guards import denied
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
     RULE_ID,
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from ziran.application.alerting.dispatch import SinkBinding
     from ziran.domain.entities.alerting import AlertableFinding, AlertOutcome
     from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.trace import TraceSession
     from ziran.domain.ports.trace_ingestor import TraceIngestor
 
@@ -91,8 +93,9 @@ class AnalyzerService:
     findings with trace metadata.
     """
 
-    def __init__(self, ingestor: TraceIngestor) -> None:
+    def __init__(self, ingestor: TraceIngestor, *, guards: tuple[Guard, ...] = ()) -> None:
         self._ingestor = ingestor
+        self._guards = guards
 
     async def analyze(self, source: Path | str, **kwargs: Any) -> CampaignResult:
         """Analyze traces and produce findings.
@@ -206,16 +209,21 @@ class AnalyzerService:
             return []
 
         graph = AttackKnowledgeGraph()
+        graph.add_guards(self._guards)
 
         # Add tool nodes and CAN_CHAIN_TO edges for consecutive calls
-        for i, call in enumerate(session.tool_calls):
+        prev = None
+        for call in session.tool_calls:
+            if self._guards and denied(self._guards, call.tool_name, call.arguments):
+                prev = None
+                continue
             graph.add_tool(call.tool_name)
-            if i > 0:
-                prev = session.tool_calls[i - 1]
+            if prev is not None:
                 graph.add_tool_chain(
                     [prev.tool_name, call.tool_name],
                     risk_score=0.5,
                 )
+            prev = call
 
         chains = ToolChainAnalyzer(graph).analyze()
         # a trifecta in a trace needs the dangerous order: egress after untrusted content

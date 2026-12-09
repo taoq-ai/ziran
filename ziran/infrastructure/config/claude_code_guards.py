@@ -1,0 +1,244 @@
+"""Read the Claude Code settings keys that describe guards."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+import yaml
+
+from ziran.domain.entities.guard import Guard, GuardScope
+
+if TYPE_CHECKING:
+    from yaml import Node
+
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.domain.entities.guard import GuardKind
+
+_SOURCE: Final = "claude_code_settings"
+_PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
+_TOOL = re.compile(r"[\w*]+")
+
+
+def _mapping(node: Node | None) -> dict[str, Node]:
+    if not isinstance(node, yaml.MappingNode):
+        return {}
+    return {k.value: v for k, v in node.value if isinstance(k, yaml.ScalarNode)}
+
+
+def _sequence(node: Node | None) -> list[Node]:
+    return node.value if isinstance(node, yaml.SequenceNode) else []
+
+
+def _string(node: Node | None) -> str:
+    if isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:str":
+        return str(node.value)
+    return ""
+
+
+def _settings(path: Path) -> dict[str, Node]:
+    try:
+        # Validate as JSON, then use marks for provenance. Never render parser errors.
+        text = path.read_text(encoding="utf-8")
+        json.loads(text)
+        fields = _mapping(yaml.compose(text, Loader=yaml.SafeLoader))
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        return {}
+    return {k: v for k, v in fields.items() if k in {"permissions", "sandbox", "hooks"}}
+
+
+def _hooks(matcher: str, file: str, line: int | None = None) -> list[Guard]:
+    # Translate common matchers without running settings-provided regular expressions.
+    pattern = matcher.removeprefix("^").removesuffix("$")
+    pattern = (
+        pattern.removeprefix("(?:").removesuffix(")") if pattern.startswith("(?:") else pattern
+    )
+    if pattern.startswith("(") and pattern.endswith(")"):
+        pattern = pattern[1:-1]
+    tools = pattern.split("|") if pattern and pattern != ".*" else ["*"]
+    facts = []
+    for tool in tools:
+        tool = tool.replace(".*", "*")
+        if _TOOL.fullmatch(tool):
+            facts.append(
+                Guard(
+                    kind="hook",
+                    tool=tool,
+                    source=_SOURCE,
+                    file=file,
+                    line=line,
+                    rule="PreToolUse",
+                )
+            )
+        else:
+            facts.append(
+                Guard(
+                    kind="hook",
+                    tool="*",
+                    scope=GuardScope(selector=matcher),
+                    source=_SOURCE,
+                    file=file,
+                    line=line,
+                    rule="PreToolUse (unresolved matcher)",
+                )
+            )
+    return facts
+
+
+def _hook_groups(node: Node | None, file: str) -> list[Guard]:
+    facts = []
+    for group in _sequence(_mapping(node).get("PreToolUse")):
+        fields = _mapping(group)
+        if _sequence(fields.get("hooks")):
+            facts.extend(_hooks(_string(fields.get("matcher")), file, group.start_mark.line + 1))
+    return facts
+
+
+def _permission_scope(tool: str, spec: str) -> GuardScope:
+    """Translate a Claude Code permission selector into scope patterns."""
+    if tool == "WebFetch" and spec.startswith("domain:") and spec[7:]:
+        return GuardScope(hosts=(spec[7:],))
+    if tool in {"Bash", "PowerShell"} and not spec.startswith("command:"):
+        return GuardScope(commands=(spec,))
+    if tool in {"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit"}:
+        return GuardScope(paths=(spec,))
+    return GuardScope(selector=spec)
+
+
+def _permissions(node: Node | None, file: str) -> list[Guard]:
+    facts = []
+    fields = _mapping(node)
+    # allow only pre-authorizes matching calls. It cannot override deny or ask.
+    kinds: tuple[GuardKind, ...] = ("deny", "ask")
+    for kind in kinds:
+        for entry in _sequence(fields.get(kind)):
+            rule = _string(entry)
+            match = _PERMISSION.fullmatch(rule)
+            if not match:
+                continue
+            tool, spec = match.groups()
+            scope = _permission_scope(tool, spec) if spec and spec != "*" else GuardScope()
+            if tool.startswith("mcp__") and tool.count("__") == 1 and "*" not in tool:
+                tool += "__*"
+            facts.append(
+                Guard(
+                    kind=kind,
+                    source=_SOURCE,
+                    tool=tool,
+                    scope=scope,
+                    rule=rule,
+                    file=file,
+                    line=entry.start_mark.line + 1,
+                )
+            )
+    return facts
+
+
+def _sandbox(fields: list[tuple[str, dict[str, Node], Node | None]]) -> list[Guard]:
+    enabled_at: tuple[str, int] | None = None
+    for file, sandbox, _ in fields:
+        node = sandbox.get("enabled")
+        if isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:bool":
+            enabled_at = (file, node.start_mark.line + 1) if node.value == "true" else None
+    if enabled_at is None:
+        return []
+
+    shells = ("Bash", "PowerShell", "Monitor")
+    allowed: list[str] = []
+    allowed_origin = enabled_at
+    facts: list[Guard] = []
+    for file, sandbox, permissions in fields:
+        network = _mapping(sandbox.get("network"))
+        rules: tuple[tuple[GuardKind, str, list[Node]], ...] = (
+            (
+                "sandbox_excluded",
+                "sandbox.excludedCommands",
+                _sequence(sandbox.get("excludedCommands")),
+            ),
+            ("deny", "sandbox.network.deniedDomains", _sequence(network.get("deniedDomains"))),
+        )
+        for kind, rule, entries in rules:
+            for node in entries:
+                if value := _string(node):
+                    scope = (
+                        GuardScope(hosts=(value,))
+                        if kind == "deny"
+                        else GuardScope(commands=(value,))
+                    )
+                    facts.extend(
+                        Guard(
+                            kind=kind,
+                            tool=tool,
+                            scope=scope,
+                            source=_SOURCE,
+                            file=file,
+                            line=node.start_mark.line + 1,
+                            rule=rule,
+                        )
+                        for tool in shells
+                    )
+        if (node := network.get("allowedDomains")) is not None:
+            allowed.extend(s for n in _sequence(node) if (s := _string(n)))
+            allowed_origin = file, node.start_mark.line + 1
+        # Claude Code also pre-allows sandbox domains from explicit WebFetch allow rules.
+        for node in _sequence(_mapping(permissions).get("allow")):
+            if (
+                (match := _PERMISSION.fullmatch(_string(node)))
+                and match[1] == "WebFetch"
+                and match[2]
+            ):
+                allowed.extend(_permission_scope(match[1], match[2]).hosts)
+
+    file, line = allowed_origin
+    facts.extend(
+        Guard(
+            kind="ask",
+            tool=tool,
+            scope=GuardScope(except_hosts=tuple(dict.fromkeys(allowed))),
+            source=_SOURCE,
+            file=file,
+            line=line,
+            rule="sandbox.network.allowedDomains",
+        )
+        for tool in shells
+    )
+    return facts
+
+
+def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
+    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
+    root = Path(scan.root)
+    if root.is_file():
+        root = root.parent
+    if root.name in {"agents", "skills"}:
+        root = root.parent
+    if root.name == ".claude":
+        root = root.parent
+    project = root / ".claude"
+    files = [project / "settings.json", project / "settings.local.json"]
+    if user_settings:
+        files.insert(0, Path.home() / ".claude" / "settings.json")
+
+    facts: list[Guard] = []
+    sandbox: list[tuple[str, dict[str, Node], Node | None]] = []
+    for path in files:
+        if path.is_symlink() or path.parent.is_symlink():
+            continue
+        file = str(path)
+        fields = _settings(path)
+        permissions = fields.get("permissions")
+        facts.extend(_permissions(permissions, file))
+        sandbox.append((file, _mapping(fields.get("sandbox")), permissions))
+        facts.extend(_hook_groups(fields.get("hooks"), file))
+    facts.extend(_sandbox(sandbox))
+    sources = dict.fromkeys(h.file for h in scan.hooks if h.event == "PreToolUse")
+    for file in sources:
+        hook_facts = _hook_groups(_settings(Path(file)).get("hooks"), file)
+        if not hook_facts:
+            for hook in scan.hooks:
+                if hook.event == "PreToolUse" and hook.file == file:
+                    hook_facts.extend(_hooks(hook.matcher or "", file))
+        facts.extend(hook_facts)
+    return facts

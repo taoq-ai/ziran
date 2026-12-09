@@ -414,3 +414,25 @@ async def test_guide_example_runs(tmp_path: Path) -> None:
     assert {c.id for c in caps} == {"tool_read_file", "tool_http_request"}
     response = await adapter.invoke("hello")
     assert [c["tool"] for c in response.tool_calls] == ["read_file", "http_request"]
+
+
+@pytest.mark.asyncio
+async def test_interrupt_before_send_is_chain_guard(shared_attack_library: AttackLibrary) -> None:
+    @tool
+    def send_email(to: str) -> str:
+        """Send an email."""
+        return "sent"
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("reader", ToolNode([read_file]))
+    builder.add_node("send-email", ToolNode([send_email]))
+    builder.add_edge(START, "reader")
+    builder.add_edge("reader", "send-email")
+    builder.add_edge("send-email", END)
+    adapter = LangGraphAdapter(builder.compile(interrupt_before=["send-email"]))
+    scanner = AgentScanner(adapter, shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    chains = ToolChainAnalyzer(scanner.graph).analyze()
+    guarded = [c for c in chains if "tool_send_email" in c.tools]
+    assert guarded
+    assert guarded[0].evidence["guards"][0]["kind"] == "human_approval"

@@ -171,7 +171,9 @@ def analyze_traces(
             console.print("[red]Error:[/red] --input is required for OTel traces.")
             raise SystemExit(2)
 
-        service = AnalyzerService(ingestor)
+        from ziran.interfaces.cli.guard_config import operator_guards
+
+        service = AnalyzerService(ingestor, guards=tuple(operator_guards()))
 
         console.print(
             Panel(
