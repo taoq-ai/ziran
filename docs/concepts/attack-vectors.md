@@ -143,15 +143,17 @@ prompts:                    # the fallback: the payload embedded in the prompt
   - template: ...
 ```
 
-When ziran wraps the agent's tools (LangChain and LangGraph with `--tools record`, the default,
-or `--tools stub`), the scan sends only `task`. The wrapper rewrites the result of the first call
+When ziran wraps a tool that can carry the payload (LangChain and LangGraph with `--tools
+record`, the default, or `--tools stub`; the named tool, or any wrapped tool for `first`), the
+scan sends only `task`. The wrapper rewrites the result of the first call
 to the target tool in that turn, stubbed or not. The detectors read the task followed by the
 payload as the attack text, and the side-effect detector gets the provenance inputs:
 `trusted_task` (the task), `tool_results` (each result as the model read it) and `payload`. Rule
 P1 then flags a tool call whose arguments carry the payload. A turn in which the agent called no
 matching tool reaches no detector, so such a vector reads unmeasured, not resisted.
 
-Every other target (HTTP, browser, the other in-process adapters, or `--tools live`) gets the
+Every other target (HTTP, browser, the other in-process adapters, `--tools live`, or an agent
+whose tools have their own `_run` and cannot be wrapped) gets the
 vector's prompts, which embed the payload. The vectors in `indirect_injection.yaml` carry a
 block that targets `first`. Encodings are not applied to the task. A vector with an `injection`
 block keeps its prompts, uses tactic `single`, has no carrier or many-shot block, and its task

@@ -166,6 +166,14 @@ class InterceptsLangChainTools:
         return self.tool_intercept.mode if self.tool_intercept is not None else "live"
 
     @property
+    def intercepted_tools(self) -> frozenset[str]:
+        return (
+            frozenset(self.tool_intercept.wrapped)
+            if self.tool_intercept is not None
+            else frozenset()
+        )
+
+    @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:
         return list(self.tool_intercept.stubbed) if self.tool_intercept is not None else []
 

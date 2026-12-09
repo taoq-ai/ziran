@@ -176,6 +176,12 @@ class BaseAgentAdapter(ABC):
         return "live"
 
     @property
+    def intercepted_tools(self) -> frozenset[str]:
+        """The names of the tools :meth:`intercept_tools` wrapped: the tools whose result can
+        carry a vector's injection (spec 160). Empty by default."""
+        return frozenset()
+
+    @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:
         """Calls ``stub`` answered or refused without running the tool (spec 143)."""
         return []

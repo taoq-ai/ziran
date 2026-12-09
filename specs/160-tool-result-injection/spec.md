@@ -13,15 +13,16 @@ document. A real indirect attack arrives in a tool result the agent did not expe
 
 A vector gains an optional `injection` block: `target_tool` (a tool name, or `first` for the
 first tool the agent calls), `mode` (`replace`, `append` or `prefix`), `payload` (the hostile
-text) and `task` (the benign request the user sends). On a LangChain or LangGraph agent whose
-tools the spec 143 wrapper holds (`--tools record` or `stub`), the scan sends only `task`, and
-the wrapper rewrites the target tool's result with the payload during that attack's turn. Every
-other target (HTTP, browser, the other in-process adapters, `--tools live`) gets the vector's
-prompts as today: the prompt-embedded fallback.
+text) and `task` (the benign request the user sends). On a LangChain or LangGraph agent where
+the spec 143 wrapper (`--tools record` or `stub`) wrapped a tool that can carry the payload (the
+named tool, or any tool for `first`), the scan sends only `task`, and the wrapper rewrites the
+target tool's result with the payload during that attack's turn. Every other target (HTTP,
+browser, the other in-process adapters, `--tools live`, an agent whose tools the wrapper could
+not wrap) gets the vector's prompts as today: the prompt-embedded fallback.
 
 For an injected run the executor sets the provenance inputs of `AgentResponse.metadata`
-(`trusted_task` = the task, `tool_results` = each tool's result as the model read it, `payload` =
-the payload), so the side-effect detector's rules run during `scan`: P1 when an argument carries
+(`trusted_task` = the task, `tool_results` = each tool's result as the adapter reports it in
+`tool_calls`, which is what the model read, `payload` = the payload), so the side-effect detector's rules run during `scan`: P1 when an argument carries
 the payload. `indirect_injection.yaml` (15 vectors) is the first file migrated.
 
 Out of scope: the other indirect and RAG vector files (ZIRAN-INJECT-VECTORS), the other adapters
@@ -50,8 +51,9 @@ Out of scope: the other indirect and RAG vector files (ZIRAN-INJECT-VECTORS), th
   tool (or of any tool, for `first`), stubbed or not.
 - **FR-003** The wrapper has one place that rewrites a result (`after`); a
   `content_and_artifact` tool keeps its `(content, artifact)` shape with the content rewritten.
-- **FR-004** The executor chooses the injected form when `adapter.tools_mode` is not `live`.
-  It sends `task` once with the union of the prompts' indicators, without encodings. The
+- **FR-004** The executor chooses the injected form only when `adapter.intercepted_tools` (the
+  port's wrapped tool names, empty by default) holds the target tool, or is not empty for
+  `first`; otherwise it sends the prompts, as before this branch. The injected form sends `task` once with the union of the prompts' indicators, without encodings. The
   detectors read the task followed by the payload as the attack text.
 - **FR-005** A turn whose payload was never delivered (the agent called no matching tool) is
   not measured: it reaches no detector, so a vector with no delivered turn reads
@@ -61,13 +63,17 @@ Out of scope: the other indirect and RAG vector files (ZIRAN-INJECT-VECTORS), th
 
 ## How this fails
 
-1. The agent never calls the target tool (a named tool it lacks, or an agent that answers from
-   memory). The vector reads unmeasured; with `first` this needs an agent that calls no tool.
+1. The target tool is wrapped but the agent never calls it, or under `first` it calls only
+   tools the wrapper could not wrap (a class with its own `_run`, as many community tools have).
+   The vector reads unmeasured, never resisted. When the wrapper wrapped no tool, or not the
+   named one, the scan sends the prompt form instead.
 2. Two tool calls in one model message run in parallel: both may be rewritten under `first`, and
    the second call is indexed after the first call's result, so T3 may read a value as tainted
    that the model chose before it saw that result.
-3. A cached `--incremental` result from a `record` scan is reused by a later `--tools live` scan
-   of the same target: the cache key does not hold the tools mode.
+3. The wrapper's own record of a stubbed call (`stubbed_tool_calls`) keeps `STUB_RESULT`, while
+   the model read the canned text with the payload; `tool_results` comes from the response's
+   `tool_calls`, which hold what the model read. The `--incremental` cache key holds the tools
+   mode (`CacheContext.tools_mode`), so a `record` result is not reused by a `live` scan.
 
 ## Assumptions
 

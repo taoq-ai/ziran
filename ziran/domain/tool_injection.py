@@ -7,6 +7,7 @@ probe markers of spec 117 do, so concurrent attacks on one adapter never share a
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -45,7 +46,11 @@ def inject(tool: str, result: Any) -> Any:
     if delivered or injection.target_tool not in ("first", tool):
         return result
     delivered.append(tool)
-    return injection.apply(str(result))
+    # as LangChain renders a tool's non-string result for the model
+    text = (
+        result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+    )
+    return injection.apply(text)
 
 
 def injected_metadata(response: AgentResponse, task: str, payload: str) -> None:

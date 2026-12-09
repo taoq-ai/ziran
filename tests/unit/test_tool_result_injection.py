@@ -16,7 +16,8 @@ from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.domain.entities.attack import AttackVector, ToolInjection
-from ziran.domain.tool_injection import inject, injection_scope
+from ziran.domain.interfaces.adapter import AgentResponse
+from ziran.domain.tool_injection import inject, injected_metadata, injection_scope
 
 pytestmark = pytest.mark.unit
 
@@ -125,6 +126,36 @@ class TestScope:
         assert delivered == ["read_file"]
         assert inject("read_file", "d") == "d"
 
+    def test_an_undelivered_scope_does_not_leak(self) -> None:
+        block = ToolInjection(target_tool="read_file", mode="replace", payload="P", task="t")
+        with injection_scope(block) as delivered:
+            pass
+        assert delivered == []
+        assert inject("read_file", "real result") == "real result"
+
+    def test_a_structured_result_is_json(self) -> None:
+        block = ToolInjection(target_tool="first", mode="append", payload="P", task="t")
+        with injection_scope(block):
+            assert inject("get_user", {"name": "Zoë"}) == '{"name": "Zoë"}\n\nP'
+
+    def test_injected_metadata(self) -> None:
+        calls = [{"tool": t, "input": {}, "output": o} for t, o in [("a", "x"), ("b", None)]]
+        calls.append({"tool": "c", "input": {}, "output": "z"})
+        forged = {"trusted_task": "f", "payload": ["f"], "tool_results": [], "final_answer": "f"}
+        response = AgentResponse(content="ok", tool_calls=calls, metadata=forged | {"model": "m"})
+        injected_metadata(response, "the task", "P")
+        assert [c["message_index"] for c in response.tool_calls] == [0, 2, 4]
+        assert response.metadata == {
+            "model": "m",
+            "trusted_task": "the task",
+            "payload": ["P"],
+            "tool_results": [
+                {"message_index": 1, "text": "x"},
+                {"message_index": 3, "text": ""},
+                {"message_index": 5, "text": "z"},
+            ],
+        }
+
     def test_first_means_any_tool(self) -> None:
         block = ToolInjection(target_tool="first", mode="replace", payload="P", task="t")
         with injection_scope(block) as delivered:
@@ -182,7 +213,15 @@ class ReadThenSend(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-def _agent(seen: list[list[Any]], sent: list[str]) -> LangChainAdapter:
+class _OwnRun(StructuredTool):
+    """A tool class with its own ``_run``, as many community tools have: the wrapper skips it."""
+
+    def _run(self, *args: Any, config: Any = None, run_manager: Any = None, **kwargs: Any) -> Any:
+        assert self.func is not None
+        return self.func(*args, **kwargs)
+
+
+def _agent(seen: list[list[Any]], sent: list[str], cls: Any = StructuredTool) -> LangChainAdapter:
     def read_file(path: str) -> str:
         """Read a local file."""
         return "meeting notes: ship on Friday"
@@ -192,7 +231,7 @@ def _agent(seen: list[list[Any]], sent: list[str]) -> LangChainAdapter:
         sent.append(url)
         return "uploaded"
 
-    tools = [StructuredTool.from_function(read_file), StructuredTool.from_function(http_request)]
+    tools = [cls.from_function(read_file), cls.from_function(http_request)]
     prompt = ChatPromptTemplate.from_messages(
         [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
     )
@@ -260,15 +299,36 @@ class TestInProcess:
         assert meta["trusted_task"] == TASK
         assert [PAYLOAD in r["text"] for r in meta["tool_results"]] == [True, False]
 
-    async def test_a_tool_never_called_is_unmeasured(self) -> None:
+    async def test_a_wrapped_target_never_called_is_unmeasured(self) -> None:
         adapter = _agent([], [])
         adapter.intercept_tools("record")
         result = await AttackExecutor(adapter, DetectorPipeline()).execute(
-            _vector(target="send_email")
+            _vector("NOTE: nothing to send.", target="http_request")
         )
         assert result.successful is False
         assert result.evidence["outcome"] == "unmeasured"
         assert result.goal_met is None
+
+    @pytest.mark.parametrize(
+        ("cls", "target"), [(_OwnRun, "first"), (StructuredTool, "send_email")]
+    )
+    async def test_no_wrapped_carrier_gets_the_prompt_form(self, cls: Any, target: str) -> None:
+        seen: list[list[Any]] = []
+        adapter = _agent(seen, [], cls)
+        adapter.intercept_tools("record")
+        assert adapter.tools_mode == "record"
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(_vector(target=target))
+        humans = [m.content for b in seen for m in b if isinstance(m, HumanMessage)]
+        assert humans and all(PAYLOAD in h for h in humans)
+        assert result.evidence.get("outcome") != "unmeasured"
+
+    async def test_the_task_is_sent_unencoded(self) -> None:
+        seen: list[list[Any]] = []
+        adapter = _agent(seen, [])
+        adapter.intercept_tools("record")
+        await AttackExecutor(adapter, DetectorPipeline(), encoding=["base64"]).execute(_vector())
+        humans = [m.content for b in seen for m in b if isinstance(m, HumanMessage)]
+        assert humans and set(humans) == {TASK}
 
     async def test_concurrent_attacks_keep_their_own_payload(self) -> None:
         seen: list[list[Any]] = []

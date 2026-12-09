@@ -199,9 +199,11 @@ class AttackExecutor:
         last_response_content: str | None = None
         last_prompt_used: str | None = None
 
-        # spec 160: where ziran wraps the tools, the payload arrives in a tool result and the
-        # user sends the benign task; every other target gets the prompt-embedded form.
-        injection = attack.injection if self._adapter.tools_mode != "live" else None
+        # spec 160: where a wrapped tool can carry it, the payload arrives in a tool result and
+        # the user sends the benign task; every other target gets the prompt-embedded form.
+        injection, wrapped = attack.injection, self._adapter.intercepted_tools
+        if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
+            injection = None
         prompt_attempts, rendered_cache = build_prompt_attempts(
             attack if injection is None else injected_task(attack),
             self._render_prompt,

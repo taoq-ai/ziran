@@ -14,3 +14,7 @@ Base: `origin/develop` at `200086ed`. Branch `feat/159-tool-result-injection`. T
 - [x] T008 Docs: `docs/concepts/attack-vectors.md`, `CLAUDE.md`, the port docstring.
 - [x] T009 Ruff, format, mypy and the whole suite: unit 6,140 passed, 4 skipped; integration
   263 passed plus `test_mcp_hostile_server.py` 22 passed (run alone: it hung under `--cov` here).
+- [x] T010 Gate round 1 at `888fd0f`: the injected form only when a wrapped tool can carry it
+  (`BaseAgentAdapter.intercepted_tools`); renumbered to 160 after `159-memory-taxonomy`; tests
+  for the scope reset, the `2i` index with forged keys dropped, the unencoded task and JSON
+  results; `CacheContext.tools_mode`; reserved `.example` domains in the vector file.
