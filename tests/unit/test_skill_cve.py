@@ -447,8 +447,14 @@ _ATLASSIAN = ("mcp-atlassian", "pypi", [("0.21.0", True), ("0.22.0", False)])
 _FILESYSTEM = (
     "@modelcontextprotocol/server-filesystem",
     "npm",
-    [("0.6.2", True), ("0.6.3", False), ("2025.1.13", False), ("2025.1.14", True)]
-    + [("2025.7.0", True), ("2025.7.1", False)],
+    [
+        ("0.6.2", True),
+        ("0.6.3", False),
+        ("2025.1.13", False),
+        ("2025.1.14", True),
+        ("2025.7.0", True),
+        ("2025.7.1", False),
+    ],
 )
 # (package, ecosystem, [(version, affected)]) from each entry's GitHub advisory, 2026-12-09:
 # the last affected version is in, the first patched version (or the next one) is out.
@@ -457,8 +463,14 @@ BOUNDARY: dict[str, tuple[str, str, list[tuple[str, bool]]]] = {
     "CVE-2025-68664": (
         "langchain-core",
         "pypi",
-        [("0.3.80", True), ("0.3.81", False), ("0.99", False), ("1.0.0", True)]
-        + [("1.2.4", True), ("1.2.5", False)],
+        [
+            ("0.3.80", True),
+            ("0.3.81", False),
+            ("0.99", False),
+            ("1.0.0", True),
+            ("1.2.4", True),
+            ("1.2.5", False),
+        ],
     ),
     "CVE-2025-65106": (
         "langchain-core",
@@ -478,8 +490,15 @@ BOUNDARY: dict[str, tuple[str, str, list[tuple[str, bool]]]] = {
     "CVE-2026-116686": (
         "mcp",
         "pypi",
-        [("1.9.9", False), ("1.10.0", True), ("1.29.0", True), ("1.30.0", False)]
-        + [("2.0.0", True), ("2.1.0", True), ("2.2.0", False)],
+        [
+            ("1.9.9", False),
+            ("1.10.0", True),
+            ("1.29.0", True),
+            ("1.30.0", False),
+            ("2.0.0", True),
+            ("2.1.0", True),
+            ("2.2.0", False),
+        ],
     ),
     "CVE-2026-104850": (
         "@modelcontextprotocol/sdk",
@@ -671,6 +690,13 @@ class TestGroundTruthVersions:
         from benchmarks.ground_truth.schema import AgentToolConfig
 
         assert _tool_versions([AgentToolConfig(id="t", name="t", package=package)]) == expected
+
+    def test_two_versions_of_one_package_are_unknown(self) -> None:
+        from benchmarks.ground_truth.run import _tool_versions
+        from benchmarks.ground_truth.schema import AgentToolConfig
+
+        tools = [AgentToolConfig(id=p, name=p, package=p) for p in ("x==1.0", "x==2.0", "y==3")]
+        assert _tool_versions(tools) == {"y": "3"}
 
     def test_safe_atlassian_agent_reads_its_lower_bound(self) -> None:
         from benchmarks.ground_truth.run import _tool_versions, load_agents
