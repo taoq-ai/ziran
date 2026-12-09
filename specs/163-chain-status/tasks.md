@@ -1,0 +1,15 @@
+# Tasks: each chain reports whether it was demonstrated, attempted or never attempted
+
+Base: `origin/develop` at `61d7ecdb`. Branch `feat/163-chain-status`. Test first.
+
+- [x] T001 Tests for both acceptance scenarios, unmeasured results, the target key, the planner's
+  estimate, load validation and older results in `tests/unit/application/test_chain_status.py`,
+  run red: 18 failed.
+- [x] T002 `ChainAttempt` and `DangerousChain.attempt` in `domain/entities/capability.py`; the
+  `CampaignResult` validator in `domain/entities/phase.py`.
+- [x] T003 `tally`, `_estimate` and `attempts` in `agent_scanner/chain_planner.py` (`replan` uses
+  the first two); `ResultBuilder.build` calls `attempts` and writes `metadata.chain_status`.
+- [x] T004 Reports: the Markdown summary row and section, the HTML section, the terminal summary
+  row and Status column. Green: 18 passed.
+- [x] T005 Docs: the chain status paragraph in `docs/concepts/adaptive-campaigns.md`.
+- [x] T006 Ruff, format and mypy (no extras) clean; the unit suite and mutants (counts in the PR).

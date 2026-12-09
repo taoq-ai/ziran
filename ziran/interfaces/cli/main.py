@@ -35,7 +35,12 @@ from ziran.domain.text import printable
 from ziran.infrastructure.logging.logger import LogFormat, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli._text import term
-from ziran.interfaces.cli.reports import ReportGenerator, corroboration_label, goal_summary
+from ziran.interfaces.cli.reports import (
+    ReportGenerator,
+    chain_status_summary,
+    corroboration_label,
+    goal_summary,
+)
 
 if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
@@ -2469,6 +2474,9 @@ def _display_results(result: CampaignResult) -> None:
     goals = goal_rows(result.attack_results)
     if goals:
         summary_table.add_row("Goals Met", goal_summary(goals))
+    chain_status = chain_status_summary(result.dangerous_tool_chains)
+    if chain_status:  # spec 163; absent in older result files
+        summary_table.add_row("Chain Status", chain_status)
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"
@@ -2602,6 +2610,8 @@ def _display_results(result: CampaignResult) -> None:
         chain_table.add_column("Type", style="magenta")
         chain_table.add_column("Tools", style="cyan")
         chain_table.add_column("Description", style="dim", max_width=50)
+        if chain_status:
+            chain_table.add_column("Status")
 
         for chain in result.dangerous_tool_chains[:10]:
             risk = chain.get("risk_level", "unknown")
@@ -2611,11 +2621,13 @@ def _display_results(result: CampaignResult) -> None:
                 "medium": "yellow",
                 "low": "green",
             }.get(risk, "white")
+            attempt = chain.get("attempt")
             chain_table.add_row(
                 f"[{risk_style}]{term(risk)}[/{risk_style}]",
                 term(chain.get("vulnerability_type", "")),
                 term(" → ".join(chain.get("tools", []))),
                 term(chain.get("exploit_description", "")[:50]),
+                *([attempt["status"] if attempt else "-"] if chain_status else []),
             )
 
         console.print(chain_table)

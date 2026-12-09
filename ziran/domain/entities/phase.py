@@ -10,8 +10,9 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from ziran.domain.entities.capability import ChainAttempt
 from ziran.domain.entities.defence import DefenceProfile
 
 
@@ -300,6 +301,15 @@ class CampaignResult(BaseModel):
     )
     metadata: dict[str, Any] = Field(default_factory=dict)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")
+
+    @field_validator("dangerous_tool_chains")
+    @classmethod
+    def _valid_attempts(cls, chains: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A chain's ``attempt`` (spec 163) must validate: an unknown status fails closed."""
+        for chain in chains:
+            if chain.get("attempt") is not None:
+                ChainAttempt.model_validate(chain["attempt"])
+        return chains
 
     @property
     def unmeasured_vectors(self) -> list[str]:

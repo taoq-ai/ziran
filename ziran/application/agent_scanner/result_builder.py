@@ -8,11 +8,14 @@ optional utility measurements.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from collections import Counter
+from typing import TYPE_CHECKING, Any, get_args
 
+from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import blast_radius, called_tools
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.domain.entities.capability import ChainStatus
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
     WARNINGS_METADATA_KEY,
@@ -102,6 +105,8 @@ class ResultBuilder:
         for chain in dangerous_chains:
             self._graph.add_chain_finding(chain)
         radii = self._fill_blast_radius(dangerous_chains, attack_results)
+        attempts(dangerous_chains, chain_targets or [], attack_results)  # spec 163
+        statuses = Counter(c.attempt.status for c in dangerous_chains if c.attempt)
 
         # Analyze graph for attack paths (now includes the composition findings).
         critical_paths = self._graph.find_all_attack_paths()
@@ -124,6 +129,7 @@ class ResultBuilder:
             },
             "coverage_level": coverage_value,
             "max_concurrent_attacks": max_concurrent_attacks,
+            "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
         }
         if adapter is not None and adapter.stubbed_tool_calls:

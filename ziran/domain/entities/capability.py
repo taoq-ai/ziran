@@ -142,6 +142,24 @@ class BlastRadius(BaseModel):
     reachable: BlastReach = Field(default_factory=BlastReach)
 
 
+ChainStatus = Literal["demonstrated", "attempted_failed", "not_attempted"]
+
+
+class ChainAttempt(BaseModel):
+    """What the campaign did about a chain, from the vectors aimed at it (spec 163)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: ChainStatus = Field(
+        description="demonstrated: an aimed vector succeeded; attempted_failed: measured results, "
+        "none successful; not_attempted: no measured result"
+    )
+    vectors_tried: list[str] = Field(description="Aimed vectors with a measured result, in order")
+    estimate: float | None = Field(
+        ge=0.0, le=1.0, description="The planner's last success estimate; None when none aimed"
+    )
+
+
 class DangerousChain(BaseModel):
     """A dangerous tool combination found in an agent.
 
@@ -187,6 +205,9 @@ class DangerousChain(BaseModel):
     trace_source: str | None = Field(default=None, description="Trace source: 'otel' or 'langfuse'")
     blast_radius: BlastRadius | None = Field(
         default=None, description="What the chain's tools reach, filled after a scan"
+    )
+    attempt: ChainAttempt | None = Field(
+        default=None, description="What the campaign did about the chain, filled after a scan"
     )
 
     @property
