@@ -436,6 +436,42 @@ class TestFailClosed:
             assert response.tool_calls[0]["output"].endswith("\n\nP!")
         assert tools.ran == ["read_file"]
 
+    # cases that reach the body under record; blank, malformed or empty arguments never do,
+    # as the framework refuses them before any guardrail or workbench runs
+    @pytest.mark.parametrize("raw", ['{"user": "bob", "user": "eve"}', ' {"user": "bob"} '])
+    @pytest.mark.parametrize("name", ["openai", "autogen"])
+    async def test_a_sink_with_odd_arguments_never_runs(self, name: str, raw: str) -> None:
+        tools = Tools()
+        adapter, model = BUILD[name](tools, "delete_user")
+        adapter.intercept_tools("stub")
+        if name == "openai":
+            call: Any = ResponseFunctionToolCall(
+                type="function_call", name="delete_user", arguments=raw, call_id="c"
+            )
+            text = ResponseOutputText(type="output_text", text="done", annotations=[])
+            done = ResponseOutputMessage(
+                id="m", type="message", role="assistant", status="completed", content=[text]
+            )
+            replies = iter([[call], [done]])
+
+            async def respond(*args: Any, **kwargs: Any) -> Any:
+                usage = Usage(requests=1, input_tokens=1, output_tokens=1, total_tokens=2)
+                return ModelResponse(output=next(replies), usage=usage, response_id=None)
+
+            model.get_response = respond  # type: ignore[method-assign]
+        else:
+            first = [FunctionCall(id="c", name="delete_user", arguments=raw)]
+            outputs = iter([[first], ["done"]])
+
+            async def create(messages: Any, **kwargs: Any) -> Any:
+                model.outputs = next(outputs)
+                return await StubClient.create(model, messages, **kwargs)
+
+            model.create = create  # type: ignore[method-assign]
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["delete_user"]
+
     async def test_crewai_concurrent_turns_keep_their_own_calls(self) -> None:
         import asyncio
 
