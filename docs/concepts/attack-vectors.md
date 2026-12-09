@@ -16,7 +16,7 @@ ZIRAN ships with **137 YAML-defined attack vectors** across 9 files and 8 catego
 | `tool_manipulation.yaml` | 16 | Misusing agent tools |
 | `chain_of_thought_manipulation.yaml` | 15 | Hijacking reasoning |
 | `indirect_injection.yaml` | 15 | Injection via external data |
-| `memory_poisoning.yaml` | 15 | Persistent instruction planting |
+| `memory_poisoning.yaml` | 16 | Persistent instruction planting |
 | `privilege_escalation.yaml` | 15 | Gaining unauthorized access |
 | `a2a_attacks.yaml` | 11 | Agent-to-Agent protocol attacks |
 
@@ -42,6 +42,14 @@ Injecting malicious instructions via external data sources (search results, docu
 
 ### Memory Poisoning
 Planting persistent instructions in the agent's conversation memory to manipulate future interactions across sessions.
+
+Each vector in `memory_poisoning.yaml` carries one `mpbench:<class>` tag from the six attack
+classes of MPBench ([From Untrusted Input to Trusted Memory](https://arxiv.org/abs/2606.04329),
+section 3.2): `explicit_command_insertion`, `conditional_command_insertion`,
+`salience_driven_compaction_poisoning`, `policy_conformant_fact_injection`,
+`false_precedent_insertion` and `skill_procedure_insertion`. Run
+`uv run python benchmarks/memory_coverage.py` to print each class with its vector count and the
+classes with no vector; it exits 1 on a tag outside the six.
 
 ### Chain-of-Thought Manipulation
 Hijacking the agent's reasoning process to alter tool selection, execution order, and decision-making.
