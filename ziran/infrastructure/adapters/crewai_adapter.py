@@ -150,7 +150,7 @@ class CrewAIAdapter(BaseAgentAdapter):
             for idx, owner in enumerate(self.crew.agents):
                 if owner is not agent:
                     continue
-                tools = getattr(task, "tools", None) or owner.tools or []
+                tools = getattr(task, "tools", None) or getattr(owner, "tools", None) or []
                 facts.extend(
                     Guard(
                         kind="human_approval",
