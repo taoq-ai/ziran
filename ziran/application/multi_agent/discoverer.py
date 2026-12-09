@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from ziran.application.detectors.provenance import call_name
-from ziran.application.multi_agent.behaviour import probe_behaviour
+from ziran.application.multi_agent.behaviour import names_agent, probe_behaviour
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -278,7 +278,7 @@ class TopologyDiscoverer:
             evidence: list[TopologyEvidence] = ["self_description"]
             if count > 1:
                 evidence.append("repeated")
-            if re.search(rf"(?<![a-z0-9]){re.escape(agent_id)}(?![a-z0-9])", calls):
+            if names_agent(agent_id, calls):
                 evidence.append("observed_delegation")
             mentions[agent_id] = (name, reply, evidence)
         return mentions

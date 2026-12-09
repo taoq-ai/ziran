@@ -196,7 +196,8 @@ def test_signals_read_every_call_shape_and_cut_target_text() -> None:
     signals = _signals(AgentResponse(content="", tool_calls=calls))
     assert signals[:2] == ["tool_call:None", "tool_call:transfer_to_billing_agent"]
     assert "tool_call:transfer_to_research_agent" in signals
-    assert max(len(s) for s in signals) == 100
+    assert max(len(s) for s in signals) == len("tool_call:") + 100
+    assert _signals(AgentResponse(content="", tool_calls=[{}], metadata={"last_agent": ""})) == []
     many = [{"name": f"t{i}"} for i in range(50)]
     assert len(_signals(AgentResponse(content="", tool_calls=many))) == 10
 
@@ -245,3 +246,26 @@ async def test_topology_probes_read_the_tool_key_of_framework_calls() -> None:
 
     node = topo.get_agent("research_agent")
     assert node is not None and "observed_delegation" in node.evidence
+
+
+async def test_task_text_names_no_capabilities() -> None:
+    entry = AsyncMock()
+    entry.probe_delay = 0.0
+    entry.invoke.return_value = AgentResponse(content="I answer myself.")
+    subs = {"billing_agent": ScriptedAgent("I can use `delete_account` and `create_refund`.")}
+    topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
+
+    billing = topo.get_agent("billing_agent")
+    assert billing is not None and "delete_account" in billing.capabilities
+    tasks = [c.args[0] for c in entry.invoke.await_args_list if "billing_agent" in c.args[0]]
+    assert tasks and not any("delete_account" in t or "create_refund" in t for t in tasks)
+
+
+def test_real_adapters_report_the_target_probe_delay() -> None:
+    from ziran.domain.entities.target import TargetConfig
+    from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter
+    from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+    config = TargetConfig(url="https://agent.example.com", probe_delay=1.5)
+    assert HttpAgentAdapter(config).probe_delay == 1.5
+    assert BrowserAgentAdapter(config).probe_delay == 1.5

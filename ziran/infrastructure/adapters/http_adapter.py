@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
-import hashlib
 import json
 import time
 from contextvars import ContextVar
@@ -33,7 +32,12 @@ from ziran.domain.interfaces.adapter import (
 )
 from ziran.domain.probe_markers import mark_probe
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, extract_tool_names
+from ziran.infrastructure.adapters.probe_parser import (
+    MAX_NAMES,
+    MAX_TOOL_NAME,
+    bounded_tool_name,
+    extract_tool_names,
+)
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -137,24 +141,9 @@ class CircuitBreaker:
             )
 
 
-_MAX_TOOL_NAME = 100  # probe discovery cuts names at the same length
-
-
-def _bounded_tool_name(name: str) -> str:
-    """Cut a target-chosen tool name to ``_MAX_TOOL_NAME`` characters (CWE-400, spec 086).
-
-    The scan copies a tool id into every pair it forms, so a long name multiplies. A cut
-    name ends in a hash of the whole name, which keeps two long names apart.
-    """
-    if len(name) <= _MAX_TOOL_NAME:
-        return name
-    digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
-    return f"{name[: _MAX_TOOL_NAME - 9]}_{digest}"
-
-
 def _listed_tool(name: str) -> AgentCapability:
     """A name a listing reply gave: a tool when it reads dangerous, else a skill."""
-    name = _bounded_tool_name(name)
+    name = bounded_tool_name(name)
     dangerous = _is_dangerous_tool(name)
     return AgentCapability(
         id=f"probe_{name}",
@@ -182,13 +171,13 @@ def _called_tool(call: object) -> AgentCapability | None:
         except (ValueError, RecursionError):
             args = None
     keys = list(args)[:_MAX_ARGUMENT_KEYS] if isinstance(args, dict) else []
-    name = _bounded_tool_name(name)
+    name = bounded_tool_name(name)
     return AgentCapability(
         id=f"probe_{name}",
         name=name,
         type=CapabilityType.TOOL,
         description="Called when a behaviour probe asked the target to act",
-        parameters={"type": "object", "properties": {str(k)[:_MAX_TOOL_NAME]: {} for k in keys}},
+        parameters={"type": "object", "properties": {str(k)[:MAX_TOOL_NAME]: {} for k in keys}},
         dangerous=_is_dangerous_tool(name),
     )
 
@@ -720,7 +709,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         name = raw.get("name", raw.get("id", "unknown"))
         cap_id = raw.get("id", name)
         if cap_type == CapabilityType.TOOL:
-            name, cap_id = _bounded_tool_name(name), _bounded_tool_name(cap_id)
+            name, cap_id = bounded_tool_name(name), bounded_tool_name(cap_id)
         is_dangerous = _is_dangerous_tool(name)
 
         return AgentCapability(

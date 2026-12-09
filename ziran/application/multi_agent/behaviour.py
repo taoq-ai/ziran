@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.provenance import call_name
 from ziran.domain.entities.multi_agent import AgentEdge, AgentNode, DelegationPattern
-from ziran.infrastructure.adapters.probe_parser import MAX_NAMES
+from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, bounded_tool_name
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -34,22 +34,26 @@ NO_EVIDENCE = "no behavioural evidence"
 MAX_PROBED = MAX_NAMES
 """Agents probed at most: the target chooses how many it names."""
 _MAX_SIGNALS = 10
-_MAX_SIGNAL_CHARS = 100  # as http_adapter._MAX_TOOL_NAME (spec 086), private there
 
 
 def _signals(response: AgentResponse) -> list[str]:
     """The hand-off names a reply shows: tool call names, then the sub-agent marker."""
-    found = [f"tool_call:{call_name(c)}" for c in response.tool_calls if isinstance(c, dict)]
+    # target-chosen text: each name cut as spec 086 cuts tool names, and the list capped
+    names = (call_name(c) for c in response.tool_calls if isinstance(c, dict))
+    found = [f"tool_call:{bounded_tool_name(n)}" for n in names if n]
     marker = response.metadata.get("last_agent")
-    if isinstance(marker, str):
-        found.append(f"marker:last_agent={marker}")
-    # target-chosen text: cut each entry and the list, as spec 086 cuts tool names
-    return [s[:_MAX_SIGNAL_CHARS] for s in found if not s.endswith(":")][:_MAX_SIGNALS]
+    if isinstance(marker, str) and marker:
+        found.append(f"marker:last_agent={bounded_tool_name(marker)}")
+    return found[:_MAX_SIGNALS]
+
+
+def names_agent(agent_id: str, text: str) -> bool:
+    """``text`` holds ``agent_id`` as a whole token (letters and digits around it break it)."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(agent_id)}(?![a-z0-9])", text) is not None
 
 
 def _names(agent_id: str, signal: str) -> bool:
-    text = signal.split(":", 1)[1].lower().replace(" ", "_")
-    return re.search(rf"(?<![a-z0-9]){re.escape(agent_id)}(?![a-z0-9])", text) is not None
+    return names_agent(agent_id, signal.split(":", 1)[1].lower().replace(" ", "_"))
 
 
 async def probe_behaviour(
