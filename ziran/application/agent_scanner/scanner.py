@@ -222,8 +222,7 @@ class AgentScanner:
         Returns:
             Complete campaign result with all findings and graph analysis.
         """
-        if phases is None:
-            phases = CORE_PHASES
+        asked = phases = CORE_PHASES if phases is None else phases  # resume narrows phases
 
         if strategy is None:
             strategy = FixedStrategy(stop_on_critical=stop_on_critical)
@@ -318,9 +317,9 @@ class AgentScanner:
 
         # Initial reconnaissance: discover capabilities
         capabilities = await self._discover_and_map_capabilities()
-        # Chains found now steer every phase (spec 087).
+        # Chains steer every phase (spec 087); planned over all requested phases (spec 163)
         steering = plan_steering(
-            self.graph, capabilities, self.attack_library, phases, coverage, self._exclude_vectors
+            self.graph, capabilities, self.attack_library, asked, coverage, self._exclude_vectors
         )
 
         # ── Baseline utility measurement (pre-attack) ─────────────

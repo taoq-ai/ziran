@@ -109,13 +109,16 @@ def attempts(
     """Set each chain's ``attempt`` from the vectors aimed at it (spec 163).
 
     The counts and the estimate are the ones ``replan`` ranks with, so after the last phase
-    they are the planner's last. A chain no target matches (tools and vulnerability type) is
-    not attempted and has no estimate.
+    they are the planner's last. A chain no target matches (tools, vulnerability type and
+    agent, the analyzer's key) is not attempted and has no estimate; two agents with one chain
+    each keep their own status.
     """
     wins, losses = tally(results)
-    aimed = {(tuple(t.tools), t.vulnerability_type): t.vector_ids for t in targets}
+    aimed: dict[tuple[tuple[str, ...], str, object], list[str]] = {}
+    for t in targets:  # merged per key, so a success is never dropped
+        aimed.setdefault((tuple(t.tools), t.vulnerability_type, t.agent), []).extend(t.vector_ids)
     for chain in chains:
-        ids = aimed.get((tuple(chain.tools), chain.vulnerability_type))
+        ids = aimed.get((tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent")))
         tried = [v for v in ids or () if wins[v] or losses[v]]
         s = sum(wins[v] for v in tried)
         f = sum(losses[v] for v in tried)

@@ -227,6 +227,10 @@ class ChainTarget(BaseModel):
     vulnerability_type: str
     vector_ids: list[str] = Field(description="Vectors chosen for the chain, in run order")
     ran: list[str] = Field(default_factory=list, description="Chosen vectors that have a result")
+    agent: str | None = Field(
+        default=None,
+        description="The chain's agent (evidence.agent); two agents keep a target each",
+    )
 
 
 class CampaignResult(BaseModel):
@@ -306,10 +310,12 @@ class CampaignResult(BaseModel):
     @classmethod
     def _valid_attempts(cls, chains: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A chain's ``attempt`` (spec 163) must validate: an unknown status fails closed."""
-        for chain in chains:
-            if chain.get("attempt") is not None:
-                ChainAttempt.model_validate(chain["attempt"])
-        return chains
+        return [  # stored as validated, so a renderer never meets a coerced value
+            c
+            if c.get("attempt") is None
+            else {**c, "attempt": ChainAttempt.model_validate(c["attempt"]).model_dump()}
+            for c in chains
+        ]
 
     @property
     def unmeasured_vectors(self) -> list[str]:

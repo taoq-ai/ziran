@@ -105,7 +105,7 @@ After the campaign, each chain in `dangerous_tool_chains` carries an `attempt` (
 - `vectors_tried`: the aimed vectors with a measured result;
 - `estimate`: the planner's last success estimate, `null` when no vector was aimed at the chain.
 
-The terminal, Markdown and HTML reports show each chain's status, and their summaries count the chains per status (`metadata.chain_status` in the JSON). A chain the final analysis finds but discovery did not has no vectors aimed at it, so it reads `not_attempted`.
+The terminal, Markdown and HTML reports show each chain's status, and their summaries count the chains per status (`metadata.chain_status` in the JSON). A chain matches its vectors by tools, vulnerability type and agent, so two agents with the same chain each keep their own status. A resumed campaign plans over every requested phase, so its statuses match an uninterrupted run. A chain the final analysis finds but discovery did not has no vectors aimed at it, so it reads `not_attempted`.
 
 ## Python API
 

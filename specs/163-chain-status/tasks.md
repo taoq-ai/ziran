@@ -13,3 +13,10 @@ Base: `origin/develop` at `61d7ecdb`. Branch `feat/163-chain-status`. Test first
   row and Status column. Green: 18 passed.
 - [x] T005 Docs: the chain status paragraph in `docs/concepts/adaptive-campaigns.md`.
 - [x] T006 Ruff, format and mypy (no extras) clean; the unit suite and mutants (counts in the PR).
+- [x] T007 Gate round 1 (`ba48941`: arch, security, quality FIX). Tests first, red: two agents
+  (no `ChainTarget.agent`), a coerced estimate, and the resume test through `run_campaign`
+  (1 failed on the old `scanner.py`). Fixes: `ChainTarget.agent` and the (tools, type, agent)
+  join with targets merged per key; steering planned over every requested phase; the validator
+  stores the validated attempt. New tests: one measured failure, HTML escaping, mixed chains in
+  HTML, the Markdown pipe escape, the terminal Status header, extra key, negative estimate,
+  `attempt: false`, merged targets. 31 passed.

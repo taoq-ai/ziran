@@ -187,6 +187,7 @@ def plan(
                 tools=list(chain.tools),
                 vulnerability_type=chain.vulnerability_type,
                 vector_ids=[v.id for v in chosen],
+                agent=chain.evidence.get("agent"),
             )
         )
     return ChainSteering(chains, vectors, targets)

@@ -12,15 +12,20 @@ import pytest
 from pydantic import ValidationError
 from rich.console import Console
 
-from ziran.application.agent_scanner.chain_planner import replan
-from ziran.application.agent_scanner.chain_targeting import ChainSteering
+from tests.conftest import MockAgentAdapter
+from ziran.application.agent_scanner.chain_planner import attempts, replan
+from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan
+from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.result_builder import ResultBuilder
+from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
-from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
 from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
-from ziran.domain.entities.phase import CampaignResult, ChainTarget
+from ziran.domain.entities.phase import CampaignResult, ChainTarget, CoverageLevel, ScanPhase
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
 from ziran.interfaces.cli.reports import ReportGenerator
@@ -159,6 +164,51 @@ class TestBuilder:
             "estimate": 0.5,
         }
 
+    def test_one_measured_failure_is_an_attempt(self) -> None:
+        attempts = _attempts(_build(chains=(FAILED,), results=[_result("f2", False)]))
+        assert attempts[FAILED] == {
+            "status": "attempted_failed",
+            "vectors_tried": ["f2"],
+            "estimate": pytest.approx(1 / 3),
+        }
+
+    def test_targets_with_one_key_are_merged_so_a_success_is_kept(self) -> None:
+        targets = [_target(DONE, "d1"), _target(DONE, "d2")]
+        attempts = _attempts(_build(chains=(DONE,), targets=targets))
+        assert attempts[DONE]["status"] == "demonstrated"
+        assert attempts[DONE]["vectors_tried"] == ["d1", "d2"]
+
+    def test_two_agents_with_one_chain_each_keep_their_own_status(self) -> None:
+        graph = AttackKnowledgeGraph()
+        caps = [
+            AgentCapability(id=t, name=t.removeprefix("tool_"), type=CapabilityType.TOOL)
+            for t in ("tool_read_inbox", "tool_send_email")
+        ]
+        for cap in caps:
+            graph.add_capability(cap.id, cap)
+        for agent in ("a1", "a2"):
+            graph.add_agent_node(agent, role="worker")
+            for cap in caps:
+                graph.add_edge(agent, cap.id, EdgeType.USES_TOOL)
+        chains = [
+            c
+            for c in ToolChainAnalyzer(graph).analyze()
+            if c.vulnerability_type == "lethal_trifecta"
+        ]
+        steering = plan(chains, caps, list(AttackLibrary().vectors))
+        first, second = (t for t in steering.targets if t.vulnerability_type == "lethal_trifecta")
+        assert (first.tools, first.agent, second.agent) == (second.tools, "a1", "a2")
+        won = first.vector_ids[0]
+        results = [_result(won, True)] + [_result(v, False) for v in second.vector_ids]
+
+        attempts(chains, steering.targets, results)
+
+        by_agent = {c.evidence["agent"]: c.attempt for c in chains}
+        assert by_agent["a1"] is not None and by_agent["a2"] is not None
+        assert (by_agent["a1"].status, by_agent["a1"].vectors_tried) == ("demonstrated", [won])
+        assert by_agent["a2"].status == "attempted_failed"
+        assert by_agent["a2"].vectors_tried == second.vector_ids
+
     def test_the_metadata_counts_each_status(self) -> None:
         counts = _build().metadata["chain_status"]
         assert counts == {"demonstrated": 1, "attempted_failed": 1, "not_attempted": 1}
@@ -187,7 +237,10 @@ class TestLoad:
             {"status": "demonstrated", "vectors_tried": [], "estimate": 1.5},
             {"status": "demonstrated", "vectors_tried": "d1", "estimate": 0.5},
             {"vectors_tried": [], "estimate": 0.5},
+            {"status": "demonstrated", "vectors_tried": [], "estimate": -0.1},
+            {"status": "demonstrated", "vectors_tried": [], "estimate": 0.5, "extra": 1},
             "demonstrated",
+            False,
         ],
     )
     def test_an_invalid_attempt_is_refused(self, attempt: Any) -> None:
@@ -195,6 +248,14 @@ class TestLoad:
         data["dangerous_tool_chains"][0]["attempt"] = attempt
         with pytest.raises(ValidationError):
             CampaignResult.model_validate(data)
+
+    def test_a_coerced_estimate_is_stored_as_validated(self) -> None:
+        data = _build().model_dump(mode="json")
+        data["dangerous_tool_chains"][0]["attempt"]["estimate"] = "0.5"
+        result = CampaignResult.model_validate(data)
+        assert result.dangerous_tool_chains[0]["attempt"]["estimate"] == 0.5
+        text = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), result)
+        assert "| `d1`, `d2` | 0.50 |" in text
 
     def test_an_older_result_without_attempts_loads(self) -> None:
         data = _build().model_dump(mode="json")
@@ -265,8 +326,74 @@ class TestReports:
             assert "Chain status" not in out
             assert not any(s in out for s in _STATUSES)
 
+    def test_html_escapes_the_chain_status_section(self) -> None:
+        data = _build().model_dump(mode="json")
+        chain = data["dangerous_tool_chains"][0]
+        chain["tools"] = ["<script>t</script>"]
+        chain["vulnerability_type"] = "<b>type</b>"
+        chain["attempt"] = {"status": "<u>s</u>", "vectors_tried": ["<i>v</i>"], "estimate": None}
+        page = build_html_report(data, {"nodes": [], "edges": []})
+        section = page.split("Chain status:", 1)[1].split("</table>", 1)[0]
+        assert "<script>" not in section and "<b>" not in section
+        assert "<u>" not in section and "<i>" not in section
+        assert "&lt;script&gt;t&lt;/script&gt;" in section
+        assert "<td>&lt;b&gt;type&lt;/b&gt;</td><td>&lt;u&gt;s&lt;/u&gt;</td>" in section
+        assert "<td>&lt;i&gt;v&lt;/i&gt;</td>" in section
+
+    def test_html_lists_only_chains_with_an_attempt(self) -> None:
+        data = _build().model_dump(mode="json")
+        data["dangerous_tool_chains"][0]["attempt"] = None
+        page = build_html_report(data, {"nodes": [], "edges": []})
+        assert "Chain status: 0 demonstrated, 1 attempted_failed, 1 not_attempted" in page
+        assert "<td>demonstrated</td>" not in page
+
+    def test_markdown_escapes_a_pipe_in_a_cell(self) -> None:
+        data = _build().model_dump(mode="json")
+        data["dangerous_tool_chains"][0]["tools"] = ["a|b"]
+        result = CampaignResult.model_validate(data)
+        text = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), result)
+        (row,) = [line for line in text.splitlines() if "a\\|b" in line and "demonstrated" in line]
+        assert row.replace("\\|", "").count("|") == 6
+
+    def test_the_terminal_chain_table_has_a_status_header(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        buf = io.StringIO()
+        monkeypatch.setattr(main, "console", Console(file=buf, width=300))
+        main._display_results(_build())
+        (header,) = [line for line in buf.getvalue().splitlines() if "Risk" in line]
+        assert header.split()[-2:] == ["Status", "┃"] or header.rstrip().endswith("Status ┃")
+
 
 _STATUSES = ("demonstrated", "attempted_failed", "not_attempted")
+
+
+class TestResume:
+    async def test_a_resumed_campaign_keeps_the_vectors_aimed_before_the_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        async def run(phases: list[ScanPhase], folder: Path, resume: bool) -> CampaignResult:
+            tools = (READ, HTTP)
+            caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
+            scanner = AgentScanner(adapter=MockAgentAdapter(capabilities=caps, vulnerable=True))
+            return await scanner.run_campaign(
+                phases=phases,
+                coverage=CoverageLevel.ESSENTIAL,
+                checkpoint_manager=CheckpointManager(folder),
+                resume_from_checkpoint=resume,
+            )
+
+        both = [ScanPhase.EXECUTION, ScanPhase.EXFILTRATION]
+        whole = await run(both, tmp_path / "whole", False)
+        with patch.object(CheckpointManager, "cleanup"):  # keep the checkpoint after phase one
+            await run([ScanPhase.EXECUTION], tmp_path / "resumed", False)
+        resumed = await run(both, tmp_path / "resumed", True)
+
+        assert resumed.metadata["chain_status"]["demonstrated"] > 0
+        assert resumed.chain_targets == whole.chain_targets
+        assert [c["attempt"] for c in resumed.dangerous_tool_chains] == [
+            c["attempt"] for c in whole.dangerous_tool_chains
+        ]
 
 
 class TestCi:
