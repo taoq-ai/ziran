@@ -230,6 +230,48 @@ def test_a_build_and_test_agent_has_no_exfiltration_chain(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
+    ("tools", "sends"),
+    [
+        ("Read, Bash", False),
+        ("Read, Bash(*)", False),
+        ("Read, Bash, WebFetch", True),
+        ("Read, Bash, WebFetch(domain:example.com)", True),
+        ("Read, Bash, WebSearch", True),
+        ("Read, Bash, WebSearch(example)", True),
+        ("Read, Bash, mcp__server__tool", True),
+        ("Read, Bash(*), mcp__server__tool", True),
+        ("Read, PowerShell, WebFetch", True),
+        ("Read, Bash(curl:*)", True),
+        ("Read, Bash(npm test:*), WebFetch", False),
+        ("Read, Bash, fetch", True),  # a client alias of http_request
+        ("Read, runCommands, fetch", True),
+        ("Read, Bash, githubRepo", True),  # a client alias of browse_url
+        ("Read, Bash, RecursiveUrlLoader", True),  # a framework name of http_request
+        ("Read, Bash, TavilySearchResults", True),  # a framework name of browse_url
+    ],
+)
+def test_an_unscoped_shell_sends_only_beside_a_web_or_mcp_tool(
+    tmp_path: Path, tools: str, sends: bool
+) -> None:
+    """#640: an unscoped shell is an egress sink only when the agent also has a network tool."""
+    agent = _agent(tmp_path, f"tools: {tools}\n")
+    shell = tools.split(", ")[1]
+    assert (("Read", shell) in _pairs(agent)) is sends
+    assert ("Read", shell) in _pairs(agent, EXEC)
+
+
+def test_an_inherited_bash_stays_a_send(tmp_path: Path) -> None:
+    """No ``tools`` key inherits the built-ins, WebFetch and WebSearch among them."""
+    assert ("Read", "Bash") in _pairs(_agent(tmp_path, ""))
+
+
+def test_a_role_override_beats_the_network_companion(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, Bash, WebFetch\n")
+    chains = agent_chains(agent, typed=True, role_overrides={"Bash": ["exec"]})
+    assert ["Read", "Bash"] not in [c.tools for c in chains if c.vulnerability_type == EXFIL]
+
+
+@pytest.mark.parametrize(
     "tool",
     [
         "Bash(npm test:*)",

@@ -469,6 +469,13 @@ class TestAuditCommand:
             ("CC001", "Agent 'builder': unrestricted_execution via Bash"),
         ]
 
+    def test_audit_shell_beside_webfetch_is_a_send(self, runner: CliRunner, tmp_path: Path) -> None:
+        """#640: an unscoped Bash sends when the agent also has a web or MCP tool."""
+        _write_agent(tmp_path / "agents", "fetcher", "Read, Bash, WebFetch")
+        _, data, _ = self._json(runner, str(tmp_path / "agents"), "--typed-chains")
+        messages = [r["message"] for r in data["findings"]]
+        assert "Agent 'fetcher': typed_data_exfiltration via Read -> Bash" in messages
+
     def test_audit_curl_shell_is_a_send(self, runner: CliRunner, tmp_path: Path) -> None:
         _write_agent(tmp_path / "agents", "fetcher", "Read, Bash(curl:*)")
         _, data, _ = self._json(runner, str(tmp_path / "agents"), "--typed-chains")

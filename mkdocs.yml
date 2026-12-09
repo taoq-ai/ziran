@@ -89,7 +89,7 @@ nav:
     - Framework Adapters: guides/adapters.md
     - "Migration: Evidence Rule": migration/evidence-rule.md
     - "Migration: Inherited Tool Sets": migration/recall-gaps.md
-    - "Migration: Unscoped Shell Is No Send": migration/shell-send.md
+    - "Migration: Unscoped Shell Sends Only Beside a Web or MCP Tool": migration/shell-send.md
     - "Migration: OWASP LLM 2025 ids": migration/owasp-2025.md
   - Reference:
     - CLI Reference: reference/cli.md

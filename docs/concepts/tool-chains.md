@@ -89,8 +89,11 @@ With typed chains (`ziran audit --typed-chains`), a shell scoped to a send comma
 role beside execution: `Bash` or `PowerShell` scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`,
 bare `git` or `npm`, or `npm run`. So `Read -> Bash(curl:*)` is a `typed_data_exfiltration` chain. An
 unscoped shell (`Bash`, `Bash(*)`, `PowerShell`, or another client's shell name such as `runCommands`)
-and a shell scoped to another command (`Bash(npm test:*)`, `Bash(git status:*)`) stay execution only:
-`Read -> Bash` is a `typed_untrusted_execution` chain and no exfiltration chain. `WebSearch` is egress too (its
+takes the egress role only when the same agent also has a web or MCP tool: an `mcp__` tool, `WebFetch` or
+`WebSearch` (scoped or not), or a tool that maps to `http_request` or `browse_url`. So `Read, Bash, WebFetch`
+gives `Read -> Bash` as a `typed_data_exfiltration` chain, while `Read, Bash` gives only a
+`typed_untrusted_execution` chain. A shell scoped to another command (`Bash(npm test:*)`,
+`Bash(git status:*)`) stays execution only. `WebSearch` is egress too (its
 query carries data out), and so is a tool that publishes an issue or a comment
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.

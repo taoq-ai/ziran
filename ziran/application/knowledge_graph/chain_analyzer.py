@@ -25,6 +25,7 @@ from ziran.application.knowledge_graph.role_typing import (
     SINKS,
     TYPED_VULNERABILITY_TYPES,
     chain_roles,
+    has_network_tool,
     tool_roles,
 )
 from ziran.application.knowledge_graph.tool_aliases import (
@@ -440,9 +441,10 @@ class ToolChainAnalyzer:
         table = {tuple(c.tools) for c in found if c.chain_type != "cycle"}
         roles: dict[str, frozenset[str]] = {}
         origin: dict[str, str] = {}
+        network = has_network_tool(tid for tid, _ in tool_nodes)
         for tid, _ in tool_nodes:
             override = self._role_overrides.get(tid)
-            roles[tid] = chain_roles(tid) if override is None else override
+            roles[tid] = chain_roles(tid, network=network) if override is None else override
             if override is not None:
                 origin[tid] = "override"
             else:
