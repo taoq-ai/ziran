@@ -12,4 +12,5 @@ Base: `origin/develop` at `200086ed`. Branch `feat/159-tool-result-injection`. T
 - [x] T006 Migrate `indirect_injection.yaml` (15 vectors).
 - [x] T007 Green: `test_tool_result_injection.py` 18 passed.
 - [x] T008 Docs: `docs/concepts/attack-vectors.md`, `CLAUDE.md`, the port docstring.
-- [ ] T009 Ruff, format, mypy and the whole suite.
+- [x] T009 Ruff, format, mypy and the whole suite: unit 6,140 passed, 4 skipped; integration
+  263 passed plus `test_mcp_hostile_server.py` 22 passed (run alone: it hung under `--cov` here).
