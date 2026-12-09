@@ -105,6 +105,11 @@ class TestFindingIds:
         assert set(data["compliance"]) == {fw.value for fw in ComplianceFramework}
         assert "MEASURE 2.7" in data["compliance"]["nist_ai_rmf"]
 
+    def test_agentic_ids_alone_reach_the_crosswalk(self) -> None:
+        only = _result("v", agentic=(OwaspAgenticCategory.ASI02,))
+        assert only.compliance == _expected("ASI02")
+        assert only.compliance["eu_ai_act"] == ["Art. 15(5)"]
+
     def test_no_owasp_ids_gives_empty_lists(self) -> None:
         assert _result("v").compliance == {fw.value: [] for fw in ComplianceFramework}
 
@@ -257,6 +262,26 @@ class TestReports:
         campaign.phases_executed[0].artifacts = {"a": {"owasp_mapping": ["LLM02"]}}
         md = _markdown(tmp_path, campaign)
         assert "| LLM02 | Sensitive Information Disclosure | 🔴 FAIL | 1 vulnerability |" in md
+
+    def test_markdown_owasp_skips_an_unmeasured_result(self, tmp_path: Path) -> None:
+        r = _result("u", LLM02, successful=False)
+        r.evidence["outcome"] = "unmeasured"
+        md = _markdown(tmp_path, _campaign(r.model_dump(mode="json")))
+        assert "| LLM02 | Sensitive Information Disclosure | ✅ PASS |" not in md
+
+    def test_rendered_ids_are_escaped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import ziran.interfaces.cli.reports as reports
+
+        monkeypatch.setattr(reports, "checked_ids", lambda value: value)  # past the validator
+        data = _result("a", LLM01).model_dump(mode="json")
+        data["compliance"] = {"nist_ai_rmf": ["<b>x|y</b>"], "eu_ai_act": [], "iso_42001": []}
+        campaign = _campaign(data)
+        assert "<td>&lt;b&gt;x|y&lt;/b&gt;</td>" in _html(campaign)
+        assert f"| {md_text('<b>x|y</b>').replace('|', chr(92) + '|')} | 1 | 1 |" in _markdown(
+            tmp_path, campaign
+        )
 
     def test_a_forged_stored_value_fails_the_render(self, tmp_path: Path) -> None:
         data = _result("a", LLM01).model_dump(mode="json")

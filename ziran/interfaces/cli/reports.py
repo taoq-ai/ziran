@@ -513,7 +513,8 @@ class ReportGenerator:
                     "| Id | Vectors tested | Findings |",
                     "|----|---------------:|---------:|",
                 ]
-                lines += [f"| {_md_text(i)} | {t} | {f} |" for i, t, f in rows]
+                cells = [(_md_text(i).replace("|", "\\|"), t, f) for i, t, f in rows]
+                lines += [f"| {i} | {t} | {f} |" for i, t, f in cells]
                 lines.append("")
 
         # MITRE ATLAS Coverage Summary — mirrors OWASP structure, grouped by tactic.
