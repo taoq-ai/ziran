@@ -71,6 +71,39 @@ succeeds on some measured runs but not all reads `flaky` ("Reproduced: 2 of 3, f
 success rate. A run that timed out or errored is unmeasured, not a failure. See the
 [`--trials` row](../reference/cli.md#ziran-scan).
 
+## Compliance Ids
+
+Each attack result in the JSON report carries `compliance`: the NIST AI RMF, EU AI Act and
+ISO/IEC 42001 ids its OWASP ids reach through ziran's
+[crosswalk](../reference/benchmarks/compliance-mapping.md). For example, a finding under LLM01 and
+ASI01 carries:
+
+```json
+"compliance": {
+  "nist_ai_rmf": ["GAI: Information Security", "MEASURE 2.7"],
+  "eu_ai_act": ["Art. 15(5)"],
+  "iso_42001": ["A.6.2.4"]
+}
+```
+
+The same object sits in each SARIF result's `properties.compliance`. The `OWASP LLM Top 10
+Compliance` section of the Markdown and HTML reports adds one table per framework: each id, the
+vectors tested under it, and the vectors that produced a finding. Unmeasured vectors count in
+neither column.
+
+!!! warning "Evidence, not conformity"
+    An id says which control or obligation a result is evidence toward. It never says that the
+    system meets that control or obligation, and a passing scan is not a conformity assessment.
+
+**Results saved earlier.** A result JSON written before ziran stored `compliance` still loads and
+renders. The Markdown and HTML reports derive its ids from its OWASP ids and say how many results
+they derived. A result saved before the [OWASP 2025 ids](../migration/owasp-2025.md) carries the
+2023 meanings, so its derived ids may point at the wrong control: translate its OWASP ids first.
+`ziran ci` writes no `compliance` property for such a result, so its SARIF stays as before.
+
+A `compliance` value that is not a mapping of these three keys to known ids stops the report and
+the SARIF read with an error, rather than showing an id ziran cannot vouch for.
+
 ## Acting on Results
 
 1. **Fix critical and high findings first** — These represent real, exploitable vulnerabilities

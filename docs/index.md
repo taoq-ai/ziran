@@ -70,7 +70,7 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 | A2A protocol support | Yes | -- | -- | -- | -- | -- |
 | MCP protocol support | Yes | Partial | Yes | -- | -- | -- |
 | Encoding/obfuscation attacks | Yes (8) | Yes (12+) | -- | -- | -- | -- |
-| Industry compliance plugins | -- | Yes (46) | -- | -- | -- | -- |
+| Industry compliance plugins | [NIST AI RMF, EU AI Act, ISO/IEC 42001 ids](guides/interpreting-results.md#compliance-ids) | Yes (46) | -- | -- | -- | -- |
 | Streaming (SSE/WebSocket) | Yes | -- | -- | -- | -- | -- |
 | CI/CD quality gate | Yes | Yes | -- | -- | -- | -- |
 | License | FSL-1.1-ALv2 (source-available) | MIT | Partial | Apache-2.0 | MIT | MIT |
