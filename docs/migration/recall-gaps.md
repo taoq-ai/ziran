@@ -16,8 +16,8 @@
   that publishes an issue or a comment take the egress role. Some other clients' names for the built-ins
   (`runCommands`, `run_command`, `grep`, `fetch` and others) add the built-in's roles to their own.
 
-Spec 167 later narrowed the shell rule: an unscoped shell is no longer a send. See
-[Migration: an unscoped shell is no send](shell-send.md).
+Spec 167 later narrowed the shell rule: an unscoped shell is a send only beside a web or MCP tool. See
+[Migration: an unscoped shell sends only beside a web or MCP tool](shell-send.md).
 
 ## What you will see
 
@@ -26,7 +26,7 @@ Spec 167 later narrowed the shell rule: an unscoped shell is no longer a send. S
   agent had none.
 - With `--typed-chains`, an agent with `Read` and `WebSearch`, or a shell scoped to a send command such as
   `Bash(curl:*)`, gets a `typed_data_exfiltration` row. Since spec 167, `Read` with an unscoped `Bash` or `PowerShell`
-  gets only a `typed_untrusted_execution` row.
+  gets only a `typed_untrusted_execution` row unless the agent also has a web or MCP tool.
 - An agent whose `disallowedTools` is ignored gets a `CC000` row (high).
 
 ## What to do

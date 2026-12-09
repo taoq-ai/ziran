@@ -16,3 +16,11 @@
 
 - [x] T004 Concepts, CLI reference and a migration page; no evaluation figures.
 - [x] T005 ruff check, ruff format, mypy, the unit suite; the repro through the CLI at the head.
+
+## Phase 4: the web or MCP companion (#640 decision)
+
+- [x] T006 Tests for the companion cases in `tests/unit/test_recall_gaps.py` and
+  `tests/unit/test_cli_main.py`; run them red.
+- [x] T007 `has_network_tool` and `chain_roles(network=)`; `ToolChainAnalyzer` passes the flag;
+  run the tests green.
+- [x] T008 Spec, concepts, CLI reference, migration pages; ruff, mypy and the unit suite.
