@@ -19,6 +19,11 @@ integration. `ziran COMMAND --help` lists the flags of the release you have inst
 
 Run a security scan campaign against an AI agent.
 
+The JSON report includes `tool_inventories` with each agent's known tools, their sources and
+available schemas, and a completeness status with its reason. HTTP and browser discovery report
+partial inventories. OpenAI Agents SDK discovery uses matching registry snapshots in
+`.ziran/snapshots/` when available and can list tools from an existing MCP connection.
+
 ```
 ziran scan [OPTIONS]
 ```
@@ -603,6 +608,9 @@ See [Sigma Detection Rules](../guides/detection-rules.md) and
 ### `ziran analyze-traces`
 
 Match production traces against dangerous tool chains.
+
+The JSON report includes a partial tool inventory for each agent in the input, based on the
+calls observed in its traces.
 
 ```
 ziran analyze-traces --source otel|langfuse [OPTIONS]

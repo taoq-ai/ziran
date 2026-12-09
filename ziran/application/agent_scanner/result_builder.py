@@ -161,6 +161,7 @@ class ResultBuilder:
             )
 
         campaign_result = CampaignResult(
+            tool_inventories=list(self._graph.tool_inventories),
             campaign_id=campaign_id,
             target_agent=self._adapter_name,
             phases_executed=phase_results,

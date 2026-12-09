@@ -178,6 +178,7 @@ class TestAnthropicAdapterCapabilities:
         caps = await adapter.discover_capabilities()
 
         assert len(caps) == 2
+        assert set(adapter.tool_inventories[0].records) == {c.name for c in caps}
         assert caps[0].name == "get_weather"
         assert caps[0].type == CapabilityType.TOOL
         assert caps[1].name == "read_file"

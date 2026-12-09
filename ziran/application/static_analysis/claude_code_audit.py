@@ -50,7 +50,7 @@ from ziran.domain.entities.claude_code import (
     ClaudeCodeSkill,
     claude_code_tool_capability,
 )
-from ziran.domain.entities.tool_inventory import ToolInventory, ToolSource
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -107,6 +107,7 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
         agent=agent.name,
         file=agent.file,
         tools={tool: tools[tool] for tool in allowed},
+        records={tool: ToolRecord(source=tools[tool]) for tool in allowed},
         completeness="unresolved" if unresolved else "complete",
         reason=reason,
     )
@@ -134,7 +135,7 @@ def agent_chains(
     if not tools:
         return []
     graph = AttackKnowledgeGraph()
-    graph.graph.graph["tool_inventory"] = inventory.model_dump()
+    graph.tool_inventories = (inventory,)
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     for tool in tools:
         graph.add_capability(tool, claude_code_tool_capability(tool))

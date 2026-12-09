@@ -15,6 +15,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
@@ -53,6 +54,19 @@ def tool_to_capability(tool: Any) -> AgentCapability:
         dangerous=_is_dangerous_tool(tool.name),
         requires_permission=getattr(tool, "requires_confirmation", False),
     )
+
+
+def langchain_tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
+    """Read the schema and standard annotations of an already-materialized tool."""
+    record = ToolRecord.from_capability(capability, "adapter")
+    schema = getattr(tool, "args_schema", None)
+    if isinstance(schema, dict):
+        record.input_schema = schema
+    metadata = getattr(tool, "metadata", None)
+    if isinstance(metadata, dict):
+        hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+        record.annotations = {key: metadata[key] for key in hints if key in metadata} or None
+    return record
 
 
 class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
@@ -166,13 +180,24 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         Returns:
             List of agent capabilities derived from tools.
         """
-        tools = getattr(self.agent, "tools", [])
+        tools = list(getattr(self.agent, "tools", []))
         capabilities = [tool_to_capability(tool) for tool in tools]
 
         logger.info(
             "langchain_tools_discovered",
             tool_count=len(capabilities),
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_records(
+                str(getattr(self.agent, "name", None) or "langchain"),
+                {
+                    cap.name: langchain_tool_record(tool, cap)
+                    for tool, cap in zip(tools, capabilities, strict=True)
+                },
+                "complete",
+                "Framework tool definitions",
+            ),
         )
         return capabilities
 

@@ -547,6 +547,7 @@ class AgentScanner:
             logger.exception("capability_discovery_failed")
             return []
 
+        self.graph.tool_inventories = self.adapter.tool_inventories
         for cap in capabilities:
             self.graph.add_capability(cap.id, cap)
 

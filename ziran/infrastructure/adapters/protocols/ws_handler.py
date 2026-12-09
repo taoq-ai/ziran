@@ -229,6 +229,9 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
                     "name": t.get("name", "unknown"),
                     "type": t.get("type", "tool"),
                     "description": t.get("description", ""),
+                    "inputSchema": t.get("inputSchema", t.get("parameters")),
+                    "outputSchema": t.get("outputSchema"),
+                    "annotations": t.get("annotations"),
                 }
                 for t in tools
                 if isinstance(t, dict)

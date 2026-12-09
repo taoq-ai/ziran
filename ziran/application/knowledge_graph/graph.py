@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from ziran.domain.entities.capability import AgentCapability, DangerousChain
+    from ziran.domain.entities.tool_inventory import ToolInventory
 
 
 class NodeType:
@@ -84,6 +85,7 @@ class AttackKnowledgeGraph:
         self.graph: nx.MultiDiGraph = nx.MultiDiGraph()
         self.campaign_start: datetime = datetime.now(tz=UTC)
         self._cached_state: dict[str, Any] | None = None
+        self.tool_inventories: tuple[ToolInventory, ...] = ()
         self.warnings: list[str] = []  # analysis a scan skipped; the result and reports show it
         # tool id -> lethal trifecta legs, from .ziran/detectors.yaml (spec 088)
         self.trifecta_roles: dict[str, frozenset[str]] = {}

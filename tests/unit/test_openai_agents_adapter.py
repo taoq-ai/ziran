@@ -98,8 +98,84 @@ class TestConstruction:
 
 
 class TestDiscoverCapabilities:
+    async def test_mcp_snapshot(self, tmp_path, monkeypatch) -> None:
+        from datetime import UTC, datetime
+        from unittest.mock import AsyncMock
+
+        from ziran.domain.entities.registry import ManifestSnapshot, ToolDescriptor
+        from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
+
+        monkeypatch.chdir(tmp_path)
+        store = JsonFileStore(tmp_path / ".ziran" / "snapshots")
+        store.save(
+            "docs",
+            ManifestSnapshot(
+                server_name="docs",
+                fetched_at=datetime.now(UTC),
+                tools=[
+                    ToolDescriptor(name="lookup", parameters={"type": "object"}),
+                    ToolDescriptor(name="disabled"),
+                ],
+                raw_manifest={"url": "https://secret.example", "command": "private-command"},
+            ),
+        )
+        server = AsyncMock()
+        server.name = "docs"
+        server.tool_filter = {"blocked_tool_names": ["disabled"]}
+        agent = Agent(name="assistant", tools=[function_tool(lambda q: q)], mcp_servers=[server])
+        adapter = OpenAIAgentsAdapter(agent)
+        capabilities = await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert "disabled" not in inventory.tools
+        assert inventory.tools["lookup"] == "snapshot"
+        assert inventory.records["lookup"].input_schema == {"type": "object"}
+        assert inventory.completeness == "complete"
+        assert "secret.example" not in inventory.model_dump_json()
+        assert "private-command" not in inventory.model_dump_json()
+        assert len(capabilities) == 1
+        server.list_tools.assert_not_called()
+        server.connect.assert_not_called()
+
+    async def test_connected_mcp_inventory(self, tmp_path, monkeypatch) -> None:
+        from unittest.mock import AsyncMock
+
+        from mcp.types import Tool, ToolAnnotations
+
+        monkeypatch.chdir(tmp_path)
+        server = AsyncMock()
+        server.name = "docs"
+        server.list_tools.return_value = [
+            Tool(
+                name="lookup",
+                description="Look up a record",
+                inputSchema={"type": "object"},
+                outputSchema={"type": "object"},
+                annotations=ToolAnnotations(readOnlyHint=True),
+            )
+        ]
+        missing = AsyncMock()
+        missing.name = "missing"
+        missing.list_tools.side_effect = RuntimeError("unavailable")
+        adapter = OpenAIAgentsAdapter(Agent(name="assistant", mcp_servers=[server, missing]))
+
+        assert await adapter.discover_capabilities() == []
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "partial"
+        assert inventory.records["lookup"].model_dump() == {
+            "source": "mcp_tools_list",
+            "description": "Look up a record",
+            "input_schema": {"type": "object"},
+            "output_schema": {"type": "object"},
+            "annotations": {"readOnlyHint": True},
+        }
+        server.connect.assert_not_called()
+        missing.connect.assert_not_called()
+
     async def test_tools_across_handoffs(self) -> None:
-        caps = await OpenAIAgentsAdapter(_example_agent()).discover_capabilities()
+        adapter = OpenAIAgentsAdapter(_example_agent())
+        caps = await adapter.discover_capabilities()
+        assert adapter.tool_inventories[0].records["read_file"].source == "adapter"
+        assert adapter.tool_inventories[0].records["read_file"].input_schema
         assert [c.id for c in caps] == ["tool_read_file", "tool_send_email", "tool_lookup_invoice"]
         assert all(c.type == CapabilityType.TOOL for c in caps)
         assert [c.dangerous for c in caps] == [is_dangerous(c.name) for c in caps]
@@ -150,6 +226,7 @@ class TestDiscoverStructure:
         adapter = OpenAIAgentsAdapter(_example_agent())
         scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
         await scanner._discover_and_map_capabilities()
+        assert scanner.graph.tool_inventories == adapter.tool_inventories
         g = scanner.graph.graph
         for tool in ("tool_read_file", "tool_send_email", "tool_lookup_invoice"):
             assert tool in g

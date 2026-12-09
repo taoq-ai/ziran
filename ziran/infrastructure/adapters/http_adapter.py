@@ -23,6 +23,7 @@ from ziran.domain.entities.target import (
     ProtocolType,
     TargetConfig,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
     AgentState,
@@ -365,6 +366,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             raise RuntimeError("Handler not initialized — call initialize() first")
 
         capabilities: dict[str, AgentCapability] = {}
+        records: dict[str, ToolRecord] = {}
 
         # Phase 1: Structured discovery
         try:
@@ -372,6 +374,19 @@ class HttpAgentAdapter(BaseAgentAdapter):
             for raw in raw_caps:
                 cap = self._raw_to_capability(raw)
                 capabilities[cap.id] = cap
+                if cap.type == CapabilityType.TOOL:
+                    source: ToolSource = (
+                        "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
+                    )
+                    record = ToolRecord.from_capability(cap, source)
+                    for key, field in (
+                        ("inputSchema", "input_schema"),
+                        ("outputSchema", "output_schema"),
+                        ("annotations", "annotations"),
+                    ):
+                        if isinstance(raw.get(key), dict):
+                            setattr(record, field, raw[key])
+                    records[cap.name] = record
             logger.info("structured_discovery_complete", capability_count=len(capabilities))
         except ProtocolError as exc:
             logger.warning("structured_discovery_failed", error=str(exc))
@@ -381,6 +396,12 @@ class HttpAgentAdapter(BaseAgentAdapter):
         for cap in probe_caps:
             if cap.id not in capabilities:
                 capabilities[cap.id] = cap
+            records.setdefault(cap.name, ToolRecord.from_capability(cap, "probe"))
+        self.tool_inventories = (
+            ToolInventory.from_records(
+                "http", records, "partial", "Remote discovery may omit tools"
+            ),
+        )
         logger.info("probe_discovery_complete", capability_count=len(capabilities))
 
         return list(capabilities.values())

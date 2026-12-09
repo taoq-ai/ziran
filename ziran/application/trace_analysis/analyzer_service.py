@@ -30,6 +30,7 @@ from ziran.application.trace_analysis.alerting import (
     match_predeploy,
 )
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,6 +84,18 @@ def _shell_commands(session: TraceSession, chain: DangerousChain) -> list[str]:
     return commands[:_MAX_COMMANDS]
 
 
+_TRACE_REASON = "Only tool calls observed in traces are known"
+
+
+def _trace_inventory(session: TraceSession) -> ToolInventory:
+    return ToolInventory.from_records(
+        session.agent_name,
+        {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls},
+        "partial",
+        _TRACE_REASON,
+    )
+
+
 class AnalyzerService:
     """Analyze production traces for dangerous tool chains.
 
@@ -110,8 +123,11 @@ class AnalyzerService:
         """Analyze already-ingested *sessions* (see :meth:`analyze`)."""
         all_chains: list[DangerousChain] = []
 
+        tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
-            chains = self._analyze_session(session)
+            inventory = _trace_inventory(session)
+            tools_by_agent.setdefault(session.agent_name, {}).update(inventory.records)
+            chains = self._analyze_session(session, inventory)
             all_chains.extend(chains)
 
         aggregated = self._aggregate_chains(all_chains)
@@ -137,6 +153,10 @@ class AnalyzerService:
         return CampaignResult(
             campaign_id=campaign_id,
             target_agent="trace-analysis",
+            tool_inventories=[
+                ToolInventory.from_records(agent, records, "partial", _TRACE_REASON)
+                for agent, records in tools_by_agent.items()
+            ],
             phases_executed=[phase_result],
             total_vulnerabilities=total_vulns,
             critical_paths=[c.graph_path for c in aggregated],
@@ -200,12 +220,15 @@ class AnalyzerService:
 
         return await dispatch(findings, sinks)
 
-    def _analyze_session(self, session: TraceSession) -> list[DangerousChain]:
+    def _analyze_session(
+        self, session: TraceSession, inventory: ToolInventory | None = None
+    ) -> list[DangerousChain]:
         """Build a temp graph for one session and run chain analysis."""
         if len(session.tool_calls) < 2:
             return []
 
         graph = AttackKnowledgeGraph()
+        graph.tool_inventories = (inventory or _trace_inventory(session),)
 
         # Add tool nodes and CAN_CHAIN_TO edges for consecutive calls
         for i, call in enumerate(session.tool_calls):

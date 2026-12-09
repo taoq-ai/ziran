@@ -1,12 +1,39 @@
 """Tool inventory and the provenance of each tool."""
 
-from typing import Literal
+from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from ziran.domain.entities.capability import AgentCapability
 
 ToolSource = Literal[
     "adapter", "mcp_tools_list", "snapshot", "probe", "trace", "declared", "inherited"
 ]
+Completeness = Literal["complete", "partial", "unresolved"]
+
+
+class ToolRecord(BaseModel):
+    """Reportable metadata for one tool."""
+
+    source: ToolSource
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
+    annotations: dict[str, Any] | None = None
+
+    @classmethod
+    def from_capability(cls, capability: AgentCapability, source: ToolSource) -> ToolRecord:
+        schema = capability.parameters.get("schema", capability.parameters)
+        return cls(
+            source=source,
+            description=capability.description,
+            input_schema=schema if isinstance(schema, dict) and schema else None,
+        )
 
 
 class ToolInventory(BaseModel):
@@ -15,5 +42,42 @@ class ToolInventory(BaseModel):
     agent: str
     file: str | None = None
     tools: dict[str, ToolSource]
-    completeness: Literal["complete", "partial", "unresolved"]
+    completeness: Completeness
     reason: str
+    records: dict[str, ToolRecord] = Field(default_factory=dict)
+
+    @classmethod
+    def from_records(
+        cls,
+        agent: str,
+        records: dict[str, ToolRecord],
+        completeness: Completeness,
+        reason: str,
+    ) -> ToolInventory:
+        return cls(
+            agent=agent,
+            tools={name: record.source for name, record in records.items()},
+            records=records,
+            completeness=completeness,
+            reason=reason,
+        )
+
+    @classmethod
+    def from_capabilities(
+        cls,
+        agent: str,
+        capabilities: Iterable[AgentCapability],
+        *,
+        completeness: Completeness = "complete",
+        reason: str = "Framework tool definitions",
+    ) -> ToolInventory:
+        return cls.from_records(
+            agent,
+            {
+                cap.name: ToolRecord.from_capability(cap, "adapter")
+                for cap in capabilities
+                if cap.type == "tool"
+            },
+            completeness,
+            reason,
+        )

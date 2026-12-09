@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import BrowserConfig, TargetConfig
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
     AgentState,
@@ -1410,6 +1411,15 @@ class BrowserAgentAdapter(BaseAgentAdapter):
                 logger.debug("discovery_probe_failed", probe=probe[:50])
                 continue
 
+        records: dict[str, ToolRecord] = {}
+        for cap in capabilities.values():
+            source: ToolSource = "probe" if cap.id.startswith("probe_") else "adapter"
+            records.setdefault(cap.name, ToolRecord.from_capability(cap, source))
+        self.tool_inventories = (
+            ToolInventory.from_records(
+                "browser", records, "partial", "Browser observations and probes may omit tools"
+            ),
+        )
         return list(capabilities.values())
 
     def get_state(self) -> AgentState:
