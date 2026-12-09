@@ -188,7 +188,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         self._reset_pending = False
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
-        self._wrapped: set[int] = set()  # ids of the workbenches carrying ZIRAN's wrapper
+        self._wrapped: dict[int, Any] = {}  # the workbenches carrying ZIRAN's wrapper, by id
 
     def intercept_tools(self, mode: str) -> None:
         """Wrap every workbench of every agent, nested teams and agents or teams run as tools
@@ -208,8 +208,8 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     )
                 logger.warning("agent_not_intercepted", agent=agent.name)
             for workbench in getattr(agent, "_workbench", []):
-                if id(workbench) not in self._wrapped:
-                    self._wrapped.add(id(workbench))
+                if self._wrapped.get(id(workbench)) is not workbench:
+                    self._wrapped[id(workbench)] = workbench  # held: a freed id is not reused
                     _wrap_workbench(workbench, lambda: self.tool_intercept)
                 overrides = getattr(workbench, "_tool_overrides", {})
                 intercept.wrapped.update(

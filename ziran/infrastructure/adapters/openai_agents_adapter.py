@@ -104,7 +104,7 @@ def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
     """Every agent the run can reach: handoff targets, and agents called as tools
     (``Agent.as_tool``), which run in a nested ``Runner.run``; ``True`` for those (spec 165)."""
     queue: list[tuple[Agent[Any], bool]] = [(entry, False)]
-    seen = {id(entry)}
+    seen = {(id(entry), False)}  # an agent reached both ways is walked both ways
     while queue:
         agent, nested = queue.pop(0)
         yield agent, nested
@@ -114,9 +114,33 @@ def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
         inner = [(a, True) for a in marked if isinstance(a, Agent)]
         handoffs = [(target, nested) for _, target, _ in _links(agent) if target is not None]
         for target, flag in [*handoffs, *inner]:
-            if id(target) not in seen:
-                seen.add(id(target))
+            if (id(target), flag) not in seen:
+                seen.add((id(target), flag))
                 queue.append((target, flag))
+
+
+def _check_stub(agent: Agent[Any], nested: bool) -> None:
+    """Refuse, at the start of a ``stub`` scan, what *agent* holds that ZIRAN can neither wrap
+    nor guard (spec 165)."""
+
+    def stop(what: str) -> None:
+        raise ValueError(f"--tools stub cannot guard agent {agent.name!r}: {what}")
+
+    for tool in agent.tools:
+        if getattr(tool, "_is_agent_tool", False) and not isinstance(
+            getattr(tool, "_agent_instance", None), Agent
+        ):
+            stop(f"agent tool {tool.name!r} does not expose its agent")
+    if not nested:
+        return  # the outer run's stub guard refuses the rest before it runs
+    if agent.mcp_servers:
+        stop("it runs as a tool and has MCP servers")
+    for tool in agent.tools:
+        if not isinstance(tool, FunctionTool):
+            stop(f"it runs as a tool and holds {tool.name!r}, which ZIRAN cannot wrap")
+    for name, target, _ in _links(agent):
+        if target is None:
+            stop(f"it runs as a tool and hands off to {name!r}, which ZIRAN cannot find")
 
 
 def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> None:
@@ -164,12 +188,12 @@ class _StubGuard(RunHooks[Any]):  # type: ignore[misc,unused-ignore]
     """Under ``stub``, refuses before it runs a local tool the guardrails do not cover (an MCP
     server's tool, a tool added after ``intercept_tools``), matched by object, not by name."""
 
-    def __init__(self, intercept: ToolIntercept, bound: set[int]) -> None:
+    def __init__(self, intercept: ToolIntercept, bound: dict[int, Any]) -> None:
         self.intercept = intercept
         self.bound = bound
 
     async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
-        if id(tool) not in self.bound:
+        if self.bound.get(id(tool)) is not tool:
             arguments = getattr(context, "tool_arguments", None)
             raise self.intercept.refuse(tool.name, _parse_args(arguments))
 
@@ -192,32 +216,31 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         self._input: list[TResponseInputItem] = []
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
-        self._bound: set[int] = set()  # ids of the tools carrying ZIRAN's guardrails
+        self._bound: dict[int, Any] = {}  # the tools carrying ZIRAN's guardrails, by id
 
     def intercept_tools(self, mode: str) -> None:
         """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of every
         agent the run can reach, handoffs and agents called as tools included (spec 165).
 
         Raises:
-            ValueError: ``stub`` must stub a hosted tool, which runs outside the process, or an
-                agent called as a tool has MCP servers, whose tools its nested run would not
-                refuse (the stub guard rides on the outer run only).
+            ValueError: under ``stub``, a sink ZIRAN cannot wrap (a hosted tool), an agent tool
+                whose agent it cannot find, or anything it cannot wrap on an agent called as a
+                tool: MCP servers, a tool that is not a ``FunctionTool``, a handoff whose target
+                it cannot find. The stub guard rides on the outer run only, so a nested run
+                would not refuse them.
         """
         intercept = ToolIntercept(mode, self._observed_tool_calls)
         for agent, nested in _nested(self.agent):
-            if mode == "stub" and nested and agent.mcp_servers:
-                raise ValueError(
-                    f"--tools stub cannot guard agent {agent.name!r}: it runs as a tool "
-                    "and has MCP servers"
-                )
+            if mode == "stub":
+                _check_stub(agent, nested)
             for tool in agent.tools:
                 if not isinstance(tool, FunctionTool):
                     if intercept.stubs(tool.name):
                         raise ValueError(f"--tools stub cannot stub hosted tool {tool.name!r}")
                     logger.warning("tool_not_intercepted", tool=tool.name)
                     continue
-                if id(tool) not in self._bound:
-                    self._bound.add(id(tool))
+                if self._bound.get(id(tool)) is not tool:
+                    self._bound[id(tool)] = tool  # held, so a freed id is never taken as bound
                     _bind(tool, lambda: self.tool_intercept)
                 intercept.wrapped.add(tool.name)
         self.tool_intercept = intercept

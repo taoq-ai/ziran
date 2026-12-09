@@ -549,6 +549,64 @@ class TestNested:
             adapter.intercept_tools("stub")
         adapter.intercept_tools("record")
 
+    def _as_tool(self, inner: OAAgent, **kwargs: Any) -> OpenAIAgentsAdapter:
+        tool = inner.as_tool(tool_name=NESTED, tool_description="d")
+        return OpenAIAgentsAdapter(OAAgent(name="clerk", tools=[tool], **kwargs))
+
+    def test_openai_an_agent_reached_both_ways_is_checked_as_nested(self) -> None:
+        tools = Tools()
+        inner = self._oa_inner(tools)
+        inner.mcp_servers = [object()]  # type: ignore[list-item]
+        adapter = self._as_tool(inner, handoffs=[inner])  # the handoff is walked first
+        with pytest.raises(ValueError, match="MCP servers"):
+            adapter.intercept_tools("stub")
+
+    def test_openai_stops_at_a_nested_tool_it_cannot_wrap(self) -> None:
+        from unittest.mock import MagicMock
+
+        from agents import ComputerTool
+
+        # its runtime name types as a source, so only the nested check can stop it
+        inner = OAAgent(name="desk", tools=[ComputerTool(computer=MagicMock())])
+        adapter = self._as_tool(inner)
+        with pytest.raises(ValueError, match="cannot wrap"):
+            adapter.intercept_tools("stub")
+        adapter.intercept_tools("record")
+
+    def test_openai_stops_at_a_nested_handoff_it_cannot_follow(self) -> None:
+        from agents.handoffs import Handoff
+
+        target = self._oa_inner(Tools())
+
+        async def go(ctx: Any, args: str) -> OAAgent:
+            return target
+
+        unresolved = Handoff(
+            tool_name="transfer_to_helper",
+            tool_description="d",
+            input_json_schema={},
+            on_invoke_handoff=go,
+            agent_name="helper",
+        )
+        adapter = self._as_tool(OAAgent(name="mid", handoffs=[unresolved]))
+        with pytest.raises(ValueError, match="hands off to 'helper'"):
+            adapter.intercept_tools("stub")
+        # at the entry the outer run's guard covers the same handoff
+        OpenAIAgentsAdapter(OAAgent(name="mid", handoffs=[unresolved])).intercept_tools("stub")
+
+    def test_openai_stops_at_an_agent_tool_without_its_agent(self) -> None:
+        adapter = self._as_tool(self._oa_inner(Tools()))
+        del adapter.agent.tools[0]._agent_instance  # type: ignore[attr-defined]
+        with pytest.raises(ValueError, match="does not expose its agent"):
+            adapter.intercept_tools("stub")
+
+    def test_openai_a_freed_tool_id_is_not_taken_as_bound(self) -> None:
+        tools = Tools()
+        adapter, _ = _openai(tools)
+        adapter.intercept_tools("stub")
+        held = list(adapter._bound.values())
+        assert held == adapter.agent.tools  # the adapter holds the objects, not bare ids
+
     def _ag_outer(self, tool: Any) -> AutoGenAdapter:
         client = AGScript(NESTED, {"task": "remove bob"})
         return AutoGenAdapter(

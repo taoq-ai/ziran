@@ -22,3 +22,7 @@ Base: `origin/develop` at `61d7ecdb`. Branch `feat/165-intercept-adapters`. Test
   a call it fails to record under stub (`HookAborted`); tests for each, the CrewAI native
   function-calling path, the AutoGen image result and record-before-run, and an OpenAI refusal
   read unmeasured through the executor.
+- [x] T010 Gate round 2 at `234dbed`: an OpenAI agent reached both as a handoff and as a tool is
+  walked both ways; under stub a nested agent's non-`FunctionTool`, unresolved handoff and MCP
+  servers, and an agent tool without its agent, stop the scan at the start; the bound tools and
+  wrapped workbenches are held, not kept as bare ids; the guide states what stub does not see.

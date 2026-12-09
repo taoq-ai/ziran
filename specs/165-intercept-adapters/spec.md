@@ -68,8 +68,11 @@ finding). A follow-up issue holds the design question.
   `UserProxyAgent` (a code executor, a society of mind) stops the scan at the start. Both walk
   into agents a run calls in a nested run: OpenAI agents called as tools (`Agent.as_tool`, with
   their handoffs) and AutoGen agents and teams run as tools (`AgentTool`, `TeamTool`), and wrap
-  their tools too. Under stub, an OpenAI agent called as a tool that has MCP servers stops the
-  scan at the start, since the stub guard rides on the outer run only. A second
+  their tools too. The stub guard rides on the outer run only, so under stub an OpenAI agent
+  called as a tool (by any path; an agent reached both ways is walked both ways) stops the scan
+  at the start when it has MCP servers, a tool that is not a `FunctionTool`, or a handoff whose
+  target ZIRAN cannot find; so does an agent tool that does not expose its agent. A run that a
+  tool's own code starts is not seen (a limit in the guide). A second
   `intercept_tools` call takes effect: the guardrails and workbench wrappers read the adapter's
   current policy when they run.
 - **FR-005** CrewAI reports the turn's wrapped calls in `AgentResponse.tool_calls` (it reported
@@ -105,6 +108,10 @@ finding). A follow-up issue holds the design question.
   stays usable on targets that call agents as tools. Both walks read private attributes
   (`_is_agent_tool` and `_agent_instance` in OpenAI Agents, `_task_runner` in AutoGen), pinned in
   `TestPrivateApi`. Overturn: a release drops them; refuse agent tools at the start instead.
+- OpenAI Agents nested runs are closed at the start, not by routing the stub guard through
+  `agents.run.set_default_agent_runner`. That route is marked experimental, process-wide, and
+  could be pinned in CI only at the lock's 0.20.0, not across the declared `<1` range. Overturn:
+  the SDK makes a run-wide hook public; then cover runs started inside tool code too.
 - The `crewai` extra's floor rises to 1.15.3, the first release with `crewai.hooks.dispatch`
   `scoped_hooks` and `register_scoped` (a test pins the floor and the import). Overturn: a
   supported user needs an older CrewAI.
