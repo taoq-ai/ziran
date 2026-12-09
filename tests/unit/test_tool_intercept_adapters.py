@@ -14,7 +14,6 @@ pytest.importorskip("agents")
 pytest.importorskip("autogen_agentchat")
 
 os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
-os.environ.setdefault("OTEL_SDK_DISABLED", "true")
 
 from agents import Agent as OAAgent
 from agents import CodeInterpreterTool, Usage, function_tool, set_tracing_disabled
