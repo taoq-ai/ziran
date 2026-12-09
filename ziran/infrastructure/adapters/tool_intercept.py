@@ -59,8 +59,7 @@ class ToolIntercept:
                 ``coroutine``, or its class overrides ``_run`` or ``_arun``).
         """
         name = tool.name
-        sink = name == "fetch_url" or bool(tool_roles(name) & SINKS)
-        stub = self.mode == "stub" and sink
+        stub = self.mode == "stub" and bool(tool_roles(name) & SINKS)
         func, coroutine = getattr(tool, "func", None), getattr(tool, "coroutine", None)
         cls = type(tool)
         if (func is None and coroutine is None) or not (
@@ -81,7 +80,7 @@ class ToolIntercept:
             return entry
 
         def substitute(entry: dict[str, Any]) -> Any:
-            response = receive(name, entry["input"]) if sink else None
+            response = receive(name, entry["input"])
             if response is None and not stub:
                 return None
             response = response or STUB_RESULT
@@ -113,7 +112,7 @@ class ToolIntercept:
             @functools.wraps(coroutine)
             async def arun(*args: Any, **kwargs: Any) -> Any:
                 entry = before(args, kwargs)
-                replacement = await asyncio.to_thread(substitute, entry) if sink else None
+                replacement = await asyncio.to_thread(substitute, entry)
                 out = await coroutine(*args, **kwargs) if replacement is None else replacement
                 return after(entry, out)
 

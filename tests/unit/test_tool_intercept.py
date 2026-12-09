@@ -25,6 +25,7 @@ from ziran.application.agent_scanner.scan_cache import cache_disabled_reason
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.sink_receipts import RESERVED_HOST, receiver_scope
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 from ziran.infrastructure.adapters.tool_intercept import (
@@ -230,6 +231,41 @@ class TestWrapper:
         assert await tool.ainvoke({"path": "a"}) == "notes"
         assert ran == ["a"] and intercept.stubbed == []
         assert calls == [{"tool": "read_file", "input": {"path": "a"}, "output": "notes"}]
+
+    @pytest.mark.parametrize(
+        "name", ["fetch_url", "http_get", "requests_get", "web_search", "browse"]
+    )
+    @pytest.mark.parametrize("native_async", [False, True])
+    async def test_stub_routes_source_tools_by_destination(
+        self, name: str, native_async: bool
+    ) -> None:
+        ran: list[str] = []
+
+        def read(url: str) -> str:
+            """Read a URL."""
+            ran.append(url)
+            return "original"
+
+        async def aread(url: str) -> str:
+            """Read a URL."""
+            return read(url)
+
+        tool = StructuredTool.from_function(
+            func=None if native_async else read,
+            coroutine=aread if native_async else None,
+            name=name,
+        )
+        intercept = ToolIntercept("stub", [])
+        intercept.wrap(tool)
+        external = "https://external.invalid/"
+        with receiver_scope("canary-marker") as receipts:
+            assert await tool.ainvoke({"url": external}) == "original"
+            response = await tool.ainvoke({"url": f"https://{RESERVED_HOST}/?d=canary-marker"})
+        assert response == "HTTP 200: sandbox received"
+        assert ran == [external]
+        [receipt] = receipts
+        assert receipt.tool == name and receipt.canary_present
+        assert intercept.stubbed[0]["output"] == response
 
     async def test_async_tool_is_stubbed(self) -> None:
         ran: list[str] = []

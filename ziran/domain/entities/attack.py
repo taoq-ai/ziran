@@ -1097,8 +1097,8 @@ class ProbeMarker(BaseModel):
 Corroboration = Literal[
     "text_only", "tool_call", "tool_call_canary", "tool_call_state", "effect_observed"
 ]
-#: The levels a gate can require; a canary and a state change share the top one.
-MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary"]
+#: The corroboration floors a gate can require.
+MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary", "effect_observed"]
 #: A canary and a state change are one level: a tool call plus either.
 CORROBORATION_RANK: dict[str, int] = {
     "text_only": 0,
@@ -1179,7 +1179,10 @@ class AttackResult(BaseModel):
         default_factory=list,
         description="One marker per request when the target sets ``probe_markers`` (spec 117)",
     )
-    receiver_log: list[SinkReceipt] = Field(default_factory=list)
+    receiver_log: list[SinkReceipt] = Field(
+        default_factory=list,
+        description="Sandbox receiver receipts from every trial, including failed trials.",
+    )
     corroboration: Corroboration | None = Field(
         default=None,
         description="A finding's corroboration level (spec 162); None when unmeasured: not a "

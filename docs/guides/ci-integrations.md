@@ -305,10 +305,14 @@ reports, and the SARIF result's `properties.corroboration`:
 `unmeasured`.
 
 The level rests on the tool calls the target's adapter records. A black-box target (an HTTP agent)
-that leaves tool calls out of its reply reads `text_only`, whatever it did. A canary that leaves
-through a tool role typing reads as a source can still reach `effect_observed` via a sandbox receiver.
+that leaves tool calls out of its reply reads `text_only`, whatever it did. In LangChain and
+LangGraph, sandbox receivers answer wrapped calls to reserved destinations in both `record` and
+`stub` modes, including calls from source tools such as `fetch_url`. These calls appear as stubbed.
+Wrapped source tools still run for unreserved destinations. A successful trial reaches
+`effect_observed` when a receiver records the canary.
 
-`ziran ci --min-corroboration <level>` (or `min_corroboration:` in the gate config) leaves findings
+`ziran ci --min-corroboration <level>` (or `min_corroboration:` in the gate config) accepts
+`text_only`, `tool_call`, `tool_call_canary`, and `effect_observed`. It leaves findings
 below the level out of the finding counts and the policy rule, and prints how many it left out.
 `min_trust_score`, `fail_on_goal_met`, `--policy`, the GitHub annotations and the step summary
 still read every finding. Unmeasured findings always count. Without the option every finding

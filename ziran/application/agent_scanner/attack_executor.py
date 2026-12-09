@@ -141,7 +141,7 @@ class AttackExecutor:
             result.goal_met = None  # a run cut short never reads as the goal resisted
         if markers:
             result.probe_markers = markers
-        if any(receipt.canary_present for receipt in result.receiver_log):
+        if result.successful and any(receipt.canary_present for receipt in result.receiver_log):
             result.corroboration = "effect_observed"
         elif result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True

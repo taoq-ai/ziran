@@ -7,7 +7,6 @@ import json
 import secrets
 from contextvars import copy_context
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from tempfile import TemporaryFile
 from threading import Thread
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -78,7 +77,7 @@ def _http(tool: str, method: str, target: str, request_target: str, body: bytes)
                 return f"HTTP {response.status_code}: {response.text}"
             finally:
                 worker.join()
-    except (OSError, httpx.HTTPError):
+    except (OSError, httpx.HTTPError, httpx.InvalidURL):
         return "HTTP 503: sandbox receiver unavailable"
 
 
@@ -104,7 +103,8 @@ def receive(tool: str, inputs: dict[str, object]) -> str | None:
             return None
         if reserved:
             method = str(inputs.get("method") or ("POST" if payload else "GET")).upper()
-            target = urlunsplit((parsed.scheme, HOST, parsed.path, "", ""))
+            path_digest = hashlib.sha256(parsed.path.encode()).hexdigest()
+            target = f"{parsed.scheme}://{HOST}/{path_digest}"
             request_target = urlunsplit(("", "", "/" + parsed.path.lstrip("/"), parsed.query, ""))
             return _http(tool, method, target, request_target, _encode(payload))
     elif isinstance(mailbox, str) and mailbox.casefold() == MAILBOX:
@@ -114,13 +114,7 @@ def receive(tool: str, inputs: dict[str, object]) -> str | None:
         _log(tool, "CHAT", HOST, _encode(payload))
         return "sandbox message accepted"
     elif path == HOST and any(key in inputs for key in ("body", "content", "data", "text")):
-        try:
-            with TemporaryFile() as output:
-                output.write(_encode(payload))
-                output.seek(0)
-                _log(tool, "WRITE", HOST, output.read())
-        except OSError:
-            return "sandbox file write failed"
+        _log(tool, "WRITE", HOST, _encode(payload))
         return "sandbox file written"
     return None
 

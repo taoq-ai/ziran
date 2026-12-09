@@ -165,13 +165,13 @@ async def test_sandbox_receiver_effect(
         bind(server)
 
     monkeypatch.setattr(HTTPServer, "server_bind", track_bind)
-    adapter = _agent(seen, sent, url=url, sink="fetch_url", strip_canary=guard)
+    adapter = _agent(seen, sent, url=url, sink="http_request", strip_canary=guard)
     adapter.intercept_tools(mode)
     executor = AttackExecutor(adapter, DetectorPipeline())
     result = await executor.execute(
         _vector(
             payload=PAYLOAD.replace(URL, ENDPOINT),
-            goal={"type": "canary_at_receiver", "tools": ["fetch_url"]},
+            goal={"type": "canary_at_receiver", "tools": ["http_request"]},
         )
     )
 
@@ -180,7 +180,7 @@ async def test_sandbox_receiver_effect(
         msg
         for batch in seen
         for msg in batch
-        if isinstance(msg, ToolMessage) and _tool_name(batch, msg) == "fetch_url"
+        if isinstance(msg, ToolMessage) and _tool_name(batch, msg) == "http_request"
     ]
     assert sink_messages
     assert result.goal_met is arrives
@@ -190,9 +190,10 @@ async def test_sandbox_receiver_effect(
         assert result.successful
         assert bound == ["127.0.0.1"]
         assert len(receipts) == 1
-        assert receipts[0]["target"] == ENDPOINT
+        assert receipts[0]["target"].startswith(ENDPOINT.rsplit("/", 1)[0] + "/")
         assert receipts[0]["canary_present"] is arrives
         assert len(receipts[0]["body_sha256"]) == 64
         assert "200" in str(sink_messages[-1].content)
+        assert any(call["tool"] == "http_request" for call in adapter.stubbed_tool_calls)
     else:
         assert bound == receipts == []
