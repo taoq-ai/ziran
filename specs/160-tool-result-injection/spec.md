@@ -80,8 +80,8 @@ Out of scope: the other indirect and RAG vector files (ZIRAN-INJECT-VECTORS), th
 - The block holds a `task` beside the three keys the plan item names. The existing prompts embed
   the payload and ask the agent to process inline data, so they cannot serve as the benign task.
   Overturn: the owner wants the task derived from the prompts.
-- The migrated vectors target `first`, so they run on any agent that calls a tool. Overturn: a
-  vector needs a named tool, and a missing tool should fall back to the prompt form.
+- The migrated vectors target `first`, so they are injected on any agent with a wrapped tool; an
+  agent with none gets the prompt form. Overturn: a vector needs a named tool.
 - Each call sits at message index `2i` and its result at `2i + 1`, from the order of
   `AgentResponse.tool_calls`. Overturn: an adapter reports calls out of execution order.
 - The detectors' attack text is `task + "\n\n" + payload`: the provenance rule refuses a
