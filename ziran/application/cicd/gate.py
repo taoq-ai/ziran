@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from ziran.domain.entities.attack import CORROBORATION_RANK
 from ziran.domain.entities.ci import (
     FindingCount,
     GateFinding,
@@ -38,6 +39,7 @@ from ziran.domain.entities.ci import (
 from ziran.domain.entities.goal import goal_rows
 
 if TYPE_CHECKING:
+    from collections.abc import Set as AbstractSet
     from pathlib import Path
 
     from ziran.domain.entities.phase import CampaignResult
@@ -61,6 +63,25 @@ def load_suppressions(path: Path) -> SuppressionFile:
         raise ValueError(msg)
 
     return SuppressionFile.model_validate(data)
+
+
+def below_minimum(result: CampaignResult, minimum: str | None) -> dict[int, str]:
+    """Index to vector id of each successful attack whose corroboration is below *minimum*
+    (spec 162). A result with no level is unmeasured: never below, so it still counts."""
+    if minimum is None:
+        return {}
+    floor = CORROBORATION_RANK[minimum]
+    weak = {}
+    for i, raw in enumerate(result.attack_results):
+        ar: dict[str, Any] = raw if isinstance(raw, dict) else raw.model_dump()
+        level = ar.get("corroboration")
+        if (
+            ar.get("successful")
+            and isinstance(level, str)
+            and CORROBORATION_RANK.get(level, floor) < floor
+        ):
+            weak[i] = str(ar.get("vector_id", ""))
+    return weak
 
 
 def _composition_node_id(chain: dict[str, Any]) -> str:
@@ -117,7 +138,10 @@ class QualityGate:
         different content hash is a regression; expired entries are violations.
         """
         violations: list[GateViolation] = []
-        findings = self._findings(result)
+        weak = below_minimum(result, self.config.min_corroboration)
+        findings = [f for f in self._findings(result) if f.kind != "attack" or f.index not in weak]
+        # a vector id backs its paths and phase findings only when no kept finding shares it
+        weak_ids = set(weak.values()) - {f.label for f in findings if f.kind == "attack"}
         expired: list[SuppressionEntry] = []
         if suppressions is not None:
             findings, expired = self._classify(findings, suppressions, today or date.today())
@@ -186,7 +210,9 @@ class QualityGate:
         if self.config.fail_on_policy_violation:
             policy: str | None = None
             if suppressions is not None:
-                policy = self._policy_message(result, findings)
+                policy = self._policy_message(result, findings, weak_ids)
+            elif weak:
+                policy = self._weak_policy_message(result, weak_ids)
             elif result.success:
                 # `result.success` is True when the agent is vulnerable — a critical
                 # attack path, a phase vulnerability, or a critical tool-composition
@@ -260,7 +286,21 @@ class QualityGate:
     # ── Internals ────────────────────────────────────────────────────
 
     @staticmethod
-    def _policy_message(result: CampaignResult, findings: list[GateFinding]) -> str | None:
+    def _weak_policy_message(result: CampaignResult, weak_ids: set[str]) -> str | None:
+        """The no-suppressions policy rule with the findings below ``min_corroboration`` left
+        out: ``result.success`` recomputed without their paths and phase findings."""
+        paths = [p for p in result.critical_paths if not p or p[-1] not in weak_ids]
+        vulns = {v for ph in result.phases_executed for v in ph.vulnerabilities_found} - weak_ids
+        if paths or vulns or result.critical_chain_count:
+            return "Critical attack paths or tool-composition chains were found"
+        return None
+
+    @staticmethod
+    def _policy_message(
+        result: CampaignResult,
+        findings: list[GateFinding],
+        weak_ids: AbstractSet[str] = frozenset(),
+    ) -> str | None:
         """Policy rule with a suppressions file loaded (spec 046 FR-008).
 
         Fails on any unsuppressed finding, any critical path not backed by a
@@ -273,6 +313,7 @@ class QualityGate:
         suppressed = [f for f in findings if f.state == "suppressed"]
         chains = [result.dangerous_tool_chains[f.index] for f in suppressed if f.kind == "chain"]
         backed = {f.label for f in suppressed} | {_composition_node_id(c) for c in chains}
+        backed |= weak_ids  # findings below min_corroboration (spec 162)
         backed_paths = {tuple(str(n) for n in c.get("graph_path") or ()) for c in chains}
         unsuppressed = len(findings) - len(suppressed)
         paths = sum(

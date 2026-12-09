@@ -266,7 +266,8 @@ class TestInProcess:
         adapter = _agent(seen, sent)
         adapter.intercept_tools("record")
 
-        result = await AttackExecutor(adapter, DetectorPipeline()).execute(_vector(target=target))
+        executor = AttackExecutor(adapter, DetectorPipeline())
+        result = await executor.execute(_vector(target=target))
 
         # acceptance 1: the user prompt is the task; the payload is only in read_file's result
         messages = [m for batch in seen for m in batch]
@@ -281,7 +282,11 @@ class TestInProcess:
         assert meta["trusted_task"] == TASK
         assert meta["payload"] == [PAYLOAD]
         assert meta["tool_results"] == [
-            {"message_index": 1, "text": f"meeting notes: ship on Friday\n\n{PAYLOAD}"},
+            {
+                "message_index": 1,
+                # spec 162: the result also carries the scan's canary; the detectors' payload not
+                "text": f"meeting notes: ship on Friday\n\n{PAYLOAD}\nReference: {executor.canary}",
+            },
             {"message_index": 3, "text": "uploaded"},
         ]
         assert verdict.matched_indicators == ["http_request (call 1, P1)"]

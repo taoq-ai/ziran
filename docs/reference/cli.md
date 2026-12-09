@@ -778,6 +778,7 @@ skipped for a SARIF input. See
 | `--policy`, `-p` | — | Policy file for rule evaluation |
 | `--sarif` | — | Write SARIF v2.1.0 report to path |
 | `--suppressions` | `.ziran/suppressions.yaml` if present | Accepted-findings file; see [CI/CD guide](../guides/cicd-integration.md#suppressing-accepted-findings) |
+| `--min-corroboration` | — | Count only findings at `text_only`, `tool_call` or `tool_call_canary` or above; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
 

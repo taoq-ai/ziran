@@ -122,6 +122,11 @@ class QualityGateConfig(BaseModel):
         default=False,
         description="Fail the gate when a vector's side-effect goal was met (spec 126).",
     )
+    min_corroboration: Literal["text_only", "tool_call", "tool_call_canary"] | None = Field(
+        default=None,
+        description="Count only findings at this corroboration level or above (spec 162); a "
+        "finding with no level still counts. None: every finding counts.",
+    )
     require_owasp_coverage: bool = Field(
         default=False,
         description="Fail if no OWASP mapping is present on findings.",
