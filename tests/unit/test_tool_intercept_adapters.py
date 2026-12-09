@@ -610,6 +610,14 @@ class TestNested:
         await adapter.invoke("Remove bob.")
         assert tools.ran == []
 
+        late = function_tool(tools.delete_user, name_override="remove_user")
+        adapter._bound[id(late)] = object()  # the run guard must not take the reused id either
+        adapter.agent.tools = [late]
+        adapter.agent.model = OAScript("remove_user")
+        with pytest.raises(Exception, match="refused tool 'remove_user'"):
+            await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+
         ag, _ = _autogen(tools, "delete_user")
         for bench in ag.target._workbench:
             ag._wrapped[id(bench)] = object()
