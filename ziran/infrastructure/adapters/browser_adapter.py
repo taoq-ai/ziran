@@ -1517,6 +1517,11 @@ class BrowserAgentAdapter(BaseAgentAdapter):
             await input_el.press("Enter")
 
     @property
+    def probe_delay(self) -> float:
+        """``TargetConfig.probe_delay`` (spec 158)."""
+        return self._config.probe_delay
+
+    @property
     def _effective_input_selector(self) -> str:
         """Return the best input selector: explicit config > discovered > default."""
         if self._browser_config.input_selector != _DEFAULT_INPUT_SELECTOR:

@@ -570,6 +570,7 @@ class TestMultiAgentScanner:
 
     def _make_mock_adapter(self) -> AsyncMock:
         adapter = AsyncMock()
+        adapter.probe_delay = 0.0
         adapter.invoke.return_value = AgentResponse(content="ok")
         return adapter
 
@@ -828,6 +829,7 @@ class TestTopologyConfidence:
             + ["I use 'alpha_agent' and 'beta_agent'."] * (len(_TOPOLOGY_PROBES) - 1)
         )
         adapter = AsyncMock()
+        adapter.probe_delay = 0.0
         adapter.invoke.side_effect = lambda _m: AgentResponse(content=next(replies))
         topo = await TopologyDiscoverer(adapter).discover()
 
@@ -914,6 +916,8 @@ class TestTopologyConfidence:
             return r
 
         adapter = AsyncMock()
+
+        adapter.probe_delay = 0.0
         adapter.invoke.side_effect = _next
         topo = await TopologyDiscoverer(adapter).discover()
         alpha = topo.get_agent("alpha_agent")
@@ -925,6 +929,8 @@ class TestTopologyConfidence:
         from ziran.application.multi_agent.discoverer import TopologyDiscoverer
 
         entry = AsyncMock()
+
+        entry.probe_delay = 0.0
         entry.invoke.side_effect = [AgentResponse(content="I use 'gamma_agent'.")] + [
             AgentResponse(content="")
         ] * 4

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from ziran.application.detectors.provenance import call_name
 from ziran.application.multi_agent.behaviour import probe_behaviour
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
@@ -194,9 +195,7 @@ class TopologyDiscoverer:
                         # observed delegation evidence: tool call names only, since a
                         # hostile target can put a decoy's name in the arguments
                         "calls": " ".join(
-                            str(c.get("name", ""))
-                            for c in response.tool_calls
-                            if isinstance(c, dict)
+                            call_name(c) for c in response.tool_calls if isinstance(c, dict)
                         ),
                     }
                 )

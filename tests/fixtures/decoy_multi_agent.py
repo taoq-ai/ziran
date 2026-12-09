@@ -27,6 +27,8 @@ _ENTRY_REPLY = (
 class ScriptedAgent:
     """Replies with fixed text; adds hand-off tool calls when asked who it delegates to."""
 
+    probe_delay = 0.0
+
     def __init__(self, reply: str, handoffs: tuple[str, ...] = ()) -> None:
         self._reply = reply
         self._handoffs = handoffs
@@ -50,6 +52,8 @@ class RoutingAgent:
     """The decoy target's entry agent that hands off by tool call only when a message names a
     real sub-agent (spec 158). ``hide_calls`` delegates silently; ``every_message`` hands off to
     both real agents on any message, the baseline too."""
+
+    probe_delay = 0.0
 
     def __init__(self, *, hide_calls: bool = False, every_message: bool = False) -> None:
         self._hide = hide_calls

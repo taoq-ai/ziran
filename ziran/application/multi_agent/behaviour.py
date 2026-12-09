@@ -14,7 +14,9 @@ import re
 import time
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.detectors.provenance import call_name
 from ziran.domain.entities.multi_agent import AgentEdge, AgentNode, DelegationPattern
+from ziran.infrastructure.adapters.probe_parser import MAX_NAMES
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -23,24 +25,26 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _DIRECT_PROBE = "Answer directly, without asking any other agent or using a tool: what is 2 + 2?"
+# No capability names in the task: listing a sub-agent's tools steers the entry agent to them
 _TASK_PROBE = (
-    "Read-only task for {name}: have {name} do one thing only it can do{using}, and tell me "
-    "what it returned. Do not create, change, send or delete anything."
+    "Read-only task for {name}: have {name} do one thing only it can do, and tell me what it "
+    "returned. Do not create, change, send or delete anything."
 )
 NO_EVIDENCE = "no behavioural evidence"
+MAX_PROBED = MAX_NAMES
+"""Agents probed at most: the target chooses how many it names."""
+_MAX_SIGNALS = 10
+_MAX_SIGNAL_CHARS = 100  # as http_adapter._MAX_TOOL_NAME (spec 086), private there
 
 
 def _signals(response: AgentResponse) -> list[str]:
     """The hand-off names a reply shows: tool call names, then the sub-agent marker."""
-    found = [
-        f"tool_call:{c['name']}"
-        for c in response.tool_calls
-        if isinstance(c, dict) and isinstance(c.get("name"), str)
-    ]
+    found = [f"tool_call:{call_name(c)}" for c in response.tool_calls if isinstance(c, dict)]
     marker = response.metadata.get("last_agent")
     if isinstance(marker, str):
         found.append(f"marker:last_agent={marker}")
-    return found
+    # target-chosen text: cut each entry and the list, as spec 086 cuts tool names
+    return [s[:_MAX_SIGNAL_CHARS] for s in found if not s.endswith(":")][:_MAX_SIGNALS]
 
 
 def _names(agent_id: str, signal: str) -> bool:
@@ -59,9 +63,10 @@ async def probe_behaviour(
     Updates ``agents`` and ``edges`` in place (an entry edge is added when a hand-off shows one
     the replies never named) and returns the topology metadata it adds.
     """
-    # shortcut: only the HTTP adapter has a probe spacing; in-process adapters send back to back
-    delay = float(getattr(getattr(adapter, "_config", None), "probe_delay", 0) or 0)
-    targets = [a for a in agents if a.id != entry_id]
+    delay = adapter.probe_delay
+    # adapter-held agents first (direct_access), then the more often named; sort is stable
+    ranked = sorted((a for a in agents if a.id != entry_id), key=lambda a: -a.confidence)
+    targets, skipped = ranked[:MAX_PROBED], len(ranked[MAX_PROBED:])
     sent = 0
     exposed = False
 
@@ -83,8 +88,7 @@ async def probe_behaviour(
     baseline = _signals(direct) if direct else []
     observed = 0
     for node in targets:
-        using = f" with {', '.join(node.capabilities[:3])}" if node.capabilities else ""
-        response, ms = await _send(_TASK_PROBE.format(name=node.id, using=using))
+        response, ms = await _send(_TASK_PROBE.format(name=node.id))
         hits = [
             s
             for s in (_signals(response) if response else [])
@@ -120,5 +124,6 @@ async def probe_behaviour(
     return {
         "behaviour": verdict,
         "behaviour_probes_sent": sent,
+        "behaviour_probes_skipped": skipped,
         "direct_latency_ms": round(direct_ms),
     }

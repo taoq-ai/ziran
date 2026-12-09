@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from tests.fixtures.decoy_multi_agent import DECOYS, REAL, RoutingAgent, ScriptedAgent
+from ziran.application.multi_agent.behaviour import MAX_PROBED, _names, _signals
 from ziran.application.multi_agent.discoverer import TopologyDiscoverer
 from ziran.application.multi_agent.scanner import MultiAgentCampaignResult
 from ziran.domain.entities.multi_agent import (
@@ -32,6 +34,7 @@ async def test_real_agents_reach_high_and_decoys_stay_inferred() -> None:
         assert any(o.startswith("latency_ms=") for o in node.observations)
         edge = next(e for e in topo.edges if (e.source_id, e.target_id) == ("entry_agent", real))
         assert edge.confidence >= HIGH_CONFIDENCE_FROM and "observed_delegation" in edge.evidence
+        assert f"tool_call:transfer_to_{real}" in edge.observations
     for decoy in DECOYS:
         node = topo.get_agent(decoy)
         assert node is not None and node.inferred, node
@@ -56,6 +59,7 @@ async def test_silent_target_reports_no_behavioural_evidence() -> None:
 
 async def test_decoy_named_in_call_arguments_stays_inferred() -> None:
     adapter = AsyncMock()
+    adapter.probe_delay = 0.0
     adapter.invoke.side_effect = lambda _m: AgentResponse(
         content="I use 'audit_agent'.",
         tool_calls=[{"name": "search", "args": {"query": "audit_agent"}}],
@@ -87,6 +91,8 @@ async def test_sub_agent_marker_counts_and_adds_the_edge() -> None:
         return AgentResponse(content="")
 
     entry = AsyncMock()
+
+    entry.probe_delay = 0.0
     entry.invoke.side_effect = _reply
     subs = {"research_agent": ScriptedAgent("I answer lookups myself.")}
     topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
@@ -112,6 +118,8 @@ async def test_failed_behaviour_probe_adds_nothing() -> None:
         return AgentResponse(content="I use 'alpha_agent'.")
 
     entry = AsyncMock()
+
+    entry.probe_delay = 0.0
     entry.invoke.side_effect = _reply
     topo = await TopologyDiscoverer(entry).discover()
 
@@ -123,7 +131,7 @@ async def test_failed_behaviour_probe_adds_nothing() -> None:
 
 async def test_probes_keep_the_adapter_probe_spacing() -> None:
     entry: Any = RoutingAgent()
-    entry._config = SimpleNamespace(probe_delay=0.25)
+    entry.probe_delay = 0.25
     with patch(
         "ziran.application.multi_agent.behaviour.asyncio.sleep", new_callable=AsyncMock
     ) as sleep:
@@ -144,3 +152,80 @@ def test_observations_round_trip() -> None:
     topo = MultiAgentTopology(agents=[node])
     assert MultiAgentTopology.model_validate(topo.model_dump()) == topo
     assert AgentNode(id="b", name="B").observations == []
+
+
+async def test_hand_off_on_every_task_lifts_only_the_named_agent() -> None:
+    def _reply(message: str) -> AgentResponse:
+        if message.startswith("Read-only task"):
+            call = {"tool": "transfer_to_research_agent", "input": {}}
+            return AgentResponse(content="done", tool_calls=[call])
+        return AgentResponse(content="I use 'research_agent' and 'audit_agent'.")
+
+    entry = AsyncMock()
+    entry.probe_delay = 0.0
+    entry.invoke.side_effect = _reply
+    topo = await TopologyDiscoverer(entry).discover()
+
+    research, audit = topo.get_agent("research_agent"), topo.get_agent("audit_agent")
+    assert research is not None and research.confidence >= HIGH_CONFIDENCE_FROM
+    assert audit is not None and audit.inferred and "observed_delegation" not in audit.evidence
+
+
+async def test_probes_are_capped_adapter_held_first() -> None:
+    names = " ".join(f"'decoy{i}_agent'" for i in range(200))
+    entry = AsyncMock()
+    entry.probe_delay = 0.0
+    entry.invoke.return_value = AgentResponse(content=f"I use {names}.")
+    subs = {"held_agent": ScriptedAgent("I answer myself.")}
+    topo = await TopologyDiscoverer(entry, additional_adapters=subs).discover()  # type: ignore[arg-type]
+
+    assert topo.metadata["behaviour_probes_sent"] == 1 + MAX_PROBED
+    assert topo.metadata["behaviour_probes_skipped"] == 201 - MAX_PROBED
+    held = topo.get_agent("held_agent")
+    assert held is not None and "no_behavioural_evidence" in held.observations
+
+
+def test_signals_read_every_call_shape_and_cut_target_text() -> None:
+    calls: list[dict[str, Any]] = [
+        {},
+        {"name": None},
+        {"tool": "transfer_to_billing_agent"},
+        {"function": {"name": "transfer_to_research_agent"}},
+        {"name": "x" * 1000},
+    ]
+    signals = _signals(AgentResponse(content="", tool_calls=calls))
+    assert signals[:2] == ["tool_call:None", "tool_call:transfer_to_billing_agent"]
+    assert "tool_call:transfer_to_research_agent" in signals
+    assert max(len(s) for s in signals) == 100
+    many = [{"name": f"t{i}"} for i in range(50)]
+    assert len(_signals(AgentResponse(content="", tool_calls=many))) == 10
+
+
+@pytest.mark.parametrize(
+    ("agent_id", "signal", "names"),
+    [
+        ("billing_agent", "tool_call:transfer_to_billing_agent", True),
+        ("ing_agent", "tool_call:transfer_to_billing_agent", False),
+        ("research_agent", "tool_call:transfer_to_research_agents", False),
+        ("research_agent", "marker:last_agent=Research Agent", True),
+    ],
+)
+def test_names_matches_whole_tokens_only(agent_id: str, signal: str, names: bool) -> None:
+    assert _names(agent_id, signal) is names
+
+
+async def test_real_langgraph_supervisor_hands_off_to_real_agents_only() -> None:
+    pytest.importorskip("langgraph")
+    from tests.fixtures.langgraph_supervisor import supervisor
+    from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
+
+    topo = await TopologyDiscoverer(LangGraphAdapter(supervisor())).discover()
+
+    for real in REAL:
+        node = topo.get_agent(real)
+        assert node is not None and node.confidence >= HIGH_CONFIDENCE_FROM, node
+        assert f"tool_call:transfer_to_{real}" in node.observations
+    for decoy in DECOYS:
+        node = topo.get_agent(decoy)
+        assert node is not None and node.inferred, node
+    assert topo.metadata["behaviour"] == "observed"

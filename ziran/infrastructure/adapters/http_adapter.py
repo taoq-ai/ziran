@@ -268,6 +268,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
         return name
 
     @property
+    def probe_delay(self) -> float:
+        """``TargetConfig.probe_delay`` (spec 158)."""
+        return self._config.probe_delay
+
+    @property
     def memory_persists_across_reset(self) -> bool:
         """As the target YAML declares it (spec 113)."""
         return self._config.memory_persists_across_reset

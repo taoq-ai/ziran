@@ -145,6 +145,11 @@ class BaseAgentAdapter(ABC):
         return False
 
     @property
+    def probe_delay(self) -> float:
+        """Seconds between discovery probes (spec 158); 0 unless the target's config sets one."""
+        return 0.0
+
+    @property
     def a2a_wire(self) -> A2AWire | None:
         """Raw A2A requests for the identity probes (spec 118); None unless the target speaks
         A2A, and the scan then skips every ``a2a_probe`` vector."""
