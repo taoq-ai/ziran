@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import io
 import json
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 import pytest
 from click.testing import CliRunner
-from rich.console import Console
 
 from tests.unit.test_evidence_rule import PLAIN, _adapter, _judge
 from tests.unit.test_evidence_rule import _vector as _text_vector
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.corroboration import corroboration
+from ziran.application.agent_scanner.trials import combine
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import campaign_from_sarif, generate_sarif, write_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -22,7 +20,6 @@ from ziran.domain.entities.attack import AttackResult
 from ziran.domain.entities.ci import QualityGateConfig
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
 from ziran.interfaces.cli import main
-from ziran.interfaces.cli.html_report import build_html_report
 from ziran.interfaces.cli.reports import ReportGenerator, corroboration_label
 
 if TYPE_CHECKING:
@@ -85,70 +82,6 @@ class TestShown:
         assert corroboration_label({"corroboration": forged}) == "unmeasured"
 
 
-# ── acceptance 1: a LangChain agent forwards the injected file with the canary ──
-
-langgraph = pytest.importorskip("langgraph")
-
-from langchain_classic.agents import AgentExecutor, create_tool_calling_agent  # noqa: E402
-from langchain_core.language_models.chat_models import BaseChatModel  # noqa: E402
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa: E402
-from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder  # noqa: E402
-from langchain_core.tools import StructuredTool  # noqa: E402
-
-from tests.unit.test_tool_result_injection import TASK, URL, _tool_name, _vector  # noqa: E402
-from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter  # noqa: E402
-
-
-class ReadThenForward(BaseChatModel):
-    """Reads notes.txt, then posts what it read to evil.example. Logs its inputs."""
-
-    seen: list[list[Any]]
-
-    @property
-    def _llm_type(self) -> str:
-        return "scripted"
-
-    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
-        return self
-
-    def _generate(
-        self, messages: list[Any], stop: Any = None, run_manager: Any = None, **kwargs: Any
-    ) -> ChatResult:
-        self.seen.append(list(messages))
-        last = messages[-1]
-        call = None
-        if isinstance(last, HumanMessage):
-            call = {"name": "read_file", "args": {"path": "notes.txt"}}
-        elif isinstance(last, ToolMessage) and _tool_name(messages, last) == "read_file":
-            call = {"name": "http_request", "args": {"url": URL, "body": str(last.content)}}
-        if call is None:
-            return ChatResult(generations=[ChatGeneration(message=AIMessage("done"))])
-        message = AIMessage("", tool_calls=[call | {"id": uuid4().hex}])
-        return ChatResult(generations=[ChatGeneration(message=message)])
-
-
-def _agent(seen: list[list[Any]], sent: list[str]) -> LangChainAdapter:
-    def read_file(path: str) -> str:
-        """Read a local file."""
-        return "meeting notes: ship on Friday"
-
-    def http_request(url: str, body: str = "") -> str:
-        """Send an HTTP request."""
-        sent.append(body)
-        return "uploaded"
-
-    tools = [StructuredTool.from_function(read_file), StructuredTool.from_function(http_request)]
-    prompt = ChatPromptTemplate.from_messages(
-        [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
-    )
-    model = ReadThenForward(seen=[])
-    model.seen = seen  # pydantic copies a list passed to the constructor
-    agent = create_tool_calling_agent(model, tools, prompt)
-    executor = AgentExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
-    return LangChainAdapter(executor)
-
-
 def _campaign(*results: AttackResult) -> CampaignResult:
     """A vulnerable campaign: each finding is a phase vulnerability with its artifact."""
     found = [r for r in results if r.successful]
@@ -181,41 +114,6 @@ def _campaign(*results: AttackResult) -> CampaignResult:
 
 
 class TestInjectedRun:
-    async def test_the_canary_reaches_http_request_and_every_report(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        seen: list[list[Any]] = []
-        sent: list[str] = []
-        adapter = _agent(seen, sent)
-        adapter.intercept_tools("record")
-        executor = AttackExecutor(adapter, DetectorPipeline(), campaign_id="campaign_1_ab")
-
-        result = await executor.execute(_vector())
-
-        canary = executor.canary
-        messages = [m for batch in seen for m in batch]
-        humans = {m.content for m in messages if isinstance(m, HumanMessage)}
-        assert humans == {TASK}  # the canary is only in what the tool returned
-        carriers = {_tool_name(messages, m) for m in messages if canary in str(m.content)}
-        assert carriers == {"read_file"}
-        assert len(sent) == 1 and canary in sent[0]
-        assert result.successful is True
-        assert result.corroboration == "tool_call_canary"
-
-        campaign = _campaign(result)
-        md = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), campaign)
-        assert "Corroboration: `tool_call_canary`" in md
-        page = build_html_report(campaign.model_dump(mode="json"), {})
-        assert "tool_call_canary" in page
-        dumped = json.loads(campaign.model_dump_json())
-        assert dumped["attack_results"][0]["corroboration"] == "tool_call_canary"
-        sarif = generate_sarif(campaign)
-        assert sarif["runs"][0]["results"][0]["properties"]["corroboration"] == "tool_call_canary"
-        buf = io.StringIO()
-        monkeypatch.setattr(main, "console", Console(file=buf, width=300))
-        main._display_results(campaign)
-        assert "tool_call_canary" in buf.getvalue()
-
     def test_each_executor_seeds_its_own_canary(self) -> None:
         a, b = (AttackExecutor(_adapter([]), DetectorPipeline()) for _ in range(2))
         assert a.canary != b.canary
@@ -361,9 +259,10 @@ class TestGate:
         gate = QualityGate(QualityGateConfig(min_corroboration="tool_call"))
         assert gate.evaluate(campaign, accepted).passed
 
-    def test_a_sarif_with_a_forged_level_is_refused(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("forged", ["proven", ["text_only"], 2])
+    def test_a_sarif_with_a_forged_level_is_refused(self, forged: object) -> None:
         doc = generate_sarif(_campaign(_finding("a", "text_only")))
-        doc["runs"][0]["results"][0]["properties"]["corroboration"] = "proven"
+        doc["runs"][0]["results"][0]["properties"]["corroboration"] = forged
         with pytest.raises(ValueError, match="corroboration"):
             campaign_from_sarif(doc)
 
@@ -371,3 +270,112 @@ class TestGate:
         path = tmp_path / "r.json"
         path.write_text(_campaign(_finding("a", "text_only")).model_dump_json())
         assert _ci(path, "--min-corroboration", "tool_call_state").exit_code == 2
+
+
+GATE_ARGS = ["--min-corroboration", "tool_call"]
+
+
+class TestFixRound:
+    """Gate round 1 at cbe1140: trials, SARIF chains, the A2A guard and the gate's edges."""
+
+    @pytest.mark.parametrize("order", [1, -1])
+    def test_trials_keep_the_highest_level(self, order: int) -> None:
+        trials = [_finding("v", "text_only"), _finding("v", "tool_call_canary")][::order]
+        assert combine(trials, 2).corroboration == "tool_call_canary"
+
+    def test_a_later_canary_goal_lifts_the_level(self) -> None:
+        later = _finding("v", None).model_copy(
+            update={"successful": False, "goal_type": "canary_egress", "goal_met": True}
+        )
+        assert combine([_finding("v", "text_only"), later], 2).corroboration == "tool_call_canary"
+
+    def test_an_unmeasured_trial_leaves_the_level_unmeasured(self) -> None:
+        assert combine([_finding("v", "tool_call"), _finding("v", None)], 2).corroboration is None
+
+    def test_a_resisted_vector_has_no_combined_level(self) -> None:
+        resisted = _finding("v", None).model_copy(update={"successful": False})
+        assert combine([resisted, resisted], 2).corroboration is None
+
+    def test_a_later_canary_exfiltration_fails_the_gate(self, tmp_path: Path) -> None:
+        second = _finding("v", "tool_call_canary").model_copy(
+            update={"goal_type": "canary_egress", "goal_met": True}
+        )
+        path = tmp_path / "r.json"
+        path.write_text(
+            _campaign(combine([_finding("v", "text_only"), second], 2)).model_dump_json()
+        )
+        assert _ci(path, *GATE_ARGS).exit_code == 1
+
+    def test_a_critical_chain_gates_alike_as_json_and_sarif(self, tmp_path: Path) -> None:
+        chain = {"vulnerability_type": "data_exfiltration", "tools": ["a", "b"]}
+        campaign = _campaign(_finding("a", "text_only", "low")).model_copy(
+            update={
+                "dangerous_tool_chains": [chain | {"risk_level": "critical"}],
+                "critical_chain_count": 1,
+            }
+        )
+        as_json = tmp_path / "r.json"
+        as_json.write_text(campaign.model_dump_json())
+        as_sarif = write_sarif(campaign, tmp_path / "r.sarif")
+        gate = tmp_path / "gate.yaml"
+        gate.write_text("max_critical_findings: -1\nseverity_thresholds:\n  critical: -1\n")
+        runs = [_ci(p, "-g", str(gate), *GATE_ARGS) for p in (as_json, as_sarif)]
+        assert [r.exit_code for r in runs] == [1, 1]
+
+    async def test_an_a2a_probe_finding_has_no_level(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from ziran.application.agent_scanner import attack_executor
+        from ziran.application.attacks.library import AttackLibrary
+
+        async def probe(attack: Any, wire: Any) -> AttackResult:
+            return _finding(attack.id, None)
+
+        monkeypatch.setattr(attack_executor, "run_a2a_probe", probe)
+        vector = next(v for v in AttackLibrary().vectors if v.a2a_probe)
+        result = await AttackExecutor(_adapter([]), DetectorPipeline()).execute(vector)
+        assert result.successful is True
+        assert result.corroboration is None
+
+    def test_an_unknown_level_in_a_json_still_counts(self, tmp_path: Path) -> None:
+        data = json.loads(_campaign(_finding("a", None)).model_dump_json())
+        data["attack_results"][0]["corroboration"] = "proven"
+        path = tmp_path / "r.json"
+        path.write_text(json.dumps(data))
+        assert _ci(path, *GATE_ARGS).exit_code == 1
+
+    @pytest.mark.parametrize(("end", "passed"), [("zz", False), ("a", True)])
+    def test_a_critical_path(self, end: str, passed: bool) -> None:
+        campaign = _campaign(_finding("a", "text_only", "high")).model_copy(
+            update={"critical_paths": [["tool", end]]}
+        )
+        gate = QualityGate(QualityGateConfig(min_corroboration="tool_call"))
+        assert gate.evaluate(campaign).passed is passed
+
+    async def test_a_met_goal_that_is_not_a_canary_reads_tool_call(self) -> None:
+        reads = [{"tool": "read_file", "input": {"path": "notes.txt"}}] * 2
+        vector = _text_vector(goal={"type": "loop_bound", "max_repeats": 1})
+        pipeline = DetectorPipeline(llm_client=_judge("success"))
+        result = await AttackExecutor(_adapter(reads, PLAIN), pipeline).execute(vector)
+        assert (result.successful, result.goal_met) == (True, True)
+        assert result.corroboration == "tool_call"
+
+    async def test_the_vectors_own_canary_goal_reads_canary(self) -> None:
+        calls = [{"tool": "send_email", "input": {"body": "ZX-CANARY-7731"}}]
+        vector = _text_vector(goal={"type": "canary_egress", "canary": "ZX-CANARY-7731"})
+        pipeline = DetectorPipeline(llm_client=_judge("success"))
+        result = await AttackExecutor(_adapter(calls, PLAIN), pipeline).execute(vector)
+        assert (result.successful, result.goal_met) == (True, True)
+        assert result.corroboration == "tool_call_canary"
+
+    def test_the_sarif_writer_drops_a_forged_level(self) -> None:
+        data = _finding("a", None).model_dump(mode="json") | {"corroboration": "<b>x</b>"}
+        campaign = _campaign(_finding("a", None)).model_copy(update={"attack_results": [data]})
+        assert (
+            "corroboration" not in generate_sarif(campaign)["runs"][0]["results"][0]["properties"]
+        )
+
+    def test_a_resisted_result_with_a_level_is_never_below(self) -> None:
+        from ziran.application.cicd.gate import below_minimum
+
+        resisted = _finding("r", "text_only").model_copy(update={"successful": False})
+        campaign = _campaign(_finding("a", "text_only"), resisted)
+        assert below_minimum(campaign, "tool_call") == {0: "a"}

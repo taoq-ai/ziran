@@ -1087,6 +1087,8 @@ class ProbeMarker(BaseModel):
 #: How strongly a finding is backed (spec 162): reply text only, a tool call, or a tool call
 #: plus the scan's canary in a sink call's arguments or a state change (a sink-role call).
 Corroboration = Literal["text_only", "tool_call", "tool_call_canary", "tool_call_state"]
+#: The levels a gate can require; a canary and a state change share the top one.
+MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary"]
 #: A canary and a state change are one level: a tool call plus either.
 CORROBORATION_RANK: dict[str, int] = {
     "text_only": 0,

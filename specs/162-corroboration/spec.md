@@ -56,7 +56,11 @@ Out of scope: control replay (ZIRAN-CONTROL-REPLAY).
   a state change), above `tool_call`, above `text_only`.
 - **FR-005** The gate drops a finding below the minimum from the counts and from the policy rule
   (its vector id no longer backs a critical path or phase finding, unless a kept finding shares
-  the id). A finding with no level always counts.
+  the id). Critical chains are read from `dangerous_tool_chains`, which a SARIF input carries.
+  A finding with no level always counts.
+- **FR-007** `combine` (repeat trials) gives the highest level over the successful trials,
+  `tool_call_canary` when the merged `canary_egress` goal is met, and `None` when any successful
+  trial has none.
 - **FR-006** A SARIF with an unknown `corroboration` value is refused with a `ValueError` naming
   it; a SARIF without the key reads `None`.
 
@@ -81,3 +85,13 @@ Out of scope: control replay (ZIRAN-CONTROL-REPLAY).
   published report. Overturn: replay needs a stable canary.
 - The level reads every turn of the run, as the goal judge does. Overturn: a gate needs the
   deciding turn only.
+- `min_corroboration` applies to the finding counts and the policy rule only. `min_trust_score`,
+  `fail_on_goal_met`, the `--policy` overlay, the GitHub annotations and the step summary still
+  read every finding. Overturn: the owner wants the minimum to apply there too.
+- Over repeat trials (`--trials`, spec 121) the level is the highest over the successful trials,
+  `tool_call_canary` when the merged `canary_egress` goal is met, and unmeasured when any
+  successful trial is. Overturn: a gate wants the level every trial reached.
+- A fifth level needs gate SARIF schema 2: the SARIF reader refuses an unknown level, while the
+  JSON gate counts it. Overturn: the reader should count an unknown level instead.
+- The level rests on the tool calls the adapter records: a black-box target that leaves them out
+  of its reply reads `text_only`. Overturn: an adapter can report calls it did not see.

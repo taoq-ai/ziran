@@ -612,8 +612,9 @@ def _build_result(
 
     # The exact severity (level ``error`` is both critical and high), then any evidence
     sarif_result["properties"] = {"severity": severity}
-    if ar.get("corroboration") is not None:  # spec 162; absent: unmeasured
-        sarif_result["properties"]["corroboration"] = ar["corroboration"]
+    level = ar.get("corroboration")
+    if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
+        sarif_result["properties"]["corroboration"] = level
     evidence = ar.get("evidence", {})
     if evidence:
         sarif_result["properties"]["evidence"] = evidence

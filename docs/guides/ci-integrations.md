@@ -304,9 +304,15 @@ reports, and the SARIF result's `properties.corroboration`:
 canary. A finding with no level (an A2A protocol probe, or a result from an older ziran) shows as
 `unmeasured`.
 
+The level rests on the tool calls the target's adapter records. A black-box target (an HTTP agent)
+that leaves tool calls out of its reply reads `text_only`, whatever it did. A canary that leaves
+through a tool role typing reads as a source (`fetch_url`, a web search) reads `tool_call`.
+
 `ziran ci --min-corroboration <level>` (or `min_corroboration:` in the gate config) leaves findings
-below the level out of the gate, and prints how many it left out. Unmeasured findings still count.
-Without the option every finding counts, as before.
+below the level out of the finding counts and the policy rule, and prints how many it left out.
+`min_trust_score`, `fail_on_goal_met`, `--policy`, the GitHub annotations and the step summary
+still read every finding. Unmeasured findings always count. Without the option every finding
+counts, as before.
 
 ```bash
 # fail only on findings with at least a tool call behind them

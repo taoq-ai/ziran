@@ -19,3 +19,10 @@ Base: `origin/develop` at `2bb937a0`. Branch `feat/162-corroboration`. Test firs
 - [x] T009 Docs: `docs/guides/ci-integrations.md`, `docs/reference/cli.md`, `CLAUDE.md`.
 - [x] T010 Ruff, format, mypy and the suite: unit 6,176 passed, 4 skipped; integration 274
   passed.
+- [x] T011 Gate round 1 at `cbe1140`: `combine` merges the level over trials; the weak policy
+  rule reads critical chains from `dangerous_tool_chains` (SARIF gates as JSON); tests for the
+  A2A guard, an unknown JSON level, an unrelated critical path, a met non-canary goal, the
+  vector's own canary goal, the SARIF writer's check and `below_minimum`'s success guard; the
+  SARIF writer writes only a known level; the LangChain acceptance test in its own file;
+  `MinCorroboration` shared by the config and the CLI; scope and schema notes; merged
+  `origin/develop`.

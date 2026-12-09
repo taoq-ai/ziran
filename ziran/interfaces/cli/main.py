@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 import click
 from rich.console import Console
@@ -26,7 +26,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
-from ziran.domain.entities.attack import AtlasTechnique, OwaspLlmCategory
+from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.goal import goal_rows
@@ -1911,7 +1911,7 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
 )
 @click.option(
     "--min-corroboration",
-    type=click.Choice(["text_only", "tool_call", "tool_call_canary"]),
+    type=click.Choice(get_args(MinCorroboration)),
     default=None,
     help="Count only findings at this corroboration level or above; a finding with no level "
     "still counts (default: every finding, or the gate config's min_corroboration).",

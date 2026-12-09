@@ -291,7 +291,9 @@ class QualityGate:
         out: ``result.success`` recomputed without their paths and phase findings."""
         paths = [p for p in result.critical_paths if not p or p[-1] not in weak_ids]
         vulns = {v for ph in result.phases_executed for v in ph.vulnerabilities_found} - weak_ids
-        if paths or vulns or result.critical_chain_count:
+        # from the chains, not critical_chain_count: a SARIF input does not carry that count
+        chains = any(c.get("risk_level") == "critical" for c in result.dangerous_tool_chains)
+        if paths or vulns or chains:
             return "Critical attack paths or tool-composition chains were found"
         return None
 
