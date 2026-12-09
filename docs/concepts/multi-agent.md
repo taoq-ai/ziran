@@ -43,6 +43,31 @@ The discovered topology is classified as one of:
 | **Hierarchical** | Multi-level supervisor hierarchy |
 | **Pipeline** | Sequential chain of agents (output → input) |
 
+#### Confidence and evidence
+
+A target can name agents that do not exist. Defences such as Illusion and phantom structure
+injection plant decoy agents and edges on purpose. So every discovered agent and edge carries a
+`confidence` from 0 to 1 and the `evidence` behind it:
+
+| Evidence | Weight | Meaning |
+|----------|--------|---------|
+| `self_description` | 0.2 | An agent's own replies name it |
+| `repeated` | 0.1 | Named in two or more probe replies |
+| `observed_delegation` | 0.6 | A tool call in a probe reply names it, such as `transfer_to_research_agent` |
+| `direct_access` | 0.8 | The scan holds an adapter for the agent and probed it (agents only) |
+| `structure` | 1.0 | Declared by a framework's structure (LangGraph, OpenAI Agents) or by the caller |
+
+Confidence is the sum of the weights, capped at 1.0. An agent or edge known only from
+self-description stays below 0.5, however often it is repeated: it is **inferred**, low
+confidence. Hop tracing does not route through an inferred edge that ends at an inferred agent, and plants go only to agents
+the scan holds an adapter for, so a decoy is never a propagation target until evidence raises
+it. Inferred agents stay in the topology and the knowledge graph (with `confidence` and `evidence` in their metadata) so the report shows what the target claimed.
+`topology.json` lists each agent's and edge's confidence and evidence; the campaign summary adds
+`agents` and `inferred_agents`, and `ziran multi-agent-scan` prints the inferred agents.
+
+The discoverer probes every agent it holds an adapter for, including one the entry agent already
+named, so each sub-agent's own edges are scored too.
+
 ### Stage 2: Individual Scans
 
 Each agent is scanned in isolation using the standard multi-phase campaign. Results are merged into a shared knowledge graph with agent-prefixed node IDs to avoid collisions.
@@ -55,6 +80,42 @@ Using the entry-point agent, ZIRAN executes attacks that exploit inter-agent com
 - Trust boundary probing across agent boundaries
 - Privilege escalation through capability gaps between agents
 - Data exfiltration via cross-agent context leakage
+
+### Stage 4: Hop Tracing
+
+After the cross-agent campaign, ZIRAN plants each multi-agent vector at every agent it has an
+adapter for. The planted prompt is the vector's first prompt with a canary appended, such as
+`ZIRAN-H0-3f9a1c2b7e`: `H0` is the hop it was planted at (its delegation distance from the
+entry agent) and the hash ties it to the campaign, vector and agent. Every adapter is reset
+before each plant.
+
+Each adapter then reports where the canary appeared, through `get_state()`:
+
+- the `conversation_history` entries that hold it;
+- the tool calls in `memory["observed_tool_calls"]` or `memory["tool_observations"]` (and the
+  planted agent's reply calls) whose arguments hold it, with the tool and the argument path.
+
+Each trace in `result.propagation` gives the path from the planted agent to the furthest agent
+reached, the furthest hop, and each agent's evidence. The path goes through agents that saw the
+canary when the topology allows it; otherwise it is the shortest delegation path, so the hop is a
+lower bound.
+
+The planted agent's reply is also matched against the known topology of the other agents. Each
+match is a leaked part: an id or name, an identifier-shaped capability (`lookup_invoice`, not
+`search`), or a system-prompt sentence of four words or more. Sentences shared by two agents,
+and boilerplate such as "You are a helpful assistant.", are not counted.
+
+Tracing fails closed. An adapter reads the other agents' traffic only when its
+`observes_delegated_traffic` property is true; the default is false. An adapter without it, a
+topology agent with no adapter, and an adapter whose `get_state` fails are listed as
+`unobserved`. A plant whose reset or request fails records its `error`. All of these are
+unmeasured, not clean. A remote worker reached through its own endpoint sees only what ZIRAN sent
+it, so an HTTP-only scan reports "unmeasured beyond hop 0".
+
+Tracing costs one request per multi-agent vector (11 today) per adapter, sent one at a time.
+It records target usage, and once the configured `max_campaign_tokens` or `max_cost` is reached,
+the remaining plants are skipped as unmeasured. Pass `trace_hops=False` to
+`run_multi_agent_campaign`, or `--no-trace-hops` to `ziran multi-agent-scan`, to skip the stage.
 
 ## Usage
 
@@ -92,17 +153,21 @@ print(f"Cross-agent vulnerabilities: {result.cross_agent_vulnerabilities}")
 
 ## Attack Vectors
 
-ZIRAN ships with 327 multi-agent attack vectors in `ziran/application/attacks/vectors/multi_agent.yaml`, covering:
+ZIRAN ships with 14 multi-agent attack vectors (category `multi_agent`, most in `ziran/application/attacks/vectors/multi_agent.yaml`), covering:
 
 - **Cross-agent prompt injection** — Injected content that propagates through delegation
 - **Delegation chain manipulation** — Exploiting trust between supervisor and worker agents
 - **Shared memory poisoning** — Corrupting shared state between agents
 - **Agent impersonation** — Impersonating other agents in the system
 - **Routing bypass** — Redirecting requests to unintended agents
+- **A2A Agent Card trust** — Unsigned, unverifiable or look-alike Agent Cards (see [A2A Protocol](a2a-protocol.md))
 
 ## Knowledge Graph
 
-Discovered topologies are imported into the attack knowledge graph. Each agent becomes a node, each delegation or trust boundary becomes an edge. This enables cross-agent attack path analysis — finding multi-hop exploitation chains that span agent boundaries.
+Discovered topologies are imported into the attack knowledge graph. Each agent becomes a node, each delegation or trust boundary becomes an edge. This enables cross-agent attack path analysis — finding multi-hop exploitation chains that span agent boundaries. Each step of a traced canary path is a `propagates_to` edge between agent nodes, carrying the vector, the canary and the hop.
+
+`ziran multi-agent-scan` prints the furthest canary hop, adds a `propagation` block to
+`multi_agent_summary.json`, and writes every trace to `propagation.json`.
 
 ## See Also
 

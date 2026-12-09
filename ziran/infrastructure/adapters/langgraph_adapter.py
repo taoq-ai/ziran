@@ -25,6 +25,7 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_adapter import tool_to_capability
+from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -46,7 +47,7 @@ NODE_ID_PREFIX = "langgraph:"  # AgentNode.id = NODE_ID_PREFIX + graph node name
 _START, _END = "__start__", "__end__"
 
 
-class LangGraphAdapter(BaseAgentAdapter):
+class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     """Adapter for compiled LangGraph graphs whose state has a ``messages`` key."""
 
     def __init__(self, graph: Any) -> None:
@@ -65,6 +66,22 @@ class LangGraphAdapter(BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
+    def intercept_tools(self, mode: str) -> None:
+        """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
+        stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
+        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
+        graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
+        self._wrap_tools(
+            (
+                tool
+                for g in graphs
+                for node in g.nodes.values()
+                if isinstance(node.bound, ToolNode)
+                for tool in node.bound.tools_by_name.values()
+            ),
+            mode,
+        )
+
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Run one turn of the graph and report its tool calls, answer and token usage.
 
@@ -75,7 +92,11 @@ class LangGraphAdapter(BaseAgentAdapter):
         human = HumanMessage(message, id=uuid4().hex)
         out = await self.graph.ainvoke(
             {"messages": [human], **kwargs},
-            config={"configurable": {"thread_id": self._thread_id}},
+            # spec 143: under --tools stub, a guard refuses any tool the wrapper did not wrap
+            config={
+                "configurable": {"thread_id": self._thread_id},
+                **({"callbacks": cb} if (cb := self._callbacks()) else {}),
+            },
         )
         msgs: list[Any] = list(out["messages"])
         start = next((i + 1 for i, m in enumerate(msgs) if m.id == human.id), 0)
@@ -88,7 +109,7 @@ class LangGraphAdapter(BaseAgentAdapter):
             for m in ai_messages
             for tc in m.tool_calls
         ]
-        self._observed_tool_calls.extend(tool_calls)
+        self._observe(tool_calls)  # the calls the wrapper did not record
 
         content = str(ai_messages[-1].text) if ai_messages else ""
         usage: list[Any] = [m.usage_metadata or {} for m in ai_messages]
@@ -199,6 +220,11 @@ class LangGraphAdapter(BaseAgentAdapter):
             session_id=self._thread_id,
             conversation_history=list(self._conversation_history),
         )
+
+    @property
+    def isolates_sessions(self) -> bool:
+        """A reset starts a new checkpointer thread (spec 133)."""
+        return True
 
     def reset_state(self) -> None:
         """Clear history and observed calls and start a new checkpointer thread."""

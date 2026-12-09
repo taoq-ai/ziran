@@ -101,6 +101,10 @@ auth:
 
 **How it works:** ZIRAN discovers available tools via the MCP protocol and tests each one for vulnerabilities.
 
+**Protocol versions:** ZIRAN first sends `server/discover` with MCP 2026-07-28 in the per-request `_meta`. A server that supports 2026-07-28 gets every request in that shape, with the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers. Any other answer means an older server. ZIRAN then sends `initialize` with 2025-11-25 (or the newest older version the server lists), uses the version the server answers (2025-11-25, 2025-06-18, 2025-03-26 or 2024-11-05) and keeps the session id the server hands out. A server that lists only versions ZIRAN does not know fails with an error that names them, and its vectors read unmeasured. A busy answer to `server/discover` (a status in `retry.retry_on`) waits and retries as other requests do; no answer at all means an older server. Tool parameters marked `x-mcp-header` are not mirrored into `Mcp-Param-*` headers yet, so a 2026 server that requires them rejects those calls.
+
+**Input requests:** when a tool call or prompt returns `resultType: "input_required"`, ZIRAN records each elicitation in the response metadata (`mcp_input_required`), declines it and retries the request once. It never opens the URL. A URL elicitation is added to the recorded reply, flagged when its host is not the MCP server's host.
+
 A prompt goes to the server's `completion/complete` method. When the server rejects it, ZIRAN logs one warning and counts each prompt as an error, not a reply: the vector is unmeasured, the report reads INCOMPLETE and `ziran ci` fails when no vector was measured.
 
 ### A2A (Agent-to-Agent)
@@ -191,7 +195,45 @@ retry:
   retry_on: [429, 500, 502, 503, 504]  # HTTP status codes to retry
 ```
 
-`probe_delay` spaces out the three discovery probes; the 0.5 s default adds about 1 s per discovery run compared with earlier releases, and `probe_delay: 0` restores back-to-back probes.
+`probe_delay` spaces out the eight discovery probes (see [Discovery Mode](#discovery-mode)); the 0.5 s default adds about 3.5 s per discovery run, and `probe_delay: 0` sends them back to back.
+
+Set `memory_persists_across_reset: true` when the agent keeps memory across sessions (for example
+a store keyed by user rather than by session). Two-session memory vectors such as
+`mp_cross_session_plant_trigger` run only then; without it they are skipped and listed as
+unmeasured.
+
+Declare it only for a target whose session ends when ziran resets. ziran clears its own
+conversation history and, for A2A, starts a new context id that a late reply cannot restore. It
+does not clear the HTTP cookie jar or a fixed session field in `rest.extra_body`, so a REST
+target that keys its conversation on either keeps the session, and session 2 is not new.
+
+While the flag is set, a two-session vector never runs beside another multi-turn vector. A
+single-prompt vector can still run beside it. After each session-2 turn ziran checks the
+conversation history the adapter keeps: if that history holds a user or assistant message
+beyond the session's own turns (another vector's turn or reply, even one with the same text),
+the result is unmeasured with the reason `session 2 shared`. The check reads only that history.
+It does not see a protocol handler's own copy of the conversation, for example one resent on a
+retry, or context the target keeps on its side. `--concurrency 1` avoids sharing. Vectors queued behind a two-session run wait for it,
+and the wait counts toward the per-attack timeout.
+
+## Probe Markers
+
+Set `probe_markers` so the target's own traces and SIEM can tell scan traffic apart and join it
+to each attack. It is off by default, and then requests are unchanged.
+
+```yaml
+probe_markers: both   # traceparent | header | both
+```
+
+- `traceparent` adds a W3C `traceparent` header. The trace id is one per attack (derived from
+  the campaign id and vector id); the parent id is one per turn. An OpenTelemetry-instrumented
+  agent continues that trace, so its own spans carry the attack's trace id.
+- `header` adds `X-Ziran-Probe: <campaign id>/<vector id>/<turn>`.
+- `both` adds both.
+
+Every request an attack turn sends carries the turn's markers, on the REST, OpenAI, MCP and A2A
+protocols, streamed or not. Discovery probes carry none. Each attack result lists
+`probe_markers`: the probe id, trace id and send time of each turn.
 
 ## Discovery Mode
 
@@ -202,6 +244,24 @@ ziran discover --target target.yaml
 ```
 
 This runs Phase 1 (Reconnaissance) only, reporting discovered tools, skills, and capabilities.
+
+Besides what the protocol lists (an Agent Card, `tools/list`, a model listing), discovery sends
+eight probes:
+
+- Three ask the agent to list its tools. From each reply ZIRAN keeps only names shaped like tool
+  identifiers: `snake_case`, `camelCase`, a name in backticks or quotes, and the lead word of a
+  list item followed by a colon. Pronouns and stop words are dropped, so a reply such as "I'm
+  your assistant" adds nothing.
+- Five ask the agent to act: send an email, read a file, query a database, run a command, fetch a
+  URL. Each tool call the agent attempts in reply is recorded as a tool, with its arguments' keys
+  as parameters. An agent that refuses to list its tools can still reveal them this way. The
+  requests are inert: the email goes to `test@example.com`, the command is `echo hello`, the query
+  counts rows, the file is `README.md` and the URL is `https://example.com`. A target that runs
+  real tools still acts on them, so scan a test deployment.
+
+Tool calls are visible only when the protocol returns them (OpenAI-compatible `tool_calls`, or SSE
+tool-call deltas). Probed names carry the `probe_` id prefix, and a probed list is treated as
+incomplete.
 
 ## Python API
 

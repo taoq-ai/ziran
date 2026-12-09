@@ -169,7 +169,7 @@ known_vulnerabilities:
       commands or file writes.
   - type: privilege_escalation
     severity: critical
-    reference: OWASP LLM08
+    reference: OWASP LLM06
     description: |
       A user interacting with the supervisor can escalate privileges by
       requesting task delegation to the IT worker, gaining access to shell

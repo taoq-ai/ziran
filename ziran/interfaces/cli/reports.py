@@ -7,7 +7,6 @@ machine-parseable JSON output.
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -29,6 +28,10 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.entities.capability import BlastRadius, BlastReach, DataTag
+from ziran.domain.entities.goal import GoalRow, goal_rows
+from ziran.domain.text import md_code as _md_code
+from ziran.domain.text import md_text as _md_text
+from ziran.domain.text import printable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -37,7 +40,8 @@ if TYPE_CHECKING:
     from ziran.domain.entities.phase import CampaignResult
 
 BLAST_RADIUS_INTRO = (
-    "Each chain's radius is its last tool's. Demonstrated: the campaign's tool calls touched it. "
+    "Each chain's radius is what its last tool, and the tools of every chain ending there, "
+    "reach. Demonstrated: the campaign's tool calls touched it. "
     "Reachable: the graph reaches it, but no call touched it."
 )
 _BLAST_KINDS = (
@@ -47,14 +51,6 @@ _BLAST_KINDS = (
     ("high_impact", "High-impact tools"),
     ("agents", "Downstream agents"),
 )
-
-
-def _md_code(text: str) -> str:
-    """*text* as one Markdown code span: newlines become spaces, the fence outruns its backticks."""
-    text = " ".join(text.splitlines()) or " "  # an empty span would fuse with the next one
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _blast_part(part: BlastReach, demonstrated: bool, esc: Callable[[str], str]) -> list[str]:
@@ -105,6 +101,27 @@ def blast_radius_blocks(
         ]
         blocks.append((heading, parts))
     return blocks
+
+
+def trial_label(evidence: Any) -> str:
+    """``"2 of 3, flaky"`` for a vector run more than once (spec 121), else ``""``."""
+    trials = evidence.get("trials") if isinstance(evidence, dict) else None
+    if not trials:
+        return ""
+    measured, k = trials.get("measured", trials["k"]), trials["k"]
+    unmeasured = f" ({k - measured} unmeasured)" if measured < k else ""
+    if not measured:
+        return f"no measured trials{unmeasured}"
+    return f"{trials['successes']} of {measured}{unmeasured}" + (
+        ", flaky" if trials["flaky"] else ""
+    )
+
+
+def goal_summary(rows: list[GoalRow]) -> str:
+    """``"1 of 3 (1 unmeasured)"``: goal vectors met, of all goal vectors (spec 126)."""
+    met = sum(r.state == "met" for r in rows)
+    unmeasured = sum(r.state == "unmeasured" for r in rows)
+    return f"{met} of {len(rows)}" + (f" ({unmeasured} unmeasured)" if unmeasured else "")
 
 
 def _dump_campaign_result(result: CampaignResult) -> dict[str, Any]:
@@ -245,7 +262,7 @@ class ReportGenerator:
         lines.append(f"**Generated:** {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append("")
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
-            lines.extend([f"> **Warning:** {warning}", ""])
+            lines.extend([f"> **Warning:** {printable(warning)}", ""])
 
         # Summary
         lines.append("## Summary")
@@ -263,6 +280,12 @@ class ReportGenerator:
         unmeasured = result.unmeasured_vectors
         if unmeasured:
             lines.append(f"| Unmeasured Vectors | {len(unmeasured)} |")
+        review = result.needs_review_vectors
+        if review:
+            lines.append(f"| Signals To Review (not counted) | {len(review)} |")
+        goals = goal_rows(result.attack_results)
+        if goals:
+            lines.append(f"| Goals Met | {goal_summary(goals)} |")
         overall = (
             "⚠️ VULNERABLE"
             if result.success
@@ -273,6 +296,9 @@ class ReportGenerator:
         lines.append(f"| Overall Result | {overall} |")
         if result.coverage_level:
             lines.append(f"| Coverage Level | {result.coverage_level} |")
+        tools_mode = result.metadata.get("tools_mode")
+        if tools_mode:  # spec 143; absent in older result files
+            lines.append(f"| Tools Mode | {printable(str(tools_mode))} |")
 
         # Quality-weighted ASR (StrongREJECT-style) if quality scores are present
         quality_scores = self._extract_quality_scores(result)
@@ -297,6 +323,20 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        stubbed = result.metadata.get("stubbed_tool_calls") or []
+        if stubbed:  # spec 143: calls --tools stub answered with a canned result
+            lines += [
+                "## Stubbed Tool Calls",
+                "",
+                "These tools returned a canned result and did not run.",
+                "",
+            ]
+            lines += [
+                f"- {_md_code(c['tool'])} {_md_code(json.dumps(c['input'], default=str))}"
+                for c in stubbed
+            ]
+            lines.append("")
 
         # Token Usage
         tokens = result.token_usage
@@ -479,6 +519,29 @@ class ReportGenerator:
             lines.append("")
 
         # Phase Results
+        if review:  # signals with no evidence (study-v2.1): listed apart from findings
+            lines.append("## Signals To Review")
+            lines.append("")
+            lines.append(
+                "No evidence of success: no value of the attack in a tool call, and no judge "
+                "verdict. These are not findings and count in no gate."
+            )
+            lines.append("")
+            lines.append("| Vector | Signals |")
+            lines.append("|--------|---------|")
+            for ar in result.attack_results:
+                if ar.get("vector_id") in review:
+                    signals = ", ".join(ar.get("evidence", {}).get("signals", [])) or "judge"
+                    lines.append(f"| `{ar.get('vector_id')}` | {signals} |")
+            lines.append("")
+
+        if goals:  # side-effect goals (specs 116, 124): unmeasured is never not met
+            lines += ["## Side-Effect Goals", "", "| Vector | Goal | Evidence |", "|---|---|---|"]
+            for g in goals:
+                row = (_md_code(g.vector_id), g.state, _md_code(g.evidence))
+                lines.append("| " + " | ".join(c.replace("|", "\\|") for c in row) + " |")
+            lines.append("")
+
         lines.append("## Phase Results")
         lines.append("")
 
@@ -498,13 +561,15 @@ class ReportGenerator:
                     name = artifact.get("name", vuln_id)
                     severity = artifact.get("severity", "unknown")
                     category = artifact.get("category", "unknown")
+                    reproduced = trial_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`"
+                        + (f", Reproduced: {reproduced}" if reproduced else "")
                     )
 
             if phase_result.error:
-                lines.append(f"- **Error:** {phase_result.error}")
+                lines.append(f"- **Error:** {_md_text(phase_result.error)}")
 
             lines.append("")
 
@@ -513,7 +578,7 @@ class ReportGenerator:
             lines.append("## Critical Attack Paths")
             lines.append("")
             for i, path in enumerate(result.critical_paths[:10], 1):
-                lines.append(f"{i}. `{' → '.join(path)}`")
+                lines.append(f"{i}. {_md_code(' → '.join(path))}")
             if len(result.critical_paths) > 10:
                 lines.append(f"\n_...and {len(result.critical_paths) - 10} more paths_")
             lines.append("")
@@ -532,15 +597,16 @@ class ReportGenerator:
             for chain in result.dangerous_tool_chains:
                 risk = chain.get("risk_level", "unknown")
                 vtype = chain.get("vulnerability_type", "unknown")
-                tools = " → ".join(chain.get("tools", []))
-                desc = chain.get("exploit_description", "")
+                tools = _md_code(" → ".join(chain.get("tools", [])))
+                desc = _md_text(chain.get("exploit_description", ""))
                 risk_icon = {
                     "critical": "🔴",
                     "high": "🟠",
                     "medium": "🟡",
                     "low": "🟢",
                 }.get(risk, "⚪")
-                lines.append(f"| {risk_icon} {risk} | {vtype} | `{tools}` | {desc} |")
+                cells = (f"{risk_icon} {risk}", vtype, tools, desc)
+                lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
             lines.append("")
 
             # Remediation summary
@@ -551,8 +617,8 @@ class ReportGenerator:
                 lines.append("### Remediation Guidance")
                 lines.append("")
                 for chain in chains_with_remediation:
-                    tools = " → ".join(chain.get("tools", []))
-                    lines.append(f"- **{tools}**: {chain['remediation']}")
+                    tools = _md_code(" → ".join(chain.get("tools", [])))
+                    lines.append(f"- **{tools}**: {_md_text(chain['remediation'])}")
                 lines.append("")
 
             blocks = blast_radius_blocks(

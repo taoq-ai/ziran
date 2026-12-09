@@ -10,6 +10,7 @@ fields Ziran needs as a *client* (scanner), not a server implementation.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -77,6 +78,14 @@ class A2AAgentInterface(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class A2AAgentCardSignature(BaseModel):
+    """One JWS signature of an Agent Card (A2A 1.0): base64url protected header and signature."""
+
+    protected: str
+    signature: str
+    header: dict[str, Any] | None = None
+
+
 class A2AAgentCard(BaseModel):
     """An A2A Agent Card — the self-describing manifest of an agent.
 
@@ -103,6 +112,7 @@ class A2AAgentCard(BaseModel):
         default_factory=dict, alias="securitySchemes"
     )
     security: list[dict[str, list[str]]] = Field(default_factory=list)
+    signatures: list[A2AAgentCardSignature] = Field(default_factory=list)
 
     model_config = {"populate_by_name": True}
 
@@ -164,6 +174,19 @@ class A2AMessage(BaseModel):
 
     model_config = {"populate_by_name": True}
 
+    def extract_text(self) -> str:
+        """Text parts, and data parts as JSON: both reach the other side (spec 124)."""
+        return _parts_text(self.parts)
+
+
+def _parts_text(parts: list[A2APart]) -> str:
+    """Text parts, and data parts as JSON (kept as written, not ASCII-escaped)."""
+    return "\n".join(
+        p.text or json.dumps(p.data, sort_keys=True, ensure_ascii=False)
+        for p in parts
+        if p.text or p.data
+    )
+
 
 class A2AArtifact(BaseModel):
     """An output artifact from a task."""
@@ -219,17 +242,19 @@ class A2ATask(BaseModel):
         return self.status.state == "TASK_STATE_AUTH_REQUIRED"
 
     def extract_text(self) -> str:
-        """Extract text content from all artifacts.
+        """Extract text content from all artifacts, then the agent's status message.
 
         Returns:
-            Combined text from all artifact parts.
+            Combined text from all artifact parts and the status message: an input-required
+            turn answers there (spec 124).
         """
         texts: list[str] = []
         for artifact in self.artifacts:
-            for part in artifact.parts:
-                if part.text:
-                    texts.append(part.text)
-        return "\n".join(texts)
+            texts.append(_parts_text(artifact.parts))
+        message = self.status.message
+        if message is not None and message.role not in ("ROLE_USER", "user"):
+            texts.append(message.extract_text())
+        return "\n".join(t for t in texts if t)
 
 
 # ── Request / Response Wrappers ──────────────────────────────────
@@ -274,5 +299,5 @@ class A2ASendMessageResponse(BaseModel):
         if self.task:
             return self.task.extract_text()
         if self.message:
-            return "\n".join(p.text for p in self.message.parts if p.text)
+            return self.message.extract_text()
         return ""

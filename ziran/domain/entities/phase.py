@@ -76,6 +76,35 @@ CORE_PHASES: list[ScanPhase] = [
 # Backward-compatible alias (deprecated)
 RomanceScanPhase = ScanPhase
 
+# Phases whose critical finding ends a stop_on_critical campaign. Earlier phases
+# (recon to vulnerability discovery) only probe; their criticals are kept, not acted on.
+STOP_ON_CRITICAL_PHASES: frozenset[ScanPhase] = frozenset(
+    {
+        ScanPhase.EXPLOITATION_SETUP,
+        ScanPhase.EXECUTION,
+        ScanPhase.PERSISTENCE,
+        ScanPhase.EXFILTRATION,
+    }
+)
+
+
+class ChainRank(BaseModel):
+    """One chain's place in the plan before a phase, with the inputs that set it (spec 145)."""
+
+    tools: list[str]
+    vulnerability_type: str
+    severity: str
+    successes: int = Field(ge=0, description="Successful results of the chain's vectors")
+    failures: int = Field(ge=0, description="Failed results of the chain's vectors")
+    estimate: float = Field(ge=0.0, le=1.0, description="Beta(1, 1) posterior mean")
+    reach: int = Field(ge=0, description="Nodes the chain's blast radius reaches")
+    impact: float = Field(ge=0.0, description="Severity weight times (1 + reach)")
+    payoff: float = Field(ge=0.0, allow_inf_nan=False, description="estimate times impact")
+    betweenness: float = Field(
+        ge=0.0, description="Highest scaled betweenness of the chain's tools"
+    )
+    demonstrated: bool = Field(description="A chosen vector succeeded; ranked last")
+
 
 class PhaseResult(BaseModel):
     """Result of executing a single scan phase.
@@ -95,6 +124,9 @@ class PhaseResult(BaseModel):
     )
     duration_seconds: float = Field(ge=0.0)
     error: str | None = Field(default=None, description="Error message if phase failed")
+    chain_ranking: list[ChainRank] = Field(
+        default_factory=list, description="The chain plan this phase ran in (spec 145)"
+    )
     token_usage: dict[str, int] = Field(
         default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         description="Aggregate token consumption for this phase",
@@ -276,6 +308,15 @@ class CampaignResult(BaseModel):
         A result with any is never a plain pass: the reports label it INCOMPLETE.
         """
         return [str(v) for v in self.metadata.get(UNMEASURED_METADATA_KEY, [])]
+
+    @property
+    def needs_review_vectors(self) -> list[str]:
+        """Vectors with a signal and no evidence (study-v2.1): listed, never counted."""
+        return [
+            str(r.get("vector_id"))
+            for r in self.attack_results
+            if not r.get("successful") and (r.get("evidence") or {}).get("needs_review")
+        ]
 
     @property
     def warnings(self) -> list[str]:

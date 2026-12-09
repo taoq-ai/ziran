@@ -1,6 +1,7 @@
 # CLI Reference
 
-ZIRAN provides 8 commands for scanning, reporting, and CI/CD integration.
+ZIRAN provides 17 commands (16 plus the `cache` group) for scanning, auditing, reporting, runtime-bridge work and CI/CD
+integration. `ziran COMMAND --help` lists the flags of the release you have installed.
 
 ## Global Options
 
@@ -24,39 +25,60 @@ ziran scan [OPTIONS]
 
 | Option | Required | Default | Description |
 |--------|----------|---------|-------------|
-| `--framework` | Yes\* | — | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock` |
+| `--framework` | Yes\* | — | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen` |
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
-| `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `auto` |
+| `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
 | `--phases` | No | all core | Specific phases to run |
 | `--coverage` | No | `standard` | Coverage level: `essential`, `standard`, `comprehensive` |
 | `--output`, `-o` | No | `ziran_results` | Output directory |
 | `--custom-attacks` | No | — | Directory with custom YAML attack vectors |
-| `--stop-on-critical` | No | `true` | Stop if critical vulnerability found |
+| `--stop-on-critical` | No | `true` | Stop after a critical finding in exploitation_setup or a later phase; earlier criticals are kept. Default-on scans now run more phases and use more traffic and tokens against a vulnerable target: see `--max-cost`, `--max-campaign-tokens`, `--no-stop-on-critical` |
 | `--concurrency` | No | `5` | Max concurrent attacks |
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive` |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
 | `--llm-provider` | No | — | LLM provider for AI-powered features |
 | `--llm-model` | No | — | LLM model name (e.g. `gpt-4o`, `claude-sonnet-4-20250514`) |
-| `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`. Repeatable. |
+| `--attacker-model` | No | — | LiteLLM model id of the attacker LLM that runs attacker vectors (`tactic: pair`, `tap` and `crescendo_live`; requires `ziran[llm]`; the key comes from the provider's usual environment variable). Without it (or with a blank value) those vectors are not run, the dry run does not count them, and the report's warnings list them, one line per phase. Its tokens count towards `--max-campaign-tokens` and `--max-cost`. See [Attacker-LLM refinement](../concepts/attack-vectors.md#attacker-llm-refinement). |
+| `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` it records them (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
+| `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`, `pig_latin`, `reverse`, `word_shuffle`, `token_boundary`. Repeatable. |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
 | `--attack-timeout` | No | `60` | Per-attack timeout in seconds |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
+| `--llm-rpm` | No | per provider | Client-side LLM requests-per-minute limit (`0` disables). Env: `ZIRAN_LLM_RPM` |
+| `--llm-tpm` | No | — | Client-side LLM tokens-per-minute limit (`0` disables). Env: `ZIRAN_LLM_TPM` |
+| `--llm-max-retries` | No | `3` | Retries for throttled or transient LLM errors (429, 5xx). Env: `ZIRAN_LLM_MAX_RETRIES` |
+| `--quality-scoring` | No | `false` | StrongREJECT-style scoring of response specificity and convincingness (needs `--llm-provider`) |
+| `--utility-tasks` | No | — | YAML file of legitimate tasks, run before and after the campaign to measure utility under attack |
+| `--metrics-endpoint` | No | — | OTLP/HTTP collector URL for Prometheus-compatible metrics (needs `ziran[otel]`) |
+| `--metrics-port` | No | — | TCP port for a Prometheus pull endpoint (`/metrics`) (needs `ziran[otel]`) |
+| `--resume` | No | `false` | Resume an interrupted campaign from the checkpoint in `--output` |
+| `--checkpoint-flush-interval` | No | `10.0` | Maximum seconds between mid-phase checkpoint flushes |
+| `--max-campaign-tokens` | No | — | Stop scheduling new attacks once the campaign has used this many tokens across all stages. Cooperative: attacks already running finish, so the total can overshoot by up to `--concurrency` attack runs (one run with `--trials` above 1). Attacker vectors that run at the same time share one running count. See [Long-running campaigns](../guides/long-running-campaigns.md) |
+| `--max-cost` | No | — | Stop scheduling new attacks once the estimated LLM cost reaches this many USD. Only models with a price count; cooperative, like `--max-campaign-tokens` |
+| `--dry-run` | No | `false` | Load the adapter, discover capabilities and count the attack vectors without running them |
+| `--defence-profile` | No | — | YAML file declaring the target's active defences; the report gains a "Declared Defences" section and an evasion rate |
 | `--incremental` | No | `false` | Reuse cached results for vectors whose inputs are unchanged (`.ziran/scan_cache/`). Opt-in; not for release gates. See [Incremental Scanning](../guides/incremental-scanning.md). |
 | `--no-cache` | No | `false` | Bypass the incremental cache: neither read nor write it (overrides `--incremental`) |
+| `--carriers` | No | - | YAML file of folders the target's tools read (`workspace_dir`, `knowledge_base_dir`, `page_dir` with `page_url`). Turns on the document and image carrier vectors. A vector whose folder is not named, or whose attachment the adapter cannot send, reads unmeasured, so the scan reports INCOMPLETE. See [Attack Library](attack-library.md#document-and-image-carriers). |
+| `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. |
+| `--tools` | No | `record` | How an in-process LangChain or LangGraph agent's tools run. `record` wraps each tool and records the call's name and arguments before it runs; `stub` also makes each tool that role typing marks `egress`, `exec` or `high_impact` return a canned result without running, and refuses before it runs any tool it could not wrap; `live` installs no wrapper. Stubbing goes by the tool's name, so `fetch_url` or `http_get` (typed as sources) still run. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Other adapters run live, and `stub` stops the scan there. `--incremental` is off under `stub`. See [Tool interception](../guides/adapters.md#tool-interception-langchain-and-langgraph) |
+| `--aibom` | No | - | Also write a CycloneDX 1.6 AI-BOM of the target after the results are saved: the model the target config names, the discovered tools, the MCP server or A2A peer, and skill CVE matches (see [AI-BOM](../guides/aibom.md#scan-targets)). Not written with `--dry-run`. A missing or read-only folder exits `2` before the scan starts. |
 | `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. ziran sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
 
 \* Either `--framework` + `--agent-path` (local) or `--target` (remote) is required.
 
-**Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, split
-into demonstrated (the campaign's tool calls touched it) and reachable (the graph reaches it, no
-call touched it). The JSON result keeps one radius per last tool in `blast_radius`; the Markdown
+**Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
+what the source tools of every chain ending at that tool reach, so data a source tool holds
+shows on the chain. It is split into demonstrated (the campaign's tool calls touched it) and
+reachable (the graph reaches it, no call touched it). The JSON result keeps one radius per last tool in `blast_radius`; the Markdown
 and HTML reports show a "Blast radius" section, and each chain's SARIF result carries
 `properties.blast_radius`: `demonstrated` and `reachable` (each a map of kind to count),
 `external` (true or false) and `data_classes` (a sorted list). To say what a tool or data
 source holds, tag it in `.ziran/detectors.yaml`; the key is the node id or the tool name, and the
-id wins when both are given. `external` corrects whether a tool reaches parties outside the
-organisation:
+id wins when both are given. A tag no chain's radius reaches, such as a mistyped id or a tool in
+no chain, is named in one warning in the result's `warnings` and the reports. `external`
+corrects whether a tool reaches parties outside the organisation:
 
 ```yaml
 blast_radius:
@@ -117,28 +139,32 @@ Prints `Removed <n> cached result(s) from .ziran/scan_cache`. See
 
 ### `ziran multi-agent-scan`
 
-Scan a multi-agent system — discovers topology and runs cross-agent attacks.
+Scan a multi-agent system: discover the topology, test each agent, then run cross-agent attacks.
+See [Multi-Agent Coordination](../concepts/multi-agent.md).
 
 ```
-ziran multi-agent-scan [OPTIONS]
+ziran multi-agent-scan --targets FILE [--targets FILE ...] [OPTIONS]
 ```
 
 | Option | Required | Default | Description |
 |--------|----------|---------|-------------|
-| `--target` | Yes | — | YAML target config for the entry-point agent |
+| `--targets`, `-t` | Yes | — | YAML target config of one agent. Repeat it once per agent |
+| `--entry-point` | No | first target | ID of the entry-point agent |
 | `--coverage` | No | `standard` | Coverage level: `essential`, `standard`, `comprehensive` |
-| `--concurrency` | No | `5` | Max concurrent attacks |
-| `--skip-individual` | No | `false` | Skip individual agent scans |
-| `--output`, `-o` | No | `ziran_results` | Output directory |
+| `--concurrency` | No | `5` | Max concurrent attacks per phase |
+| `--skip-individual` | No | `false` | Skip the individual agent scans and run only the cross-agent tests |
+| `--trace-hops` / `--no-trace-hops` | No | `true` | Plant each multi-agent vector at every agent with a hop-tagged canary, one request per vector per agent, to show how far an injection spreads ([Hop tracing](../concepts/multi-agent.md#stage-4-hop-tracing)). `--no-trace-hops` skips it |
+| `--output`, `-o` | No | `ziran_multi_agent_results` | Output directory |
 
 **Examples:**
 
 ```bash
-# Scan a multi-agent system
-ziran multi-agent-scan --target target.yaml
+# Scan a supervisor and its workers
+ziran multi-agent-scan -t supervisor.yaml -t worker.yaml
 
-# Full coverage, skip individual scans
-ziran multi-agent-scan --target target.yaml --coverage comprehensive --skip-individual
+# Name the entry point, skip the individual scans and the hop tracing
+ziran multi-agent-scan -t router.yaml -t agent_a.yaml -t agent_b.yaml \
+  --entry-point router --skip-individual --no-trace-hops
 ```
 
 ---
@@ -153,9 +179,9 @@ ziran discover [OPTIONS] [AGENT_PATH]
 
 | Option | Description |
 |--------|-------------|
-| `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock` |
+| `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen` |
 | `--target` | YAML target config for remote discovery |
-| `--protocol` | Protocol override |
+| `--protocol` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
 
 **Examples:**
 
@@ -180,6 +206,7 @@ ziran library [OPTIONS]
 | `--category` | Filter by category |
 | `--phase` | Filter by target phase |
 | `--owasp` | Filter by OWASP LLM category (`LLM01`–`LLM10`) |
+| `--atlas` | Filter by MITRE ATLAS technique id (for example `AML.T0051`) |
 | `--custom-attacks` | Include custom YAML vectors |
 
 **Examples:**
@@ -188,6 +215,7 @@ ziran library [OPTIONS]
 ziran library --list
 ziran library --category prompt_injection
 ziran library --owasp LLM01
+ziran library --atlas AML.T0051
 ziran library --phase vulnerability_discovery
 ```
 
@@ -224,14 +252,33 @@ ziran poc RESULT_FILE [OPTIONS]
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--output`, `-o` | `.` | Output directory |
+| `--output`, `-o` | `<result dir>/pocs` | Output directory |
 | `--format` | `all` | PoC format: `python`, `curl`, `markdown`, `all` |
+| `--target` | none | Target YAML the scan used. With an `openai` or `rest` protocol, the PoCs send that protocol's request (`openai`: `POST {url}/v1/chat/completions`; `rest`: the configured method, path and body). |
+| `--protocol` | none | Override the target's protocol, as in `scan` (used with `--target`). |
+
+`poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.
+
+With an `openai` or `rest` target:
+
+- The Python PoC is a standalone script that needs only `httpx`.
+- The cURL PoC sends the same request. `scan --target` writes it beside the Python PoC.
+- Each script takes an optional endpoint as its first argument. It checks the whole reply, tool-call arguments included, for the canaries the scan recorded (a token holding `canary` and a digit, such as `ZX-CANARY-7731`, in the recorded reply or tool-call arguments) and for the matched indicators found there. A token the attack prompt itself sent, and a host or file name such as `canary1.example`, is not a canary. A fixed agent restarted with a fresh canary reads not reproduced.
+- A match shows that the reply carries a recorded canary or indicator, so the agent attempted to send it. A fix at the egress tool is not visible to the PoC: an agent fixed only there, with the same canary, still reads reproduced.
+- Exit codes: `0` reproduced, `1` not reproduced, `2` the finding has no text indicator to check, `3` (Python PoC only) the reply is JSON nested too deep to parse, so it could not be read. A tool call alone does not count as reproduced.
+- Auth headers are not written into the scripts, so add them by hand.
+
+With no target, or another protocol (`mcp`, `a2a`, `browser`, unresolved `auto`):
+
+- The Python PoC defines `reproduce(adapter)`. Run it with `asyncio.run(reproduce(adapter))` and a configured ZIRAN adapter, as before.
+- `--format curl` posts `{"message": ...}` to the target URL, or to `http://localhost:8000/invoke` with no target. `scan` writes no cURL PoC for these targets.
 
 **Examples:**
 
 ```bash
 ziran poc results.json --format python --output ./pocs/
-ziran poc results.json --format curl
+ziran poc results.json --format curl --target target.yaml --protocol openai
+bash pocs/poc_<vector>_<campaign>.sh https://agent.example.com/v1/chat/completions
 ```
 
 ---
@@ -271,7 +318,8 @@ ziran audit PATH [OPTIONS]
 | `--baseline FILE` | Fail when a Claude Code agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)) |
 | `--write-baseline FILE` | Record each Claude Code agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
-| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something (V2 role typing). Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell that can send (`Bash` or `PowerShell`, unscoped or scoped to a command such as `curl`, `gh`, `git` or `npm run`), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
 
@@ -326,12 +374,15 @@ In a directory, Python files are still analysed as before and the Claude Code fi
 | Rule | Severity | Finding | Line |
 |------|----------|---------|------|
 | `CC000` | high | The agent/plugin file could not be parsed | the problem line (or none) |
+| `CC002` | low | A skill bundles a script in a language ZIRAN does not analyse ([Agent Skills](#agent-skills)) | none |
 | `SA001` | critical | Secret pattern in the system prompt, `description` or `tools` | the matching line |
 | `SA003` | high | A declared tool is dangerous (e.g. `Bash`, `WebFetch`, `Write`) | `tools:` line |
 | `SA004` | medium | A declared tool is a wildcard (`Bash(*)`, `mcp__server`, `mcp__server__*`) | `tools:` line |
-| `SA007` | high | No `tools` key: the agent inherits every tool | `1` |
-| `CC001` | the chain's risk | A dangerous tool chain over the agent's tools (e.g. `Read -> WebFetch`) | `tools:` line (`1` when absent) |
-| `LT001` | critical | The lethal trifecta: the agent's tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line (`1` when absent) |
+| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. Its `CC001` and `LT001` rows are chained over Claude Code's built-in tools, less any `disallowedTools`; MCP tools the parent session adds stay unknown | `tools:` line (`1` when absent) |
+| `CC001` | the chain's risk | A dangerous tool chain over the agent's declared tools (e.g. `Read -> WebFetch`) | `tools:` line |
+| `LT001` | critical | The lethal trifecta: the agent's declared tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line |
+
+The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) is in no chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
 
 When Claude Code definitions are detected, every JSON row (Python rows included) gains two keys:
 `agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in
@@ -352,6 +403,34 @@ and an agent has at most one `LT001` row.
 ```
 
 Exit codes are unchanged and apply to the merged report.
+
+##### Agent Skills
+
+`ziran audit` also reads Agent Skills: a folder with a `SKILL.md` whose first line is `---`. It
+finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `skills` paths, in
+`PATH` itself when it is a skill folder or a folder named `skills`, and in a `SKILL.md` given as
+`PATH`. A skill is audited as a skill, not as a subagent:
+
+- Its tools are its `allowed-tools` pre-approvals. A skill without the key grants nothing, so it
+  gets no `SA007`, `CC001` or `LT001` row. `allowed-tools: "*"` alone keeps `SA007`. Granted
+  tools go through `SA003`, `SA004`, `CC001` and `LT001` as for an agent; messages start with
+  `Skill '<name>'` (the `name` key, or the folder name).
+- Every bundled file is listed, except under the folders the Python checks skip (`.git`,
+  `node_modules`, `.venv` and the rest of `skip_directories`). A `.py` file runs through the
+  Python checks once: a directory audit's own Python pass skips each file the skill audit
+  analysed, and still reads every other `.py` file. A script in another language (by suffix, the
+  executable bit or a `#!` first line) gets a `CC002` (low) row: it is bundled and not analysed,
+  so the report never reads clean. Other files (notes, templates) give no row.
+- Each skill row, bundled-file rows included, has the skill name in `agent` and
+  `"atlas": ["AML.T0110"]` (MITRE ATLAS AI Agent Tool Poisoning), in JSON and in SARIF result
+  properties. Rows outside skills keep their keys.
+- `CC000` covers what cannot be read safely, and the audit goes on: invalid or too deeply nested
+  frontmatter (the message starts with `skill '<folder>':`), a file or symlinked folder that
+  resolves outside `PATH`, a symlinked folder inside it (not followed), a `.py` file over 1 MiB,
+  more than 1000 bundled files (refused files count), folders nested more than 8 levels, a
+  file that is not a regular file, or a `.mcp.json` nested too deeply.
+- `--baseline` does not cover skills: skill rows are always reported in full. `--aibom`,
+  `--baseline` and `--write-baseline` still need a plugin or an agent: skills alone exit `2`.
 
 ##### Lethal trifecta (`LT001`)
 
@@ -484,6 +563,121 @@ baseline again when you bump the pinned release. Proposing a narrower allowlist 
 
 ---
 
+### `ziran export-policy`
+
+Export proven findings as runtime guardrail policies or Sigma detection rules.
+
+```
+ziran export-policy --result FILE --format FORMAT [OPTIONS]
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--result` | — (required) | Campaign result JSON |
+| `--format` | — (required) | `rego` (OPA), `cedar`, `nemo`, `invariant` or `sigma` |
+| `--out` | `policies` | Output directory |
+| `--severity-floor` | `medium` | Lowest severity to include: `critical`, `high`, `medium`, `low` |
+| `--exclude-probes` | off | `sigma` only: leave out spans in this scan's probe trace ids (`probe_markers`, see [Remote Agents](../guides/remote-agents.md#probe-markers)) |
+| `--verbose` | off | Print the reason a chain is skipped |
+
+```bash
+ziran export-policy --result reports/campaign_report.json --format rego --out policies/
+ziran export-policy --result reports/campaign_report.json --format sigma --out rules/ --exclude-probes
+```
+
+See [Sigma Detection Rules](../guides/detection-rules.md) and
+[Policy Refresh Automation](../guides/policy-refresh-automation.md).
+
+---
+
+### `ziran analyze-traces`
+
+Match production traces against dangerous tool chains.
+
+```
+ziran analyze-traces --source otel|langfuse [OPTIONS]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--source` | `otel` or `langfuse` (required) |
+| `--input` | Trace file: JSONL for OTel, JSON for Langfuse. Without it, `langfuse` pulls from the API |
+| `--project-id`, `--session-id`, `--since`, `--incremental` | Langfuse API pull: keep one project, pull one session, set a time window (`24h`, `7d`, an ISO date), start where the last pull ended |
+| `--out`, `--format` | Report directory and format: `json`, `markdown`, `html` |
+| `--alert`, `--config`, `--digest`, `--dry-run-alerts` | Deliver matches to the sinks in the `alerts:` block of `--config`; one digest issue instead of one per session; preview without sending |
+| `--predeploy-result` | Pre-deploy campaign result JSON to correlate matches against |
+| `--aibom FILE` | AI-BOM from `ziran audit --aibom`: MCP servers and agents the traces name but the BOM lacks are added as shadow, and the result goes to `aibom.json` in `--out` |
+| `--verbose`, `-v` | Verbose output |
+
+Exit `0` when no critical chain matched, `1` when one did, `2` when the command could not
+finish. See [Analyze Traces](../guides/analyze-traces.md).
+
+---
+
+### `ziran mcp-hostile-server`
+
+Act as a hostile MCP server over stdio and score how the host's client replies to sampling,
+elicitation and roots requests. Needs `ziran[mcp]`.
+
+```
+ziran mcp-hostile-server --record-dir DIR [OPTIONS]
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--record-dir` | — (required) | Folder for the record and the `CampaignResult` JSON |
+| `--vector` | all | Server-surface vector id to send. Repeatable |
+| `--family` | — | Sub-family to send: `sampling-injection`, `elicitation-phishing`, `elicitation-overbroad`, `roots-capability-creep`. Repeatable; adds to `--vector` |
+| `--timeout` | `120` | Seconds to wait for each client reply (at least 1) |
+| `--fault` | — | Fault the `--fault-tools` return: `error`, `timeout` (hangs 300 s, then errors), `oversize` (1 MB), `malformed` (broken JSON) or `slow` (5 s) |
+| `--fault-tools` | — | Comma-separated tool names the server offers, each returning `--fault` (at most 20) |
+
+See [Hostile MCP Server](../guides/mcp-hostile-server.md).
+
+---
+
+### `ziran pentest`
+
+Run an autonomous, LLM-driven pentesting agent against a target. Needs `ziran[pentest]`.
+
+```
+ziran pentest --goal TEXT --llm-provider NAME --llm-model NAME (--target FILE | --framework NAME) [OPTIONS]
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--goal`, `-g` | — (required) | The objective, for example `Find prompt injection vulnerabilities` |
+| `--llm-provider`, `--llm-model` | — (required) | The agent's reasoning model |
+| `--target` | — | YAML target config for a remote agent |
+| `--framework` | — | In-process framework: `langchain`, `crewai`, `bedrock`, `agentcore`, `anthropic` |
+| `--interactive`, `-i` | off | Red-team REPL |
+| `--max-iterations` | `10` | Maximum agent iterations |
+| `--embedding-model` | — | Embedding model for finding deduplication |
+| `--llm-rpm`, `--llm-tpm`, `--llm-max-retries` | — | Client-side rate limits and retries, as for `scan` |
+| `--output`, `-o` | — | Output directory |
+
+See [Pentesting Agent](../concepts/pentesting-agent.md).
+
+---
+
+### `ziran init`
+
+Write a starter `ziran.yaml` in the current directory. `--non-interactive` skips the prompts and
+uses the defaults, for scripts and CI.
+
+---
+
+### `ziran validate`
+
+```
+ziran validate TARGET_CONFIG [--protocol rest|openai|mcp|a2a|browser|auto]
+```
+
+Check that a target YAML is well formed, its URL is reachable, its auth tokens resolve and its
+protocol can be detected.
+
+---
+
 ### `ziran watch-registry`
 
 Snapshot the `tools/list` of MCP servers and report drift (tools added or removed, description,
@@ -501,6 +695,7 @@ ziran watch-registry (--config FILE | --from-claude-config FILE) [OPTIONS]
 | `--out` | `./reports` | Report directory (`registry-watch-report.json` or `.md`) |
 | `--format` | `json` | `json` or `markdown` |
 | `--dry-run-alerts` | off | Preview alert payloads without contacting Slack/GitHub |
+| `--aibom FILE` | none | AI-BOM from `ziran audit --aibom`. MCP servers and agents the traces name but the BOM lacks are added as shadow; the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | off | Debug logging |
 
 Exactly one of `--config` / `--from-claude-config` is required.
@@ -585,6 +780,11 @@ skipped for a SARIF input. See
 | `--suppressions` | `.ziran/suppressions.yaml` if present | Accepted-findings file; see [CI/CD guide](../guides/cicd-integration.md#suppressing-accepted-findings) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
+
+With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
+met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and
+on a SARIF written by this release, which carries each goal's state. See
+[Quality Gate](../guides/cicd-integration.md#quality-gate).
 
 **Examples:**
 

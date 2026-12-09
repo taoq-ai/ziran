@@ -126,6 +126,63 @@ neither.
   later attacks see earlier attacks' history. Each attack's tool calls are still attributed
   to it.
 
+### Tool interception (LangChain and LangGraph)
+
+`ziran scan --tools` decides how the agent's own tools run during a scan:
+
+| Mode | What happens |
+|------|--------------|
+| `record` (default) | Each tool's `func` (and `coroutine`) is wrapped after the agent is built. The wrapper records the call's tool name and arguments before the tool runs, then its result. The tool runs as it would without ZIRAN. |
+| `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result and never runs. Other tools, such as `read_file` or `get_weather`, still run. A tool ZIRAN could not wrap is refused before it runs. |
+| `live` | No wrapper is installed. |
+
+Where ZIRAN finds the tools:
+
+- LangChain: `AgentExecutor.tools`.
+- LangGraph: every `ToolNode` of the graph and of its subgraphs (for example a compiled
+  `create_react_agent` added as a node of a supervisor graph).
+- Anything else is not wrapped: a node of your own that calls `tool.invoke(...)`, or a tool
+  class that overrides `_run` or `_arun` (its own `func` is then never called). Under `record`
+  these tools run, and their calls are recorded from the framework's own record after the turn.
+  Under `stub` a LangChain callback refuses them before they run: the turn fails with
+  `ToolRefusedError`, the attack reads unmeasured, and the call is listed with the stubbed calls.
+  If such a tool is itself a sink, ZIRAN finds it at the start and the scan stops with its name.
+- A tool that is a plain Python function, called without LangChain's tool interface, is invisible
+  to ZIRAN in every mode.
+- The refusal rides on the run's LangChain callbacks and matches tools by name, so it misses:
+  - a custom node that calls a tool from its own thread or executor, or with its own `callbacks`
+    config, since the guard does not reach that call;
+  - a second, unwrapped tool object with the same name as a wrapped one;
+  - a tool class that overrides `invoke` or `ainvoke`, which skips the callbacks.
+
+  These tools run under `stub`, unrecorded by the wrapper.
+
+The JSON result states the mode in `metadata.tools_mode` and lists every stubbed or refused call
+in `metadata.stubbed_tool_calls`. The console summary and the Markdown report show both.
+
+From Python:
+
+```python
+adapter = LangChainAdapter(agent_executor)
+adapter.intercept_tools("stub")  # or "record"
+# ... run the scan; adapter.stubbed_tool_calls lists the calls that did not run
+```
+
+Limits:
+
+- Stubbing reads the tool's name only (`tool_roles`, the first-verb rule). A name with no listed
+  verb (`calculator`) types as `high_impact` and is stubbed. A name that starts with a read verb
+  types as a source and runs, even when it sends or executes: `fetch_url`, `http_get`,
+  `requests_get`, `sql_db_query`, `download_and_run`, `read_and_send` and `get_and_delete` all run
+  under `stub`.
+- The other adapters run their tools without a wrapper; the result reads `live`, and
+  `--tools stub` stops the scan.
+- `--incremental` is off under `stub`. The stubbed list covers one invocation: calls before a
+  `--resume` are not carried over, and a resume from a `record` or `live` checkpoint is labelled
+  with the new mode.
+- The Markdown report and the JSON result print the stubbed calls' arguments as the model sent
+  them, unredacted.
+
 ### CrewAI
 
 ```python

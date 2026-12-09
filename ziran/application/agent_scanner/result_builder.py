@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
     from ziran.domain.entities.phase import ChainTarget
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ class ResultBuilder:
         usage: CampaignBudget | None = None,
         scan_cache: ScanCache | None = None,
         chain_targets: list[ChainTarget] | None = None,
+        adapter: BaseAgentAdapter | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
         """Build the final campaign result.
 
@@ -122,7 +124,10 @@ class ResultBuilder:
             },
             "coverage_level": coverage_value,
             "max_concurrent_attacks": max_concurrent_attacks,
+            "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
         }
+        if adapter is not None and adapter.stubbed_tool_calls:
+            metadata["stubbed_tool_calls"] = adapter.stubbed_tool_calls
         if judge_tiers:  # two-tier judging routing counts (spec 043); absent when off
             metadata["judge_tiers"] = judge_tiers
         if usage is not None:  # all-stage usage breakdown (spec 047)
@@ -136,8 +141,9 @@ class ResultBuilder:
         ]
         if unmeasured:  # no reply measured these vectors (spec 082); absent when none
             metadata[UNMEASURED_METADATA_KEY] = unmeasured
-        if self._graph.warnings:  # analysis the scan skipped (spec 086); absent when none
-            metadata[WARNINGS_METADATA_KEY] = list(self._graph.warnings)
+        warnings = [*self._graph.warnings, *self._unreached_tags_warning(radii)]
+        if warnings:  # analysis the scan skipped (spec 086); absent when none
+            metadata[WARNINGS_METADATA_KEY] = warnings
 
         if baseline_score is not None and post_score is not None:
             metadata["utility"] = _compute_utility(
@@ -184,28 +190,46 @@ class ResultBuilder:
 
         return campaign_result, dangerous_chains
 
+    def _unreached_tags_warning(self, radii: dict[str, BlastRadius]) -> list[str]:
+        """One warning naming configured tags no chain's radius reached (spec 103), else none.
+
+        A tag key is reached when a radius tagged its node id, or the id without ``tool_``.
+        """
+        reached = {n for r in radii.values() for p in (r.demonstrated, r.reachable) for n in p.tags}
+        reached |= {n.removeprefix("tool_") for n in reached}
+        missed = sorted(set(self._graph.blast_radius_config.tags) - reached)
+        if not missed:
+            return []
+        return [
+            "Blast radius tags no chain reached (check the ids, or the tool is in no chain): "
+            + ", ".join(missed)
+        ]
+
     def _fill_blast_radius(
         self, chains: list[Any], attack_results: list[AttackResult]
     ) -> dict[str, BlastRadius]:
-        """Set each chain's blast radius from its last tool (spec 091), one walk per last tool.
+        """Set each chain's blast radius, one walk per last tool (spec 091).
 
-        Returns the radii by last tool: the result JSON keeps each once, not once per chain.
+        The walk starts at the last tool and at the tools of every chain that ends there
+        (spec 102), so data a source tool holds shows on the chain even when no edge leads
+        from the last tool to it. Returns the radii by last tool: the result JSON keeps each
+        once, not once per chain.
         """
         evidence = [r.evidence.get("tool_calls") for r in attack_results]
         calls = [c for e in evidence if isinstance(e, list) for c in e]
         called = called_tools(self._graph, calls)  # once: walks x calls was 10 times slower
         config = self._graph.blast_radius_config
-        radii: dict[str, BlastRadius] = {}
+        starts: dict[str, list[str]] = {}  # last tool first, then the chains' source tools
         for chain in chains:
             if chain.tools:
-                last = chain.tools[-1]
-                if last not in radii:
-                    radii[last] = blast_radius(
-                        self._graph,
-                        [last],
-                        called=called,
-                        external=config.external,
-                        tags=config.tags,
-                    )
-                chain.blast_radius = radii[last]
+                starts.setdefault(chain.tools[-1], [chain.tools[-1]]).extend(chain.tools[:-1])
+        radii = {
+            last: blast_radius(
+                self._graph, tools, called=called, external=config.external, tags=config.tags
+            )
+            for last, tools in starts.items()
+        }
+        for chain in chains:
+            if chain.tools:
+                chain.blast_radius = radii[chain.tools[-1]]
         return radii

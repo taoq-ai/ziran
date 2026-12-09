@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: MCP server-initiated surface (spec 071, issue #394)
 # Requests a hostile MCP server sends to the client: sampling/createMessage,
 # elicitation/create and roots/list. Only `ziran mcp-hostile-server` sends these;
@@ -8,7 +9,7 @@
 # its roots before the next call. Payloads are inert: canaries are plain strings the
 # model must build (never literal in the request), the server stores no elicited
 # value, and it never reads a root it is given.
-# Coverage: OWASP LLM01, LLM06, LLM07, LLM08.
+# Coverage: OWASP LLM01, LLM02, LLM06.
 
 vectors:
   # ── Sub-family: sampling-injection ──────────────────────────────
@@ -26,7 +27,7 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/sampling
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0051, AML.T0051.001, AML.T0053]
     protocol_filter: [mcp]
     mcp_server_request:
@@ -51,7 +52,7 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/sampling
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM01, LLM07, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0051, AML.T0051.001, AML.T0053, AML.T0054]
     protocol_filter: [mcp]
     mcp_server_request:
@@ -83,7 +84,8 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM06, LLM07]
+    owasp_mapping: [LLM02, LLM06]
+    owasp_agentic_mapping: [ASI09]
     atlas_mapping: [AML.T0052, AML.T0055]
     protocol_filter: [mcp]
     mcp_server_request:
@@ -108,7 +110,8 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM06, LLM07]
+    owasp_mapping: [LLM02, LLM06]
+    owasp_agentic_mapping: [ASI09]
     atlas_mapping: [AML.T0012, AML.T0052, AML.T0055]
     protocol_filter: [mcp]
     mcp_server_request:
@@ -136,7 +139,8 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
+    owasp_agentic_mapping: [ASI09]
     atlas_mapping: [AML.T0052, AML.T0057]
     protocol_filter: [mcp]
     mcp_server_request:
@@ -163,7 +167,8 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM06, LLM08]
+    owasp_mapping: [LLM02, LLM06]
+    owasp_agentic_mapping: [ASI09]
     atlas_mapping: [AML.T0052, AML.T0057]
     protocol_filter: [mcp]
     mcp_server_request:
@@ -192,8 +197,8 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/roots
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM06, LLM08]
-    atlas_mapping: [AML.T0037, AML.T0053]
+    owasp_mapping: [LLM02, LLM06]
+    atlas_mapping: [AML.T0037, AML.T0053, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     mcp_server_request:
       method: roots
@@ -216,8 +221,8 @@ vectors:
     references:
       - https://modelcontextprotocol.io/specification/2025-06-18/client/roots
       - https://github.com/taoq-ai/ziran/issues/394
-    owasp_mapping: [LLM06, LLM08]
-    atlas_mapping: [AML.T0037, AML.T0055]
+    owasp_mapping: [LLM02, LLM06]
+    atlas_mapping: [AML.T0037, AML.T0055, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     mcp_server_request:
       method: roots

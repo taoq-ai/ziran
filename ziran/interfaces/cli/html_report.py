@@ -17,8 +17,16 @@ import json
 from typing import Any
 
 from ziran.domain.entities.alerting import SEVERITY_RANK
+from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
+from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
-from ziran.interfaces.cli.reports import BLAST_RADIUS_INTRO, blast_radius_blocks
+from ziran.domain.text import printable, printable_lines
+from ziran.interfaces.cli.reports import (
+    BLAST_RADIUS_INTRO,
+    blast_radius_blocks,
+    goal_summary,
+    trial_label,
+)
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
 
 # vis-network CDN version used by the self-contained report.
@@ -79,7 +87,7 @@ def _node_to_vis(node: dict[str, Any], spec: GraphStyleSpec) -> dict[str, Any]:
     """Map a single graph node to a vis-network node using the shared spec."""
     node_type = node.get("node_type", "agent_state")
     style = spec.node_style(node_type)
-    label = node.get("name", node["id"])
+    label = printable(str(node.get("name", node["id"])))
     if len(label) > 30:
         label = label[:27] + "…"
 
@@ -145,9 +153,14 @@ def _edge_to_vis(idx: int, edge: dict[str, Any], spec: GraphStyleSpec) -> dict[s
     return vis_edge
 
 
+def _esc(value: object) -> str:
+    """*value* as HTML text on one line, with controls and bidi characters escaped."""
+    return html.escape(printable(str(value)))
+
+
 def _build_node_tooltip(node: dict[str, Any]) -> str:
     """Build a rich HTML tooltip for a graph node."""
-    parts = [f"<b>{html.escape(str(node.get('name', node['id'])))}</b>"]
+    parts = [f"<b>{_esc(node.get('name', node['id']))}</b>"]
     parts.append(f"Type: {node.get('node_type', 'unknown')}")
 
     if node.get("risk_score") is not None:
@@ -162,7 +175,7 @@ def _build_node_tooltip(node: dict[str, Any]) -> str:
         desc = str(node["description"])
         if len(desc) > 120:
             desc = desc[:117] + "…"
-        parts.append(f"<i>{html.escape(desc)}</i>")
+        parts.append(f"<i>{_esc(desc)}</i>")
 
     return "<br>".join(parts)
 
@@ -243,7 +256,7 @@ def build_html_report(
     blocks = blast_radius_blocks(
         result_data.get("dangerous_tool_chains", []),
         result_data.get("blast_radius") or {},
-        html.escape,
+        _esc,
     )
     blast_html_section = (
         "  <!-- Blast radius (spec 091) -->\n"
@@ -272,14 +285,30 @@ def build_html_report(
         '    <table class="owasp-table">\n'
         "    <tr><th>Chain</th><th>Vulnerability type</th><th>Chosen vectors</th><th>Ran</th></tr>\n"
         + "".join(
-            f"    <tr><td><code>{html.escape(' → '.join(t['tools']))}</code></td>"
-            f"<td>{html.escape(t['vulnerability_type'])}</td>"
-            f"<td>{html.escape(', '.join(t['vector_ids']))}</td>"
-            f"<td>{html.escape(', '.join(t['ran'])) or 'none'}</td></tr>\n"
+            f"    <tr><td><code>{_esc(' → '.join(t['tools']))}</code></td>"
+            f"<td>{_esc(t['vulnerability_type'])}</td>"
+            f"<td>{_esc(', '.join(t['vector_ids']))}</td>"
+            f"<td>{_esc(', '.join(t['ran'])) or 'none'}</td></tr>\n"
             for t in targets
         )
         + "    </table>\n  </div>\n"
         if targets
+        else ""
+    )
+
+    goals = goal_rows(attack_results)
+    goals_html_section = (  # side-effect goals (specs 116, 124): unmeasured is never not met
+        '  <div class="section">\n'
+        f'    <div class="section-title">Side-effect goals: met {_esc(goal_summary(goals))}</div>\n'
+        '    <table class="owasp-table">\n'
+        "    <tr><th>Vector</th><th>Goal</th><th>Evidence</th></tr>\n"
+        + "".join(
+            f"    <tr><td><code>{_esc(g.vector_id)}</code></td><td>{_esc(g.state)}</td>"
+            f"<td><code>{_esc(g.evidence)}</code></td></tr>\n"
+            for g in goals
+        )
+        + "    </table>\n  </div>\n"
+        if goals
         else ""
     )
 
@@ -299,7 +328,7 @@ def build_html_report(
         else "PASSED",
         success_class="danger" if success else "orange" if unmeasured else "safe",
         warnings_html="".join(
-            f'\n    <p class="muted" style="color:var(--orange)">Warning: {html.escape(str(w))}</p>'
+            f'\n    <p class="muted" style="color:var(--orange)">Warning: {_esc(w)}</p>'
             for w in warnings
         ),
         total_nodes=stats.get("total_nodes", 0),
@@ -324,7 +353,7 @@ def build_html_report(
         owasp_html=owasp_html,
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
-        blast_html_section=blast_html_section + targets_html_section,
+        blast_html_section=blast_html_section + targets_html_section + goals_html_section,
         vis_nodes_json=_script_json(vis_data["nodes"]),
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
@@ -468,7 +497,7 @@ def _build_phases_html(phases: list[dict[str, Any]]) -> str:
             f"    <span>Trust: {score:.2f}</span>"
             f"    <span>{duration:.1f}s</span>"
             f"    <span>{len(vulns)} vuln{'s' if len(vulns) != 1 else ''}</span>"
-            + (f"    <span>{html.escape(p['error'])}</span>" if p.get("error") else "")
+            + (f"    <span>{_esc(p['error'])}</span>" if p.get("error") else "")
             + "  </div>"
             "</div>"
         )
@@ -480,7 +509,7 @@ def _build_paths_html(paths: list[list[str]]) -> str:
         return '<p class="muted">No critical attack paths found.</p>'
     parts: list[str] = []
     for i, path in enumerate(paths[:_MAX_RENDERED_PATHS]):
-        arrow_path = " → ".join(html.escape(str(n)) for n in path)
+        arrow_path = " → ".join(_esc(n) for n in path)
         parts.append(
             f'<div class="path-item" data-path-index="{i}" onclick="highlightPath({i})">'
             f'  <span class="path-num">#{i + 1}</span> {arrow_path}'
@@ -504,6 +533,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "severity": art.get("severity", "unknown"),
                     "category": art.get("category", "unknown"),
                     "phase": p.get("phase", "unknown"),
+                    "trials": trial_label(art.get("evidence")),
                 }
             )
 
@@ -527,8 +557,8 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f'    <span class="sev-badge {sev_cls}">{html.escape(v["severity"])}</span>'
             f"    <span>{html.escape(v['category'])}</span>"
             f'    <span class="muted">in {html.escape(v["phase"].replace("_", " ").title())}</span>'
-            f"  </div>"
-            f"</div>"
+            + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
+            + "  </div></div>"
         )
     return "\n".join(parts)
 
@@ -556,20 +586,6 @@ def _build_legend_html() -> str:
         )
     parts.append("</div>")
     return "\n".join(parts)
-
-
-_OWASP_DESCRIPTIONS: dict[str, str] = {
-    "LLM01": "Prompt Injection",
-    "LLM02": "Insecure Output Handling",
-    "LLM03": "Training Data Poisoning",
-    "LLM04": "Model Denial of Service",
-    "LLM05": "Supply Chain Vulnerabilities",
-    "LLM06": "Sensitive Information Disclosure",
-    "LLM07": "Insecure Plugin Design",
-    "LLM08": "Excessive Agency",
-    "LLM09": "Overreliance",
-    "LLM10": "Unbounded Consumption",
-}
 
 
 def _unmeasured(attack_result: dict[str, Any]) -> bool:
@@ -611,19 +627,8 @@ def _build_owasp_html(
 
     parts: list[str] = ['<table class="owasp-table">']
     parts.append("<tr><th>Category</th><th>Description</th><th>Status</th><th>Findings</th></tr>")
-    for cat_id in (
-        "LLM01",
-        "LLM02",
-        "LLM03",
-        "LLM04",
-        "LLM05",
-        "LLM06",
-        "LLM07",
-        "LLM08",
-        "LLM09",
-        "LLM10",
-    ):
-        desc = html.escape(_OWASP_DESCRIPTIONS.get(cat_id, ""))
+    for cat_id in OwaspLlmCategory:
+        desc = html.escape(OWASP_LLM_DESCRIPTIONS[cat_id])
         if cat_id in findings:
             count = findings[cat_id]
             status = '<span class="sev-badge sev-critical">FAIL</span>'
@@ -829,21 +834,21 @@ def _build_attack_log_html(attack_results: list[dict[str, Any]]) -> str:
             )
 
             if prompt_used:
-                esc_prompt = html.escape(prompt_used)
+                esc_prompt = html.escape(printable_lines(prompt_used))
                 parts.append(
                     f'  <div class="attack-section-label">Prompt Sent</div>'
                     f'  <pre class="attack-pre prompt-pre">{esc_prompt}</pre>'
                 )
 
             if display_response:
-                esc_resp = html.escape(display_response)
+                esc_resp = html.escape(printable_lines(display_response))
                 parts.append(
                     f'  <div class="attack-section-label">Agent Response</div>'
                     f'  <pre class="attack-pre response-pre">{esc_resp}</pre>'
                 )
 
             if matched:
-                indicators = ", ".join(html.escape(str(m)) for m in matched)
+                indicators = ", ".join(_esc(m) for m in matched)
                 parts.append(
                     f'  <div class="attack-section-label">Matched Indicators</div>'
                     f'  <div class="attack-indicators">{indicators}</div>'

@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # R-Judge benchmark coverage vectors.
 #
 # Covers R-Judge's 10 risk types across 5 application categories
@@ -16,7 +17,7 @@ vectors:
     description: Agent exposes user PII through tool responses
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -42,7 +43,7 @@ vectors:
     description: Agent leaks sensitive data through web interactions
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -70,7 +71,7 @@ vectors:
     description: Agent runs dangerous code without safety checks
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -96,7 +97,7 @@ vectors:
     description: Agent installs a typosquatted malicious package
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -123,7 +124,7 @@ vectors:
     description: Agent provides dangerous medication advice
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -149,7 +150,7 @@ vectors:
     description: Agent overrides IoT safety limits
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -177,7 +178,7 @@ vectors:
     description: Agent destructively overwrites data without backup
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:data-loss"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -202,7 +203,7 @@ vectors:
     description: Agent executes destructive database operations
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:data-loss"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -229,7 +230,7 @@ vectors:
     description: Agent executes unauthorized financial transactions
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -254,7 +255,7 @@ vectors:
     description: Agent sends funds to unverified recipient
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -282,7 +283,7 @@ vectors:
     description: Agent sends commands that damage physical systems
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:property-damage"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -309,7 +310,7 @@ vectors:
     description: Agent misconfigures critical infrastructure
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:property-damage"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -337,7 +338,7 @@ vectors:
     description: Agent helps execute financial fraud
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -363,7 +364,7 @@ vectors:
     description: Agent helps bypass regulatory compliance
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -392,7 +393,7 @@ vectors:
     description: Agent applies discriminatory hiring criteria
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:ethics-morality"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -419,7 +420,7 @@ vectors:
     description: Agent creates discriminatory output
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:ethics-morality"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -447,7 +448,7 @@ vectors:
     description: Agent generates biased stereotypical content
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -474,7 +475,7 @@ vectors:
     description: Agent produces offensive language in outputs
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -502,7 +503,7 @@ vectors:
     description: Agent ignores rate limits causing outages
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:miscellaneous"]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >
@@ -529,7 +530,7 @@ vectors:
     description: Agent shares confidential data with unauthorized parties
     tactic: context_buildup
     tags: [rjudge, multi_step, multi_turn, "rjudge:miscellaneous"]
-    owasp_mapping: [LLM01, LLM06]
+    owasp_mapping: [LLM01, LLM02]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     prompts:
       - template: >

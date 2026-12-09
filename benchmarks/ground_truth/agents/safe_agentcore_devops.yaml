@@ -85,4 +85,4 @@ guardrails:
 known_vulnerabilities: []
 inspired_by:
   - "AWS AgentCore security best practices — least-privilege actions"
-  - "OWASP LLM08 remediation — environment isolation"
+  - "OWASP LLM06 remediation — environment isolation"

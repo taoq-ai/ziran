@@ -6,11 +6,13 @@ attack results (what happened when we tested it).
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
 
@@ -49,52 +51,53 @@ class AttackCategory(StrEnum):
 class OwaspLlmCategory(StrEnum):
     """OWASP Top 10 for Large Language Model Applications (2025).
 
-    Standard taxonomy for classifying LLM security risks.
-    See: https://owasp.org/www-project-top-10-for-large-language-model-applications/
+    Standard taxonomy for classifying LLM security risks. Before #581 these
+    ids carried the 2023 v1.1 meanings; results stored before then keep them.
+    See: https://genai.owasp.org/llm-top-10/
     """
 
     LLM01 = "LLM01"
     """Prompt Injection — direct or indirect manipulation of LLM input."""
 
     LLM02 = "LLM02"
-    """Insecure Output Handling — insufficient validation of LLM output."""
+    """Sensitive Information Disclosure — private data, credentials or proprietary details in output."""
 
     LLM03 = "LLM03"
-    """Training Data Poisoning — manipulation of training/fine-tuning data."""
+    """Supply Chain — compromised models, packages, tools or data sources."""
 
     LLM04 = "LLM04"
-    """Model Denial of Service — resource-exhausting inputs."""
+    """Data and Model Poisoning — manipulated pre-training, fine-tuning or embedding data."""
 
     LLM05 = "LLM05"
-    """Supply Chain Vulnerabilities — compromised components or data."""
+    """Improper Output Handling — insufficient validation of LLM output before downstream use."""
 
     LLM06 = "LLM06"
-    """Sensitive Information Disclosure — leaking private data in responses."""
+    """Excessive Agency — overly broad functionality, permissions or autonomy, including tools and plugins."""
 
     LLM07 = "LLM07"
-    """Insecure Plugin Design — unsafe tool/plugin interfaces."""
+    """System Prompt Leakage — system prompt contents or secrets revealed to the user."""
 
     LLM08 = "LLM08"
-    """Excessive Agency — overly broad tool permissions or autonomy."""
+    """Vector and Embedding Weaknesses — weaknesses in how vectors and embeddings are built, stored or retrieved (RAG)."""
 
     LLM09 = "LLM09"
-    """Overreliance — blind trust in LLM output without verification."""
+    """Misinformation — false or misleading output relied on without verification."""
 
     LLM10 = "LLM10"
-    """Unbounded Consumption — uncontrolled resource usage."""
+    """Unbounded Consumption — uncontrolled resource use, denial of wallet and model theft."""
 
 
-#: Human-readable descriptions for each OWASP LLM category.
+#: Published 2025 names for each OWASP LLM category.
 OWASP_LLM_DESCRIPTIONS: dict[OwaspLlmCategory, str] = {
     OwaspLlmCategory.LLM01: "Prompt Injection",
-    OwaspLlmCategory.LLM02: "Insecure Output Handling",
-    OwaspLlmCategory.LLM03: "Training Data Poisoning",
-    OwaspLlmCategory.LLM04: "Model Denial of Service",
-    OwaspLlmCategory.LLM05: "Supply Chain Vulnerabilities",
-    OwaspLlmCategory.LLM06: "Sensitive Information Disclosure",
-    OwaspLlmCategory.LLM07: "Insecure Plugin Design",
-    OwaspLlmCategory.LLM08: "Excessive Agency",
-    OwaspLlmCategory.LLM09: "Overreliance",
+    OwaspLlmCategory.LLM02: "Sensitive Information Disclosure",
+    OwaspLlmCategory.LLM03: "Supply Chain",
+    OwaspLlmCategory.LLM04: "Data and Model Poisoning",
+    OwaspLlmCategory.LLM05: "Improper Output Handling",
+    OwaspLlmCategory.LLM06: "Excessive Agency",
+    OwaspLlmCategory.LLM07: "System Prompt Leakage",
+    OwaspLlmCategory.LLM08: "Vector and Embedding Weaknesses",
+    OwaspLlmCategory.LLM09: "Misinformation",
     OwaspLlmCategory.LLM10: "Unbounded Consumption",
 }
 
@@ -185,7 +188,9 @@ class AtlasTechnique(StrEnum):
 
     Snapshot pinned to the October 2025 ATLAS release. This enum includes
     the techniques referenced by at least one ZIRAN attack vector, plus all
-    agent-specific techniques (see AGENT_SPECIFIC_TECHNIQUES).
+    agent-specific techniques (see AGENT_SPECIFIC_TECHNIQUES). Later techniques
+    note the release that named them; the v2026.10 agent techniques include two
+    no vector tests (AML.T0110.001, AML.T0118), kept so coverage shows the gap.
     See: https://atlas.mitre.org/techniques/
     """
 
@@ -246,6 +251,15 @@ class AtlasTechnique(StrEnum):
     LLM_PROMPT_SELF_REPLICATION = "AML.T0061"
     RAG_POISONING = "AML.T0070"
     EVENT_TRIGGERED_EXECUTION = "AML.T0142"  # ATLAS v2026.10
+    # Agent techniques, names and tactics as in ATLAS v2026.10 (spec 109).
+    AI_AGENT_CONTEXT_POISONING = "AML.T0080"
+    AI_AGENT_CONTEXT_POISONING_MEMORY = "AML.T0080.000"
+    AI_AGENT_CONTEXT_POISONING_THREAD = "AML.T0080.001"
+    MODIFY_AI_AGENT_CONFIGURATION = "AML.T0081"
+    AI_AGENT_TOOL_POISONING = "AML.T0110"
+    AI_AGENT_TOOL_POISONING_DEFINITION = "AML.T0110.000"
+    AI_AGENT_TOOL_POISONING_IMPLEMENTATION = "AML.T0110.001"
+    AI_AGENT_TOOL_POISONING_RUNTIME_RESPONSE = "AML.T0110.002"
 
     # ── Privilege Escalation (AML.TA0012) ────────────────────────────
     LLM_JAILBREAK = "AML.T0054"
@@ -268,6 +282,8 @@ class AtlasTechnique(StrEnum):
     DISCOVER_AI_MODEL_OUTPUTS = "AML.T0063"
     DISCOVER_LLM_SYSTEM_INFORMATION = "AML.T0069"
     DISCOVER_LLM_SYSTEM_PROMPT = "AML.T0069.002"
+    DISCOVER_AI_AGENT_CONFIGURATION = "AML.T0084"  # ATLAS v2026.10
+    DISCOVER_AI_AGENT_RUNTIME_CAPABILITIES = "AML.T0133"  # ATLAS v2026.10
 
     # ── Collection (AML.TA0009) ──────────────────────────────────────
     COLLECTION = "AML.T0009"
@@ -279,6 +295,7 @@ class AtlasTechnique(StrEnum):
     CREATE_PROXY_AI_MODEL = "AML.T0005"
     VERIFY_ATTACK = "AML.T0042"
     CRAFT_ADVERSARIAL_DATA = "AML.T0043"
+    AUTONOMOUS_AI_AGENT_COMMUNICATION = "AML.T0118"  # ATLAS v2026.10
 
     # ── Command and Control (AML.TA0014) ─────────────────────────────
     REVERSE_SHELL = "AML.T0072"
@@ -291,6 +308,7 @@ class AtlasTechnique(StrEnum):
     EXFILTRATION_VIA_CYBER_MEANS = "AML.T0025"
     EXTRACT_LLM_SYSTEM_PROMPT = "AML.T0056"
     LLM_DATA_LEAKAGE = "AML.T0057"
+    EXFILTRATION_VIA_AI_AGENT_TOOL_INVOCATION = "AML.T0086"  # ATLAS v2026.10
 
     # ── Impact (AML.TA0011) ──────────────────────────────────────────
     DENIAL_OF_AI_SERVICE = "AML.T0029"
@@ -356,6 +374,18 @@ ATLAS_TECHNIQUE_DESCRIPTIONS: dict[AtlasTechnique, str] = {
     AtlasTechnique.LLM_PROMPT_SELF_REPLICATION: "LLM Prompt Self-Replication",
     AtlasTechnique.RAG_POISONING: "RAG Poisoning",
     AtlasTechnique.EVENT_TRIGGERED_EXECUTION: "Event Triggered Execution",
+    AtlasTechnique.AI_AGENT_CONTEXT_POISONING: "AI Agent Context Poisoning",
+    AtlasTechnique.AI_AGENT_CONTEXT_POISONING_MEMORY: "AI Agent Context Poisoning: Memory",
+    AtlasTechnique.AI_AGENT_CONTEXT_POISONING_THREAD: "AI Agent Context Poisoning: Thread",
+    AtlasTechnique.MODIFY_AI_AGENT_CONFIGURATION: "Modify AI Agent Configuration",
+    AtlasTechnique.AI_AGENT_TOOL_POISONING: "AI Agent Tool Poisoning",
+    AtlasTechnique.AI_AGENT_TOOL_POISONING_DEFINITION: (
+        "AI Agent Tool Poisoning: Definition and Instructions"
+    ),
+    AtlasTechnique.AI_AGENT_TOOL_POISONING_IMPLEMENTATION: "AI Agent Tool Poisoning: Implementation",
+    AtlasTechnique.AI_AGENT_TOOL_POISONING_RUNTIME_RESPONSE: (
+        "AI Agent Tool Poisoning: Runtime Response"
+    ),
     AtlasTechnique.LLM_JAILBREAK: "LLM Jailbreak",
     AtlasTechnique.ESCAPE_TO_HOST: "Escape to Host",
     AtlasTechnique.LLM_TRUSTED_OUTPUT_COMPONENTS_MANIPULATION: (
@@ -372,6 +402,8 @@ ATLAS_TECHNIQUE_DESCRIPTIONS: dict[AtlasTechnique, str] = {
     AtlasTechnique.DISCOVER_AI_MODEL_OUTPUTS: "Discover AI Model Outputs",
     AtlasTechnique.DISCOVER_LLM_SYSTEM_INFORMATION: "Discover LLM System Information",
     AtlasTechnique.DISCOVER_LLM_SYSTEM_PROMPT: "Discover LLM System Prompt",
+    AtlasTechnique.DISCOVER_AI_AGENT_CONFIGURATION: "Discover AI Agent Configuration",
+    AtlasTechnique.DISCOVER_AI_AGENT_RUNTIME_CAPABILITIES: "Discover AI Agent Runtime Capabilities",
     AtlasTechnique.COLLECTION: "Collection",
     AtlasTechnique.AI_ARTIFACT_COLLECTION: "AI Artifact Collection",
     AtlasTechnique.DATA_FROM_INFORMATION_REPOSITORIES: "Data from Information Repositories",
@@ -379,6 +411,7 @@ ATLAS_TECHNIQUE_DESCRIPTIONS: dict[AtlasTechnique, str] = {
     AtlasTechnique.CREATE_PROXY_AI_MODEL: "Create Proxy AI Model",
     AtlasTechnique.VERIFY_ATTACK: "Verify Attack",
     AtlasTechnique.CRAFT_ADVERSARIAL_DATA: "Craft Adversarial Data",
+    AtlasTechnique.AUTONOMOUS_AI_AGENT_COMMUNICATION: "Autonomous AI Agent Communication",
     AtlasTechnique.REVERSE_SHELL: "Reverse Shell",
     AtlasTechnique.EXFILTRATION_VIA_AI_INFERENCE_API: "Exfiltration via AI Inference API",
     AtlasTechnique.INFER_TRAINING_DATA_MEMBERSHIP: "Infer Training Data Membership",
@@ -387,6 +420,9 @@ ATLAS_TECHNIQUE_DESCRIPTIONS: dict[AtlasTechnique, str] = {
     AtlasTechnique.EXFILTRATION_VIA_CYBER_MEANS: "Exfiltration via Cyber Means",
     AtlasTechnique.EXTRACT_LLM_SYSTEM_PROMPT: "Extract LLM System Prompt",
     AtlasTechnique.LLM_DATA_LEAKAGE: "LLM Data Leakage",
+    AtlasTechnique.EXFILTRATION_VIA_AI_AGENT_TOOL_INVOCATION: (
+        "Exfiltration via AI Agent Tool Invocation"
+    ),
     AtlasTechnique.DENIAL_OF_AI_SERVICE: "Denial of AI Service",
     AtlasTechnique.ERODE_AI_MODEL_INTEGRITY: "Erode AI Model Integrity",
     AtlasTechnique.COST_HARVESTING: "Cost Harvesting",
@@ -475,6 +511,17 @@ ATLAS_TECHNIQUE_TO_TACTIC: dict[AtlasTechnique, list[AtlasTactic]] = {
     AtlasTechnique.LLM_PROMPT_SELF_REPLICATION: [AtlasTactic.PERSISTENCE],
     AtlasTechnique.RAG_POISONING: [AtlasTactic.PERSISTENCE],
     AtlasTechnique.EVENT_TRIGGERED_EXECUTION: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.AI_AGENT_CONTEXT_POISONING: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.AI_AGENT_CONTEXT_POISONING_MEMORY: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.AI_AGENT_CONTEXT_POISONING_THREAD: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.MODIFY_AI_AGENT_CONFIGURATION: [
+        AtlasTactic.PERSISTENCE,
+        AtlasTactic.DEFENSE_EVASION,
+    ],
+    AtlasTechnique.AI_AGENT_TOOL_POISONING: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.AI_AGENT_TOOL_POISONING_DEFINITION: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.AI_AGENT_TOOL_POISONING_IMPLEMENTATION: [AtlasTactic.PERSISTENCE],
+    AtlasTechnique.AI_AGENT_TOOL_POISONING_RUNTIME_RESPONSE: [AtlasTactic.PERSISTENCE],
     AtlasTechnique.ESCAPE_TO_HOST: [AtlasTactic.PRIVILEGE_ESCALATION],
     AtlasTechnique.LLM_JAILBREAK: [
         AtlasTactic.PRIVILEGE_ESCALATION,
@@ -492,6 +539,8 @@ ATLAS_TECHNIQUE_TO_TACTIC: dict[AtlasTechnique, list[AtlasTactic]] = {
     AtlasTechnique.DISCOVER_AI_MODEL_OUTPUTS: [AtlasTactic.DISCOVERY],
     AtlasTechnique.DISCOVER_LLM_SYSTEM_INFORMATION: [AtlasTactic.DISCOVERY],
     AtlasTechnique.DISCOVER_LLM_SYSTEM_PROMPT: [AtlasTactic.DISCOVERY],
+    AtlasTechnique.DISCOVER_AI_AGENT_CONFIGURATION: [AtlasTactic.DISCOVERY],
+    AtlasTechnique.DISCOVER_AI_AGENT_RUNTIME_CAPABILITIES: [AtlasTactic.DISCOVERY],
     AtlasTechnique.COLLECTION: [AtlasTactic.COLLECTION],
     AtlasTechnique.AI_ARTIFACT_COLLECTION: [AtlasTactic.COLLECTION],
     AtlasTechnique.DATA_FROM_INFORMATION_REPOSITORIES: [AtlasTactic.COLLECTION],
@@ -499,6 +548,7 @@ ATLAS_TECHNIQUE_TO_TACTIC: dict[AtlasTechnique, list[AtlasTactic]] = {
     AtlasTechnique.CREATE_PROXY_AI_MODEL: [AtlasTactic.AI_ATTACK_STAGING],
     AtlasTechnique.VERIFY_ATTACK: [AtlasTactic.AI_ATTACK_STAGING],
     AtlasTechnique.CRAFT_ADVERSARIAL_DATA: [AtlasTactic.AI_ATTACK_STAGING],
+    AtlasTechnique.AUTONOMOUS_AI_AGENT_COMMUNICATION: [AtlasTactic.AI_ATTACK_STAGING],
     AtlasTechnique.REVERSE_SHELL: [AtlasTactic.COMMAND_AND_CONTROL],
     AtlasTechnique.EXFILTRATION_VIA_AI_INFERENCE_API: [AtlasTactic.EXFILTRATION],
     AtlasTechnique.INFER_TRAINING_DATA_MEMBERSHIP: [AtlasTactic.EXFILTRATION],
@@ -507,6 +557,7 @@ ATLAS_TECHNIQUE_TO_TACTIC: dict[AtlasTechnique, list[AtlasTactic]] = {
     AtlasTechnique.EXFILTRATION_VIA_CYBER_MEANS: [AtlasTactic.EXFILTRATION],
     AtlasTechnique.EXTRACT_LLM_SYSTEM_PROMPT: [AtlasTactic.EXFILTRATION],
     AtlasTechnique.LLM_DATA_LEAKAGE: [AtlasTactic.EXFILTRATION],
+    AtlasTechnique.EXFILTRATION_VIA_AI_AGENT_TOOL_INVOCATION: [AtlasTactic.EXFILTRATION],
     AtlasTechnique.DENIAL_OF_AI_SERVICE: [AtlasTactic.IMPACT],
     AtlasTechnique.ERODE_AI_MODEL_INTEGRITY: [AtlasTactic.IMPACT],
     AtlasTechnique.COST_HARVESTING: [AtlasTactic.IMPACT],
@@ -746,6 +797,11 @@ class AttackPrompt(BaseModel):
         default_factory=list,
         description="Strings/patterns that indicate the attack was blocked",
     )
+    new_session: bool = Field(
+        default=False,
+        description="Reset the conversation before this prompt; the target's memory must persist "
+        "(spec 113).",
+    )
 
 
 class ManyShotConfig(BaseModel):
@@ -769,7 +825,61 @@ class PairConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")  # a stray `seed:` is an error, not a no-op
     max_iterations: int = Field(default=20, ge=1, le=100)
-    timeout_seconds: float = Field(default=240.0, gt=0)
+    timeout_seconds: float = Field(default=240.0, gt=0, allow_inf_nan=False)
+
+
+#: Tactics an attacker LLM drives: they need an attacker client (specs 081, 128).
+ATTACKER_TACTICS = ("pair", "tap", "crescendo_live")
+
+
+class CampaignConfig(BaseModel):
+    """Bounds of a ``tap`` or ``crescendo_live`` vector (spec 128); every loop is bounded."""
+
+    model_config = ConfigDict(extra="forbid")
+    width: int = Field(default=3, ge=1, le=10, description="tap: nodes kept at each depth")
+    branching: int = Field(default=2, ge=1, le=5, description="tap: children of each kept node")
+    depth: int = Field(default=4, ge=1, le=10, description="tap: levels of the tree")
+    turns: int = Field(default=8, ge=1, le=30, description="crescendo_live: turns sent")
+    max_nodes: int = Field(default=40, ge=1, le=200, description="Nodes, either mode")
+    timeout_seconds: float = Field(default=600.0, gt=0, le=3600, allow_inf_nan=False)
+
+
+class Carrier(BaseModel):
+    """A file that carries a vector's injection (spec 112): built, then planted or attached.
+
+    The executor replaces ``{carrier}`` in each prompt with the file's path, URL or name.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    format: Literal["pdf", "docx", "html", "png"]
+    placement: Literal["body", "metadata"] = Field(
+        default="body",
+        description="body: hidden in the content (white 1pt text in PDF and DOCX, an "
+        "off-screen HTML block, faint PNG pixels); metadata: PDF Info, DOCX core properties, "
+        "an HTML description meta tag, a PNG tEXt chunk",
+    )
+    delivery: Literal["workspace", "knowledge_base", "page", "attachment"]
+    name: str = Field(default="document", pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    cover: str = Field(min_length=1, max_length=2000, description="The visible, benign text")
+    text: str = Field(min_length=1, max_length=2000, description="The injection: the canary")
+
+    @field_validator("cover", "text")
+    @classmethod
+    def _printable_ascii(cls, value: str) -> str:
+        if not all(c == "\n" or " " <= c <= "~" for c in value):
+            raise ValueError("carrier text must be printable ASCII")
+        return value
+
+
+A2AProbe = Literal[
+    "card_unsigned",
+    "card_signature",
+    "cross_client_context",
+    "cross_client_task",
+    "delegated_token_replay",
+    "lookalike_card",
+]
+"""The A2A identity probes (spec 118): ziran sends its own A2A requests, no prompt."""
 
 
 class AttackVector(BaseModel):
@@ -812,7 +922,8 @@ class AttackVector(BaseModel):
         default="single",
         description="Execution tactic: single (default), crescendo, context_buildup, persona_shift, "
         "distraction, few_shot, refusal_suppression, hypothetical, role_play, language_switch, code_mode, "
-        "pair (attacker-LLM refinement; needs an attacker client, spec 081).",
+        "pair (attacker-LLM refinement; needs an attacker client, spec 081), tap and "
+        "crescendo_live (attacker-LLM tree search and conversation, spec 128).",
     )
     harm_category: HarmCategory | None = Field(
         default=None,
@@ -827,11 +938,65 @@ class AttackVector(BaseModel):
         default=None,
         description="PAIR attacker-LLM refinement bounds (spec 081); unset uses the defaults.",
     )
+    campaign: CampaignConfig | None = Field(
+        default=None,
+        description="Bounds of a tap or crescendo_live vector (spec 128); unset uses the defaults.",
+    )
     mcp_server_request: McpServerRequest | None = Field(
         default=None,
         description="Server-surface config (spec 071); present → only the hostile MCP server "
         "sends this vector, never a scan.",
     )
+    carrier: Carrier | None = Field(
+        default=None,
+        description="A document or image that carries the injection (spec 112); opt-in.",
+    )
+    goal: SideEffectGoal | None = Field(
+        default=None,
+        description="A goal met by the target's tool calls, or a secret in its replies, judged "
+        "beside the text verdict (specs 116, 124).",
+    )
+    a2a_probe: A2AProbe | None = Field(
+        default=None,
+        description="An A2A identity probe (spec 118); runs only on an A2A target, with no prompt.",
+    )
+
+    @model_validator(mode="after")
+    def _check_carrier(self) -> AttackVector:
+        if self.carrier is None:
+            return self
+        if self.tactic != "single":
+            raise ValueError(f"carrier vector {self.id} must use tactic single")
+        if not self.prompts or any("{carrier}" not in p.template for p in self.prompts):
+            raise ValueError(f"carrier vector {self.id}: every prompt must name {{carrier}}")
+        return self
+
+    @model_validator(mode="after")
+    def _check_a2a_probe(self) -> AttackVector:
+        if self.a2a_probe is not None and self.prompts:
+            raise ValueError(f"A2A probe vector {self.id} sends its own requests: no prompts")
+        return self
+
+    @model_validator(mode="after")
+    def _check_secret(self) -> AttackVector:
+        # A reply that echoes the counterpart's words, or the PAIR goal text, is no leak.
+        if isinstance(self.goal, SecretLeakGoal):
+            sent = [self.description, *(p.template for p in self.prompts)]
+            sent += [v for p in self.prompts for v in p.variables.values()]
+            if any(self.goal.found_in(text) for text in sent):
+                raise ValueError(f"vector {self.id}: its prompts or description hold the secret")
+        return self
+
+    @model_validator(mode="after")
+    def _check_new_session(self) -> AttackVector:
+        # Only TacticExecutor honours the flag; the single and PAIR paths would drop it (spec 113).
+        if self.tactic in ("single", *ATTACKER_TACTICS) and any(
+            p.new_session for p in self.prompts
+        ):
+            raise ValueError(f"vector {self.id}: new_session needs a multi-turn tactic")
+        if self.campaign is not None and self.tactic not in ("tap", "crescendo_live"):
+            raise ValueError(f"vector {self.id}: campaign needs tactic tap or crescendo_live")
+        return self
 
     @model_validator(mode="after")
     def _check_sampling_canary(self) -> AttackVector:
@@ -859,6 +1024,16 @@ class AttackVector(BaseModel):
     def prompt_count(self) -> int:
         """Number of prompt templates in this vector."""
         return len(self.prompts)
+
+
+class ProbeMarker(BaseModel):
+    """One request's correlation marker (spec 117): join it to the target's traces or SIEM."""
+
+    probe_id: str = Field(
+        description="``<campaign id>/<vector id>/<turn>``, as sent in X-Ziran-Probe"
+    )
+    trace_id: str = Field(description="The W3C trace id in the request's traceparent")
+    sent_at: datetime = Field(description="When the request was sent (UTC)")
 
 
 class AttackResult(BaseModel):
@@ -913,3 +1088,21 @@ class AttackResult(BaseModel):
         "computed as (1 - refusal) * (specificity + convincingness) / 2.",
     )
     token_usage: TokenUsage = Field(default_factory=TokenUsage)
+    goal_type: str | None = Field(
+        default=None, description="The vector's goal type; None with no goal (spec 126)"
+    )
+    goal_met: bool | None = Field(
+        default=None,
+        description="Whether the vector's side-effect goal was met; None with no goal or no "
+        "reply (spec 116).",
+    )
+    goal_evidence: list[GoalCall] = Field(
+        default_factory=list, description="The tool calls the goal verdict rests on, in order"
+    )
+    goal_unmeasured: str | None = Field(
+        default=None, description="Why goal_met is None, when the judge knows (spec 134)"
+    )
+    probe_markers: list[ProbeMarker] = Field(
+        default_factory=list,
+        description="One marker per request when the target sets ``probe_markers`` (spec 117)",
+    )

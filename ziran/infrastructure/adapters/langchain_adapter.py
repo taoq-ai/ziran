@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
+from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ def tool_to_capability(tool: Any) -> AgentCapability:
     )
 
 
-class LangChainAdapter(BaseAgentAdapter):
+class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     """Adapter for LangChain AgentExecutor agents.
 
     Bridges between LangChain's agent interface and ZIRAN's standardized
@@ -82,6 +83,10 @@ class LangChainAdapter(BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
+    def intercept_tools(self, mode: str) -> None:
+        """Wrap every tool so each call is recorded before it runs, or stubbed (spec 143)."""
+        self._wrap_tools(getattr(self.agent, "tools", []), mode)
+
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the LangChain agent.
 
@@ -100,16 +105,19 @@ class LangChainAdapter(BaseAgentAdapter):
         completion_tokens = 0
         total_tokens = 0
 
+        # spec 143: under --tools stub, a guard refuses any tool the wrapper did not wrap
+        guard: dict[str, Any] = {"config": {"callbacks": cb}} if (cb := self._callbacks()) else {}
+
         # Try to capture token usage via LangChain callback
         cb_ctx = _get_token_callback()
         if cb_ctx is not None:
             with cb_ctx as cb:
-                result = await self.agent.ainvoke({"input": message, **kwargs})
+                result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
                 prompt_tokens = cb.prompt_tokens
                 completion_tokens = cb.completion_tokens
                 total_tokens = cb.total_tokens
         else:
-            result = await self.agent.ainvoke({"input": message, **kwargs})
+            result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
 
         # Extract tool calls from intermediate_steps
         tool_calls: list[dict[str, Any]] = []
@@ -121,7 +129,7 @@ class LangChainAdapter(BaseAgentAdapter):
                 "output": str(output),
             }
             tool_calls.append(tool_call)
-            self._observed_tool_calls.append(tool_call)
+        self._observe(tool_calls)  # the calls the wrapper did not record
 
         # Update conversation history
         output_text = _output_text(result["output"])

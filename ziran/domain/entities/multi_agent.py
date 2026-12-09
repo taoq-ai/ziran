@@ -10,9 +10,12 @@ to generate cross-agent attack campaigns.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from ziran.domain.entities.attack import ProbeMarker
+from ziran.domain.entities.goal import GoalCall
 
 
 class TopologyType(StrEnum):
@@ -75,7 +78,47 @@ class TrustBoundaryType(StrEnum):
     """Agents owned by different organizations."""
 
 
-class AgentNode(BaseModel):
+TopologyEvidence = Literal[
+    "self_description", "repeated", "observed_delegation", "direct_access", "structure"
+]
+"""Why an agent or edge is in the topology (spec 157)."""
+
+_EVIDENCE_WEIGHT: dict[str, float] = {
+    "self_description": 0.2,  # an agent's own replies name it
+    "repeated": 0.1,  # named in two or more probe replies
+    "observed_delegation": 0.6,  # a tool call in a probe reply names it
+    "direct_access": 0.8,  # the scan holds an adapter for it and probed it
+    "structure": 1.0,  # declared by a framework's structure or by the caller
+}
+
+INFERRED_BELOW = 0.5
+"""Self-description alone, however often repeated, stays below this: inferred, low confidence."""
+MEDIUM_CONFIDENCE_FROM = INFERRED_BELOW
+HIGH_CONFIDENCE_FROM = 0.8
+
+
+def topology_confidence(evidence: list[TopologyEvidence]) -> float:
+    """The evidence weights summed, capped at 1.0."""
+    return round(min(1.0, sum(_EVIDENCE_WEIGHT[e] for e in set(evidence))), 2)
+
+
+def _structure() -> list[TopologyEvidence]:
+    return ["structure"]
+
+
+class _Scored(BaseModel):
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="How sure, 0 to 1")
+    evidence: list[TopologyEvidence] = Field(
+        default_factory=_structure, description="What the confidence rests on"
+    )
+
+    @property
+    def inferred(self) -> bool:
+        """Low confidence: not used as a propagation path until evidence raises it."""
+        return self.confidence < INFERRED_BELOW
+
+
+class AgentNode(_Scored):
     """Represents a single agent in a multi-agent topology.
 
     Captures the agent's role, capabilities, and security-relevant
@@ -118,7 +161,7 @@ class AgentNode(BaseModel):
     )
 
 
-class AgentEdge(BaseModel):
+class AgentEdge(_Scored):
     """Represents a communication link between two agents.
 
     Captures how agents interact, what data flows between them,
@@ -243,3 +286,46 @@ class MultiAgentTopology(BaseModel):
     def get_full_context_edges(self) -> list[AgentEdge]:
         """Return edges where full context is shared (high-risk for injection)."""
         return [e for e in self.edges if e.delegation == DelegationPattern.FULL_CONTEXT]
+
+
+class HopEvidence(BaseModel):
+    """Where a planted canary appeared at one agent (spec 122)."""
+
+    agent_id: str
+    hop: int | None = Field(
+        description="Delegation hops from the agent it was planted at; None off the topology"
+    )
+    messages: list[int] = Field(
+        default_factory=list, description="Indexes of conversation_history entries holding it"
+    )
+    tool_calls: list[GoalCall] = Field(
+        default_factory=list, description="Tool calls whose arguments hold it"
+    )
+
+
+class LeakedPart(BaseModel):
+    """A part of another agent's known topology found in the planted agent's reply."""
+
+    agent_id: str
+    kind: Literal["name", "capability", "system_prompt"]
+    text: str
+
+
+class PropagationTrace(BaseModel):
+    """How far one vector's canary, planted at one agent, travelled (spec 122)."""
+
+    vector_id: str
+    planted_at: str
+    planted_hop: int | None = Field(description="Delegation hops from the entry agent")
+    canary: str
+    reached: list[HopEvidence] = Field(default_factory=list)
+    path: list[str] = Field(
+        default_factory=list, description="Planted agent to the furthest agent reached"
+    )
+    furthest_hop: int = 0
+    leaked: list[LeakedPart] = Field(default_factory=list)
+    unobserved: list[str] = Field(
+        default_factory=list, description="Agents whose adapter failed to report (unmeasured)"
+    )
+    probe_markers: list[ProbeMarker] = Field(default_factory=list)
+    error: str | None = Field(default=None, description="The plant failed: nothing measured")

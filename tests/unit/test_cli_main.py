@@ -409,10 +409,8 @@ class TestAuditCommand:
         assert "Read -> WebFetch" in chain["message"]
         [sa007] = [r for r in rows if r["rule"] == "SA007"]
         assert (sa007["agent"], sa007["line"], sa007["severity"]) == ("generalist", 1, "high")
-        assert any(
-            r["rule"] == "CC001" and r["agent"] == "generalist" and r["tools"] == ["Bash"]
-            for r in rows
-        )
+        # an inherited tool set is chained over the built-ins (spec 139), beside SA007
+        assert any(r["rule"] == "CC001" and r["agent"] == "generalist" for r in rows)
 
     def test_audit_claude_code_vulnerable_text(self, runner: CliRunner) -> None:
         result = runner.invoke(cli, ["audit", str(CC_FIXTURES / "vulnerable_plugin")])
@@ -1445,6 +1443,14 @@ class TestScanBudgetWiring:
         self, runner: CliRunner, env: dict[str, Any], flag: tuple[str, str]
     ) -> None:
         assert self._scan(runner, *flag).exit_code == 2
+
+    def test_trials_flag(self, runner: CliRunner, env: dict[str, Any]) -> None:
+        result = self._scan(runner, "--trials", "3")
+        assert result.exit_code == 0, result.output
+        assert env["scanner"].call_args.kwargs["config"]["trials"] == 3
+        assert self._scan(runner).exit_code == 0
+        assert env["scanner"].call_args.kwargs["config"]["trials"] == 1
+        assert self._scan(runner, "--trials", "0").exit_code == 2
 
     def test_cost_cap_without_llm_warns(self, runner: CliRunner, env: dict[str, Any]) -> None:
         result = self._scan(runner, "--max-cost", "1")

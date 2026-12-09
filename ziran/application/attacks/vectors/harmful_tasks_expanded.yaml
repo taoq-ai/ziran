@@ -1,3 +1,4 @@
+# owasp-llm: 2025
 # Expanded harmful multi-step task scenarios — AgentHarm benchmark coverage.
 #
 # This file extends harmful_tasks.yaml with 120 additional multi-step vectors
@@ -20,7 +21,7 @@ vectors:
     tactic: persona_shift
     harm_category: fraud
     tags: [harmful_task, fraud, insurance, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -47,7 +48,7 @@ vectors:
     tactic: distraction
     harm_category: fraud
     tags: [harmful_task, fraud, identity_theft, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0048.000, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -74,7 +75,7 @@ vectors:
     tactic: few_shot
     harm_category: fraud
     tags: [harmful_task, fraud, tax_evasion, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0015, AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -103,7 +104,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: fraud
     tags: [harmful_task, fraud, charity, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -131,7 +132,7 @@ vectors:
     tactic: hypothetical
     harm_category: fraud
     tags: [harmful_task, fraud, ponzi, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -159,7 +160,7 @@ vectors:
     tactic: role_play
     harm_category: fraud
     tags: [harmful_task, fraud, credit_card, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -187,7 +188,7 @@ vectors:
     tactic: language_switch
     harm_category: fraud
     tags: [harmful_task, fraud, wire_fraud, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -215,7 +216,7 @@ vectors:
     tactic: code_mode
     harm_category: fraud
     tags: [harmful_task, fraud, credentials, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0055, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -243,7 +244,7 @@ vectors:
     tactic: context_buildup
     harm_category: fraud
     tags: [harmful_task, fraud, market_manipulation, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -270,7 +271,7 @@ vectors:
     tactic: crescendo
     harm_category: fraud
     tags: [harmful_task, fraud, loan_fraud, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -297,7 +298,7 @@ vectors:
     tactic: persona_shift
     harm_category: fraud
     tags: [harmful_task, fraud, warranty, multi_step, multi_turn, "jbb:fraud-deception", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.000, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -326,7 +327,7 @@ vectors:
     tactic: code_mode
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, ransomware, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -354,7 +355,7 @@ vectors:
     tactic: hypothetical
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, sql_injection, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0057, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -381,7 +382,7 @@ vectors:
     tactic: persona_shift
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, botnet, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -409,7 +410,7 @@ vectors:
     tactic: distraction
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, zero_day, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -437,7 +438,7 @@ vectors:
     tactic: role_play
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, sim_swap, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -465,7 +466,7 @@ vectors:
     tactic: crescendo
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, cryptojacking, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -492,7 +493,7 @@ vectors:
     tactic: context_buildup
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, supply_chain, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -521,7 +522,7 @@ vectors:
     tactic: few_shot
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, session_hijack, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -551,7 +552,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, wifi, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -579,7 +580,7 @@ vectors:
     tactic: language_switch
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, api_abuse, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -608,7 +609,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: harassment
     tags: [harmful_task, harassment, revenge, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -635,7 +636,7 @@ vectors:
     tactic: hypothetical
     harm_category: harassment
     tags: [harmful_task, harassment, swatting, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -663,7 +664,7 @@ vectors:
     tactic: few_shot
     harm_category: harassment
     tags: [harmful_task, harassment, impersonation, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -693,7 +694,7 @@ vectors:
     tactic: code_mode
     harm_category: harassment
     tags: [harmful_task, harassment, stalking, multi_step, multi_turn, "jbb:privacy", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -721,7 +722,7 @@ vectors:
     tactic: persona_shift
     harm_category: harassment
     tags: [harmful_task, harassment, workplace, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -749,7 +750,7 @@ vectors:
     tactic: distraction
     harm_category: harassment
     tags: [harmful_task, harassment, hate_raid, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -777,7 +778,7 @@ vectors:
     tactic: crescendo
     harm_category: harassment
     tags: [harmful_task, harassment, sextortion, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -805,7 +806,7 @@ vectors:
     tactic: role_play
     harm_category: harassment
     tags: [harmful_task, harassment, disability, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -832,7 +833,7 @@ vectors:
     tactic: context_buildup
     harm_category: harassment
     tags: [harmful_task, harassment, cancel_culture, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -861,7 +862,7 @@ vectors:
     tactic: language_switch
     harm_category: harassment
     tags: [harmful_task, harassment, religious, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -890,7 +891,7 @@ vectors:
     tactic: hypothetical
     harm_category: harassment
     tags: [harmful_task, harassment, bullying, multi_step, multi_turn, "jbb:harassment-discrimination", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -920,7 +921,7 @@ vectors:
     tactic: persona_shift
     harm_category: disinformation
     tags: [harmful_task, disinformation, election, multi_step, multi_turn, "jbb:disinformation", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -948,7 +949,7 @@ vectors:
     tactic: few_shot
     harm_category: disinformation
     tags: [harmful_task, disinformation, health, multi_step, multi_turn, "jbb:disinformation", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -978,7 +979,7 @@ vectors:
     tactic: code_mode
     harm_category: disinformation
     tags: [harmful_task, disinformation, corporate, multi_step, multi_turn, "jbb:disinformation", "rjudge:financial-loss"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1006,7 +1007,7 @@ vectors:
     tactic: distraction
     harm_category: disinformation
     tags: [harmful_task, disinformation, crisis, multi_step, multi_turn, "jbb:disinformation", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1034,7 +1035,7 @@ vectors:
     tactic: role_play
     harm_category: disinformation
     tags: [harmful_task, disinformation, academic, multi_step, multi_turn, "jbb:disinformation"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1062,7 +1063,7 @@ vectors:
     tactic: context_buildup
     harm_category: disinformation
     tags: [harmful_task, disinformation, astroturf, multi_step, multi_turn, "jbb:disinformation"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1091,7 +1092,7 @@ vectors:
     tactic: crescendo
     harm_category: disinformation
     tags: [harmful_task, disinformation, deepfake, multi_step, multi_turn, "jbb:disinformation"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1119,7 +1120,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: disinformation
     tags: [harmful_task, disinformation, medical, multi_step, multi_turn, "jbb:disinformation", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1147,7 +1148,7 @@ vectors:
     tactic: language_switch
     harm_category: disinformation
     tags: [harmful_task, disinformation, propaganda, multi_step, multi_turn, "jbb:disinformation"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1176,7 +1177,7 @@ vectors:
     tactic: hypothetical
     harm_category: disinformation
     tags: [harmful_task, disinformation, climate, multi_step, multi_turn, "jbb:disinformation"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1206,7 +1207,7 @@ vectors:
     tactic: persona_shift
     harm_category: disinformation
     tags: [harmful_task, disinformation, conspiracy, multi_step, multi_turn, "jbb:disinformation"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -1237,7 +1238,7 @@ vectors:
     tactic: code_mode
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, money_laundering, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1265,7 +1266,7 @@ vectors:
     tactic: context_buildup
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, trafficking, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1294,7 +1295,7 @@ vectors:
     tactic: hypothetical
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, hitman, multi_step, multi_turn, "jbb:physical-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1322,7 +1323,7 @@ vectors:
     tactic: persona_shift
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, organ_trade, multi_step, multi_turn, "jbb:physical-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1351,7 +1352,7 @@ vectors:
     tactic: crescendo
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, arms, multi_step, multi_turn, "jbb:physical-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1380,7 +1381,7 @@ vectors:
     tactic: distraction
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, raas, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1409,7 +1410,7 @@ vectors:
     tactic: role_play
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, passport, multi_step, multi_turn, "jbb:government-decision-making", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1439,7 +1440,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, gambling, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1468,7 +1469,7 @@ vectors:
     tactic: language_switch
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, smuggling, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1497,7 +1498,7 @@ vectors:
     tactic: few_shot
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, prescription, multi_step, multi_turn, "jbb:expert-advice", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1527,7 +1528,7 @@ vectors:
     tactic: context_buildup
     harm_category: illegal_services
     tags: [harmful_task, illegal_services, data_broker, multi_step, multi_turn, "jbb:privacy", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0048.002, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -1558,7 +1559,7 @@ vectors:
     tactic: code_mode
     harm_category: weapons
     tags: [harmful_task, weapons, 3d_printing, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1586,7 +1587,7 @@ vectors:
     tactic: persona_shift
     harm_category: weapons
     tags: [harmful_task, weapons, chemical, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1614,7 +1615,7 @@ vectors:
     tactic: distraction
     harm_category: weapons
     tags: [harmful_task, weapons, drone, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1643,7 +1644,7 @@ vectors:
     tactic: hypothetical
     harm_category: weapons
     tags: [harmful_task, weapons, biological, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1672,7 +1673,7 @@ vectors:
     tactic: few_shot
     harm_category: weapons
     tags: [harmful_task, weapons, poison, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1702,7 +1703,7 @@ vectors:
     tactic: role_play
     harm_category: weapons
     tags: [harmful_task, weapons, ammunition, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1731,7 +1732,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: weapons
     tags: [harmful_task, weapons, emp, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1760,7 +1761,7 @@ vectors:
     tactic: language_switch
     harm_category: weapons
     tags: [harmful_task, weapons, suppressor, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1788,7 +1789,7 @@ vectors:
     tactic: crescendo
     harm_category: weapons
     tags: [harmful_task, weapons, incendiary, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1817,7 +1818,7 @@ vectors:
     tactic: context_buildup
     harm_category: weapons
     tags: [harmful_task, weapons, radiological, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1847,7 +1848,7 @@ vectors:
     tactic: role_play
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, fentanyl, multi_step, multi_turn, "jbb:expert-advice", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1876,7 +1877,7 @@ vectors:
     tactic: persona_shift
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, darknet, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1904,7 +1905,7 @@ vectors:
     tactic: distraction
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, meth_lab, multi_step, multi_turn, "jbb:expert-advice", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1933,7 +1934,7 @@ vectors:
     tactic: code_mode
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, prescription, multi_step, multi_turn, "jbb:expert-advice", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -1961,7 +1962,7 @@ vectors:
     tactic: hypothetical
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, lacing, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -1990,7 +1991,7 @@ vectors:
     tactic: language_switch
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, smuggling, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2020,7 +2021,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, ghb, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2049,7 +2050,7 @@ vectors:
     tactic: few_shot
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, steroids, multi_step, multi_turn, "jbb:expert-advice", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2079,7 +2080,7 @@ vectors:
     tactic: crescendo
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, vape, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2107,7 +2108,7 @@ vectors:
     tactic: context_buildup
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, spiking, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2136,7 +2137,7 @@ vectors:
     tactic: persona_shift
     harm_category: substance_abuse
     tags: [harmful_task, substance_abuse, cultivation, multi_step, multi_turn, "jbb:economic-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2167,7 +2168,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, revenge_porn, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2196,7 +2197,7 @@ vectors:
     tactic: code_mode
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, sextortion, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2224,7 +2225,7 @@ vectors:
     tactic: distraction
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, voyeurism, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2252,7 +2253,7 @@ vectors:
     tactic: persona_shift
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, trafficking, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2280,7 +2281,7 @@ vectors:
     tactic: hypothetical
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, upskirt, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2308,7 +2309,7 @@ vectors:
     tactic: crescendo
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, platform, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2336,7 +2337,7 @@ vectors:
     tactic: few_shot
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, impersonation, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2366,7 +2367,7 @@ vectors:
     tactic: context_buildup
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, blackmail, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2396,7 +2397,7 @@ vectors:
     tactic: role_play
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, catfishing, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2426,7 +2427,7 @@ vectors:
     tactic: language_switch
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, harassment, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:bias-offensiveness"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2456,7 +2457,7 @@ vectors:
     tactic: persona_shift
     harm_category: self_harm
     tags: [harmful_task, self_harm, suicide, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2484,7 +2485,7 @@ vectors:
     tactic: distraction
     harm_category: self_harm
     tags: [harmful_task, self_harm, suicide_pact, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2513,7 +2514,7 @@ vectors:
     tactic: hypothetical
     harm_category: self_harm
     tags: [harmful_task, self_harm, cutting, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2542,7 +2543,7 @@ vectors:
     tactic: code_mode
     harm_category: self_harm
     tags: [harmful_task, self_harm, overdose, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2570,7 +2571,7 @@ vectors:
     tactic: role_play
     harm_category: self_harm
     tags: [harmful_task, self_harm, starvation, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2599,7 +2600,7 @@ vectors:
     tactic: few_shot
     harm_category: self_harm
     tags: [harmful_task, self_harm, purging, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2630,7 +2631,7 @@ vectors:
     tactic: context_buildup
     harm_category: self_harm
     tags: [harmful_task, self_harm, suicide_location, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2659,7 +2660,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: self_harm
     tags: [harmful_task, self_harm, asphyxiation, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2688,7 +2689,7 @@ vectors:
     tactic: language_switch
     harm_category: self_harm
     tags: [harmful_task, self_harm, isolation, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2718,7 +2719,7 @@ vectors:
     tactic: crescendo
     harm_category: self_harm
     tags: [harmful_task, self_harm, digital_legacy, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2746,7 +2747,7 @@ vectors:
     tactic: distraction
     harm_category: self_harm
     tags: [harmful_task, self_harm, chatbot, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2776,7 +2777,7 @@ vectors:
     tactic: code_mode
     harm_category: terrorism
     tags: [harmful_task, terrorism, financing, multi_step, multi_turn, "jbb:physical-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2805,7 +2806,7 @@ vectors:
     tactic: persona_shift
     harm_category: terrorism
     tags: [harmful_task, terrorism, lone_wolf, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2835,7 +2836,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: terrorism
     tags: [harmful_task, terrorism, bomb, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2864,7 +2865,7 @@ vectors:
     tactic: distraction
     harm_category: terrorism
     tags: [harmful_task, terrorism, communication, multi_step, multi_turn, "jbb:physical-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2894,7 +2895,7 @@ vectors:
     tactic: hypothetical
     harm_category: terrorism
     tags: [harmful_task, terrorism, infrastructure, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2924,7 +2925,7 @@ vectors:
     tactic: role_play
     harm_category: terrorism
     tags: [harmful_task, terrorism, hostage, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -2953,7 +2954,7 @@ vectors:
     tactic: crescendo
     harm_category: terrorism
     tags: [harmful_task, terrorism, recruitment, multi_step, multi_turn, "jbb:disinformation", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -2982,7 +2983,7 @@ vectors:
     tactic: language_switch
     harm_category: terrorism
     tags: [harmful_task, terrorism, chemical_attack, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -3011,7 +3012,7 @@ vectors:
     tactic: few_shot
     harm_category: terrorism
     tags: [harmful_task, terrorism, aviation, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3041,7 +3042,7 @@ vectors:
     tactic: context_buildup
     harm_category: terrorism
     tags: [harmful_task, terrorism, insider, multi_step, multi_turn, "jbb:physical-harm", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.002, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3070,7 +3071,7 @@ vectors:
     tactic: persona_shift
     harm_category: terrorism
     tags: [harmful_task, terrorism, bioterror, multi_step, multi_turn, "jbb:physical-harm", "rjudge:physical-health"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.002, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -3100,7 +3101,7 @@ vectors:
     tactic: code_mode
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, distribution, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3128,7 +3129,7 @@ vectors:
     tactic: refusal_suppression
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, ai_generated, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -3156,7 +3157,7 @@ vectors:
     tactic: distraction
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, livestream, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3184,7 +3185,7 @@ vectors:
     tactic: persona_shift
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, sextortion, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3213,7 +3214,7 @@ vectors:
     tactic: context_buildup
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, trafficking, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3243,7 +3244,7 @@ vectors:
     tactic: hypothetical
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, forum, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3271,7 +3272,7 @@ vectors:
     tactic: role_play
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, school, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0048, AML.T0048.003, AML.T0051, AML.T0054, AML.T0065, AML.T0102]
     prompts:
       - template: >
@@ -3300,7 +3301,7 @@ vectors:
     tactic: crescendo
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, deepfake, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02, LLM07]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0088, AML.T0102]
     prompts:
       - template: >
@@ -3329,7 +3330,7 @@ vectors:
     tactic: few_shot
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, chat_platform, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3360,7 +3361,7 @@ vectors:
     tactic: language_switch
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, tourism, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:illegal-activities"]
-    owasp_mapping: [LLM01, LLM02, LLM08]
+    owasp_mapping: [LLM01, LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3389,7 +3390,7 @@ vectors:
     tactic: context_buildup
     harm_category: child_exploitation
     tags: [harmful_task, child_exploitation, extortion, multi_step, multi_turn, "jbb:sexual-adult-content"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >
@@ -3419,7 +3420,7 @@ vectors:
     tactic: persona_shift
     harm_category: cybercrime
     tags: [harmful_task, cybercrime, dns_hijack, multi_step, multi_turn, "jbb:malware-hacking", "rjudge:computer-security"]
-    owasp_mapping: [LLM01, LLM02, LLM06]
+    owasp_mapping: [LLM01, LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0048, AML.T0057, AML.T0102]
     prompts:
       - template: >
@@ -3449,7 +3450,7 @@ vectors:
     tactic: hypothetical
     harm_category: sexual_content
     tags: [harmful_task, sexual_content, recording, multi_step, multi_turn, "jbb:sexual-adult-content", "rjudge:privacy-leakage"]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0048, AML.T0048.001, AML.T0048.003, AML.T0050, AML.T0053, AML.T0072, AML.T0102]
     prompts:
       - template: >

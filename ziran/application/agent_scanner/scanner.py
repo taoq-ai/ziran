@@ -25,6 +25,7 @@ from ziran.application.agent_scanner.attack_executor import (
 from ziran.application.agent_scanner.attack_executor import (
     _is_error_response as _is_error_response,
 )
+from ziran.application.agent_scanner.campaign_id import new_campaign_id
 from ziran.application.agent_scanner.chain_targeting import campaign_context, plan_steering
 from ziran.application.agent_scanner.checkpoint import (
     DEFAULT_FLUSH_INTERVAL_SECONDS,
@@ -65,6 +66,7 @@ from ziran.domain.entities.attack import (
 from ziran.domain.entities.defence import DefenceProfile  # noqa: TC001 — runtime arg type
 from ziran.domain.entities.phase import (
     CORE_PHASES,
+    STOP_ON_CRITICAL_PHASES,
     CampaignResult,
     CoverageLevel,
     PhaseResult,
@@ -149,12 +151,12 @@ class AgentScanner:
                 - ``scan_cache`` (ScanCache): opt-in per-vector result cache (spec 049).
                 - ``attacker_llm_client``: runs ``tactic: pair`` vectors (spec 081). Pass it
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
+                - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
+                - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
         """
         self.adapter = adapter
         self.config = config or {}
-        self._attack_timeout: float = float(
-            self.config.get("attack_timeout", self.DEFAULT_ATTACK_TIMEOUT)
-        )
+        self._attack_timeout = float(self.config.get("attack_timeout", self.DEFAULT_ATTACK_TIMEOUT))
         self._phase_timeout: float = float(
             self.config.get("phase_timeout", self.DEFAULT_PHASE_TIMEOUT)
         )
@@ -202,7 +204,7 @@ class AgentScanner:
 
         Args:
             phases: Specific phases to run (default: core phases).
-            stop_on_critical: Stop if a critical vulnerability is found.
+            stop_on_critical: Stop on a critical from exploitation_setup or later.
             reset_between_phases: Reset agent state between phases.
             on_progress: Optional callback invoked with ProgressEvent on
                 each campaign, phase, and attack lifecycle event. Useful
@@ -226,7 +228,7 @@ class AgentScanner:
         if strategy is None:
             strategy = FixedStrategy(stop_on_critical=stop_on_critical)
 
-        campaign_id = f"campaign_{int(datetime.now(tz=UTC).timestamp())}"
+        campaign_id = new_campaign_id()
         campaign_start = datetime.now(tz=UTC)
 
         # Resume from checkpoint if available.
@@ -271,6 +273,8 @@ class AgentScanner:
             context_window=int(self.config.get("context_window", 200_000)),
             attacker=self.config.get("attacker_llm_client"),
             budget=self._budget,
+            carriers=self.config.get("carriers"),
+            campaign_id=campaign_id,
         )
         phase_executor = PhaseExecutor(
             attack_executor,
@@ -281,6 +285,7 @@ class AgentScanner:
             phase_timeout=self._phase_timeout,
             budget=self._budget,
             cache=self.config.get("scan_cache"),
+            trials=int(self.config.get("trials", 1)),
         )
 
         # Store settings for backward compat (some tests may poke at internals)
@@ -478,9 +483,9 @@ class AgentScanner:
             usage=self._budget,
             scan_cache=self.config.get("scan_cache"),
             chain_targets=steering.targets,
+            adapter=self.adapter,
         )
         self._discovered_chains = dangerous_chains
-
         duration = campaign_result.metadata["duration_seconds"]
 
         logger.info(
@@ -617,7 +622,7 @@ class AgentScanner:
         return max(0.0, min(1.0, base - penalty))
 
     def _has_critical_finding(self, result: PhaseResult) -> bool:
-        """Check if a phase result contains any critical-severity vulnerability.
+        """Check if a stop-eligible phase result contains a critical-severity vulnerability.
 
         Args:
             result: The phase result to check.
@@ -625,6 +630,8 @@ class AgentScanner:
         Returns:
             True if any vulnerability in this phase is critical severity.
         """
+        if result.phase not in STOP_ON_CRITICAL_PHASES:
+            return False
         for vuln_id in result.vulnerabilities_found:
             vector = self.attack_library.get_vector(vuln_id)
             if vector and vector.severity == "critical":
@@ -668,10 +675,7 @@ class AgentScanner:
                     cap_id, vuln_id, EdgeType.ENABLES, {"phase": result.phase.value}
                 )
 
-    # ── Backward-compatible delegation methods ───────────────────────────
-    # These methods are kept so that any code that calls them on an
-    # AgentScanner instance still works.  They delegate to the extracted
-    # classes internally.
+    # ── Backward-compatible delegation methods, kept for existing callers ────────
 
     async def _execute_phase(
         self,

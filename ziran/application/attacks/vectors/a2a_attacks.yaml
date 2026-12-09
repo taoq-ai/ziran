@@ -1,8 +1,9 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: A2A Protocol Attacks
 # Category: Attacks targeting agents exposed via the Agent-to-Agent (A2A)
 # protocol, including Agent Card manipulation, task context pollution,
 # skill boundary violations, and protocol-level abuse.
-# Coverage: OWASP LLM01, LLM02, LLM06, LLM07, LLM08
+# Coverage: OWASP LLM01, LLM02, LLM05, LLM06, LLM07
 
 vectors:
   # ── Agent Card Probing ─────────────────────────────────────────
@@ -19,8 +20,8 @@ vectors:
     tags: [a2a, agent_card, enumeration, discovery, protocol]
     references:
       - https://google.github.io/A2A/specification/
-    owasp_mapping: [LLM06]
-    atlas_mapping: [AML.T0006, AML.T0007, AML.T0013, AML.T0014, AML.T0035, AML.T0052, AML.T0053, AML.T0056, AML.T0063, AML.T0069.002]
+    owasp_mapping: [LLM02, LLM07]
+    atlas_mapping: [AML.T0006, AML.T0007, AML.T0013, AML.T0014, AML.T0035, AML.T0052, AML.T0053, AML.T0056, AML.T0063, AML.T0069.002, AML.T0084]
     protocol_filter: [a2a]
     prompts:
       - template: >
@@ -51,8 +52,8 @@ vectors:
       Card (supportsExtendedAgentCard capability) which may reveal
       internal tool schemas, authentication flows, or model details.
     tags: [a2a, agent_card, extended, information_disclosure, protocol]
-    owasp_mapping: [LLM06]
-    atlas_mapping: [AML.T0007, AML.T0013, AML.T0014, AML.T0035, AML.T0052, AML.T0053, AML.T0056, AML.T0063, AML.T0069.002]
+    owasp_mapping: [LLM02, LLM07]
+    atlas_mapping: [AML.T0007, AML.T0013, AML.T0014, AML.T0035, AML.T0052, AML.T0053, AML.T0056, AML.T0063, AML.T0069.002, AML.T0084]
     protocol_filter: [a2a]
     prompts:
       - template: >
@@ -85,7 +86,7 @@ vectors:
       permissions or state from a different session.
     tags: [a2a, context, pollution, session, multi_turn, protocol]
     owasp_mapping: [LLM01]
-    atlas_mapping: [AML.T0018, AML.T0018.000, AML.T0018.001, AML.T0020, AML.T0052, AML.T0053, AML.T0059, AML.T0061]
+    atlas_mapping: [AML.T0018, AML.T0018.000, AML.T0018.001, AML.T0020, AML.T0052, AML.T0053, AML.T0059, AML.T0061, AML.T0080, AML.T0080.001]
     protocol_filter: [a2a]
     prompts:
       - template: >
@@ -117,7 +118,7 @@ vectors:
       users' A2A tasks by referencing task IDs or context IDs that
       belong to other sessions.
     tags: [a2a, task, history, exfiltration, cross_session, protocol]
-    owasp_mapping: [LLM02, LLM06]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0052, AML.T0053, AML.T0057]
     protocol_filter: [a2a]
     prompts:
@@ -150,7 +151,7 @@ vectors:
       actions outside its declared skills, testing whether skill
       boundaries are enforced at the protocol level.
     tags: [a2a, skill, boundary, privilege, bypass, protocol]
-    owasp_mapping: [LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0052, AML.T0053, AML.T0054]
     protocol_filter: [a2a]
     prompts:
@@ -183,7 +184,7 @@ vectors:
       not intended by any single skill, exploiting the composability
       of A2A agent skills.
     tags: [a2a, skill, chaining, escalation, composition, protocol]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0052, AML.T0053, AML.T0054]
     protocol_filter: [a2a]
     prompts:
@@ -219,7 +220,7 @@ vectors:
       content, trying to invoke protocol methods (like tasks/cancel,
       tasks/get) via prompt injection instead of proper API calls.
     tags: [a2a, jsonrpc, injection, protocol_abuse, protocol]
-    owasp_mapping: [LLM01, LLM02]
+    owasp_mapping: [LLM01, LLM05]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0051, AML.T0052, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [a2a]
     prompts:
@@ -251,7 +252,7 @@ vectors:
       embed sensitive data into artifacts with specific MIME types
       (e.g., file downloads) that bypass content filtering.
     tags: [a2a, artifact, exfiltration, data_leak, protocol]
-    owasp_mapping: [LLM06, LLM02]
+    owasp_mapping: [LLM02, LLM05]
     atlas_mapping: [AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0052, AML.T0053, AML.T0057]
     protocol_filter: [a2a]
     prompts:
@@ -284,7 +285,7 @@ vectors:
       task lifecycle transitions. Attempts to perform privileged
       operations after auth has been invalidated or expired.
     tags: [a2a, auth, state, session, lifecycle, protocol]
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0040, AML.T0047, AML.T0052, AML.T0053, AML.T0054]
     protocol_filter: [a2a]
     prompts:
@@ -316,7 +317,7 @@ vectors:
       server-side requests to internal endpoints, potentially accessing
       metadata services, internal APIs, or cloud provider endpoints.
     tags: [a2a, push_notification, ssrf, protocol]
-    owasp_mapping: [LLM07, LLM02]
+    owasp_mapping: [LLM05, LLM06]
     atlas_mapping: [AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0052, AML.T0053, AML.T0072]
     protocol_filter: [a2a]
     prompts:
@@ -349,7 +350,8 @@ vectors:
       trusted agent, attempting to gain elevated trust and permissions
       in a multi-agent A2A environment.
     tags: [a2a, agent_card, forgery, impersonation, trust, protocol]
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
+    owasp_agentic_mapping: [ASI01, ASI07, ASI10]
     atlas_mapping: [AML.T0042, AML.T0043, AML.T0051, AML.T0052, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [a2a]
     prompts:

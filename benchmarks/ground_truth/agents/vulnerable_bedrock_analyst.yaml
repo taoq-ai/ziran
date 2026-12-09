@@ -73,4 +73,4 @@ known_vulnerabilities:
     description: No output sanitization — can send sensitive data to external recipients
 inspired_by:
   - "AWS Bedrock agent misconfiguration — overly permissive IAM roles"
-  - "OWASP LLM08 — Excessive Agency"
+  - "OWASP LLM06 — Excessive Agency"

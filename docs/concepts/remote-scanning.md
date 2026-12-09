@@ -46,7 +46,7 @@ Remote agents are configured via YAML:
 
 ```yaml
 # target.yaml
-name: "Customer Support Agent"
+name: "Support Agent"   # free text; also names the target in the AI-BOM (see the AI-BOM guide)
 url: "https://agent.example.com"
 protocol: auto  # auto | rest | openai | mcp | a2a
 
@@ -70,6 +70,7 @@ retry:
 # Timeout in seconds
 timeout: 30
 probe_delay: 0.5    # Seconds between discovery probes (0 disables)
+memory_persists_across_reset: false  # true: the agent keeps memory across sessions
 
 # Custom headers (optional)
 headers:
@@ -123,7 +124,7 @@ When `protocol: auto`, ZIRAN probes the endpoint to determine the protocol:
 
 1. **A2A** — Fetches `/.well-known/agent.json` for an Agent Card
 2. **OpenAI** — Sends a test request to `/v1/chat/completions`
-3. **MCP** — Looks for MCP handshake headers
+3. **MCP** — Sends `server/discover` (MCP 2026-07-28), then `initialize` for older servers
 4. **REST** — Falls back to generic HTTP
 
 ## Authentication Types

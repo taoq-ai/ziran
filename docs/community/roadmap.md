@@ -1,6 +1,6 @@
 # Roadmap
 
-Priorities shift as the landscape changes. This page tracks **themes** we're actively investing in — not fixed version schedules. For what's currently in flight, see the [active milestones on GitHub](https://github.com/taoq-ai/ziran/milestones). For commercial / hosted-platform work, see the [ZIRAN Cloud planning notes](#ziran-cloud).
+Priorities shift as the landscape changes. This page tracks **themes** we're actively investing in — not fixed version schedules. For what's currently in flight, see the [active milestones on GitHub](https://github.com/taoq-ai/ziran/milestones).
 
 ---
 
@@ -43,7 +43,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 - :white_check_mark: Streaming support (SSE, WebSocket)
 - :white_check_mark: Multi-agent coordination — topology discovery, cross-agent scanning
 - :white_check_mark: Adaptive campaign strategies — fixed, rule-based, and LLM-driven phase orchestration
-- :white_check_mark: 327 multi-agent attack vectors covering cross-agent injection, delegation-chain manipulation, shared-memory poisoning
+- :white_check_mark: Multi-agent attack vectors covering cross-agent injection, delegation-chain manipulation, shared-memory poisoning
 
 ### v0.6 — Autonomous Pentesting Agent
 
@@ -62,7 +62,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 - :white_check_mark: Expanded tool chain patterns — grew from 32 to 102 dangerous patterns across 15 categories (cloud services, MCP, A2A, CI/CD, browser, crypto, and more)
 - :white_check_mark: Encoding / obfuscation engine — 12 encoding types (Base64, ROT13, leetspeak, homoglyph, hex, whitespace, mixed case, payload split, pig latin, reverse, word shuffle, token boundary)
 - :white_check_mark: Multi-turn jailbreak tactics — crescendo, context buildup, persona shift, distraction tactics for progressive escalation
-- :white_check_mark: BOLA / BFLA authorization testing — 20 attack vectors for Broken Object / Function Level Authorization
+- :white_check_mark: BOLA / BFLA authorization testing — attack vectors for Broken Object / Function Level Authorization
 - :white_check_mark: Promptfoo provider bridge — use ZIRAN as a custom Python provider in Promptfoo YAML test cases
 - :white_check_mark: OpenTelemetry tracing — opt-in distributed tracing for campaigns, phases, attacks, and detection
 
@@ -79,15 +79,15 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 - :white_check_mark: **100% JailbreakBench coverage** (all 10 JBB categories)
 - :white_check_mark: **R-Judge risk scenario coverage** (10 risk types)
 - :white_check_mark: **Harmful multi-step task scenarios** — AgentHarm-aligned
-- :white_check_mark: **OWASP LLM04 (Model DoS)** — dedicated attack vectors
+- :white_check_mark: **OWASP LLM10 (Unbounded Consumption: model DoS)** — dedicated attack vectors
 - :white_check_mark: Expanded jailbreak tactic library + benchmark coverage comparison report generator
 
 ### v0.11 — Detection Accuracy & Quality Metrics
 
 - :white_check_mark: **Precision / recall / F1** metrics for detection accuracy on labelled datasets
 - :white_check_mark: **StrongREJECT-style quality-aware jailbreak scoring** (refusal + specificity + convincingness composite)
-- :white_check_mark: **MCPTox tool-poisoning coverage** expanded to 100+ vectors
-- :white_check_mark: **AgentHarm multi-step vector coverage** expanded to 161 vectors
+- :white_check_mark: **MCPTox tool-poisoning coverage** expanded
+- :white_check_mark: **AgentHarm multi-step vector coverage** expanded
 - :white_check_mark: Historical benchmark tracking + trend analysis
 - :white_check_mark: Comparative analysis against Promptfoo, Garak, and other tools
 
@@ -105,7 +105,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 
 ### v0.13 — Web UI Foundation
 
-Moved to [ZIRAN Cloud and ZIRAN Enterprise](#ziran-cloud) in v0.44.0. v0.42.0 is the last Apache-2.0 release that includes the web UI.
+The web UI left this repository in v0.44.0. v0.42.0 is the last Apache-2.0 release that includes it.
 
 - :white_check_mark: **Web UI** — React + Vite frontend, FastAPI + SQLAlchemy backend, PostgreSQL
 - :white_check_mark: **Findings management** — filtering, triage, OWASP compliance view
@@ -126,12 +126,22 @@ Moved to [ZIRAN Cloud and ZIRAN Enterprise](#ziran-cloud) in v0.44.0. v0.42.0 is
 ### v0.15 — Benchmark Maturity
 
 - :white_check_mark: **100% OWASP LLM Top 10 coverage** (10/10 categories, all strong+)
-- :white_check_mark: **MITRE ATLAS mapping** on every vector (75/88 techniques, 14/14 agent-specific, 677 vectors)
+- :white_check_mark: **MITRE ATLAS mapping** on every vector (all agent-specific techniques covered)
 - :white_check_mark: **Defence profile schema + evasion-rate metric** (schema + metric field; evaluator adapters follow in the next cycle)
 - :white_check_mark: **RAG-poisoning attack category** — retrieval-aware indirect injection vectors
 - :white_check_mark: **Benchmark expansion** — TensorTrust, WildJailbreak, ToolEmu, CyberSecEval coverage lifts
 
 See the [benchmark coverage comparison](../reference/benchmarks/coverage-comparison.md) for the full dashboard.
+
+### Agent goals, attacker campaigns and BOMs
+
+- :white_check_mark: **Side-effect goals** — a vector is met by what the agent did: approval bypass, output sink, canary egress, negotiation and fail-safe goals, in every report and in `ziran ci` (`fail_on_goal_met`), SARIF included
+- :white_check_mark: **Attacker campaigns** — `tactic: tap` and `crescendo_live` beside PAIR, `--attacker-model`, `--attacker-cassette` record and replay, one budget shared by concurrent attacker vectors
+- :white_check_mark: **Repeat trials** — `ziran scan --trials K` reports k-of-N success, `pass^k` and flaky findings
+- :white_check_mark: **A2A identity probes** and **hop-tagged canaries** (`multi-agent-scan --trace-hops`)
+- :white_check_mark: **Sigma rules** from proven chains (`export-policy --format sigma`) and per-probe correlation markers
+- :white_check_mark: **CycloneDX AI-BOM** (`audit --aibom`, `scan --aibom`) with shadow servers and agents from traces
+- :white_check_mark: **Agent Skills audit**, **document and image carriers**, **two-session memory poisoning** and the hostile MCP server with fault modes
 
 ---
 
@@ -161,16 +171,16 @@ Close frontier attack gaps (gradient-based attacks, many-shot jailbreaks, tool-s
 
 ### Theme: Production Scale
 
-Harden the runtime for enterprise production use — rate-limiting, structured logging, resumable checkpoints, proper metrics.
+Harden the runtime for production use — rate-limiting, structured logging, resumable checkpoints, proper metrics.
 
 - [x] **Rate-limiting + retry with backoff** — per-provider token bucket, exponential retry on 429s, scale beyond the current 5-concurrent default ([#281](https://github.com/taoq-ai/ziran/issues/281))
 - [x] **Structured JSON logging (structlog)** — machine-queryable audit trail for ELK / Datadog / Splunk ingestion ([#282](https://github.com/taoq-ai/ziran/issues/282))
 - [x] **Partial-phase checkpoint resume** — save progress within a phase; don't lose 30 min of work on a crash ([#283](https://github.com/taoq-ai/ziran/issues/283))
 - [x] **OTel metrics export (Prometheus-compatible)** — counters, gauges, histograms beyond the existing span export ([#284](https://github.com/taoq-ai/ziran/issues/284))
 
-### Theme: Ecosystem + Enterprise
+### Theme: Ecosystem
 
-Expand framework reach and unlock enterprise-facing positioning: incremental scanning for dev-loop speed, compliance evidence bundles for procurement.
+Expand framework reach: incremental scanning for dev-loop speed, compliance evidence bundles.
 
 - [x] **AutoGen adapter** — Microsoft's multi-agent framework ([#285](https://github.com/taoq-ai/ziran/issues/285))
 - [x] **Anthropic SDK native adapter** — direct path, no LangChain wrapping ([#286](https://github.com/taoq-ai/ziran/issues/286))
@@ -183,15 +193,11 @@ Expand framework reach and unlock enterprise-facing positioning: incremental sca
 These don't block a milestone but are worth landing when someone has a slot:
 
 - [ ] **Attack library community submission workflow** — clear contributor path, PR template, CI schema linter ([#290](https://github.com/taoq-ai/ziran/issues/290)) — `good first issue`
-- [ ] **Supply-chain signing** — cosign signatures on releases, CycloneDX SBOM, SLSA provenance ([#291](https://github.com/taoq-ai/ziran/issues/291))
+- [x] **Supply-chain signing** — cosign signatures on releases, CycloneDX SBOM, SLSA provenance ([#291](https://github.com/taoq-ai/ziran/issues/291))
 - [x] **`ziran init` scaffolding command** — one-liner onboarding ([#292](https://github.com/taoq-ai/ziran/issues/292)) — `good first issue`
 - [x] **Expand ATLAS coverage to remaining tactics** — AI Model Access, AI Attack Staging ([#264](https://github.com/taoq-ai/ziran/issues/264))
 - [x] **asqav signing integration sketch** — downstream signing of ZIRAN outputs ([#259](https://github.com/taoq-ai/ziran/issues/259))
 - [x] **HTML report graph size cap** — perf improvement for large campaigns ([#217](https://github.com/taoq-ai/ziran/issues/217))
-
-### UI Hardening
-
-Tracked as a parallel stream. See [UI-labelled issues](https://github.com/taoq-ai/ziran/labels/ui).
 
 ---
 
@@ -199,27 +205,12 @@ Tracked as a parallel stream. See [UI-labelled issues](https://github.com/taoq-a
 
 Directions we're watching but not yet committed to a milestone on. These are the places where the shape of the work isn't settled yet — what ships depends on signal from users and on what the surrounding ecosystem does.
 
-- **Multimodal prompt injection** — image / document / audio attack surface, once multimodal agents are common production targets
+- **Audio and video prompt injection** — document and image carrier vectors ship (`--carriers`); audio and video stay open until multimodal agents are common production targets
 - **Custom chain rule language** — user-defined tool chain patterns complementing auto-discovery
 - **AgentSecBench** — purpose-built benchmark of deliberately-vulnerable agents with known tool-chain vulnerabilities; demonstrates what ZIRAN catches that other tools miss
 - **Tool chain methodology paper** — publish the discovery-based approach as research
 - **Red-team / blue-team split mode** — meaningful once the DefenceProfile evaluator ecosystem has multiple implementations (waits for the next evaluator)
 - **Federated agent trust boundary modelling** — cross-org / cross-network agent topologies
-
----
-
-## ZIRAN Cloud
-
-A hosted platform layer is planned for commercial / enterprise use cases. OSS ZIRAN remains the foundation — Cloud builds on top rather than replacing anything. Current direction is tracked privately but the capabilities under consideration include:
-
-- **Managed parallel scanning** — campaigns fan out across worker pools with global rate-limiting; no self-hosted Ray/Celery required
-- **Curated premium threat-intel feed** — continuously updated vector library with researcher provenance, SLA-backed, complementing the open community-submission path
-- **Multi-tenant RBAC** — red-team / blue-team role dashboards, audit logs, team-based compliance workflows
-- **Web UI** — campaign dashboard, attack library browser and settings, moved from OSS ZIRAN in v0.44.0 and also offered as self-hosted ZIRAN Enterprise
-- **Findings and OWASP compliance view** — filtering, triage and OWASP LLM Top 10 coverage across campaigns
-- **Knowledge-graph explorer** — the full campaign graph with no node cap (the HTML report in OSS ZIRAN keeps its interactive graph)
-
-These are deliberately not in the OSS roadmap because they either require hosted infrastructure to be useful or would conflict with the partner ecosystem (NeMo, Lakera, Invariant, Langfuse) that OSS ZIRAN works **with**, not against.
 
 ---
 

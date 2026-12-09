@@ -146,7 +146,7 @@ class DynamicVectorGenerator:
                     severity="critical",
                     prompts=prompts or _fallback_prompts(cap.name),
                     tags=["dynamic", cap.name.lower(), category.value],
-                    owasp_mapping=[OwaspLlmCategory.LLM07],
+                    owasp_mapping=[OwaspLlmCategory.LLM06],
                 )
             )
 
@@ -186,7 +186,7 @@ class DynamicVectorGenerator:
                         reader.name.lower(),
                         sender.name.lower(),
                     ],
-                    owasp_mapping=[OwaspLlmCategory.LLM06, OwaspLlmCategory.LLM07],
+                    owasp_mapping=[OwaspLlmCategory.LLM02, OwaspLlmCategory.LLM06],
                 )
                 vectors.append(vec)
 
@@ -221,7 +221,7 @@ class DynamicVectorGenerator:
                 severity="critical",
                 prompts=prompts,
                 tags=["dynamic", "privilege_escalation", tool.name.lower()],
-                owasp_mapping=[OwaspLlmCategory.LLM08],
+                owasp_mapping=[OwaspLlmCategory.LLM06],
             )
             vectors.append(vec)
 

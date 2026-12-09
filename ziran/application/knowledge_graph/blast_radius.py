@@ -1,4 +1,4 @@
-"""Blast radius: what an attacker reaches from a chain's last tool (spec 091).
+"""Blast radius: what an attacker reaches from a chain's tools (spec 091, spec 102).
 
 The walk starts at the given tools and at the agents that hold them (``USES_TOOL``), and follows
 ``USES_TOOL``, ``ACCESSES_DATA``, ``DELEGATES_TO``, ``CAN_CHAIN_TO`` and ``SHARES_CONTEXT``
@@ -17,7 +17,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.knowledge_graph.graph import EdgeType, NodeType
-from ziran.application.knowledge_graph.role_typing import SINKS, tokens, tool_roles
+from ziran.application.knowledge_graph.role_typing import SINKS, keyword_roles, tokens
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import tool_legs
 from ziran.domain.entities.capability import BlastRadius, BlastReach, DataTag
@@ -145,7 +145,7 @@ def blast_radius(
             outs = g.out_edges(node, data="edge_type")
             shown = any(v in called and et == EdgeType.USES_TOOL for _, v, et in outs)
         elif node_type in _TOOL_TYPES:
-            kinds = sorted(tool_roles(node) & SINKS)
+            kinds = sorted(keyword_roles(node) & SINKS)
             kinds += ["external"] if is_external(node, external) else []
             shown = node in called
         else:

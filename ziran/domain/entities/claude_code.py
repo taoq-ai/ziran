@@ -3,14 +3,14 @@
 Produced by :func:`ziran.infrastructure.config.claude_code_plugin.load_claude_code`.
 
 Never ``model_dump()`` a whole :class:`ClaudeCodeScan` or :class:`ClaudeCodeAgent` into a report:
-``system_prompt`` and MCP ``url``/``args``/``command`` (expanded from the environment) may hold
-secrets. Emit explicit fields only.
+``system_prompt`` and MCP ``url``/``args``/``command`` (read as written, ``${VAR}`` not expanded)
+may hold secrets. Emit explicit fields only.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -64,13 +64,15 @@ class ClaudeCodeAgent(BaseModel):
     name: str = Field(min_length=1)
     description: str = ""
     tools: list[str] | None = None
+    #: ``disallowedTools``: removed from the inherited or the declared set (spec 139).
+    disallowed_tools: list[str] | None = None
     model: str | None = None
     file: str
     key_lines: dict[str, int] = Field(default_factory=dict)
     system_prompt: str = ""
     body_line: int = Field(ge=1)
 
-    @field_validator("tools", mode="before")
+    @field_validator("tools", "disallowed_tools", mode="before")
     @classmethod
     def _normalise_tools(cls, value: object) -> object:
         if isinstance(value, str):
@@ -98,6 +100,31 @@ class ClaudeCodeAgent(BaseModel):
         return self.key_lines.get(key, 1)
 
 
+class ClaudeCodeSkillFile(BaseModel):
+    """A file a skill folder bundles: ``python`` is analysed, ``script`` is not."""
+
+    path: str
+    kind: Literal["python", "script", "other"]
+
+
+class ClaudeCodeSkill(ClaudeCodeAgent):
+    """One Agent Skill (``<folder>/SKILL.md``, spec 125).
+
+    ``tools`` holds the ``allowed-tools`` pre-approvals. A skill grants nothing else, so no
+    key means no tool, never an inherited set.
+    """
+
+    bundled: list[ClaudeCodeSkillFile] = Field(default_factory=list)
+
+    @property
+    def unrestricted(self) -> bool:
+        return False
+
+    @property
+    def effective_tools(self) -> list[str]:
+        return list(self.tools or [])
+
+
 class ClaudeCodeHook(BaseModel):
     event: str
     matcher: str | None = None
@@ -117,11 +144,25 @@ class ClaudeCodeScan(BaseModel):
     root: str
     plugin: ClaudeCodePlugin | None = None
     agents: list[ClaudeCodeAgent] = Field(default_factory=list)
+    skills: list[ClaudeCodeSkill] = Field(default_factory=list)
     hooks: list[ClaudeCodeHook] = Field(default_factory=list)
+    #: as written: ``${VAR}`` is not expanded (a static read).
     mcp_servers: list[ServerEntry] = Field(default_factory=list)
+    #: server name -> the config file that first defined it (spec 123).
+    mcp_sources: dict[str, str] = Field(default_factory=dict)
     issues: list[ClaudeCodeParseIssue] = Field(default_factory=list)
+    #: issues the loader raised on the manifest or agent files, before any skill was read.
+    agent_issues: int = 0
     files_analyzed: int = 0
 
     @property
     def detected(self) -> bool:
-        return self.plugin is not None or bool(self.agents) or bool(self.issues)
+        return self.plugin is not None or bool(self.agents or self.skills or self.issues)
+
+    @property
+    def agents_detected(self) -> bool:
+        """A plugin or agent definitions were found, broken ones included; skills do not count.
+
+        What the AI-BOM and the baseline consume (spec 125).
+        """
+        return self.plugin is not None or bool(self.agents) or self.agent_issues > 0

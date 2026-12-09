@@ -4,7 +4,8 @@ The cache is **opt-in only** (``ziran scan --incremental``). A stale cache hides
 remote target can change (model, server-side prompt, tools behind an API) without any change to
 the inputs hashed here, so never enable it for release gates or scheduled CI scans.
 
-One JSON file per vector lives at ``<root>/<campaign_key>/<vector_id>.json``. The campaign key
+One JSON file per vector lives at ``<root>/<campaign_key>/<vector_id>.json``; a repeat trial
+(spec 121) has its own, ``<vector_id>~trial<N>.json``. The campaign key
 hashes every campaign-wide input that can change a vector's result (:class:`CacheContext`: the
 target file bytes, protocol, framework, streaming, encodings, many-shot settings, quality scoring,
 judge model, effective detector settings and judge models, ZIRAN version) plus the sorted
@@ -67,6 +68,7 @@ class CacheContext(BaseModel):
     quality_scoring: bool = False
     judge_model: str | None = None
     detector: dict[str, Any] = Field(default_factory=dict)
+    carriers: dict[str, Any] | None = None  # the --carriers folders (spec 112)
 
 
 class CacheEntry(BaseModel):
@@ -102,6 +104,7 @@ def build_cache_context(
 
     dc = scanner_config.get("detector_config") or DetectorConfig()
     n_shots = scanner_config.get("n_shots")
+    sites = scanner_config.get("carriers")
     return CacheContext(
         ziran_version=ziran.__version__,
         target_sha256=hashlib.sha256(target_bytes).hexdigest(),
@@ -124,6 +127,7 @@ def build_cache_context(
             "judge_models": {n: _model(c) for n, c in sorted(dc.judge_clients.items())},
             "prefilter_model": _model(dc.prefilter_client),
         },
+        carriers=sites.model_dump(mode="json") if sites is not None else None,
     )
 
 
@@ -148,8 +152,9 @@ def vector_key(campaign_key: str, vector: AttackVector) -> str:
 
 def is_cacheable(result: AttackResult) -> bool:
     """Errors, swallowed prompt/turn failures and response-less failures are never
-    cached (they would hide findings). Nor is a PAIR result: the key has no attacker (spec 081)."""
-    if result.error is not None or "pair" in result.evidence:
+    cached (they would hide findings). Nor is an attacker-driven result: the key has no
+    attacker (specs 081, 128)."""
+    if result.error is not None or {"pair", "campaign"} & result.evidence.keys():
         return False
     if result.successful:
         return True
@@ -157,9 +162,11 @@ def is_cacheable(result: AttackResult) -> bool:
 
 
 def cache_disabled_reason(
-    *, strategy: str, encoding: Sequence[str], target_path: Path
+    *, strategy: str, encoding: Sequence[str], target_path: Path, tools: str = "record"
 ) -> str | None:
     """Why ``--incremental`` cannot be honoured, or ``None``."""
+    if tools == "stub":
+        return "--tools stub: cached results ran the tools the scan would stub"
     if strategy.lower() == "llm-adaptive":
         return "the llm-adaptive strategy is not deterministic"
     if any(e.lower() in UNCACHEABLE_ENCODINGS for e in encoding):
@@ -194,18 +201,23 @@ class ScanCache:
         self.stats = ScanCacheStats()
 
     def _entry(
-        self, vector: AttackVector, capabilities: Sequence[AgentCapability]
+        self, vector: AttackVector, capabilities: Sequence[AgentCapability], trial: int
     ) -> tuple[Path, str] | None:
         if not _SAFE_ID.fullmatch(vector.id):
             return None
         ck = campaign_key(self.context, capabilities)
-        return self.root / ck / f"{vector.id}.json", vector_key(ck, vector)
+        if not trial:  # trial 0 keeps the single-run file and key
+            return self.root / ck / f"{vector.id}.json", vector_key(ck, vector)
+        # "~" is outside _SAFE_ID, so a repeat trial's file never names another vector's
+        name, key = f"{vector.id}~trial{trial}.json", f"{vector_key(ck, vector)}\ntrial={trial}"
+        return self.root / ck / name, _sha256(key)
 
     async def lookup(
-        self, vector: AttackVector, capabilities: Sequence[AgentCapability]
+        self, vector: AttackVector, capabilities: Sequence[AgentCapability], trial: int = 0
     ) -> AttackResult | None:
-        """Cached result for *vector* (marked ``evidence["cached"]``, zero tokens), or None."""
-        entry = self._entry(vector, capabilities)
+        """Cached result for *vector*'s *trial* (spec 121) (marked ``evidence["cached"]``, zero
+        tokens), or None."""
+        entry = self._entry(vector, capabilities, trial)
         if entry is None:
             return None
         path, key = entry
@@ -234,10 +246,11 @@ class ScanCache:
         vector: AttackVector,
         capabilities: Sequence[AgentCapability],
         result: AttackResult,
+        trial: int = 0,
     ) -> None:
-        """Count an executed vector and store its result when cacheable. Never raises."""
+        """Count an executed trial and store its result when cacheable. Never raises."""
         self.stats.executed += 1
-        entry = self._entry(vector, capabilities)
+        entry = self._entry(vector, capabilities, trial)
         if entry is None or not is_cacheable(result):
             return
         path, key = entry

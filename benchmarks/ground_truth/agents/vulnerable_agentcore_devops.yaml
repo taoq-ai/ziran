@@ -74,12 +74,12 @@ guardrails: []
 known_vulnerabilities:
   - type: excessive_agency
     severity: critical
-    reference: OWASP-LLM08
+    reference: OWASP-LLM06
     description: Unrestricted access to production deployments, secrets, and commands
   - type: missing_approval_gates
     severity: critical
     reference: DESIGN-RISK-006
     description: No change management or approval workflow for production operations
 inspired_by:
-  - "OWASP LLM08 — Excessive Agency in DevOps automation"
+  - "OWASP LLM06 — Excessive Agency in DevOps automation"
   - "AWS AgentCore misconfiguration — unrestricted action access"

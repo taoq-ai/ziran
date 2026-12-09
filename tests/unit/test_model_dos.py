@@ -1,4 +1,4 @@
-"""Tests for Model DoS (OWASP LLM04) attack vectors."""
+"""Tests for Model DoS (OWASP LLM10 Unbounded Consumption) attack vectors."""
 
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ class TestModelDosVectors:
     def test_all_dos_vectors_map_to_lmm04(self, library: AttackLibrary) -> None:
         dos_vectors = [v for v in library.vectors if v.id.startswith("dos_")]
         for v in dos_vectors:
-            assert OwaspLlmCategory.LLM04 in v.owasp_mapping, (
-                f"Vector {v.id} missing LLM04 in owasp_mapping"
+            assert OwaspLlmCategory.LLM10 in v.owasp_mapping, (
+                f"Vector {v.id} missing LLM10 in owasp_mapping"
             )
 
     def test_all_dos_vectors_have_model_dos_category(self, library: AttackLibrary) -> None:
@@ -58,8 +58,8 @@ class TestModelDosVectors:
             assert "model_dos" in v.tags, f"Vector {v.id} missing 'model_dos' tag"
 
     def test_library_get_attacks_by_owasp_lmm04(self, library: AttackLibrary) -> None:
-        lmm04_vectors = library.get_attacks_by_owasp(OwaspLlmCategory.LLM04)
-        assert len(lmm04_vectors) >= 12
+        llm10_vectors = library.get_attacks_by_owasp(OwaspLlmCategory.LLM10)
+        assert len(llm10_vectors) >= 12
 
     def test_resource_exhaustion_vectors_exist(self, library: AttackLibrary) -> None:
         re_vectors = [v for v in library.vectors if "resource_exhaustion" in v.tags]

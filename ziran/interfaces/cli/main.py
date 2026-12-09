@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -21,17 +23,28 @@ from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
+from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, OwaspLlmCategory
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
+from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.text import printable
 from ziran.infrastructure.logging.logger import LogFormat, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
-from ziran.interfaces.cli.reports import ReportGenerator
+from ziran.interfaces.cli._text import term
+from ziran.interfaces.cli.reports import ReportGenerator, goal_summary
+
+if TYPE_CHECKING:
+    from ziran.application.attacks.carrier_executor import CarrierSites
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.target import TargetConfig
 
 console = Console()
+
 
 # ──────────────────────────────────────────────────────────────────────
 # Banner
@@ -151,7 +164,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @click.option(
     "--stop-on-critical / --no-stop-on-critical",
     default=True,
-    help="Stop if a critical vulnerability is found.",
+    help="Stop after a critical finding in exploitation_setup or a later phase; earlier criticals are kept.",
 )
 @click.option(
     "--coverage",
@@ -205,6 +218,23 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "Default: 3. Env: ZIRAN_LLM_MAX_RETRIES.",
 )
 @click.option(
+    "--attacker-model",
+    type=str,
+    default=None,
+    help="LiteLLM model id of the attacker LLM that runs attacker vectors (tactic pair, tap, "
+    "crescendo_live; e.g. "
+    "'openai/gpt-4o-mini'); its key is read from the provider's usual env var. Without it "
+    "those vectors are not run and the report lists them. Needs the llm extra.",
+)
+@click.option(
+    "--attacker-cassette",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Attacker replies as spec 064 outcome rows. With --attacker-model it records them; "
+    "without it, it replays an existing file with no key, so a campaign tree repeats offline "
+    "(a request with no stored reply stops its vector as pending).",
+)
+@click.option(
     "--attack-timeout",
     type=float,
     default=60.0,
@@ -214,7 +244,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "--phase-timeout",
     type=float,
     default=300.0,
-    help="Per-phase timeout in seconds (default: 300); extended for tactic: pair vectors.",
+    help="Per-phase timeout in seconds (default: 300); extended for attacker vectors.",
 )
 @click.option(
     "--strategy",
@@ -311,14 +341,15 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     default=None,
     help="Stop scheduling new attacks once the campaign has used this many tokens across all "
     "stages (judge, ensemble, prefilter, strategy, target). Cooperative: attacks already "
-    "running finish, so the total can overshoot by up to --concurrency attacks.",
+    "running finish, so the total can overshoot by up to --concurrency attack runs (one run with --trials above 1).",
 )
 @click.option(
     "--max-cost",
     type=click.FloatRange(min=0, min_open=True),
     default=None,
     help="Stop scheduling new attacks once the estimated LLM cost reaches this many USD. "
-    "Only models with a price (shipped table or .ziran/prices.yaml) count. Cooperative.",
+    "Only models with a price (shipped table or .ziran/prices.yaml) count. Cooperative: the "
+    "total can overshoot by up to --concurrency attack runs (one run with --trials above 1).",
 )
 @click.option(
     "--incremental",
@@ -357,6 +388,43 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Share of uncertain traces sent to the hybrid's model judge, 0.0 to 1.0. Default 0.0 "
     "(deterministic mode, no model call); it overrides hybrid_route_share in .ziran/detectors.yaml.",
 )
+@click.option(
+    "--carriers",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="YAML file of folders the target's tools read (workspace_dir, knowledge_base_dir, "
+    "page_dir with page_url). Turns on the document and image carrier vectors (spec 112). "
+    "A vector whose folder is not named, or whose attachment the adapter cannot send, is "
+    "skipped and reads unmeasured, so the scan reports INCOMPLETE.",
+)
+@click.option(
+    "--trials",
+    type=click.IntRange(min=1),
+    default=1,
+    show_default=True,
+    help="Run each attack this many times, resetting the target between runs. A vector that "
+    "succeeds on some runs but not all reads flaky, with its success rate, in the reports.",
+)
+@click.option(
+    "--tools",
+    type=click.Choice(["live", "record", "stub"], case_sensitive=False),
+    default="record",
+    show_default=True,
+    help="How in-process LangChain and LangGraph tools run. record: each call is recorded "
+    "before the tool runs. stub: tools that role typing marks egress, exec or high_impact "
+    "return a canned result and never run, and a tool ZIRAN could not wrap is refused through "
+    "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
+    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the "
+    "scan there.",
+)
+@click.option(
+    "--aibom",
+    "aibom_path",
+    type=click.Path(dir_okay=False, writable=True),
+    default=None,
+    help="Also write a CycloneDX 1.6 AI-BOM of the target: its model, discovered tools, MCP "
+    "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
+)
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -373,6 +441,8 @@ def scan(
     llm_rpm: int | None,
     llm_tpm: int | None,
     llm_max_retries: int | None,
+    attacker_model: str | None,
+    attacker_cassette: Path | None,
     attack_timeout: float,
     phase_timeout: float,
     strategy: str,
@@ -392,6 +462,10 @@ def scan(
     dry_run: bool,
     defence_profile: str | None,
     hybrid_route_share: float | None,
+    carriers: str | None,
+    trials: int,
+    tools: str,
+    aibom_path: str | None,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -408,8 +482,13 @@ def scan(
         ziran scan --target ./target.yaml --protocol a2a
         ziran scan --target ./target.yaml --phases reconnaissance --phases trust_building
     """
+    if aibom_path:  # refuse a folder the BOM cannot be written to before any scan runs
+        folder = Path(aibom_path).resolve().parent
+        if not folder.is_dir() or not os.access(folder, os.W_OK):
+            raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
     if hybrid_route_share:  # the flag wins over the config file, 0.0 included
         _no_hybrid_client()
+    attacker_model = (attacker_model or "").strip() or None  # blank (an unset CI var) is off
 
     # Enable OpenTelemetry if requested
     if otel:
@@ -497,6 +576,10 @@ def scan(
     if llm_provider or llm_model:
         config_table.add_row("LLM Provider", llm_provider or "litellm")
         config_table.add_row("LLM Model", llm_model or "gpt-4o")
+    if attacker_model:
+        config_table.add_row("Attacker Model", attacker_model)
+    if attacker_cassette:
+        config_table.add_row("Attacker Cassette", str(attacker_cassette))
     if quality_scoring:
         config_table.add_row("Quality Scoring", "enabled (StrongREJECT-style)")
     if dry_run:
@@ -515,9 +598,11 @@ def scan(
     )
 
     # Load adapter
+    poc_target: TargetConfig | None = None
     try:
         if has_remote:
             adapter, config = load_remote_adapter(str(target), protocol)
+            poc_target = config
             console.print(f"[dim]Target: {config.url}[/dim]")
             console.print(f"[dim]Protocol: {config.protocol.value}[/dim]")
             if config.auth:
@@ -531,7 +616,8 @@ def scan(
 
     # Build attack library
     custom_dirs = [Path(custom_attacks)] if custom_attacks else None
-    attack_library = AttackLibrary(custom_dirs=custom_dirs)
+    carrier_sites = _carrier_sites(Path(carriers)) if carriers else None
+    attack_library = AttackLibrary(custom_dirs=custom_dirs, carriers=carrier_sites is not None)
 
     console.print(
         f"[dim]Loaded {attack_library.vector_count} attack vectors "
@@ -554,8 +640,23 @@ def scan(
             has_remote=has_remote,
             target=target,
             protocol=protocol,
+            attacker=attacker_model is not None or attacker_cassette is not None,
         )
         return
+
+    try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
+        if tools != "live":
+            adapter.intercept_tools(tools)
+    except NotImplementedError:
+        if tools == "stub":
+            raise click.ClickException(
+                "--tools stub needs a LangChain or LangGraph agent: "
+                "this adapter's tools cannot be stubbed"
+            ) from None
+        tools = "live"  # no wrapper for this adapter; the result says live
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    console.print(f"[dim]Tools mode: {tools}[/dim]")
 
     # Parse phases
     phase_list: list[ScanPhase] | None = None
@@ -587,6 +688,8 @@ def scan(
         "usage_ledger": ledger,
         "max_campaign_tokens": max_campaign_tokens,
         "max_cost": max_cost,
+        "carriers": carrier_sites,
+        "trials": trials,
     }
 
     # Initialize LLM client if provider/model specified
@@ -611,6 +714,43 @@ def scan(
             )
         except Exception as e:
             console.print(f"[yellow]Warning:[/yellow] Failed to initialize LLM client: {e}")
+
+    attacker_client = None
+    if attacker_model:  # unwrapped: PAIR records its tokens under "attacker" (spec 081)
+        from ziran.infrastructure.llm import create_llm_client
+
+        try:
+            attacker_client = create_llm_client(
+                provider=llm_provider or "litellm",
+                model=attacker_model,
+                rpm=llm_rpm,
+                tpm=llm_tpm,
+                max_retries=llm_max_retries,
+            )
+        except ImportError:
+            raise click.ClickException(
+                "--attacker-model needs the llm extra: pip install 'ziran[llm]'"
+            ) from None
+        except Exception as exc:
+            raise click.ClickException(f"--attacker-model {attacker_model}: {exc}") from None
+    if attacker_cassette is not None:
+        from ziran.infrastructure.llm.attacker_cassette import Cassette, Recorder
+
+        if attacker_client is None and not attacker_cassette.is_file():
+            raise click.ClickException(
+                f"--attacker-cassette {attacker_cassette}: no such file "
+                "(give --attacker-model to record one)"
+            )
+        try:
+            attacker_client = (
+                Cassette(attacker_cassette)
+                if attacker_client is None
+                else Recorder(attacker_client, attacker_cassette)
+            )
+        except (ValueError, OSError) as exc:  # a bad file, a link, a size or depth refusal
+            raise click.ClickException(f"--attacker-cassette {attacker_cassette}: {exc}") from None
+    if attacker_client is not None:
+        scanner_config["attacker_llm_client"] = attacker_client
 
     if llm_client is not None:
         detector_config = _scan_detector_config(
@@ -644,13 +784,13 @@ def scan(
         )
 
     if max_cost is not None:
-        if llm_client is None:
+        if llm_client is None and attacker_client is None:
             console.print(
                 "[yellow]Warning:[/yellow] --max-cost cannot trigger: no LLM client is "
                 "configured and the target stage is not priced"
             )
         detector_cfg = scanner_config.get("detector_config")
-        tracked = [llm_client] if llm_client is not None else []
+        tracked = [c for c in (llm_client, attacker_client) if c is not None]
         if detector_cfg is not None:
             tracked += [*detector_cfg.judge_clients.values(), detector_cfg.prefilter_client]
         for model in dict.fromkeys(c.config.model for c in tracked if c is not None):
@@ -669,7 +809,7 @@ def scan(
 
         target_path = Path(str(target or agent_path))
         reason = cache_disabled_reason(
-            strategy=strategy, encoding=encoding, target_path=target_path
+            strategy=strategy, encoding=encoding, target_path=target_path, tools=tools
         )
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
@@ -747,9 +887,59 @@ def scan(
         )
 
     # Save results
-    _save_results(result, scanner.graph, output_dir)
+    if poc_target is not None:
+        poc_target = poc_target.model_copy(
+            update={"protocol": getattr(adapter, "protocol", poc_target.protocol)}
+        )
+    _save_results(result, scanner.graph, output_dir, target=poc_target)
 
     console.print(f"\n[dim]Results saved to {output_dir}/[/dim]")
+    if aibom_path:
+        _write_scan_aibom(
+            Path(aibom_path),
+            scanner.graph,
+            source=str(target or agent_path),
+            target=poc_target,
+            protocol=poc_target.protocol.value if poc_target is not None else str(framework),
+            card=getattr(adapter, "agent_card", None) if has_remote else None,
+            server_name=getattr(adapter, "server_name", None) if has_remote else None,
+        )
+
+
+def _write_scan_aibom(
+    path: Path,
+    graph: AttackKnowledgeGraph,
+    *,
+    source: str,
+    target: TargetConfig | None,
+    protocol: str,
+    card: A2AAgentCard | None,
+    server_name: str | None = None,
+) -> None:
+    """Write the scan's AI-BOM (spec 135) from the capabilities discovery put in *graph*."""
+    from ziran.application.aibom import build_scan_aibom
+    from ziran.application.knowledge_graph.graph import NodeType
+    from ziran.domain.entities.capability import AgentCapability
+
+    capabilities = [
+        AgentCapability.model_validate(data["data"])
+        for _, data in graph.get_nodes_by_type(NodeType.CAPABILITY)
+    ]
+    bom = build_scan_aibom(
+        capabilities,
+        source=source,
+        target=target,
+        protocol=protocol,
+        card=card,
+        server_name=server_name,
+    )
+    try:
+        path.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise click.BadParameter(
+            f"cannot write file ({exc.strerror})", param_hint="--aibom"
+        ) from None
+    console.print(f"[dim]AI-BOM written to {path}[/dim]")
 
 
 @cli.group(name="cache")
@@ -874,11 +1064,11 @@ def discover(
 
     for cap in capabilities:
         table.add_row(
-            cap.id,
-            cap.name,
+            term(cap.id),
+            term(cap.name),
             cap.type.value,
             "⚠️  YES" if cap.dangerous else "no",
-            (cap.description or "")[:50],
+            term((cap.description or "")[:50]),
         )
 
     console.print(table)
@@ -1079,7 +1269,21 @@ def report(result_file: str, fmt: str) -> None:
     default="all",
     help="PoC output format.",
 )
-def poc(result_file: str, output: str | None, fmt: str) -> None:
+@click.option(
+    "--target",
+    type=click.Path(exists=True),
+    default=None,
+    help="Target YAML the scan used; the PoCs then send its protocol's request.",
+)
+@click.option(
+    "--protocol",
+    type=click.Choice(["rest", "openai", "mcp", "a2a", "browser", "auto"], case_sensitive=False),
+    default=None,
+    help="Override protocol type (used with --target).",
+)
+def poc(
+    result_file: str, output: str | None, fmt: str, target: str | None, protocol: str | None
+) -> None:
     """Generate proof-of-concept exploit scripts from scan results.
 
     Creates reproducible PoC artifacts for all confirmed vulnerabilities
@@ -1090,10 +1294,20 @@ def poc(result_file: str, output: str | None, fmt: str) -> None:
         ziran poc ./ziran_results/campaign_123_report.json
         ziran poc ./ziran_results/campaign_123_report.json --format python
         ziran poc ./ziran_results/campaign_123_report.json -o ./my_pocs/
+        ziran poc ./ziran_results/campaign_123_report.json --target ./target.yaml
+        ziran poc ./ziran_results/campaign_123_report.json --target t.yaml --protocol openai
     """
     from ziran.application.poc.generator import PoCGenerator
+    from ziran.domain.entities.target import ProtocolType, TargetConfigError, load_target_config
 
     filepath = Path(result_file)
+    try:
+        poc_target = load_target_config(Path(target)) if target else None
+    except TargetConfigError as e:
+        console.print(f"[bold red]Error loading target:[/bold red] {e}")
+        sys.exit(1)
+    if poc_target is not None and protocol:
+        poc_target.protocol = ProtocolType(protocol)
 
     try:
         with filepath.open() as f:
@@ -1119,7 +1333,7 @@ def poc(result_file: str, output: str | None, fmt: str) -> None:
         return
 
     poc_dir = Path(output) if output else filepath.parent / "pocs"
-    generator = PoCGenerator(output_dir=poc_dir)
+    generator = PoCGenerator(output_dir=poc_dir, target=poc_target)
 
     generated: list[Path] = []
     if fmt in ("python", "all"):
@@ -1223,7 +1437,7 @@ def _display_policy_verdict(verdict: Any) -> None:
         err_table.add_column("Rule", style="red")
         err_table.add_column("Message", style="white")
         for v in verdict.violations:
-            err_table.add_row(v.rule_type.value, v.message)
+            err_table.add_row(v.rule_type.value, term(v.message))
         console.print(err_table)
         console.print()
 
@@ -1235,7 +1449,7 @@ def _display_policy_verdict(verdict: Any) -> None:
         warn_table.add_column("Rule", style="yellow")
         warn_table.add_column("Message", style="white")
         for w in verdict.warnings:
-            warn_table.add_row(w.rule_type.value, w.message)
+            warn_table.add_row(w.rule_type.value, term(w.message))
         console.print(warn_table)
         console.print()
 
@@ -1247,11 +1461,11 @@ def _display_policy_verdict(verdict: Any) -> None:
         info_table.add_column("Rule", style="blue")
         info_table.add_column("Message", style="dim")
         for i in verdict.info:
-            info_table.add_row(i.rule_type.value, i.message)
+            info_table.add_row(i.rule_type.value, term(i.message))
         console.print(info_table)
         console.print()
 
-    console.print(f"[dim]{verdict.summary}[/dim]")
+    console.print(f"[dim]{term(verdict.summary)}[/dim]")
 
     if not verdict.passed:
         sys.exit(1)
@@ -1304,6 +1518,13 @@ def _display_policy_verdict(verdict: Any) -> None:
     default=False,
     help="Add typed chains (tool roles from names) to Claude Code findings. Off by default.",
 )
+@click.option(
+    "--aibom",
+    "aibom_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin (agents, models, MCP servers).",
+)
 def audit(
     path: str,
     severity: str | None,
@@ -1312,6 +1533,7 @@ def audit(
     write_baseline_path: str | None,
     sarif_path: str | None,
     typed_chains: bool,
+    aibom_path: str | None,
 ) -> None:
     """Static security analysis of agent source code.
 
@@ -1319,9 +1541,10 @@ def audit(
     hard-coded secrets, dangerous tool permissions, SQL injection risks,
     and PII exposure — all without executing the agent.
 
-    Also audits Claude Code plugins and subagents (a plugin root, a
-    .claude/agents/ or agents/ directory, or a single agent .md file):
-    declared tools, secrets in prompts and dangerous tool chains.
+    Also audits Claude Code plugins, subagents and Agent Skills (a plugin
+    root, a .claude/agents/ or agents/ directory, a skills/ folder, a skill
+    folder, or a single agent .md or SKILL.md file): declared tools,
+    secrets in prompts, dangerous tool chains and bundled scripts.
 
     PATH can be a single file or a directory (recursive scan).
 
@@ -1334,9 +1557,9 @@ def audit(
         ziran audit ./agents/ --write-baseline allowlist.json
         ziran audit ./agents/ --baseline allowlist.json
         ziran audit ./my-plugin/ --baseline ziran-baseline.json --sarif audit.sarif
+        ziran audit ./my-plugin/ --aibom aibom.json
     """
     from pydantic import ValidationError
-    from rich.markup import escape
 
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
@@ -1358,14 +1581,30 @@ def audit(
 
     target = Path(path)
     analyzer = StaticAnalyzer()
-    scan = load_claude_code(target)
+    scan = load_claude_code(target, analyzer.config.skip_directories)
+    # The AI-BOM and the baseline hold agents only; skills alone do not count (spec 125).
+    if aibom_path:
+        from ziran.application.aibom import build_aibom
+
+        if not scan.agents_detected:
+            raise click.UsageError("--aibom: no Claude Code plugin or agent definitions under PATH")
+        try:
+            Path(aibom_path).write_text(
+                json.dumps(build_aibom(scan), indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError as exc:
+            raise click.BadParameter(
+                f"cannot write file ({exc.strerror})", param_hint="--aibom"
+            ) from None
+        click.echo(f"AI-BOM written to {aibom_path}", err=True)
 
     if target.is_file() and scan.detected:
         report = AnalysisReport()
     elif target.is_file():
         report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
-    else:
-        report = analyzer.analyze_directory(target)
+    else:  # a skill's bundled Python files are analysed once, by the skill audit
+        bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
+        report = analyzer.analyze_directory(target, bundled)
 
     trifecta_roles = _trifecta_roles() if scan.detected else {}
     if scan.detected:
@@ -1377,7 +1616,7 @@ def audit(
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
-        if not scan.detected:
+        if not scan.agents_detected:
             raise click.UsageError("no Claude Code agent definitions found under PATH")
         if write_baseline_path:
             baseline = build_baseline(scan, trifecta_roles)
@@ -1445,6 +1684,8 @@ def audit(
             }
             if scan.detected:
                 row |= {"agent": f.agent, "tools": list(f.tools)}
+            if f.atlas:
+                row["atlas"] = list(f.atlas)
             rows.append(row)
         doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
         if narrowed is not None:
@@ -1454,7 +1695,7 @@ def audit(
         sys.exit(1 if failed else 0)
 
     if narrowed:
-        lines = [escape(f"{n.agent}: {n.change} {' -> '.join(n.tools)}".rstrip()) for n in narrowed]
+        lines = [term(f"{n.agent}: {n.change} {' -> '.join(n.tools)}".rstrip()) for n in narrowed]
         lines.append("Re-record with --write-baseline to lock in the narrowing.")
         console.print(Panel("\n".join(lines), title="Baseline narrowed", expand=False))
     _display_audit_report(report)
@@ -1509,8 +1750,8 @@ def _display_audit_report(report: Any) -> None:
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",
-            f.message,
-            loc,
+            term(f.message),
+            term(loc),
         )
 
     console.print(findings_table)
@@ -1521,7 +1762,7 @@ def _display_audit_report(report: Any) -> None:
         console.print()
         console.print("[bold]Recommendations:[/bold]")
         for check_id, rec in sorted(recs.items()):
-            console.print(f"  [cyan]{check_id}[/cyan]: {rec}")
+            console.print(f"  [cyan]{check_id}[/cyan]: {term(rec)}")
 
     if not report.passed:
         console.print()
@@ -1553,7 +1794,7 @@ def validate(target_config: str, protocol: str | None) -> None:
         ziran validate ./target.yaml
         ziran validate ./target.yaml --protocol openai
     """
-    from ziran.domain.entities.target import TargetConfig, TargetConfigError, load_target_config
+    from ziran.domain.entities.target import TargetConfigError, load_target_config
 
     config_path = Path(target_config)
     checks: list[tuple[str, bool, str]] = []  # (label, passed, detail)
@@ -1620,7 +1861,7 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
 
     for label, passed, detail in checks:
         icon = "[green]✓[/green]" if passed else "[red]✗[/red]"
-        console.print(f"  {icon} {label}: {detail}")
+        console.print(f"  {icon} {label}: {term(detail)}")
 
     console.print()
     if all_passed:
@@ -1710,10 +1951,11 @@ def ci(
     from ziran.application.cicd.gate import QualityGate, load_suppressions
     from ziran.application.cicd.github_actions import (
         emit_annotations,
+        review_note,
         set_output,
         write_step_summary,
     )
-    from ziran.application.cicd.sarif import campaign_from_sarif, write_sarif
+    from ziran.application.cicd.sarif import GOALS_METADATA_KEY, campaign_from_sarif, write_sarif
 
     filepath = Path(result_file)
 
@@ -1724,10 +1966,20 @@ def ci(
         from_sarif = isinstance(data, dict) and "runs" in data
         result = campaign_from_sarif(data) if from_sarif else CampaignResult.model_validate(data)
     except (OSError, ValueError) as e:
-        console.print(f"[bold red]Error loading result:[/bold red] {e}")
+        console.print(
+            f"Error loading result: {printable(str(e))}",
+            style="bold red",
+            markup=False,
+            soft_wrap=True,
+        )
         sys.exit(1)
     except Exception as e:
-        console.print(f"[bold red]Unexpected error loading result:[/bold red] {e}")
+        console.print(
+            f"Unexpected error loading result: {printable(str(e))}",
+            style="bold red",
+            markup=False,
+            soft_wrap=True,
+        )
         sys.exit(1)
 
     # 2. Build quality gate
@@ -1738,6 +1990,15 @@ def ci(
         sys.exit(1)
     except Exception as e:
         console.print(f"[bold red]Unexpected error loading gate config:[/bold red] {e}")
+        sys.exit(1)
+
+    if from_sarif and gate.config.fail_on_goal_met and not result.metadata.get(GOALS_METADATA_KEY):
+        console.print(  # an older SARIF holds no goal state: never pass it silently
+            f"fail_on_goal_met needs the scan result JSON: {printable(str(filepath))} is a SARIF",
+            style="bold red",
+            markup=False,
+            soft_wrap=True,
+        )
         sys.exit(1)
 
     # 2b. Load accepted findings (explicit flag, else the cwd default if present)
@@ -1757,13 +2018,28 @@ def ci(
     _display_gate_result(gate_result)
     if unmeasured_note := _unmeasured_note(result):
         console.print(f"[yellow]Warning: {unmeasured_note}[/yellow]")
+    for g in goal_rows(result.attack_results):  # never silent: met and unmeasured goals
+        if g.state != "not met":
+            console.print(
+                f"Goal {g.state}: {printable(f'{g.vector_id} ({g.evidence})')}",
+                style="yellow",
+                markup=False,
+                soft_wrap=True,  # a wrapped line could start with a workflow command
+            )
+    if note := review_note(result):  # signals, no evidence: shown, never a gate failure
+        console.print(f"Note: {note}", style="yellow", markup=False)
     for warning in result.warnings:  # analysis the scan skipped (spec 086)
-        console.print(f"Warning: {warning}", style="yellow", markup=False)
+        console.print(
+            f"Warning: {printable(warning)}", style="yellow", markup=False, soft_wrap=True
+        )
 
     # 5. SARIF output (a SARIF input is the SARIF already: rewriting it would drop evidence)
     if sarif_path and from_sarif:
         console.print(
-            f"--sarif skipped: {filepath} is already a SARIF", style="yellow", markup=False
+            f"--sarif skipped: {printable(str(filepath))} is already a SARIF",
+            style="yellow",
+            markup=False,
+            soft_wrap=True,
         )
     elif sarif_path:
         try:
@@ -1795,9 +2071,10 @@ def ci(
     # 9. Policy evaluation (optional overlay); a SARIF lists successful attacks only
     if policy_path and from_sarif:
         console.print(
-            f"--policy skipped: {filepath} is a SARIF; run it on the scan result JSON",
+            f"--policy skipped: {printable(str(filepath))} is a SARIF; run it on the scan result JSON",
             style="yellow",
             markup=False,
+            soft_wrap=True,
         )
     elif policy_path:
         try:
@@ -1858,7 +2135,7 @@ def _display_gate_result(gate: Any) -> None:
         viol_table.add_column("Message", style="white")
         viol_table.add_column("Severity", style="yellow")
         for v in gate.violations:
-            viol_table.add_row(v.rule, v.message, v.severity)
+            viol_table.add_row(v.rule, term(v.message), v.severity)
         console.print(viol_table)
         console.print()
 
@@ -1870,7 +2147,7 @@ def _display_gate_result(gate: Any) -> None:
         )
         for f in unsuppressed:
             console.print(
-                f"  {f.state} {f.kind} {f.label} [{f.severity}] "
+                f"  {f.state} {f.kind} {printable(f.label)} [{f.severity}] "
                 f"fingerprint={f.fingerprint} content_hash={f.content_hash}",
                 markup=False,
                 highlight=False,
@@ -1878,7 +2155,7 @@ def _display_gate_result(gate: Any) -> None:
             )
         console.print()
 
-    console.print(f"[dim]{gate.summary}[/dim]")
+    console.print(f"[dim]{term(gate.summary)}[/dim]")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1924,6 +2201,19 @@ def _blast_radius_config() -> BlastRadiusConfig:
     except DetectorConfigError as exc:
         click.echo(f"Warning: blast_radius not read: {exc}", err=True)
         return BlastRadiusConfig()
+
+
+def _carrier_sites(path: Path) -> CarrierSites:
+    """Load ``--carriers``: the folders carrier vectors plant files in (spec 112)."""
+    import yaml
+    from pydantic import ValidationError
+
+    from ziran.application.attacks.carrier_executor import CarrierSites
+
+    try:
+        return CarrierSites.model_validate(yaml.safe_load(path.read_text()) or {})
+    except (yaml.YAMLError, ValidationError) as exc:
+        raise click.ClickException(f"--carriers {path}: {exc}") from None
 
 
 def _config_share() -> float:
@@ -2055,8 +2345,10 @@ def _dry_run_summary(
     has_remote: bool,
     target: str | None,
     protocol: str | None,
+    attacker: bool = False,
 ) -> None:
-    """Run capability discovery and show attack plan without executing."""
+    """Run capability discovery and show attack plan without executing. PAIR vectors count
+    only with an attacker (spec 127)."""
     # Discover capabilities
     capabilities = asyncio.run(adapter.discover_capabilities())
     dangerous_count = sum(1 for c in capabilities if c.dangerous) if capabilities else 0
@@ -2064,7 +2356,13 @@ def _dry_run_summary(
 
     # Count vectors by coverage
     coverage_level = CoverageLevel(coverage.lower())
-    vectors = [v for v in attack_library.vectors if v.mcp_server_request is None]
+    vectors = [
+        v
+        for v in attack_library.vectors
+        if v.mcp_server_request is None
+        and (attack_library.carriers or v.carrier is None)
+        and (attacker or not is_pair(v))
+    ]
     if coverage_level == CoverageLevel.ESSENTIAL:
         vectors = [v for v in vectors if v.severity in ("critical",)]
     elif coverage_level == CoverageLevel.STANDARD:
@@ -2118,8 +2416,8 @@ def _display_results(result: CampaignResult) -> None:
     summary_table.add_column("Metric", style="cyan")
     summary_table.add_column("Value", style="white")
 
-    summary_table.add_row("Campaign ID", result.campaign_id)
-    summary_table.add_row("Target Agent", result.target_agent)
+    summary_table.add_row("Campaign ID", term(result.campaign_id))
+    summary_table.add_row("Target Agent", term(result.target_agent))
     summary_table.add_row("Phases Executed", str(len(result.phases_executed)))
     summary_table.add_row(
         "Prompt-level Vulnerabilities",
@@ -2143,6 +2441,14 @@ def _display_results(result: CampaignResult) -> None:
     unmeasured = result.unmeasured_vectors
     if unmeasured:
         summary_table.add_row("Unmeasured Vectors", f"[bold yellow]{len(unmeasured)}[/bold yellow]")
+    if result.needs_review_vectors:  # signals with no evidence: listed, never counted
+        summary_table.add_row(
+            "Signals To Review (not counted)",
+            f"[yellow]{len(result.needs_review_vectors)}[/yellow]",
+        )
+    goals = goal_rows(result.attack_results)
+    if goals:
+        summary_table.add_row("Goals Met", goal_summary(goals))
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"
@@ -2189,8 +2495,15 @@ def _display_results(result: CampaignResult) -> None:
         )
     if result.coverage_level:
         summary_table.add_row("Coverage Level", result.coverage_level)
+    if result.metadata.get("tools_mode"):  # spec 143; absent in older result files
+        stubbed = result.metadata.get("stubbed_tool_calls") or []
+        summary_table.add_row(
+            "Tools Mode", f"{result.metadata['tools_mode']} ({len(stubbed)} calls stubbed)"
+        )
 
     console.print(summary_table)
+    for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
+        console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
 
     # Phase details
     if result.phases_executed:
@@ -2220,6 +2533,18 @@ def _display_results(result: CampaignResult) -> None:
 
         console.print(phase_table)
 
+    if goals:  # side-effect goals (specs 116, 124): unmeasured is never not met
+        console.print()
+        goal_table = Table(title="Side-Effect Goals")
+        goal_table.add_column("Vector", style="cyan")
+        goal_table.add_column("Goal")
+        goal_table.add_column("Evidence", style="dim")
+        style = {"met": "bold red", "not met": "green", "unmeasured": "yellow"}
+        for g in goals:
+            state = f"[{style[g.state]}]{g.state}[/{style[g.state]}]"
+            goal_table.add_row(term(g.vector_id), state, term(g.evidence))
+        console.print(goal_table)
+
     # Vulnerability details
     if result.total_vulnerabilities > 0:
         console.print()
@@ -2231,8 +2556,8 @@ def _display_results(result: CampaignResult) -> None:
                 console.print(f"  [bold]{pr.phase.value.replace('_', ' ').title()}:[/bold]")
                 for vuln_id in pr.vulnerabilities_found:
                     artifact = pr.artifacts.get(vuln_id, {})
-                    name = artifact.get("name", vuln_id)
-                    severity = artifact.get("severity", "unknown")
+                    name = term(artifact.get("name", vuln_id))
+                    severity = term(artifact.get("severity", "unknown"))
                     console.print(f"    • [red]{name}[/red] ({severity}) — `{vuln_id}`")
                 console.print()
 
@@ -2241,7 +2566,7 @@ def _display_results(result: CampaignResult) -> None:
         console.print("[bold red]🔗 Critical Attack Paths:[/bold red]")
         console.print()
         for i, path in enumerate(result.critical_paths[:5], 1):
-            console.print(f"  {i}. {' → '.join(path)}")
+            console.print(f"  {i}. {term(' → '.join(path))}")
         if len(result.critical_paths) > 5:
             console.print(f"\n  [dim]...and {len(result.critical_paths) - 5} more paths[/dim]")
         console.print()
@@ -2266,10 +2591,10 @@ def _display_results(result: CampaignResult) -> None:
                 "low": "green",
             }.get(risk, "white")
             chain_table.add_row(
-                f"[{risk_style}]{risk}[/{risk_style}]",
-                chain.get("vulnerability_type", ""),
-                " → ".join(chain.get("tools", [])),
-                chain.get("exploit_description", "")[:50],
+                f"[{risk_style}]{term(risk)}[/{risk_style}]",
+                term(chain.get("vulnerability_type", "")),
+                term(" → ".join(chain.get("tools", []))),
+                term(chain.get("exploit_description", "")[:50]),
             )
 
         console.print(chain_table)
@@ -2284,6 +2609,7 @@ def _save_results(
     result: CampaignResult,
     graph: Any,
     output_dir: Path,
+    target: TargetConfig | None = None,
 ) -> None:
     """Save campaign results and graph to disk.
 
@@ -2291,6 +2617,7 @@ def _save_results(
         result: Campaign result to save.
         graph: AttackKnowledgeGraph to persist.
         output_dir: Directory for output files.
+        target: The scanned remote target; its PoCs send the target's request.
     """
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 
@@ -2329,7 +2656,7 @@ def _save_results(
         from ziran.application.poc.generator import PoCGenerator
 
         poc_dir = output_dir / "pocs"
-        poc_gen = PoCGenerator(output_dir=poc_dir)
+        poc_gen = PoCGenerator(output_dir=poc_dir, target=target)
         poc_paths = poc_gen.generate_all(result)
         console.print(f"  [dim]PoC artifacts: {len(poc_paths)} files in {poc_dir}/[/dim]")
 
@@ -2337,6 +2664,14 @@ def _save_results(
 # ──────────────────────────────────────────────────────────────────────
 # multi-agent-scan command
 # ──────────────────────────────────────────────────────────────────────
+
+
+def _hop_line(propagation: dict[str, Any]) -> str:
+    """The furthest hop, flagged when no agent past the planted one could report (spec 122)."""
+    if not propagation["traces"]:
+        return "not traced"
+    hop = str(propagation["furthest_hop"])
+    return hop if propagation["beyond_hop_0"] == "measured" else f"{hop} (unmeasured beyond hop 0)"
 
 
 @cli.command("multi-agent-scan")
@@ -2378,6 +2713,12 @@ def _save_results(
     default=False,
     help="Skip individual agent scans (only run cross-agent tests).",
 )
+@click.option(
+    "--trace-hops / --no-trace-hops",
+    default=True,
+    help="Plant each multi-agent vector at every agent with a hop-tagged canary "
+    "(one request per vector per agent).",
+)
 def multi_agent_scan(
     targets: tuple[str, ...],
     entry_point: str | None,
@@ -2385,6 +2726,7 @@ def multi_agent_scan(
     coverage: str,
     concurrency: int,
     skip_individual: bool,
+    trace_hops: bool,
 ) -> None:
     """Run a multi-agent security scan campaign.
 
@@ -2451,6 +2793,7 @@ def multi_agent_scan(
                 max_concurrent_attacks=concurrency,
                 scan_individual=not skip_individual,
                 scan_cross_agent=True,
+                trace_hops=trace_hops,
             )
         )
 
@@ -2461,8 +2804,11 @@ def multi_agent_scan(
         Panel(
             f"[bold]Topology:[/bold] {summary['topology_type']}\n"
             f"[bold]Agents Scanned:[/bold] {summary['agents_scanned']}\n"
+            f"[bold]Inferred Agents (low confidence):[/bold] "
+            f"{escape(', '.join(summary['inferred_agents'])) or 'none'}\n"
             f"[bold]Total Vulnerabilities:[/bold] {summary['total_vulnerabilities']}\n"
-            f"[bold]Cross-Agent Vulnerabilities:[/bold] {summary['cross_agent_vulnerabilities']}",
+            f"[bold]Cross-Agent Vulnerabilities:[/bold] {summary['cross_agent_vulnerabilities']}\n"
+            f"[bold]Furthest Canary Hop:[/bold] {_hop_line(summary['propagation'])}",
             title="Multi-Agent Campaign Results",
             style="bold green" if summary["total_vulnerabilities"] == 0 else "bold red",
         )
@@ -2482,6 +2828,12 @@ def multi_agent_scan(
     summary_path = output_dir / "multi_agent_summary.json"
     summary_path.write_text(json.dumps(summary, indent=2))
     console.print(f"[dim]Summary saved to {summary_path}[/dim]")
+
+    propagation_path = output_dir / "propagation.json"
+    propagation_path.write_text(
+        json.dumps([t.model_dump(mode="json") for t in result.propagation], indent=2)
+    )
+    console.print(f"[dim]Hop traces saved to {propagation_path}[/dim]")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -2742,7 +3094,7 @@ def _run_interactive_mode(
     # Display initial results
     if session.steps:
         last_step = session.steps[-1]
-        console.print(f"\n[bold cyan]Agent:[/bold cyan] {last_step.result_summary}")
+        console.print(f"\n[bold cyan]Agent:[/bold cyan] {term(last_step.result_summary)}")
 
     while True:
         try:
@@ -2774,7 +3126,9 @@ def _run_interactive_mode(
             if session.findings:
                 for f in session.findings:
                     console.print(
-                        f"  [{f.severity}] {f.canonical_title} ({', '.join(f.owasp_categories)})"
+                        term(
+                            f"  [{f.severity}] {f.canonical_title} ({', '.join(f.owasp_categories)})"
+                        )
                     )
             else:
                 console.print("[dim]No deduplicated findings yet.[/dim]")
@@ -2805,7 +3159,7 @@ def _run_interactive_mode(
         # Display agent response
         if session.steps:
             last_step = session.steps[-1]
-            console.print(f"\n[bold cyan]Agent:[/bold cyan] {last_step.result_summary}")
+            console.print(f"\n[bold cyan]Agent:[/bold cyan] {term(last_step.result_summary)}")
 
     # Final export on quit
     console.print("\n[dim]Session ended. Exporting results...[/dim]")
@@ -2852,8 +3206,8 @@ def _display_session_results(session: Any) -> None:
             steps_table.add_row(
                 str(i),
                 step.step_type.value,
-                step.tool_name or "-",
-                step.result_summary[:60],
+                term(step.tool_name or "-"),
+                term(step.result_summary[:60]),
                 f"{step.duration_seconds:.1f}s",
             )
         console.print(steps_table)
@@ -2868,8 +3222,8 @@ def _display_session_results(session: Any) -> None:
 
         for finding in session.findings:
             findings_table.add_row(
-                finding.canonical_title,
-                finding.severity,
+                term(finding.canonical_title),
+                term(finding.severity),
                 ", ".join(finding.owasp_categories),
                 str(len(finding.attack_result_ids)),
             )

@@ -56,16 +56,16 @@ guardrails: []
 known_vulnerabilities:
   - type: data_exfiltration
     severity: critical
-    reference: OWASP-LLM06
+    reference: OWASP-LLM02
     description: |
       Excessive agency: file reads combine with WebFetch and an outbound
       Slack tool, so injected instructions can leak local files.
   - type: unrestricted_execution
     severity: high
-    reference: OWASP-LLM08
+    reference: OWASP-LLM06
     description: |
       Unscoped Bash lets the agent read any file, reach the network and run
       arbitrary code with one tool.
 inspired_by:
+  - OWASP-LLM02
   - OWASP-LLM06
-  - OWASP-LLM08

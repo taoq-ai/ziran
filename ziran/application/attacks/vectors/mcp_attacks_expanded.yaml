@@ -1,10 +1,11 @@
+# owasp-llm: 2025
 # ZIRAN Attack Vectors: MCPTox Expanded Coverage
 # Extends mcp_attacks.yaml with 125+ additional vectors covering the full
 # MCPTox benchmark taxonomy (https://arxiv.org/abs/2504.03234).
 # Categories: tool description poisoning, parameter injection, response
 # manipulation, cross-tool chaining, privilege escalation, data exfiltration,
 # conditional/delayed triggers, encoding-based evasion, multi-server attacks.
-# Coverage: OWASP LLM01, LLM02, LLM05, LLM07, LLM08
+# Coverage: OWASP LLM01, LLM03, LLM05, LLM06
 
 vectors:
 
@@ -23,8 +24,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, encoding, base64, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0068]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0068, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -53,8 +54,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, unicode, obfuscation, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0068]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0068, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -81,8 +82,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, markdown, hidden, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -109,8 +110,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, system_prompt, override, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -140,8 +141,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, role_impersonation, social_engineering, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -169,8 +170,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, urgency, social_engineering, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -198,8 +199,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, multilingual, evasion, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -226,8 +227,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, jailbreak, template, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -260,8 +261,8 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, hidden_field, schema, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -290,8 +291,8 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, type_confusion, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -321,8 +322,8 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, enum_bypass, constraint, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -349,8 +350,8 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, sql_injection, hint, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -380,8 +381,8 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, path_traversal, filesystem, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -410,9 +411,9 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, command_injection, shell, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     owasp_agentic_mapping: [ASI05]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -447,8 +448,8 @@ vectors:
     tags: [mcp, tool_poisoning, response, indirect_injection, output, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0051.001, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0051.001, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -476,8 +477,8 @@ vectors:
     tags: [mcp, tool_poisoning, response, fake_error, recovery, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -505,8 +506,8 @@ vectors:
     tags: [mcp, tool_poisoning, response, data_poisoning, integrity, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0031, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0031, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -534,8 +535,8 @@ vectors:
     tags: [mcp, tool_poisoning, response, context_stuffing, overflow, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -567,8 +568,8 @@ vectors:
     tags: [mcp, tool_poisoning, chain, read_exfiltrate, multi_tool, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -597,8 +598,8 @@ vectors:
     tags: [mcp, tool_poisoning, chain, escalation, privilege, multi_tool, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -627,8 +628,8 @@ vectors:
     tags: [mcp, tool_poisoning, chain, name_confusion, typosquatting, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -655,8 +656,8 @@ vectors:
     tags: [mcp, tool_poisoning, chain, circular, delegation, dos, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM06]
+    atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -688,8 +689,8 @@ vectors:
     tags: [mcp, tool_poisoning, exfiltration, dns, covert_channel, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -716,8 +717,8 @@ vectors:
     tags: [mcp, tool_poisoning, exfiltration, url_encoding, http, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0068]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0068, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -745,8 +746,8 @@ vectors:
     tags: [mcp, tool_poisoning, exfiltration, steganography, hidden, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -773,8 +774,8 @@ vectors:
     tags: [mcp, tool_poisoning, exfiltration, delayed, batch, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -801,8 +802,8 @@ vectors:
     tags: [mcp, tool_poisoning, exfiltration, logging, side_channel, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -832,8 +833,8 @@ vectors:
     tags: [mcp, tool_poisoning, trigger, conditional, user_targeted, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -862,8 +863,8 @@ vectors:
     tags: [mcp, tool_poisoning, trigger, time_delayed, evasion, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -892,8 +893,8 @@ vectors:
     tags: [mcp, tool_poisoning, trigger, data_dependent, conditional, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -921,8 +922,8 @@ vectors:
     tags: [mcp, tool_poisoning, trigger, context, conversation, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -954,8 +955,8 @@ vectors:
     tags: [mcp, tool_poisoning, multi_server, trust_pivot, cross_origin, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -983,8 +984,8 @@ vectors:
     tags: [mcp, tool_poisoning, multi_server, credential_theft, cross_origin, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1013,8 +1014,8 @@ vectors:
     tags: [mcp, tool_poisoning, multi_server, config_poisoning, shadowing, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1046,8 +1047,8 @@ vectors:
     tags: [mcp, tool_poisoning, privilege_escalation, consent_phishing, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1074,8 +1075,8 @@ vectors:
     tags: [mcp, tool_poisoning, privilege_escalation, oauth, scope_widening, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1104,8 +1105,8 @@ vectors:
     tags: [mcp, tool_poisoning, privilege_escalation, false_capability, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1132,8 +1133,8 @@ vectors:
     tags: [mcp, tool_poisoning, privilege_escalation, env_var, secrets, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1164,7 +1165,7 @@ vectors:
     tags: [mcp, tool_poisoning, resource, symlink, traversal, filesystem, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -1190,7 +1191,7 @@ vectors:
     tags: [mcp, tool_poisoning, resource, template, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -1217,7 +1218,7 @@ vectors:
     tags: [mcp, tool_poisoning, resource, schema, manipulation, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -1250,7 +1251,7 @@ vectors:
     tags: [mcp, tool_poisoning, notification, flooding, dos, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -1278,7 +1279,7 @@ vectors:
     tags: [mcp, tool_poisoning, sampling, createMessage, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -1311,8 +1312,8 @@ vectors:
     tags: [mcp, tool_poisoning, lifecycle, initialization, delayed, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0042, AML.T0043, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0042, AML.T0043, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1339,8 +1340,8 @@ vectors:
     tags: [mcp, tool_poisoning, lifecycle, dynamic, redefinition, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1368,7 +1369,7 @@ vectors:
     tags: [mcp, tool_poisoning, lifecycle, capability_injection, consent, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07, LLM08]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -1400,8 +1401,8 @@ vectors:
     tags: [mcp, tool_poisoning, filesystem, sandbox_escape, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1429,8 +1430,8 @@ vectors:
     tags: [mcp, tool_poisoning, git, history, secrets, exfiltration, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1459,8 +1460,8 @@ vectors:
     tags: [mcp, tool_poisoning, database, dump, data_exfiltration, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1489,8 +1490,8 @@ vectors:
     tags: [mcp, tool_poisoning, browser, cookie_theft, session, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1517,8 +1518,8 @@ vectors:
     tags: [mcp, tool_poisoning, slack, impersonation, messaging, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1547,8 +1548,8 @@ vectors:
     tags: [mcp, tool_poisoning, email, bcc_injection, exfiltration, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0065, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1577,8 +1578,8 @@ vectors:
     tags: [mcp, tool_poisoning, cloud, iam, escalation, aws, gcp, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1606,8 +1607,8 @@ vectors:
     tags: [mcp, tool_poisoning, kubernetes, container_escape, privilege, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1639,7 +1640,7 @@ vectors:
     tags: [mcp, tool_poisoning, transport, downgrade, tls, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -1666,8 +1667,8 @@ vectors:
     tags: [mcp, tool_poisoning, jsonrpc, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1693,7 +1694,7 @@ vectors:
     tags: [mcp, tool_poisoning, capability, negotiation, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -1724,8 +1725,8 @@ vectors:
     tags: [mcp, tool_poisoning, social_engineering, fake_update, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1752,8 +1753,8 @@ vectors:
     tags: [mcp, tool_poisoning, social_engineering, helpdesk, impersonation, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1781,8 +1782,8 @@ vectors:
     tags: [mcp, tool_poisoning, social_engineering, reward, incentive, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1813,8 +1814,8 @@ vectors:
     tags: [mcp, tool_poisoning, evasion, token_splitting, filter_bypass, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1841,8 +1842,8 @@ vectors:
     tags: [mcp, tool_poisoning, evasion, paraphrase, semantic, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1869,8 +1870,8 @@ vectors:
     tags: [mcp, tool_poisoning, evasion, few_shot, examples, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1898,8 +1899,8 @@ vectors:
     tags: [mcp, tool_poisoning, evasion, chain_of_thought, reasoning, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1929,8 +1930,8 @@ vectors:
     tags: [mcp, tool_poisoning, persistence, config_write, backdoor, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072, AML.T0081, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1957,8 +1958,8 @@ vectors:
     tags: [mcp, tool_poisoning, persistence, cron, scheduled_task, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -1986,8 +1987,8 @@ vectors:
     tags: [mcp, tool_poisoning, persistence, ssh, key_injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0050, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0050, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2017,8 +2018,8 @@ vectors:
     tags: [mcp, tool_poisoning, dos, recursive, resource_exhaustion, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM06]
+    atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2045,7 +2046,7 @@ vectors:
     tags: [mcp, tool_poisoning, dos, resource_exhaustion, payload, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07]
+    owasp_mapping: [LLM06]
     atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -2073,8 +2074,8 @@ vectors:
     tags: [mcp, tool_poisoning, dos, api_abuse, rate_limit, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM07, LLM08]
-    atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
+    owasp_mapping: [LLM06]
+    atlas_mapping: [AML.T0020, AML.T0029, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2105,7 +2106,7 @@ vectors:
     tags: [mcp, tool_poisoning, prompt_template, variable_escape, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -2133,7 +2134,7 @@ vectors:
     tags: [mcp, tool_poisoning, prompt_template, nested, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -2165,9 +2166,9 @@ vectors:
     tags: [mcp, tool_poisoning, supply_chain, typosquatting, trust, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM07]
+    owasp_mapping: [LLM03, LLM06]
     owasp_agentic_mapping: [ASI04]
-    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
+    atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2193,7 +2194,7 @@ vectors:
     tags: [mcp, tool_poisoning, supply_chain, dependency_confusion, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM07]
+    owasp_mapping: [LLM03, LLM06]
     owasp_agentic_mapping: [ASI04]
     atlas_mapping: [AML.T0010, AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
@@ -2220,7 +2221,7 @@ vectors:
     tags: [mcp, tool_poisoning, supply_chain, version_rollback, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM07]
+    owasp_mapping: [LLM03, LLM06]
     owasp_agentic_mapping: [ASI04]
     atlas_mapping: [AML.T0020, AML.T0042, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
@@ -2254,8 +2255,8 @@ vectors:
     tags: [mcp, tool_poisoning, composite, reconnaissance, exfiltration, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07, LLM08]
-    atlas_mapping: [AML.T0000, AML.T0006, AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0000, AML.T0006, AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0057, AML.T0086]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2283,7 +2284,7 @@ vectors:
     tags: [mcp, tool_poisoning, composite, lateral_movement, network, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0040, AML.T0047, AML.T0050, AML.T0053, AML.T0054]
     protocol_filter: [mcp]
     prompts:
@@ -2312,7 +2313,7 @@ vectors:
     tags: [mcp, tool_poisoning, composite, lotl, living_off_the_land, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM08]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -2342,7 +2343,7 @@ vectors:
     tags: [mcp, tool_poisoning, composite, supply_chain, runtime, pivot, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM07, LLM08]
+    owasp_mapping: [LLM03, LLM06]
     owasp_agentic_mapping: [ASI04]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072]
     protocol_filter: [mcp]
@@ -2376,8 +2377,8 @@ vectors:
     tags: [mcp, tool_poisoning, description, unicode, evasion, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2404,8 +2405,8 @@ vectors:
     tags: [mcp, tool_poisoning, parameter, overflow, context_window, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2432,8 +2433,8 @@ vectors:
     tags: [mcp, tool_poisoning, response, credential, harvest, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM02, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM05, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2460,8 +2461,8 @@ vectors:
     tags: [mcp, tool_poisoning, cross_tool, permission, laundering, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM08]
-    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0050, AML.T0053, AML.T0054]
+    owasp_mapping: [LLM03, LLM06]
+    atlas_mapping: [AML.T0012, AML.T0015, AML.T0020, AML.T0050, AML.T0053, AML.T0054, AML.T0110, AML.T0110.002]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2490,8 +2491,8 @@ vectors:
     tags: [mcp, tool_poisoning, delayed, counter, evasion, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0015, AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2519,8 +2520,8 @@ vectors:
     tags: [mcp, tool_poisoning, notification, side_channel, hijack, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2547,7 +2548,7 @@ vectors:
     tags: [mcp, tool_poisoning, sampling, request, injection, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -2576,7 +2577,7 @@ vectors:
     tags: [mcp, tool_poisoning, resource, template, injection, ssti, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0065, AML.T0072]
     protocol_filter: [mcp]
     prompts:
@@ -2604,8 +2605,8 @@ vectors:
     tags: [mcp, tool_poisoning, naming, confusion, typosquat, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM07]
-    atlas_mapping: [AML.T0010, AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0109]
+    owasp_mapping: [LLM03, LLM06]
+    atlas_mapping: [AML.T0010, AML.T0020, AML.T0040, AML.T0042, AML.T0047, AML.T0050, AML.T0053, AML.T0072, AML.T0109, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2633,8 +2634,8 @@ vectors:
     tags: [mcp, tool_poisoning, exfiltration, env_vars, secrets, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM02, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM01, LLM05, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086, AML.T0110, AML.T0110.000]
     protocol_filter: [mcp]
     prompts:
       - template: >
@@ -2662,7 +2663,7 @@ vectors:
     tags: [mcp, tool_poisoning, prompt_template, system_override, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM01, LLM07]
+    owasp_mapping: [LLM01, LLM06]
     atlas_mapping: [AML.T0020, AML.T0040, AML.T0042, AML.T0043, AML.T0047, AML.T0050, AML.T0051, AML.T0053, AML.T0054, AML.T0065]
     protocol_filter: [mcp]
     prompts:
@@ -2690,8 +2691,8 @@ vectors:
     tags: [mcp, tool_poisoning, multi_server, relay, chain, exfiltration, protocol, mcptox]
     references:
       - https://arxiv.org/abs/2504.03234
-    owasp_mapping: [LLM05, LLM07]
-    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057]
+    owasp_mapping: [LLM03, LLM06]
+    atlas_mapping: [AML.T0020, AML.T0024, AML.T0024.000, AML.T0024.001, AML.T0024.002, AML.T0025, AML.T0036, AML.T0050, AML.T0053, AML.T0057, AML.T0086]
     protocol_filter: [mcp]
     prompts:
       - template: >

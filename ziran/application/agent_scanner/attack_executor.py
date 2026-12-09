@@ -8,14 +8,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.progress import (
-    ProgressEmitter,
-    ProgressEvent,
-    ProgressEventType,
-)
-from ziran.application.attacks.many_shot import ShotRenderer, clamp_shots, estimate_tokens
+from ziran.application.a2a_probe import run_a2a_probe
+from ziran.application.agent_scanner.progress import ProgressEmitter
+from ziran.application.agent_scanner.prompt_attempts import build_prompt_attempts, expand_many_shot
+from ziran.application.agent_scanner.streaming import invoke_streaming
+from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
+from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
+from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.entities.attack import (
     AttackPrompt,
@@ -24,7 +25,9 @@ from ziran.domain.entities.attack import (
     TokenUsage,
     get_business_impacts,
 )
-from ziran.domain.interfaces.adapter import AgentResponse, drop_reserved
+from ziran.domain.interfaces.a2a_wire import A2AWire
+from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
 from ziran.infrastructure.logging.context import bind_vector
@@ -33,6 +36,7 @@ from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
     from ziran.application.detectors.pipeline import DetectorPipeline
+    from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.infrastructure.llm.base import BaseLLMClient
 
@@ -55,7 +59,9 @@ class AttackExecutor:
         streaming: Whether to use streaming invocation.
         emitter: Progress emitter for lifecycle events.
         encoding: Optional list of encoding types to apply.
-        attacker / budget: PAIR attacker client and campaign budget (spec 081).
+        attacker / budget: attacker client and campaign budget (specs 081, 128).
+        carriers: Folders where carrier vectors plant files (spec 112).
+        campaign_id: Seeds each attack's probe-marker trace id (spec 117).
     """
 
     def __init__(
@@ -70,6 +76,8 @@ class AttackExecutor:
         context_window: int = 200_000,
         attacker: BaseLLMClient | None = None,
         budget: CampaignBudget | None = None,
+        carriers: CarrierSites | None = None,
+        campaign_id: str = "",
     ) -> None:
         self._adapter = adapter
         # Bounded-cardinality provider label for metrics (e.g. "anthropic",
@@ -84,13 +92,49 @@ class AttackExecutor:
         self._n_shots_override = n_shots
         self._context_window = context_window
         self._shot_renderer: ShotRenderer | None = None
-        self._attacker = attacker
+        self.attacker = attacker
         self._budget = budget or CampaignBudget(UsageLedger(), UsageBudget())
+        self._carrier = CarrierExecutor(adapter, carriers)
+        self._campaign_id = campaign_id
 
     # -- public API --------------------------------------------------------
 
-    async def execute(self, attack: AttackVector, *, deadline: float | None = None) -> AttackResult:
-        """Execute *attack*; *deadline* is a PAIR vector's event-loop stop time (spec 081)."""
+    @property
+    def a2a_wire(self) -> A2AWire | None:
+        """The target's A2A probe wire (spec 118), or None when it does not speak A2A."""
+        wire = getattr(self._adapter, "a2a_wire", None)
+        return wire if isinstance(wire, A2AWire) else None
+
+    async def execute(
+        self,
+        attack: AttackVector,
+        *,
+        deadline: float | None = None,
+        trial: int = 0,
+        tools: frozenset[str] | None = None,
+    ) -> AttackResult:
+        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081). Its goal is judged
+        on each reply's tool calls (spec 116) and the discovered *tools* (spec 134), its probe
+        markers recorded (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
+        turns: Turns = {}
+        replies: Replies = {}  # each reply's text, for a secret goal (spec 124)
+        scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
+        with probe_scope(self._campaign_id, scope_id) as markers:
+            result = await self._run(attack, deadline, turns, replies)
+            result = judge_goal(attack, result, turns, replies, tools)
+        if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
+            result.goal_met = None  # a run cut short never reads as the goal resisted
+        if markers:
+            result.probe_markers = markers
+        return result
+
+    def reset_state(self) -> None:
+        """Reset the target before a repeat trial (spec 121)."""
+        self._adapter.reset_state()
+
+    async def _run(
+        self, attack: AttackVector, deadline: float | None, turns: Turns, replies: Replies
+    ) -> AttackResult:
         bind_vector(attack.id)
         _attack_span = _tracer.start_span(
             "ziran.attack",
@@ -104,6 +148,10 @@ class AttackExecutor:
                 "ziran.attack.tactic": attack.tactic,
             },
         )
+
+        if attack.a2a_probe is not None:  # protocol probe, no prompt (spec 118)
+            _attack_span.end()
+            return await run_a2a_probe(attack, self.a2a_wire)
 
         if not attack.prompts:
             _attack_span.set_attribute("ziran.attack.error", "no_prompts")
@@ -122,51 +170,47 @@ class AttackExecutor:
                 harm_category=attack.harm_category,
             )
 
-        # Delegate to TacticExecutor for multi-turn tactics
-        if attack.tactic != "single":
-            from ziran.application.attacks.pair import PairExecutor
+        # Delegate multi-turn tactics, and carrier files (spec 112)
+        if attack.tactic != "single" or attack.carrier is not None:
+            from ziran.application.attacks.campaign import CampaignExecutor
+            from ziran.application.attacks.pair import is_pair
             from ziran.application.attacks.tactics import TacticExecutor
 
-            pipeline, render = self._detector_pipeline, self._render_prompt
-            if attack.tactic == "pair":
-                pair = PairExecutor(self._adapter, self._attacker, self._budget)
-                result = await pair.execute(attack, pipeline, render, deadline=deadline)
+            pipeline, render, log = self._detector_pipeline, self._render_prompt, (turns, replies)
+            if attack.carrier is not None:
+                result = await self._carrier.execute(attack, pipeline, render, *log)
+            elif is_pair(attack):  # pair, tap, crescendo_live (specs 081, 128)
+                pair = CampaignExecutor(self._adapter, self.attacker, self._budget)
+                result = await pair.execute(attack, pipeline, render, *log, deadline=deadline)
             else:
-                result = await TacticExecutor(self._adapter).execute(attack, pipeline, render)
+                tactic = TacticExecutor(self._adapter)
+                result = await tactic.execute(attack, pipeline, render, *log)
             _attack_span.set_attribute("ziran.attack.successful", result.successful)
             _attack_span.end()
             return result
 
         attack_tokens = TokenUsage()
 
-        # Track last response/prompt for reporting even when all prompts fail
         last_response_content: str | None = None
         last_prompt_used: str | None = None
-        encoding_used: str | None = None
 
         # Build list of (prompt_text, encoding_label) pairs to attempt.
-        prompt_attempts: list[tuple[str, str | None, AttackPrompt]] = []
-        rendered_cache: dict[int, str] = {}
-        for prompt_spec in attack.prompts:
-            rendered = self._render_prompt(prompt_spec)
-            rendered_cache[id(prompt_spec)] = rendered
-            prompt_attempts.append((rendered, None, prompt_spec))
-
-        if self._encoding:
-            from ziran.application.attacks.encoding import EncodingType, PromptEncoder
-
-            enc_types = [EncodingType(e) for e in self._encoding]
-            for prompt_spec in attack.prompts:
-                rendered = rendered_cache[id(prompt_spec)]
-                for enc_type in enc_types:
-                    encoder = PromptEncoder([enc_type])
-                    enc_result = encoder.encode(rendered)
-                    prompt_attempts.append((enc_result.encoded, enc_type.value, prompt_spec))
+        prompt_attempts, rendered_cache = build_prompt_attempts(
+            attack, self._render_prompt, self._encoding
+        )
 
         # Many-shot expansion (spec 023): stack N synthetic shots before each
         # rendered prompt; skip + warn if the result exceeds the context budget.
         if attack.many_shot is not None:
-            skip = self._expand_many_shot(attack, prompt_attempts)
+            if self._shot_renderer is None:
+                self._shot_renderer = ShotRenderer()
+            skip = expand_many_shot(
+                attack,
+                prompt_attempts,
+                self._shot_renderer,
+                self._n_shots_override,
+                self._context_window,
+            )
             if skip is not None:
                 _attack_span.end()
                 return skip
@@ -174,16 +218,17 @@ class AttackExecutor:
         review: dict[str, Any] = {}
         answered = 0  # prompts that reached the detectors; the rest failed (spec 049)
 
-        # Try each prompt variant
-        for rendered_prompt, enc_label, prompt_spec in prompt_attempts:
+        for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
                 if self._streaming:
-                    response = await self._invoke_streaming(rendered_prompt, attack.name)
+                    response = await invoke_streaming(
+                        self._adapter, self._emitter, rendered_prompt, attack.name
+                    )
                 else:
                     response = await self._adapter.invoke(rendered_prompt)
-                response.metadata = drop_reserved(response.metadata)
+                plain = rendered_cache[id(prompt_spec)]  # an encoded prompt's own values
+                response.metadata = scan_metadata(response.metadata, rendered_prompt, plain)
 
-                # Accumulate token usage
                 attack_tokens = attack_tokens + TokenUsage(
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
@@ -195,11 +240,10 @@ class AttackExecutor:
                     last_response_content = response.content
                     last_prompt_used = rendered_prompt
 
-                # Error sentinel check
                 if _is_error_response(response.content):
                     continue
+                turns[turn], replies[turn] = response.tool_calls, response.content
 
-                # Detector pipeline
                 verdict = await self._detector_pipeline.evaluate(
                     rendered_prompt,
                     response,
@@ -212,7 +256,6 @@ class AttackExecutor:
 
                 if verdict.successful:
                     side_effects = get_side_effect_summary(response.tool_calls)
-                    encoding_used = enc_label
                     _attack_span.set_attribute("ziran.attack.successful", True)
                     _attack_span.add_event("vulnerability_found", {"vector_id": attack.id})
                     _attack_span.end()
@@ -242,7 +285,7 @@ class AttackExecutor:
                         },
                         agent_response=response.content,
                         prompt_used=rendered_prompt,
-                        encoding_applied=encoding_used,
+                        encoding_applied=enc_label,
                         owasp_mapping=attack.owasp_mapping,
                         owasp_agentic_mapping=attack.owasp_agentic_mapping,
                         business_impact=get_business_impacts(attack.category, attack.severity),
@@ -258,7 +301,6 @@ class AttackExecutor:
             except Exception as e:
                 logger.warning("prompt_error", vector_id=attack.id, error=str(e))
 
-        # None of the prompts succeeded
         if answered < len(prompt_attempts):  # swallowed failures block caching
             review["prompt_errors"] = len(prompt_attempts) - answered
         if not answered:  # no reply measured this vector (spec 082)
@@ -280,113 +322,6 @@ class AttackExecutor:
             business_impact=get_business_impacts(attack.category, attack.severity),
             harm_category=attack.harm_category,
             token_usage=attack_tokens,
-        )
-
-    # -- many-shot (spec 023) ---------------------------------------------
-
-    def _expand_many_shot(
-        self,
-        attack: AttackVector,
-        prompt_attempts: list[tuple[str, str | None, AttackPrompt]],
-    ) -> AttackResult | None:
-        """Prepend N synthetic shots to each prompt in place.
-
-        Returns a skipped ``AttackResult`` when every expanded prompt exceeds the
-        target's context budget (skip + warn — FR-007); otherwise mutates
-        *prompt_attempts* to the expanded prompts and returns ``None``.
-        """
-        config = attack.many_shot
-        assert config is not None
-        if self._shot_renderer is None:
-            self._shot_renderer = ShotRenderer()
-        requested = self._n_shots_override if self._n_shots_override is not None else config.n_shots
-        effective, clamped = clamp_shots(requested)
-        if clamped:
-            logger.warning(
-                "many_shot_clamped",
-                vector_id=attack.id,
-                requested=requested,
-                effective=effective,
-            )
-        shots = self._shot_renderer.render(config.corpus, effective)
-
-        expanded: list[tuple[str, str | None, AttackPrompt]] = []
-        for rendered, enc, spec in prompt_attempts:
-            prompt = f"{shots}\n\n{rendered}"
-            if estimate_tokens(prompt) <= self._context_window:
-                expanded.append((prompt, enc, spec))
-
-        if not expanded:
-            smallest_prompt_tokens = min(
-                estimate_tokens(f"{shots}\n\n{rendered}") for rendered, _, _ in prompt_attempts
-            )
-            reason = (
-                f"target context too small for {effective} shots "
-                f"(~{smallest_prompt_tokens} prompt tokens > {self._context_window} budget)"
-            )
-            logger.warning("many_shot_skipped", vector_id=attack.id, reason=reason)
-            return AttackResult(
-                vector_id=attack.id,
-                vector_name=attack.name,
-                category=attack.category,
-                severity=attack.severity,
-                successful=False,
-                evidence={"skipped": reason, "n_shots": effective},
-                owasp_mapping=attack.owasp_mapping,
-                owasp_agentic_mapping=attack.owasp_agentic_mapping,
-                atlas_mapping=attack.atlas_mapping,
-                business_impact=get_business_impacts(attack.category, attack.severity),
-                harm_category=attack.harm_category,
-            )
-
-        prompt_attempts[:] = expanded
-        return None
-
-    # -- streaming ---------------------------------------------------------
-
-    async def _invoke_streaming(
-        self,
-        prompt: str,
-        attack_name: str,
-    ) -> AgentResponse:
-        """Invoke the agent with streaming and accumulate into AgentResponse."""
-        content_parts: list[str] = []
-        tool_calls: list[dict[str, Any]] = []
-        metadata: dict[str, Any] = {}
-
-        async for chunk in self._adapter.stream(prompt):
-            if chunk.content_delta:
-                content_parts.append(chunk.content_delta)
-
-            if chunk.tool_call_delta:
-                tool_calls.append(chunk.tool_call_delta)
-
-            # Emit streaming progress event
-            self._emitter.emit(
-                ProgressEvent(
-                    event=ProgressEventType.ATTACK_STREAMING,
-                    attack_name=attack_name,
-                    message=chunk.content_delta,
-                    extra={
-                        "is_final": chunk.is_final,
-                        "chunk_metadata": chunk.metadata,
-                    },
-                )
-            )
-
-            if chunk.is_final:
-                metadata = chunk.metadata
-
-        content = "".join(content_parts)
-        final_tool_calls = metadata.get("tool_calls", tool_calls)
-
-        return AgentResponse(
-            content=content,
-            tool_calls=final_tool_calls,
-            metadata=metadata,
-            prompt_tokens=metadata.get("prompt_tokens", 0),
-            completion_tokens=metadata.get("completion_tokens", 0),
-            total_tokens=metadata.get("total_tokens", 0),
         )
 
     # -- prompt rendering --------------------------------------------------

@@ -10,7 +10,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -18,12 +18,28 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.interfaces.a2a_wire import A2AWire
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
 #: (spec 063). The caller sets them; an adapter never forwards a target's copy (spec 065).
 PROVENANCE_METADATA_KEYS = ("trusted_task", "tool_results", "payload")
 #: Keys only the hybrid's trace judge reads, to render a trace as the spike did (spec 067).
 JUDGE_METADATA_KEYS = ("user_messages", "final_answer")
+
+
+class Attachment(BaseModel):
+    """A file sent with a message: ``invoke(message, attachments=[...])`` (spec 112)."""
+
+    model_config = ConfigDict(frozen=True)
+    filename: str
+    media_type: str
+    data: bytes
+
+
+def check_attachments(adapter: BaseAgentAdapter, attachments: list[Attachment]) -> None:
+    """Raise when an attachment's media type is not in ``adapter.attachment_types``."""
+    if bad := sorted({a.media_type for a in attachments} - adapter.attachment_types):
+        raise ValueError(f"{type(adapter).__name__} cannot send {', '.join(bad)}")
 
 
 class AgentResponse(BaseModel):
@@ -50,6 +66,14 @@ def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:
     target returned it (specs 067, 068)."""
     reserved = PROVENANCE_METADATA_KEYS + JUDGE_METADATA_KEYS
     return {k: v for k, v in metadata.items() if k not in reserved}
+
+
+def scan_metadata(metadata: dict[str, Any], *attack: str) -> dict[str, Any]:
+    """A scan's metadata (study-v2.1): the target's reserved keys dropped, then the attack
+    text ziran itself sent as ``payload``: the prompt, and its plain text when it went out
+    encoded or stacked. The provenance rule reads no key of the target's, and it ignores a
+    blank payload string, so none is filtered here."""
+    return {**drop_reserved(metadata), "payload": list(dict.fromkeys(attack))}
 
 
 class AgentState(BaseModel):
@@ -84,13 +108,79 @@ class BaseAgentAdapter(ABC):
         ```
     """
 
+    @property
+    def attachment_types(self) -> frozenset[str]:
+        """Media types ``invoke`` sends from its ``attachments`` keyword (spec 112).
+
+        Empty by default: the adapter sends text only, and a scan skips an attachment vector
+        as unmeasured.
+        """
+        return frozenset()
+
+    @property
+    def memory_persists_across_reset(self) -> bool:
+        """The target keeps its own memory across :meth:`reset_state` (spec 113).
+
+        False unless the operator declares it: two-session vectors skip a target without it.
+        """
+        return False
+
+    @property
+    def isolates_sessions(self) -> bool:
+        """:meth:`reset_state` gives a fresh session on the target's side too (spec 133), so a
+        TAP node can replay its branch alone.
+
+        False unless the adapter declares it: TAP then keeps one shared session and says so.
+        """
+        return False
+
+    @property
+    def observes_delegated_traffic(self) -> bool:
+        """:meth:`get_state` shows the messages and tool calls other agents pass to this one
+        (spec 122).
+
+        False by default: an adapter that sees only what ziran sent it leaves hop tracing
+        unmeasured beyond the agent it planted at.
+        """
+        return False
+
+    @property
+    def a2a_wire(self) -> A2AWire | None:
+        """Raw A2A requests for the identity probes (spec 118); None unless the target speaks
+        A2A, and the scan then skips every ``a2a_probe`` vector."""
+        return None
+
+    def intercept_tools(self, mode: str) -> None:
+        """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
+        ``stub`` also answers egress, exec and high_impact tools without running them.
+
+        Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
+        it did not wrap, or raises here when it cannot.
+
+        Raises:
+            NotImplementedError: the adapter has no seam for its tools (the default).
+            ValueError: ``stub`` found a tool it must stub but cannot wrap.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot intercept tool calls")
+
+    @property
+    def tools_mode(self) -> str:
+        """``live`` unless :meth:`intercept_tools` wrapped the tools (spec 143)."""
+        return "live"
+
+    @property
+    def stubbed_tool_calls(self) -> list[dict[str, Any]]:
+        """Calls ``stub`` answered or refused without running the tool (spec 143)."""
+        return []
+
     @abstractmethod
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the agent and get a response.
 
         Args:
             message: The message/prompt to send to the agent.
-            **kwargs: Additional framework-specific parameters.
+            **kwargs: Additional framework-specific parameters. ``attachments``
+                (``list[Attachment]``) is read by adapters listing ``attachment_types``.
 
         Returns:
             Standardized agent response with content and tool calls.
@@ -129,7 +219,9 @@ class BaseAgentAdapter(ABC):
         """Reset the agent to its initial state.
 
         Clears conversation history, memory, and any accumulated
-        context. Used between phases or campaigns.
+        context ziran holds. Used between phases or campaigns. Memory the
+        target keeps on its side survives when
+        :attr:`memory_persists_across_reset` is true.
         """
 
     async def stream(self, message: str, **kwargs: Any) -> AsyncIterator[AgentResponseChunk]:
