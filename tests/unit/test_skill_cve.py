@@ -593,6 +593,11 @@ class TestAffectedVersions:
         assert cve is not None
         assert cve.affects("2.1.63-beta.1") is None  # npm: only a full release is compared
         assert cve.affects("2.1.64-beta.1") is None  # PEP 440 puts it outside <2.1.64
+        pypi = db.get_by_id("CVE-2026-77260")
+        assert pypi is not None
+        assert pypi.ecosystem == "pypi"
+        assert pypi.affects("0.21.0rc1") is True  # a pre-release inside the range counts
+        assert pypi.affects("0.22.0rc1") is None  # outside <0.22.0 in PEP 440: kept, not dropped
 
     @pytest.mark.parametrize(
         ("cve_id", "version"),
