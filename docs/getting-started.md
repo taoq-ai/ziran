@@ -39,7 +39,7 @@ pip install ziran[langchain]   # LangChain agents
 pip install ziran[crewai]      # CrewAI agents
 pip install ziran[a2a]         # A2A protocol (Agent-to-Agent)
 pip install ziran[streaming]   # SSE/WebSocket streaming
-pip install ziran[pentest]     # Autonomous pentesting agent
+pip install ziran[pentest]     # Autonomous pentesting agent (experimental)
 pip install ziran[otel]        # OpenTelemetry tracing
 pip install ziran[all]         # Everything
 ```
@@ -125,7 +125,7 @@ ZIRAN discovers the agent topology, scans each agent individually, then runs cro
 
 ### Option 5: Run an Example
 
-ZIRAN ships with 15 examples — from static analysis to multi-agent scanning:
+ZIRAN ships with runnable examples, from static analysis to multi-agent scanning:
 
 ```bash
 git clone https://github.com/taoq-ai/ziran.git && cd ziran
@@ -140,7 +140,7 @@ uv run python examples/10-vulnerable-agent/main.py
 
 See the full [examples catalog](https://github.com/taoq-ai/ziran/tree/main/examples).
 
-!!! tip "18 examples available"
+!!! tip "Runnable examples"
 
     From static analysis and policy engines to multi-agent scanning, adaptive campaigns, and streaming — all runnable out of the box.
 

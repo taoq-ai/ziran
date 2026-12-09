@@ -27,7 +27,8 @@ After this change:
    to a test file that exists and exercises the claim.
 3. The comparison row reads "Chain-targeted campaigns: vectors aimed at found chains run first
    and boost their phase"; the "How it works" paragraph says the same.
-4. The pentesting agent reads "Experimental" in the table, SKILL.md and the landscape page.
+4. The pentesting agent reads "Experimental" in the table, SKILL.md, the landscape page,
+   getting-started, its concept page and the site description in mkdocs.yml.
 5. The interception sentence names the adapters that wrap tools today (LangChain, LangGraph) and
    says the others read the tool calls the agent reports after the turn.
 
@@ -50,8 +51,10 @@ After this change:
   to an anchored phrase in each doc; a missing phrase is a failure too.
 - **FR-002**: the same file checks the README "What it finds" bullets and the ZIRAN column of the
   comparison table for test links (relative in the README, `blob/main` URLs on the docs site).
-- **FR-003**: `tests/unit/test_doc_counts.py` (spec 115) keeps its README vector and ATLAS rows;
-  the two tests overlap there, and the new one adds patterns, OWASP and encodings.
+- **FR-003**: `tests/unit/test_readme_claims.py` is the one check for README counts: the README
+  rows and the `joined` option leave `tests/unit/test_doc_counts.py`, whose roadmap history rule
+  now covers pattern counts too. A "N+ patterns" count fails anywhere in README.md, SKILL.md,
+  `docs/**/*.md` and the docs SVGs.
 - **FR-004**: no study or paper figures are added (publication hold).
 
 ## Assumptions
@@ -59,9 +62,11 @@ After this change:
 - Interception: ZIRAN-INTERCEPT-ADAPTERS (#651) is parked and not merged on develop, so the docs
   name only LangChain and LangGraph as wrapping tools. Overturn: #651 merges; the sentence then
   adds its adapters.
-- The roadmap's v0.1 milestone drops its pattern count instead of printing 128: a milestone is
-  history (spec 115), and the v0.8 entry already says the table grew from 32 to 102. Overturn:
-  the owner wants a live count on the roadmap.
+- The roadmap's milestones carry no pattern count (v0.1 dropped "30+", v0.8 dropped "32 to 102"),
+  as spec 115 already holds for vector counts. Overturn: the owner wants counts in milestones.
+- Other stale counts: the pipeline SVGs print "(chain patterns)", getting-started drops "15" and
+  "18 examples", and a2a-protocol.md drops "126 vectors". Left out: `docs/assets/report-*.svg`
+  print "42 vectors" as one sample scan's run, not the library size.
 - The table's encoding count reads 12 (`len(EncodingType)`), not 8, and the "18 runnable
   examples" line drops its number (34 numbered folders today). Both are printed counts the
   promise's "every printed count" covers. Overturn: the 8 meant something narrower than the enum.

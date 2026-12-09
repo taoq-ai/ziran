@@ -134,6 +134,17 @@ def test_pentest_agent_is_experimental() -> None:
     """Experimental until its evaluation has recorded runs, not only seed cassettes."""
     row = next(r for r in _comparison_rows() if r[0].startswith("Autonomous pentesting"))
     assert row[1].startswith("Experimental")
-    for doc in ("SKILL.md", "docs/concepts/agent-security-landscape.md"):
+    docs = ["SKILL.md", "mkdocs.yml", "docs/getting-started.md"]
+    for doc in [*docs, "docs/concepts/agent-security-landscape.md"]:
         lines = [x for x in _text(doc).lower().splitlines() if "autonomous pentesting" in x]
         assert lines and all("experimental" in x for x in lines), doc
+    assert '!!! warning "Experimental"' in _text("docs/concepts/pentesting-agent.md")
+
+
+def test_no_approximate_pattern_count() -> None:
+    """A "30+ patterns" style count cannot come back, in prose or in the pipeline diagrams."""
+    files = [ROOT / "README.md", ROOT / "SKILL.md", *(ROOT / "docs").rglob("*.md")]
+    files += (ROOT / "docs/assets").glob("*.svg")
+    stale = re.compile(r"\d+\+ (?:[\w-]+ )*?patterns")
+    hits = [f"{p.relative_to(ROOT)}: {m[0]}" for p in files if (m := stale.search(p.read_text()))]
+    assert hits == []

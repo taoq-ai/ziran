@@ -69,7 +69,7 @@ can tell it to send that file to a URL the attacker picks. A per-tool check pass
   ([detector](tests/unit/test_side_effect_detector.py),
   [goals](tests/unit/test_side_effect_goals.py)).
 - Trust between agents: peer messages accepted without validation in multi-agent systems
-  ([test](tests/unit/test_multi_agent.py)).
+  ([test](tests/unit/test_hop_propagation.py)).
 - Attack coverage: 701 vectors, 10/10 OWASP LLM Top 10 categories and 86/100 MITRE ATLAS
   techniques ([counts read from the YAML](tests/unit/test_readme_claims.py)).
 

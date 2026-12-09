@@ -71,7 +71,7 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 | MCP protocol support | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_http_adapter.py)) | Partial | Yes | -- | -- | -- |
 | Encoding/obfuscation attacks | Yes (12) ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_encoding.py)) | Yes (12+) | -- | -- | -- | -- |
 | Industry compliance plugins | [NIST AI RMF, EU AI Act, ISO/IEC 42001 ids](guides/interpreting-results.md#compliance-ids) | Yes (46) | -- | -- | -- | -- |
-| Streaming (SSE/WebSocket) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_streaming.py)) | -- | -- | -- | -- | -- |
+| Streaming (SSE/WebSocket) | Yes ([SSE](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_sse_handler.py), [WebSocket](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_ws_handler.py)) | -- | -- | -- | -- | -- |
 | CI/CD quality gate | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_cicd.py)) | Yes | -- | -- | -- | -- |
 | License | FSL-1.1-ALv2 (source-available) | MIT | Partial | Apache-2.0 | MIT | MIT |
 
