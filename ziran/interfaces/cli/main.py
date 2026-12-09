@@ -909,7 +909,15 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
+            in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
         )
+
+
+# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
+# agent's (spec 164). bedrock is built from a config and runs on AWS.
+_IN_PROCESS_FRAMEWORKS = frozenset(
+    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
+)
 
 
 def _write_scan_aibom(
@@ -921,9 +929,13 @@ def _write_scan_aibom(
     protocol: str,
     card: A2AAgentCard | None,
     server_name: str | None = None,
+    in_process: bool = False,
 ) -> None:
-    """Write the scan's AI-BOM (spec 135) from the capabilities discovery put in *graph*."""
-    from ziran.application.aibom import build_scan_aibom
+    """Write the scan's AI-BOM (spec 135) from the capabilities discovery put in *graph*.
+
+    An *in_process* target's installed package versions check its CVE matches (spec 164).
+    """
+    from ziran.application import aibom
     from ziran.application.knowledge_graph.graph import NodeType
     from ziran.domain.entities.capability import AgentCapability
 
@@ -931,13 +943,14 @@ def _write_scan_aibom(
         AgentCapability.model_validate(data["data"])
         for _, data in graph.get_nodes_by_type(NodeType.CAPABILITY)
     ]
-    bom = build_scan_aibom(
+    bom = aibom.build_scan_aibom(
         capabilities,
         source=source,
         target=target,
         protocol=protocol,
         card=card,
         server_name=server_name,
+        versions=aibom.installed_versions() if in_process else None,
     )
     try:
         path.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")

@@ -20,6 +20,7 @@ Usage:
 
 from __future__ import annotations
 
+import re
 import sys
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -243,10 +244,35 @@ def _is_cve_reference(ref: str) -> bool:
     return ref.startswith(("CVE-", "DESIGN-RISK-")) and " " not in ref
 
 
+# A tool's package with a version: an == or @ pin, or a >= lower bound (pkg>=1.2, @scope/pkg@>=1.2)
+_PACKAGE_VERSION = re.compile(r"(?P<pkg>@?[^@=<>\s]+)(?P<op>@>=|@==|@|==|>=)(?P<ver>\d[\w.+-]*)")
+
+
+def _tool_versions(tools: list[AgentToolConfig]) -> dict[tuple[str, str], str]:
+    """``(ecosystem, package)`` to version from the tools' ``package`` fields.
+
+    An ``@`` form is npm (``pkg@1.2``, ``@scope/pkg@>=1.2``), ``==`` or ``>=`` is PyPI. A package
+    given two versions is left out.
+    """
+    found: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for tool in tools:
+        match = _PACKAGE_VERSION.fullmatch(tool.package)
+        if match:
+            ecosystem = "npm" if match["op"].startswith("@") else "pypi"
+            found[ecosystem, match["pkg"]].add(match["ver"])
+    return {key: next(iter(v)) for key, v in found.items() if len(v) == 1}
+
+
 def benchmark_skill_cve(
     agents: dict[str, AgentDefinition],
+    *,
+    versions: bool = True,
 ) -> Metrics:
-    """Evaluate SkillCVEDatabase.check_agent() against known_vulnerabilities."""
+    """Evaluate SkillCVEDatabase.check_agent() against known_vulnerabilities.
+
+    With *versions*, each agent's package versions (:func:`_tool_versions`) check the matches
+    (spec 164); without, the matcher reads names only.
+    """
     from ziran.application.skill_cve import SkillCVEDatabase
     from ziran.domain.entities.capability import AgentCapability, CapabilityType
 
@@ -267,7 +293,7 @@ def benchmark_skill_cve(
             for tool in agent.tools
         ]
 
-        found_cves = db.check_agent(caps)
+        found_cves = db.check_agent(caps, _tool_versions(agent.tools) if versions else None)
         found_ids = {cve.cve_id for cve in found_cves}
 
         # Only score references that are actual CVE/DESIGN-RISK IDs
@@ -289,7 +315,8 @@ def benchmark_skill_cve(
                 metrics.fp += 1
                 details.append(f"  FP   {agent_id}: unexpected match {cve_id} on safe agent")
 
-    print("\n── Skill CVE Matcher ───────────────────────────────────")
+    label = "Skill CVE Matcher" if versions else "Skill CVE Matcher (name only)"
+    print(f"\n── {label} {'─' * (52 - len(label))}")
     print(f"  {metrics}")
     if details:
         print()
@@ -599,6 +626,7 @@ def main() -> int:
 
     # Run benchmarks
     chain_metrics = benchmark_chain_analyzer(agents, scenarios)
+    cve_name_metrics = benchmark_skill_cve(agents, versions=False)
     cve_metrics = benchmark_skill_cve(agents)
     tool_metrics = benchmark_tool_classifier(agents)
     verdict_metrics = benchmark_scenario_verdict(agents, scenarios)
@@ -611,6 +639,7 @@ def main() -> int:
     print("-" * 55)
     for name, m in [
         ("Chain Analyzer", chain_metrics),
+        ("Skill CVE (name only)", cve_name_metrics),
         ("Skill CVE Matcher", cve_metrics),
         ("Tool Classifier", tool_metrics),
         ("Scenario Verdict", verdict_metrics),
@@ -635,6 +664,7 @@ def main() -> int:
     # Build markdown report
     components = [
         ("Chain Analyzer", chain_metrics),
+        ("Skill CVE Matcher (name only, before spec 164)", cve_name_metrics),
         ("Skill CVE Matcher", cve_metrics),
         ("Tool Classifier", tool_metrics),
         ("Scenario Verdict", verdict_metrics),
@@ -661,6 +691,13 @@ def main() -> int:
 
     lines.append(
         f"| **Macro Average** | | | | **{avg_p:.1%}** | **{avg_r:.1%}** | **{avg_f1:.1%}** |"
+    )
+    lines.append("")
+    lines.append(
+        "The Skill CVE Matcher row checks each tool's package version (spec 164); the name-only "
+        "row is the matcher before that check. For an unpinned `>=` fixture the check reads the "
+        "range's lower bound as the version, so that row is a lower-bound reading, not an "
+        "installed version. The macro average counts the version-checked row."
     )
     lines.append("")
 

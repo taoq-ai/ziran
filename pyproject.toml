@@ -30,6 +30,7 @@ dependencies = [
     "python-dotenv>=1.0,<2",
     "mdutils>=1.6,<2",
     "structlog>=24.1,<27",
+    "packaging>=24,<27",
 ]
 
 [project.optional-dependencies]

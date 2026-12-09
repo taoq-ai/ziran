@@ -129,6 +129,7 @@ The benchmark runner evaluates ZIRAN's offline detection components against the 
 
 1. **Chain Analyzer** — builds a knowledge graph from each agent's tools and checks if expected dangerous chains are discovered
 2. **Skill CVE Matcher** — runs `SkillCVEDatabase.check_agent()` and compares matches to known vulnerabilities
+   twice: by name only (the row before spec 164), and with each tool's package version from its `package` field (an `==` or `@` pin, or the lower bound of a `>=` range). For an unpinned `>=` fixture the version-checked row reads the range's lower bound, not an installed version, so it is a lower-bound reading.
 3. **Tool Classifier** — classifies each tool's risk tier and compares to declared risk levels
 4. **Scenario Verdict** — combines chain analysis and CVE matching to predict TP/TN at the scenario level
 

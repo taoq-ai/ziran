@@ -49,13 +49,37 @@ for cve in matches:
     print(f"  Fix: {cve.remediation}")
 ```
 
+### Affected versions
+
+An entry with a version range carries `package` (its PyPI or npm name), `ecosystem` (`pypi` or
+`npm`) and `affected`, PEP 440 specifier sets taken from its GitHub advisory, one per range (for
+example `["<0.3.81", ">=1.0.0,<1.2.5"]`). `skill_version` is the same range as display text.
+Pass the versions you know to `check_agent`, keyed by ecosystem and package, so an npm package
+never stands for a PyPI package of the same name:
+
+```python
+matches = db.check_agent(discovered_capabilities, versions={("pypi", "mcp-atlassian"): "0.21.0"})
+```
+
+For a name match on an entry with ranges:
+
+- a known version outside every range drops the match;
+- a known version inside a range returns it with `version_status="in_range"`;
+- an unknown version, one that does not parse (`latest`, `^0.21.0`), a PyPI pre-release outside
+  every range, or an npm version that is not a full `MAJOR.MINOR.PATCH` release (`2025.1`,
+  `2.1.64-1`) returns it with `version_status="unknown"` and `installed_version` as given.
+
+A missing or unparseable version never drops a match. Design risks and entries without ranges
+match by name as before. CVE-2025-46059 has no range: NVD lists it as disputed with no affected
+versions.
+
 ## Submitting a Skill CVE
 
 Found a vulnerability in an agent tool? Help the community by submitting it:
 
 1. **Open a GitHub issue** using the [Skill CVE template](https://github.com/taoq-ai/ziran/issues/new?template=skill_cve.md)
 2. Include:
-   - Tool/skill name and version
+   - Tool/skill name and its affected versions (the package name and ranges from the advisory)
    - Framework (LangChain, CrewAI, etc.)
    - Vulnerability type and severity
    - Description and proof of concept

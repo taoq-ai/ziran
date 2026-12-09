@@ -45,6 +45,13 @@ ZIRAN does not guess. What it cannot read from the files is marked `unknown`:
 - `ziran:tools: unknown` on an agent with no `tools` key: it inherits every tool of the session.
 
 A CVE match is a match on the tool's name, so it stays in triage until someone confirms it.
+When the entry lists affected versions, the package's version decides (spec 164): a version
+outside every range drops the match, and `analysis.detail` says whether the version is in the
+affected range or unknown. A tool `mcp__<server>__<tool>` reads only its own server's runner pin
+(`uvx pkg==1.2.3` for PyPI, `npx pkg@1.2.3` for npm); other tools read none. A
+`ziran scan` of an in-process framework also reads the installed PyPI packages; `bedrock` and
+remote targets have none. A partial npm pin (`@2025.1`) installs the newest match, so it reads
+unknown. A missing or unparseable version never drops a match.
 Datasets and model weights are out of scope.
 
 ## What never reaches the BOM
@@ -104,7 +111,7 @@ The `.mcp.json` of a plugin `aibom-plugin` version 1.4.0:
   "mcpServers": {
     "filesystem": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.7.1", "/srv/docs"]
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.1.14", "/srv/docs"]
     },
     "search": {"type": "http", "url": "https://user:secret@mcp.example.com/mcp?key=abc"}
   }
@@ -142,7 +149,7 @@ mcp__filesystem__read_file`. Part of the BOM (`serialNumber`, `metadata` and the
     {
       "bom-ref": "mcp:aibom-plugin/filesystem",
       "name": "filesystem",
-      "version": "2025.7.1",
+      "version": "2025.1.14",
       "properties": [
         {"name": "ziran:source", "value": ".mcp.json"},
         {"name": "ziran:transport", "value": "stdio"},
@@ -172,7 +179,7 @@ mcp__filesystem__read_file`. Part of the BOM (`serialNumber`, `metadata` and the
       "ratings": [{"severity": "high"}],
       "analysis": {
         "state": "in_triage",
-        "detail": "Tool name matches the database entry; not confirmed."
+        "detail": "Tool name matches the database entry; @modelcontextprotocol/server-filesystem 2025.1.14 is in the affected range (<=0.6.2, >=2025.1.14,<2025.7.1); not confirmed."
       },
       "affects": [{"ref": "agent:aibom-plugin/researcher"}]
     }

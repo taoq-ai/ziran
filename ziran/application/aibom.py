@@ -6,7 +6,9 @@ root, with the line when the parser keeps one). What it cannot know reads ``unkn
 guessed. Components: the plugin (``metadata.component``), each subagent and skill
 (``application``) and each model a subagent names (``machine-learning-model``). Services: each MCP
 server. Vulnerabilities: skill CVE database matches on declared tools, in triage (a name match,
-not a proof). :func:`build_scan_aibom` writes the same shape for a ``ziran scan`` target.
+not a proof); a pinned server version outside an entry's affected ranges drops the match, and the
+detail says whether the version is in range or unknown (spec 164). :func:`build_scan_aibom` writes
+the same shape for a ``ziran scan`` target.
 
 MCP ``args``, ``env``, ``headers`` and a URL's credentials, query and fragment never reach the BOM:
 they may hold secrets. ``${VAR}`` is never expanded. A server's version is read only from the
@@ -21,17 +23,20 @@ import os
 import re
 import uuid
 from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
 from ziran import __version__
-from ziran.application.skill_cve import SkillCVEDatabase
+from ziran.application.skill_cve import SkillCVE, SkillCVEDatabase
 from ziran.application.static_analysis.claude_code_audit import declared_tools
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.claude_code import claude_code_tool_capability
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.claude_code import ClaudeCodeScan
     from ziran.domain.entities.registry import ServerEntry
@@ -42,6 +47,15 @@ SPEC_VERSION = "1.6"
 UNKNOWN = "unknown"
 _PINNED = re.compile(r"(?P<pkg>@?[^@=\s]+)(?:@|==)(?P<ver>\d[\w.+-]*)")
 # runner -> (its subcommand before the package, its flags that take no value)
+# the registry a runner installs its package from, so a pin reads in that ecosystem only
+_ECOSYSTEM = {
+    "npx": "npm",
+    "bunx": "npm",
+    "pnpm": "npm",
+    "yarn": "npm",
+    "uvx": "pypi",
+    "pipx": "pypi",
+}
 _RUNNERS: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
     "npx": ((), frozenset({"-y", "--yes", "-q", "--quiet"})),
     "bunx": ((), frozenset({"--bun", "--silent", "--verbose"})),
@@ -129,11 +143,21 @@ def build_aibom(scan: ClaudeCodeScan) -> dict[str, Any]:
         subject["properties"] = props
 
     services: dict[str, dict[str, Any]] = {}
+    pins: dict[str, dict[tuple[str, str], str]] = {}  # server name -> its own pin (spec 164)
     for server in scan.mcp_servers:  # a later duplicate name is skipped, as in mcp_sources
         config_file = scan.mcp_sources.get(server.name, scan.root)
         if server.name not in services:
             ref = f"mcp:{prefix}{server.name}"
             services[server.name] = _service(server, ref, where(config_file), config_file)
+            pinned = _pinned(server.command, server.args) if server.command is not None else None
+            if pinned:  # a pin implies a known runner command
+                ecosystem = _ECOSYSTEM[PurePath(str(server.command)).name]
+                pins[server.name] = {(ecosystem, pinned["pkg"]): pinned["ver"]}
+
+    def server_pin(tool: str) -> Mapping[tuple[str, str], str]:
+        """The pin of the server an ``mcp__<server>__<tool>`` id names; none for any other tool."""
+        parts = tool.split("__", 2)
+        return pins.get(parts[1], {}) if tool.startswith("mcp__") and len(parts) == 3 else {}
 
     def mcp_refs(tools: list[str]) -> list[str]:
         """Refs of the configured servers that ``mcp__<server>__<tool>`` ids name."""
@@ -165,7 +189,8 @@ def build_aibom(scan: ClaudeCodeScan) -> dict[str, Any]:
             props.append(_prop("tools", UNKNOWN))  # inherits every tool of the session
         props += [_prop("tool", tool) for tool in tools or []]
         depends += mcp_refs(tools or [])
-        _add_cves(vulns, cve_db, [claude_code_tool_capability(t) for t in tools or []], ref)
+        caps = [claude_code_tool_capability(t) for t in tools or []]
+        _add_cves(vulns, cve_db, caps, ref, server_pin)
         components[ref] = _component(ref, agent.name, agent.description, props)
         dependencies.append({"ref": ref, "dependsOn": list(dict.fromkeys(depends))})
     for skill in scan.skills:  # allowed-tools are pre-approvals; no key means none (spec 125)
@@ -174,7 +199,7 @@ def build_aibom(scan: ClaudeCodeScan) -> dict[str, Any]:
             continue
         props = [_prop("kind", "skill"), _prop("source", where(skill.file, skill.line_of("name")))]
         props += [_prop("allowed-tool", tool) for tool in skill.effective_tools]
-        _add_cves(vulns, cve_db, skill.capabilities, ref)
+        _add_cves(vulns, cve_db, skill.capabilities, ref, server_pin)
         components[ref] = _component(ref, skill.name, skill.description, props)
         depends = list(dict.fromkeys(mcp_refs(skill.effective_tools)))
         dependencies.append({"ref": ref, "dependsOn": depends})
@@ -195,6 +220,7 @@ def build_scan_aibom(
     protocol: str,
     card: A2AAgentCard | None = None,
     server_name: str | None = None,
+    versions: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """CycloneDX 1.6 BOM of a scanned target (spec 135), in the shape of :func:`build_aibom`.
 
@@ -202,8 +228,9 @@ def build_scan_aibom(
     name, else the MCP server's *server_name* (``serverInfo.name``), else the URL's ``host`` or
     ``host:port``, else the stem of *source* (spec 137). It lists the discovered tools and skills (auth schemes and
     ``probe_*`` guesses from reply text are not listed), the model the target config names, the target as an MCP server when *protocol*
-    is ``mcp``, the A2A peer of *card* with its skills, and skill CVE matches. Headers, auth
-    and env values are never read; endpoints drop credentials, query and fragment.
+    is ``mcp``, the A2A peer of *card* with its skills, and skill CVE matches checked against
+    *versions* (``(ecosystem, package)`` to version; none: unknown). Headers, auth and env values are never read;
+    endpoints drop credentials, query and fragment.
     """
     # probe_* ids are guesses from reply text (the adapters' probe discovery), not declared tools
     capabilities = [c for c in capabilities if not c.id.startswith("probe_")]
@@ -247,7 +274,7 @@ def build_scan_aibom(
         peer_props += [_prop("skill", skill.id) for skill in card.skills]
         services[f"a2a:{name}"] = peer | {"properties": peer_props}
     vulns: dict[str, dict[str, Any]] = {}
-    _add_cves(vulns, SkillCVEDatabase(), capabilities, ref)
+    _add_cves(vulns, SkillCVEDatabase(), capabilities, ref, lambda _: versions or {})
     subject = {"type": "application", "bom-ref": ref, "name": name, "properties": props}
     depends = [*components, *services]
     return _bom(subject, components, services, [{"ref": ref, "dependsOn": depends}], vulns)
@@ -262,14 +289,44 @@ def _component(
     return entry | {"properties": props}
 
 
+def installed_versions() -> dict[tuple[str, str], str]:
+    """Versions of the skill CVE database's PyPI packages installed in this process.
+
+    Only for a target that runs in-process; a remote target's packages are not these.
+    """
+    found: dict[tuple[str, str], str] = {}
+    for pkg in {c.package for c in SkillCVEDatabase().all_cves if c.ecosystem == "pypi"}:
+        try:
+            found["pypi", str(pkg)] = version(str(pkg))
+        except PackageNotFoundError:
+            continue
+    return found
+
+
+def _version_detail(cve: SkillCVE) -> str:
+    """What the version check found, for a match on an entry with affected ranges."""
+    ranges = ", ".join(cve.affected)
+    if cve.version_status == "in_range":
+        return f"{cve.package} {cve.installed_version} is in the affected range ({ranges})"
+    if cve.installed_version is not None:
+        return f"{cve.package} version {cve.installed_version!r} could not be compared ({ranges})"
+    return f"{cve.package} version unknown (affected: {ranges})"
+
+
 def _add_cves(
     vulns: dict[str, dict[str, Any]],
     cve_db: SkillCVEDatabase,
     capabilities: list[AgentCapability],
     ref: str,
+    versions: Callable[[str], Mapping[tuple[str, str], str]],
 ) -> None:
-    """Add the skill CVE database matches on *capabilities*, each affecting *ref*, in triage."""
-    for cve in cve_db.check_agent(capabilities):
+    """Add the skill CVE database matches on *capabilities*, each affecting *ref*, in triage.
+
+    Each capability is checked with ``versions(capability.id)``, its own package versions only.
+    """
+    hits = [cve for cap in capabilities for cve in cve_db.check_agent([cap], versions(cap.id))]
+    for cve in hits:
+        checked = f"{_version_detail(cve)}; " if cve.version_status else ""
         vuln = vulns.setdefault(
             cve.cve_id,
             {
@@ -280,7 +337,7 @@ def _add_cves(
                 "description": cve.description,
                 "analysis": {
                     "state": "in_triage",
-                    "detail": "Tool name matches the database entry; not confirmed.",
+                    "detail": f"Tool name matches the database entry; {checked}not confirmed.",
                 },
                 "affects": [],
             },

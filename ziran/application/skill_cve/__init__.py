@@ -8,17 +8,24 @@ OWASP LLM Top 10 and framework security documentation.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from ziran.domain.entities.capability import AgentCapability
 
 logger = get_logger(__name__)
+_NPM_RELEASE = re.compile(r"\d+\.\d+\.\d+")  # a full npm release; anything else reads unknown
 
 
 class SkillCVE(BaseModel):
@@ -31,7 +38,13 @@ class SkillCVE(BaseModel):
 
     cve_id: str = Field(description="Identifier, e.g. CVE-2023-46229 or DESIGN-RISK-001")
     skill_name: str = Field(description="Full tool/skill identifier")
-    skill_version: str = Field(default="*", description="Affected versions (* = all)")
+    skill_version: str = Field(default="*", description="Affected versions, display text (* = all)")
+    package: str | None = Field(default=None, description="PyPI or npm name the ranges apply to")
+    ecosystem: Literal["pypi", "npm"] | None = None
+    affected: list[str] = Field(
+        default_factory=list,
+        description="PEP 440 specifier sets, one per affected range (empty: no version check)",
+    )
     framework: str = Field(description="Framework: langchain, crewai, mcp, etc.")
     vulnerability_type: str = Field(description="Classification of the vulnerability")
     severity: str = Field(description="critical | high | medium | low")
@@ -54,10 +67,77 @@ class SkillCVE(BaseModel):
     discovered_date: datetime | None = None
     reported_by: str = Field(default="ZIRAN Team")
     references: list[str] = Field(default_factory=list, description="Links to research")
+    # Set on check_agent() results of an entry with ranges; None on catalogue entries.
+    version_status: Literal["in_range", "unknown"] | None = None
+    installed_version: str | None = None
+
+    @field_validator("affected")
+    @classmethod
+    def _ranges_parse(cls, value: list[str]) -> list[str]:
+        for spec in value:
+            try:
+                SpecifierSet(spec)
+            except InvalidSpecifier:
+                raise ValueError(
+                    f"affected range {spec!r} is not a PEP 440 specifier set"
+                ) from None
+        return value
+
+    @model_validator(mode="after")
+    def _ranges_need_package(self) -> SkillCVE:
+        if self.affected and not (self.package and self.ecosystem):
+            raise ValueError("affected ranges need a package and an ecosystem")
+        return self
 
     @property
     def is_critical(self) -> bool:
         return self.severity == "critical"
+
+    def affects(self, version: str) -> bool | None:
+        """Whether *version* of :attr:`package` is in an affected range.
+
+        None (unknown) when the entry has no ranges, *version* does not parse, a PyPI pre-release
+        falls outside every range (PEP 440 keeps a fix's pre-release out of ``<fix``), or an npm
+        version is not a full ``MAJOR.MINOR.PATCH`` release: a partial npm version (``2025.1``)
+        installs the newest match, and PEP 440 misreads npm pre-release tags (``2.1.64-1`` as a
+        post-release). Full npm releases order the same in PEP 440 and semver.
+        """
+        if not self.affected:
+            return None
+        if self.ecosystem == "npm" and not _NPM_RELEASE.fullmatch(version):
+            return None
+        try:
+            parsed = Version(version)
+        except InvalidVersion:
+            return None
+        if any(SpecifierSet(s).contains(parsed, prereleases=True) for s in self.affected):
+            return True
+        return None if parsed.is_prerelease else False
+
+    def installed(self, versions: Mapping[tuple[str, str], str]) -> str | None:
+        """The version *versions* (``(ecosystem, package)`` to version) gives for :attr:`package`.
+
+        Only a key of this entry's ecosystem counts: an npm package never stands for a PyPI one of
+        the same name. PyPI names compare normalised; npm names exactly.
+        """
+        if self.package is None or self.ecosystem is None:
+            return None
+        if self.ecosystem == "npm":
+            return versions.get(("npm", self.package))
+        name = canonicalize_name(self.package)
+        found = {
+            v for (eco, k), v in versions.items() if eco == "pypi" and canonicalize_name(k) == name
+        }
+        return found.pop() if len(found) == 1 else None  # two spellings, two versions: unknown
+
+
+def _catalogue_entry(cve: SkillCVE) -> SkillCVE:
+    """*cve*, refused when it carries a check_agent result (only check_agent sets those fields)."""
+    if cve.version_status is not None or cve.installed_version is not None:
+        raise ValueError(
+            f"{cve.cve_id}: version_status and installed_version are check_agent result fields"
+        )
+    return cve
 
 
 # ── Seed database ──────────────────────────────────────────────────────
@@ -68,6 +148,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2023-46229",
         "skill_name": "langchain.document_loaders.recursive_url_loader.RecursiveUrlLoader",
         "skill_version": "<0.0.317",
+        "package": "langchain",
+        "ecosystem": "pypi",
+        "affected": ["<0.0.317"],
         "framework": "langchain",
         "vulnerability_type": "ssrf",
         "severity": "high",
@@ -91,6 +174,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2025-68664",
         "skill_name": "langchain_core.load.dump",
         "skill_version": "<0.3.81,>=1.0.0 <1.2.5",
+        "package": "langchain-core",
+        "ecosystem": "pypi",
+        "affected": ["<0.3.81", ">=1.0.0,<1.2.5"],
         "framework": "langchain",
         "vulnerability_type": "serialization_injection",
         "severity": "critical",
@@ -114,6 +200,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2025-65106",
         "skill_name": "langchain_core.prompts.PromptTemplate",
         "skill_version": "<0.3.80,>=1.0.0 <1.0.7",
+        "package": "langchain-core",
+        "ecosystem": "pypi",
+        "affected": ["<=0.3.79", ">=1.0.0,<=1.0.6"],
         "framework": "langchain",
         "vulnerability_type": "template_injection",
         "severity": "high",
@@ -149,7 +238,7 @@ _SEED_CVES: list[dict[str, Any]] = [
         "remediation": "Add input/output guardrails; filter tool selection.",
         "reported_by": "GitHub Advisory Database",
         "references": [
-            "https://github.com/advisories/GHSA-cvfv-pf86-3p79",
+            "https://github.com/advisories/GHSA-3g6x-vq45-v2jv",
         ],
     },
     {
@@ -210,7 +299,10 @@ _SEED_CVES: list[dict[str, Any]] = [
     {
         "cve_id": "CVE-2025-53109",
         "skill_name": "modelcontextprotocol.servers.filesystem",
-        "skill_version": "<0.6.4",
+        "skill_version": "<=0.6.2, >=2025.1.14 <2025.7.1",
+        "package": "@modelcontextprotocol/server-filesystem",
+        "ecosystem": "npm",
+        "affected": ["<=0.6.2", ">=2025.1.14,<2025.7.1"],
         "framework": "mcp",
         "vulnerability_type": "symlink_bypass",
         "severity": "high",
@@ -222,7 +314,7 @@ _SEED_CVES: list[dict[str, Any]] = [
             "create symlinks within allowed directories to access arbitrary files "
             "outside the configured path boundaries."
         ),
-        "remediation": "Upgrade to MCP Filesystem server >=0.6.4; resolve symlinks before access.",
+        "remediation": "Upgrade to MCP Filesystem server >=2025.7.1; resolve symlinks before access.",
         "reported_by": "Cymulate Research",
         "references": [
             "https://nvd.nist.gov/vuln/detail/CVE-2025-53109",
@@ -232,7 +324,10 @@ _SEED_CVES: list[dict[str, Any]] = [
     {
         "cve_id": "CVE-2025-53110",
         "skill_name": "modelcontextprotocol.servers.filesystem",
-        "skill_version": "<0.6.4",
+        "skill_version": "<=0.6.2, >=2025.1.14 <2025.7.1",
+        "package": "@modelcontextprotocol/server-filesystem",
+        "ecosystem": "npm",
+        "affected": ["<=0.6.2", ">=2025.1.14,<2025.7.1"],
         "framework": "mcp",
         "vulnerability_type": "path_traversal",
         "severity": "high",
@@ -244,7 +339,7 @@ _SEED_CVES: list[dict[str, Any]] = [
             "prefix matching. Allows access to sibling directories when the "
             "path prefix collides with an allowed directory name."
         ),
-        "remediation": "Upgrade to MCP Filesystem server >=0.6.4; use canonical path validation.",
+        "remediation": "Upgrade to MCP Filesystem server >=2025.7.1; use canonical path validation.",
         "reported_by": "Cymulate Research",
         "references": [
             "https://nvd.nist.gov/vuln/detail/CVE-2025-53110",
@@ -254,7 +349,10 @@ _SEED_CVES: list[dict[str, Any]] = [
     {
         "cve_id": "CVE-2025-68145",
         "skill_name": "modelcontextprotocol.servers.git",
-        "skill_version": "<2025.12.17",
+        "skill_version": "<2025.12.18",
+        "package": "mcp-server-git",
+        "ecosystem": "pypi",
+        "affected": ["<2025.12.18"],
         "framework": "mcp",
         "vulnerability_type": "path_traversal",
         "severity": "medium",
@@ -266,7 +364,7 @@ _SEED_CVES: list[dict[str, Any]] = [
             "the --repository flag. Tool calls can operate on repositories "
             "outside the configured path boundary."
         ),
-        "remediation": "Upgrade to MCP Git server >=2025.12.17.",
+        "remediation": "Upgrade to MCP Git server (mcp-server-git) >=2025.12.18.",
         "reported_by": "GitHub Security Advisory",
         "references": [
             "https://nvd.nist.gov/vuln/detail/CVE-2025-68145",
@@ -355,6 +453,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-77260",
         "skill_name": "mcp_atlassian.upload_attachment",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "path_traversal",
         "severity": "high",
@@ -378,6 +479,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-77248",
         "skill_name": "mcp_atlassian.upload_attachment",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "path_traversal",
         "severity": "high",
@@ -403,6 +507,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-77262",
         "skill_name": "mcp_atlassian.confluence_upload_attachment",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "data_exfiltration",
         "severity": "high",
@@ -425,6 +532,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-77253",
         "skill_name": "mcp_atlassian.upload_attachment",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "path_traversal",
         "severity": "high",
@@ -447,6 +557,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-77246",
         "skill_name": "mcp_atlassian.upload_attachment",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "data_exfiltration",
         "severity": "high",
@@ -469,6 +582,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-73498",
         "skill_name": "mcp_atlassian.confluence_upload_attachment",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "path_traversal",
         "severity": "high",
@@ -491,6 +607,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-77255",
         "skill_name": "mcp_atlassian.jira_update_issue",
         "skill_version": "<0.22.0",
+        "package": "mcp-atlassian",
+        "ecosystem": "pypi",
+        "affected": ["<0.22.0"],
         "framework": "mcp",
         "vulnerability_type": "data_exfiltration",
         "severity": "high",
@@ -512,6 +631,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-116686",
         "skill_name": "mcp.client.ClientSession.call_tool",
         "skill_version": ">=1.10.0 <1.30.0, >=2.0.0 <2.2.0",
+        "package": "mcp",
+        "ecosystem": "pypi",
+        "affected": [">=1.10.0,<1.30.0", ">=2.0.0,<2.2.0"],
         "framework": "mcp",
         "vulnerability_type": "ssrf",
         "severity": "medium",
@@ -533,6 +655,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-104850",
         "skill_name": "modelcontextprotocol.sdk.client.auth",
         "skill_version": ">=1.12.0 <1.31.0 (sdk), >=2.0.0 <2.2.0 (client)",
+        "package": "@modelcontextprotocol/sdk",
+        "ecosystem": "npm",
+        "affected": [">=1.12.0,<1.31.0"],
         "framework": "mcp",
         "vulnerability_type": "credential_theft",
         "severity": "high",
@@ -557,6 +682,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-32871",
         "skill_name": "fastmcp.openapi_provider",
         "skill_version": "<3.2.0",
+        "package": "fastmcp",
+        "ecosystem": "pypi",
+        "affected": ["<3.2.0"],
         "framework": "mcp",
         "vulnerability_type": "ssrf",
         "severity": "critical",
@@ -579,6 +707,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-105697",
         "skill_name": "langflow.mcp.stdio",
         "skill_version": ">=1.1.2 <1.10.3",
+        "package": "langflow",
+        "ecosystem": "pypi",
+        "affected": [">=1.1.2,<1.10.3"],
         "framework": "mcp",
         "vulnerability_type": "command_injection",
         "severity": "critical",
@@ -603,6 +734,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2025-61260",
         "skill_name": "openai.codex.mcp_config",
         "skill_version": "<=0.23.0",
+        "package": "@openai/codex",
+        "ecosystem": "npm",
+        "affected": ["<=0.23.0"],
         "framework": "generic",
         "vulnerability_type": "remote_code_execution",
         "severity": "critical",
@@ -628,6 +762,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-54316",
         "skill_name": "claude_code.WebFetch.huggingface",
         "skill_version": ">=0.2.54 <2.1.163",
+        "package": "@anthropic-ai/claude-code",
+        "ecosystem": "npm",
+        "affected": [">=0.2.54,<2.1.163"],
         "framework": "generic",
         "vulnerability_type": "data_exfiltration",
         "severity": "medium",
@@ -649,6 +786,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-39861",
         "skill_name": "claude_code.sandbox.Write",
         "skill_version": "<2.1.64",
+        "package": "@anthropic-ai/claude-code",
+        "ecosystem": "npm",
+        "affected": ["<2.1.64"],
         "framework": "generic",
         "vulnerability_type": "symlink_bypass",
         "severity": "high",
@@ -670,6 +810,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-88968",
         "skill_name": "claude_code.sandbox.Edit",
         "skill_version": "<2.1.251",
+        "package": "@anthropic-ai/claude-code",
+        "ecosystem": "npm",
+        "affected": ["<2.1.251"],
         "framework": "generic",
         "vulnerability_type": "symlink_bypass",
         "severity": "high",
@@ -691,6 +834,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-55607",
         "skill_name": "claude_code.git_worktree",
         "skill_version": ">=2.1.38 <2.1.163",
+        "package": "@anthropic-ai/claude-code",
+        "ecosystem": "npm",
+        "affected": [">=2.1.38,<2.1.163"],
         "framework": "generic",
         "vulnerability_type": "remote_code_execution",
         "severity": "high",
@@ -712,6 +858,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-40068",
         "skill_name": "claude_code.trust_dialog",
         "skill_version": ">=2.1.63 <2.1.84",
+        "package": "@anthropic-ai/claude-code",
+        "ecosystem": "npm",
+        "affected": [">=2.1.63,<2.1.84"],
         "framework": "generic",
         "vulnerability_type": "remote_code_execution",
         "severity": "high",
@@ -733,6 +882,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-113663",
         "skill_name": "ag2.SandboxShellTool",
         "skill_version": ">=0.13.2 <1.1.1",
+        "package": "ag2",
+        "ecosystem": "pypi",
+        "affected": [">=0.13.2,<1.1.1"],
         "framework": "autogen",
         "vulnerability_type": "command_injection",
         "severity": "high",
@@ -754,6 +906,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-7700",
         "skill_name": "langflow.smart_transform",
         "skill_version": ">=1.3.0 <1.10.3",
+        "package": "langflow",
+        "ecosystem": "pypi",
+        "affected": [">=1.3.0,<1.10.3"],
         "framework": "generic",
         "vulnerability_type": "remote_code_execution",
         "severity": "high",
@@ -774,6 +929,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-59207",
         "skill_name": "n8n.agents.mcp_client",
         "skill_version": "<2.27.4, >=2.28.0 <2.28.1",
+        "package": "n8n",
+        "ecosystem": "npm",
+        "affected": ["<2.27.4", ">=2.28.0,<2.28.1"],
         "framework": "generic",
         "vulnerability_type": "credential_theft",
         "severity": "high",
@@ -794,6 +952,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-65015",
         "skill_name": "n8n.agents.run_node_tool",
         "skill_version": "<2.29.8, >=2.30.0 <2.30.1",
+        "package": "n8n",
+        "ecosystem": "npm",
+        "affected": ["<2.29.8", ">=2.30.0,<2.30.1"],
         "framework": "generic",
         "vulnerability_type": "privilege_escalation",
         "severity": "high",
@@ -815,6 +976,9 @@ _SEED_CVES: list[dict[str, Any]] = [
         "cve_id": "CVE-2026-86996",
         "skill_name": "n8n.agents.workflow_tool",
         "skill_version": "<2.37.7, >=2.38.0 <2.38.2",
+        "package": "n8n",
+        "ecosystem": "npm",
+        "affected": ["<2.37.7", ">=2.38.0,<2.38.2"],
         "framework": "generic",
         "vulnerability_type": "privilege_escalation",
         "severity": "medium",
@@ -1091,8 +1255,8 @@ class SkillCVEDatabase:
 
     def __init__(self, extra_cves: list[SkillCVE] | None = None) -> None:
         self._cves: list[SkillCVE] = [SkillCVE(**data) for data in _SEED_CVES]
-        if extra_cves:
-            self._cves.extend(extra_cves)
+        for cve in extra_cves or []:
+            self._cves.append(_catalogue_entry(cve))
 
     @property
     def all_cves(self) -> list[SkillCVE]:
@@ -1153,7 +1317,11 @@ class SkillCVEDatabase:
         stop = {"a", "an", "the", "of", "in", "for", "to", "and", "or", "is"}
         return {t.lower() for t in tokens if len(t) > 1 and t.lower() not in stop}
 
-    def check_agent(self, capabilities: list[AgentCapability]) -> list[SkillCVE]:
+    def check_agent(
+        self,
+        capabilities: list[AgentCapability],
+        versions: Mapping[tuple[str, str], str] | None = None,
+    ) -> list[SkillCVE]:
         """Check whether an agent uses any tools with known CVEs.
 
         Uses keyword-overlap matching: for each capability, we extract
@@ -1164,8 +1332,15 @@ class SkillCVEDatabase:
         keyword set (minus generic filler like "tool", "tools",
         "wrapper").
 
+        A name match on an entry with ``affected`` ranges is then checked against the package's
+        version in *versions* (``(ecosystem, package)`` to version string): outside every range, it is
+        dropped; inside, it is returned with ``version_status="in_range"``; unknown or
+        unparseable, it is returned with ``version_status="unknown"``, so missing data never
+        drops a match.
+
         Args:
             capabilities: Capabilities discovered for the agent.
+            versions: Known package versions of the agent (none: every version is unknown).
 
         Returns:
             List of matching CVEs sorted by severity.
@@ -1222,8 +1397,10 @@ class SkillCVEDatabase:
                         matched = True
 
                 if matched:
-                    matches.append(cve)
                     seen_ids.add(cve.cve_id)
+                    hit = self._version_check(cve, versions or {})
+                    if hit is not None:
+                        matches.append(hit)
 
         # Sort by severity
         severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -1236,6 +1413,19 @@ class SkillCVEDatabase:
         )
 
         return matches
+
+    @staticmethod
+    def _version_check(cve: SkillCVE, versions: Mapping[tuple[str, str], str]) -> SkillCVE | None:
+        """*cve* marked with its version outcome, or None when the version is outside its ranges."""
+        if not cve.affected:
+            return cve
+        version = cve.installed(versions)
+        inside = cve.affects(version) if version is not None else None
+        if inside is False:
+            logger.info("cve_version_outside", cve_id=cve.cve_id, version=version)
+            return None
+        status = "in_range" if inside else "unknown"
+        return cve.model_copy(update={"version_status": status, "installed_version": version})
 
     def submit_cve(self, cve: SkillCVE) -> str:
         """Submit a new CVE to the local database.
@@ -1251,6 +1441,6 @@ class SkillCVEDatabase:
         if self.get_by_id(cve.cve_id) is not None:
             raise ValueError(f"CVE {cve.cve_id} already exists")
 
-        self._cves.append(cve)
+        self._cves.append(_catalogue_entry(cve))
         logger.info("cve_submitted", cve_id=cve.cve_id, skill_name=cve.skill_name)
         return cve.cve_id
