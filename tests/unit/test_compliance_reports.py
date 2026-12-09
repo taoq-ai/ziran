@@ -1,4 +1,4 @@
-"""Compliance ids on each finding in the JSON, SARIF, HTML and Markdown reports (spec 167)."""
+"""Compliance ids on each finding in the JSON, SARIF, HTML and Markdown reports (spec 168)."""
 
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ def _campaign(*results: dict[str, Any]) -> CampaignResult:
 
 
 def _old(result: AttackResult) -> dict[str, Any]:
-    """A result dict as ziran wrote it before spec 167: no compliance key."""
+    """A result dict as ziran wrote it before spec 168: no compliance key."""
     data = result.model_dump(mode="json")
     del data["compliance"]
     return data

@@ -1183,7 +1183,7 @@ class AttackResult(BaseModel):
 
     @computed_field(  # type: ignore[prop-decorator]
         description="NIST AI RMF, EU AI Act and ISO/IEC 42001 ids this result is evidence toward, "
-        "derived from its OWASP ids (spec 167); never a conformity claim"
+        "derived from its OWASP ids (spec 168); never a conformity claim"
     )
     @property
     def compliance(self) -> dict[str, list[str]]:

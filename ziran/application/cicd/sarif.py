@@ -477,7 +477,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             chains.append(chain)
             continue
         stored: dict[str, Any] = {}
-        if "compliance" in props:  # spec 167: back as written, so a rewrite keeps it
+        if "compliance" in props:  # spec 168: back as written, so a rewrite keeps it
             try:
                 stored["compliance"] = checked_ids(props["compliance"])
             except ValueError as e:
@@ -624,7 +624,7 @@ def _build_result(
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level
-    if "compliance" in ar:  # spec 167; a result saved before it has none and gains none
+    if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
         sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
     if evidence:

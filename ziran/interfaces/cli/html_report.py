@@ -682,7 +682,7 @@ def _build_owasp_html(
 
 
 def _build_compliance_html(attack_results: list[dict[str, Any]]) -> str:
-    """One table per framework: each id with its vectors tested and findings (spec 167)."""
+    """One table per framework: each id with its vectors tested and findings (spec 168)."""
     tables, older = compliance_tables(attack_results)
     if not any(tables.values()):
         return ""

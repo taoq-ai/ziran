@@ -148,7 +148,7 @@ COMPLIANCE_INTRO = (
 
 
 def compliance_older_note(count: int) -> str:
-    """The mark on ids derived for results saved before spec 167 stored them."""
+    """The mark on ids derived for results saved before spec 168 stored them."""
     return (
         f"{count} result(s) were saved before ziran stored these ids, so their ids are derived "
         "from their OWASP ids. A result saved before the OWASP 2025 ids "
@@ -159,7 +159,7 @@ def compliance_older_note(count: int) -> str:
 def compliance_tables(
     attack_results: list[dict[str, Any]],
 ) -> tuple[dict[str, list[tuple[str, int, int]]], int]:
-    """Per framework key, each id with its vectors tested and vectors found (spec 167), and how
+    """Per framework key, each id with its vectors tested and vectors found (spec 168), and how
     many results had no stored ``compliance`` and so took ids derived from their OWASP ids.
 
     Unmeasured results tested nothing and count nowhere.

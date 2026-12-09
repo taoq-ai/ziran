@@ -466,7 +466,7 @@ def natural_key(text: str) -> list[str | int]:
 
 
 def framework_ids(owasp_ids: Iterable[str]) -> dict[str, list[str]]:
-    """Per framework key, the ids a finding under *owasp_ids* is evidence toward (spec 167).
+    """Per framework key, the ids a finding under *owasp_ids* is evidence toward (spec 168).
 
     Raises:
         ValueError: an id is not an OWASP LLM 2025 or OWASP Agentic id.
@@ -479,7 +479,7 @@ def framework_ids(owasp_ids: Iterable[str]) -> dict[str, list[str]]:
 
 
 def checked_ids(value: object) -> dict[str, list[str]]:
-    """A stored ``compliance`` value, shaped as ``framework_ids`` gives it (spec 167).
+    """A stored ``compliance`` value, shaped as ``framework_ids`` gives it (spec 168).
 
     Raises:
         ValueError: not a mapping of exactly the three framework keys to lists of known ids.
