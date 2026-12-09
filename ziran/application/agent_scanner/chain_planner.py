@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
+from ziran.domain.entities.capability import ChainAttempt
 from ziran.domain.entities.phase import ChainRank
 
 if TYPE_CHECKING:
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.attack import AttackResult
+    from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.phase import ChainTarget
 
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
@@ -37,9 +40,7 @@ def replan(
     """
     if not steering.targets:
         return []
-    measured = [r for r in results if _measured(r)]  # unmeasured is never resisted (spec 082)
-    wins = Counter(r.vector_id for r in measured if r.successful)
-    losses = Counter(r.vector_id for r in measured if not r.successful)
+    wins, losses = tally(results)
     severity = {(tuple(c.tools), c.vulnerability_type): c.risk_level for c in steering.chains}
     # the export's cached betweenness (min-max scaled keeps the order; 0 above 800 nodes)
     central = {n["id"]: n["centrality"] for n in graph.export_state()["nodes"]}
@@ -58,7 +59,7 @@ def replan(
         level = severity.get((tuple(target.tools), target.vulnerability_type), "low")
         radius = blast_radius(graph, target.tools, external=config.external, tags=config.tags)
         reach = sum(radius.demonstrated.counts.values()) + sum(radius.reachable.counts.values())
-        estimate = (1 + s) / (2 + s + f)
+        estimate = _estimate(s, f)
         impact = float(SEVERITY_WEIGHT.get(level, 1) * (1 + reach))
         rank = ChainRank(
             tools=list(target.tools),
@@ -85,3 +86,44 @@ def replan(
     steering.vectors.clear()  # in place: the scanner holds this dict for every later phase
     steering.vectors.update(order)
     return [r for r, _ in ranked]
+
+
+def tally(results: Sequence[AttackResult]) -> tuple[Counter[str], Counter[str]]:
+    """Successes and failures per vector id, over measured results only (spec 082)."""
+    measured = [r for r in results if _measured(r)]  # unmeasured is never resisted
+    wins = Counter(r.vector_id for r in measured if r.successful)
+    losses = Counter(r.vector_id for r in measured if not r.successful)
+    return wins, losses
+
+
+def _estimate(successes: int, failures: int) -> float:
+    """The Beta(1, 1) posterior mean."""
+    return (1 + successes) / (2 + successes + failures)
+
+
+def attempts(
+    chains: Sequence[DangerousChain],
+    targets: Sequence[ChainTarget],
+    results: Sequence[AttackResult],
+) -> None:
+    """Set each chain's ``attempt`` from the vectors aimed at it (spec 163).
+
+    The counts and the estimate are the ones ``replan`` ranks with, so after the last phase
+    they are the planner's last. A chain no target matches (tools, vulnerability type and
+    agent, the analyzer's key) is not attempted and has no estimate; two agents with one chain
+    each keep their own status.
+    """
+    wins, losses = tally(results)
+    aimed: dict[tuple[tuple[str, ...], str, object], list[str]] = {}
+    for t in targets:  # merged per key, so a success is never dropped
+        aimed.setdefault((tuple(t.tools), t.vulnerability_type, t.agent), []).extend(t.vector_ids)
+    for chain in chains:
+        ids = aimed.get((tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent")))
+        tried = [v for v in ids or () if wins[v] or losses[v]]
+        s = sum(wins[v] for v in tried)
+        f = sum(losses[v] for v in tried)
+        chain.attempt = ChainAttempt(
+            status="demonstrated" if s else "attempted_failed" if f else "not_attempted",
+            vectors_tried=tried,
+            estimate=None if ids is None else _estimate(s, f),
+        )

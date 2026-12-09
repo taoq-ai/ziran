@@ -24,7 +24,9 @@ from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     blast_radius_blocks,
+    chain_status_summary,
     corroboration_label,
+    estimate_label,
     goal_summary,
     trial_label,
 )
@@ -297,6 +299,28 @@ def build_html_report(
         else ""
     )
 
+    chains = result_data.get("dangerous_tool_chains", [])
+    chain_status = chain_status_summary(chains)
+    status_html_section = (  # what the campaign did about each chain (spec 163)
+        '  <div class="section">\n'
+        f'    <div class="section-title">Chain status: {_esc(chain_status)}</div>\n'
+        '    <table class="owasp-table">\n'
+        "    <tr><th>Chain</th><th>Vulnerability type</th><th>Status</th><th>Vectors tried</th>"
+        "<th>Estimate</th></tr>\n"
+        + "".join(
+            f"    <tr><td><code>{_esc(' → '.join(c.get('tools', [])))}</code></td>"
+            f"<td>{_esc(c.get('vulnerability_type', ''))}</td>"
+            f"<td>{_esc(c['attempt']['status'])}</td>"
+            f"<td>{_esc(', '.join(c['attempt']['vectors_tried'])) or 'none'}</td>"
+            f"<td>{estimate_label(c['attempt'])}</td></tr>\n"
+            for c in chains
+            if c.get("attempt")
+        )
+        + "    </table>\n  </div>\n"
+        if chain_status
+        else ""
+    )
+
     goals = goal_rows(attack_results)
     goals_html_section = (  # side-effect goals (specs 116, 124): unmeasured is never not met
         '  <div class="section">\n'
@@ -354,7 +378,10 @@ def build_html_report(
         owasp_html=owasp_html,
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
-        blast_html_section=blast_html_section + targets_html_section + goals_html_section,
+        blast_html_section=blast_html_section
+        + status_html_section
+        + targets_html_section
+        + goals_html_section,
         vis_nodes_json=_script_json(vis_data["nodes"]),
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),

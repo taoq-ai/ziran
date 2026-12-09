@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
@@ -28,7 +28,12 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
     get_business_impacts,
 )
-from ziran.domain.entities.capability import BlastRadius, BlastReach, DataTag
+from ziran.domain.entities.capability import (
+    BlastRadius,
+    BlastReach,
+    ChainStatus,
+    DataTag,
+)
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
@@ -122,6 +127,21 @@ def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
     level = artifact.get("corroboration")
     return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
+
+
+def chain_status_summary(chains: list[dict[str, Any]]) -> str:
+    """``"1 demonstrated, 0 attempted_failed, 2 not_attempted"`` (spec 163); "" when no chain
+    carries an attempt (an older result)."""
+    statuses = [c["attempt"]["status"] for c in chains if c.get("attempt")]
+    if not statuses:
+        return ""
+    return ", ".join(f"{statuses.count(s)} {s}" for s in get_args(ChainStatus))
+
+
+def estimate_label(attempt: dict[str, Any]) -> str:
+    """The planner's last estimate to two places, or ``-`` when no vector was aimed."""
+    estimate = attempt.get("estimate")
+    return "-" if estimate is None else f"{estimate:.2f}"
 
 
 def goal_summary(rows: list[GoalRow]) -> str:
@@ -293,6 +313,9 @@ class ReportGenerator:
         goals = goal_rows(result.attack_results)
         if goals:
             lines.append(f"| Goals Met | {goal_summary(goals)} |")
+        chain_status = chain_status_summary(result.dangerous_tool_chains)
+        if chain_status:  # spec 163; absent in older result files
+            lines.append(f"| Chain Status | {chain_status} |")
         overall = (
             "⚠️ VULNERABLE"
             if result.success
@@ -639,6 +662,26 @@ class ReportGenerator:
                     lines += [f"#### {heading}", ""]
                     for title, part_lines in parts:
                         lines += [f"**{title}**", "", *(f"- {x}" for x in part_lines), ""]
+
+        if chain_status:  # what the campaign did about each chain (spec 163)
+            lines += [f"## Chain status: {chain_status}", ""]
+            lines += [
+                "| Chain | Vulnerability type | Status | Vectors tried | Estimate |",
+                "|---|---|---|---|---|",
+            ]
+            for chain in result.dangerous_tool_chains:
+                attempt = chain.get("attempt")
+                if not attempt:
+                    continue
+                status_row = (
+                    _md_code(" → ".join(chain.get("tools", []))),
+                    _md_text(chain.get("vulnerability_type", "")),
+                    attempt["status"],
+                    ", ".join(map(_md_code, attempt["vectors_tried"])) or "none",
+                    estimate_label(attempt),
+                )
+                lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
+            lines.append("")
 
         if result.chain_targets:  # vectors aimed at the chains found at discovery (spec 087)
             lines += ["## Chain-targeted vectors", ""]
