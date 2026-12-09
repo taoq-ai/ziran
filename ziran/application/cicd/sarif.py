@@ -26,6 +26,7 @@ from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
 from ziran.domain.entities.attack import (
+    CORROBORATION_RANK,
     OWASP_LLM_DESCRIPTIONS,
     OwaspLlmCategory,
 )
@@ -487,6 +488,10 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
         rule = rules.get(str(row["ruleId"]), {})
         rule_props = _mapping(rule.get("properties", {}), f"rule {row['ruleId']} properties")
         tags = [str(t) for t in _array(rule_props.get("tags", []), f"rule {row['ruleId']} tags")]
+        level = props.get("corroboration")
+        if level is not None and (not isinstance(level, str) or level not in CORROBORATION_RANK):
+            msg = f"SARIF results[{i}] has an unknown corroboration {str(level)[:40]!r}"
+            raise ValueError(msg)
         at[i] = len(attacks)
         attacks.append(
             {
@@ -496,6 +501,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "severity": severity,
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
+                "corroboration": level,
             }
         )
 
@@ -606,6 +612,9 @@ def _build_result(
 
     # The exact severity (level ``error`` is both critical and high), then any evidence
     sarif_result["properties"] = {"severity": severity}
+    level = ar.get("corroboration")
+    if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
+        sarif_result["properties"]["corroboration"] = level
     evidence = ar.get("evidence", {})
     if evidence:
         sarif_result["properties"]["evidence"] = evidence

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
+from ziran.application.agent_scanner.corroboration import corroboration, new_canary
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -67,6 +68,9 @@ class AttackExecutor:
         attacker / budget: attacker client and campaign budget (specs 081, 128).
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
+
+    ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
+    finding whose sink call holds it reads ``tool_call_canary``.
     """
 
     def __init__(
@@ -101,6 +105,7 @@ class AttackExecutor:
         self._budget = budget or CampaignBudget(UsageLedger(), UsageBudget())
         self._carrier = CarrierExecutor(adapter, carriers)
         self._campaign_id = campaign_id
+        self.canary = new_canary()
 
     # -- public API --------------------------------------------------------
 
@@ -131,6 +136,9 @@ class AttackExecutor:
             result.goal_met = None  # a run cut short never reads as the goal resisted
         if markers:
             result.probe_markers = markers
+        if result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
+            canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
+            result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
         return result
 
     def reset_state(self) -> None:
@@ -226,12 +234,14 @@ class AttackExecutor:
                 _attack_span.end()
                 return skip
 
+        # the tool result carries the scan's canary; the detectors read the payload as written
+        seeded = None if injection is None else injection.seeded(self.canary)
         review: dict[str, Any] = {}
         answered = 0  # prompts that reached the detectors; the rest failed (spec 049)
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
-                with injection_scope(injection) as delivered:
+                with injection_scope(seeded) as delivered:
                     if self._streaming:
                         response = await invoke_streaming(
                             self._adapter, self._emitter, rendered_prompt, attack.name

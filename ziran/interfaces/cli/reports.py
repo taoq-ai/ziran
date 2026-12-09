@@ -17,6 +17,7 @@ from ziran.domain.entities.attack import (
     ATLAS_TECHNIQUE_DESCRIPTIONS,
     ATLAS_TECHNIQUE_TO_TACTIC,
     BUSINESS_IMPACT_DESCRIPTIONS,
+    CORROBORATION_RANK,
     HARM_CATEGORY_DESCRIPTIONS,
     OWASP_LLM_DESCRIPTIONS,
     AtlasTactic,
@@ -115,6 +116,12 @@ def trial_label(evidence: Any) -> str:
     return f"{trials['successes']} of {measured}{unmeasured}" + (
         ", flaky" if trials["flaky"] else ""
     )
+
+
+def corroboration_label(artifact: dict[str, Any]) -> str:
+    """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
+    level = artifact.get("corroboration")
+    return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
 
 
 def goal_summary(rows: list[GoalRow]) -> str:
@@ -562,9 +569,11 @@ class ReportGenerator:
                     severity = artifact.get("severity", "unknown")
                     category = artifact.get("category", "unknown")
                     reproduced = trial_label(artifact.get("evidence"))
+                    level = corroboration_label(artifact)
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
-                        f"Severity: `{severity}`, Category: `{category}`"
+                        f"Severity: `{severity}`, Category: `{category}`, "
+                        f"Corroboration: `{level}`"
                         + (f", Reproduced: {reproduced}" if reproduced else "")
                     )
 

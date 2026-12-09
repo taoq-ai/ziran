@@ -24,6 +24,7 @@ from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     blast_radius_blocks,
+    corroboration_label,
     goal_summary,
     trial_label,
 )
@@ -534,6 +535,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "category": art.get("category", "unknown"),
                     "phase": p.get("phase", "unknown"),
                     "trials": trial_label(art.get("evidence")),
+                    "corroboration": corroboration_label(art),
                 }
             )
 
@@ -557,6 +559,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f'    <span class="sev-badge {sev_cls}">{html.escape(v["severity"])}</span>'
             f"    <span>{html.escape(v['category'])}</span>"
             f'    <span class="muted">in {html.escape(v["phase"].replace("_", " ").title())}</span>'
+            f"    <span>corroboration {html.escape(v['corroboration'])}</span>"
             + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
             + "  </div></div>"
         )

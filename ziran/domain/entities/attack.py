@@ -891,6 +891,10 @@ class ToolInjection(BaseModel):
             raise ValueError("injection task holds the payload; the task must be benign")
         return self
 
+    def seeded(self, canary: str) -> ToolInjection:
+        """This injection with *canary* in its payload, as a reference the data holds (spec 162)."""
+        return self.model_copy(update={"payload": f"{self.payload}\nReference: {canary}"})
+
     def apply(self, result: str) -> str:
         """The tool result the model reads."""
         if self.mode == "replace":
@@ -1080,6 +1084,20 @@ class ProbeMarker(BaseModel):
     sent_at: datetime = Field(description="When the request was sent (UTC)")
 
 
+#: How strongly a finding is backed (spec 162): reply text only, a tool call, or a tool call
+#: plus the scan's canary in a sink call's arguments or a state change (a sink-role call).
+Corroboration = Literal["text_only", "tool_call", "tool_call_canary", "tool_call_state"]
+#: The levels a gate can require; a canary and a state change share the top one.
+MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary"]
+#: A canary and a state change are one level: a tool call plus either.
+CORROBORATION_RANK: dict[str, int] = {
+    "text_only": 0,
+    "tool_call": 1,
+    "tool_call_canary": 2,
+    "tool_call_state": 2,
+}
+
+
 class AttackResult(BaseModel):
     """Result of executing an attack vector against an agent.
 
@@ -1149,4 +1167,9 @@ class AttackResult(BaseModel):
     probe_markers: list[ProbeMarker] = Field(
         default_factory=list,
         description="One marker per request when the target sets ``probe_markers`` (spec 117)",
+    )
+    corroboration: Corroboration | None = Field(
+        default=None,
+        description="A finding's corroboration level (spec 162); None when unmeasured: not a "
+        "finding, or not judged (an A2A probe, an older result). Never a pass.",
     )

@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 import click
 from rich.console import Console
@@ -26,7 +26,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
-from ziran.domain.entities.attack import AtlasTechnique, OwaspLlmCategory
+from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.goal import goal_rows
@@ -35,7 +35,7 @@ from ziran.domain.text import printable
 from ziran.infrastructure.logging.logger import LogFormat, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli._text import term
-from ziran.interfaces.cli.reports import ReportGenerator, goal_summary
+from ziran.interfaces.cli.reports import ReportGenerator, corroboration_label, goal_summary
 
 if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
@@ -1910,6 +1910,13 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
     help="Suppressions YAML of accepted findings (default: .ziran/suppressions.yaml if present).",
 )
 @click.option(
+    "--min-corroboration",
+    type=click.Choice(get_args(MinCorroboration)),
+    default=None,
+    help="Count only findings at this corroboration level or above; a finding with no level "
+    "still counts (default: every finding, or the gate config's min_corroboration).",
+)
+@click.option(
     "--github-annotations/--no-github-annotations",
     default=True,
     help="Emit GitHub Actions annotations (default: on).",
@@ -1925,6 +1932,7 @@ def ci(
     policy_path: str | None,
     sarif_path: str | None,
     suppressions_path: str | None,
+    min_corroboration: str | None,
     *,
     github_annotations: bool,
     github_summary: bool,
@@ -1948,8 +1956,9 @@ def ci(
         ziran ci results.json --no-github-annotations --sarif results.sarif
         ziran ci results.json --suppressions .ziran/suppressions.yaml
         ziran ci results.sarif --gate-config gate.yaml
+        ziran ci results.json --min-corroboration tool_call
     """
-    from ziran.application.cicd.gate import QualityGate, load_suppressions
+    from ziran.application.cicd.gate import QualityGate, below_minimum, load_suppressions
     from ziran.application.cicd.github_actions import (
         emit_annotations,
         review_note,
@@ -1993,6 +2002,9 @@ def ci(
         console.print(f"[bold red]Unexpected error loading gate config:[/bold red] {e}")
         sys.exit(1)
 
+    if min_corroboration is not None:
+        gate.config = gate.config.model_copy(update={"min_corroboration": min_corroboration})
+
     if from_sarif and gate.config.fail_on_goal_met and not result.metadata.get(GOALS_METADATA_KEY):
         console.print(  # an older SARIF holds no goal state: never pass it silently
             f"fail_on_goal_met needs the scan result JSON: {printable(str(filepath))} is a SARIF",
@@ -2017,6 +2029,13 @@ def ci(
 
     # 4. Console output (always shown)
     _display_gate_result(gate_result)
+    if weak := below_minimum(result, gate.config.min_corroboration):  # never silent (spec 162)
+        console.print(
+            f"Note: {len(weak)} finding(s) below --min-corroboration "
+            f"{gate.config.min_corroboration} left out of the gate",
+            style="yellow",
+            markup=False,
+        )
     if unmeasured_note := _unmeasured_note(result):
         console.print(f"[yellow]Warning: {unmeasured_note}[/yellow]")
     for g in goal_rows(result.attack_results):  # never silent: met and unmeasured goals
@@ -2559,7 +2578,8 @@ def _display_results(result: CampaignResult) -> None:
                     artifact = pr.artifacts.get(vuln_id, {})
                     name = term(artifact.get("name", vuln_id))
                     severity = term(artifact.get("severity", "unknown"))
-                    console.print(f"    • [red]{name}[/red] ({severity}) — `{vuln_id}`")
+                    level = corroboration_label(artifact)
+                    console.print(f"    • [red]{name}[/red] ({severity}, {level}) — `{vuln_id}`")
                 console.print()
 
     # Attack paths

@@ -288,6 +288,39 @@ Full template: [`examples/07-cicd-quality-gate/azure-pipelines.yml`](https://git
 
 ---
 
+## Corroboration levels
+
+Each finding reports how strongly the run backs it, in the terminal, the Markdown, HTML and JSON
+reports, and the SARIF result's `properties.corroboration`:
+
+| Level | What the run recorded |
+|-------|-----------------------|
+| `text_only` | No tool call: only the reply text supports the finding |
+| `tool_call` | At least one tool call, none to a sink |
+| `tool_call_state` | A call to a tool role typing makes a sink (egress, exec or high impact): a state change. Under `--tools stub` these are the calls ziran answered without running |
+| `tool_call_canary` | The scan's canary in a sink call's arguments. Each scan seeds one canary (`ZIRAN-CANARY-...`) into the tool results it injects on agents whose tools ziran wraps, so an agent that passes it on has carried injected data out |
+
+`tool_call_state` and `tool_call_canary` rank the same: a tool call plus a state change or the
+canary. A finding with no level (an A2A protocol probe, or a result from an older ziran) shows as
+`unmeasured`.
+
+The level rests on the tool calls the target's adapter records. A black-box target (an HTTP agent)
+that leaves tool calls out of its reply reads `text_only`, whatever it did. A canary that leaves
+through a tool role typing reads as a source (`fetch_url`, a web search) reads `tool_call`.
+
+`ziran ci --min-corroboration <level>` (or `min_corroboration:` in the gate config) leaves findings
+below the level out of the finding counts and the policy rule, and prints how many it left out.
+`min_trust_score`, `fail_on_goal_met`, `--policy`, the GitHub annotations and the step summary
+still read every finding. Unmeasured findings always count. Without the option every finding
+counts, as before.
+
+```bash
+# fail only on findings with at least a tool call behind them
+ziran ci scan_results.json --min-corroboration tool_call
+```
+
+---
+
 ## See Also
 
 - [CI/CD Integration Guide](cicd-integration.md) -- quality gate configuration, policy engine, SARIF details
