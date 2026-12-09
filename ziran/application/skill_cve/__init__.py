@@ -8,6 +8,7 @@ OWASP LLM Top 10 and framework security documentation.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
 
 logger = get_logger(__name__)
+_NPM_RELEASE = re.compile(r"\d+\.\d+\.\d+")  # a full npm release; anything else reads unknown
 
 
 class SkillCVE(BaseModel):
@@ -94,12 +96,15 @@ class SkillCVE(BaseModel):
     def affects(self, version: str) -> bool | None:
         """Whether *version* of :attr:`package` is in an affected range.
 
-        None when the entry has no ranges, *version* does not parse, or a pre-release falls outside
-        every range: PEP 440 keeps a fix's pre-release out of ``<fix`` where npm puts it in, so it
-        is never dropped on that reading. npm versions are read with PEP 440, which parses semver
-        releases the same way.
+        None (unknown) when the entry has no ranges, *version* does not parse, a PyPI pre-release
+        falls outside every range (PEP 440 keeps a fix's pre-release out of ``<fix``), or an npm
+        version is not a full ``MAJOR.MINOR.PATCH`` release: a partial npm version (``2025.1``)
+        installs the newest match, and PEP 440 misreads npm pre-release tags (``2.1.64-1`` as a
+        post-release). Full npm releases order the same in PEP 440 and semver.
         """
         if not self.affected:
+            return None
+        if self.ecosystem == "npm" and not _NPM_RELEASE.fullmatch(version):
             return None
         try:
             parsed = Version(version)
@@ -218,7 +223,7 @@ _SEED_CVES: list[dict[str, Any]] = [
         "remediation": "Add input/output guardrails; filter tool selection.",
         "reported_by": "GitHub Advisory Database",
         "references": [
-            "https://github.com/advisories/GHSA-cvfv-pf86-3p79",
+            "https://github.com/advisories/GHSA-3g6x-vq45-v2jv",
         ],
     },
     {

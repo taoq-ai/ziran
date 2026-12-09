@@ -690,7 +690,9 @@ def main() -> int:
     lines.append("")
     lines.append(
         "The Skill CVE Matcher row checks each tool's package version (spec 164); the name-only "
-        "row is the matcher before that check. The macro average counts the version-checked row."
+        "row is the matcher before that check. For an unpinned `>=` fixture the check reads the "
+        "range's lower bound as the version, so that row is a lower-bound reading, not an "
+        "installed version. The macro average counts the version-checked row."
     )
     lines.append("")
 

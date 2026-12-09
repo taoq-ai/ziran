@@ -409,6 +409,29 @@ class TestCveVersions:
             "(affected: <0.22.0); not confirmed."
         )
 
+    def test_partial_npm_pin_keeps_the_cve(self, tmp_path: Path) -> None:
+        server = {
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.1"],
+        }
+        bom = _plugin(tmp_path, {"filesystem": server}, "mcp__filesystem__read_file")
+        vulns = {v["id"]: v for v in bom["vulnerabilities"]}
+        for cve_id in ("CVE-2025-53109", "CVE-2025-53110"):
+            assert "version '2025.1' could not be compared" in vulns[cve_id]["analysis"]["detail"]
+
+    @pytest.mark.parametrize(("pin", "listed"), [("0.22.0", False), ("0.21.0", True)])
+    def test_skill_reads_the_pins(self, tmp_path: Path, pin: str, listed: bool) -> None:
+        folder = tmp_path / "skills" / "up"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            f"---\nname: up\nallowed-tools: {ATLASSIAN_TOOL}\n---\nb\n"
+        )
+        bom = _plugin(
+            tmp_path, {"atlassian": {"command": "uvx", "args": [f"mcp-atlassian=={pin}"]}}
+        )
+        affects = {v["id"]: v["affects"] for v in bom["vulnerabilities"]}
+        assert ({"ref": "skill:p/up"} in affects.get("CVE-2026-77260", [])) is listed
+
     def test_two_pins_of_one_package_are_unknown(self, tmp_path: Path) -> None:
         pins = (("atlassian", "mcp-atlassian==0.22.0"), ("old", "mcp-atlassian==0.21.0"))
         vuln = self._vulns(tmp_path, *pins)["CVE-2026-77260"]
@@ -821,6 +844,29 @@ class TestScanBom:
         assert run.exit_code == 0, run.output
         ids = {v["id"] for v in json.loads(out.read_text(encoding="utf-8"))["vulnerabilities"]}
         assert ("CVE-2026-77260" in ids) is listed
+
+    def test_bedrock_scan_reads_no_installed_versions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import MagicMock
+
+        from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+        from ziran.domain.entities.capability import AgentCapability, CapabilityType
+
+        scanner_cls, args = self._local_scan(tmp_path, monkeypatch)
+        args[args.index("langchain")] = "bedrock"  # action groups run on AWS, not here
+        graph = AttackKnowledgeGraph()
+        cap = AgentCapability(id=ATLASSIAN_TOOL, name=ATLASSIAN_TOOL, type=CapabilityType.TOOL)
+        graph.add_capability(cap.id, cap)
+        scanner_cls.return_value.graph = graph
+        installed = MagicMock(return_value={"mcp-atlassian": "0.22.0"})
+        monkeypatch.setattr("ziran.application.aibom.installed_versions", installed)
+        out = tmp_path / "b.json"
+        run = CliRunner().invoke(cli, [*args, "--aibom", str(out)])
+        assert run.exit_code == 0, run.output
+        installed.assert_not_called()
+        ids = {v["id"] for v in json.loads(out.read_text(encoding="utf-8"))["vulnerabilities"]}
+        assert "CVE-2026-77260" in ids
 
     def test_scan_dry_run_writes_no_bom(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

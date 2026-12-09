@@ -904,8 +904,15 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
-            in_process=not has_remote,
+            in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
         )
+
+
+# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
+# agent's (spec 164). bedrock is built from a config and runs on AWS.
+_IN_PROCESS_FRAMEWORKS = frozenset(
+    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
+)
 
 
 def _write_scan_aibom(

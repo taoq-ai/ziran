@@ -64,8 +64,9 @@ For a name match on an entry with ranges:
 
 - a known version outside every range drops the match;
 - a known version inside a range returns it with `version_status="in_range"`;
-- an unknown version, one that does not parse (`latest`, `^0.21.0`), or a pre-release outside every
-  range returns it with `version_status="unknown"` and `installed_version` as given.
+- an unknown version, one that does not parse (`latest`, `^0.21.0`), a PyPI pre-release outside
+  every range, or an npm version that is not a full `MAJOR.MINOR.PATCH` release (`2025.1`,
+  `2.1.64-1`) returns it with `version_status="unknown"` and `installed_version` as given.
 
 A missing or unparseable version never drops a match. Design risks and entries without ranges
 match by name as before. CVE-2025-46059 has no range: NVD lists it as disputed with no affected

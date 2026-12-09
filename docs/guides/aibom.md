@@ -48,8 +48,9 @@ A CVE match is a match on the tool's name, so it stays in triage until someone c
 When the entry lists affected versions, the package's version decides (spec 164): a version
 outside every range drops the match, and `analysis.detail` says whether the version is in the
 affected range or unknown. Versions come from a server's runner pin (`uvx pkg==1.2.3`); a
-`ziran scan` of an in-process target also reads the installed PyPI packages; a remote target has
-none. A missing or unparseable version never drops a match.
+`ziran scan` of an in-process framework also reads the installed PyPI packages; `bedrock` and
+remote targets have none. A partial npm pin (`@2025.1`) installs the newest match, so it reads
+unknown. A missing or unparseable version never drops a match.
 Datasets and model weights are out of scope.
 
 ## What never reaches the BOM

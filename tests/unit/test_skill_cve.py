@@ -559,7 +559,7 @@ BOUNDARY: dict[str, tuple[str, str, list[tuple[str, bool]]]] = {
         [("2.37.6", True), ("2.37.7", False), ("2.38.1", True), ("2.38.2", False)],
     ),
 }
-# Disputed, and its advisory (GHSA-cvfv-pf86-3p79) is not readable: no range to check against.
+# Disputed; its advisory (GHSA-3g6x-vq45-v2jv, unreviewed) names no package or range.
 NO_ADVISORY_RANGE = {"CVE-2025-46059"}
 
 
@@ -591,8 +591,44 @@ class TestAffectedVersions:
     def test_pre_release_of_the_fix_is_unknown_not_dropped(self, db: SkillCVEDatabase) -> None:
         cve = db.get_by_id("CVE-2026-39861")
         assert cve is not None
-        assert cve.affects("2.1.63-beta.1") is True  # npm pre-release inside the range
+        assert cve.affects("2.1.63-beta.1") is None  # npm: only a full release is compared
         assert cve.affects("2.1.64-beta.1") is None  # PEP 440 puts it outside <2.1.64
+
+    @pytest.mark.parametrize(
+        ("cve_id", "version"),
+        [
+            # a partial npm version is a range: npx installs the newest match (security-c6e3693)
+            ("CVE-2025-53109", "2025.1"),
+            ("CVE-2025-53110", "2025.1"),
+            ("CVE-2025-53109", "2025"),
+            ("CVE-2026-54316", "0"),
+            ("CVE-2026-54316", "0.2"),
+            # PEP 440 reads these as post-releases; npm orders them before the release
+            ("CVE-2026-39861", "2.1.64-0"),
+            ("CVE-2026-39861", "2.1.64-1"),
+            ("CVE-2026-39861", "2.1.64-post.1"),
+            ("CVE-2026-39861", "2.1.64-rev.2"),
+            ("CVE-2026-39861", "2.1.64-r1"),
+            ("CVE-2025-61260", "0.23.0-1"),
+            ("CVE-2026-39861", "v2.1.64"),
+            ("CVE-2026-39861", "2.1.64+build.1"),
+            ("CVE-2026-39861", "latest"),
+        ],
+    )
+    def test_npm_reads_only_a_full_release(
+        self, db: SkillCVEDatabase, cve_id: str, version: str
+    ) -> None:
+        cve = db.get_by_id(cve_id)
+        assert cve is not None
+        assert cve.ecosystem == "npm"
+        assert cve.affects(version) is None
+
+    def test_npm_partial_pin_keeps_the_match(self, db: SkillCVEDatabase) -> None:
+        cap = _cap("read_file", "MCP filesystem server read_file tool.")
+        pins = {"@modelcontextprotocol/server-filesystem": "2025.1"}
+        found = {c.cve_id: c for c in db.check_agent([cap], versions=pins)}
+        assert found["CVE-2025-53109"].version_status == "unknown"
+        assert found["CVE-2025-53109"].installed_version == "2025.1"
 
     def test_entry_without_ranges_checks_nothing(self, db: SkillCVEDatabase) -> None:
         cve = db.get_by_id("DESIGN-RISK-001")
@@ -702,6 +738,15 @@ class TestGroundTruthVersions:
 
         tools = [AgentToolConfig(id=p, name=p, package=p) for p in ("x==1.0", "x==2.0", "y==3")]
         assert _tool_versions(tools) == {"y": "3"}
+
+    def test_version_check_moves_the_benchmark_row(self) -> None:
+        from benchmarks.ground_truth.run import benchmark_skill_cve, load_agents
+
+        agents = load_agents()
+        before = benchmark_skill_cve(agents, versions=False)
+        after = benchmark_skill_cve(agents)
+        assert (before.tp, before.fn) == (after.tp, after.fn)
+        assert after.fp < before.fp
 
     def test_safe_atlassian_agent_reads_its_lower_bound(self) -> None:
         from benchmarks.ground_truth.run import _tool_versions, load_agents

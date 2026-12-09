@@ -1,6 +1,6 @@
 # Ground Truth Benchmark Results
 
-**Date:** 2026-12-09 12:48:31 UTC
+**Date:** 2026-12-09 13:15:57 UTC
 **Dataset:** 30 agents, 64 scenarios (34 TP, 30 TN)
 
 ## Summary
@@ -14,5 +14,5 @@
 | Scenario Verdict | 34 | 3 | 0 | 91.9% | 100.0% | 95.8% |
 | **Macro Average** | | | | **78.0%** | **80.4%** | **77.9%** |
 
-The Skill CVE Matcher row checks each tool's package version (spec 164); the name-only row is the matcher before that check. The macro average counts the version-checked row.
+The Skill CVE Matcher row checks each tool's package version (spec 164); the name-only row is the matcher before that check. For an unpinned `>=` fixture the check reads the range's lower bound as the version, so that row is a lower-bound reading, not an installed version. The macro average counts the version-checked row.
 
