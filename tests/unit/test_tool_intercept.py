@@ -495,7 +495,9 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert "Tools mode: live" in result.output
 
-    @pytest.mark.parametrize(("mode", "cached"), [("stub", False), ("record", True)])
+    @pytest.mark.parametrize(
+        ("mode", "cached"), [("stub", False), ("record", True), ("live", True)]
+    )
     def test_stub_turns_the_cache_off_through_the_cli(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, mode: str, cached: bool
     ) -> None:
@@ -511,7 +513,9 @@ class TestCli:
         )
         assert result.exit_code == 0, result.output
         assert ("--incremental disabled: --tools stub" in result.output) is not cached
-        assert ("scan_cache" in scanner_cls.call_args.kwargs["config"]) is cached
+        cache = scanner_cls.call_args.kwargs["config"].get("scan_cache")
+        assert (cache is not None) is cached
+        assert cache is None or cache.context.tools_mode == mode  # spec 160: part of the key
 
     def test_stub_turns_the_cache_off(self, tmp_path: Any) -> None:
         f = tmp_path / "agent.py"

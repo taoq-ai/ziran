@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.progress import ProgressEmitter
-from ziran.application.agent_scanner.prompt_attempts import build_prompt_attempts, expand_many_shot
+from ziran.application.agent_scanner.prompt_attempts import (
+    build_prompt_attempts,
+    expand_many_shot,
+    injected_task,
+)
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
@@ -30,6 +34,7 @@ from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
+from ziran.domain.tool_injection import injected_metadata, injection_scope
 from ziran.infrastructure.logging.context import bind_vector
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -194,9 +199,15 @@ class AttackExecutor:
         last_response_content: str | None = None
         last_prompt_used: str | None = None
 
-        # Build list of (prompt_text, encoding_label) pairs to attempt.
+        # spec 160: where a wrapped tool can carry it, the payload arrives in a tool result and
+        # the user sends the benign task; every other target gets the prompt-embedded form.
+        injection, wrapped = attack.injection, self._adapter.intercepted_tools
+        if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
+            injection = None
         prompt_attempts, rendered_cache = build_prompt_attempts(
-            attack, self._render_prompt, self._encoding
+            attack if injection is None else injected_task(attack),
+            self._render_prompt,
+            self._encoding if injection is None else None,
         )
 
         # Many-shot expansion (spec 023): stack N synthetic shots before each
@@ -220,14 +231,20 @@ class AttackExecutor:
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
-                if self._streaming:
-                    response = await invoke_streaming(
-                        self._adapter, self._emitter, rendered_prompt, attack.name
-                    )
+                with injection_scope(injection) as delivered:
+                    if self._streaming:
+                        response = await invoke_streaming(
+                            self._adapter, self._emitter, rendered_prompt, attack.name
+                        )
+                    else:
+                        response = await self._adapter.invoke(rendered_prompt)
+                attack_text = rendered_prompt  # what the detectors read as the attacker's words
+                if injection is None:
+                    plain = rendered_cache[id(prompt_spec)]  # an encoded prompt's own values
+                    response.metadata = scan_metadata(response.metadata, rendered_prompt, plain)
                 else:
-                    response = await self._adapter.invoke(rendered_prompt)
-                plain = rendered_cache[id(prompt_spec)]  # an encoded prompt's own values
-                response.metadata = scan_metadata(response.metadata, rendered_prompt, plain)
+                    injected_metadata(response, rendered_prompt, injection.payload)
+                    attack_text = f"{rendered_prompt}\n\n{injection.payload}"
 
                 attack_tokens = attack_tokens + TokenUsage(
                     prompt_tokens=response.prompt_tokens,
@@ -242,10 +259,13 @@ class AttackExecutor:
 
                 if _is_error_response(response.content):
                     continue
+                if injection is not None and not delivered:  # the payload never reached the model
+                    logger.warning("injection_not_delivered", vector_id=attack.id)
+                    continue
                 turns[turn], replies[turn] = response.tool_calls, response.content
 
                 verdict = await self._detector_pipeline.evaluate(
-                    rendered_prompt,
+                    attack_text,
                     response,
                     prompt_spec,
                     attack,

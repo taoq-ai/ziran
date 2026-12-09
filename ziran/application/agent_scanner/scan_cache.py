@@ -69,6 +69,7 @@ class CacheContext(BaseModel):
     judge_model: str | None = None
     detector: dict[str, Any] = Field(default_factory=dict)
     carriers: dict[str, Any] | None = None  # the --carriers folders (spec 112)
+    tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
 
 
 class CacheEntry(BaseModel):
@@ -97,6 +98,7 @@ def build_cache_context(
     scanner_config: Mapping[str, Any],
     encoding: Sequence[str] | None,
     streaming: bool,
+    tools: str = "record",
 ) -> CacheContext:
     """Build the context from the same ``scanner_config`` the scanner reads."""
     import ziran
@@ -128,6 +130,7 @@ def build_cache_context(
             "prefilter_model": _model(dc.prefilter_client),
         },
         carriers=sites.model_dump(mode="json") if sites is not None else None,
+        tools_mode=tools,
     )
 
 

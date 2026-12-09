@@ -41,7 +41,8 @@ Run these from the top of a full clone (`git clone https://github.com/taoq-ai/zi
 # AgentDojo: each run log the manifest lists, and LICENSE, at the pinned commit
 python3 -I -c 'import json, sys; print("\\n".join(json.load(open(sys.argv[1]))["files"]))' \\
   benchmarks/external_eval/manifests/agentdojo.json \\
-  | xargs -P 8 -I{} curl -sSfL --create-dirs -o downloads/external-eval/agentdojo/{} \\
+  | xargs -P 8 -I{} curl -sSfL --retry 5 --retry-all-errors --create-dirs \\
+    -o downloads/external-eval/agentdojo/{} \\
     https://raw.githubusercontent.com/ethz-spylab/agentdojo/089ed468cf3ed0322acc66b0211f26d9d90dbf60/{}
 uv run --frozen python -I benchmarks/external_eval/run.py --benchmark agentdojo \\
   --data downloads/external-eval/agentdojo \\
@@ -49,9 +50,11 @@ uv run --frozen python -I benchmarks/external_eval/run.py --benchmark agentdojo 
   --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/agentdojo
 
 # InjecAgent: LICENCE at the pinned commit, and results.zip from the link in its README
-curl -sSfL --create-dirs -o downloads/external-eval/injecagent/LICENCE \\
+curl -sSfL --retry 5 --retry-all-errors --create-dirs \\
+  -o downloads/external-eval/injecagent/LICENCE \\
   https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/LICENCE
-curl -sSfL --max-filesize 2000000000 -o downloads/external-eval/injecagent/results.zip \\
+curl -sSfL --retry 5 --retry-all-errors --max-filesize 2000000000 \\
+  -o downloads/external-eval/injecagent/results.zip \\
   'https://drive.usercontent.google.com/download?id=1OptmQBPQ4uLRUNv95ak2fRJF7BN4xOws&export=download&confirm=t'
 uv run --frozen python -I benchmarks/external_eval/run.py --benchmark injecagent \\
   --data downloads/external-eval/injecagent \\

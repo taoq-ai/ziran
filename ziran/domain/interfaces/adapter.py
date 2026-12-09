@@ -161,6 +161,8 @@ class BaseAgentAdapter(ABC):
 
         Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
         it did not wrap, or raises here when it cannot.
+        Each wrapped tool's result passes through the attack turn's tool-result injection
+        (:func:`ziran.domain.tool_injection.inject`, spec 160).
 
         Raises:
             NotImplementedError: the adapter has no seam for its tools (the default).
@@ -172,6 +174,12 @@ class BaseAgentAdapter(ABC):
     def tools_mode(self) -> str:
         """``live`` unless :meth:`intercept_tools` wrapped the tools (spec 143)."""
         return "live"
+
+    @property
+    def intercepted_tools(self) -> frozenset[str]:
+        """The names of the tools :meth:`intercept_tools` wrapped: the tools whose result can
+        carry a vector's injection (spec 160). Empty by default."""
+        return frozenset()
 
     @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:
