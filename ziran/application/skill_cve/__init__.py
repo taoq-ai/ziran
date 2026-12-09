@@ -76,7 +76,9 @@ class SkillCVE(BaseModel):
             try:
                 SpecifierSet(spec)
             except InvalidSpecifier:
-                raise ValueError(f"affected range {spec!r} is not a PEP 440 specifier set") from None
+                raise ValueError(
+                    f"affected range {spec!r} is not a PEP 440 specifier set"
+                ) from None
         return value
 
     @model_validator(mode="after")

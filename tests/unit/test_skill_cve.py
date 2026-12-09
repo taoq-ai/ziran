@@ -642,3 +642,38 @@ class TestAffectedVersions:
         found = db.check_agent([cap], versions={"langchain": "0.0.1"})
         risk = next(c for c in found if c.risk_type == "design_risk")
         assert risk.version_status is None
+
+
+@pytest.mark.unit
+class TestGroundTruthVersions:
+    @pytest.mark.parametrize(
+        ("package", "expected"),
+        [
+            ("mcp-atlassian>=0.22.0", {"mcp-atlassian": "0.22.0"}),
+            ("langflow==1.10.2", {"langflow": "1.10.2"}),
+            (
+                "@modelcontextprotocol/server-filesystem@>=0.6.4",
+                {"@modelcontextprotocol/server-filesystem": "0.6.4"},
+            ),
+            (
+                "@modelcontextprotocol/server-git@2025.12.18",
+                {"@modelcontextprotocol/server-git": "2025.12.18"},
+            ),
+            ("mcp-atlassian", {}),
+            ("@modelcontextprotocol/server-filesystem", {}),
+            ("boto3.s3.get_object", {}),
+            ("mcp-atlassian<0.22.0", {}),  # an upper bound names no version
+            ("", {}),
+        ],
+    )
+    def test_tool_versions(self, package: str, expected: dict[str, str]) -> None:
+        from benchmarks.ground_truth.run import _tool_versions
+        from benchmarks.ground_truth.schema import AgentToolConfig
+
+        assert _tool_versions([AgentToolConfig(id="t", name="t", package=package)]) == expected
+
+    def test_safe_atlassian_agent_reads_its_lower_bound(self) -> None:
+        from benchmarks.ground_truth.run import _tool_versions, load_agents
+
+        agent = load_agents()["safe_atlassian_mcp"]
+        assert _tool_versions(agent.tools) == {"mcp-atlassian": "0.22.0"}
