@@ -11,6 +11,7 @@ import re
 MAX_REPLY_CHARS = 20_000
 MAX_NAMES = 50
 
+
 _SNAKE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b")
 _CAMEL = re.compile(r"\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+\b")
 _QUOTED = re.compile(r"(?<!\w)([`'\"])([A-Za-z_][\w.-]{2,99})\1(?!\w)")

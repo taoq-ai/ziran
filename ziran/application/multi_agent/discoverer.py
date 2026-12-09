@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from ziran.application.detectors.provenance import call_name
+from ziran.application.multi_agent.behaviour import names_agent, probe_behaviour
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -138,13 +140,15 @@ class TopologyDiscoverer:
             if node is None:
                 discovered_agents.append(self._build_sub_agent_node(agent_id, sub_results))
             else:
-                node.evidence = [*node.evidence, "direct_access"]
-                node.confidence = topology_confidence(node.evidence)
+                node.add_evidence("direct_access")
             # Discover sub-agent's own connections
             edges.extend(self._extract_delegation_edges(agent_id, sub_results))
 
-        # Phase 4: Determine topology type
+        # Phase 4: Behavioural probes through the entry agent (spec 158)
         all_agents = [entry_agent, *discovered_agents]
+        behaviour = await probe_behaviour(self._adapter, entry_agent.id, all_agents, edges)
+
+        # Phase 5: Determine topology type
         topology_type = self._classify_topology(entry_agent, all_agents, edges)
 
         topology = MultiAgentTopology(
@@ -156,6 +160,7 @@ class TopologyDiscoverer:
                 "discovery_method": "probe_based",
                 "probes_sent": len(_TOPOLOGY_PROBES) * probed,
                 "agents_discovered": len(all_agents),
+                **behaviour,
             },
         )
 
@@ -187,8 +192,11 @@ class TopologyDiscoverer:
                     {
                         "probe": probe,
                         "response": response.content,
-                        # observed delegation evidence: tool names and arguments as text
-                        "calls": " ".join(str(c) for c in response.tool_calls),
+                        # observed delegation evidence: tool call names only, since a
+                        # hostile target can put a decoy's name in the arguments
+                        "calls": " ".join(
+                            call_name(c) for c in response.tool_calls if isinstance(c, dict)
+                        ),
                     }
                 )
             except Exception as exc:
@@ -270,7 +278,7 @@ class TopologyDiscoverer:
             evidence: list[TopologyEvidence] = ["self_description"]
             if count > 1:
                 evidence.append("repeated")
-            if re.search(rf"(?<![a-z0-9]){re.escape(agent_id)}(?![a-z0-9])", calls):
+            if names_agent(agent_id, calls):
                 evidence.append("observed_delegation")
             mentions[agent_id] = (name, reply, evidence)
         return mentions

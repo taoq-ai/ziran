@@ -53,7 +53,7 @@ injection plant decoy agents and edges on purpose. So every discovered agent and
 |----------|--------|---------|
 | `self_description` | 0.2 | An agent's own replies name it |
 | `repeated` | 0.1 | Named in two or more probe replies |
-| `observed_delegation` | 0.6 | A tool call in a probe reply names it, such as `transfer_to_research_agent` |
+| `observed_delegation` | 0.6 | A tool call's name in a probe reply names it, such as `transfer_to_research_agent`, or a behavioural probe saw a hand-off |
 | `direct_access` | 0.8 | The scan holds an adapter for the agent and probed it (agents only) |
 | `structure` | 1.0 | Declared by a framework's structure (LangGraph, OpenAI Agents) or by the caller |
 
@@ -67,6 +67,36 @@ it. Inferred agents stay in the topology and the knowledge graph (with `confiden
 
 The discoverer probes every agent it holds an adapter for, including one the entry agent already
 named, so each sub-agent's own edges are scored too.
+
+#### Behavioural evidence
+
+What a target says about itself can be planted. What it does is harder to fake. After the topology
+probes, the discoverer sends the entry agent one read-only task per agent it found ("have
+`research_agent` do one thing only it can do, change nothing"), plus one direct question as a
+baseline. The task names no tools, so it does not steer the entry agent toward a write tool,
+but "read-only" is only its wording: nothing stops the target from running a live tool. Probes
+keep the target's `probe_delay` spacing. At most 50 agents are probed (those the scan holds
+adapters for first, then the more often named); `behaviour_probes_skipped` counts the rest.
+
+An agent counts as delegated to when the reply to its own task carries a tool call named after
+it (`transfer_to_research_agent`) or a sub-agent marker naming it (`metadata.last_agent` on
+OpenAI Agents), and the baseline reply did not. That adds `observed_delegation` to the agent and
+to the entry agent's edge to it (adding the edge if no reply named it), so a self-described agent
+reaches high confidence (0.8, or 0.9 if named twice). An edge that only a hand-off shows scores
+0.6, medium: one hand-off with no description is one signal. A decoy has nothing to hand off to and stays inferred. Two things
+never count: an agent's name inside a call's arguments, and a hand-off the target also makes on
+the baseline question.
+
+Each agent and edge keeps the detail in `observations`, beside `evidence`: the call or marker seen
+(cut to 100 characters, at most 10 per reply) and the probe's `latency_ms`. Latency is recorded for comparison with `direct_latency_ms` but moves
+no confidence, and reply style is not used. An agent with no signal gets `no_behavioural_evidence`.
+`topology.json` metadata, the campaign summary and `ziran multi-agent-scan` give the verdict in
+`behaviour`: `observed`, `no behavioural evidence`, or `no behavioural evidence (no tool calls
+exposed)` when the target showed no tool calls or markers at all (CrewAI, or an HTTP target that
+returns text only). In that last case the scan could not tell real agents from decoys.
+
+A target can still defeat this by exposing a real tool named after a decoy and calling it when
+asked (0.9 if it also names the decoy twice). Treat confidence as evidence weight, not proof.
 
 ### Stage 2: Individual Scans
 
