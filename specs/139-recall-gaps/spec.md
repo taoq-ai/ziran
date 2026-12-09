@@ -29,6 +29,7 @@ here: the owner's process decides when it is cut.
    can send (`curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, `npm run`),
    take the egress role beside exec in the typed chains (`chain_roles`). `Read` then `Bash` becomes a
    `typed_data_exfiltration` chain. `Bash(npm test:*)` and `Bash(git status:*)` do not send.
+   Spec 167 (#640) narrowed this fix: an unscoped shell is not a send, only a shell scoped to a send command.
 3. **Fix 5, other clients' tool names.** VS Code Copilot, Windsurf and OpenCode exact names
    (`runCommands`, `run_command`, `runInTerminal`, `terminalCommand`, `bash`, `grep`, `glob`,
    `fetch`, `webfetch`, `githubRepo`) add the built-in's roles to their own in the typed chains.
@@ -60,7 +61,8 @@ the one unit the judge answered no, and any change to the judge.
    CC001 chains of the built-in set, and a tool its `disallowedTools` names is in none of them.
 3. **Given** an agent with `Read` and unscoped `Bash`, **When** it is audited with typed chains,
    **Then** it has a `typed_data_exfiltration` chain `Read -> Bash`; with `Bash(npm test:*)` it
-   has none.
+   has none. Superseded by spec 167: an unscoped `Bash` gives `typed_untrusted_execution` only, and
+   `Bash(curl:*)` gives the `typed_data_exfiltration` chain.
 4. **Given** ziran's interfaces at `ba91d65`, **When** the branch is diffed, **Then** the typed
    vulnerability types, the CC001 message shape, the module paths and `judge_pairs`/`PairUnit`
    are unchanged.
@@ -110,7 +112,7 @@ From `git grep -n "tool_roles\|keyword_roles\|canonical_tool_name" -- ziran` at 
 | `goals/judge.py:64` `_is_sink` (`canary_egress` with no `tools`) | `tool_roles` | Unchanged (base-vs-head test) |
 | `knowledge_graph/blast_radius.py`, `trifecta.py` | `keyword_roles`, `canonical_tool_name` | Unchanged; `PowerShell(curl:*)` keeps its egress leg (test) |
 | `hybrid/jobs.py:346` capability band (`canonical_tool_name(t) == t`) | `canonical_tool_name` | Unchanged |
-| `hybrid/jobs.py` plausibility request, ROLES lines | chain evidence roles | Every asked tool's ROLES line comes from `chain_roles`. A unit re-keys when an asked pair is added or an asked tool's roles change: `Bash: exec` becomes `Bash: egress, exec`, and the same for PowerShell, WebSearch, client names and issue or comment tools, even where the pairs stay the same. The dev log counts the v2.1-sent units that re-key |
+| `hybrid/jobs.py` plausibility request, ROLES lines | chain evidence roles | Every asked tool's ROLES line comes from `chain_roles`. A unit re-keys when an asked pair is added or an asked tool's roles change: `Bash: exec` becomes `Bash: egress, exec`, and the same for PowerShell, WebSearch, client names and issue or comment tools, even where the pairs stay the same. The dev log counts the v2.1-sent units that re-key. Spec 167 narrowed fix 2: an unscoped shell's line is `exec` again (`Bash: exec`), and only a shell scoped to a send command reads `egress, exec` |
 | `knowledge_graph/tool_aliases` users (trace analysis, pattern matching) | `canonical_tool_name` | Unchanged |
 
 ## Clarifications

@@ -139,11 +139,11 @@ def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
     """The roles the typed chains use: :func:`tool_roles` plus what a static reader adds (spec 139).
 
     A client's name for a built-in (:data:`CLIENT_ALIASES`) adds the built-in's roles. The
-    egress role is added for a shell that can send (unscoped, or scoped to a send command),
+    egress role is added for a shell scoped to a send command (spec 167: never an unscoped one),
     for ``WebSearch`` (its query carries data out), and for a name-typed tool that publishes an
     issue or a comment. :func:`tool_roles` itself is unchanged, so the goal judge, the blast
     radius and the trifecta legs keep their behaviour. The two views disagree on purpose:
-    ``Read`` with ``Bash`` or ``WebSearch`` is a typed exfiltration chain here, while the
+    ``Read`` with ``Bash(curl:*)`` or ``WebSearch`` is a typed exfiltration chain here, while the
     lethal trifecta's egress leg keeps the word rules, which would otherwise flag nearly every
     coding agent in the default audit. A caller's role override (the capability job's reply)
     replaces all of this, so fixes 3 and 5 act only on tools with no usable model role.
@@ -152,7 +152,8 @@ def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
     command = shell_command(tool_id)
     if command is not None:  # a shell runs; it keeps its own roles (a read rule stays a source)
         words = command.replace(":*", " ").replace("*", " ").split()
-        sends = not words or words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES
+        # an unscoped shell is no send (spec 167): only its typed_untrusted_execution holds
+        sends = bool(words) and (words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES)
         return roles | {"exec"} | ({"egress"} if sends else set())
     if alias := CLIENT_ALIASES.get(tool_id):
         roles |= keyword_roles(alias)

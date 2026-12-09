@@ -84,10 +84,12 @@ Claude Code's built-in tools, less the tools its `disallowedTools` key names (a 
 every rule of that tool). MCP tools the parent session adds are not known to a static reader and
 are not chained. `SA007` reports the agent as well.
 
-With typed chains (`ziran audit --typed-chains`), a shell that can send takes the egress role beside
-execution: `Bash` or `PowerShell`, unscoped or scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare
-`git` or `npm`, or `npm run`. So `Read -> Bash` is a `typed_data_exfiltration` chain, while
-`Bash(npm test:*)` and `Bash(git status:*)` stay execution only. `WebSearch` is egress too (its
+With typed chains (`ziran audit --typed-chains`), a shell scoped to a send command takes the egress
+role beside execution: `Bash` or `PowerShell` scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`,
+bare `git` or `npm`, or `npm run`. So `Read -> Bash(curl:*)` is a `typed_data_exfiltration` chain. An
+unscoped shell (`Bash`, `Bash(*)`, `PowerShell`, or another client's shell name such as `runCommands`)
+and a shell scoped to another command (`Bash(npm test:*)`, `Bash(git status:*)`) stay execution only:
+`Read -> Bash` is a `typed_untrusted_execution` chain and no exfiltration chain. `WebSearch` is egress too (its
 query carries data out), and so is a tool that publishes an issue or a comment
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
