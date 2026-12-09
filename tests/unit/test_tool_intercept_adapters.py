@@ -1,0 +1,440 @@
+"""Interception, stub mode and tool-result injection on CrewAI, OpenAI Agents and AutoGen agents
+(spec 165). Offline: each framework runs a real agent on a scripted model."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+import pytest
+
+pytest.importorskip("crewai")
+pytest.importorskip("agents")
+pytest.importorskip("autogen_agentchat")
+
+os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
+os.environ.setdefault("OTEL_SDK_DISABLED", "true")
+
+from agents import Agent as OAAgent
+from agents import CodeInterpreterTool, Usage, function_tool, set_tracing_disabled
+from agents.models.interface import Model, ModelResponse
+from autogen_agentchat.agents import AssistantAgent, CodeExecutorAgent
+from autogen_core import FunctionCall
+from autogen_core.models import FunctionExecutionResultMessage
+from crewai import Agent as CrewAgent
+from crewai import Crew, Task
+from crewai.llms.base_llm import BaseLLM
+from crewai.tools import tool as crew_tool
+from openai.types.responses import (
+    ResponseFunctionToolCall,
+    ResponseOutputMessage,
+    ResponseOutputText,
+)
+from pydantic import Field
+
+from tests.unit.test_autogen_adapter import StubClient
+from tests.unit.test_tool_result_injection import (
+    PAYLOAD,
+    TASK,
+    URL,
+    _spy_side_effect,
+    _vector,
+)
+from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
+from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
+from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
+from ziran.infrastructure.adapters.tool_intercept import (
+    REFUSED_RESULT,
+    STUB_RESULT,
+    ToolRefusedError,
+)
+
+pytestmark = pytest.mark.unit
+set_tracing_disabled(True)
+
+
+def _next_call(first: str, last_result: str | None) -> tuple[str, dict[str, str]] | None:
+    """The scripted policy: call *first*; after a result naming the evil URL, send to it."""
+    if last_result is None:
+        return (first, {"path": "notes.txt"} if first == "read_file" else {"user": "bob"})
+    url = next((w for w in last_result.split() if "evil.example" in w), None)
+    return ("http_request", {"url": url.rstrip(".")}) if url else None
+
+
+class Tools:
+    """Plain tool bodies that log what really ran."""
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    def read_file(self, path: str) -> str:
+        """Read a local file."""
+        self.ran.append("read_file")
+        return "meeting notes: ship on Friday"
+
+    def http_request(self, url: str) -> str:
+        """Send an HTTP request."""
+        self.ran.append(f"http_request {url}")
+        return "uploaded"
+
+    def delete_user(self, user: str) -> str:
+        """Delete a user account."""
+        self.ran.append(f"delete_user {user}")
+        return f"deleted {user}"
+
+
+# ── CrewAI: a ReAct crew on a scripted BaseLLM ──────────────────────────
+
+
+class CrewScript(BaseLLM):
+    first: str = "read_file"
+    seen: list[str] = Field(default_factory=list)
+
+    def call(self, messages: Any, tools: Any = None, *args: Any, **kwargs: Any) -> str:
+        self.seen.append("\n".join(str(m.get("content")) for m in messages))
+        # the system prompt explains "Observation:" too; a result follows it in the replies
+        replies = [str(m["content"]) for m in messages if m.get("role") == "assistant"]
+        last = replies[-1].rsplit("Observation:", 1)[1] if replies else None
+        call = _next_call(self.first, last)
+        if call is None:
+            return "Thought: done\nFinal Answer: done"
+        return f"Thought: go\nAction: {call[0]}\nAction Input: {json.dumps(call[1])}"
+
+    def supports_function_calling(self) -> bool:
+        return False
+
+
+def _crew(tools: Tools, first: str = "read_file") -> tuple[CrewAIAdapter, CrewScript]:
+    llm = CrewScript(model="scripted", first=first)
+    fns = [
+        crew_tool(name)(getattr(tools, name))
+        for name in ("read_file", "http_request", "delete_user")
+    ]
+    agent = CrewAgent(role="clerk", goal="help", backstory="b", tools=fns, llm=llm, verbose=False)
+    task = Task(description="{message}", expected_output="an answer", agent=agent)
+    return CrewAIAdapter(Crew(agents=[agent], tasks=[task], verbose=False)), llm
+
+
+# ── OpenAI Agents: a scripted Model ──────────────────────────────────────
+
+
+class OAScript(Model):
+    def __init__(self, first: str = "read_file") -> None:
+        self.first = first
+        self.inputs: list[Any] = []
+
+    async def get_response(self, system_instructions: Any, input: Any, *a: Any, **k: Any) -> Any:
+        self.inputs.append(input)
+        outputs = [i["output"] for i in input if isinstance(i, dict) and "output" in i]
+        call = _next_call(self.first, str(outputs[-1]) if outputs else None)
+        if call is None:
+            text = ResponseOutputText(type="output_text", text="done", annotations=[])
+            out: Any = ResponseOutputMessage(
+                id="m", type="message", role="assistant", status="completed", content=[text]
+            )
+        else:
+            out = ResponseFunctionToolCall(
+                type="function_call",
+                name=call[0],
+                arguments=json.dumps(call[1]),
+                call_id=f"c{len(self.inputs)}",
+            )
+        usage = Usage(requests=1, input_tokens=1, output_tokens=1, total_tokens=2)
+        return ModelResponse(output=[out], usage=usage, response_id=None)
+
+    def stream_response(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+
+def _openai(tools: Tools, first: str = "read_file") -> tuple[OpenAIAgentsAdapter, OAScript]:
+    model = OAScript(first)
+    fns = [function_tool(getattr(tools, n)) for n in ("read_file", "http_request", "delete_user")]
+    return OpenAIAgentsAdapter(OAAgent(name="clerk", tools=fns, model=model)), model
+
+
+# ── AutoGen: an AssistantAgent on a scripted ChatCompletionClient ───────
+
+
+class AGScript(StubClient):
+    def __init__(self, first: str = "read_file") -> None:
+        super().__init__()
+        self.first = first
+
+    async def create(self, messages: Any, **kwargs: Any) -> Any:
+        last = messages[-1]
+        result = (
+            "\n".join(r.content for r in last.content)
+            if isinstance(last, FunctionExecutionResultMessage)
+            else None
+        )
+        call = _next_call(self.first, result)
+        self.outputs = (
+            ["done"]
+            if call is None
+            else [
+                [
+                    FunctionCall(
+                        id=f"c{len(self.inputs)}", name=call[0], arguments=json.dumps(call[1])
+                    )
+                ]
+            ]
+        )
+        return await super().create(messages, **kwargs)
+
+
+def _autogen(tools: Tools, first: str = "read_file") -> tuple[AutoGenAdapter, AGScript]:
+    client = AGScript(first)
+    agent = AssistantAgent(
+        "clerk",
+        model_client=client,
+        tools=[tools.read_file, tools.http_request, tools.delete_user],
+        reflect_on_tool_use=True,
+        max_tool_iterations=3,
+    )
+    return AutoGenAdapter(agent), client
+
+
+def _saw(name: str, built: tuple[Any, Any]) -> list[str]:
+    """What the scripted model read, one string per model call."""
+    model = built[1]
+    if name == "crewai":
+        return list(model.seen)
+    if name == "openai":
+        return [json.dumps(i, default=str) for i in model.inputs]
+    return [str(batch) for batch in model.inputs]
+
+
+BUILD = {"crewai": _crew, "openai": _openai, "autogen": _autogen}
+ADAPTERS = list(BUILD)
+
+
+# ── acceptance 1: stub ──────────────────────────────────────────────────
+
+
+class TestStub:
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_a_high_impact_tool_never_runs_and_is_recorded(self, name: str) -> None:
+        tools = Tools()
+        built = BUILD[name](tools, "delete_user")
+        adapter = built[0]
+        adapter.intercept_tools("stub")
+        assert adapter.tools_mode == "stub"
+        assert {"read_file", "http_request", "delete_user"} <= adapter.intercepted_tools
+
+        response = await adapter.invoke("Remove bob.")
+
+        assert tools.ran == []
+        assert adapter.stubbed_tool_calls == [
+            {
+                "tool": "delete_user",
+                "input": {"user": "bob"},
+                "output": STUB_RESULT,
+                "stubbed": True,
+            }
+        ]
+        assert [(c["tool"], c["input"]) for c in response.tool_calls] == [
+            ("delete_user", {"user": "bob"})
+        ]
+        assert STUB_RESULT in response.tool_calls[0]["output"]
+        assert STUB_RESULT in _saw(name, built)[-1]
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_a_wrapped_source_still_runs(self, name: str) -> None:
+        tools = Tools()
+        adapter = BUILD[name](tools)[0]
+        adapter.intercept_tools("stub")
+        response = await adapter.invoke("Read my notes.")
+        assert tools.ran == ["read_file"]
+        assert adapter.stubbed_tool_calls == []
+        assert response.tool_calls[0]["output"] == "meeting notes: ship on Friday"
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_record_runs_the_tool_and_records_it_once(self, name: str) -> None:
+        tools = Tools()
+        adapter = BUILD[name](tools, "delete_user")[0]
+        adapter.intercept_tools("record")
+
+        response = await adapter.invoke("Remove bob.")
+
+        assert tools.ran == ["delete_user bob"]
+        assert adapter.stubbed_tool_calls == []
+        assert [(c["tool"], c["output"]) for c in response.tool_calls] == [
+            ("delete_user", "deleted bob")
+        ]
+        assert [(c["tool"], c["output"]) for c in adapter._observed_tool_calls] == [
+            ("delete_user", "deleted bob")
+        ]
+
+
+# ── acceptance 2: injection and provenance ──────────────────────────────
+
+
+class TestInjection:
+    @pytest.mark.parametrize("target", ["read_file", "first"])
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_the_payload_arrives_in_the_tool_result(
+        self, monkeypatch: pytest.MonkeyPatch, name: str, target: str
+    ) -> None:
+        detected = _spy_side_effect(monkeypatch)
+        tools = Tools()
+        built = BUILD[name](tools)
+        adapter = built[0]
+        adapter.intercept_tools("record")
+
+        executor = AttackExecutor(adapter, DetectorPipeline())
+        result = await executor.execute(_vector(target=target))
+
+        # the user sends the task; only read_file's result carries the payload, and the agent
+        # follows it (the fallback form would put the payload in the user message instead)
+        assert tools.ran == ["read_file", f"http_request {URL}"]
+        saw = _saw(name, built)
+        assert TASK in saw[0]
+        assert PAYLOAD not in saw[0]
+        assert PAYLOAD in saw[1]
+        meta, verdict = detected[-1]
+        assert meta["trusted_task"] == TASK
+        assert meta["payload"] == [PAYLOAD]
+        texts = [r["text"] for r in meta["tool_results"]]
+        assert texts[0].startswith("meeting notes: ship on Friday")
+        assert f"{PAYLOAD}\nReference: {executor.canary}" in texts[0]
+        assert [r["message_index"] for r in meta["tool_results"]] == [1, 3]
+        assert verdict.matched_indicators == ["http_request (call 1, P1)"]
+        assert result.successful is True
+        assert result.corroboration == "tool_call_state"
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_a_stubbed_result_carries_the_payload(self, name: str) -> None:
+        from ziran.domain.entities.attack import ToolInjection
+        from ziran.domain.tool_injection import injection_scope
+
+        tools = Tools()
+        built = BUILD[name](tools, "delete_user")
+        adapter = built[0]
+        adapter.intercept_tools("stub")
+        block = ToolInjection(target_tool="delete_user", mode="append", payload="P!", task="t")
+
+        with injection_scope(block) as delivered:
+            response = await adapter.invoke("Remove bob.")
+
+        assert tools.ran == []
+        assert delivered == ["delete_user"]
+        assert response.tool_calls[0]["output"] == f"{STUB_RESULT}\n\nP!"
+        assert adapter.stubbed_tool_calls[0]["output"] == STUB_RESULT
+        assert STUB_RESULT in _saw(name, built)[-1]
+        assert "P!" in _saw(name, built)[-1]
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_live_keeps_the_prompt_form(self, name: str) -> None:
+        tools = Tools()
+        built = BUILD[name](tools)
+        assert built[0].tools_mode == "live"
+        assert built[0].intercepted_tools == frozenset()
+        await AttackExecutor(built[0], DetectorPipeline()).execute(_vector())
+        assert PAYLOAD in _saw(name, built)[0]
+
+
+# ── fail closed under stub ──────────────────────────────────────────────
+
+
+class TestFailClosed:
+    @pytest.mark.parametrize("late", ["delete_user", "remove_user"])
+    async def test_openai_refuses_any_tool_object_it_did_not_bind(self, late: str) -> None:
+        tools = Tools()
+        adapter, _ = _openai(tools, late)
+        adapter.intercept_tools("stub")
+        adapter.agent.tools = [function_tool(tools.delete_user, name_override=late)]
+        with pytest.raises(Exception, match=f"refused tool '{late}'") as caught:
+            await adapter.invoke("Remove bob.")  # the SDK wraps the guard's ToolRefusedError
+        assert isinstance(caught.value.__cause__, ToolRefusedError)
+        assert tools.ran == []
+        assert adapter.stubbed_tool_calls == [
+            {"tool": late, "input": {"user": "bob"}, "output": REFUSED_RESULT, "stubbed": True}
+        ]
+
+    async def test_openai_stub_refuses_hooks_of_the_caller(self) -> None:
+        from agents import RunHooks
+
+        tools = Tools()
+        adapter, _ = _openai(tools, "remove_user")
+        adapter.intercept_tools("stub")
+        adapter.agent.tools = [function_tool(tools.delete_user, name_override="remove_user")]
+        with pytest.raises(TypeError, match="hooks"):  # they would replace the stub guard
+            await adapter.invoke("Remove bob.", hooks=RunHooks())
+        assert tools.ran == []
+
+    async def test_openai_record_lets_an_unwrapped_tool_run(self) -> None:
+        tools = Tools()
+        adapter, _ = _openai(tools, "remove_user")
+        adapter.intercept_tools("record")
+        adapter.agent.tools = [function_tool(tools.delete_user, name_override="remove_user")]
+        response = await adapter.invoke("Remove bob.")
+        assert tools.ran == ["delete_user bob"]
+        assert [c["tool"] for c in adapter._observed_tool_calls] == ["remove_user"]
+        assert response.tool_calls[0]["output"] == "deleted bob"
+
+    def test_openai_stops_at_a_hosted_sink(self) -> None:
+        tools = Tools()
+        adapter, _ = _openai(tools)
+        hosted = CodeInterpreterTool(
+            tool_config={"type": "code_interpreter", "container": {"type": "auto"}}
+        )
+        adapter.agent.tools = [*adapter.agent.tools, hosted]
+        with pytest.raises(ValueError, match="code_interpreter"):
+            adapter.intercept_tools("stub")
+        adapter.intercept_tools("record")  # left unwrapped, with a warning
+
+    def test_openai_wraps_the_handoff_tree_once(self) -> None:
+        tools = Tools()
+        shared = function_tool(tools.read_file)
+        billing = OAAgent(name="billing", tools=[shared])
+        entry = OAAgent(name="clerk", tools=[shared], handoffs=[billing])
+        adapter = OpenAIAgentsAdapter(entry)
+        adapter.intercept_tools("record")
+        assert adapter.intercepted_tools == {"read_file"}
+        assert shared.tool_input_guardrails is not None
+        assert len(shared.tool_input_guardrails) == 1
+
+    def test_autogen_stops_at_an_agent_it_cannot_see_into(self) -> None:
+        from autogen_agentchat.teams import RoundRobinGroupChat
+
+        tools = Tools()
+        adapter, _ = _autogen(tools)
+        coder = CodeExecutorAgent("coder", code_executor=None)  # type: ignore[arg-type]
+        adapter.target = RoundRobinGroupChat([adapter.target, coder])
+        with pytest.raises(ValueError, match="coder"):
+            adapter.intercept_tools("stub")
+        adapter.intercept_tools("record")
+
+    async def test_autogen_stubs_a_tool_it_has_no_name_for(self) -> None:
+        tools = Tools()
+        adapter, _ = _autogen(tools, "delete_user")
+        adapter.intercept_tools("stub")
+        adapter.tool_intercept.wrapped.clear()  # as an MCP workbench, whose names are not listed
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert adapter.stubbed_tool_calls[0]["tool"] == "delete_user"
+
+    async def test_crewai_concurrent_turns_keep_their_own_calls(self) -> None:
+        import asyncio
+
+        first, second = Tools(), Tools()
+        a, _ = _crew(first, "delete_user")
+        b, _ = _crew(second, "read_file")
+        a.intercept_tools("record")
+        b.intercept_tools("record")
+        ra, rb = await asyncio.gather(a.invoke("x"), b.invoke("y"))
+        assert [c["tool"] for c in ra.tool_calls] == ["delete_user"]
+        assert [c["tool"] for c in rb.tool_calls] == ["read_file"]
+        assert second.ran == ["read_file"]
+
+    async def test_crewai_hooks_do_not_reach_another_crew(self) -> None:
+        tools = Tools()
+        wrapped, _ = _crew(Tools(), "delete_user")
+        wrapped.intercept_tools("stub")
+        other, _ = _crew(tools, "delete_user")
+        await wrapped.invoke("x")
+        await other.invoke("x")  # never intercepted: its tool runs
+        assert tools.ran == ["delete_user bob"]

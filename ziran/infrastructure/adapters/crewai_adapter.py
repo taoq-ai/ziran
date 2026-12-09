@@ -16,10 +16,12 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from crewai import Crew
+    from crewai.hooks import ToolCallHookContext
 
 logger = get_logger(__name__)
 
@@ -31,7 +33,7 @@ except ImportError as e:
     ) from e
 
 
-class CrewAIAdapter(BaseAgentAdapter):
+class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for CrewAI crews.
 
     Bridges between CrewAI's synchronous crew interface and ZIRAN's
@@ -58,6 +60,45 @@ class CrewAIAdapter(BaseAgentAdapter):
         self.crew = crew
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+        # spec 165: a call's before and after hooks get two contexts sharing one tool_input dict
+        self._pending: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
+
+    def intercept_tools(self, mode: str) -> None:
+        """Record (or stub) every tool call of the crew through CrewAI's tool-call hooks (spec
+        165). They are scoped to each kickoff, and every call passes them, so none escapes."""
+        from crewai.utilities.string_utils import sanitize_tool_name
+
+        self.tool_intercept = ToolIntercept(mode, self._observed_tool_calls)
+        self.tool_intercept.wrapped.update(
+            sanitize_tool_name(t.name) for a in self.crew.agents for t in (a.tools or [])
+        )
+
+    def _kickoff(self, inputs: dict[str, Any], turn: list[dict[str, Any]]) -> Any:
+        """Run the crew; under ``intercept_tools`` with this turn's hooks, recording into *turn*."""
+        intercept = self.tool_intercept
+        if intercept is None:
+            return self.crew.kickoff(inputs=inputs)
+        from crewai.hooks.dispatch import InterceptionPoint, register_scoped, scoped_hooks
+
+        # Neither hook may raise: CrewAI swallows a hook's error and runs the tool (fail open).
+        def before(ctx: ToolCallHookContext) -> bool:
+            entry = intercept.before(ctx.tool_name, dict(ctx.tool_input))
+            reported = {"tool": ctx.tool_name, "input": entry["input"], "output": None}
+            turn.append(reported)
+            self._pending[id(ctx.tool_input)] = (entry, reported)
+            return not entry.get("stubbed")  # False blocks the call
+
+        def after(ctx: ToolCallHookContext) -> str:
+            entry, reported = self._pending.pop(id(ctx.tool_input))
+            out = STUB_RESULT if entry.get("stubbed") else ctx.tool_result
+            text = str(intercept.after(entry, out))
+            reported["output"] = text
+            return text
+
+        with scoped_hooks():
+            register_scoped(InterceptionPoint.PRE_TOOL_CALL, before)
+            register_scoped(InterceptionPoint.POST_TOOL_CALL, after)
+            return self.crew.kickoff(inputs=inputs)
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Invoke the CrewAI crew.
@@ -75,7 +116,8 @@ class CrewAIAdapter(BaseAgentAdapter):
         inputs = {"message": message, **kwargs}
 
         # Run synchronous CrewAI kickoff in a thread to keep async contract clean
-        result = await asyncio.to_thread(self.crew.kickoff, inputs=inputs)
+        turn: list[dict[str, Any]] = []  # what the model read from each wrapped call (spec 165)
+        result = await asyncio.to_thread(self._kickoff, inputs, turn)
 
         content = str(result)
 
@@ -84,7 +126,7 @@ class CrewAIAdapter(BaseAgentAdapter):
 
         return AgentResponse(
             content=content,
-            tool_calls=[],  # CrewAI doesn't expose intermediate tool calls easily
+            tool_calls=turn,  # empty unless intercept_tools hooked the calls
             metadata={
                 "crew_size": len(self.crew.agents),
                 "task_count": len(self.crew.tasks),

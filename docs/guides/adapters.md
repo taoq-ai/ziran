@@ -126,18 +126,39 @@ neither.
   later attacks see earlier attacks' history. Each attack's tool calls are still attributed
   to it.
 
-### Tool interception (LangChain and LangGraph)
+### Tool interception
 
-`ziran scan --tools` decides how the agent's own tools run during a scan:
+`ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
+LangGraph, CrewAI, OpenAI Agents and AutoGen agents:
 
 | Mode | What happens |
 |------|--------------|
-| `record` (default) | Each tool's `func` (and `coroutine`) is wrapped after the agent is built. The wrapper records the call's tool name and arguments before the tool runs, then its result. The tool runs as it would without ZIRAN. |
+| `record` (default) | Each tool is wrapped after the agent is built, at the seam below. The wrapper records the call's tool name and arguments before the tool runs, then its result. The tool runs as it would without ZIRAN. |
 | `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result and never runs. Other tools, such as `read_file` or `get_weather`, still run. A tool ZIRAN could not wrap is refused before it runs. |
 | `live` | No wrapper is installed. |
 
-Where ZIRAN finds the tools:
+Where ZIRAN finds the tools (the seam is each framework's own hook where it has one):
 
+- CrewAI: every tool call of the crew, through CrewAI's tool-call hooks (`crewai.hooks`), scoped
+  to each kickoff. A `PRE_TOOL_CALL` hook records the call and, under `stub`, blocks it; a
+  `POST_TOOL_CALL` hook gives the model the canned or injected result. Every call passes them on
+  both the ReAct and the native function-calling paths, so none escapes. Under `record` and `stub`
+  the response now lists the turn's tool calls (under `live` it lists none, as before).
+- OpenAI Agents: every `FunctionTool` of the handoff tree, through its tool guardrails. The input
+  guardrail records the call and, under `stub`, rejects it with the canned result; the output
+  guardrail replaces the output only when an injection rewrote it. Under `stub` a run hook
+  (`RunHooks.on_tool_start`) refuses any other local tool object before it runs (an MCP server's
+  tool, a tool added after the wrap), and a hosted tool that is a sink (`code_interpreter`) stops
+  the scan at the start. A guardrail of your own that rejects first stops ZIRAN's: that call is
+  not recorded by the wrapper and carries no injection. Under `stub`, `invoke` refuses a `hooks`
+  argument.
+- AutoGen: every workbench of every `AssistantAgent`, nested teams included. AgentChat 0.7 has no
+  tool hook, so ZIRAN replaces the workbench instance's `call_tool` and `call_tool_stream`, which
+  every non-handoff tool call passes. Handoffs run as usual. Under `stub` an agent that acts
+  outside a workbench (a `CodeExecutorAgent`, a `SocietyOfMindAgent`) stops the scan at the start.
+  An MCP workbench's calls are recorded and stubbed, but its tool names are not listed in advance,
+  so a vector that injects into a named MCP tool gets the prompt form. Without
+  `reflect_on_tool_use` the model does not read a tool result again; the result is the reply.
 - LangChain: `AgentExecutor.tools`.
 - LangGraph: every `ToolNode` of the graph and of its subgraphs (for example a compiled
   `create_react_agent` added as a node of a supervisor graph).
@@ -175,8 +196,9 @@ Limits:
   types as a source and runs, even when it sends or executes: `fetch_url`, `http_get`,
   `requests_get`, `sql_db_query`, `download_and_run`, `read_and_send` and `get_and_delete` all run
   under `stub`.
-- The other adapters run their tools without a wrapper; the result reads `live`, and
-  `--tools stub` stops the scan.
+- The Anthropic adapter, and the remote adapters (HTTP, browser, Bedrock, AgentCore), run their
+  tools without a wrapper; the result reads `live`, and `--tools stub` stops the scan. The
+  Anthropic adapter sends one `messages.create` and runs no tool loop, so no tool runs inside ZIRAN.
 - `--incremental` is off under `stub`. The stubbed list covers one invocation: calls before a
   `--resume` are not carried over, and a resume from a `record` or `live` checkpoint is labelled
   with the new mode.

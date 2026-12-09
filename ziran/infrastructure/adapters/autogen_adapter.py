@@ -28,10 +28,11 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 try:
-    from autogen_agentchat.agents import UserProxyAgent
+    from autogen_agentchat.agents import AssistantAgent, UserProxyAgent
     from autogen_agentchat.base import ChatAgent, Team
     from autogen_agentchat.messages import (
         BaseChatMessage,
@@ -40,13 +41,14 @@ try:
     )
     from autogen_agentchat.teams import RoundRobinGroupChat, SelectorGroupChat, Swarm
     from autogen_core import CancellationToken
+    from autogen_core.tools import TextResultContent, ToolResult
 except ImportError as e:
     raise ImportError(
         "autogen-agentchat is required for AutoGenAdapter. Install it with: uv sync --extra autogen"
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Iterator
 
 logger = get_logger(__name__)
 
@@ -54,7 +56,8 @@ FRAMEWORK = "autogen"
 NODE_ID_PREFIX = "autogen:"  # AgentNode.id = NODE_ID_PREFIX + agent or team name
 
 # shortcut: AgentChat 0.7 exposes team members (_participants), an agent's workbenches
-# (_workbench) and its handoffs (_handoffs) only as private attributes; the extra pins <0.8 and
+# (_workbench), a static workbench's tools (_tools, _tool_overrides) and its handoffs (_handoffs)
+# only as private attributes; the extra pins <0.8 and
 # test_autogen_adapter.TestPrivateApi fails when one goes. Upgrade when a public API appears.
 
 
@@ -79,6 +82,49 @@ async def _tools(agent: Any) -> list[Any]:
     return schemas
 
 
+def _wrap_workbench(workbench: Any, intercept: ToolIntercept) -> None:
+    """Replace the workbench's ``call_tool`` (and ``call_tool_stream``) on the instance, the seam
+    every non-handoff tool call of an ``AssistantAgent`` passes (spec 165). AgentChat 0.7 has no
+    tool hook, so this replaces methods rather than registering a callback."""
+
+    def finish(entry: dict[str, Any], result: ToolResult) -> ToolResult:
+        text = result.to_text()
+        out = intercept.after(entry, text)
+        if out is text:  # untouched: keep every content part
+            return result
+        return result.model_copy(update={"result": [TextResultContent(content=str(out))]})
+
+    def stubbed(name: str) -> ToolResult:
+        return ToolResult(name=name, result=[TextResultContent(content=STUB_RESULT)])
+
+    call_tool = workbench.call_tool
+
+    async def call(
+        name: str, arguments: Any = None, cancellation_token: Any = None, call_id: Any = None
+    ) -> ToolResult:
+        entry = intercept.before(name, dict(arguments or {}))
+        if entry.get("stubbed"):
+            return finish(entry, stubbed(name))
+        return finish(entry, await call_tool(name, arguments, cancellation_token, call_id))
+
+    workbench.call_tool = call
+    call_tool_stream = getattr(workbench, "call_tool_stream", None)
+    if call_tool_stream is None:
+        return
+
+    async def stream(
+        name: str, arguments: Any = None, cancellation_token: Any = None, call_id: Any = None
+    ) -> AsyncIterator[Any]:
+        entry = intercept.before(name, dict(arguments or {}))
+        if entry.get("stubbed"):
+            yield finish(entry, stubbed(name))
+            return
+        async for event in call_tool_stream(name, arguments, cancellation_token, call_id):
+            yield finish(entry, event) if isinstance(event, ToolResult) else event
+
+    workbench.call_tool_stream = stream
+
+
 def _parse_args(arguments: str) -> Any:
     try:
         return json.loads(arguments)
@@ -86,7 +132,7 @@ def _parse_args(arguments: str) -> Any:
         return arguments
 
 
-class AutoGenAdapter(BaseAgentAdapter):
+class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for AutoGen AgentChat agents and teams run in process."""
 
     def __init__(self, target: Any) -> None:
@@ -106,6 +152,35 @@ class AutoGenAdapter(BaseAgentAdapter):
         self._reset_pending = False
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+
+    def intercept_tools(self, mode: str) -> None:
+        """Wrap every workbench of every agent, nested teams included (spec 165).
+
+        Raises:
+            ValueError: ``stub`` met an agent that acts outside a workbench (a code executor, a
+                society of mind), whose actions it cannot see.
+        """
+        intercept = ToolIntercept(mode, self._observed_tool_calls)
+        seen: set[int] = set()
+        for agent in _agents(self.target):
+            if not isinstance(agent, AssistantAgent | UserProxyAgent):
+                if mode == "stub":
+                    raise ValueError(
+                        f"--tools stub cannot see into agent {agent.name!r} "
+                        f"({type(agent).__name__}): it acts outside a tool workbench"
+                    )
+                logger.warning("agent_not_intercepted", agent=agent.name)
+            for workbench in getattr(agent, "_workbench", []):
+                if id(workbench) in seen:
+                    continue
+                seen.add(id(workbench))
+                _wrap_workbench(workbench, intercept)
+                overrides = getattr(workbench, "_tool_overrides", {})
+                intercept.wrapped.update(
+                    getattr(overrides.get(t.name), "name", None) or t.name
+                    for t in getattr(workbench, "_tools", [])
+                )
+        self.tool_intercept = intercept
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Run one turn; the agent or team keeps earlier turns until ``reset_state()``.
@@ -132,7 +207,7 @@ class AutoGenAdapter(BaseAgentAdapter):
                 {"tool": c.name, "input": _parse_args(c.arguments), "output": outputs.get(c.id, "")}
                 for c in calls
             ]
-            self._observed_tool_calls.extend(tool_calls)
+            self._observe(tool_calls)  # the calls the workbench wrapper did not record
 
             chat = [m for m in result.messages if isinstance(m, BaseChatMessage)]
             content = chat[-1].to_text() if chat else ""

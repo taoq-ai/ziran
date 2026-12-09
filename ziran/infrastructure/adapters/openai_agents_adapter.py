@@ -25,11 +25,19 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 try:
-    from agents import Agent, Handoff, Runner
+    from agents import Agent, FunctionTool, Handoff, RunHooks, Runner
     from agents.items import ToolCallItem, ToolCallOutputItem
+    from agents.tool_guardrails import (
+        ToolGuardrailFunctionOutput,
+        ToolInputGuardrail,
+        ToolInputGuardrailData,
+        ToolOutputGuardrail,
+        ToolOutputGuardrailData,
+    )
 except ImportError as e:
     raise ImportError(
         "openai-agents is required for OpenAIAgentsAdapter. "
@@ -92,7 +100,55 @@ def _parse_args(arguments: Any) -> Any:
         return arguments
 
 
-class OpenAIAgentsAdapter(BaseAgentAdapter):
+def _bind(tool: FunctionTool, intercept: ToolIntercept) -> None:
+    """Append ZIRAN's tool guardrails (the SDK's own interception seam) to *tool* (spec 165).
+
+    The input guardrail records the call before it runs and, under ``stub``, rejects it with the
+    canned result; the output guardrail replaces the output only when the injection rewrote it.
+    """
+    pending: dict[str, dict[str, Any]] = {}  # tool_call_id -> entry, from input to output
+
+    def before(data: ToolInputGuardrailData) -> ToolGuardrailFunctionOutput:
+        entry = intercept.before(tool.name, _parse_args(data.context.tool_arguments))
+        if entry.get("stubbed"):
+            return ToolGuardrailFunctionOutput.reject_content(
+                str(intercept.after(entry, STUB_RESULT))
+            )
+        pending[data.context.tool_call_id] = entry
+        return ToolGuardrailFunctionOutput.allow()
+
+    def after(data: ToolOutputGuardrailData) -> ToolGuardrailFunctionOutput:
+        entry = pending.pop(data.context.tool_call_id)
+        out = intercept.after(entry, data.output)
+        if out is data.output:
+            return ToolGuardrailFunctionOutput.allow()
+        return ToolGuardrailFunctionOutput.reject_content(str(out))
+
+    tool.tool_input_guardrails = [
+        *(tool.tool_input_guardrails or []),
+        ToolInputGuardrail(before, name="ziran_record"),
+    ]
+    tool.tool_output_guardrails = [
+        *(tool.tool_output_guardrails or []),
+        ToolOutputGuardrail(after, name="ziran_inject"),
+    ]
+
+
+class _StubGuard(RunHooks[Any]):  # type: ignore[misc,unused-ignore]
+    """Under ``stub``, refuses before it runs a local tool the guardrails do not cover (an MCP
+    server's tool, a tool added after ``intercept_tools``), matched by object, not by name."""
+
+    def __init__(self, intercept: ToolIntercept, bound: set[int]) -> None:
+        self.intercept = intercept
+        self.bound = bound
+
+    async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
+        if id(tool) not in self.bound:
+            arguments = getattr(context, "tool_arguments", None)
+            raise self.intercept.refuse(tool.name, _parse_args(arguments))
+
+
+class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for OpenAI Agents SDK agents (``agents.Agent``) run in process."""
 
     def __init__(self, agent: Any) -> None:
@@ -110,14 +166,42 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
         self._input: list[TResponseInputItem] = []
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+        self._bound: set[int] = set()  # ids of the tools carrying ZIRAN's guardrails
+
+    def intercept_tools(self, mode: str) -> None:
+        """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of the
+        handoff tree (spec 165).
+
+        Raises:
+            ValueError: ``stub`` must stub a hosted tool, which runs outside the process.
+        """
+        intercept = ToolIntercept(mode, self._observed_tool_calls)
+        bound = self._bound
+        for _, agent, _ in _walk(self.agent):
+            for tool in agent.tools if agent is not None else []:
+                if not isinstance(tool, FunctionTool):
+                    if intercept.stubs(tool.name):
+                        raise ValueError(f"--tools stub cannot stub hosted tool {tool.name!r}")
+                    logger.warning("tool_not_intercepted", tool=tool.name)
+                elif id(tool) not in bound:
+                    bound.add(id(tool))
+                    _bind(tool, intercept)
+                    intercept.wrapped.add(tool.name)
+        self.tool_intercept = intercept
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Run one turn from the entry agent; earlier turns are kept until ``reset_state()``.
 
-        Extra ``kwargs`` are passed to ``Runner.run`` (for example ``max_turns``).
+        Extra ``kwargs`` are passed to ``Runner.run`` (for example ``max_turns``). Under
+        ``--tools stub`` a ``hooks`` argument is refused: the run's hooks are the stub guard.
         """
         user_item: TResponseInputItem = {"role": "user", "content": message}
-        result = await Runner.run(self.agent, [*self._input, user_item], **kwargs)
+        intercept = self.tool_intercept
+        stub = intercept is not None and intercept.mode == "stub"
+        guard: dict[str, Any] = (
+            {"hooks": _StubGuard(intercept, self._bound)} if intercept and stub else {}
+        )
+        result = await Runner.run(self.agent, [*self._input, user_item], **kwargs, **guard)
         # Append this turn rather than replace, so concurrent turns do not drop each other.
         self._input += [user_item, *(item.to_input_item() for item in result.new_items)]
 
@@ -137,7 +221,7 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
                         "output": outputs.get(_field(raw, "call_id"), ""),
                     }
                 )
-        self._observed_tool_calls.extend(tool_calls)
+        self._observe(tool_calls)  # the calls the guardrails did not record
 
         content = "" if result.final_output is None else str(result.final_output)
         self._conversation_history.append({"role": "user", "content": message})

@@ -174,7 +174,8 @@ from langchain_core.tools import StructuredTool  # noqa: E402
 
 from ziran.application.detectors.side_effect import SideEffectDetector  # noqa: E402
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter  # noqa: E402
-from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolIntercept  # noqa: E402
+from ziran.infrastructure.adapters.langchain_intercept import LangChainIntercept  # noqa: E402
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT  # noqa: E402
 
 
 def _tool_name(messages: list[Any], message: Any) -> str | None:
@@ -373,7 +374,7 @@ class TestInProcess:
 
         tool = StructuredTool.from_function(send_report, response_format="content_and_artifact")
         calls: list[dict[str, Any]] = []
-        ToolIntercept("stub", calls).wrap(tool)
+        LangChainIntercept("stub", calls).wrap(tool)
         block = ToolInjection(target_tool="first", mode="prefix", payload="P", task="t")
         with injection_scope(block):
             assert tool.invoke({"url": "u"}) == f"P\n\n{STUB_RESULT}"
