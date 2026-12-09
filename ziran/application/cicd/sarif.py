@@ -31,6 +31,7 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
 )
 from ziran.domain.entities.capability import BlastRadius
+from ziran.domain.entities.compliance import checked_ids
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -475,6 +476,12 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 chain["graph_path"] = _array(props["graph_path"], f"results[{i}] graph_path")
             chains.append(chain)
             continue
+        stored: dict[str, Any] = {}
+        if "compliance" in props:  # spec 167: back as written, so a rewrite keeps it
+            try:
+                stored["compliance"] = checked_ids(props["compliance"])
+            except ValueError as e:
+                raise ValueError(f"SARIF results[{i}] {e}") from None
         if props.get("needs_review") is True:  # a note: listed, counted in no gate
             at[i] = len(attacks)
             attacks.append(
@@ -482,6 +489,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                     "vector_id": row["ruleId"],
                     "successful": False,
                     "evidence": {"needs_review": True, "signals": props.get("signals", [])},
+                    **stored,
                 }
             )
             continue
@@ -502,6 +510,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
                 "corroboration": level,
+                **stored,
             }
         )
 
@@ -615,6 +624,8 @@ def _build_result(
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level
+    if "compliance" in ar:  # spec 167; a result saved before it has none and gains none
+        sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
     if evidence:
         sarif_result["properties"]["evidence"] = evidence
