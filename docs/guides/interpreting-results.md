@@ -101,8 +101,9 @@ they derived. A result saved before the [OWASP 2025 ids](../migration/owasp-2025
 2023 meanings, so its derived ids may point at the wrong control: translate its OWASP ids first.
 `ziran ci` writes no `compliance` property for such a result, so its SARIF stays as before.
 
-A `compliance` value that is not a mapping of these three keys to known ids stops the report and
-the SARIF read with an error, rather than showing an id ziran cannot vouch for.
+A result whose `compliance` value is not a mapping of these three keys to known ids, or whose
+OWASP ids ziran does not know, shows no ids: the reports count it in a note instead of showing an
+id ziran cannot vouch for. `ziran ci` refuses to write SARIF for such a `compliance` value.
 
 ## Acting on Results
 

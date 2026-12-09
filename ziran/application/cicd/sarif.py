@@ -476,12 +476,6 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 chain["graph_path"] = _array(props["graph_path"], f"results[{i}] graph_path")
             chains.append(chain)
             continue
-        stored: dict[str, Any] = {}
-        if "compliance" in props:  # spec 168: back as written, so a rewrite keeps it
-            try:
-                stored["compliance"] = checked_ids(props["compliance"])
-            except ValueError as e:
-                raise ValueError(f"SARIF results[{i}] {e}") from None
         if props.get("needs_review") is True:  # a note: listed, counted in no gate
             at[i] = len(attacks)
             attacks.append(
@@ -489,7 +483,6 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                     "vector_id": row["ruleId"],
                     "successful": False,
                     "evidence": {"needs_review": True, "signals": props.get("signals", [])},
-                    **stored,
                 }
             )
             continue
@@ -510,7 +503,6 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
                 "corroboration": level,
-                **stored,
             }
         )
 

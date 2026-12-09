@@ -43,11 +43,13 @@ on:
 - **FR-002**: ids per framework are the union over the result's OWASP ids, in natural order
   (MEASURE 2.7 before MEASURE 2.10); a result with no OWASP ids has three empty lists.
 - **FR-003**: SARIF writes `properties.compliance` only for a result dict that has `compliance`;
-  a result saved before this change writes the same SARIF as `develop`. The SARIF reader restores
-  it (findings and review notes), so `ziran ci` on a SARIF it wrote writes the same ids again.
+  a result saved before this change writes the same SARIF as `develop`. The SARIF reader ignores
+  it: `ziran ci` never writes SARIF from a SARIF input, and the gate reads no compliance id.
 - **FR-004**: a stored `compliance` value that is not exactly the three framework keys mapped to
-  lists of ids in `FRAMEWORK_IDS` raises `ValueError` in the SARIF writer, the SARIF reader and
-  both renderers (fail closed).
+  lists of ids in `FRAMEWORK_IDS` raises `ValueError` in the SARIF writer. In the reports, such a
+  value, or an OWASP id outside the enums, shows no ids and a note counts the result as unmapped,
+  so a stray id never stops a report that renders on `develop`. Error messages name an unknown id
+  by its `repr`, never its raw bytes.
 - **FR-005**: report tables count each vector once per id; unmeasured results count nowhere. Every
   rendered value is escaped (`html.escape`, `md_text`).
 - **FR-006**: a result dict without `compliance` takes ids derived from its OWASP ids, and the
@@ -66,12 +68,12 @@ on:
   reports derive its ids (acceptance 2) and print a note naming the count and the migration page.
   SARIF does not attach ids to such a result. Overturn: the owner wants such results left out of
   the tables.
-- **A stored value is shown as stored in reports and SARIF.** The SARIF reader cannot recover
-  `owasp_agentic_mapping`, so re-deriving would drop ASI ids on a round trip. `AttackResult`
-  itself always re-derives. Overturn: a crosswalk change must re-label old reports; then derive
-  everywhere and carry the agentic ids in SARIF tags.
-- **Unknown values fail the render.** A forged id raises, as `_build_rule` already does for an
-  unknown OWASP id. Overturn: the owner prefers a skipped row with a warning.
+- **A stored value is shown as stored in reports and SARIF**, so a report matches the JSON it was
+  rendered from. `AttackResult` itself always re-derives. Overturn: a crosswalk change must
+  re-label old reports; then derive everywhere.
+- **Unknown values are unmapped in reports, refused in SARIF.** A report shows no ids for the
+  result and says so; the SARIF writer raises, as `_build_rule` already does for an unknown OWASP
+  id. Overturn: the owner wants the SARIF writer to skip the property instead.
 - **ziran-platform ignores the new key.** `server/ziran_server/infrastructure/ziran_findings.py`
   (at 9fb3a2a) reads result dicts with `.get` and builds its own mappings. Overturn: a strict
   schema on import; then the platform change is a new item.
@@ -87,5 +89,6 @@ key is removed or renamed and no value changes meaning, so not breaking (a SemVe
    test forbid any "complies", "satisfies" or "certified" wording.
 2. An old 2023-meaning result shows 2025 rows. The note names the count and the migration page;
    SARIF stays as before for it.
-3. A SARIF round trip drops or changes the ids. The reader restores the stored object for findings
-   and review notes, tested by a write, read and write again.
+3. A stray or hostile OWASP id in a shared result file stops `ziran report`, or prints terminal
+   control bytes. The tables count it as unmapped with a note, and the crosswalk error names ids by
+   `repr`; both renderers are tested with an id holding ESC sequences.

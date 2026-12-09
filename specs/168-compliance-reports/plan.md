@@ -17,7 +17,8 @@ dependencies.
 - Every place a result is merged, rebuilt or re-rendered:
   - `ResultBuilder`, `combine` (trials), `CacheEntry`, the checkpoint and MCP scoring dump or copy
     an `AttackResult`, so the computed field covers them.
-  - `sarif._build_result` writes the stored value; `campaign_from_sarif` restores it.
+  - `sarif._build_result` writes the stored value; `campaign_from_sarif` ignores it (no caller
+    writes SARIF from it, and the gate reads no compliance id).
   - `reports.compliance_tables` (shared by Markdown and HTML) uses the stored value, else derives
     and counts the result as older.
 - Markdown: the tables follow the OWASP table under the same heading; the heading shows when
@@ -33,7 +34,8 @@ mypy, ruff and the coverage floor run unchanged.
 ## Test plan
 
 Red first: `tests/unit/test_compliance_reports.py` (JSON ids, natural order, old result load,
-cache and trials, `checked_ids` refusals, SARIF write, old SARIF unchanged, SARIF round trip for a
-finding and a review note, forged values refused, table counts, unmeasured skipped, Markdown and
+cache and trials, ResultBuilder and MCP scoring, `checked_ids` refusals, SARIF write for a finding
+and a review note, old SARIF unchanged, the reader ignoring the ids, forged and unknown values
+rendered unmapped, table counts and order, unmeasured skipped, Markdown and
 HTML tables, old result marked, Markdown OWASP from dicts and deduplicated, no conformity words).
 `test_trials.py::test_one_trial_is_todays_output` updated for the new SARIF property.

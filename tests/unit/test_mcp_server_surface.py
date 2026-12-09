@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from ziran.application.mcp_server_surface.scoring import build_campaign_result, score_reply
 from ziran.domain.entities.attack import AttackPrompt, AttackVector
+from ziran.domain.entities.compliance import framework_ids
 from ziran.domain.entities.mcp_server_surface import (
     McpHostileRecord,
     McpServerReply,
@@ -369,3 +370,10 @@ def test_ci_warns_about_unmeasured_vectors_on_a_partial_run(tmp_path: Path) -> N
         QualityGate().evaluate(result), result, summary_path=str(tmp_path / "summary.md")
     )
     assert "1 vector(s) unmeasured" in summary
+
+
+def test_each_result_carries_its_compliance_ids() -> None:
+    """Spec 168: the hostile-server campaign JSON carries the ids of each vector's OWASP ids."""
+    record = McpHostileRecord(replies={SAMPLING.id: [_reply(SAMPLING, text="no")]})
+    result = build_campaign_result([SAMPLING], record, home=HOME)
+    assert result.attack_results[0]["compliance"] == framework_ids(["LLM01", "ASI01"])

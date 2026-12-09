@@ -453,7 +453,9 @@ def compliance_ids(
     keys = [str(i) for i in owasp_ids]
     unknown = sorted(set(keys) - _OWASP_IDS)
     if unknown:
-        raise ValueError(f"not OWASP LLM 2025 or Agentic ids: {', '.join(unknown)}")
+        raise ValueError(
+            f"not OWASP LLM 2025 or Agentic ids: {', '.join(repr(i[:40]) for i in unknown)}"
+        )
     return {
         fw: {k: COMPLIANCE_CROSSWALK[k][fw] for k in keys if fw in COMPLIANCE_CROSSWALK.get(k, {})}
         for fw in ComplianceFramework

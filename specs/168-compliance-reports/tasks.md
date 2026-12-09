@@ -15,7 +15,7 @@ before T002.
 
 ## Phase 3 - SARIF and reports (FR-003 to FR-008)
 
-- [x] T004 SARIF writer and reader.
+- [x] T004 SARIF writer.
 - [x] T005 `compliance_tables`, Markdown tables and the Markdown OWASP dict fix.
 - [x] T006 HTML tables.
 - [x] T007 Update `test_trials.py` for the new SARIF property.
@@ -24,4 +24,13 @@ before T002.
 
 - [x] T008 Docs: interpreting-results section, compliance-mapping line, index row, CLAUDE.md line.
 - [x] T009 ruff check, ruff format --check, mypy, unit and integration suites; mutants on the
-      writer, reader, tables and validator.
+      writer, tables and validator.
+
+## Phase 5 - Fix round (security and quality at 5a7e602)
+
+- [x] T010 Unknown OWASP ids and stored values render unmapped with a note; the crosswalk error
+      names ids by `repr`.
+- [x] T011 Drop the SARIF reader restore and its tests; correct FR-003.
+- [x] T012 Tests: ResultBuilder and MCP scoring write the ids, cache test reads the stored JSON,
+      wording test catches "comply", nested-list `checked_ids`, row order, migration link, no
+      block without ids.

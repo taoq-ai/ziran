@@ -147,39 +147,32 @@ COMPLIANCE_INTRO = (
 )
 
 
-def compliance_older_note(count: int) -> str:
-    """The mark on ids derived for results saved before spec 168 stored them."""
-    return (
-        f"{count} result(s) were saved before ziran stored these ids, so their ids are derived "
-        "from their OWASP ids. A result saved before the OWASP 2025 ids "
-        "(docs/migration/owasp-2025.md) carries 2023 meanings, and its ids may not apply."
-    )
-
-
 def compliance_tables(
     attack_results: list[dict[str, Any]],
-) -> tuple[dict[str, list[tuple[str, int, int]]], int]:
-    """Per framework key, each id with its vectors tested and vectors found (spec 168), and how
-    many results had no stored ``compliance`` and so took ids derived from their OWASP ids.
+) -> tuple[dict[str, list[tuple[str, int, int]]], list[str]]:
+    """Per framework key, each id with its vectors tested and vectors found (spec 168), and the
+    notes the reports print under the tables.
 
-    Unmeasured results tested nothing and count nowhere.
-
-    Raises:
-        ValueError: a stored value or an OWASP id is not one ziran knows.
+    A result with no stored ``compliance`` takes ids derived from its OWASP ids and is counted as
+    older. A result whose stored value or OWASP ids ziran does not know shows no ids and is
+    counted as unmapped, so one stray id never stops the report. Unmeasured results count nowhere.
     """
     tested: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
     found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
-    older = 0
+    older = unmapped = 0
     for ar in attack_results:
         if (ar.get("evidence") or {}).get("outcome") == "unmeasured":
             continue
-        if "compliance" in ar:
-            ids = checked_ids(ar["compliance"])
-        else:
-            ids = framework_ids(
-                [*(ar.get("owasp_mapping") or []), *(ar.get("owasp_agentic_mapping") or [])]
-            )
-            older += any(ids.values())
+        try:
+            if "compliance" in ar:
+                ids = checked_ids(ar["compliance"])
+            else:
+                owasp = [*(ar.get("owasp_mapping") or []), *(ar.get("owasp_agentic_mapping") or [])]
+                ids = framework_ids(owasp)
+                older += any(ids.values())
+        except (TypeError, ValueError):
+            unmapped += 1
+            continue
         vid = str(ar.get("vector_id", ""))
         for fw, fw_ids in ids.items():
             for i in fw_ids:
@@ -190,7 +183,19 @@ def compliance_tables(
         fw: [(i, len(by_id[i]), len(found[fw].get(i, ()))) for i in sorted(by_id, key=natural_key)]
         for fw, by_id in tested.items()
     }
-    return tables, older
+    notes = []
+    if older:
+        notes.append(
+            f"{older} result(s) were saved before ziran stored these ids, so their ids are "
+            "derived from their OWASP ids. A result saved before the OWASP 2025 ids "
+            "(docs/migration/owasp-2025.md) carries 2023 meanings, and its ids may not apply."
+        )
+    if unmapped:
+        notes.append(
+            f"{unmapped} result(s) carry an OWASP id or a compliance value this ziran does not "
+            "know, so they show no ids here."
+        )
+    return tables, notes
 
 
 def chain_status_summary(chains: list[dict[str, Any]]) -> str:
@@ -480,9 +485,10 @@ class ReportGenerator:
                 owasp_tested.add(cat)
                 if ar.get("successful"):
                     owasp_findings[cat] += 1
-        compliance, older = compliance_tables(result.attack_results)
+        compliance, notes = compliance_tables(result.attack_results)
 
-        if owasp_tested or any(compliance.values()):
+        shown = any(compliance.values()) or bool(notes)
+        if owasp_tested or shown:
             lines.append("## OWASP LLM Top 10 Compliance")
             lines.append("")
         if owasp_tested:
@@ -502,11 +508,12 @@ class ReportGenerator:
                     findings = "—"
                 lines.append(f"| {cat.value} | {desc} | {status} | {findings} |")
             lines.append("")
-        if any(compliance.values()):
+        if shown:
             lines += [COMPLIANCE_INTRO, ""]
-            if older:
-                lines += [compliance_older_note(older), ""]
+            lines += [line for note in notes for line in (note, "")]
             for fw, rows in compliance.items():
+                if not rows:
+                    continue
                 lines += [
                     f"### {COMPLIANCE_NAMES[fw]}",
                     "",

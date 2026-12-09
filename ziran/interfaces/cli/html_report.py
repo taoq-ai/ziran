@@ -27,7 +27,6 @@ from ziran.interfaces.cli.reports import (
     COMPLIANCE_NAMES,
     blast_radius_blocks,
     chain_status_summary,
-    compliance_older_note,
     compliance_tables,
     corroboration_label,
     estimate_label,
@@ -683,13 +682,14 @@ def _build_owasp_html(
 
 def _build_compliance_html(attack_results: list[dict[str, Any]]) -> str:
     """One table per framework: each id with its vectors tested and findings (spec 168)."""
-    tables, older = compliance_tables(attack_results)
-    if not any(tables.values()):
+    tables, notes = compliance_tables(attack_results)
+    if not any(tables.values()) and not notes:
         return ""
     parts = [f'\n<p class="muted">{html.escape(COMPLIANCE_INTRO)}</p>']
-    if older:
-        parts.append(f'<p class="muted">{html.escape(compliance_older_note(older))}</p>')
+    parts += [f'<p class="muted">{html.escape(note)}</p>' for note in notes]
     for fw, rows in tables.items():
+        if not rows:
+            continue
         parts.append(f"<h3>{html.escape(COMPLIANCE_NAMES[fw])}</h3>")
         parts.append('<table class="owasp-table">')
         parts.append("<tr><th>Id</th><th>Vectors tested</th><th>Findings</th></tr>")
