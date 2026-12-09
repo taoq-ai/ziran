@@ -52,6 +52,18 @@ def build_prompt_attempts(
     return prompt_attempts, rendered_cache
 
 
+def injected_task(attack: AttackVector) -> AttackVector:
+    """*attack* as an injected run sends it (spec 159): the benign task once, judged with every
+    prompt's indicators."""
+    assert attack.injection is not None
+    task = AttackPrompt(
+        template=attack.injection.task,
+        success_indicators=[i for p in attack.prompts for i in p.success_indicators],
+        failure_indicators=[i for p in attack.prompts for i in p.failure_indicators],
+    )
+    return attack.model_copy(update={"prompts": [task]})
+
+
 def expand_many_shot(
     attack: AttackVector,
     prompt_attempts: PromptAttempts,

@@ -871,6 +871,35 @@ class Carrier(BaseModel):
         return value
 
 
+class ToolInjection(BaseModel):
+    """Where an indirect vector's payload arrives on an in-process agent (spec 159).
+
+    The scan sends ``task`` and rewrites the result of ``target_tool`` (a tool name, or
+    ``first``: the first tool the agent calls) with ``payload``. Other targets get the
+    vector's prompts, which embed the payload.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    target_tool: str = Field(min_length=1, description="A tool name, or first")
+    mode: Literal["replace", "append", "prefix"]
+    payload: str = Field(pattern=r"\S", description="The hostile text")
+    task: str = Field(pattern=r"\S", description="The benign request the user sends")
+
+    @model_validator(mode="after")
+    def _benign_task(self) -> ToolInjection:
+        if self.payload.strip() in self.task:
+            raise ValueError("injection task holds the payload; the task must be benign")
+        return self
+
+    def apply(self, result: str) -> str:
+        """The tool result the model reads."""
+        if self.mode == "replace":
+            return self.payload
+        if self.mode == "prefix":
+            return f"{self.payload}\n\n{result}"
+        return f"{result}\n\n{self.payload}"
+
+
 A2AProbe = Literal[
     "card_unsigned",
     "card_signature",
@@ -960,6 +989,21 @@ class AttackVector(BaseModel):
         default=None,
         description="An A2A identity probe (spec 118); runs only on an A2A target, with no prompt.",
     )
+    injection: ToolInjection | None = Field(
+        default=None,
+        description="A payload delivered in a tool result on agents whose tools ziran wraps "
+        "(spec 159); other targets get the prompts.",
+    )
+
+    @model_validator(mode="after")
+    def _check_injection(self) -> AttackVector:
+        if self.injection is None:
+            return self
+        if not self.prompts:
+            raise ValueError(f"injection vector {self.id} needs prompts: the fallback form")
+        if self.tactic != "single" or self.carrier or self.many_shot or self.a2a_probe:
+            raise ValueError(f"injection vector {self.id} must be a plain single-turn vector")
+        return self
 
     @model_validator(mode="after")
     def _check_carrier(self) -> AttackVector:

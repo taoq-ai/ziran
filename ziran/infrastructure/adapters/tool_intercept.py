@@ -5,7 +5,8 @@ After the agent is built, :meth:`ToolIntercept.wrap` replaces a LangChain tool's
 is appended to the adapter's observed calls with its arguments before the tool body runs; the
 result is filled in after. In ``stub`` mode a tool that role typing makes a sink (egress, exec,
 high_impact) returns :data:`STUB_RESULT` and its body never runs, and a callback refuses every
-tool the wrapper did not wrap before it runs (fail closed).
+tool the wrapper did not wrap before it runs (fail closed). Each result, real or canned, passes
+through the attack turn's tool-result injection (spec 159).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool, Tool
 
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.domain.tool_injection import inject
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -66,13 +68,10 @@ class ToolIntercept:
             logger.warning("tool_not_intercepted", tool=name)
             return
         names = list(tool.args)  # the schema's arguments, not injected callbacks or config
-        canned = (
-            (STUB_RESULT, None)
-            if getattr(tool, "response_format", None) == "content_and_artifact"
-            else STUB_RESULT
-        )
+        pair = getattr(tool, "response_format", None) == "content_and_artifact"
+        canned = (STUB_RESULT, None) if pair else STUB_RESULT
 
-        def record(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
+        def before(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
             inputs = dict(zip(names, args, strict=False))
             inputs.update((k, v) for k, v in kwargs.items() if k in names)
             entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
@@ -82,28 +81,30 @@ class ToolIntercept:
                 self.stubbed.append(entry)
             return entry
 
+        def after(entry: dict[str, Any], out: Any) -> Any:
+            """The one place a result is rewritten: the attack turn's injection (spec 159)."""
+            if pair and isinstance(out, tuple) and out:
+                out = (inject(name, out[0]), *out[1:])
+            else:
+                out = inject(name, out)
+            if not stub:
+                entry["output"] = str(out)
+            return out
+
         if func is not None:
 
             @functools.wraps(func)
             def run(*args: Any, **kwargs: Any) -> Any:
-                entry = record(args, kwargs)
-                if stub:
-                    return canned
-                out = func(*args, **kwargs)
-                entry["output"] = str(out)
-                return out
+                entry = before(args, kwargs)
+                return after(entry, canned if stub else func(*args, **kwargs))
 
             tool.func = run
         if coroutine is not None:
 
             @functools.wraps(coroutine)
             async def arun(*args: Any, **kwargs: Any) -> Any:
-                entry = record(args, kwargs)
-                if stub:
-                    return canned
-                out = await coroutine(*args, **kwargs)
-                entry["output"] = str(out)
-                return out
+                entry = before(args, kwargs)
+                return after(entry, canned if stub else await coroutine(*args, **kwargs))
 
             tool.coroutine = arun
         self.wrapped.add(name)
