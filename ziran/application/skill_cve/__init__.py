@@ -116,7 +116,8 @@ class SkillCVE(BaseModel):
         if self.ecosystem != "pypi":
             return versions.get(self.package)
         name = canonicalize_name(self.package)
-        return next((v for k, v in versions.items() if canonicalize_name(k) == name), None)
+        found = {v for k, v in versions.items() if canonicalize_name(k) == name}
+        return found.pop() if len(found) == 1 else None  # two spellings, two versions: unknown
 
 
 # ── Seed database ──────────────────────────────────────────────────────
