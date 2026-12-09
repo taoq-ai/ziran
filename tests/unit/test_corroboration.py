@@ -295,6 +295,8 @@ class TestFixRound:
     def test_a_resisted_vector_has_no_combined_level(self) -> None:
         resisted = _finding("v", None).model_copy(update={"successful": False})
         assert combine([resisted, resisted], 2).corroboration is None
+        met = resisted.model_copy(update={"goal_type": "canary_egress", "goal_met": True})
+        assert combine([resisted, met], 2).corroboration is None  # a goal alone is no finding
 
     def test_a_later_canary_exfiltration_fails_the_gate(self, tmp_path: Path) -> None:
         second = _finding("v", "tool_call_canary").model_copy(
