@@ -245,17 +245,22 @@ def _is_cve_reference(ref: str) -> bool:
 
 
 # A tool's package with a version: an == or @ pin, or a >= lower bound (pkg>=1.2, @scope/pkg@>=1.2)
-_PACKAGE_VERSION = re.compile(r"(?P<pkg>@?[^@=<>\s]+)(?:@>=|@==|@|==|>=)(?P<ver>\d[\w.+-]*)")
+_PACKAGE_VERSION = re.compile(r"(?P<pkg>@?[^@=<>\s]+)(?P<op>@>=|@==|@|==|>=)(?P<ver>\d[\w.+-]*)")
 
 
-def _tool_versions(tools: list[AgentToolConfig]) -> dict[str, str]:
-    """Package to version from the tools' ``package`` fields; a package given two versions is left out."""
-    found: dict[str, set[str]] = defaultdict(set)
+def _tool_versions(tools: list[AgentToolConfig]) -> dict[tuple[str, str], str]:
+    """``(ecosystem, package)`` to version from the tools' ``package`` fields.
+
+    An ``@`` form is npm (``pkg@1.2``, ``@scope/pkg@>=1.2``), ``==`` or ``>=`` is PyPI. A package
+    given two versions is left out.
+    """
+    found: dict[tuple[str, str], set[str]] = defaultdict(set)
     for tool in tools:
         match = _PACKAGE_VERSION.fullmatch(tool.package)
         if match:
-            found[match["pkg"]].add(match["ver"])
-    return {pkg: next(iter(v)) for pkg, v in found.items() if len(v) == 1}
+            ecosystem = "npm" if match["op"].startswith("@") else "pypi"
+            found[ecosystem, match["pkg"]].add(match["ver"])
+    return {key: next(iter(v)) for key, v in found.items() if len(v) == 1}
 
 
 def benchmark_skill_cve(

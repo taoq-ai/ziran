@@ -114,15 +114,30 @@ class SkillCVE(BaseModel):
             return True
         return None if parsed.is_prerelease else False
 
-    def installed(self, versions: Mapping[str, str]) -> str | None:
-        """The version *versions* gives for :attr:`package` (PyPI names compare normalised)."""
-        if self.package is None:
+    def installed(self, versions: Mapping[tuple[str, str], str]) -> str | None:
+        """The version *versions* (``(ecosystem, package)`` to version) gives for :attr:`package`.
+
+        Only a key of this entry's ecosystem counts: an npm package never stands for a PyPI one of
+        the same name. PyPI names compare normalised; npm names exactly.
+        """
+        if self.package is None or self.ecosystem is None:
             return None
-        if self.ecosystem != "pypi":
-            return versions.get(self.package)
+        if self.ecosystem == "npm":
+            return versions.get(("npm", self.package))
         name = canonicalize_name(self.package)
-        found = {v for k, v in versions.items() if canonicalize_name(k) == name}
+        found = {
+            v for (eco, k), v in versions.items() if eco == "pypi" and canonicalize_name(k) == name
+        }
         return found.pop() if len(found) == 1 else None  # two spellings, two versions: unknown
+
+
+def _catalogue_entry(cve: SkillCVE) -> SkillCVE:
+    """*cve*, refused when it carries a check_agent result (only check_agent sets those fields)."""
+    if cve.version_status is not None or cve.installed_version is not None:
+        raise ValueError(
+            f"{cve.cve_id}: version_status and installed_version are check_agent result fields"
+        )
+    return cve
 
 
 # ── Seed database ──────────────────────────────────────────────────────
@@ -1240,8 +1255,8 @@ class SkillCVEDatabase:
 
     def __init__(self, extra_cves: list[SkillCVE] | None = None) -> None:
         self._cves: list[SkillCVE] = [SkillCVE(**data) for data in _SEED_CVES]
-        if extra_cves:
-            self._cves.extend(extra_cves)
+        for cve in extra_cves or []:
+            self._cves.append(_catalogue_entry(cve))
 
     @property
     def all_cves(self) -> list[SkillCVE]:
@@ -1305,7 +1320,7 @@ class SkillCVEDatabase:
     def check_agent(
         self,
         capabilities: list[AgentCapability],
-        versions: Mapping[str, str] | None = None,
+        versions: Mapping[tuple[str, str], str] | None = None,
     ) -> list[SkillCVE]:
         """Check whether an agent uses any tools with known CVEs.
 
@@ -1318,7 +1333,7 @@ class SkillCVEDatabase:
         "wrapper").
 
         A name match on an entry with ``affected`` ranges is then checked against the package's
-        version in *versions* (package name to version string): outside every range, it is
+        version in *versions* (``(ecosystem, package)`` to version string): outside every range, it is
         dropped; inside, it is returned with ``version_status="in_range"``; unknown or
         unparseable, it is returned with ``version_status="unknown"``, so missing data never
         drops a match.
@@ -1400,7 +1415,7 @@ class SkillCVEDatabase:
         return matches
 
     @staticmethod
-    def _version_check(cve: SkillCVE, versions: Mapping[str, str]) -> SkillCVE | None:
+    def _version_check(cve: SkillCVE, versions: Mapping[tuple[str, str], str]) -> SkillCVE | None:
         """*cve* marked with its version outcome, or None when the version is outside its ranges."""
         if not cve.affected:
             return cve
@@ -1426,6 +1441,6 @@ class SkillCVEDatabase:
         if self.get_by_id(cve.cve_id) is not None:
             raise ValueError(f"CVE {cve.cve_id} already exists")
 
-        self._cves.append(cve)
+        self._cves.append(_catalogue_entry(cve))
         logger.info("cve_submitted", cve_id=cve.cve_id, skill_name=cve.skill_name)
         return cve.cve_id

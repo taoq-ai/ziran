@@ -35,6 +35,8 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.claude_code import claude_code_tool_capability
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.claude_code import ClaudeCodeScan
     from ziran.domain.entities.registry import ServerEntry
@@ -45,6 +47,15 @@ SPEC_VERSION = "1.6"
 UNKNOWN = "unknown"
 _PINNED = re.compile(r"(?P<pkg>@?[^@=\s]+)(?:@|==)(?P<ver>\d[\w.+-]*)")
 # runner -> (its subcommand before the package, its flags that take no value)
+# the registry a runner installs its package from, so a pin reads in that ecosystem only
+_ECOSYSTEM = {
+    "npx": "npm",
+    "bunx": "npm",
+    "pnpm": "npm",
+    "yarn": "npm",
+    "uvx": "pypi",
+    "pipx": "pypi",
+}
 _RUNNERS: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
     "npx": ((), frozenset({"-y", "--yes", "-q", "--quiet"})),
     "bunx": ((), frozenset({"--bun", "--silent", "--verbose"})),
@@ -132,17 +143,21 @@ def build_aibom(scan: ClaudeCodeScan) -> dict[str, Any]:
         subject["properties"] = props
 
     services: dict[str, dict[str, Any]] = {}
-    pins: dict[str, set[str]] = {}
-    for server in scan.mcp_servers:
-        pinned = _pinned(server.command, server.args) if server.command is not None else None
-        if pinned:
-            pins.setdefault(pinned["pkg"], set()).add(pinned["ver"])
-    versions = {pkg: next(iter(v)) for pkg, v in pins.items() if len(v) == 1}  # two pins: unknown
+    pins: dict[str, dict[tuple[str, str], str]] = {}  # server name -> its own pin (spec 164)
     for server in scan.mcp_servers:  # a later duplicate name is skipped, as in mcp_sources
         config_file = scan.mcp_sources.get(server.name, scan.root)
         if server.name not in services:
             ref = f"mcp:{prefix}{server.name}"
             services[server.name] = _service(server, ref, where(config_file), config_file)
+            pinned = _pinned(server.command, server.args) if server.command is not None else None
+            if pinned:  # a pin implies a known runner command
+                ecosystem = _ECOSYSTEM[PurePath(str(server.command)).name]
+                pins[server.name] = {(ecosystem, pinned["pkg"]): pinned["ver"]}
+
+    def server_pin(tool: str) -> Mapping[tuple[str, str], str]:
+        """The pin of the server an ``mcp__<server>__<tool>`` id names; none for any other tool."""
+        parts = tool.split("__", 2)
+        return pins.get(parts[1], {}) if tool.startswith("mcp__") and len(parts) == 3 else {}
 
     def mcp_refs(tools: list[str]) -> list[str]:
         """Refs of the configured servers that ``mcp__<server>__<tool>`` ids name."""
@@ -175,7 +190,7 @@ def build_aibom(scan: ClaudeCodeScan) -> dict[str, Any]:
         props += [_prop("tool", tool) for tool in tools or []]
         depends += mcp_refs(tools or [])
         caps = [claude_code_tool_capability(t) for t in tools or []]
-        _add_cves(vulns, cve_db, caps, ref, versions)
+        _add_cves(vulns, cve_db, caps, ref, server_pin)
         components[ref] = _component(ref, agent.name, agent.description, props)
         dependencies.append({"ref": ref, "dependsOn": list(dict.fromkeys(depends))})
     for skill in scan.skills:  # allowed-tools are pre-approvals; no key means none (spec 125)
@@ -184,7 +199,7 @@ def build_aibom(scan: ClaudeCodeScan) -> dict[str, Any]:
             continue
         props = [_prop("kind", "skill"), _prop("source", where(skill.file, skill.line_of("name")))]
         props += [_prop("allowed-tool", tool) for tool in skill.effective_tools]
-        _add_cves(vulns, cve_db, skill.capabilities, ref, versions)
+        _add_cves(vulns, cve_db, skill.capabilities, ref, server_pin)
         components[ref] = _component(ref, skill.name, skill.description, props)
         depends = list(dict.fromkeys(mcp_refs(skill.effective_tools)))
         dependencies.append({"ref": ref, "dependsOn": depends})
@@ -205,7 +220,7 @@ def build_scan_aibom(
     protocol: str,
     card: A2AAgentCard | None = None,
     server_name: str | None = None,
-    versions: dict[str, str] | None = None,
+    versions: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """CycloneDX 1.6 BOM of a scanned target (spec 135), in the shape of :func:`build_aibom`.
 
@@ -214,7 +229,7 @@ def build_scan_aibom(
     ``host:port``, else the stem of *source* (spec 137). It lists the discovered tools and skills (auth schemes and
     ``probe_*`` guesses from reply text are not listed), the model the target config names, the target as an MCP server when *protocol*
     is ``mcp``, the A2A peer of *card* with its skills, and skill CVE matches checked against
-    *versions* (package to version; none: unknown). Headers, auth and env values are never read;
+    *versions* (``(ecosystem, package)`` to version; none: unknown). Headers, auth and env values are never read;
     endpoints drop credentials, query and fragment.
     """
     # probe_* ids are guesses from reply text (the adapters' probe discovery), not declared tools
@@ -259,7 +274,7 @@ def build_scan_aibom(
         peer_props += [_prop("skill", skill.id) for skill in card.skills]
         services[f"a2a:{name}"] = peer | {"properties": peer_props}
     vulns: dict[str, dict[str, Any]] = {}
-    _add_cves(vulns, SkillCVEDatabase(), capabilities, ref, versions or {})
+    _add_cves(vulns, SkillCVEDatabase(), capabilities, ref, lambda _: versions or {})
     subject = {"type": "application", "bom-ref": ref, "name": name, "properties": props}
     depends = [*components, *services]
     return _bom(subject, components, services, [{"ref": ref, "dependsOn": depends}], vulns)
@@ -274,15 +289,15 @@ def _component(
     return entry | {"properties": props}
 
 
-def installed_versions() -> dict[str, str]:
+def installed_versions() -> dict[tuple[str, str], str]:
     """Versions of the skill CVE database's PyPI packages installed in this process.
 
     Only for a target that runs in-process; a remote target's packages are not these.
     """
-    found: dict[str, str] = {}
+    found: dict[tuple[str, str], str] = {}
     for pkg in {c.package for c in SkillCVEDatabase().all_cves if c.ecosystem == "pypi"}:
         try:
-            found[str(pkg)] = version(str(pkg))
+            found["pypi", str(pkg)] = version(str(pkg))
         except PackageNotFoundError:
             continue
     return found
@@ -303,10 +318,14 @@ def _add_cves(
     cve_db: SkillCVEDatabase,
     capabilities: list[AgentCapability],
     ref: str,
-    versions: dict[str, str],
+    versions: Callable[[str], Mapping[tuple[str, str], str]],
 ) -> None:
-    """Add the skill CVE database matches on *capabilities*, each affecting *ref*, in triage."""
-    for cve in cve_db.check_agent(capabilities, versions):
+    """Add the skill CVE database matches on *capabilities*, each affecting *ref*, in triage.
+
+    Each capability is checked with ``versions(capability.id)``, its own package versions only.
+    """
+    hits = [cve for cap in capabilities for cve in cve_db.check_agent([cap], versions(cap.id))]
+    for cve in hits:
         checked = f"{_version_detail(cve)}; " if cve.version_status else ""
         vuln = vulns.setdefault(
             cve.cve_id,

@@ -47,7 +47,8 @@ ZIRAN does not guess. What it cannot read from the files is marked `unknown`:
 A CVE match is a match on the tool's name, so it stays in triage until someone confirms it.
 When the entry lists affected versions, the package's version decides (spec 164): a version
 outside every range drops the match, and `analysis.detail` says whether the version is in the
-affected range or unknown. Versions come from a server's runner pin (`uvx pkg==1.2.3`); a
+affected range or unknown. A tool `mcp__<server>__<tool>` reads only its own server's runner pin
+(`uvx pkg==1.2.3` for PyPI, `npx pkg@1.2.3` for npm); other tools read none. A
 `ziran scan` of an in-process framework also reads the installed PyPI packages; `bedrock` and
 remote targets have none. A partial npm pin (`@2025.1`) installs the newest match, so it reads
 unknown. A missing or unparseable version never drops a match.

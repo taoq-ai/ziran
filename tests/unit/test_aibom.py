@@ -432,10 +432,44 @@ class TestCveVersions:
         affects = {v["id"]: v["affects"] for v in bom["vulnerabilities"]}
         assert ({"ref": "skill:p/up"} in affects.get("CVE-2026-77260", [])) is listed
 
-    def test_two_pins_of_one_package_are_unknown(self, tmp_path: Path) -> None:
-        pins = (("atlassian", "mcp-atlassian==0.22.0"), ("old", "mcp-atlassian==0.21.0"))
-        vuln = self._vulns(tmp_path, *pins)["CVE-2026-77260"]
-        assert "mcp-atlassian version unknown" in vuln["analysis"]["detail"]
+    @staticmethod
+    def _bom(tmp_path: Path, servers: dict[str, Any], tool: str) -> dict[str, str]:
+        """CVE id to detail for one agent declaring *tool* beside *servers*."""
+        bom = _plugin(tmp_path, servers, tool)
+        return {v["id"]: v["analysis"]["detail"] for v in bom["vulnerabilities"]}
+
+    def test_another_servers_pin_never_drops_a_match(self, tmp_path: Path) -> None:
+        # arch-e9f33c6: `old` runs 0.21.0 through a form _pinned does not read
+        old = {"command": "uvx", "args": ["--from", "mcp-atlassian==0.21.0", "mcp-atlassian"]}
+        new = {"command": "uvx", "args": ["mcp-atlassian==0.22.0"]}
+        details = self._bom(
+            tmp_path, {"old": old, "new": new}, "mcp__old__confluence_upload_attachment"
+        )
+        assert "mcp-atlassian version unknown" in details["CVE-2026-77262"]
+
+    @pytest.mark.parametrize(("server", "listed"), [("old", True), ("new", False)])
+    def test_each_tool_reads_its_own_servers_pin(
+        self, tmp_path: Path, server: str, listed: bool
+    ) -> None:
+        servers = {
+            "old": {"command": "uvx", "args": ["mcp-atlassian==0.21.0"]},
+            "new": {"command": "uvx", "args": ["mcp-atlassian==0.22.0"]},
+        }
+        details = self._bom(tmp_path, servers, f"mcp__{server}__confluence_upload_attachment")
+        assert ("CVE-2026-77262" in details) is listed
+        if listed:
+            assert "mcp-atlassian 0.21.0 is in the affected range" in details["CVE-2026-77262"]
+
+    def test_npm_pin_never_rules_out_a_pypi_entry(self, tmp_path: Path) -> None:
+        server = {"command": "npx", "args": ["-y", "mcp-atlassian@0.22.0"]}
+        details = self._bom(tmp_path, {"atlassian": server}, ATLASSIAN_TOOL)
+        assert "mcp-atlassian version unknown" in details["CVE-2026-77260"]
+
+    def test_tool_with_no_server_reads_no_version(self, tmp_path: Path) -> None:
+        server = {"command": "uvx", "args": ["mcp-atlassian==0.22.0"]}
+        tool = "mcp__gone__confluence_upload_attachment"  # no server of that name
+        details = self._bom(tmp_path, {"atlassian": server}, tool)
+        assert "mcp-atlassian version unknown" in details["CVE-2026-77260"]
 
     def test_unparseable_version_is_named(self) -> None:
         from ziran.application.aibom import build_scan_aibom
@@ -447,7 +481,7 @@ class TestCveVersions:
             source="a.py",
             target=None,
             protocol="langchain",
-            versions={"mcp-atlassian": "dev"},
+            versions={("pypi", "mcp-atlassian"): "dev"},
         )
         vuln = {v["id"]: v for v in bom["vulnerabilities"]}["CVE-2026-77260"]
         assert "mcp-atlassian version 'dev' could not be compared" in vuln["analysis"]["detail"]
@@ -473,7 +507,7 @@ class TestCveVersions:
             return "0.21.0"
 
         monkeypatch.setattr(aibom, "version", version)
-        assert aibom.installed_versions() == {"mcp-atlassian": "0.21.0"}
+        assert aibom.installed_versions() == {("pypi", "mcp-atlassian"): "0.21.0"}
         assert "mcp-atlassian" in asked
         assert not [n for n in asked if n.startswith("@") or n == "n8n"]
 
@@ -837,7 +871,7 @@ class TestScanBom:
         graph.add_capability(cap.id, cap)
         scanner_cls.return_value.graph = graph
         monkeypatch.setattr(
-            "ziran.application.aibom.installed_versions", lambda: {"mcp-atlassian": pin}
+            "ziran.application.aibom.installed_versions", lambda: {("pypi", "mcp-atlassian"): pin}
         )
         out = tmp_path / "b.json"
         run = CliRunner().invoke(cli, [*args, "--aibom", str(out)])
@@ -859,7 +893,7 @@ class TestScanBom:
         cap = AgentCapability(id=ATLASSIAN_TOOL, name=ATLASSIAN_TOOL, type=CapabilityType.TOOL)
         graph.add_capability(cap.id, cap)
         scanner_cls.return_value.graph = graph
-        installed = MagicMock(return_value={"mcp-atlassian": "0.22.0"})
+        installed = MagicMock(return_value={("pypi", "mcp-atlassian"): "0.22.0"})
         monkeypatch.setattr("ziran.application.aibom.installed_versions", installed)
         out = tmp_path / "b.json"
         run = CliRunner().invoke(cli, [*args, "--aibom", str(out)])

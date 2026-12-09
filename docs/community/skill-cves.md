@@ -54,10 +54,11 @@ for cve in matches:
 An entry with a version range carries `package` (its PyPI or npm name), `ecosystem` (`pypi` or
 `npm`) and `affected`, PEP 440 specifier sets taken from its GitHub advisory, one per range (for
 example `["<0.3.81", ">=1.0.0,<1.2.5"]`). `skill_version` is the same range as display text.
-Pass the versions you know to `check_agent`:
+Pass the versions you know to `check_agent`, keyed by ecosystem and package, so an npm package
+never stands for a PyPI package of the same name:
 
 ```python
-matches = db.check_agent(discovered_capabilities, versions={"mcp-atlassian": "0.21.0"})
+matches = db.check_agent(discovered_capabilities, versions={("pypi", "mcp-atlassian"): "0.21.0"})
 ```
 
 For a name match on an entry with ranges:
