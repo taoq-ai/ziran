@@ -50,6 +50,7 @@ from ziran.domain.entities.claude_code import (
     ClaudeCodeSkill,
     claude_code_tool_capability,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolSource
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -83,31 +84,57 @@ def declared_tools(agent: ClaudeCodeAgent) -> list[str] | None:
     return None if agent.tools == ["*"] else agent.tools
 
 
+def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) -> ToolInventory:
+    """Collect known tools without assuming that the parent session is fully visible."""
+    declared = declared_tools(agent)
+    inherited = declared is None and not isinstance(agent, ClaudeCodeSkill)
+    tools: dict[str, ToolSource]
+    if inherited:
+        tools = dict.fromkeys(CLAUDE_CODE_BUILTIN_TOOLS, "inherited")
+        tools.update(dict.fromkeys(snapshot_tools, "snapshot"))
+    else:
+        tools = dict.fromkeys(declared or (), "declared")
+    allowed = _allowed(list(tools), agent)
+    unresolved = inherited or any(_is_wildcard(tool) for tool in allowed)
+    reason = (
+        "The parent session may supply additional tools."
+        if inherited
+        else "A wildcard grant could not be enumerated."
+        if unresolved
+        else "The file lists all tool grants."
+    )
+    return ToolInventory(
+        agent=agent.name,
+        file=agent.file,
+        tools={tool: tools[tool] for tool in allowed},
+        completeness="unresolved" if unresolved else "complete",
+        reason=reason,
+    )
+
+
 def agent_chains(
     agent: ClaudeCodeAgent,
     *,
+    inventory: ToolInventory | None = None,
     typed: bool = False,
     role_overrides: Mapping[str, Iterable[str]] | None = None,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
 ) -> list[DangerousChain]:
     """Dangerous chains over the agent's declared tool set. No execution.
 
-    An inherited tool set is chained over Claude Code's built-in tools (spec 139, which
-    reverses spec 099 change 2 for the built-ins): the MCP servers of the parent session stay
-    unknown and unchained. SA007 still reports it. ``disallowedTools`` entries are removed
-    from either set. A skill's ``allowed-tools: "*"`` gives no chain (spec 125).
+    Inherited sets include built-ins and any available project MCP snapshot tools.
+    SA007 still reports inheritance. A skill's wildcard grants no concrete tool set.
 
     ``typed`` adds the typed chains of spec 066; ``role_overrides`` (typed only) are roles a
     caller knows, such as the capability job's (spec 067). ``trifecta_roles`` gives a tool's
     lethal trifecta legs in place of the name rules (spec 088).
     """
-    declared = declared_tools(agent)
-    if declared is None:  # a skill's "*" pre-approves; it grants no tool set to chain
-        declared = [] if isinstance(agent, ClaudeCodeSkill) else list(CLAUDE_CODE_BUILTIN_TOOLS)
-    tools = _allowed(declared, agent)
+    inventory = inventory or agent_inventory(agent)
+    tools = list(inventory.tools)
     if not tools:
         return []
     graph = AttackKnowledgeGraph()
+    graph.graph.graph["tool_inventory"] = inventory.model_dump()
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     for tool in tools:
         graph.add_capability(tool, claude_code_tool_capability(tool))
@@ -125,7 +152,13 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     deny = set(agent.disallowed_tools or ())
     if "*" in deny:
         return tools
-    return [t for t in tools if t not in deny and t.split("(", 1)[0] not in deny]
+    return [
+        tool
+        for tool in tools
+        if tool not in deny
+        and tool.split("(", 1)[0] not in deny
+        and not (tool.startswith("mcp__") and "__".join(tool.split("__")[:2]) in deny)
+    ]
 
 
 def _is_wildcard(tool: str) -> bool:
@@ -139,6 +172,7 @@ def _audit_agent(
     config: StaticAnalysisConfig,
     typed: bool = False,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    inventory: ToolInventory | None = None,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -204,7 +238,7 @@ def _audit_agent(
                 _REC_SA007,
             )
         )
-    chains = agent_chains(agent, typed=typed, trifecta_roles=trifecta_roles)
+    chains = agent_chains(agent, inventory=inventory, typed=typed, trifecta_roles=trifecta_roles)
     findings += [
         finding(
             CHAIN_RULE_ID,
@@ -257,8 +291,11 @@ def audit_claude_code(
         )
         for issue in scan.issues
     ]
+    inventories = []
     for agent in scan.agents:
-        findings += _audit_agent(agent, config, typed, trifecta_roles)
+        inventory = agent_inventory(agent, scan.mcp_snapshot_tools)
+        inventories.append(inventory)
+        findings += _audit_agent(agent, config, typed, trifecta_roles, inventory)
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
         rows = _audit_agent(skill, config, typed, trifecta_roles)
@@ -277,4 +314,8 @@ def audit_claude_code(
                     )
                 )
         findings += [dataclasses.replace(f, agent=skill.name, atlas=_SKILL_ATLAS) for f in rows]
-    return AnalysisReport(files_analyzed=scan.files_analyzed + analyzed, findings=findings)
+    return AnalysisReport(
+        files_analyzed=scan.files_analyzed + analyzed,
+        findings=findings,
+        tool_inventories=inventories,
+    )

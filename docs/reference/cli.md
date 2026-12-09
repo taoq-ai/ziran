@@ -378,11 +378,21 @@ In a directory, Python files are still analysed as before and the Claude Code fi
 | `SA001` | critical | Secret pattern in the system prompt, `description` or `tools` | the matching line |
 | `SA003` | high | A declared tool is dangerous (e.g. `Bash`, `WebFetch`, `Write`) | `tools:` line |
 | `SA004` | medium | A declared tool is a wildcard (`Bash(*)`, `mcp__server`, `mcp__server__*`) | `tools:` line |
-| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. Its `CC001` and `LT001` rows are chained over Claude Code's built-in tools, less any `disallowedTools`; MCP tools the parent session adds stay unknown | `tools:` line (`1` when absent) |
+| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. Its `CC001` and `LT001` rows are chained over built-in tools and cached tools from enabled project MCP servers, less any `disallowedTools` | `tools:` line (`1` when absent) |
 | `CC001` | the chain's risk | A dangerous tool chain over the agent's declared tools (e.g. `Read -> WebFetch`) | `tools:` line |
 | `LT001` | critical | The lethal trifecta: the agent's declared tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line |
 
 The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) is in no chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
+
+For project audits, ZIRAN reads enabled server names from `.mcp.json` and the approval settings
+in `.claude/settings.json` and `.claude/settings.local.json`. The latter overrides matching
+settings keys. A server explicitly disabled by `disabledMcpjsonServers` is excluded. Store
+registry snapshots under the project's `.ziran/snapshots/` directory. The audit reads these
+files without starting MCP processes.
+
+The JSON report includes `tool_inventories` for the scanned agents. Each row gives the tool names
+and their sources, the completeness status, and its reason. Inherited sets remain unresolved because
+the parent session can supply further tools.
 
 When Claude Code definitions are detected, every JSON row (Python rows included) gains two keys:
 `agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in

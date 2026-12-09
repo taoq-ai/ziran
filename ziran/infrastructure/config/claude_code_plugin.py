@@ -43,8 +43,10 @@ from ziran.domain.entities.claude_code import (
     ClaudeCodeSkill,
     ClaudeCodeSkillFile,
 )
+from ziran.domain.entities.registry import ManifestSnapshot
 from ziran.infrastructure.config.claude_mcp_config import ClaudeConfigError, load_claude_mcp_config
 from ziran.infrastructure.logging.logger import get_logger
+from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -441,6 +443,41 @@ class _Scanner:
         for server in servers:
             self.scan.mcp_sources.setdefault(server.name, str(file))
 
+    def mcp_inventory(self, project: Path) -> None:
+        """Read enabled MCP tool names from local snapshots."""
+        directory = project / ".ziran" / "snapshots"
+        if not self.scan.mcp_servers or not directory.is_dir():
+            return
+        settings: dict[str, Any] = {}
+        for file in (
+            project / ".claude" / name for name in ("settings.json", "settings.local.json")
+        ):
+            if file.is_file():
+                settings.update(self.read_json(file) or {})
+
+        enabled = settings.get("enabledMcpjsonServers")
+        disabled = settings.get("disabledMcpjsonServers")
+        enable_all = settings.get("enableAllProjectMcpServers") is True
+        for name in self.scan.mcp_sources:
+            if isinstance(disabled, list) and name in disabled:
+                continue
+            if not enable_all and not (isinstance(enabled, list) and name in enabled):
+                continue
+            file = directory / JsonFileStore.filename(name)
+            if not file.is_file():
+                continue
+            raw = self.read(file)
+            if raw is None:
+                continue
+            try:
+                snapshot = ManifestSnapshot.model_validate_json(raw)
+            except ValidationError:
+                continue
+            if snapshot.server_name == name:
+                self.scan.mcp_snapshot_tools.extend(
+                    f"mcp__{name}__{tool.name}" for tool in snapshot.tools
+                )
+
 
 def _expand(source: Path) -> list[Path]:
     """Sorted ``*.md`` of a directory (non-recursive); a file is itself."""
@@ -513,4 +550,5 @@ def load_claude_code(path: Path, skip_dirs: Iterable[str] = ()) -> ClaudeCodeSca
         scanner.hooks(file)
     for file in _unique([path / ".mcp.json", *component("mcpServers")]):
         scanner.mcp(file)
+    scanner.mcp_inventory(path)
     return scan

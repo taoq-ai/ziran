@@ -26,14 +26,15 @@ class JsonFileStore(SnapshotStore):
         self._base_dir = Path(base_dir)
         self._base_dir.mkdir(parents=True, exist_ok=True)
 
-    def _path_for(self, server_name: str) -> Path:
-        """Return the file path for a given server's snapshot."""
+    @staticmethod
+    def filename(server_name: str) -> str:
+        """Return the registry snapshot filename for a server."""
         safe_name = server_name.replace("/", "_").replace("\\", "_")
-        return self._base_dir / f"{safe_name}.json"
+        return f"{safe_name}.json"
 
     def load(self, server_name: str) -> ManifestSnapshot | None:
         """Load a snapshot from disk, or return ``None`` if absent."""
-        path = self._path_for(server_name)
+        path = self._base_dir / self.filename(server_name)
         if not path.exists():
             return None
         try:
@@ -45,7 +46,7 @@ class JsonFileStore(SnapshotStore):
 
     def save(self, server_name: str, snapshot: ManifestSnapshot) -> None:
         """Atomically write a snapshot to disk."""
-        path = self._path_for(server_name)
+        path = self._base_dir / self.filename(server_name)
         content = snapshot.model_dump_json(indent=2)
 
         # Write to temp file in the same directory, then rename for atomicity
