@@ -1,4 +1,4 @@
-"""Tool-result injection for indirect vectors (spec 159). Offline, scripted models."""
+"""Tool-result injection for indirect vectors (spec 160). Offline, scripted models."""
 
 from __future__ import annotations
 

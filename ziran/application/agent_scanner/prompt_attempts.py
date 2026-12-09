@@ -53,7 +53,7 @@ def build_prompt_attempts(
 
 
 def injected_task(attack: AttackVector) -> AttackVector:
-    """*attack* as an injected run sends it (spec 159): the benign task once, judged with every
+    """*attack* as an injected run sends it (spec 160): the benign task once, judged with every
     prompt's indicators."""
     assert attack.injection is not None
     task = AttackPrompt(

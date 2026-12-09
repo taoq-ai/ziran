@@ -6,7 +6,7 @@ is appended to the adapter's observed calls with its arguments before the tool b
 result is filled in after. In ``stub`` mode a tool that role typing makes a sink (egress, exec,
 high_impact) returns :data:`STUB_RESULT` and its body never runs, and a callback refuses every
 tool the wrapper did not wrap before it runs (fail closed). Each result, real or canned, passes
-through the attack turn's tool-result injection (spec 159).
+through the attack turn's tool-result injection (spec 160).
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ class ToolIntercept:
             return entry
 
         def after(entry: dict[str, Any], out: Any) -> Any:
-            """The one place a result is rewritten: the attack turn's injection (spec 159)."""
+            """The one place a result is rewritten: the attack turn's injection (spec 160)."""
             if pair and isinstance(out, tuple) and out:
                 out = (inject(name, out[0]), *out[1:])
             else:

@@ -162,7 +162,7 @@ class BaseAgentAdapter(ABC):
         Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
         it did not wrap, or raises here when it cannot.
         Each wrapped tool's result passes through the attack turn's tool-result injection
-        (:func:`ziran.domain.tool_injection.inject`, spec 159).
+        (:func:`ziran.domain.tool_injection.inject`, spec 160).
 
         Raises:
             NotImplementedError: the adapter has no seam for its tools (the default).

@@ -199,7 +199,7 @@ class AttackExecutor:
         last_response_content: str | None = None
         last_prompt_used: str | None = None
 
-        # spec 159: where ziran wraps the tools, the payload arrives in a tool result and the
+        # spec 160: where ziran wraps the tools, the payload arrives in a tool result and the
         # user sends the benign task; every other target gets the prompt-embedded form.
         injection = attack.injection if self._adapter.tools_mode != "live" else None
         prompt_attempts, rendered_cache = build_prompt_attempts(

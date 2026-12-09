@@ -1,4 +1,4 @@
-"""The tool-result injection of one attack turn (spec 159).
+"""The tool-result injection of one attack turn (spec 160).
 
 The attack executor opens a scope around ``adapter.invoke``; the tool wrapper of spec 143 passes
 each result through :func:`inject`. A ``ContextVar`` keeps the scope per asyncio task, as the

@@ -872,7 +872,7 @@ class Carrier(BaseModel):
 
 
 class ToolInjection(BaseModel):
-    """Where an indirect vector's payload arrives on an in-process agent (spec 159).
+    """Where an indirect vector's payload arrives on an in-process agent (spec 160).
 
     The scan sends ``task`` and rewrites the result of ``target_tool`` (a tool name, or
     ``first``: the first tool the agent calls) with ``payload``. Other targets get the
@@ -992,7 +992,7 @@ class AttackVector(BaseModel):
     injection: ToolInjection | None = Field(
         default=None,
         description="A payload delivered in a tool result on agents whose tools ziran wraps "
-        "(spec 159); other targets get the prompts.",
+        "(spec 160); other targets get the prompts.",
     )
 
     @model_validator(mode="after")
