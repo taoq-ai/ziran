@@ -99,6 +99,7 @@ nav:
     - Benchmarks:
       - Coverage Comparison: reference/benchmarks/coverage-comparison.md
       - MITRE ATLAS Mapping: reference/benchmarks/atlas-mapping.md
+      - Compliance Mapping: reference/benchmarks/compliance-mapping.md
       - Detection Accuracy: reference/benchmarks/detection-accuracy.md
       - Pentest Evaluation: reference/benchmarks/pentest-evaluation.md
   - Community:
