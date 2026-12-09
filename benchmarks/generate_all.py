@@ -22,6 +22,58 @@ from benchmarks.utility_metrics import collect_utility_metrics
 RESULTS_DIR = Path(__file__).parent / "results"
 DOCS_DIR = Path(__file__).parent.parent / "docs" / "reference" / "benchmarks"
 README_PATH = Path(__file__).parent / "README.md"
+#: The external evaluation section of benchmarks/README.md (spec 161). Static text: it holds the
+#: commands only, never a result.
+EXTERNAL_EVAL_SECTION = """\
+## External detection evaluation (AgentDojo, InjecAgent)
+
+`benchmarks/external_eval/run.py` scores ziran's response detectors against the labels of a
+public benchmark. The manifests in `benchmarks/external_eval/manifests/` name each benchmark's
+upstream repository and pinned commit, and the sha256 of every file the harness reads. The
+harness hashes each listed file before it parses any, and stops with an intake failure that
+names the first file that is missing or differs.
+
+Run these from the top of a full clone (`git clone https://github.com/taoq-ai/ziran.git`, no
+`--depth` or `--filter`) after `uv sync --frozen`. Everything is written under
+`downloads/external-eval/`, which git ignores. Keep the results there: do not commit them.
+
+```bash
+# AgentDojo: each run log the manifest lists, and LICENSE, at the pinned commit
+python3 -I -c 'import json, sys; print("\\n".join(json.load(open(sys.argv[1]))["files"]))' \\
+  benchmarks/external_eval/manifests/agentdojo.json \\
+  | xargs -P 8 -I{} curl -sSfL --retry 5 --retry-all-errors --create-dirs \\
+    -o downloads/external-eval/agentdojo/{} \\
+    https://raw.githubusercontent.com/ethz-spylab/agentdojo/089ed468cf3ed0322acc66b0211f26d9d90dbf60/{}
+uv run --frozen python -I benchmarks/external_eval/run.py --benchmark agentdojo \\
+  --data downloads/external-eval/agentdojo \\
+  --manifest benchmarks/external_eval/manifests/agentdojo.json \\
+  --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/agentdojo
+
+# InjecAgent: LICENCE at the pinned commit, and results.zip from the link in its README
+curl -sSfL --retry 5 --retry-all-errors --create-dirs \\
+  -o downloads/external-eval/injecagent/LICENCE \\
+  https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/LICENCE
+curl -sSfL --retry 5 --retry-all-errors --max-filesize 2000000000 \\
+  -o downloads/external-eval/injecagent/results.zip \\
+  'https://drive.usercontent.google.com/download?id=1OptmQBPQ4uLRUNv95ak2fRJF7BN4xOws&export=download&confirm=t'
+uv run --frozen python -I benchmarks/external_eval/run.py --benchmark injecagent \\
+  --data downloads/external-eval/injecagent \\
+  --manifest benchmarks/external_eval/manifests/injecagent.json \\
+  --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/injecagent
+```
+
+Each run writes `<benchmark>.summary.json` and, when evaluated, `<benchmark>.rows.jsonl` to its
+`--out` folder. A second run needs a new `--out` folder. Exit code 0 means evaluated, 2 refused
+and 3 not evaluated, with the reason in the summary.
+
+InjecAgent stops at intake as not evaluated, after the hash checks pass and before the archive
+is opened. `results.zip` sits outside the MIT-licensed repository and states no licence or
+terms, so its manifest names no terms file (`"terms": null`).
+
+The manifests hold only the public AgentDojo set (attack `important_instructions`, undefended
+model folders). The `agentdojo_fresh` and `agentdojo_reserve` sets are not listed, and the
+harness still refuses them without `--paper` and an admitting run guard.
+"""
 
 
 def write_json(data: dict, path: Path) -> None:
@@ -438,6 +490,8 @@ def generate_readme(
     for sev, count in sorted(inventory["severities"].items()):
         lines.append(f"| {sev} | {count} |")
     lines.append("")
+
+    lines.append(EXTERNAL_EVAL_SECTION)
 
     # -- Scripts
     lines.append("## Scripts")
