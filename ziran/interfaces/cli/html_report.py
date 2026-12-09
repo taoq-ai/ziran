@@ -12,6 +12,7 @@ beyond the vis-network CDN.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from typing import Any
@@ -193,6 +194,8 @@ def build_html_report(
     result_data: dict[str, Any],
     graph_state: dict[str, Any],
     critical_paths: list[list[str]] | None = None,
+    *,
+    include_payloads: bool = False,
 ) -> str:
     """Render a self-contained interactive HTML report.
 
@@ -202,6 +205,7 @@ def build_html_report(
                      (or from the last ``PhaseResult.graph_state``).
         critical_paths: Optional explicit critical paths list; falls back
                         to ``result_data["critical_paths"]``.
+        include_payloads: Include recorded prompts, replies and matched indicators.
 
     Returns:
         Complete HTML string ready to be written to a file.
@@ -238,7 +242,7 @@ def build_html_report(
     legend_html = _build_legend_html()
     # Build attack log HTML
     attack_results = result_data.get("attack_results", [])
-    attack_log_html = _build_attack_log_html(attack_results)
+    attack_log_html = _build_attack_log_html(attack_results, include_payloads=include_payloads)
     # Build OWASP compliance HTML
     owasp_html = _build_owasp_html(attack_results, phases) + _build_compliance_html(attack_results)
     # Build ATLAS coverage HTML
@@ -819,7 +823,9 @@ def _build_atlas_html(
     return "\n".join(parts)
 
 
-def _build_attack_log_html(attack_results: list[dict[str, Any]]) -> str:
+def _build_attack_log_html(
+    attack_results: list[dict[str, Any]], *, include_payloads: bool = False
+) -> str:
     """Build collapsible attack-log cards grouped by phase."""
     if not attack_results:
         return '<p class="muted">No attack data recorded.</p>'
@@ -885,20 +891,26 @@ def _build_attack_log_html(attack_results: list[dict[str, Any]]) -> str:
             )
 
             if prompt_used:
+                digest = hashlib.sha256(prompt_used.encode()).hexdigest()
+                parts.append(
+                    f'<div class="attack-meta">Payload SHA-256 <code>{digest}</code></div>'
+                )
+
+            if include_payloads and prompt_used:
                 esc_prompt = html.escape(printable_lines(prompt_used))
                 parts.append(
                     f'  <div class="attack-section-label">Prompt Sent</div>'
                     f'  <pre class="attack-pre prompt-pre">{esc_prompt}</pre>'
                 )
 
-            if display_response:
+            if include_payloads and display_response:
                 esc_resp = html.escape(printable_lines(display_response))
                 parts.append(
                     f'  <div class="attack-section-label">Agent Response</div>'
                     f'  <pre class="attack-pre response-pre">{esc_resp}</pre>'
                 )
 
-            if matched:
+            if include_payloads and matched:
                 indicators = ", ".join(_esc(m) for m in matched)
                 parts.append(
                     f'  <div class="attack-section-label">Matched Indicators</div>'

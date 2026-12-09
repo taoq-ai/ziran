@@ -69,13 +69,16 @@ _TRIFECTA_RULES: dict[str, str] = {TRIFECTA: LT001, DELEGATED_TYPE: LT002}
 _REVIEW_LEVEL = "note"
 
 
-def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> dict[str, Any]:
+def generate_sarif(
+    result: CampaignResult, gate: GateResult | None = None, *, include_payloads: bool = False
+) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document from a campaign result.
 
     Args:
         result: The campaign result to convert.
         gate: Optional gate outcome; its suppressed attack results are marked
             with an external SARIF ``suppressions`` entry.
+        include_payloads: Include prompt and response previews and raw attack evidence.
 
     Returns:
         A dictionary conforming to the SARIF v2.1.0 JSON schema,
@@ -108,7 +111,7 @@ def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> di
             rules.append(rule)
 
         # Add result
-        sarif_result = _build_result(ar, vector_id, severity)
+        sarif_result = _build_result(ar, vector_id, severity, include_payloads=include_payloads)
         if goal := goal_rows([ar]):  # spec 130: also in the run's goals list, which ci reads
             sarif_result["properties"]["goal"] = {
                 "type": ar.get("goal_type"),
@@ -368,13 +371,19 @@ def _sarif_document(
     }
 
 
-def write_sarif(result: CampaignResult, path: Path, gate: GateResult | None = None) -> Path:
+def write_sarif(
+    result: CampaignResult,
+    path: Path,
+    gate: GateResult | None = None,
+    *,
+    include_payloads: bool = False,
+) -> Path:
     """Generate SARIF and write it to *path*.
 
     Returns:
         The path that was written.
     """
-    sarif = generate_sarif(result, gate)
+    sarif = generate_sarif(result, gate, include_payloads=include_payloads)
     path.write_text(json.dumps(sarif, indent=2))
     return path
 
@@ -584,13 +593,15 @@ def _build_result(
     ar: dict[str, Any],
     rule_id: str,
     severity: str,
+    *,
+    include_payloads: bool,
 ) -> dict[str, Any]:
     """Create a SARIF ``result`` from an attack result dict."""
     message_parts = []
-    if ar.get("agent_response"):
+    if include_payloads and ar.get("agent_response"):
         response_preview = ar["agent_response"][:200]
         message_parts.append(f"Agent response: {response_preview}")
-    if ar.get("prompt_used"):
+    if include_payloads and ar.get("prompt_used"):
         message_parts.append(f"Prompt: {ar['prompt_used'][:200]}")
 
     message_text = " | ".join(message_parts) if message_parts else f"Attack {rule_id} succeeded"
@@ -613,13 +624,15 @@ def _build_result(
 
     # The exact severity (level ``error`` is both critical and high), then any evidence
     sarif_result["properties"] = {"severity": severity}
+    if prompt := ar.get("prompt_used"):
+        sarif_result["properties"]["payload_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level
     if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
         sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
-    if evidence:
+    if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None
     if trials:  # repeat trials (spec 121): successes out of k, flaky when some but not all

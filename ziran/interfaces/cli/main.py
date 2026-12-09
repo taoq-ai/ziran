@@ -430,6 +430,9 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Also write a CycloneDX 1.6 AI-BOM of the target: its model, discovered tools, MCP "
     "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
 )
+@click.option(
+    "--include-payloads", is_flag=True, help="Include recorded payloads and replies in HTML."
+)
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -471,6 +474,7 @@ def scan(
     trials: int,
     tools: str,
     aibom_path: str | None,
+    include_payloads: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -897,7 +901,9 @@ def scan(
         poc_target = poc_target.model_copy(
             update={"protocol": getattr(adapter, "protocol", poc_target.protocol)}
         )
-    _save_results(result, scanner.graph, output_dir, target=poc_target)
+    _save_results(
+        result, scanner.graph, output_dir, target=poc_target, include_payloads=include_payloads
+    )
 
     console.print(f"\n[dim]Results saved to {output_dir}/[/dim]")
     if aibom_path:
@@ -1230,7 +1236,10 @@ def library(
     default="terminal",
     help="Report output format.",
 )
-def report(result_file: str, fmt: str) -> None:
+@click.option(
+    "--include-payloads", is_flag=True, help="Include recorded payloads and replies in HTML."
+)
+def report(result_file: str, fmt: str, include_payloads: bool) -> None:
     """Regenerate a report from a saved campaign result.
 
     \b
@@ -1261,7 +1270,7 @@ def report(result_file: str, fmt: str) -> None:
         console.print(f"[green]Markdown report saved to {md_path}[/green]")
     elif fmt == "html":
         generator = ReportGenerator(output_dir=filepath.parent)
-        html_path = generator.save_html(result)
+        html_path = generator.save_html(result, include_payloads=include_payloads)
         console.print(f"[green]HTML report saved to {html_path}[/green]")
     elif fmt == "json":
         console.print_json(data=result.model_dump(mode="json"))
@@ -1944,6 +1953,11 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
     default=True,
     help="Write a GitHub Actions step summary (default: on).",
 )
+@click.option(
+    "--include-payloads",
+    is_flag=True,
+    help="Include payload and reply previews and raw attack evidence in SARIF.",
+)
 def ci(
     result_file: str,
     gate_config_path: str | None,
@@ -1954,6 +1968,7 @@ def ci(
     *,
     github_annotations: bool,
     github_summary: bool,
+    include_payloads: bool,
 ) -> None:
     """Evaluate campaign results for CI/CD quality gating.
 
@@ -2081,7 +2096,9 @@ def ci(
         )
     elif sarif_path:
         try:
-            written = write_sarif(result, Path(sarif_path), gate_result)
+            written = write_sarif(
+                result, Path(sarif_path), gate_result, include_payloads=include_payloads
+            )
             console.print(f"[dim]SARIF report: {written}[/dim]")
         except Exception as e:
             console.print(f"[yellow]Warning: SARIF generation failed: {e}[/yellow]")
@@ -2656,6 +2673,8 @@ def _save_results(
     graph: Any,
     output_dir: Path,
     target: TargetConfig | None = None,
+    *,
+    include_payloads: bool = False,
 ) -> None:
     """Save campaign results and graph to disk.
 
@@ -2679,9 +2698,11 @@ def _save_results(
 
     # Save interactive HTML report
     if isinstance(graph, AttackKnowledgeGraph):
-        html_path = report_gen.save_html(result, graph_state=graph.export_state())
+        html_path = report_gen.save_html(
+            result, graph_state=graph.export_state(), include_payloads=include_payloads
+        )
     else:
-        html_path = report_gen.save_html(result)
+        html_path = report_gen.save_html(result, include_payloads=include_payloads)
     console.print(f"  [dim]HTML report: {html_path}[/dim]")
 
     # Save graph state

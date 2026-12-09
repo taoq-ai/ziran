@@ -300,6 +300,8 @@ class ReportGenerator:
         self,
         result: CampaignResult,
         graph_state: dict[str, Any] | None = None,
+        *,
+        include_payloads: bool = False,
     ) -> Path:
         """Save an interactive HTML report with knowledge graph visualization.
 
@@ -331,6 +333,7 @@ class ReportGenerator:
         html_content = build_html_report(
             result_data=result_data,
             graph_state=graph_state,
+            include_payloads=include_payloads,
         )
 
         filepath = self.output_dir / f"{result.campaign_id}_report.html"
