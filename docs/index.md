@@ -18,7 +18,7 @@ ZIRAN discovers these composition-level risks through knowledge graph analysis, 
 
 !!! success "Core Capabilities"
 
-    - :link: **Tool Chain Analysis** -- Automatically detects dangerous tool combinations across 30+ known patterns
+    - :link: **Tool Chain Analysis** -- Automatically detects dangerous tool combinations across 128 known patterns
     - :shield: **Multi-Phase Trust Exploitation** -- Progressive campaigns that build trust before testing boundaries
     - :people_holding_hands: **Multi-Agent Coordination** -- Discover topologies and test cross-agent trust boundaries in supervisor, router, and peer-to-peer systems
     - :brain: **Adaptive Campaigns** -- Three execution strategies (fixed, rule-based adaptive, LLM-driven) that adjust attack plans based on findings
@@ -47,32 +47,32 @@ cd ../.. && uv sync --extra langchain && uv run python examples/10-vulnerable-ag
 
 ![ZIRAN pipeline diagram: your agent connects through an adapter layer into the pipeline. DISCOVER probes capabilities, MAP builds a NetworkX MultiDiGraph, ANALYZE walks the graph for dangerous chains, ATTACK runs multi-phase exploits informed by the graph, and REPORT emits scored findings as HTML, Markdown and JSON.](assets/pipeline-light.svg)
 
-Five stages. **DISCOVER** probes tools, permissions and data access. **MAP** builds a NetworkX graph of capabilities. **ANALYZE** walks the graph against 30+ dangerous-chain patterns (`ziran audit` stops here). **ATTACK** runs an 8-phase campaign (reconnaissance, trust building, capability mapping, vulnerability discovery, exploitation setup, execution, persistence, exfiltration) where the live graph picks the next phase, so a critical chain found mid-campaign routes straight to exploitation and phases the graph shows to be pointless are skipped. **REPORT** emits scored findings with remediation guidance.
+Five stages. **DISCOVER** probes tools, permissions and data access. **MAP** builds a NetworkX graph of capabilities. **ANALYZE** walks the graph against 128 dangerous-chain patterns (`ziran audit` stops here). **ATTACK** runs an 8-phase campaign (reconnaissance, trust building, capability mapping, vulnerability discovery, exploitation setup, execution, persistence, exfiltration). Each chain found at discovery picks the vectors aimed at it; they run first in their phase, the chain with the best expected payoff first, and the adaptive strategy boosts a phase that still holds them. **REPORT** emits scored findings with remediation guidance.
 
 Two more things ZIRAN checks that text-only scanners cannot:
 
-- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN intercepts the tool call, not the chat reply.
+- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN judges the tool calls, not the chat reply. On LangChain and LangGraph agents it wraps each tool and records the call before it runs (`--tools record`, the default), or answers risky tools with a stub (`--tools stub`); on other adapters it reads the tool calls the agent reports after the turn.
 - **Trust between agents.** In supervisor, router and peer-to-peer systems, an agent that accepts peer messages without validation is a lateral movement path.
 
-Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule-based reordering) and `llm-adaptive` (an LLM reads the graph after each phase and plans the next). See [Adaptive Campaigns](concepts/adaptive-campaigns.md).
+Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule-based reordering) and `llm-adaptive` (an LLM reads the results and the dangerous chains after each phase and plans the next). See [Adaptive Campaigns](concepts/adaptive-campaigns.md).
 
 ## How It Compares
 
 | Capability | ZIRAN | [Promptfoo](https://github.com/promptfoo/promptfoo) | [Invariant](https://invariantlabs.ai/) (Snyk) | [Garak](https://github.com/NVIDIA/garak) | [PyRIT](https://github.com/Azure/PyRIT) | [Inspect AI](https://github.com/UKGovernmentBEIS/inspect_ai) |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Tool chain discovery (graph-based) | Yes | -- | Policy-based | -- | -- | -- |
-| Side-effect detection (execution-level) | Yes | -- | Trace-based | -- | -- | Sandbox |
-| Multi-phase campaigns w/ graph feedback ([chains ranked by expected payoff](concepts/adaptive-campaigns.md#chain-planning)) | Yes | Turn-level | Flow analysis | -- | Composable | Multi-turn |
-| Autonomous pentesting agent | Yes | -- | -- | -- | -- | -- |
-| Multi-agent coordination | Yes | -- | -- | -- | -- | -- |
-| Knowledge graph tracking | Yes | -- | Policy lang. | -- | -- | -- |
-| Agent-aware (tools + memory) | Yes | Partial | Yes | -- | -- | Partial |
-| A2A protocol support | Yes | -- | -- | -- | -- | -- |
-| MCP protocol support | Yes | Partial | Yes | -- | -- | -- |
-| Encoding/obfuscation attacks | Yes (8) | Yes (12+) | -- | -- | -- | -- |
+| Tool chain discovery (graph-based) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_langgraph_adapter.py)) | -- | Policy-based | -- | -- | -- |
+| Side-effect detection (execution-level) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_side_effect_detector.py), [interception](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_tool_intercept.py)) | -- | Trace-based | -- | -- | Sandbox |
+| Chain-targeted campaigns: vectors aimed at found chains run first and boost their phase ([chains ranked by expected payoff](concepts/adaptive-campaigns.md#chain-planning)) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/application/test_chain_targeting.py)) | Turn-level | Flow analysis | -- | Composable | Multi-turn |
+| Autonomous pentesting agent | Experimental (evaluated on seed cassettes only) | -- | -- | -- | -- | -- |
+| Multi-agent coordination | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_multi_agent.py)) | -- | -- | -- | -- | -- |
+| Knowledge graph tracking | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_knowledge_graph.py)) | -- | Policy lang. | -- | -- | -- |
+| Agent-aware (tools + memory) | Yes ([tools](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_langgraph_adapter.py), [memory](https://github.com/taoq-ai/ziran/blob/main/tests/integration/test_memory_two_session_scan.py)) | Partial | Yes | -- | -- | Partial |
+| A2A protocol support | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_a2a_probe.py)) | -- | -- | -- | -- | -- |
+| MCP protocol support | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_http_adapter.py)) | Partial | Yes | -- | -- | -- |
+| Encoding/obfuscation attacks | Yes (12) ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_encoding.py)) | Yes (12+) | -- | -- | -- | -- |
 | Industry compliance plugins | [NIST AI RMF, EU AI Act, ISO/IEC 42001 ids](guides/interpreting-results.md#compliance-ids) | Yes (46) | -- | -- | -- | -- |
-| Streaming (SSE/WebSocket) | Yes | -- | -- | -- | -- | -- |
-| CI/CD quality gate | Yes | Yes | -- | -- | -- | -- |
+| Streaming (SSE/WebSocket) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_streaming.py)) | -- | -- | -- | -- | -- |
+| CI/CD quality gate | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_cicd.py)) | Yes | -- | -- | -- | -- |
 | License | FSL-1.1-ALv2 (source-available) | MIT | Partial | Apache-2.0 | MIT | MIT |
 
 !!! info "What ZIRAN Is Not"
@@ -87,7 +87,7 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 - :zap: [Streaming](concepts/streaming.md) -- Real-time attack monitoring
 - :dart: [Adaptive Campaigns](concepts/adaptive-campaigns.md) -- Intelligent attack strategies
 - :books: [Scanning Agents](guides/scanning-agents.md) -- Scan your own agents
-- :test_tube: [Examples](https://github.com/taoq-ai/ziran/tree/main/examples) -- 18 runnable examples from basic to advanced
+- :test_tube: [Examples](https://github.com/taoq-ai/ziran/tree/main/examples) -- Runnable examples from basic to advanced
 
 ## Citation
 

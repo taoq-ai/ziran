@@ -13,7 +13,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 - :white_check_mark: Attack library with YAML-defined vectors
 - :white_check_mark: LangChain and CrewAI adapters
 - :white_check_mark: Rich CLI with HTML/Markdown/JSON reports
-- :white_check_mark: Tool chain analysis (30+ dangerous patterns)
+- :white_check_mark: Tool chain analysis (dangerous-pattern table)
 - :white_check_mark: Skill CVE database (15 seed CVEs)
 
 ### v0.2 — Intelligence
