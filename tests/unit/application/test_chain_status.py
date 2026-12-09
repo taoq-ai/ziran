@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
+from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
 from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
 from ziran.domain.entities.phase import CampaignResult, ChainTarget, CoverageLevel, ScanPhase
@@ -32,6 +34,8 @@ from ziran.interfaces.cli.reports import ReportGenerator
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from ziran.application.strategies.protocol import CampaignContext
 
 pytestmark = pytest.mark.unit
 
@@ -368,32 +372,89 @@ class TestReports:
 _STATUSES = ("demonstrated", "attempted_failed", "not_attempted")
 
 
+class _StopAfterOne(FixedStrategy):
+    """Stops after the first phase, so the checkpoint holds a plan over both phases."""
+
+    def should_stop(self, context: CampaignContext) -> bool:
+        return len(context.completed_phases) >= 1
+
+
+BOTH = [ScanPhase.EXECUTION, ScanPhase.EXFILTRATION]
+
+
+async def _scan(
+    tools: tuple[str, ...], folder: Path, *, resume: bool = False, stop: bool = False
+) -> CampaignResult:
+    caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
+    scanner = AgentScanner(adapter=MockAgentAdapter(capabilities=caps, vulnerable=True))
+    with patch.object(CheckpointManager, "cleanup") if stop else nullcontext():
+        return await scanner.run_campaign(
+            phases=BOTH,
+            coverage=CoverageLevel.ESSENTIAL,
+            checkpoint_manager=CheckpointManager(folder),
+            resume_from_checkpoint=resume,
+            strategy=_StopAfterOne() if stop else None,
+        )
+
+
+def _statuses(result: CampaignResult) -> dict[tuple[str, ...], str]:
+    return {
+        (*c["tools"], c["vulnerability_type"]): c["attempt"]["status"]
+        for c in result.dangerous_tool_chains
+    }
+
+
 class TestResume:
-    async def test_a_resumed_campaign_keeps_the_vectors_aimed_before_the_checkpoint(
+    async def test_a_resume_keeps_the_stored_targets_of_the_vectors_already_run(
         self, tmp_path: Path
     ) -> None:
-        async def run(phases: list[ScanPhase], folder: Path, resume: bool) -> CampaignResult:
-            tools = (READ, HTTP)
-            caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
-            scanner = AgentScanner(adapter=MockAgentAdapter(capabilities=caps, vulnerable=True))
-            return await scanner.run_campaign(
-                phases=phases,
-                coverage=CoverageLevel.ESSENTIAL,
-                checkpoint_manager=CheckpointManager(folder),
-                resume_from_checkpoint=resume,
-            )
+        whole = await _scan((READ, HTTP), tmp_path / "whole")
+        first = await _scan((READ, HTTP), tmp_path / "resumed", stop=True)
+        stored = CheckpointManager(tmp_path / "resumed").load().chain_targets
+        assert stored == [t.model_copy(update={"ran": []}) for t in first.chain_targets]
 
-        both = [ScanPhase.EXECUTION, ScanPhase.EXFILTRATION]
-        whole = await run(both, tmp_path / "whole", False)
-        with patch.object(CheckpointManager, "cleanup"):  # keep the checkpoint after phase one
-            await run([ScanPhase.EXECUTION], tmp_path / "resumed", False)
-        resumed = await run(both, tmp_path / "resumed", True)
+        resumed = await _scan((READ, HTTP), tmp_path / "resumed", resume=True)
 
         assert resumed.metadata["chain_status"]["demonstrated"] > 0
+        assert _statuses(resumed) == _statuses(whole)
+
+    async def test_an_older_checkpoint_re_plans_over_every_phase(self, tmp_path: Path) -> None:
+        whole = await _scan((READ, HTTP), tmp_path / "whole")
+        await _scan((READ, HTTP), tmp_path / "resumed", stop=True)
+        path = CheckpointManager(tmp_path / "resumed").path
+        data = json.loads(path.read_text())
+        del data["chain_targets"]  # written before spec 163
+        path.write_text(json.dumps(data))
+
+        resumed = await _scan((READ, HTTP), tmp_path / "resumed", resume=True)
+
         assert resumed.chain_targets == whole.chain_targets
         assert [c["attempt"] for c in resumed.dangerous_tool_chains] == [
             c["attempt"] for c in whole.dangerous_tool_chains
         ]
+
+    async def test_a_changed_discovery_credits_no_new_chain_with_earlier_vectors(
+        self, tmp_path: Path
+    ) -> None:
+        first = await _scan((READ, HTTP), tmp_path / "r", stop=True)
+        earlier = {r["vector_id"] for r in first.attack_results}
+        (before,) = [c for c in first.dangerous_tool_chains if c["tools"] == [READ, HTTP]][:1]
+        assert before["attempt"]["status"] == "demonstrated"
+
+        resumed = await _scan((READ, HTTP, CFG, SHELL), tmp_path / "r", resume=True)
+
+        after = next(
+            c
+            for c in resumed.dangerous_tool_chains
+            if c["tools"] == [READ, HTTP]
+            and c["vulnerability_type"] == before["vulnerability_type"]
+        )
+        assert after["attempt"]["status"] == "demonstrated"
+        assert set(before["attempt"]["vectors_tried"]) <= set(after["attempt"]["vectors_tried"])
+        new = [c for c in resumed.dangerous_tool_chains if SHELL in c["tools"]]
+        assert new  # discovery B found chains discovery A did not
+        for chain in new:
+            assert not earlier & set(chain["attempt"]["vectors_tried"])
 
 
 class TestCi:

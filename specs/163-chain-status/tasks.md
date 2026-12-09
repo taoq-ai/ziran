@@ -20,3 +20,9 @@ Base: `origin/develop` at `61d7ecdb`. Branch `feat/163-chain-status`. Test first
   stores the validated attempt. New tests: one measured failure, HTML escaping, mixed chains in
   HTML, the Markdown pipe escape, the terminal Status header, extra key, negative estimate,
   `attempt: false`, merged targets. 31 passed.
+- [x] T008 Gate round 2 (`05f8e20`: arch FIX, security and quality PASS). Tests first, red (3
+  failed): the stored plan in the checkpoint, the older-checkpoint fallback, and a resume whose
+  discovery adds `read_config` and `run_shell` (a vector run before the checkpoint was credited
+  to the new shell chain). Fix: `CampaignCheckpoint.chain_targets`, written by
+  `IncrementalCheckpointer`, read by `load_resume_state`; `campaign_steering` in
+  `chain_targeting.py`. Green: 33 passed. `scanner.py` 747 lines.

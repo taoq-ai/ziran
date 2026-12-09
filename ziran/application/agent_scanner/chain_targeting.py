@@ -136,6 +136,37 @@ def plan_steering(
     return plan(ToolChainAnalyzer(graph).analyze(), capabilities, candidates)
 
 
+def campaign_steering(
+    scanner: AgentScanner,
+    capabilities: Sequence[AgentCapability],
+    asked: Sequence[ScanPhase],
+    remaining: Sequence[ScanPhase],
+    coverage: CoverageLevel,
+    stored: list[ChainTarget] | None,
+) -> ChainSteering:
+    """The campaign's chain plan (spec 087), over every phase *asked*.
+
+    On a resume, *stored* is the plan the run checkpointed (spec 163). Discovery can differ
+    between the run and the resume, so the vectors already tested stay with their stored chains
+    and only the untested vectors of the *remaining* phases are planned against the new
+    discovery. An older checkpoint without a stored plan re-plans over every phase asked.
+    """
+    library, exclude = scanner.attack_library, scanner._exclude_vectors
+    if stored is None:
+        return plan_steering(scanner.graph, capabilities, library, asked, coverage, exclude)
+    tested = scanner._tested_vector_ids
+    fresh = plan_steering(
+        scanner.graph, capabilities, library, remaining, coverage, {*exclude, *tested}
+    )
+    kept = [
+        t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
+        for t in stored
+    ]
+    return ChainSteering(
+        fresh.chains, fresh.vectors, [t for t in kept if t.vector_ids] + fresh.targets
+    )
+
+
 def plan(
     chains: list[DangerousChain],
     capabilities: Sequence[AgentCapability],
