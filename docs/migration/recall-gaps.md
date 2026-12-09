@@ -24,8 +24,9 @@ Spec 167 later narrowed the shell rule: an unscoped shell is no longer a send. S
 - An audit gate that passed on an agent with no `tools` key can now fail on its `CC001` and `LT001` rows. An
   existing `--baseline` reports a `BL003` row for each of those chains, since the baseline was recorded when the
   agent had none.
-- With `--typed-chains`, an agent with `Read` and `Bash`, `PowerShell` or `WebSearch` gets a
-  `typed_data_exfiltration` row.
+- With `--typed-chains`, an agent with `Read` and `WebSearch`, or a shell scoped to a send command such as
+  `Bash(curl:*)`, gets a `typed_data_exfiltration` row. Since spec 167, `Read` with an unscoped `Bash` or `PowerShell`
+  gets only a `typed_untrusted_execution` row.
 - An agent whose `disallowedTools` is ignored gets a `CC000` row (high).
 
 ## What to do

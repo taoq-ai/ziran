@@ -4,6 +4,8 @@
 
 ## What changed
 
+This changes what `ziran audit --typed-chains` and the hybrid audit report. The default `ziran audit` is unchanged.
+
 Spec 139 gave a shell the egress role in the typed chains when it was unscoped or scoped to a send command.
 Most agents that build and test code declare a read tool and an unscoped `Bash`, so each of them got a
 `typed_data_exfiltration` row. Spec 167 narrows the rule:
@@ -19,8 +21,11 @@ Most agents that build and test code declare a read tool and an unscoped `Bash`,
 - With `ziran audit --typed-chains`, an agent with `Read`, `Grep`, `Glob` and `Bash` gets no
   `typed_data_exfiltration` rows. Its `typed_untrusted_execution` rows (`Read -> Bash` and the others) stay.
 - `Read` with `Bash(curl:*)` still gets a `typed_data_exfiltration` row.
-- The hybrid audit sees the same change for a shell the capability job gives no role. A role the job does give
-  still wins, egress included.
+- The hybrid audit (typed chains plus the capability and plausibility jobs) sees the same change for a shell the
+  capability job gives no role. In the plausibility request, an unscoped shell's ROLES line goes from
+  `Bash: egress, exec` to `Bash: exec`. `Read -> Bash` and the other pairs into an unscoped shell are no longer
+  exfiltration pairs, so they lose the priority the request gives those pairs. They can still be asked as
+  `typed_untrusted_execution` pairs. A role the capability job does give still wins, egress included.
 
 ## What did not change
 
