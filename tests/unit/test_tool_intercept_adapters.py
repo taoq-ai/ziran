@@ -417,6 +417,26 @@ class TestFailClosed:
         assert tools.ran == []
         assert adapter.stubbed_tool_calls[0]["tool"] == "delete_user"
 
+    async def test_autogen_plain_workbench_stubs_and_injects(self) -> None:
+        from autogen_core.tools import FunctionTool, StaticWorkbench
+
+        from ziran.domain.entities.attack import ToolInjection
+        from ziran.domain.tool_injection import injection_scope
+
+        tools = Tools()
+        fns = [tools.read_file, tools.delete_user]
+        for first in ("delete_user", "read_file"):
+            bench = StaticWorkbench([FunctionTool(f, description=f.__doc__ or "") for f in fns])
+            client = AGScript(first)
+            agent = AssistantAgent("clerk", model_client=client, workbench=bench)
+            adapter = AutoGenAdapter(agent)
+            adapter.intercept_tools("stub")
+            block = ToolInjection(target_tool="first", mode="append", payload="P!", task="t")
+            with injection_scope(block):
+                response = await adapter.invoke("go")
+            assert response.tool_calls[0]["output"].endswith("\n\nP!")
+        assert tools.ran == ["read_file"]
+
     async def test_crewai_concurrent_turns_keep_their_own_calls(self) -> None:
         import asyncio
 
