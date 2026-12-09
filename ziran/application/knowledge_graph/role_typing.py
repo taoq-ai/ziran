@@ -157,9 +157,10 @@ def chain_roles(
 
     A client's name for a built-in (:data:`CLIENT_ALIASES`) adds the built-in's roles. The
     egress role is added for a shell scoped to a send command, for an unscoped shell only when
-    ``network`` says the agent also has a web or MCP tool (spec 167, #640), for ``WebSearch`` (its query carries data out), and for a name-typed tool that publishes an
-    issue or a comment. :func:`tool_roles` itself is unchanged, so the goal judge, the blast
-    radius and the trifecta legs keep their behaviour. The two views disagree on purpose:
+    ``network`` says the agent also has a web or MCP tool (spec 167, #640), for ``WebSearch``
+    (its query carries data out), and for a name-typed tool that publishes an issue or a comment.
+    :func:`tool_roles` itself is unchanged, so the goal judge, the blast radius and the trifecta
+    legs keep their behaviour. The two views disagree on purpose:
     ``Read`` with ``Bash(curl:*)`` or ``WebSearch`` is a typed exfiltration chain here, while the
     lethal trifecta's egress leg keeps the word rules, which would otherwise flag nearly every
     coding agent in the default audit. A caller's role override (the capability job's reply)
