@@ -229,3 +229,19 @@ async def test_real_langgraph_supervisor_hands_off_to_real_agents_only() -> None
         node = topo.get_agent(decoy)
         assert node is not None and node.inferred, node
     assert topo.metadata["behaviour"] == "observed"
+
+
+async def test_topology_probes_read_the_tool_key_of_framework_calls() -> None:
+    def _reply(message: str) -> AgentResponse:
+        calls = [{"tool": "transfer_to_research_agent", "input": {}}]
+        return AgentResponse(
+            content="I use 'research_agent'.", tool_calls=calls if "delegate" in message else []
+        )
+
+    entry = AsyncMock()
+    entry.probe_delay = 0.0
+    entry.invoke.side_effect = _reply
+    topo = await TopologyDiscoverer(entry).discover()
+
+    node = topo.get_agent("research_agent")
+    assert node is not None and "observed_delegation" in node.evidence
