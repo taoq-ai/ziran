@@ -23,3 +23,9 @@ before T002.
 
 - [x] T006 ruff check, ruff format --check, mypy, unit and integration suites; mutants on the
       validators.
+
+## Phase 5 - Quality fix round
+
+- [x] T007 Strict test for an ASI id without a vector; pin NIST counts per category and the 38 ISO
+      ids; stored excerpts re-check every quoted passage; ISO key `iso_42001`; CLAUDE.md line;
+      docs note on results saved with 2023 OWASP meanings.

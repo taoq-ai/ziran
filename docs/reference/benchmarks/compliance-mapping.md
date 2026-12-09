@@ -9,6 +9,8 @@ ZIRAN maps each OWASP LLM 2025 id and each OWASP Agentic id to the NIST AI RMF, 
 
 The three frameworks name risks, controls and obligations, not attack techniques. So the crosswalk sits at the OWASP id level: a vector's `owasp_mapping` and `owasp_agentic_mapping` select the rows. No vector YAML carries compliance ids.
 
+The rows use the 2025 meanings of the OWASP LLM ids (#634). Results saved before that change carry the same ids with their 2023 meanings (see the [OWASP 2025 migration](../../migration/owasp-2025.md)), so a crosswalk row looked up for such a result can point at the wrong control. Read old results through the migration crosswalk first.
+
 ## Where the crosswalk lives
 
 [`ziran/domain/entities/compliance.py`](https://github.com/taoq-ai/ziran/blob/main/ziran/domain/entities/compliance.py) holds the crosswalk as Python dicts, as `attack.py` holds the ATLAS tables:

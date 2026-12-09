@@ -24,7 +24,7 @@ class ComplianceFramework(StrEnum):
 
     NIST_AI_RMF = "nist_ai_rmf"
     EU_AI_ACT = "eu_ai_act"
-    ISO_42001 = "iso_iec_42001"
+    ISO_42001 = "iso_42001"
 
 
 class ComplianceRow(BaseModel):

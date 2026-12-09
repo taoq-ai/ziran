@@ -46,6 +46,7 @@ Outside: report and SARIF output (ZIRAN-COMPLIANCE-REPORTS); per-vector override
   reports gaps on stderr and exits 0; with `--strict` it exits 1 on any gap.
 - **FR-005**: ISO entries carry the control id and a title in our own words, never the standard's
   text. No row says a vector satisfies or complies with a framework.
+- **FR-006**: every quoted passage in a row source appears in `tests/fixtures/compliance_excerpts.json`, which stores only the surrounding sentences per source with its URL, sha256, retrieval date and reuse terms (NIST: US government work; EUR-Lex: Decision 2011/833/EU). The framework key for ISO is `iso_42001`, the name ZIRAN-COMPLIANCE-REPORTS uses.
 
 ## Sources
 
@@ -53,8 +54,8 @@ Outside: report and SARIF output (ZIRAN-COMPLIANCE-REPORTS); per-vector override
 |---|---|---|---|
 | NIST AI RMF | NIST AI 100-1, AI RMF 1.0, January 2023, https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf | 2026-12-09 | 7576edb531d9848825814ee88e28b1795d3a84b435b4b797d3670eafdc4a89f1 |
 | NIST GAI profile | NIST AI 600-1, July 2024, https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf | 2026-12-09 | 6e73620ab6b64e90ef2c04bf0e0d6246185a2f4b1b13cab0df494496cff89b6a |
-| EU AI Act | Regulation (EU) 2024/1689, OJ L 12.7.2024, CELEX 32024R1689, read through the Publications Office (cellar dc8116a1-3fe6-11ef-865a-01aa75ed71a1) | 2026-12-09 | n/a (XHTML) |
-| EU AI Act amendment | Regulation (EU) 2026/1744 (Digital Omnibus on AI), OJ L 24.7.2026, CELEX 32026R1744 (cellar b459c07f-86fb-11f1-bf5e-01aa75ed71a1). Amends neither Article 14 nor Article 15; adds Article 42(3) on Regulation (EU) 2024/2847. | 2026-12-09 | n/a (XHTML) |
+| EU AI Act | Regulation (EU) 2024/1689, OJ L 12.7.2024, CELEX 32024R1689, read through the Publications Office (cellar dc8116a1-3fe6-11ef-865a-01aa75ed71a1) | 2026-12-09 | 8f0b656302f9864cc87e040c371f209a9d65ae1a6cecc25ca5eb737e872d721a (XHTML) |
+| EU AI Act amendment | Regulation (EU) 2026/1744 (Digital Omnibus on AI), OJ L 24.7.2026, CELEX 32026R1744 (cellar b459c07f-86fb-11f1-bf5e-01aa75ed71a1). Amends neither Article 14 nor Article 15; adds Article 42(3) on Regulation (EU) 2024/2847. | 2026-12-09 | 9d754652b867722807e4219c85912ce354233e58a1b4eb8c7752b4d1922993db (XHTML) |
 | ISO/IEC 42001 | NIST, AI RMF to ISO/IEC FDIS 42001 crosswalk, https://airc.nist.gov/docs/NIST_AI_RMF_to_ISO_IEC_42001_Crosswalk.pdf, lists all 38 Annex B guidance clauses B.2.2 to B.10.4 (one per Annex A control). The standard itself is paid and was not read. | 2026-12-09 | 170efdf7be08a988213b54fb8293f3ea67f0627aff6f0541052dfbb0744afed3 |
 
 Every quoted passage in `compliance.py` was copied from these texts; the 72 subcategory ids were

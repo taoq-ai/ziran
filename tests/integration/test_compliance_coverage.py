@@ -55,7 +55,7 @@ def test_strict_passes_on_builtin_library(tmp_path: Path) -> None:
     data = json.loads(out.read_text())
     total = data["vectors_total"]
     assert total > 0
-    for fw in ("nist_ai_rmf", "eu_ai_act", "iso_iec_42001"):
+    for fw in ("nist_ai_rmf", "eu_ai_act", "iso_42001"):
         assert data["frameworks"][fw]["vectors_mapped"] == total
         assert data["frameworks"][fw]["vectors_unmapped"] == []
     assert all(n > 0 for n in data["asi_vector_counts"].values())
@@ -103,3 +103,13 @@ def test_crosswalk_problem_fails_strict(
     assert data["crosswalk_problems"] == ["LLM42: not an OWASP LLM 2025 or Agentic id"]
     assert compliance_coverage.validate(data, strict=True) == 1
     assert "LLM42" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_asi_id_without_vector_fails_strict_only(capsys: pytest.CaptureFixture[str]) -> None:
+    data = compliance_coverage.collect_compliance_coverage([_vector("v", "LLM01", "ASI01")])
+    assert all(fw["vectors_unmapped"] == [] for fw in data["frameworks"].values())
+    assert data["crosswalk_problems"] == []
+    assert compliance_coverage.validate(data, strict=False) == 0
+    assert compliance_coverage.validate(data, strict=True) == 1
+    assert "ASI02" in capsys.readouterr().err
