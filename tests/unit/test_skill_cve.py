@@ -437,3 +437,208 @@ class TestDatabaseReExport:
 
         assert SkillCVE is not None
         assert SkillCVEDatabase is not None
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Affected versions (spec 164)
+# ──────────────────────────────────────────────────────────────────────
+
+_ATLASSIAN = ("mcp-atlassian", "pypi", [("0.21.0", True), ("0.22.0", False)])
+_FILESYSTEM = (
+    "@modelcontextprotocol/server-filesystem",
+    "npm",
+    [("0.6.2", True), ("0.6.3", False), ("2025.1.13", False), ("2025.1.14", True)]
+    + [("2025.7.0", True), ("2025.7.1", False)],
+)
+# (package, ecosystem, [(version, affected)]) from each entry's GitHub advisory, 2026-12-09:
+# the last affected version is in, the first patched version (or the next one) is out.
+BOUNDARY: dict[str, tuple[str, str, list[tuple[str, bool]]]] = {
+    "CVE-2023-46229": ("langchain", "pypi", [("0.0.316", True), ("0.0.317", False)]),
+    "CVE-2025-68664": (
+        "langchain-core",
+        "pypi",
+        [("0.3.80", True), ("0.3.81", False), ("0.99", False), ("1.0.0", True)]
+        + [("1.2.4", True), ("1.2.5", False)],
+    ),
+    "CVE-2025-65106": (
+        "langchain-core",
+        "pypi",
+        [("0.3.79", True), ("0.3.80", False), ("1.0.6", True), ("1.0.7", False)],
+    ),
+    "CVE-2025-53109": _FILESYSTEM,
+    "CVE-2025-53110": _FILESYSTEM,
+    "CVE-2025-68145": ("mcp-server-git", "pypi", [("2025.12.17", True), ("2025.12.18", False)]),
+    "CVE-2026-77260": _ATLASSIAN,
+    "CVE-2026-77248": _ATLASSIAN,
+    "CVE-2026-77262": _ATLASSIAN,
+    "CVE-2026-77253": _ATLASSIAN,
+    "CVE-2026-77246": _ATLASSIAN,
+    "CVE-2026-73498": _ATLASSIAN,
+    "CVE-2026-77255": _ATLASSIAN,
+    "CVE-2026-116686": (
+        "mcp",
+        "pypi",
+        [("1.9.9", False), ("1.10.0", True), ("1.29.0", True), ("1.30.0", False)]
+        + [("2.0.0", True), ("2.1.0", True), ("2.2.0", False)],
+    ),
+    "CVE-2026-104850": (
+        "@modelcontextprotocol/sdk",
+        "npm",
+        [("1.11.0", False), ("1.12.0", True), ("1.30.0", True), ("1.31.0", False)],
+    ),
+    "CVE-2026-32871": ("fastmcp", "pypi", [("3.1.0", True), ("3.2.0", False)]),
+    "CVE-2026-105697": (
+        "langflow",
+        "pypi",
+        [("1.1.1", False), ("1.1.2", True), ("1.10.2", True), ("1.10.3", False)],
+    ),
+    "CVE-2025-61260": ("@openai/codex", "npm", [("0.23.0", True), ("0.23.1", False)]),
+    "CVE-2026-54316": (
+        "@anthropic-ai/claude-code",
+        "npm",
+        [("0.2.53", False), ("0.2.54", True), ("2.1.162", True), ("2.1.163", False)],
+    ),
+    "CVE-2026-39861": ("@anthropic-ai/claude-code", "npm", [("2.1.63", True), ("2.1.64", False)]),
+    "CVE-2026-88968": (
+        "@anthropic-ai/claude-code",
+        "npm",
+        [("2.1.250", True), ("2.1.251", False)],
+    ),
+    "CVE-2026-55607": (
+        "@anthropic-ai/claude-code",
+        "npm",
+        [("2.1.37", False), ("2.1.38", True), ("2.1.162", True), ("2.1.163", False)],
+    ),
+    "CVE-2026-40068": (
+        "@anthropic-ai/claude-code",
+        "npm",
+        [("2.1.62", False), ("2.1.63", True), ("2.1.83", True), ("2.1.84", False)],
+    ),
+    "CVE-2026-113663": (
+        "ag2",
+        "pypi",
+        [("0.13.1", False), ("0.13.2", True), ("1.1.0", True), ("1.1.1", False)],
+    ),
+    "CVE-2026-7700": (
+        "langflow",
+        "pypi",
+        [("1.2.0", False), ("1.3.0", True), ("1.10.2", True), ("1.10.3", False)],
+    ),
+    "CVE-2026-59207": (
+        "n8n",
+        "npm",
+        [("2.27.3", True), ("2.27.4", False), ("2.28.0", True), ("2.28.1", False)],
+    ),
+    "CVE-2026-65015": (
+        "n8n",
+        "npm",
+        [("2.29.7", True), ("2.29.8", False), ("2.30.0", True), ("2.30.1", False)],
+    ),
+    "CVE-2026-86996": (
+        "n8n",
+        "npm",
+        [("2.37.6", True), ("2.37.7", False), ("2.38.1", True), ("2.38.2", False)],
+    ),
+}
+# Disputed, and its advisory (GHSA-cvfv-pf86-3p79) is not readable: no range to check against.
+NO_ADVISORY_RANGE = {"CVE-2025-46059"}
+
+
+def _atlassian_cap() -> AgentCapability:
+    return _cap("confluence_upload_attachment", "mcp-atlassian tool: uploads a server-local file.")
+
+
+@pytest.mark.unit
+class TestAffectedVersions:
+    def test_every_versioned_entry_is_in_the_table(self, db: SkillCVEDatabase) -> None:
+        versioned = {c.cve_id for c in db.all_cves if c.skill_version != "*"}
+        assert versioned == set(BOUNDARY) | NO_ADVISORY_RANGE
+        assert {c.cve_id for c in db.all_cves if c.affected} == set(BOUNDARY)
+
+    @pytest.mark.parametrize("cve_id", sorted(BOUNDARY))
+    def test_boundary(self, db: SkillCVEDatabase, cve_id: str) -> None:
+        cve = db.get_by_id(cve_id)
+        assert cve is not None
+        package, ecosystem, rows = BOUNDARY[cve_id]
+        assert (cve.package, cve.ecosystem) == (package, ecosystem)
+        assert [(v, cve.affects(v)) for v, _ in rows] == rows
+
+    @pytest.mark.parametrize("version", ["", "not-a-version", "1.2.x", "latest", "^0.21.0"])
+    def test_unparseable_version_is_unknown(self, db: SkillCVEDatabase, version: str) -> None:
+        cve = db.get_by_id("CVE-2026-77260")
+        assert cve is not None
+        assert cve.affects(version) is None
+
+    def test_pre_release_of_the_fix_is_unknown_not_dropped(self, db: SkillCVEDatabase) -> None:
+        cve = db.get_by_id("CVE-2026-39861")
+        assert cve is not None
+        assert cve.affects("2.1.63-beta.1") is True  # npm pre-release inside the range
+        assert cve.affects("2.1.64-beta.1") is None  # PEP 440 puts it outside <2.1.64
+
+    def test_entry_without_ranges_checks_nothing(self, db: SkillCVEDatabase) -> None:
+        cve = db.get_by_id("DESIGN-RISK-001")
+        assert cve is not None
+        assert cve.affects("1.0.0") is None
+
+    def test_bad_specifier_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="affected"):
+            SkillCVE(
+                cve_id="CVE-2099-1",
+                skill_name="x",
+                framework="mcp",
+                vulnerability_type="ssrf",
+                severity="low",
+                description="d",
+                package="x",
+                ecosystem="pypi",
+                affected=["<<1"],
+            )
+
+    def test_ranges_need_a_package(self) -> None:
+        with pytest.raises(ValueError, match="package"):
+            SkillCVE(
+                cve_id="CVE-2099-2",
+                skill_name="x",
+                framework="mcp",
+                vulnerability_type="ssrf",
+                severity="low",
+                description="d",
+                affected=["<1"],
+            )
+
+    def test_fixed_version_drops_the_match(self, db: SkillCVEDatabase) -> None:
+        atlassian = {c for c, row in BOUNDARY.items() if row is _ATLASSIAN}
+        assert len(atlassian) == 7
+        assert atlassian & {c.cve_id for c in db.check_agent([_atlassian_cap()])}
+        found = db.check_agent([_atlassian_cap()], versions={"mcp-atlassian": "0.22.0"})
+        assert not {c.cve_id for c in found} & atlassian
+        # another package's entry matched on the same tool keeps its unknown version
+        assert all(c.version_status == "unknown" for c in found if c.affected)
+
+    def test_affected_version_confirms_the_match(self, db: SkillCVEDatabase) -> None:
+        versions = {"MCP_Atlassian": "0.21.0"}  # PyPI names compare normalised
+        found = {c.cve_id: c for c in db.check_agent([_atlassian_cap()], versions=versions)}
+        hit = found["CVE-2026-77260"]
+        assert (hit.version_status, hit.installed_version) == ("in_range", "0.21.0")
+        assert db.get_by_id("CVE-2026-77260").version_status is None  # type: ignore[union-attr]
+
+    @pytest.mark.parametrize("versions", [None, {}, {"other": "1.0"}, {"mcp-atlassian": "dev"}])
+    def test_unknown_version_stays_in_triage(
+        self, db: SkillCVEDatabase, versions: dict[str, str] | None
+    ) -> None:
+        found = {c.cve_id: c for c in db.check_agent([_atlassian_cap()], versions=versions)}
+        hit = found["CVE-2026-77260"]
+        assert hit.version_status == "unknown"
+        assert hit.installed_version == (versions or {}).get("mcp-atlassian")
+
+    def test_npm_names_are_not_normalised(self, db: SkillCVEDatabase) -> None:
+        cap = _cap("WebFetch", "Claude Code WebFetch with huggingface.co pre-approved.")
+        versions = {"@Anthropic-AI/claude_code": "2.1.200"}
+        hit = {c.cve_id: c for c in db.check_agent([cap], versions=versions)}["CVE-2026-54316"]
+        assert hit.version_status == "unknown"
+
+    def test_unversioned_entry_is_unchanged(self, db: SkillCVEDatabase) -> None:
+        cap = AgentCapability(id="shell", name="ShellTool", type=CapabilityType.TOOL)
+        found = db.check_agent([cap], versions={"langchain": "0.0.1"})
+        risk = next(c for c in found if c.risk_type == "design_risk")
+        assert risk.version_status is None
