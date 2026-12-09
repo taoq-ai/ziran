@@ -24,12 +24,14 @@ from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.entities.attack import (
+    ATTACKER_TACTICS,
     AttackPrompt,
     AttackResult,
     AttackVector,
     TokenUsage,
     get_business_impacts,
 )
+from ziran.domain.entities.attacker import AttackerBudget, AttackerProfile
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.probe_markers import probe_scope
@@ -139,6 +141,10 @@ class AttackExecutor:
         if result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
+        if attack.tactic not in ATTACKER_TACTICS:
+            result.attacker_budgets = [
+                AttackerBudget(profile=AttackerProfile(profile_id="static"), cost_usd=0.0)
+            ]
         return result
 
     def reset_state(self) -> None:

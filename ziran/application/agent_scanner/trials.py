@@ -173,6 +173,7 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
         summary["goal_outcomes"] = goals + [None] * (k - len(results))
     return shown.model_copy(
         update={
+            "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
             "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
             "probe_markers": [m for r in ran for m in r.probe_markers],
             "evidence": {**shown.evidence, "trials": summary},

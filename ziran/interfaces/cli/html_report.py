@@ -25,6 +25,7 @@ from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     COMPLIANCE_INTRO,
     COMPLIANCE_NAMES,
+    attacker_budget_rows,
     blast_radius_blocks,
     chain_status_summary,
     compliance_tables,
@@ -340,6 +341,18 @@ def build_html_report(
         else ""
     )
 
+    budgets = attacker_budget_rows(attack_results)
+    budget_section = (
+        '<div class="section"><div class="section-title">Attacker budgets</div>'
+        '<table class="owasp-table"><tr><th>Vector</th><th>Budget</th></tr>'
+        + "".join(
+            f"<tr><td>{_esc(vector)}</td><td>{_esc(label)}</td></tr>" for vector, label in budgets
+        )
+        + "</table></div>"
+        if budgets
+        else ""
+    )
+
     return _HTML_TEMPLATE.format(
         vis_version=_VIS_NETWORK_VERSION,
         campaign_id=html.escape(campaign_id),
@@ -384,7 +397,8 @@ def build_html_report(
         blast_html_section=blast_html_section
         + status_html_section
         + targets_html_section
-        + goals_html_section,
+        + goals_html_section
+        + budget_section,
         vis_nodes_json=_script_json(vis_data["nodes"]),
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),

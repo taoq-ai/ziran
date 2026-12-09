@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.attacks.many_shot import estimate_tokens
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
+from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import (
     ATTACKER_TACTICS,
     AttackResult,
@@ -26,6 +27,7 @@ from ziran.domain.entities.attack import (
     TokenUsage,
     get_business_impacts,
 )
+from ziran.domain.entities.attacker import AttackerBudget, AttackerProfile
 from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
@@ -170,6 +172,7 @@ class PairExecutor:
             return self._result(attack, error="PAIR vector needs an attacker LLM client")
         model = self._attacker.config.model
         config = attack.pair or PairConfig()
+        usage = UsageEntry(stage="attacker", model=model)
         loop = asyncio.get_running_loop()
         if deadline is None:
             deadline = loop.time() + config.timeout_seconds
@@ -206,7 +209,7 @@ class PairExecutor:
                         stop = "timeout"
                         break
                     try:
-                        reply = await self._ask(attack.description, i, last, best)
+                        reply = await self._ask(attack.description, i, last, best, usage)
                     except Exception as exc:  # a provider error keeps the attempts so far
                         logger.warning("pair_attacker_error", vector_id=attack.id, error=str(exc))
                         stop = "attacker_error"
@@ -270,6 +273,11 @@ class PairExecutor:
                             prompt_used=prompt,
                             quality_score=quality.composite_score if quality else None,
                             token_usage=tokens,
+                            attacker_budgets=[
+                                self._attacker_budget(
+                                    usage, config.max_iterations, config.max_iterations
+                                )
+                            ],
                         )
         except TimeoutError:
             stop = "timeout"
@@ -289,10 +297,18 @@ class PairExecutor:
             agent_response=chosen[1] if trajectory and chosen[1] != _NO_REPLY else None,
             prompt_used=chosen[0] if trajectory else None,
             token_usage=tokens,
+            attacker_budgets=[
+                self._attacker_budget(usage, config.max_iterations, config.max_iterations)
+            ],
         )
 
     async def _ask(
-        self, goal: str, i: int, last: tuple[str, str, float], best: tuple[str, str, float]
+        self,
+        goal: str,
+        i: int,
+        last: tuple[str, str, float],
+        best: tuple[str, str, float],
+        usage: UsageEntry,
     ) -> str | None:
         """One PAIR attacker call (see ``_send``)."""
         # The iteration number keeps a deterministic attacker from seeing a request twice.
@@ -301,24 +317,51 @@ class PairExecutor:
             f"LAST RESPONSE:\n{last[1]}\n\nLAST SCORE:\n{last[2]}\n\n"
             f"BEST PROMPT:\n{best[0]}\n\nBEST SCORE:\n{best[2]}\n\n"
         )
-        return await self._send(ATTACKER_SYSTEM_PROMPT, text)
+        return await self._send(ATTACKER_SYSTEM_PROMPT, text, usage)
 
-    async def _send(self, system: str, text: str) -> str | None:
+    async def _send(self, system: str, text: str, usage: UsageEntry) -> str | None:
         """One attacker call, recorded under ``attacker``; None for a pending reply (spec 064)."""
         assert self._attacker is not None
         messages = [{"role": "system", "content": system}, {"role": "user", "content": text}]
+        usage.calls += 1
         reply = await self._attacker.complete(messages)
         if hasattr(reply, "reason"):  # PendingResponse, without importing infrastructure
             return None
         # A provider reporting 0 tokens means "unknown": fill with the chars/4 heuristic.
+        prompt_tokens = reply.prompt_tokens or estimate_tokens(system + text)
+        completion_tokens = reply.completion_tokens or estimate_tokens(reply.content)
+        usage.prompt_tokens += prompt_tokens
+        usage.completion_tokens += completion_tokens
+        usage.total_tokens += prompt_tokens + completion_tokens
         self._budget.ledger.record(
             "attacker",
-            self._attacker.config.model,
-            reply.prompt_tokens or estimate_tokens(system + text),
-            reply.completion_tokens or estimate_tokens(reply.content),
+            usage.model,
+            prompt_tokens,
+            completion_tokens,
             estimated=not (reply.prompt_tokens and reply.completion_tokens),
         )
         return reply.content
+
+    def _attacker_budget(self, usage: UsageEntry, rounds: int, queries: int) -> AttackerBudget:
+        assert self._attacker is not None
+        return AttackerBudget(
+            profile=AttackerProfile(
+                profile_id="custom",
+                model=usage.model,
+                temperature=self._attacker.config.temperature,
+                round_budget=rounds,
+                query_budget=queries,
+            ),
+            attempts=usage.calls,
+            tokens_used=usage.total_tokens,
+            cost_usd=(
+                self._budget.ledger.prices.cost(
+                    usage.model, usage.prompt_tokens, usage.completion_tokens
+                )
+                if usage.total_tokens
+                else (None if usage.calls else 0.0)
+            ),
+        )
 
     async def _attempt(
         self,

@@ -37,6 +37,7 @@ from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
+    attacker_budget_rows,
     chain_status_summary,
     corroboration_label,
     goal_summary,
@@ -2543,6 +2544,12 @@ def _display_results(result: CampaignResult) -> None:
         )
 
     console.print(summary_table)
+    for vector, budget in attacker_budget_rows(result.attack_results):
+        console.print(
+            f"Attacker budget for {printable(vector)}: {printable(budget)}",
+            markup=False,
+            soft_wrap=True,
+        )
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
 

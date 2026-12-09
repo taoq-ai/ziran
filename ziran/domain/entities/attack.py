@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from ziran.domain.entities.attacker import AttackerBudget
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
@@ -1175,6 +1176,7 @@ class AttackResult(BaseModel):
         default_factory=list,
         description="One marker per request when the target sets ``probe_markers`` (spec 117)",
     )
+    attacker_budgets: list[AttackerBudget] = Field(default_factory=list)
     corroboration: Corroboration | None = Field(
         default=None,
         description="A finding's corroboration level (spec 162); None when unmeasured: not a "

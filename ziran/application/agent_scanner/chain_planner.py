@@ -125,5 +125,11 @@ def attempts(
         chain.attempt = ChainAttempt(
             status="demonstrated" if s else "attempted_failed" if f else "not_attempted",
             vectors_tried=tried,
+            attacker_budgets=[
+                budget
+                for r in results
+                if r.vector_id in (ids or ())
+                for budget in r.attacker_budgets
+            ],
             estimate=None if ids is None else _estimate(s, f),
         )

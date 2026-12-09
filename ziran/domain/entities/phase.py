@@ -313,7 +313,12 @@ class CampaignResult(BaseModel):
         return [  # stored as validated, so a renderer never meets a coerced value
             c
             if c.get("attempt") is None
-            else {**c, "attempt": ChainAttempt.model_validate(c["attempt"]).model_dump()}
+            else {
+                **c,
+                "attempt": ChainAttempt.model_validate(c["attempt"]).model_dump(
+                    exclude_defaults=True
+                ),
+            }
             for c in chains
         ]
 

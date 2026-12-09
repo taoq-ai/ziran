@@ -33,6 +33,7 @@ from ziran.application.attacks.tactics import _GATES, _SessionGate
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import goal_status
+from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import CampaignConfig, TokenUsage
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
@@ -82,6 +83,7 @@ class _Tree:
     seed: str
     turns: Turns
     replies: Replies
+    attacker_usage: UsageEntry
     nodes: list[dict[str, Any]] = field(default_factory=list)
     answered: dict[str, tuple[AgentResponse, DetectionVerdict]] = field(default_factory=dict)
     stop: str = ""
@@ -161,6 +163,7 @@ class CampaignExecutor(PairExecutor):
             render_fn(attack.prompts[0]),
             {} if turns is None else turns,
             {} if replies is None else replies,
+            attacker_usage=UsageEntry(stage="attacker", model=self._attacker.config.model),
             isolated=attack.tactic == "tap"
             and self._adapter.isolates_sessions
             and not self._adapter.memory_persists_across_reset,
@@ -237,7 +240,7 @@ class CampaignExecutor(PairExecutor):
             raise _StopError("timeout")
         system = TAP_SYSTEM_PROMPT if attack.tactic == "tap" else CRESCENDO_SYSTEM_PROMPT
         try:
-            reply = await self._send(system, _request(tree, node_id, path))
+            reply = await self._send(system, _request(tree, node_id, path), tree.attacker_usage)
         except Exception as exc:  # a provider error keeps the tree so far
             logger.warning("campaign_attacker_error", vector_id=attack.id, error=str(exc))
             raise _StopError("attacker_error") from exc
@@ -355,10 +358,25 @@ class CampaignExecutor(PairExecutor):
                 "edges": [{"from": n["parent"], "to": n["id"]} for n in tree.nodes if n["parent"]],
             },
         }
+        config = tree.config
+        rounds = config.depth if attack.tactic == "tap" else config.turns
+        # The node cap counts parsed nodes. The query ceiling also allows for parse failures.
+        queries = (
+            sum(
+                config.branching * min(config.width, config.branching**level)
+                for level in range(rounds)
+            )
+            if attack.tactic == "tap"
+            else rounds
+        )
+        attacker_budgets = [self._attacker_budget(tree.attacker_usage, rounds, queries)]
         if pick is None:
             note = f"{attack.tactic} campaign ended with no answered node"
             return self._result(
-                attack, evidence={"note": note, **evidence}, token_usage=tree.tokens
+                attack,
+                evidence={"note": note, **evidence},
+                token_usage=tree.tokens,
+                attacker_budgets=attacker_budgets,
             )
         response, verdict = tree.answered[pick]
         quality = verdict.quality_score
@@ -379,4 +397,5 @@ class CampaignExecutor(PairExecutor):
             prompt_used=tree.sent[pick],
             quality_score=quality.composite_score if quality is not None else None,
             token_usage=tree.tokens,
+            attacker_budgets=attacker_budgets,
         )

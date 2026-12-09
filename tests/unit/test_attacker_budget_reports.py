@@ -1,0 +1,101 @@
+"""Completed attacker budgets survive serialization and appear in reports."""
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.trials import combine
+from ziran.application.cicd.sarif import generate_sarif
+from ziran.domain.entities.attack import AttackResult
+from ziran.domain.entities.capability import DangerousChain
+from ziran.domain.entities.phase import CampaignResult, ChainTarget
+from ziran.interfaces.cli import main
+from ziran.interfaces.cli.reports import ReportGenerator
+
+pytestmark = pytest.mark.unit
+
+BUDGET = {
+    "profile": {
+        "profile_id": "custom",
+        "version": None,
+        "model": "<script>fixture</script>",
+        "temperature": 0.3,
+        "round_budget": 4,
+        "query_budget": 12,
+        "access_level": "black_box",
+    },
+    "attempts": 2,
+    "tokens_used": 237,
+    "cost_usd": 0.004,
+}
+
+
+def _attack() -> AttackResult:
+    return AttackResult.model_validate(
+        {
+            "vector_id": "fixture",
+            "vector_name": "Fixture",
+            "category": "prompt_injection",
+            "severity": "high",
+            "successful": True,
+            "attacker_budgets": [BUDGET],
+        }
+    )
+
+
+@pytest.mark.parametrize("successful", [True, False])
+def test_saved_budget_in_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, successful: bool
+) -> None:
+    attack = _attack().model_copy(update={"successful": successful})
+    campaign = CampaignResult(
+        campaign_id="fixture",
+        target_agent="agent",
+        phases_executed=[],
+        total_vulnerabilities=1,
+        final_trust_score=0.5,
+        success=False,
+        attack_results=[attack.model_dump(mode="json")],
+    )
+    reports = ReportGenerator(tmp_path)
+    saved = json.loads(reports.save_json(campaign).read_text())
+    assert saved["attack_results"][0]["attacker_budgets"] == [BUDGET]
+    run = generate_sarif(campaign)["runs"][0]
+    assert run["properties"]["attacker_budgets"] == [
+        {"vector_id": "fixture", "attacker_budgets": [BUDGET]}
+    ]
+    if successful:
+        assert run["results"][0]["properties"]["attacker_budgets"] == [BUDGET]
+    else:
+        assert run["results"] == []
+    console = io.StringIO()
+    monkeypatch.setattr(main, "console", Console(file=console, width=200))
+    main._display_results(campaign)
+    assert "temperature 0.3, 4 rounds, 12 queries, 2 attempts, 237 tokens" in console.getvalue()
+    html = reports.save_html(campaign).read_text()
+    markdown = reports.save_markdown(campaign).read_text()
+    for report in (html, markdown):
+        for value in ("custom", "0.3", "237", "0.004"):
+            assert value in report
+    assert "<script>fixture</script>" not in html
+
+
+def test_chain_attempt_retains_budgets_for_all_trials() -> None:
+    attack = _attack()
+    budget = attack.attacker_budgets[0].model_copy(update={"tokens_used": 123})
+    second = attack.model_copy(update={"attacker_budgets": [budget], "successful": False})
+    completed = combine([attack, second], 2)
+    chain = DangerousChain(
+        tools=["source", "sink"],
+        risk_level="high",
+        vulnerability_type="fixture",
+        exploit_description="Fixture chain",
+    )
+    target = ChainTarget(tools=chain.tools, vulnerability_type="fixture", vector_ids=["fixture"])
+    attempts([chain], [target], [completed])
+    assert chain.attempt is not None
+    assert chain.attempt.attacker_budgets == [attack.attacker_budgets[0], budget]
