@@ -15,7 +15,7 @@ from rich.console import Console
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import attempts, replan
-from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan
+from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scanner import AgentScanner
@@ -402,6 +402,40 @@ def _statuses(result: CampaignResult) -> dict[tuple[str, ...], str]:
         (*c["tools"], c["vulnerability_type"]): c["attempt"]["status"]
         for c in result.dangerous_tool_chains
     }
+
+
+class TestCampaignSteering:
+    def test_a_mid_phase_resume_keeps_tested_vectors_off_new_chains(self) -> None:
+        phase = [ScanPhase.EXECUTION]
+        run = AgentScanner(adapter=MockAgentAdapter())
+        run.graph, run._exclude_vectors = _graph(DONE), set()
+        caps_a = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in DONE]
+        first = campaign_steering(run, caps_a, phase, phase, CoverageLevel.ESSENTIAL, None)
+        aimed = [v for t in first.targets for v in t.vector_ids]
+        tested = set(aimed[::2])  # the phase stopped half way
+        assert tested and set(aimed) - tested
+
+        resumed = AgentScanner(adapter=MockAgentAdapter())
+        resumed.graph = _graph(DONE, (SHELL, HTTP))  # discovery found another tool
+        resumed._exclude_vectors = set()
+        resumed._tested_vector_ids = tested
+        caps_b = [*caps_a, AgentCapability(id=SHELL, name=SHELL, type=CapabilityType.TOOL)]
+        steering = campaign_steering(
+            resumed, caps_b, phase, phase, CoverageLevel.ESSENTIAL, first.targets
+        )
+
+        def key(t: ChainTarget) -> tuple[Any, ...]:
+            return (tuple(t.tools), t.vulnerability_type, t.agent)
+
+        kept = [t for t in steering.targets if set(t.vector_ids) <= tested]
+        fresh = [t for t in steering.targets if t not in kept]
+        assert [(key(t), t.vector_ids) for t in kept] == [
+            (key(t), [v for v in t.vector_ids if v in tested])
+            for t in first.targets
+            if tested & set(t.vector_ids)
+        ]
+        assert fresh  # the untested vectors are planned again
+        assert not tested & {v for t in fresh for v in t.vector_ids}
 
 
 class TestResume:

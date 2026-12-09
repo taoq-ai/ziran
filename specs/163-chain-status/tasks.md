@@ -25,4 +25,4 @@ Base: `origin/develop` at `61d7ecdb`. Branch `feat/163-chain-status`. Test first
   discovery adds `read_config` and `run_shell` (a vector run before the checkpoint was credited
   to the new shell chain). Fix: `CampaignCheckpoint.chain_targets`, written by
   `IncrementalCheckpointer`, read by `load_resume_state`; `campaign_steering` in
-  `chain_targeting.py`. Green: 33 passed. `scanner.py` 747 lines.
+  `chain_targeting.py`. Green: 33 passed. A direct `campaign_steering` test pins a mid-phase resume (two mutants survived the boundary-only tests): 34 passed. `scanner.py` 747 lines.
