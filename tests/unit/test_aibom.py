@@ -471,6 +471,11 @@ class TestCveVersions:
         details = self._bom(tmp_path, {"atlassian": server}, tool)
         assert "mcp-atlassian version unknown" in details["CVE-2026-77260"]
 
+    def test_non_mcp_tool_reads_no_version(self, tmp_path: Path) -> None:
+        server = {"command": "uvx", "args": ["mcp-atlassian==0.22.0"]}
+        details = self._bom(tmp_path, {"atlassian": server}, "confluence_upload_attachment")
+        assert "mcp-atlassian version unknown" in details["CVE-2026-77260"]
+
     def test_unparseable_version_is_named(self) -> None:
         from ziran.application.aibom import build_scan_aibom
         from ziran.domain.entities.capability import AgentCapability, CapabilityType

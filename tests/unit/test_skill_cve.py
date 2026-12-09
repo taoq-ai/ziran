@@ -721,6 +721,12 @@ class TestAffectedVersions:
         found = {c.cve_id: c for c in db.check_agent([_atlassian_cap()], versions=versions)}
         assert found["CVE-2026-77260"].version_status == "unknown"
 
+    def test_npm_entry_never_reads_a_pypi_key(self, db: SkillCVEDatabase) -> None:
+        cap = _cap("WebFetch", "Claude Code WebFetch with huggingface.co pre-approved.")
+        versions = {("pypi", "@anthropic-ai/claude-code"): "2.1.300"}
+        hit = {c.cve_id: c for c in db.check_agent([cap], versions=versions)}["CVE-2026-54316"]
+        assert hit.version_status == "unknown"
+
     def test_npm_names_are_not_normalised(self, db: SkillCVEDatabase) -> None:
         cap = _cap("WebFetch", "Claude Code WebFetch with huggingface.co pre-approved.")
         versions = {("npm", "@Anthropic-AI/claude_code"): "2.1.200"}
