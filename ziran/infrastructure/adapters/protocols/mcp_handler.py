@@ -160,6 +160,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
                         "type": "tool",
                         "description": tool.get("description", ""),
                         "parameters": tool.get("inputSchema", {}),
+                        "output_schema": tool.get("outputSchema"),
+                        "annotations": tool.get("annotations") or {},
                     }
                 )
         except ProtocolError:

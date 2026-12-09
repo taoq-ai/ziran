@@ -106,6 +106,7 @@ def blast_radius(
     external: Mapping[str, bool] | None = None,
     called: AbstractSet[str] | None = None,
     tags: Mapping[str, DataTag] | None = None,
+    typed: bool = False,
 ) -> BlastRadius:
     """What the start tools reach, split into demonstrated and reachable.
 
@@ -145,7 +146,10 @@ def blast_radius(
             outs = g.out_edges(node, data="edge_type")
             shown = any(v in called and et == EdgeType.USES_TOOL for _, v, et in outs)
         elif node_type in _TOOL_TYPES:
-            kinds = sorted(keyword_roles(node) & SINKS)
+            roles = keyword_roles(node)
+            if typed and (summary := graph.tool_summary(node)) is not None:
+                roles |= summary.metadata_roles
+            kinds = sorted(roles & SINKS)
             kinds += ["external"] if is_external(node, external) else []
             shown = node in called
         else:

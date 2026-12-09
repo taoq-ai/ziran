@@ -176,3 +176,16 @@ Tool chains appear prominently in all report formats -- HTML, Markdown, and JSON
 ## Adding Custom Patterns
 
 The pattern database is extensible. See the `DANGEROUS_PATTERNS` dictionary in `chain_analyzer.py`.
+
+### Typed tool chains
+
+Use `ziran scan --typed-chains` to include findings based on declared tool
+capabilities in the scan report. For example, a file reader and a tool with
+an unconstrained string `channel` parameter can form a typed data-exfiltration
+finding. Enumerated or constant destinations supply no schema evidence for
+egress. Descriptions and MCP annotations can add role evidence. A read-only
+claim leaves every name-derived role intact.
+
+Use `ziran analyze-traces --typed-chains --predeploy-result <scan-report.json>`
+to apply the scan's tool declarations to observed calls in a trace. Without a
+scan report, typed trace findings use tool names.

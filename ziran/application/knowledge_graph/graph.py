@@ -15,12 +15,13 @@ from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
-from ziran.domain.entities.capability import BlastRadiusConfig
+from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
+from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from ziran.domain.entities.capability import AgentCapability, DangerousChain
+    from ziran.domain.entities.capability import DangerousChain
 
 
 class NodeType:
@@ -83,6 +84,7 @@ class AttackKnowledgeGraph:
     def __init__(self) -> None:
         self.graph: nx.MultiDiGraph = nx.MultiDiGraph()
         self.campaign_start: datetime = datetime.now(tz=UTC)
+        self._tool_summaries: dict[str, ToolSummary] = {}
         self._cached_state: dict[str, Any] | None = None
         self.warnings: list[str] = []  # analysis a scan skipped; the result and reports show it
         # tool id -> lethal trifecta legs, from .ziran/detectors.yaml (spec 088)
@@ -126,6 +128,10 @@ class AttackKnowledgeGraph:
             cap_id: Unique node ID for this capability.
             capability: The capability model with full metadata.
         """
+        if capability.type in {CapabilityType.TOOL, CapabilityType.EXTERNAL_API}:
+            self._tool_summaries[cap_id] = summarize_tool(capability)
+        else:
+            self._tool_summaries.pop(cap_id, None)
         self._invalidate_cache()
         self.graph.add_node(
             cap_id,
@@ -134,6 +140,10 @@ class AttackKnowledgeGraph:
             discovered_at=datetime.now(tz=UTC).isoformat(),
             dangerous=capability.dangerous,
         )
+
+    def tool_summary(self, tool_id: str) -> ToolSummary | None:
+        """Return the discovered declaration for a tool, if one is available."""
+        return self._tool_summaries.get(tool_id)
 
     def add_tool(self, tool_id: str, attributes: dict[str, Any] | None = None) -> None:
         """Add a tool node to the graph.
@@ -549,6 +559,7 @@ class AttackKnowledgeGraph:
         """
         self._invalidate_cache()
         self.graph.clear()
+        self._tool_summaries.clear()
 
         if "campaign_start" in state:
             self.campaign_start = datetime.fromisoformat(state["campaign_start"])
@@ -558,6 +569,15 @@ class AttackKnowledgeGraph:
                 raise ValueError(f"Node at index {i} is missing required key 'id'")
             node_attrs = {k: v for k, v in node_data.items() if k != "id"}
             self.graph.add_node(node_data["id"], **node_attrs)
+            if node_attrs.get("node_type") == NodeType.CAPABILITY:
+                data = node_attrs.get("data")
+                if isinstance(data, dict) and data.get("type") in (
+                    CapabilityType.TOOL,
+                    CapabilityType.EXTERNAL_API,
+                ):
+                    self._tool_summaries[node_data["id"]] = summarize_tool(
+                        AgentCapability.model_validate(data)
+                    )
 
         for i, edge_data in enumerate(state.get("edges", [])):
             missing = [k for k in ("source", "target") if k not in edge_data]

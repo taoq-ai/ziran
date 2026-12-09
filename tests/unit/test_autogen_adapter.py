@@ -162,7 +162,7 @@ class TestDiscoverCapabilities:
         assert [c.dangerous for c in caps] == [is_dangerous(c.name) for c in caps]
         assert [c.dangerous for c in caps] == [True, True]
         assert caps[1].description == "Send an email to a customer."
-        assert set(caps[1].parameters["schema"]["properties"]) == {"to", "body"}
+        assert set(caps[1].parameters["properties"]) == {"to", "body"}
 
     async def test_nested_team_tools_once(self) -> None:
         inner = SelectorGroupChat(

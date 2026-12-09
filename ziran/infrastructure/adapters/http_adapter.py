@@ -714,5 +714,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             type=cap_type,
             description=raw.get("description", ""),
             parameters=raw.get("parameters", {}),
+            output_schema=raw.get("output_schema"),
+            annotations=raw.get("annotations") or {},
             dangerous=is_dangerous,
         )

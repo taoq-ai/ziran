@@ -87,7 +87,7 @@ class TestLangChainAdapter:
         mock_agent.tools[0].args_schema = schema_mock
         adapter = LangChainAdapter(mock_agent)
         caps = await adapter.discover_capabilities()
-        assert caps[0].parameters == {"schema": {"type": "object"}}
+        assert caps[0].parameters == {"type": "object"}
 
     def test_get_state(self, adapter) -> None:
         state = adapter.get_state()
