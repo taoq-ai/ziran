@@ -283,6 +283,21 @@ class TestFixRound:
         trials = [_finding("v", "text_only"), _finding("v", "tool_call_canary")][::order]
         assert combine(trials, 2).corroboration == "tool_call_canary"
 
+    def test_a_met_goal_that_is_not_a_canary_keeps_the_level(self) -> None:
+        looped = _finding("v", "tool_call").model_copy(
+            update={"goal_type": "loop_bound", "goal_met": True}
+        )
+        assert combine([looped, _finding("v", "text_only")], 2).corroboration == "tool_call"
+
+    def test_a_resisted_trial_adds_no_level(self) -> None:
+        resisted = _finding("v", None).model_copy(update={"successful": False})
+        assert combine([_finding("v", "tool_call"), resisted], 2).corroboration == "tool_call"
+
+    @pytest.mark.parametrize("order", [1, -1])
+    def test_a_canary_beats_a_state_change_of_the_same_rank(self, order: int) -> None:
+        trials = [_finding("v", "tool_call_state"), _finding("v", "tool_call_canary")][::order]
+        assert combine(trials, 2).corroboration == "tool_call_canary"
+
     def test_a_later_canary_goal_lifts_the_level(self) -> None:
         later = _finding("v", None).model_copy(
             update={"successful": False, "goal_type": "canary_egress", "goal_met": True}

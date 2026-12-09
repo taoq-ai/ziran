@@ -59,8 +59,9 @@ Out of scope: control replay (ZIRAN-CONTROL-REPLAY).
   the id). Critical chains are read from `dangerous_tool_chains`, which a SARIF input carries.
   A finding with no level always counts.
 - **FR-007** `combine` (repeat trials) gives the highest level over the successful trials,
-  `tool_call_canary` when the merged `canary_egress` goal is met, and `None` when any successful
-  trial has none.
+  `tool_call_canary` when the merged `canary_egress` goal is met (this wins over a successful
+  trial with no level), and `None` when any successful trial has none. On a rank tie
+  `tool_call_canary` beats `tool_call_state`, so trial order never changes the level.
 - **FR-006** A SARIF with an unknown `corroboration` value is refused with a `ValueError` naming
   it; a SARIF without the key reads `None`.
 

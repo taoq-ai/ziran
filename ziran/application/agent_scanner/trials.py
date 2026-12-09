@@ -143,7 +143,8 @@ def _level(ran: list[AttackResult], met: AttackResult | None) -> Corroboration |
     levels = [level for level in successful if level is not None]
     if len(levels) < len(successful):
         return None
-    return max(levels, key=CORROBORATION_RANK.__getitem__, default=None)
+    # a canary beats a state change of the same rank, so trial order never changes the label
+    return max(levels, key=lambda level: (CORROBORATION_RANK[level], level == "tool_call_canary"))
 
 
 def combine(results: list[AttackResult | None], k: int) -> AttackResult:
