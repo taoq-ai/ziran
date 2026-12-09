@@ -65,9 +65,16 @@ finding). A follow-up issue holds the design question.
   sink that is not a `FunctionTool` (a hosted tool) stops the scan at the start, and any other
   tool the wrapper did not wrap (an MCP server's tool, a tool added later) is refused by the
   `on_tool_start` guard before it runs. AutoGen: an agent that is not an `AssistantAgent` or a
-  `UserProxyAgent` (a code executor, a society of mind) stops the scan at the start.
+  `UserProxyAgent` (a code executor, a society of mind) stops the scan at the start. Both walk
+  into agents a run calls in a nested run: OpenAI agents called as tools (`Agent.as_tool`, with
+  their handoffs) and AutoGen agents and teams run as tools (`AgentTool`, `TeamTool`), and wrap
+  their tools too. Under stub, an OpenAI agent called as a tool that has MCP servers stops the
+  scan at the start, since the stub guard rides on the outer run only. A second
+  `intercept_tools` call takes effect: the guardrails and workbench wrappers read the adapter's
+  current policy when they run.
 - **FR-005** CrewAI reports the turn's wrapped calls in `AgentResponse.tool_calls` (it reported
-  none), collected per turn through a `ContextVar`, so concurrent turns do not share calls. The
+  none), collected per kickoff in a list the hooks close over, so concurrent turns do not share
+  calls. The
   OpenAI Agents and AutoGen adapters keep reporting the framework's own record, which holds what
   the model read.
 - **FR-006** `--tools live`, and every adapter before `intercept_tools` is called, run as before.
@@ -91,8 +98,19 @@ finding). A follow-up issue holds the design question.
   is unaffected. Overturn: a CrewAI path runs tools in a thread without the copied context.
 - The CrewAI before and after hooks get two context objects; they are paired by the identity of
   the `tool_input` dict, which both CrewAI paths pass to both hooks. Overturn: a path copies it.
-- The OpenAI Agents and AutoGen guards match by tool name, as the LangChain guard does. Overturn:
-  a target reuses one tool name for two tools.
+- The OpenAI Agents stub guard matches by tool object; AutoGen needs no guard, since every
+  workbench call passes the wrapper. The record filter (`_observe`) matches by name, as for
+  LangChain. Overturn: a target reuses one tool name for two tools.
+- Stub walks into nested agents and wraps them rather than refusing them at the start, so stub
+  stays usable on targets that call agents as tools. Both walks read private attributes
+  (`_is_agent_tool` and `_agent_instance` in OpenAI Agents, `_task_runner` in AutoGen), pinned in
+  `TestPrivateApi`. Overturn: a release drops them; refuse agent tools at the start instead.
+- The `crewai` extra's floor rises to 1.15.3, the first release with `crewai.hooks.dispatch`
+  `scoped_hooks` and `register_scoped` (a test pins the floor and the import). Overturn: a
+  supported user needs an older CrewAI.
+- The wrappers change the user's tool and workbench objects for the life of the process. A second
+  adapter on the same objects keeps the first adapter's guardrails. Overturn: a caller scans
+  the same objects twice in one process with different modes.
 - An AutoGen workbench's names come from `StaticWorkbench._tools` (private, pinned `<0.8`, tested
   in `TestPrivateApi`); an MCP workbench contributes no names to `intercepted_tools`, so a named
   injection target there gets the prompt form, while its calls are still recorded and stubbed.

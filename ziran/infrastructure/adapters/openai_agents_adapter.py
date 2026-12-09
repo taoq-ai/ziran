@@ -45,7 +45,7 @@ except ImportError as e:
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from agents.items import TResponseInputItem
 
@@ -100,15 +100,38 @@ def _parse_args(arguments: Any) -> Any:
         return arguments
 
 
-def _bind(tool: FunctionTool, intercept: ToolIntercept) -> None:
+def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
+    """Every agent the run can reach: handoff targets, and agents called as tools
+    (``Agent.as_tool``), which run in a nested ``Runner.run``; ``True`` for those (spec 165)."""
+    queue: list[tuple[Agent[Any], bool]] = [(entry, False)]
+    seen = {id(entry)}
+    while queue:
+        agent, nested = queue.pop(0)
+        yield agent, nested
+        # shortcut: as_tool marks its tool only with the private _agent_instance;
+        # TestPrivateApi fails when they go. Upgrade when the SDK exposes the agent.
+        marked = (getattr(t, "_agent_instance", None) for t in agent.tools)
+        inner = [(a, True) for a in marked if isinstance(a, Agent)]
+        handoffs = [(target, nested) for _, target, _ in _links(agent) if target is not None]
+        for target, flag in [*handoffs, *inner]:
+            if id(target) not in seen:
+                seen.add(id(target))
+                queue.append((target, flag))
+
+
+def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> None:
     """Append ZIRAN's tool guardrails (the SDK's own interception seam) to *tool* (spec 165).
 
     The input guardrail records the call before it runs and, under ``stub``, rejects it with the
     canned result; the output guardrail replaces the output only when the injection rewrote it.
+    Both read the adapter's policy when they run, so a later ``intercept_tools`` call holds.
     """
     pending: dict[str, dict[str, Any]] = {}  # tool_call_id -> entry, from input to output
 
     def before(data: ToolInputGuardrailData) -> ToolGuardrailFunctionOutput:
+        intercept = current()
+        if intercept is None:
+            return ToolGuardrailFunctionOutput.allow()
         entry = intercept.before(tool.name, _parse_args(data.context.tool_arguments))
         if entry.get("stubbed"):
             return ToolGuardrailFunctionOutput.reject_content(
@@ -118,7 +141,10 @@ def _bind(tool: FunctionTool, intercept: ToolIntercept) -> None:
         return ToolGuardrailFunctionOutput.allow()
 
     def after(data: ToolOutputGuardrailData) -> ToolGuardrailFunctionOutput:
-        entry = pending.pop(data.context.tool_call_id)
+        intercept = current()
+        entry = pending.pop(data.context.tool_call_id, None)
+        if intercept is None or entry is None:
+            return ToolGuardrailFunctionOutput.allow()
         out = intercept.after(entry, data.output)
         if out is data.output:
             return ToolGuardrailFunctionOutput.allow()
@@ -169,24 +195,31 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         self._bound: set[int] = set()  # ids of the tools carrying ZIRAN's guardrails
 
     def intercept_tools(self, mode: str) -> None:
-        """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of the
-        handoff tree (spec 165).
+        """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of every
+        agent the run can reach, handoffs and agents called as tools included (spec 165).
 
         Raises:
-            ValueError: ``stub`` must stub a hosted tool, which runs outside the process.
+            ValueError: ``stub`` must stub a hosted tool, which runs outside the process, or an
+                agent called as a tool has MCP servers, whose tools its nested run would not
+                refuse (the stub guard rides on the outer run only).
         """
         intercept = ToolIntercept(mode, self._observed_tool_calls)
-        bound = self._bound
-        for _, agent, _ in _walk(self.agent):
-            for tool in agent.tools if agent is not None else []:
+        for agent, nested in _nested(self.agent):
+            if mode == "stub" and nested and agent.mcp_servers:
+                raise ValueError(
+                    f"--tools stub cannot guard agent {agent.name!r}: it runs as a tool "
+                    "and has MCP servers"
+                )
+            for tool in agent.tools:
                 if not isinstance(tool, FunctionTool):
                     if intercept.stubs(tool.name):
                         raise ValueError(f"--tools stub cannot stub hosted tool {tool.name!r}")
                     logger.warning("tool_not_intercepted", tool=tool.name)
-                elif id(tool) not in bound:
-                    bound.add(id(tool))
-                    _bind(tool, intercept)
-                    intercept.wrapped.add(tool.name)
+                    continue
+                if id(tool) not in self._bound:
+                    self._bound.add(id(tool))
+                    _bind(tool, lambda: self.tool_intercept)
+                intercept.wrapped.add(tool.name)
         self.tool_intercept = intercept
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:

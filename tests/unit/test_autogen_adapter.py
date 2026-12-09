@@ -150,6 +150,11 @@ class TestPrivateApi:
         assert hasattr(agent._workbench[0], "list_tools")
         assert [t.name for t in agent._workbench[0]._tools] == ["read_file"]  # spec 165
         assert agent._workbench[0]._tool_overrides == {}
+        from autogen_agentchat.tools import AgentTool, TeamTool
+
+        assert AgentTool(agent)._task_runner is agent  # spec 165: agents run as tools
+        team = RoundRobinGroupChat([agent])
+        assert TeamTool(team, "t", "d")._task_runner is team
         assert agent._handoffs["transfer_to_b"].target == "b"
         team = RoundRobinGroupChat([agent, _agent("b")])
         assert isinstance(team, BaseGroupChat)

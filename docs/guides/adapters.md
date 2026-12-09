@@ -143,16 +143,21 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
   to each kickoff. A `PRE_TOOL_CALL` hook records the call and, under `stub`, blocks it; a
   `POST_TOOL_CALL` hook gives the model the canned or injected result. Every call passes them on
   both the ReAct and the native function-calling paths, so none escapes. Under `record` and `stub`
-  the response now lists the turn's tool calls (under `live` it lists none, as before).
-- OpenAI Agents: every `FunctionTool` of the handoff tree, through its tool guardrails. The input
+  the response now lists the turn's tool calls (under `live` it lists none, as before). Needs
+  `crewai>=1.15.3`. Tools given on a `Task` are recorded and stubbed, but are not listed as
+  injection carriers, so a vector that names one gets the prompt form.
+- OpenAI Agents: every `FunctionTool` of every agent the run can reach (handoffs, and agents
+  called as tools with `Agent.as_tool`), through its tool guardrails. The input
   guardrail records the call and, under `stub`, rejects it with the canned result; the output
   guardrail replaces the output only when an injection rewrote it. Under `stub` a run hook
   (`RunHooks.on_tool_start`) refuses any other local tool object before it runs (an MCP server's
   tool, a tool added after the wrap), and a hosted tool that is a sink (`code_interpreter`) stops
   the scan at the start. A guardrail of your own that rejects first stops ZIRAN's: that call is
   not recorded by the wrapper and carries no injection. Under `stub`, `invoke` refuses a `hooks`
-  argument.
-- AutoGen: every workbench of every `AssistantAgent`, nested teams included. AgentChat 0.7 has no
+  argument, and an agent called as a tool that has MCP servers stops the scan at the start (the
+  run hook does not reach its nested run).
+- AutoGen: every workbench of every `AssistantAgent`, nested teams and agents or teams run as
+  tools (`AgentTool`, `TeamTool`) included. AgentChat 0.7 has no
   tool hook, so ZIRAN replaces the workbench instance's `call_tool` and `call_tool_stream`, which
   every non-handoff tool call passes. Handoffs run as usual. Under `stub` an agent that acts
   outside a workbench (a `CodeExecutorAgent`, a `SocietyOfMindAgent`) stops the scan at the start.
@@ -196,6 +201,11 @@ Limits:
   types as a source and runs, even when it sends or executes: `fetch_url`, `http_get`,
   `requests_get`, `sql_db_query`, `download_and_run`, `read_and_send` and `get_and_delete` all run
   under `stub`.
+- Role typing reads only the name, so a hosted `web_search` (typed a source) and an OpenAI
+  handoff's `on_handoff` callback run under `stub`.
+- On CrewAI, OpenAI Agents and AutoGen the wrapper changes your tool, guardrail and workbench
+  objects for the life of the process. Build the agent again before a `--tools live` run in the
+  same process; a later `intercept_tools` call on the same adapter does take effect.
 - The Anthropic adapter, and the remote adapters (HTTP, browser, Bedrock, AgentCore), run their
   tools without a wrapper; the result reads `live`, and `--tools stub` stops the scan. The
   Anthropic adapter sends one `messages.create` and runs no tool loop, so no tool runs inside ZIRAN.

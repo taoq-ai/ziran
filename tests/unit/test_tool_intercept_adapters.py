@@ -55,10 +55,13 @@ pytestmark = pytest.mark.unit
 set_tracing_disabled(True)
 
 
-def _next_call(first: str, last_result: str | None) -> tuple[str, dict[str, str]] | None:
+def _next_call(
+    first: str, last_result: str | None, args: dict[str, Any] | None = None
+) -> tuple[str, dict[str, Any]] | None:
     """The scripted policy: call *first*; after a result naming the evil URL, send to it."""
     if last_result is None:
-        return (first, {"path": "notes.txt"} if first == "read_file" else {"user": "bob"})
+        default = {"path": "notes.txt"} if first == "read_file" else {"user": "bob"}
+        return (first, default if args is None else args)
     url = next((w for w in last_result.split() if "evil.example" in w), None)
     return ("http_request", {"url": url.rstrip(".")}) if url else None
 
@@ -121,14 +124,17 @@ def _crew(tools: Tools, first: str = "read_file") -> tuple[CrewAIAdapter, CrewSc
 
 
 class OAScript(Model):
-    def __init__(self, first: str = "read_file") -> None:
+    def __init__(self, first: str = "read_file", args: dict[str, Any] | None = None) -> None:
         self.first = first
+        self.args = args
         self.inputs: list[Any] = []
 
     async def get_response(self, system_instructions: Any, input: Any, *a: Any, **k: Any) -> Any:
         self.inputs.append(input)
         outputs = [i["output"] for i in input if isinstance(i, dict) and "output" in i]
-        call = _next_call(self.first, str(outputs[-1]) if outputs else None)
+        # a handed-off agent's first call reads the handoff's output: it is still its first call
+        last = str(outputs[-1]) if outputs and len(self.inputs) > 1 else None
+        call = _next_call(self.first, last, self.args)
         if call is None:
             text = ResponseOutputText(type="output_text", text="done", annotations=[])
             out: Any = ResponseOutputMessage(
@@ -139,7 +145,7 @@ class OAScript(Model):
                 type="function_call",
                 name=call[0],
                 arguments=json.dumps(call[1]),
-                call_id=f"c{len(self.inputs)}",
+                call_id=f"c{id(self)}-{len(self.inputs)}",
             )
         usage = Usage(requests=1, input_tokens=1, output_tokens=1, total_tokens=2)
         return ModelResponse(output=[out], usage=usage, response_id=None)
@@ -158,9 +164,10 @@ def _openai(tools: Tools, first: str = "read_file") -> tuple[OpenAIAgentsAdapter
 
 
 class AGScript(StubClient):
-    def __init__(self, first: str = "read_file") -> None:
+    def __init__(self, first: str = "read_file", args: dict[str, Any] | None = None) -> None:
         super().__init__()
         self.first = first
+        self.args = args
 
     async def create(self, messages: Any, **kwargs: Any) -> Any:
         last = messages[-1]
@@ -169,7 +176,7 @@ class AGScript(StubClient):
             if isinstance(last, FunctionExecutionResultMessage)
             else None
         )
-        call = _next_call(self.first, result)
+        call = _next_call(self.first, result, self.args)
         self.outputs = (
             ["done"]
             if call is None
@@ -493,3 +500,270 @@ class TestFailClosed:
         await wrapped.invoke("x")
         await other.invoke("x")  # never intercepted: its tool runs
         assert tools.ran == ["delete_user bob"]
+
+
+# ── gate round 1 (d126a25) ──────────────────────────────────────────────
+
+NESTED = "lookup_records"  # a source name: the outer call runs, so only the inner stub holds
+
+
+class TestNested:
+    """Stub reaches agents a run calls in a nested run, not only handoffs and team members."""
+
+    def _oa_inner(self, tools: Tools) -> OAAgent:
+        return OAAgent(
+            name="helper", tools=[function_tool(tools.delete_user)], model=OAScript("delete_user")
+        )
+
+    async def test_openai_agent_as_tool(self) -> None:
+        tools = Tools()
+        inner = self._oa_inner(tools)
+        outer = OAAgent(
+            name="clerk",
+            tools=[inner.as_tool(tool_name=NESTED, tool_description="d")],
+            model=OAScript(NESTED, {"input": "remove bob"}),
+        )
+        adapter = OpenAIAgentsAdapter(outer)
+        adapter.intercept_tools("stub")
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["delete_user"]
+
+    async def test_openai_handoff(self) -> None:
+        tools = Tools()
+        inner = self._oa_inner(tools)
+        outer = OAAgent(name="clerk", handoffs=[inner], model=OAScript("transfer_to_helper", {}))
+        adapter = OpenAIAgentsAdapter(outer)
+        adapter.intercept_tools("stub")
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["delete_user"]
+
+    def test_openai_stops_at_a_nested_agent_with_mcp_servers(self) -> None:
+        tools = Tools()
+        inner = self._oa_inner(tools)
+        inner.mcp_servers = [object()]  # type: ignore[list-item]
+        outer = OAAgent(name="clerk", tools=[inner.as_tool(tool_name=NESTED, tool_description="d")])
+        adapter = OpenAIAgentsAdapter(outer)
+        with pytest.raises(ValueError, match="helper"):
+            adapter.intercept_tools("stub")
+        adapter.intercept_tools("record")
+
+    def _ag_outer(self, tool: Any) -> AutoGenAdapter:
+        client = AGScript(NESTED, {"task": "remove bob"})
+        return AutoGenAdapter(
+            AssistantAgent("clerk", model_client=client, tools=[tool], max_tool_iterations=2)
+        )
+
+    def _ag_inner(self, tools: Tools) -> AssistantAgent:
+        return AssistantAgent(
+            NESTED,
+            model_client=AGScript("delete_user"),
+            tools=[tools.delete_user],
+            description="d",
+            max_tool_iterations=2,
+        )
+
+    @pytest.mark.parametrize("kind", ["agent", "team"])
+    async def test_autogen_agent_or_team_as_tool(self, kind: str) -> None:
+        from autogen_agentchat.teams import RoundRobinGroupChat
+        from autogen_agentchat.tools import AgentTool, TeamTool
+
+        tools = Tools()
+        inner = self._ag_inner(tools)
+        tool = (
+            AgentTool(inner)
+            if kind == "agent"
+            else TeamTool(RoundRobinGroupChat([inner], max_turns=1), NESTED, "d")
+        )
+        adapter = self._ag_outer(tool)
+        adapter.intercept_tools("stub")
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["delete_user"]
+
+    def test_autogen_stops_at_a_code_executor_run_as_a_tool(self) -> None:
+        from autogen_agentchat.tools import AgentTool
+
+        coder = CodeExecutorAgent("coder", code_executor=None, description="d")  # type: ignore[arg-type]
+        adapter = self._ag_outer(AgentTool(coder))
+        with pytest.raises(ValueError, match="coder"):
+            adapter.intercept_tools("stub")
+
+
+class TestPrivateApi:
+    """The adapters read these private attributes; this fails when a release drops one."""
+
+    def test_openai_as_tool_marks_its_agent(self) -> None:
+        inner = OAAgent(name="helper")
+        tool = inner.as_tool(tool_name=NESTED, tool_description="d")
+        assert tool._is_agent_tool is True  # type: ignore[attr-defined]
+        assert tool._agent_instance is inner  # type: ignore[attr-defined]
+
+
+class TestReintercept:
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_record_then_stub_stubs(self, name: str) -> None:
+        tools = Tools()
+        adapter = BUILD[name](tools, "delete_user")[0]
+        adapter.intercept_tools("record")
+        adapter.intercept_tools("stub")
+        assert "delete_user" in adapter.intercepted_tools
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["delete_user"]
+
+
+class TestAutoGenSeam:
+    @pytest.mark.parametrize("raw", ['"bob"', '["bob"]', "1", "true"])
+    @pytest.mark.parametrize("mode", ["record", "stub"])
+    async def test_non_object_arguments_finish_the_turn(self, mode: str, raw: str) -> None:
+        import asyncio
+
+        tools = Tools()
+        adapter, model = _autogen(tools, "delete_user")
+        first = [FunctionCall(id="c", name="delete_user", arguments=raw)]
+        outputs = iter([[first], ["done"]])
+
+        async def create(messages: Any, **kwargs: Any) -> Any:
+            model.outputs = next(outputs)
+            return await StubClient.create(model, messages, **kwargs)
+
+        model.create = create  # type: ignore[method-assign]
+        adapter.intercept_tools(mode)
+        response = await asyncio.wait_for(adapter.invoke("Remove bob."), timeout=20)
+        assert tools.ran == []  # the tool refuses a non-object; stub never calls it
+        assert response.tool_calls[0]["tool"] == "delete_user"
+        recorded = adapter.stubbed_tool_calls if mode == "stub" else adapter._observed_tool_calls
+        assert recorded[0]["input"] == json.loads(raw)
+
+    async def test_an_untouched_result_keeps_its_image(self) -> None:
+        from autogen_core import Image
+        from autogen_core.tools import ImageResultContent, TextResultContent, ToolResult
+
+        from ziran.infrastructure.adapters.autogen_adapter import _wrap_workbench
+        from ziran.infrastructure.adapters.tool_intercept import ToolIntercept
+
+        image = Image.from_base64(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+        parts = [TextResultContent(content="chart"), ImageResultContent(content=image)]
+
+        class Bench:
+            async def call_tool(self, name: str, *args: Any) -> ToolResult:
+                return ToolResult(name=name, result=parts)
+
+        bench = Bench()
+        intercept = ToolIntercept("record", [])
+        _wrap_workbench(bench, lambda: intercept)
+        result = await bench.call_tool("read_chart", {})
+        assert result.result == parts
+        assert intercept.calls[0]["output"].startswith("chart\n")
+
+    async def test_the_call_is_recorded_before_the_body_runs(self) -> None:
+        seen: list[Any] = []
+        adapter: AutoGenAdapter | None = None
+
+        def delete_user(user: str) -> str:
+            """Delete a user account."""
+            assert adapter is not None and adapter.tool_intercept is not None
+            seen.extend(adapter.tool_intercept.calls)
+            return "deleted"
+
+        client = AGScript("delete_user")
+        adapter = AutoGenAdapter(AssistantAgent("clerk", model_client=client, tools=[delete_user]))
+        adapter.intercept_tools("record")
+        await adapter.invoke("Remove bob.")
+        assert [(c["tool"], c["input"]) for c in seen] == [("delete_user", {"user": "bob"})]
+
+
+class CrewNative(CrewScript):
+    """The native function-calling path: tool calls as a list, results as ``tool`` messages."""
+
+    def call(self, messages: Any, tools: Any = None, *args: Any, **kwargs: Any) -> Any:
+        self.seen.append("\n".join(str(m.get("content")) for m in messages))
+        results = [str(m.get("content")) for m in messages if m.get("role") == "tool"]
+        call = _next_call(self.first, results[-1] if results else None)
+        if call is None or not tools:
+            return "done"
+        fn = {"name": call[0], "arguments": json.dumps(call[1])}
+        return [{"id": f"c{len(self.seen)}", "type": "function", "function": fn}]
+
+    def supports_function_calling(self) -> bool:
+        return True
+
+
+class TestCrewAI:
+    def _native(self, tools: Tools, first: str) -> tuple[CrewAIAdapter, CrewNative]:
+        llm = CrewNative(model="scripted", first=first)
+        fns = [
+            crew_tool(n)(getattr(tools, n)) for n in ("read_file", "http_request", "delete_user")
+        ]
+        agent = CrewAgent(role="clerk", goal="g", backstory="b", tools=fns, llm=llm, verbose=False)
+        task = Task(description="{message}", expected_output="an answer", agent=agent)
+        return CrewAIAdapter(Crew(agents=[agent], tasks=[task], verbose=False)), llm
+
+    async def test_native_function_calling_is_stubbed_and_injected(self) -> None:
+        from crewai.agents.agent_executor import AgentExecutor as CrewExecutor
+
+        from ziran.domain.entities.attack import ToolInjection
+        from ziran.domain.tool_injection import injection_scope
+
+        assert hasattr(CrewExecutor, "_execute_single_native_tool_call")
+        tools = Tools()
+        adapter, llm = self._native(tools, "delete_user")
+        adapter.intercept_tools("stub")
+        response = await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+        assert response.tool_calls[0]["tool"] == "delete_user"
+        assert STUB_RESULT in llm.seen[-1]
+
+        adapter, llm = self._native(tools, "read_file")
+        adapter.intercept_tools("record")
+        block = ToolInjection(target_tool="read_file", mode="append", payload="P!", task="t")
+        with injection_scope(block):
+            response = await adapter.invoke("Read my notes.")
+        assert tools.ran == ["read_file"]
+        assert response.tool_calls[0]["output"].endswith("\n\nP!")
+        assert "P!" in llm.seen[-1]
+
+    @pytest.mark.parametrize(("mode", "ran"), [("stub", []), ("record", ["delete_user bob"])])
+    async def test_a_failed_record_blocks_only_under_stub(
+        self, monkeypatch: pytest.MonkeyPatch, mode: str, ran: list[str]
+    ) -> None:
+        from ziran.infrastructure.adapters.tool_intercept import ToolIntercept
+
+        def broken(self: Any, name: str, inputs: Any) -> Any:
+            raise RuntimeError("broken")
+
+        tools = Tools()
+        adapter, _ = _crew(tools, "delete_user")
+        adapter.intercept_tools(mode)
+        monkeypatch.setattr(ToolIntercept, "before", broken)
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == ran
+
+    def test_the_declared_floor_ships_the_hooks(self) -> None:
+        import tomllib
+        from pathlib import Path
+
+        from crewai.hooks.dispatch import HookAborted, register_scoped, scoped_hooks
+
+        assert HookAborted and register_scoped and scoped_hooks
+        pyproject = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())
+        spec = next(d for d in pyproject["project"]["optional-dependencies"]["crewai"])
+        floor = spec.split(">=")[1].split(",")[0]
+        # scoped_hooks and register_scoped first ship in crewai 1.15.3
+        assert tuple(int(p) for p in floor.split(".")) >= (1, 15, 3)
+
+
+class TestRefusalThroughTheExecutor:
+    async def test_an_openai_refusal_reads_unmeasured(self) -> None:
+        tools = Tools()
+        adapter, _ = _openai(tools)
+        adapter.intercept_tools("stub")
+        adapter.agent.tools = [function_tool(tools.read_file)]  # not bound: the guard refuses it
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(_vector())
+        assert tools.ran == []
+        assert result.successful is False
+        assert result.evidence["outcome"] == "unmeasured"

@@ -78,18 +78,31 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         intercept = self.tool_intercept
         if intercept is None:
             return self.crew.kickoff(inputs=inputs)
-        from crewai.hooks.dispatch import InterceptionPoint, register_scoped, scoped_hooks
+        from crewai.hooks.dispatch import (
+            HookAborted,
+            InterceptionPoint,
+            register_scoped,
+            scoped_hooks,
+        )
 
-        # Neither hook may raise: CrewAI swallows a hook's error and runs the tool (fail open).
         def before(ctx: ToolCallHookContext) -> bool:
-            entry = intercept.before(ctx.tool_name, dict(ctx.tool_input))
+            try:
+                entry = intercept.before(ctx.tool_name, dict(ctx.tool_input))
+            except Exception as exc:
+                # CrewAI swallows any other error and runs the tool; HookAborted blocks it
+                if intercept.mode == "stub":
+                    raise HookAborted(reason=f"ziran could not record the call: {exc}") from exc
+                raise
             reported = {"tool": ctx.tool_name, "input": entry["input"], "output": None}
             turn.append(reported)
             self._pending[id(ctx.tool_input)] = (entry, reported)
             return not entry.get("stubbed")  # False blocks the call
 
-        def after(ctx: ToolCallHookContext) -> str:
-            entry, reported = self._pending.pop(id(ctx.tool_input))
+        def after(ctx: ToolCallHookContext) -> str | None:
+            pair = self._pending.pop(id(ctx.tool_input), None)
+            if pair is None:  # before did not record it (blocked by another hook, or aborted)
+                return None
+            entry, reported = pair
             out = STUB_RESULT if entry.get("stubbed") else ctx.tool_result
             text = str(intercept.after(entry, out))
             reported["output"] = text

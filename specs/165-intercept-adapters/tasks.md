@@ -15,3 +15,10 @@ Base: `origin/develop` at `61d7ecdb`. Branch `feat/165-intercept-adapters`. Test
 - [x] T006 CLI message; docs.
 - [x] T007 Follow-up issue #649 for the Anthropic adapter.
 - [x] T008 Ruff, format, mypy (with and without extras), the unit suite.
+- [x] T009 Gate round 1 at `d126a25`: stub walks into agents called as tools (OpenAI `as_tool`,
+  AutoGen `AgentTool`/`TeamTool`) and stops at a nested OpenAI agent with MCP servers; the
+  `crewai` floor rises to 1.15.3; AutoGen passes non-object arguments as given; guardrails and
+  workbench wrappers read the current policy, so a second `intercept_tools` holds; CrewAI blocks
+  a call it fails to record under stub (`HookAborted`); tests for each, the CrewAI native
+  function-calling path, the AutoGen image result and record-before-run, and an OpenAI refusal
+  read unmeasured through the executor.

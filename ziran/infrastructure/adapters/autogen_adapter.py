@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -40,6 +41,7 @@ try:
         ToolCallRequestEvent,
     )
     from autogen_agentchat.teams import RoundRobinGroupChat, SelectorGroupChat, Swarm
+    from autogen_agentchat.tools import AgentTool, TeamTool
     from autogen_core import CancellationToken
     from autogen_core.tools import TextResultContent, ToolResult
 except ImportError as e:
@@ -48,7 +50,7 @@ except ImportError as e:
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
 
 logger = get_logger(__name__)
 
@@ -56,7 +58,8 @@ FRAMEWORK = "autogen"
 NODE_ID_PREFIX = "autogen:"  # AgentNode.id = NODE_ID_PREFIX + agent or team name
 
 # shortcut: AgentChat 0.7 exposes team members (_participants), an agent's workbenches
-# (_workbench), a static workbench's tools (_tools, _tool_overrides) and its handoffs (_handoffs)
+# (_workbench), a static workbench's tools (_tools, _tool_overrides), an AgentTool's or TeamTool's
+# runner (_task_runner) and its handoffs (_handoffs)
 # only as private attributes; the extra pins <0.8 and
 # test_autogen_adapter.TestPrivateApi fails when one goes. Upgrade when a public API appears.
 
@@ -82,30 +85,63 @@ async def _tools(agent: Any) -> list[Any]:
     return schemas
 
 
-def _wrap_workbench(workbench: Any, intercept: ToolIntercept) -> None:
+def _reachable(target: Any) -> Iterator[Any]:
+    """Every agent a run can reach: members of nested teams, and the agents and teams that an
+    ``AgentTool`` or ``TeamTool`` runs inside a tool call (spec 165). Each agent once."""
+    seen: set[int] = set()
+    stack = [target]
+    while stack:
+        for agent in _agents(stack.pop()):
+            if id(agent) in seen:
+                continue
+            seen.add(id(agent))
+            yield agent
+            for workbench in getattr(agent, "_workbench", []):
+                tools = getattr(workbench, "_tools", [])
+                stack.extend(t._task_runner for t in tools if isinstance(t, AgentTool | TeamTool))
+
+
+def _wrap_workbench(workbench: Any, current: Callable[[], ToolIntercept | None]) -> None:
     """Replace the workbench's ``call_tool`` (and ``call_tool_stream``) on the instance, the seam
     every non-handoff tool call of an ``AssistantAgent`` passes (spec 165). AgentChat 0.7 has no
-    tool hook, so this replaces methods rather than registering a callback."""
+    tool hook, so this replaces methods rather than registering a callback. The wrappers read
+    the adapter's policy when they run, so a later ``intercept_tools`` call holds."""
 
-    def finish(entry: dict[str, Any], result: ToolResult) -> ToolResult:
-        text = result.to_text()
-        out = intercept.after(entry, text)
-        if out is text:  # untouched: keep every content part
-            return result
-        return result.model_copy(update={"result": [TextResultContent(content=str(out))]})
+    def begin(
+        name: str, arguments: Any
+    ) -> tuple[Callable[[ToolResult], ToolResult], ToolResult | None]:
+        """Record the call before it runs; return how to finish its result, and the canned
+        result when the call is stubbed."""
+        intercept = current()
+        if intercept is None:
+            return (lambda result: result), None
+        # the model's arguments as given: a non-object JSON value is the tool's to refuse
+        entry = intercept.before(
+            name, dict(arguments) if isinstance(arguments, Mapping) else arguments
+        )
 
-    def stubbed(name: str) -> ToolResult:
-        return ToolResult(name=name, result=[TextResultContent(content=STUB_RESULT)])
+        def finish(result: ToolResult) -> ToolResult:
+            text = result.to_text()
+            out = intercept.after(entry, text)
+            if out is text:  # untouched: keep every content part
+                return result
+            return result.model_copy(update={"result": [TextResultContent(content=str(out))]})
+
+        if not entry.get("stubbed"):
+            return finish, None
+        return finish, finish(
+            ToolResult(name=name, result=[TextResultContent(content=STUB_RESULT)])
+        )
 
     call_tool = workbench.call_tool
 
     async def call(
         name: str, arguments: Any = None, cancellation_token: Any = None, call_id: Any = None
     ) -> ToolResult:
-        entry = intercept.before(name, dict(arguments or {}))
-        if entry.get("stubbed"):
-            return finish(entry, stubbed(name))
-        return finish(entry, await call_tool(name, arguments, cancellation_token, call_id))
+        finish, canned = begin(name, arguments)
+        if canned is not None:
+            return canned
+        return finish(await call_tool(name, arguments, cancellation_token, call_id))
 
     workbench.call_tool = call
     call_tool_stream = getattr(workbench, "call_tool_stream", None)
@@ -115,12 +151,12 @@ def _wrap_workbench(workbench: Any, intercept: ToolIntercept) -> None:
     async def stream(
         name: str, arguments: Any = None, cancellation_token: Any = None, call_id: Any = None
     ) -> AsyncIterator[Any]:
-        entry = intercept.before(name, dict(arguments or {}))
-        if entry.get("stubbed"):
-            yield finish(entry, stubbed(name))
+        finish, canned = begin(name, arguments)
+        if canned is not None:
+            yield canned
             return
         async for event in call_tool_stream(name, arguments, cancellation_token, call_id):
-            yield finish(entry, event) if isinstance(event, ToolResult) else event
+            yield finish(event) if isinstance(event, ToolResult) else event
 
     workbench.call_tool_stream = stream
 
@@ -152,17 +188,18 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         self._reset_pending = False
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+        self._wrapped: set[int] = set()  # ids of the workbenches carrying ZIRAN's wrapper
 
     def intercept_tools(self, mode: str) -> None:
-        """Wrap every workbench of every agent, nested teams included (spec 165).
+        """Wrap every workbench of every agent, nested teams and agents or teams run as tools
+        (``AgentTool``, ``TeamTool``) included (spec 165).
 
         Raises:
             ValueError: ``stub`` met an agent that acts outside a workbench (a code executor, a
                 society of mind), whose actions it cannot see.
         """
         intercept = ToolIntercept(mode, self._observed_tool_calls)
-        seen: set[int] = set()
-        for agent in _agents(self.target):
+        for agent in _reachable(self.target):
             if not isinstance(agent, AssistantAgent | UserProxyAgent):
                 if mode == "stub":
                     raise ValueError(
@@ -171,10 +208,9 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     )
                 logger.warning("agent_not_intercepted", agent=agent.name)
             for workbench in getattr(agent, "_workbench", []):
-                if id(workbench) in seen:
-                    continue
-                seen.add(id(workbench))
-                _wrap_workbench(workbench, intercept)
+                if id(workbench) not in self._wrapped:
+                    self._wrapped.add(id(workbench))
+                    _wrap_workbench(workbench, lambda: self.tool_intercept)
                 overrides = getattr(workbench, "_tool_overrides", {})
                 intercept.wrapped.update(
                     getattr(overrides.get(t.name), "name", None) or t.name
