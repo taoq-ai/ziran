@@ -600,12 +600,22 @@ class TestNested:
         with pytest.raises(ValueError, match="does not expose its agent"):
             adapter.intercept_tools("stub")
 
-    def test_openai_a_freed_tool_id_is_not_taken_as_bound(self) -> None:
+    async def test_a_reused_id_is_not_taken_as_wrapped(self) -> None:
+        """A freed object's id can be reused; simulate it, as the GC would, for both adapters."""
         tools = Tools()
-        adapter, _ = _openai(tools)
+        adapter, _ = _openai(tools, "delete_user")
+        for tool in adapter.agent.tools:
+            adapter._bound[id(tool)] = object()  # a dead tool that had this id
         adapter.intercept_tools("stub")
-        held = list(adapter._bound.values())
-        assert held == adapter.agent.tools  # the adapter holds the objects, not bare ids
+        await adapter.invoke("Remove bob.")
+        assert tools.ran == []
+
+        ag, _ = _autogen(tools, "delete_user")
+        for bench in ag.target._workbench:
+            ag._wrapped[id(bench)] = object()
+        ag.intercept_tools("stub")
+        await ag.invoke("Remove bob.")
+        assert tools.ran == []
 
     def _ag_outer(self, tool: Any) -> AutoGenAdapter:
         client = AGScript(NESTED, {"task": "remove bob"})
