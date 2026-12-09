@@ -38,6 +38,7 @@ __all__ = [
     "SINKS",
     "TYPED_VULNERABILITY_TYPES",
     "chain_roles",
+    "has_network_tool",
     "keyword_roles",
     "tokens",
     "tool_roles",
@@ -72,6 +73,9 @@ _SINK_WORDS = (("egress", EGRESS), ("exec", EXEC), ("high_impact", HIGH))
 #: and ``npm`` send only bare or as ``npm run``; ``git push`` already maps to ``git_push``.
 _SEND_COMMANDS = frozenset({"curl", "wget", "gh", "ssh", "scp", "rsync", "npx"})
 _SEND_PREFIXES = (["git"], ["npm"], ["npm", "run"])
+#: A network companion that lets an unscoped shell send (spec 167, #640).
+_WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
+_NETWORK_KEYWORDS = frozenset({"http_request", "browse_url"})
 #: Objects a hosted tracker publishes, and the verbs that publish their content (spec 139,
 #: fix 3). Deleting or closing one sends nothing; a pending review is not published yet.
 _PUBLISHED = frozenset({"issue", "issues", "comment", "comments"})
@@ -135,12 +139,25 @@ def tool_roles(
     return frozenset({r for r, words in _SINK_WORDS if verb in words} or {"high_impact"})
 
 
-def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
+def has_network_tool(tool_ids: Iterable[str]) -> bool:
+    """Whether a tool set holds a web or MCP tool (#640): any ``mcp__`` tool, ``WebFetch`` or
+    ``WebSearch`` (scoped or not), or a tool that maps to ``http_request`` or ``browse_url``."""
+    return any(
+        t.startswith("mcp__")
+        or t.split("(", 1)[0] in _WEB_TOOLS
+        or {canonical_tool_name(t), CLIENT_ALIASES.get(t)} & _NETWORK_KEYWORDS
+        for t in tool_ids
+    )
+
+
+def chain_roles(
+    tool_id: str, *, toolkit: str | None = None, network: bool = False
+) -> frozenset[str]:
     """The roles the typed chains use: :func:`tool_roles` plus what a static reader adds (spec 139).
 
     A client's name for a built-in (:data:`CLIENT_ALIASES`) adds the built-in's roles. The
-    egress role is added for a shell scoped to a send command (spec 167: never an unscoped one),
-    for ``WebSearch`` (its query carries data out), and for a name-typed tool that publishes an
+    egress role is added for a shell scoped to a send command, for an unscoped shell only when
+    ``network`` says the agent also has a web or MCP tool (spec 167, #640), for ``WebSearch`` (its query carries data out), and for a name-typed tool that publishes an
     issue or a comment. :func:`tool_roles` itself is unchanged, so the goal judge, the blast
     radius and the trifecta legs keep their behaviour. The two views disagree on purpose:
     ``Read`` with ``Bash(curl:*)`` or ``WebSearch`` is a typed exfiltration chain here, while the
@@ -152,8 +169,8 @@ def chain_roles(tool_id: str, *, toolkit: str | None = None) -> frozenset[str]:
     command = shell_command(tool_id)
     if command is not None:  # a shell runs; it keeps its own roles (a read rule stays a source)
         words = command.replace(":*", " ").replace("*", " ").split()
-        # an unscoped shell is no send (spec 167): only its typed_untrusted_execution holds
-        sends = bool(words) and (words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES)
+        # an unscoped shell sends only beside a web or MCP tool (spec 167, #640)
+        sends = network if not words else words[0] in _SEND_COMMANDS or words[:2] in _SEND_PREFIXES
         return roles | {"exec"} | ({"egress"} if sends else set())
     if alias := CLIENT_ALIASES.get(tool_id):
         roles |= keyword_roles(alias)
