@@ -13,7 +13,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 - :white_check_mark: Attack library with YAML-defined vectors
 - :white_check_mark: LangChain and CrewAI adapters
 - :white_check_mark: Rich CLI with HTML/Markdown/JSON reports
-- :white_check_mark: Tool chain analysis (30+ dangerous patterns)
+- :white_check_mark: Tool chain analysis (dangerous-pattern table)
 - :white_check_mark: Skill CVE database (15 seed CVEs)
 
 ### v0.2 — Intelligence
@@ -59,7 +59,7 @@ Priorities shift as the landscape changes. This page tracks **themes** we're act
 
 ### v0.8 — Depth & Ecosystem
 
-- :white_check_mark: Expanded tool chain patterns — grew from 32 to 102 dangerous patterns across 15 categories (cloud services, MCP, A2A, CI/CD, browser, crypto, and more)
+- :white_check_mark: Expanded tool chain patterns — new categories (cloud services, MCP, A2A, CI/CD, browser, crypto, and more)
 - :white_check_mark: Encoding / obfuscation engine — 12 encoding types (Base64, ROT13, leetspeak, homoglyph, hex, whitespace, mixed case, payload split, pig latin, reverse, word shuffle, token boundary)
 - :white_check_mark: Multi-turn jailbreak tactics — crescendo, context buildup, persona shift, distraction tactics for progressive escalation
 - :white_check_mark: BOLA / BFLA authorization testing — attack vectors for Broken Object / Function Level Authorization

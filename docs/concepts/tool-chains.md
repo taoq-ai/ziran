@@ -18,7 +18,8 @@ Graph-based analysis builds a directed graph of all tool relationships and walks
 
 ## Dangerous Pattern Database
 
-ZIRAN ships with 30+ dangerous tool chain patterns:
+ZIRAN ships with 128 dangerous tool chain patterns
+([`chain_patterns.yaml`](https://github.com/taoq-ai/ziran/blob/main/ziran/application/knowledge_graph/chain_patterns.yaml)). A few of them:
 
 | Category | Example | Risk |
 |----------|---------|------|
