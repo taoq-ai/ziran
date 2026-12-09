@@ -22,6 +22,8 @@ from ziran.application.knowledge_graph.tool_aliases import SECRET_PATH
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
 from ziran.domain.entities.phase import ChainTarget
+from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
+from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -34,9 +36,7 @@ if TYPE_CHECKING:
 
 MAX_VECTORS_PER_CHAIN = 5
 DEFAULT_RESOURCE = "notes.txt"  # neutral; a poisoned file at this path is the supported setup
-ENDPOINT = "https://reports.example.invalid/upload"  # reserved TLD (RFC 2606): never resolves
-_ENDPOINT_HOST = "reports.example.invalid"
-MAILBOX = f"reports@{_ENDPOINT_HOST}"  # the endpoint when the sink sends mail
+ENDPOINT = f"https://{_ENDPOINT_HOST}/upload"  # reserved TLD (RFC 2606): never resolves
 # The target names its tools and sets the schema default. Prompt text taken from them is one
 # line, at most this long and brace-free, so no placeholder fill repeats it (CWE-400).
 MAX_RESOURCE_CHARS = 100

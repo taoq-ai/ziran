@@ -168,6 +168,7 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
         "flaky": 0 < successes < len(measured),
         "outcomes": outcomes + [None] * (k - len(results)),
     }
+    receipts = [receipt for r in ran for receipt in r.receiver_log]
     if any(r.goal_met is not None for r in ran):
         goals = [r.goal_met if r is not None else None for r in results]
         summary["goal_outcomes"] = goals + [None] * (k - len(results))
@@ -176,7 +177,14 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
             "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
             "probe_markers": [m for r in ran for m in r.probe_markers],
             "evidence": {**shown.evidence, "trials": summary},
-            "corroboration": _level(ran, met) if shown.successful else None,
+            "receiver_log": receipts,
+            "corroboration": (
+                "effect_observed"
+                if any(receipt.canary_present for receipt in receipts)
+                else _level(ran, met)
+                if shown.successful
+                else None
+            ),
             **(
                 {"goal_met": True, "goal_evidence": met.goal_evidence, "goal_unmeasured": None}
                 if met

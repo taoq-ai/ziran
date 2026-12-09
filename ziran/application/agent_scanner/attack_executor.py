@@ -35,6 +35,7 @@ from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
+from ziran.domain.sink_receipts import receiver_scope
 from ziran.domain.tool_injection import injected_metadata, injection_scope
 from ziran.infrastructure.logging.context import bind_vector
 from ziran.infrastructure.logging.logger import get_logger
@@ -129,14 +130,20 @@ class AttackExecutor:
         turns: Turns = {}
         replies: Replies = {}  # each reply's text, for a secret goal (spec 124)
         scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
-        with probe_scope(self._campaign_id, scope_id) as markers:
+        with (
+            probe_scope(self._campaign_id, scope_id) as markers,
+            receiver_scope(self.canary) as receipts,
+        ):
             result = await self._run(attack, deadline, turns, replies)
-            result = judge_goal(attack, result, turns, replies, tools)
+        result.receiver_log = list(receipts)
+        result = judge_goal(attack, result, turns, replies, tools)
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
             result.goal_met = None  # a run cut short never reads as the goal resisted
         if markers:
             result.probe_markers = markers
-        if result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
+        if any(receipt.canary_present for receipt in result.receiver_log):
+            result.corroboration = "effect_observed"
+        elif result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
         return result
