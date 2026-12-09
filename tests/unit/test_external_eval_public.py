@@ -13,9 +13,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from benchmarks.atlas_coverage import collect_atlas_coverage
+from benchmarks.benchmark_comparison import collect_benchmark_comparison
 from benchmarks.external_eval import mapping
 from benchmarks.external_eval.intake import read_manifest, require_outside_or_ignored
-from benchmarks.generate_all import EXTERNAL_EVAL_SECTION
+from benchmarks.gap_status import collect_gap_status
+from benchmarks.generate_all import EXTERNAL_EVAL_SECTION, generate_readme
+from benchmarks.inventory import collect_inventory
+from benchmarks.owasp_coverage import collect_owasp_coverage
 from tests.unit.test_external_eval_run import REPO_ROOT, RUN, python, run_cli
 
 if TYPE_CHECKING:
@@ -63,6 +68,11 @@ def test_the_injecagent_manifest_lists_the_archive_and_the_licence_and_no_terms(
 
 def test_the_readme_carries_the_generated_section() -> None:
     assert EXTERNAL_EVAL_SECTION in README.read_text()
+    generated = generate_readme(
+        collect_inventory(), collect_owasp_coverage(), collect_benchmark_comparison(),
+        collect_gap_status(), collect_atlas_coverage(),
+    )  # fmt: skip
+    assert EXTERNAL_EVAL_SECTION in generated
 
 
 @pytest.mark.parametrize("name", ["agentdojo", "injecagent"])
