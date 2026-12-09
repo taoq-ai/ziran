@@ -248,6 +248,18 @@ class TestInProcess:
         assert result.successful is True
         assert result.prompt_used == TASK
 
+    async def test_langgraph_carries_the_payload(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tests.unit.test_tool_intercept import _langgraph_agent
+
+        detected = _spy_side_effect(monkeypatch)
+        adapter = _langgraph_agent([], [])
+        adapter.intercept_tools("record")
+        await AttackExecutor(adapter, DetectorPipeline()).execute(_vector())
+
+        meta, _ = detected[-1]
+        assert meta["trusted_task"] == TASK
+        assert [PAYLOAD in r["text"] for r in meta["tool_results"]] == [True, False]
+
     async def test_a_tool_never_called_is_unmeasured(self) -> None:
         adapter = _agent([], [])
         adapter.intercept_tools("record")
