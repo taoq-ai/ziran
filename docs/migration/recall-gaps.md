@@ -16,6 +16,9 @@
   that publishes an issue or a comment take the egress role. Some other clients' names for the built-ins
   (`runCommands`, `run_command`, `grep`, `fetch` and others) add the built-in's roles to their own.
 
+Spec 167 later narrowed the shell rule: an unscoped shell is no longer a send. See
+[Migration: an unscoped shell is no send](shell-send.md).
+
 ## What you will see
 
 - An audit gate that passed on an agent with no `tools` key can now fail on its `CC001` and `LT001` rows. An
