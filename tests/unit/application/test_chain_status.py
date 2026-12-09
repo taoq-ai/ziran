@@ -15,6 +15,8 @@ from rich.console import Console
 from ziran.application.agent_scanner.chain_planner import replan
 from ziran.application.agent_scanner.chain_targeting import ChainSteering
 from ziran.application.agent_scanner.result_builder import ResultBuilder
+from ziran.application.cicd.gate import QualityGate
+from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
 from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
@@ -265,3 +267,13 @@ class TestReports:
 
 
 _STATUSES = ("demonstrated", "attempted_failed", "not_attempted")
+
+
+class TestCi:
+    def test_sarif_and_the_gate_do_not_read_the_attempt(self) -> None:
+        new = _build()
+        old = _without_attempts(new)
+        assert generate_sarif(new) == generate_sarif(old)
+        new_gate, old_gate = QualityGate().evaluate(new), QualityGate().evaluate(old)
+        assert new_gate.model_dump() == old_gate.model_dump()
+        assert _attempts(new)[DONE]["status"] == "demonstrated"
