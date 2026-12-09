@@ -99,6 +99,14 @@ Under every strategy, the dangerous tool chains found at discovery get vectors a
 
 Each phase result lists the ranking and its inputs in `chain_ranking`, and the log has a `chain_ranking` event per phase.
 
+After the campaign, each chain in `dangerous_tool_chains` carries an `attempt` (spec 163):
+
+- `status`: `demonstrated` (a vector aimed at the chain succeeded), `attempted_failed` (its vectors have measured results and none succeeded) or `not_attempted` (no measured result, or no vector was aimed at it);
+- `vectors_tried`: the aimed vectors with a measured result;
+- `estimate`: the planner's last success estimate, `null` when no vector was aimed at the chain.
+
+The terminal, Markdown and HTML reports show each chain's status, and their summaries count the chains per status (`metadata.chain_status` in the JSON). A chain matches its vectors by tools, vulnerability type and agent, so two agents with the same chain each keep their own status. The checkpoint stores the chain plan, so after `--resume` each vector already run stays with the chain it was aimed at, even when discovery finds different tools; only the remaining phases are planned against the new discovery. A checkpoint from an older ziran has no stored plan and is re-planned over every phase. A chain the final analysis finds but discovery did not has no vectors aimed at it, so it reads `not_attempted`.
+
 ## Python API
 
 ```python

@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
-from ziran.domain.entities.phase import PhaseResult
+from ziran.domain.entities.phase import ChainTarget, PhaseResult
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -115,6 +115,10 @@ class CampaignCheckpoint(BaseModel):
         default_factory=list,
         description="Usage ledger snapshot (spec 047)",
     )
+    chain_targets: list[ChainTarget] | None = Field(
+        default=None,
+        description="The chain plan the run made (spec 163); None in an older checkpoint",
+    )
     checkpoint_time: str = Field(
         default_factory=lambda: datetime.now(tz=UTC).isoformat(),
     )
@@ -190,6 +194,7 @@ class CheckpointManager:
         coverage: str,
         remaining_phases: list[str],
         usage: list[UsageEntry] | None = None,
+        chain_targets: list[ChainTarget] | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -210,6 +215,7 @@ class CheckpointManager:
             coverage=coverage,
             remaining_phases=remaining_phases,
             usage=usage or [],
+            chain_targets=chain_targets,
         )
 
 
@@ -235,8 +241,10 @@ class IncrementalCheckpointer:
         token_provider: Callable[[], dict[str, int]],
         flush_interval: float = DEFAULT_FLUSH_INTERVAL_SECONDS,
         budget: CampaignBudget | None = None,
+        chain_targets: list[ChainTarget] | None = None,
     ) -> None:
         self._manager = manager
+        self._chain_targets = chain_targets
         self._budget = budget
         self._campaign_id = campaign_id
         self._phase_results = phase_results
@@ -272,6 +280,7 @@ class IncrementalCheckpointer:
                 coverage=self._coverage,
                 remaining_phases=remaining,
                 usage=self._budget.ledger.entries() if self._budget is not None else None,
+                chain_targets=self._chain_targets,
             )
         )
 
@@ -286,6 +295,7 @@ class ResumeState:
     tested_vector_ids: set[str]
     attack_results: list[AttackResult]
     remaining_phases: list[ScanPhase]
+    chain_targets: list[ChainTarget] | None = None  # None: an older checkpoint (spec 163)
 
 
 def load_resume_state(
@@ -313,4 +323,5 @@ def load_resume_state(
         tested_vector_ids=set(ckpt.tested_vector_ids),
         attack_results=[AttackResult.model_validate(a) for a in ckpt.attack_results],
         remaining_phases=[p for p in phases if p not in completed],
+        chain_targets=ckpt.chain_targets,
     )
