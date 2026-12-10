@@ -11,12 +11,6 @@ Pipelines templates evaluate an existing campaign result with `ziran ci` and sav
    the maximum allowed findings per severity. See the [gate configuration schema](cicd-integration.md#gate-configuration)
    and the [example gate config](https://github.com/taoq-ai/ziran/blob/main/examples/07-cicd-quality-gate/gate_config.yaml).
 
------------|--------|---------|-------------|
-| Coverage | `essential`, `standard`, `comprehensive` | `standard` | Breadth of attack vectors to test |
-| Severity threshold | `critical`, `high`, `medium`, `low` | `medium` | Minimum severity that fails the gate |
-| Result file | Path | `scan_results.json` | Input scan result JSON |
-| SARIF file | Path | varies | Output SARIF report path |
-
 ---
 
 ## GitHub Actions
