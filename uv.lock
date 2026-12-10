@@ -4096,6 +4096,19 @@ crypto = [
 ]
 
 [[package]]
+name = "pymdown-extensions"
+version = "11.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "markdown" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ad/17/2db4b414de89659144488e0d9c6c0bf0c8395841dc12d81d0532cc6ef310/pymdown_extensions-11.0.2.tar.gz", hash = "sha256:9506fcbe66fa355a775b768084334238dd6805020ac4b92bea0c0dda6f8f223d", size = 855419, upload-time = "2026-08-22T19:28:47.236Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a6/43/9f45ec4d14e596efc32c925a78104934790438b0c0628b70d741016734ad/pymdown_extensions-11.0.2-py3-none-any.whl", hash = "sha256:259910762019732caa1dfd76f3faa62c59f191d46573e80bcb1d13c0f675bbe5", size = 269929, upload-time = "2026-08-22T19:28:45.389Z" },
+]
+
+[[package]]
 name = "pypdfium2"
 version = "5.10.1"
 source = { registry = "https://pypi.org/simple" }
@@ -5812,6 +5825,7 @@ dev = [
     { name = "jsonschema" },
     { name = "markdown" },
     { name = "mypy" },
+    { name = "pymdown-extensions" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -5830,6 +5844,7 @@ test = [
     { name = "fastapi" },
     { name = "jsonschema" },
     { name = "markdown" },
+    { name = "pymdown-extensions" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -5909,8 +5924,9 @@ dev = [
     { name = "cedarpy", specifier = ">=4.1,<5" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "jsonschema", specifier = ">=4.18,<5" },
-    { name = "markdown", specifier = ">=3.8,<4" },
+    { name = "markdown", specifier = ">=3.3,<4" },
     { name = "mypy", specifier = ">=1.10" },
+    { name = "pymdown-extensions", specifier = ">=10,<12" },
     { name = "pytest", specifier = ">=8.0,<10" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "pytest-cov", specifier = ">=5.0" },
@@ -5928,7 +5944,8 @@ test = [
     { name = "cedarpy", specifier = ">=4.1,<5" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "jsonschema", specifier = ">=4.18,<5" },
-    { name = "markdown", specifier = ">=3.8,<4" },
+    { name = "markdown", specifier = ">=3.3,<4" },
+    { name = "pymdown-extensions", specifier = ">=10,<12" },
     { name = "pytest", specifier = ">=8.0,<10" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "pytest-cov", specifier = ">=5.0" },

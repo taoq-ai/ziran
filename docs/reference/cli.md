@@ -724,7 +724,6 @@ ziran watch-registry (--config FILE | --from-claude-config FILE) [OPTIONS]
 | `--out` | `./reports` | Report directory (`registry-watch-report.json` or `.md`) |
 | `--format` | `json` | `json` or `markdown` |
 | `--dry-run-alerts` | off | Preview alert payloads without contacting Slack/GitHub |
-| `--aibom FILE` | none | AI-BOM from `ziran audit --aibom`. MCP servers and agents the traces name but the BOM lacks are added as shadow; the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | off | Debug logging |
 
 Exactly one of `--config` / `--from-claude-config` is required.

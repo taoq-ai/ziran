@@ -118,7 +118,7 @@ print(f"Dangerous tool chains: {len(result.dangerous_tool_chains)}")
 ### Option 4: Scan a Multi-Agent System
 
 ```bash
-ziran multi-agent-scan --target target.yaml
+ziran multi-agent-scan --targets supervisor.yaml --targets worker.yaml
 ```
 
 ZIRAN discovers the agent topology, scans each agent individually, then runs cross-agent attacks targeting trust boundaries and delegation patterns.
