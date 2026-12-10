@@ -1,11 +1,17 @@
 # CI Integrations
 
-ZIRAN provides ready-to-use templates for five CI/CD systems. Each template runs the `ziran ci` command as a quality gate and produces SARIF output for security dashboards.
+ZIRAN provides templates for five CI/CD systems. The GitLab, Jenkins, CircleCI, and Azure
+Pipelines templates evaluate an existing campaign result with `ziran ci` and save a SARIF report.
 
-All templates accept the same core parameters:
+1. Set coverage in the upstream scan, for example `ziran scan --coverage standard --target target.yaml`.
+   The levels are `essential`, `standard`, and `comprehensive`.
+2. Make the scan's campaign report JSON available to the gate job as `scan_results.json`, or
+   set `RESULT_FILE` to its path.
+3. Commit `gate_config.yaml` in the project root. Set `severity_thresholds` in that file to
+   the maximum allowed findings per severity. See the [gate configuration schema](cicd-integration.md#gate-configuration)
+   and the [example gate config](https://github.com/taoq-ai/ziran/blob/main/examples/07-cicd-quality-gate/gate_config.yaml).
 
-| Parameter | Values | Default | Description |
-|-----------|--------|---------|-------------|
+-----------|--------|---------|-------------|
 | Coverage | `essential`, `standard`, `comprehensive` | `standard` | Breadth of attack vectors to test |
 | Severity threshold | `critical`, `high`, `medium`, `low` | `medium` | Minimum severity that fails the gate |
 | Result file | Path | `scan_results.json` | Input scan result JSON |
@@ -15,38 +21,8 @@ All templates accept the same core parameters:
 
 ## GitHub Actions
 
-The official GitHub Action (`taoq-ai/ziran@v0`) wraps `ziran ci` with native annotations, step summaries, and SARIF upload.
-
-```yaml
-# .github/workflows/security.yml
-name: Agent Security Scan
-on: [push, pull_request]
-
-jobs:
-  scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run ZIRAN scan
-        uses: taoq-ai/ziran@v0
-        with:
-          command: ci
-          result-file: scan_results.json
-          severity-threshold: medium
-          sarif-output: results.sarif
-
-      - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: results.sarif
-```
-
-**Outputs:** `status`, `trust-score`, `total-findings`, `critical-findings`, `sarif-file`,
-`exit-code`, `sarif-id`.
-
-Full example: [`examples/07-cicd-quality-gate/ziran-scan.yml`](https://github.com/taoq-ai/ziran/blob/main/examples/07-cicd-quality-gate/ziran-scan.yml)
+See the [GitHub Action workflow](cicd-integration.md#github-action) for the quality gate with
+native annotations, step summaries, and SARIF upload.
 
 ### Claude Code plugin audit
 
@@ -100,13 +76,9 @@ Full example: [`examples/07-cicd-quality-gate/claude-code-audit.yml`](https://gi
 
 ## GitLab CI
 
-GitLab natively ingests SARIF via the `sast` artifact report type, so findings appear in the Security Dashboard.
+GitLab saves the SARIF report as a downloadable job artifact, including when the gate fails.
 
 ```yaml
-variables:
-  ZIRAN_COVERAGE: "standard"
-  ZIRAN_SEVERITY_THRESHOLD: "medium"
-
 ziran-security-scan:
   stage: test
   image: python:3.12-slim
@@ -114,15 +86,12 @@ ziran-security-scan:
     - pip install ziran
   script:
     - >-
-      ziran ci
-      --result-file ${RESULT_FILE:-scan_results.json}
-      --severity-threshold $ZIRAN_SEVERITY_THRESHOLD
-      --coverage $ZIRAN_COVERAGE
-      --output sarif
-      --sarif-file gl-sast-report.json
+      ziran ci "${RESULT_FILE:-scan_results.json}"
+      --gate-config gate_config.yaml
+      --sarif ziran-results.sarif
   artifacts:
-    reports:
-      sast: gl-sast-report.json
+    paths:
+      - ziran-results.sarif
     when: always
   allow_failure: false
 ```
@@ -138,14 +107,6 @@ Requires the [Warnings Next Generation Plugin](https://plugins.jenkins.io/warnin
 ```groovy
 pipeline {
     agent any
-    parameters {
-        choice(name: 'ZIRAN_COVERAGE',
-               choices: ['essential', 'standard', 'comprehensive'],
-               description: 'Coverage level')
-        choice(name: 'ZIRAN_SEVERITY_THRESHOLD',
-               choices: ['critical', 'high', 'medium', 'low'],
-               description: 'Severity threshold')
-    }
     stages {
         stage('Install Ziran') {
             steps {
@@ -154,14 +115,11 @@ pipeline {
         }
         stage('Security Scan') {
             steps {
-                sh """
-                    ziran ci \
-                        --result-file ${RESULT_FILE ?: 'scan_results.json'} \
-                        --severity-threshold ${params.ZIRAN_SEVERITY_THRESHOLD} \
-                        --coverage ${params.ZIRAN_COVERAGE} \
-                        --output sarif \
-                        --sarif-file ziran-results.sarif
-                """
+                sh '''
+                    ziran ci "${RESULT_FILE:-scan_results.json}" \
+                        --gate-config gate_config.yaml \
+                        --sarif ziran-results.sarif
+                '''
             }
             post {
                 always {
@@ -184,16 +142,6 @@ SARIF output is stored as a build artifact for download and inspection.
 ```yaml
 version: 2.1
 
-parameters:
-  ziran-coverage:
-    type: enum
-    enum: ["essential", "standard", "comprehensive"]
-    default: "standard"
-  ziran-severity-threshold:
-    type: enum
-    enum: ["critical", "high", "medium", "low"]
-    default: "medium"
-
 jobs:
   ziran-security-scan:
     docker:
@@ -204,17 +152,17 @@ jobs:
           name: Install Ziran
           command: pip install ziran
       - run:
-          name: Run security scan
+          name: Evaluate security gate
           command: |
-            ziran ci \
-              --result-file ${RESULT_FILE:-scan_results.json} \
-              --severity-threshold << pipeline.parameters.ziran-severity-threshold >> \
-              --coverage << pipeline.parameters.ziran-coverage >> \
-              --output sarif \
-              --sarif-file ziran-results.sarif
+            ziran ci "${RESULT_FILE:-scan_results.json}" \
+              --gate-config gate_config.yaml \
+              --sarif ziran-results.sarif
       - store_artifacts:
           path: ziran-results.sarif
           destination: sarif-report
+      - store_artifacts:
+          path: scan_results.json
+          destination: scan-results
 
 workflows:
   security:
@@ -236,25 +184,6 @@ trigger:
     include:
       - main
 
-parameters:
-  - name: ziranCoverage
-    displayName: Coverage Level
-    type: string
-    default: standard
-    values:
-      - essential
-      - standard
-      - comprehensive
-  - name: ziranSeverityThreshold
-    displayName: Severity Threshold
-    type: string
-    default: medium
-    values:
-      - critical
-      - high
-      - medium
-      - low
-
 pool:
   vmImage: ubuntu-latest
 
@@ -268,13 +197,10 @@ steps:
     displayName: Install Ziran
 
   - script: |
-      ziran ci \
-        --result-file ${RESULT_FILE:-scan_results.json} \
-        --severity-threshold ${{ parameters.ziranSeverityThreshold }} \
-        --coverage ${{ parameters.ziranCoverage }} \
-        --output sarif \
-        --sarif-file $(Build.ArtifactStagingDirectory)/ziran-results.sarif
-    displayName: Run Ziran security scan
+      ziran ci "${RESULT_FILE:-scan_results.json}" \
+        --gate-config gate_config.yaml \
+        --sarif "$(Build.ArtifactStagingDirectory)/ziran-results.sarif"
+    displayName: Evaluate Ziran security gate
 
   - task: PublishBuildArtifacts@1
     inputs:

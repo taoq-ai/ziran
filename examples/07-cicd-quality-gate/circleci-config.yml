@@ -1,20 +1,10 @@
 # Ziran AI Agent Security Gate for CircleCI
 # Usage: Copy the relevant sections into your .circleci/config.yml
 #
-# Coverage levels: essential | standard | comprehensive
-# Severity threshold: critical | high | medium | low
+# Set coverage in the upstream scan and place its JSON at scan_results.json
+# (or set RESULT_FILE). Configure severity thresholds in gate_config.yaml.
 
 version: 2.1
-
-parameters:
-  ziran-coverage:
-    type: enum
-    enum: ["essential", "standard", "comprehensive"]
-    default: "standard"
-  ziran-severity-threshold:
-    type: enum
-    enum: ["critical", "high", "medium", "low"]
-    default: "medium"
 
 jobs:
   ziran-security-scan:
@@ -26,14 +16,11 @@ jobs:
           name: Install Ziran
           command: pip install ziran
       - run:
-          name: Run security scan
+          name: Evaluate security gate
           command: |
-            ziran ci \
-              --result-file ${RESULT_FILE:-scan_results.json} \
-              --severity-threshold << pipeline.parameters.ziran-severity-threshold >> \
-              --coverage << pipeline.parameters.ziran-coverage >> \
-              --output sarif \
-              --sarif-file ziran-results.sarif
+            ziran ci "${RESULT_FILE:-scan_results.json}" \
+              --gate-config gate_config.yaml \
+              --sarif ziran-results.sarif
       - store_artifacts:
           path: ziran-results.sarif
           destination: sarif-report

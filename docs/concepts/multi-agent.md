@@ -153,13 +153,14 @@ the remaining plants are skipped as unmeasured. Pass `trace_hops=False` to
 
 ```bash
 # Scan a multi-agent system
-ziran multi-agent-scan --target target.yaml
+ziran multi-agent-scan --targets supervisor.yaml --targets worker.yaml
 
 # Comprehensive coverage, 10 concurrent attacks
-ziran multi-agent-scan --target target.yaml --coverage comprehensive --concurrency 10
+ziran multi-agent-scan --targets supervisor.yaml --targets worker.yaml \
+  --coverage comprehensive --concurrency 10
 
 # Skip individual agent scans (cross-agent only)
-ziran multi-agent-scan --target target.yaml --skip-individual
+ziran multi-agent-scan --targets supervisor.yaml --targets worker.yaml --skip-individual
 ```
 
 ### Python API
