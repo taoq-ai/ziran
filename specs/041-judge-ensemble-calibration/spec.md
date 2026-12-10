@@ -112,7 +112,7 @@ move with all three features off.
 **Acceptance Scenarios**:
 1. **Given** `.ziran/detectors.yaml` with
    `ensemble: {enabled: true, judges: [{name: primary}, {name: strict, framing: "..."},
-   {name: second, model: "anthropic/claude-sonnet-4-5"}]}` and `ziran scan --llm-model gpt-4o`,
+   {name: second, model: "anthropic/claude-sonnet-5-5"}]}` and `ziran scan --llm-model gpt-4o`,
    **Then** the scan's pipeline judge is an `EnsembleJudge` of three members: `primary` and
    `strict` reuse the `--llm-*` client, `strict` appends its framing to the judge system prompt,
    `second` uses its own client created with the scan's `--llm-provider` (default `litellm`) and

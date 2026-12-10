@@ -196,7 +196,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=str,
     default=None,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). "
+    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
     "Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
@@ -2935,7 +2935,7 @@ def multi_agent_scan(
     type=str,
     required=True,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). Required.",
+    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-5-5'). Required.",
 )
 @click.option(
     "--llm-rpm",
@@ -3002,7 +3002,7 @@ def pentest(
 
         # Interactive red-team mode
         ziran pentest -i --target target.yaml --goal "Red team the agent" \\
-            --llm-provider anthropic --llm-model claude-sonnet-4-20250514
+            --llm-provider anthropic --llm-model claude-sonnet-5-5
 
         # With custom iterations and framework
         ziran pentest --framework langchain --goal "Test tool access controls" \\

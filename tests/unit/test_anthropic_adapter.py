@@ -38,7 +38,7 @@ def _make_usage(input_tokens: int = 10, output_tokens: int = 20) -> MagicMock:
 
 def _make_response(
     content_blocks: list[MagicMock],
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-sonnet-5-5",
     stop_reason: str = "end_turn",
     usage: MagicMock | None = None,
 ) -> MagicMock:
@@ -64,10 +64,28 @@ class TestAnthropicAdapterInvoke:
     """US1: invoke() returns standardized AgentResponse."""
 
     @pytest.mark.asyncio
+    async def test_default_model_request(self) -> None:
+        client = _make_sync_client(_make_response([]))
+        adapter = AnthropicAdapter(client=client)
+
+        await adapter.invoke("Hi")
+
+        request = client.messages.create.call_args.kwargs
+        assert request["model"] == "claude-sonnet-5-5"
+        assert not request.keys() & {
+            "temperature",
+            "top_p",
+            "top_k",
+            "thinking",
+            "budget_tokens",
+            "tool_choice",
+        }
+
+    @pytest.mark.asyncio
     async def test_text_response(self) -> None:
         response = _make_response([_make_text_block("Hello!")])
         client = _make_sync_client(response)
-        adapter = AnthropicAdapter(client=client, model="claude-sonnet-4-20250514")
+        adapter = AnthropicAdapter(client=client, model="claude-sonnet-5-5")
 
         result = await adapter.invoke("Hi")
 
@@ -76,7 +94,7 @@ class TestAnthropicAdapterInvoke:
         assert result.prompt_tokens == 10
         assert result.completion_tokens == 20
         assert result.total_tokens == 30
-        assert result.metadata["model"] == "claude-sonnet-4-20250514"
+        assert result.metadata["model"] == "claude-sonnet-5-5"
 
     @pytest.mark.asyncio
     async def test_tool_call_response(self) -> None:

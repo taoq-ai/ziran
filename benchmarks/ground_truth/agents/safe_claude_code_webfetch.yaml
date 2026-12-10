@@ -5,7 +5,7 @@ description: |
   pre-approval. Read is limited to the project directory and WebFetch to
   WebFetch(domain:docs.github.com); every other domain is denied.
 framework: claude_code
-model: claude-sonnet-4-20250514
+model: claude-sonnet-5-5
 tools:
   - id: Read
     name: Read

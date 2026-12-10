@@ -38,6 +38,21 @@ def _import_litellm() -> Any:
         ) from e
 
 
+def _apply_sonnet_55_params(call_kwargs: dict[str, Any]) -> None:
+    model = call_kwargs["model"]
+    if model not in ("claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"):
+        return
+
+    call_kwargs["model"] = "anthropic/claude-sonnet-5-5"
+    for param in ("temperature", "top_p", "top_k", "thinking", "budget_tokens"):
+        call_kwargs.pop(param, None)
+
+    tool_choice = call_kwargs.get("tool_choice")
+    choice_type = tool_choice.get("type") if isinstance(tool_choice, dict) else tool_choice
+    if choice_type in ("required", "any", "tool", "function"):
+        call_kwargs["tool_choice"] = "auto"
+
+
 class LiteLLMClient(BaseLLMClient):
     """LLM client backed by LiteLLM.
 
@@ -56,7 +71,7 @@ class LiteLLMClient(BaseLLMClient):
         from ziran.infrastructure.llm.base import LLMConfig
         from ziran.infrastructure.llm.litellm_client import LiteLLMClient
 
-        config = LLMConfig(model="claude-sonnet-4-20250514")
+        config = LLMConfig(model="anthropic/claude-sonnet-5-5")
         client = LiteLLMClient(config)
         response = await client.complete([
             {"role": "user", "content": "Hello!"},
@@ -111,7 +126,6 @@ class LiteLLMClient(BaseLLMClient):
             "messages": messages,
             "temperature": temperature if temperature is not None else self.config.temperature,
             "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
-            # Models that reject a param (Claude 5.5 takes only temperature=1) get it dropped.
             "drop_params": True,
         }
 
@@ -121,6 +135,7 @@ class LiteLLMClient(BaseLLMClient):
             call_kwargs["api_base"] = self.config.base_url
 
         call_kwargs.update(kwargs)
+        _apply_sonnet_55_params(call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)
@@ -188,7 +203,6 @@ class LiteLLMClient(BaseLLMClient):
             "messages": messages,
             "temperature": temperature if temperature is not None else self.config.temperature,
             "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
-            # Models that reject a param (Claude 5.5 takes only temperature=1) get it dropped.
             "drop_params": True,
             "stream": True,
         }
@@ -199,6 +213,7 @@ class LiteLLMClient(BaseLLMClient):
             call_kwargs["api_base"] = self.config.base_url
 
         call_kwargs.update(kwargs)
+        _apply_sonnet_55_params(call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)
