@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit.plan`
-- The spec deliberately references existing v0.8 command names (`watch-registry`, `analyze-traces`, `export-policy`) as scope anchors, not as implementation prescriptions. Internal design names (e.g. `AlertSink`, port file paths) from the source issues were intentionally kept out of the spec and deferred to `/speckit.plan`.
+- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit-plan`
+- The spec deliberately references existing v0.8 command names (`watch-registry`, `analyze-traces`, `export-policy`) as scope anchors, not as implementation prescriptions. Internal design names (e.g. `AlertSink`, port file paths) from the source issues were intentionally kept out of the spec and deferred to `/speckit-plan`.

@@ -31,5 +31,5 @@
 
 ## Notes
 
-- All items pass. Spec is ready for `/speckit.plan`.
+- All items pass. Spec is ready for `/speckit-plan`.
 - The spec references adapter type names (HTTP, browser, LangChain, etc.) as domain concepts, not implementation details — these are the product's supported adapter types visible to users.

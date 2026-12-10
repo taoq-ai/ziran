@@ -37,6 +37,6 @@
 
 ## Notes
 
-- All items pass. Spec is ready for `/speckit.plan`.
+- All items pass. Spec is ready for `/speckit-plan`.
 - Pre-release version support (alpha/beta/rc) explicitly noted as out of scope in Assumptions.
 - Most constitution principles are N/A since this is a CI-only change (no Python code).
