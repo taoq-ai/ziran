@@ -462,6 +462,7 @@ class AgentScanner:
 
         typed = bool(self.config.get("typed_chains"))
         result_builder = ResultBuilder(self.graph, type(self.adapter).__name__, typed_chains=typed)
+        await result_builder.refresh_inventory(self.adapter)
         campaign_result, dangerous_chains = result_builder.build(
             campaign_id=campaign_id,
             phase_results=phase_results,
@@ -548,6 +549,7 @@ class AgentScanner:
             logger.exception("capability_discovery_failed")
             return []
 
+        self.graph.tool_inventories = self.adapter.tool_inventories
         for cap in capabilities:
             self.graph.add_capability(cap.id, cap)
 

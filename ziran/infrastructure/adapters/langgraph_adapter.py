@@ -23,8 +23,11 @@ from ziran.domain.entities.multi_agent import (
     MultiAgentTopology,
     StateChannel,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.langchain_adapter import tool_to_capability
+from ziran.infrastructure.adapters.langchain_adapter import (
+    tool_to_capability,
+)
 from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -136,16 +139,21 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every ``ToolNode`` (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
+        records: dict[str, ToolRecord] = {}
         for _, tool_node in self._tool_nodes():
             for tool in tool_node.tools_by_name.values():
                 cap = tool_to_capability(tool)
                 capabilities.setdefault(cap.id, cap)
+                records.setdefault(cap.name, ToolRecord.from_capability(cap, "adapter"))
 
         result = list(capabilities.values())
         logger.info(
             "langgraph_tools_discovered",
             tool_count=len(result),
             dangerous_count=sum(1 for c in result if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_records("langgraph", records, "complete", "ToolNode definitions"),
         )
         return result
 

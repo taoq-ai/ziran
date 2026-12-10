@@ -261,6 +261,13 @@ Complete campaign result with all findings.
 | `critical_chain_count` | `int` | Number of critical chains |
 | `phases_executed` | `list[PhaseResult]` | Per-phase results |
 | `final_trust_score` | `float` | Overall trust score (0.0–1.0) |
+| `tool_inventories` | `list[ToolInventory]` | Known tools per agent, with sources, completeness and its reason |
+
+`CampaignResult.tool_inventories` entries expose `records` keyed by tool name. Each record
+includes `source` and may include `description`, `input_schema`, `output_schema`, and
+`annotations`. The optional `mcp` object includes `server_name`, `capabilities`, `resources`,
+`resource_templates`, `prompts`, `changeable`, and `changed`. `changeable` reflects advertised
+list-change support. When `changed` is true, the reported list is the post-refresh list.
 
 ### Tool capability records
 

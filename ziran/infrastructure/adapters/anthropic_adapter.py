@@ -18,6 +18,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
     AgentState,
@@ -200,6 +201,7 @@ class AnthropicAdapter(BaseAgentAdapter):
                     parameters=tool.get("input_schema", {}),
                 )
             )
+        self.tool_inventories = (ToolInventory.from_capabilities("anthropic", capabilities),)
         return capabilities
 
     def get_state(self) -> AgentState:

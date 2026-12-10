@@ -150,6 +150,7 @@ class ClaudeCodeScan(BaseModel):
     mcp_servers: list[ServerEntry] = Field(default_factory=list)
     #: server name -> the config file that first defined it (spec 123).
     mcp_sources: dict[str, str] = Field(default_factory=dict)
+    mcp_snapshot_tools: list[str] = Field(default_factory=list)
     issues: list[ClaudeCodeParseIssue] = Field(default_factory=list)
     #: issues the loader raised on the manifest or agent files, before any skill was read.
     agent_issues: int = 0

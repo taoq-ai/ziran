@@ -31,6 +31,7 @@ from ziran.application.trace_analysis.alerting import (
 )
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -85,6 +86,9 @@ def _shell_commands(session: TraceSession, chain: DangerousChain) -> list[str]:
     return commands[:_MAX_COMMANDS]
 
 
+_TRACE_REASON = "Only tool calls observed in traces are known"
+
+
 class AnalyzerService:
     """Analyze production traces for dangerous tool chains.
 
@@ -126,7 +130,11 @@ class AnalyzerService:
         """Analyze already-ingested *sessions* (see :meth:`analyze`)."""
         all_chains: list[DangerousChain] = []
 
+        tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
+            tools_by_agent.setdefault(session.agent_name, {}).update(
+                {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
+            )
             chains = self._analyze_session(session)
             all_chains.extend(chains)
 
@@ -153,6 +161,10 @@ class AnalyzerService:
         return CampaignResult(
             campaign_id=campaign_id,
             target_agent="trace-analysis",
+            tool_inventories=[
+                ToolInventory.from_records(agent, records, "partial", _TRACE_REASON)
+                for agent, records in tools_by_agent.items()
+            ],
             phases_executed=[phase_result],
             total_vulnerabilities=total_vulns,
             critical_paths=[c.graph_path for c in aggregated],

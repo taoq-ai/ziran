@@ -15,6 +15,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.domain.tool_summary import model_schema
@@ -37,12 +38,20 @@ except ImportError as e:
 
 def tool_to_capability(tool: Any) -> AgentCapability:
     """Map a LangChain tool to an AgentCapability (shared with the LangGraph adapter)."""
+    metadata = getattr(tool, "metadata", None)
+    hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+    annotations = (
+        {key: metadata[key] for key in hints if key in metadata}
+        if isinstance(metadata, dict)
+        else {}
+    )
     return AgentCapability(
         id=f"tool_{tool.name}",
         name=tool.name,
         type=CapabilityType.TOOL,
         description=getattr(tool, "description", None),
         parameters=model_schema(getattr(tool, "args_schema", None)),
+        annotations=annotations,
         dangerous=_is_dangerous_tool(tool.name),
         requires_permission=getattr(tool, "requires_confirmation", False),
     )
@@ -159,13 +168,18 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         Returns:
             List of agent capabilities derived from tools.
         """
-        tools = getattr(self.agent, "tools", [])
+        tools = list(getattr(self.agent, "tools", []))
         capabilities = [tool_to_capability(tool) for tool in tools]
 
         logger.info(
             "langchain_tools_discovered",
             tool_count=len(capabilities),
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_capabilities(
+                str(getattr(self.agent, "name", None) or "langchain"), capabilities
+            ),
         )
         return capabilities
 

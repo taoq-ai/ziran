@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ziran.domain.entities.capability import ChainAttempt
 from ziran.domain.entities.defence import DefenceProfile
+from ziran.domain.entities.tool_inventory import ToolInventory
 
 
 class CoverageLevel(StrEnum):
@@ -242,6 +243,7 @@ class CampaignResult(BaseModel):
 
     campaign_id: str
     target_agent: str
+    tool_inventories: list[ToolInventory] = Field(default_factory=list)
     phases_executed: list[PhaseResult]
     total_vulnerabilities: int = Field(ge=0)
     critical_paths: list[list[str]] = Field(

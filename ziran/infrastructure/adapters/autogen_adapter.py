@@ -26,6 +26,7 @@ from ziran.domain.entities.multi_agent import (
     MultiAgentTopology,
     TopologyType,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.logging.logger import get_logger
@@ -154,22 +155,29 @@ class AutoGenAdapter(BaseAgentAdapter):
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every agent, nested teams included (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
+        inventories: list[ToolInventory] = []
         for agent in _agents(self.target):
+            records: dict[str, ToolRecord] = {}
             for tool in await _tools(agent):
                 name = tool["name"]
                 schema = tool.get("parameters")
-                capabilities.setdefault(
-                    f"tool_{name}",
-                    AgentCapability(
-                        id=f"tool_{name}",
-                        name=name,
-                        type=CapabilityType.TOOL,
-                        description=tool.get("description"),
-                        parameters=schema or {},
-                        dangerous=is_dangerous(name),
-                    ),
+                capability = AgentCapability(
+                    id=f"tool_{name}",
+                    name=name,
+                    type=CapabilityType.TOOL,
+                    description=tool.get("description"),
+                    parameters=schema or {},
+                    dangerous=is_dangerous(name),
                 )
+                capabilities.setdefault(capability.id, capability)
+                records[capability.name] = ToolRecord.from_capability(capability, "adapter")
+            inventories.append(
+                ToolInventory.from_records(
+                    agent.name, records, "complete", "Framework tool definitions"
+                )
+            )
 
+        self.tool_inventories = tuple(inventories)
         result = list(capabilities.values())
         logger.info(
             "autogen_tools_discovered",

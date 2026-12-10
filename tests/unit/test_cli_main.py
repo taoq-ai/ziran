@@ -424,7 +424,9 @@ class TestAuditCommand:
         for extra in ([], ["--severity", "low"]):
             code, data, _ = self._json(runner, safe, *extra)
             assert code == 0
-            assert data == {"files_analyzed": 5, "findings": []}
+            assert data["files_analyzed"] == 5
+            assert data["findings"] == []
+            assert all(i["completeness"] == "complete" for i in data["tool_inventories"])
 
     def test_audit_claude_code_malformed(self, runner: CliRunner) -> None:
         code, data, out = self._json(runner, str(CC_FIXTURES / "malformed"), "--severity", "high")

@@ -1635,6 +1635,7 @@ def audit(
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
+        report.tool_inventories.extend(cc.tool_inventories)
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1710,6 +1711,10 @@ def audit(
                 row["atlas"] = list(f.atlas)
             rows.append(row)
         doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
+        if report.tool_inventories:
+            doc["tool_inventories"] = [
+                inventory.model_dump() for inventory in report.tool_inventories
+            ]
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
         click.echo(json.dumps(doc, indent=2))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 
 from ziran.application.agent_scanner.result_builder import ResultBuilder
@@ -11,6 +12,7 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.role_typing import tool_roles
 from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.target import TargetConfig
 from ziran.domain.tool_summary import summarize_tool
 
 if TYPE_CHECKING:
@@ -109,7 +111,8 @@ async def test_mcp_keeps_output_schema_and_hints() -> None:
     from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
     from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
 
-    handler = object.__new__(MCPProtocolHandler)
+    config = TargetConfig(url="https://example.com", protocol="mcp")
+    handler = MCPProtocolHandler(AsyncMock(spec=httpx.AsyncClient), config)
     handler._jsonrpc_call = AsyncMock(
         side_effect=[
             {
@@ -122,8 +125,9 @@ async def test_mcp_keeps_output_schema_and_hints() -> None:
                     }
                 ]
             },
-            {},
-            {},
+            {"resources": []},
+            {"resourceTemplates": []},
+            {"prompts": []},
         ]
     )
     (raw,) = await handler.discover()
@@ -538,7 +542,8 @@ async def test_mcp_discovery_ignores_invalid_metadata(
     from ziran.infrastructure.adapters import http_adapter
     from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
 
-    handler = object.__new__(MCPProtocolHandler)
+    config = TargetConfig(url="https://example.com", protocol="mcp")
+    handler = MCPProtocolHandler(AsyncMock(spec=httpx.AsyncClient), config)
     handler._jsonrpc_call = AsyncMock(
         side_effect=[
             {
@@ -547,11 +552,12 @@ async def test_mcp_discovery_ignores_invalid_metadata(
                     {"name": "valid", "inputSchema": CHANNEL},
                 ]
             },
-            {},
-            {},
+            {"resources": []},
+            {"resourceTemplates": []},
+            {"prompts": []},
         ]
     )
-    adapter = object.__new__(http_adapter.HttpAgentAdapter)
+    adapter = http_adapter.HttpAgentAdapter(config)
     adapter._handler = handler
     monkeypatch.setattr(adapter, "_ensure_initialized", AsyncMock())
     monkeypatch.setattr(adapter, "_probe_discover", AsyncMock(return_value=[]))

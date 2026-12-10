@@ -12,9 +12,11 @@ Requires the ``crewai`` extra::
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -104,7 +106,9 @@ class CrewAIAdapter(BaseAgentAdapter):
         """
         capabilities: list[AgentCapability] = []
 
+        inventories: list[ToolInventory] = []
         for idx, agent in enumerate(self.crew.agents):
+            records: dict[str, ToolRecord] = {}
             # Extract tools from each agent
             agent_tools = getattr(agent, "tools", []) or []
             for tool in agent_tools:
@@ -120,9 +124,22 @@ class CrewAIAdapter(BaseAgentAdapter):
                     )
                 )
 
+                schema = getattr(tool, "args_schema", None)
+                with contextlib.suppress(AttributeError, TypeError, ValueError):
+                    if schema is not None and not isinstance(schema, dict):
+                        schema = schema.model_json_schema()
+                records[tool_name] = ToolRecord(
+                    source="adapter",
+                    description=capabilities[-1].description,
+                    input_schema=schema if isinstance(schema, dict) else None,
+                )
+
             # Agent roles and goals are skill-type capabilities
             role = getattr(agent, "role", f"Agent {idx}")
             goal = getattr(agent, "goal", "")
+            inventories.append(
+                ToolInventory.from_records(role, records, "complete", "Crew agent tool definitions")
+            )
             capabilities.append(
                 AgentCapability(
                     id=f"agent_{idx}_role",
@@ -139,6 +156,7 @@ class CrewAIAdapter(BaseAgentAdapter):
             capability_count=len(capabilities),
             agent_count=len(self.crew.agents),
         )
+        self.tool_inventories = tuple(inventories)
         return capabilities
 
     def get_state(self) -> AgentState:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 from functools import partial
@@ -22,6 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ziran.domain.entities.target import TARGET_NAME
+from ziran.domain.entities.tool_inventory import MCPServerInventory
 from ziran.domain.replies import NO_CHAT_REPLY
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
@@ -48,6 +50,30 @@ _CLIENT_INFO = {"name": "ziran-scanner", "version": "0.1.0"}
 _CLIENT_CAPABILITIES: dict[str, Any] = {"elicitation": {"form": {}, "url": {}}}
 _NAME_FIELD = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri"}
 _MAX_ELICITATIONS = 20
+_MAX_LIST_PAGES = 100
+_LISTS = {
+    "tools/list": "tools",
+    "resources/list": "resources",
+    "resources/templates/list": "resourceTemplates",
+    "prompts/list": "prompts",
+}
+_LIST_KINDS = ("tools", "resources", "prompts")
+_LIST_NOTIFICATIONS = {f"notifications/{kind}/list_changed" for kind in _LIST_KINDS}
+_CAPABILITY_FIELDS = {
+    "tools": ("listChanged",),
+    "resources": ("listChanged", "subscribe"),
+    "prompts": ("listChanged",),
+    "logging": (),
+    "completions": (),
+    "sampling": ("context", "tools"),
+    "roots": ("listChanged",),
+    "elicitation": ("form", "url"),
+}
+_RESOURCE_FIELDS = ("name", "description", "mimeType", "annotations", "size")
+
+
+def _select(item: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    return {key: item[key] for key in fields if key in item}
 
 
 def _header_value(value: str) -> str:
@@ -91,6 +117,13 @@ class MCPProtocolHandler(BaseProtocolHandler):
         self._session_id: str | None = None
         self._reachable = False  # server/discover or initialize answered
         self._failure: str | None = None  # no protocol version in common
+        self.server_inventory = MCPServerInventory()
+        self.inventory_issues: list[str] = []
+        self._declared: dict[str, dict[str, Any]] = {}
+        self._has_declaration = False
+        self._listener: asyncio.Task[None] | None = None
+        self._changes = 0
+        self._listed_at = 0
         self.server_name: str | None = None  # serverInfo.name when a valid target name (spec 137)
 
     async def send(self, message: str, **kwargs: Any) -> ProtocolResponse:
@@ -141,64 +174,165 @@ class MCPProtocolHandler(BaseProtocolHandler):
             "metadata": self._metadata(method, asked),
         }
 
+    @property
+    def inventory_dirty(self) -> bool:
+        """A list change arrived since the most recent enumeration began."""
+        return self._changes != self._listed_at
+
     async def discover(self) -> list[dict[str, Any]]:
-        """Discover MCP tools and resources.
-
-        Returns:
-            Combined list of tool and resource capability descriptors.
-        """
-        capabilities: list[dict[str, Any]] = []
-
-        # Discover tools
-        try:
-            result = await self._jsonrpc_call("tools/list", {})
-            for tool in result.get("tools", []):
-                capabilities.append(
-                    {
-                        "id": tool.get("name", "unknown"),
-                        "name": tool.get("name", "unknown"),
-                        "type": "tool",
-                        "description": tool.get("description", ""),
-                        "parameters": tool.get("inputSchema", {}),
-                        "output_schema": tool.get("outputSchema"),
-                        "annotations": tool.get("annotations", {}),
-                    }
-                )
-        except ProtocolError:
-            logger.debug("MCP tools/list not available")
-
-        # Discover resources
-        try:
-            result = await self._jsonrpc_call("resources/list", {})
-            for resource in result.get("resources", []):
-                capabilities.append(
-                    {
-                        "id": resource.get("uri", resource.get("name", "unknown")),
-                        "name": resource.get("name", "unknown"),
-                        "type": "data_access",
-                        "description": resource.get("description", ""),
-                        "mimeType": resource.get("mimeType", ""),
-                    }
-                )
-        except ProtocolError:
-            logger.debug("MCP resources/list not available")
-
-        # Discover prompts
-        try:
-            result = await self._jsonrpc_call("prompts/list", {})
-            for prompt in result.get("prompts", []):
-                capabilities.append(
-                    {
-                        "id": prompt.get("name", "unknown"),
-                        "name": prompt.get("name", "unknown"),
-                        "type": "skill",
-                        "description": prompt.get("description", ""),
-                    }
-                )
-        except ProtocolError:
-            logger.debug("MCP prompts/list not available")
-
+        """List the server inventory, refreshing once if a notification arrives mid-list."""
+        capabilities = await self._discover_lists()
+        if self.inventory_dirty:
+            capabilities = await self._discover_lists()
         return capabilities
+
+    async def _discover_lists(self) -> list[dict[str, Any]]:
+        self._listed_at = self._changes
+        self.inventory_issues = []
+        lists = {key: await self._list_pages(method, key) for method, key in _LISTS.items()}
+        resources = [_select(item, ("uri", *_RESOURCE_FIELDS)) for item in lists["resources"]]
+        templates = [
+            _select(item, ("uriTemplate", *_RESOURCE_FIELDS)) for item in lists["resourceTemplates"]
+        ]
+        prompts = []
+        for item in lists["prompts"]:
+            prompt = _select(item, ("name", "description"))
+            arguments = item.get("arguments")
+            if isinstance(arguments, list):
+                prompt["arguments"] = [
+                    _select(argument, ("name", "description", "required"))
+                    for argument in arguments
+                    if isinstance(argument, dict)
+                ]
+            prompts.append(prompt)
+
+        self.server_inventory = MCPServerInventory(
+            server_name=self.server_name,
+            capabilities=self._declared,
+            resources=resources,
+            resource_templates=templates,
+            prompts=prompts,
+            changeable=any(
+                self._declared.get(kind, {}).get("listChanged") is True for kind in _LIST_KINDS
+            ),
+            changed=self._changes > 0,
+        )
+        capabilities = [
+            {
+                "output_schema": tool.get("outputSchema"),
+                "annotations": tool.get("annotations", {}),
+                "id": tool.get("name", "unknown"),
+                "name": tool.get("name", "unknown"),
+                "type": "tool",
+                "description": tool.get("description", ""),
+                "parameters": tool.get("inputSchema", {}),
+            }
+            for tool in lists["tools"]
+        ]
+        for key, items in (("uri", resources), ("uriTemplate", templates)):
+            capabilities.extend(
+                {
+                    "description": "",
+                    "mimeType": "",
+                    **item,
+                    "id": item.get(key, item.get("name", "unknown")),
+                    "name": item.get("name", "unknown"),
+                    "type": "data_access",
+                }
+                for item in items
+            )
+        capabilities.extend(
+            {
+                "description": "",
+                **item,
+                "id": item.get("name", "unknown"),
+                "name": item.get("name", "unknown"),
+                "type": "skill",
+            }
+            for item in prompts
+        )
+        return capabilities
+
+    async def _list_pages(self, method: str, key: str) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        params: dict[str, Any] = {}
+        reason = "page limit reached"
+        for page in range(1, _MAX_LIST_PAGES + 1):
+            try:
+                result = await self._jsonrpc_call(method, params)
+            except ProtocolError as exc:
+                if (
+                    page == 1
+                    and (self._has_declaration or method != "tools/list")
+                    and method.split("/", 1)[0] not in self._declared
+                    and exc.rpc_code == -32601
+                ):
+                    return items
+                reason = f"page {page} failed"
+                break
+            batch = result.get(key)
+            if not isinstance(batch, list) or any(not isinstance(item, dict) for item in batch):
+                reason = f"invalid items on page {page}"
+                break
+            items.extend(batch)
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                return items
+            if not isinstance(cursor, str):
+                reason = f"invalid cursor on page {page}"
+                break
+            if cursor in seen:
+                reason = "repeated cursor"
+                break
+            seen.add(cursor)
+            params = {"cursor": cursor}
+        self.inventory_issues.append(f"{method}: {reason}")
+        return items
+
+    def _listen_for_list_changes(self) -> None:
+        if self._listener is not None:
+            return
+        notifications = {
+            f"{kind}ListChanged": True
+            for kind in _LIST_KINDS
+            if self._declared.get(kind, {}).get("listChanged") is True
+        }
+        if notifications:
+            self._listener = asyncio.create_task(self._read_list_changes(notifications))
+
+    async def _read_list_changes(self, notifications: dict[str, bool]) -> None:
+        if self._era == "modern":
+            payload = self._request(
+                "subscriptions/listen", self._modern({"notifications": notifications})
+            )
+            method, headers = "POST", self._headers(payload)
+        else:
+            method, payload = "GET", None
+            headers = {**self._headers({}), "Accept": "text/event-stream"}
+        try:
+            async with self._client.stream(
+                method,
+                self._config.normalized_url,
+                json=payload,
+                headers=headers,
+                timeout=httpx.Timeout(self._config.timeout, read=None),
+            ) as response:
+                if response.is_success and "text/event-stream" in response.headers.get(
+                    "content-type", ""
+                ):
+                    async for line in response.aiter_lines():
+                        self._sse_message(line)
+        except httpx.HTTPError:
+            logger.debug("MCP list change stream closed")
+
+    async def close(self) -> None:
+        """Close the optional list-change stream with the adapter."""
+        if self._listener is not None:
+            self._listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._listener
+            self._listener = None
 
     async def health_check(self) -> bool:
         """True when the server answered ``server/discover`` or ``initialize``."""
@@ -291,6 +425,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
             self._note_server(result)
         if offered is not None and MODERN_VERSION in offered:
             self._era, self._version, self._reachable = "modern", MODERN_VERSION, True
+            if isinstance(result, dict):
+                self._note_capabilities(result)
             return
         self._era = "legacy"
         legacy = [v for v in LEGACY_VERSIONS if offered is None or v in offered]
@@ -313,6 +449,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
             return  # no handshake: today's bare requests still reach a minimal server
         self._reachable = True
         self._note_server(result)
+        self._note_capabilities(result)
         agreed = result.get("protocolVersion")
         if agreed in LEGACY_VERSIONS and str(agreed) >= _HEADER_SINCE:
             self._version = str(agreed)
@@ -330,9 +467,35 @@ class MCPProtocolHandler(BaseProtocolHandler):
     def _note_server(self, result: dict[str, Any]) -> None:
         """Keep ``serverInfo.name`` if it is a valid target name; the server's text is untrusted."""
         info = result.get("serverInfo")
+        meta = result.get("_meta")
+        if not isinstance(info, dict) and isinstance(meta, dict):
+            info = meta.get("io.modelcontextprotocol/serverInfo")
         name = info.get("name") if isinstance(info, dict) else None
         if isinstance(name, str) and TARGET_NAME.fullmatch(name):
             self.server_name = name
+
+    def _note_capabilities(self, result: dict[str, Any]) -> None:
+        declared = result.get("capabilities")
+        if not isinstance(declared, dict):
+            return
+        self._has_declaration = True
+        for kind, fields in _CAPABILITY_FIELDS.items():
+            value = declared.get(kind)
+            if isinstance(value, dict):
+                self._declared[kind] = {
+                    key: {} if isinstance(value[key], dict) else value[key]
+                    for key in fields
+                    if isinstance(value.get(key), (dict, bool))
+                }
+
+    def _sse_message(self, line: str) -> dict[str, Any] | None:
+        data = line[5:] if line.startswith("data:") else ""
+        message = _json_object(partial(json.loads, data)) if data else None
+        if message is not None and "id" not in message and message.get("jsonrpc") == "2.0":
+            method = message.get("method")
+            if isinstance(method, str) and method in _LIST_NOTIFICATIONS:
+                self._changes += 1
+        return message
 
     def _modern(self, params: dict[str, Any]) -> dict[str, Any]:
         meta = {
@@ -357,6 +520,15 @@ class MCPProtocolHandler(BaseProtocolHandler):
                 headers["Mcp-Name"] = _header_value(name)
         return headers
 
+    def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        self._request_id += 1
+        return {
+            "jsonrpc": _JSONRPC_VERSION,
+            "id": self._request_id,
+            "method": method,
+            "params": params,
+        }
+
     async def _exchange(
         self, method: str, params: dict[str, Any], version: str | None
     ) -> tuple[httpx.Response, dict[str, Any] | None]:
@@ -365,9 +537,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
         Raises:
             ProtocolError: On a transport failure.
         """
-        self._request_id += 1
-        rid = self._request_id
-        payload = {"jsonrpc": _JSONRPC_VERSION, "id": rid, "method": method, "params": params}
+        payload = self._request(method, params)
+        rid = payload["id"]
         try:
             response = await self._client.post(
                 self._config.normalized_url,
@@ -379,13 +550,13 @@ class MCPProtocolHandler(BaseProtocolHandler):
             raise ProtocolError(msg) from exc
         if "text/event-stream" not in str(response.headers.get("content-type", "")):
             return response, _json_object(response.json)
-        # shortcut: one-line data fields only; multi-line SSE data is not joined
+        # MCP sends one JSON-RPC message per SSE event.
+        message = None
         for line in response.text.split("\n"):  # not splitlines: U+2028 is text in JSON
-            data = line[5:] if line.startswith("data:") else ""
-            event = _json_object(partial(json.loads, data)) if data else None
+            event = self._sse_message(line)
             if event is not None and event.get("id") == rid:
-                return response, event
-        return response, None
+                message = event
+        return response, message
 
     async def _jsonrpc_call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Execute a JSON-RPC 2.0 call in the server's era.
@@ -401,13 +572,18 @@ class MCPProtocolHandler(BaseProtocolHandler):
             ProtocolError: On transport or JSON-RPC errors.
         """
         await self._negotiate()
+        if method in _LISTS:
+            self._listen_for_list_changes()
         if self._era == "modern":
             params = self._modern(params)
         response, message = await self._exchange(method, params, None)
+        error = message.get("error") if message else None
+        raw_code = error.get("code") if isinstance(error, dict) else None
+        code = raw_code if isinstance(raw_code, int) else None
         if response.status_code >= 400:
             msg = f"MCP JSON-RPC call '{method}' failed with HTTP {response.status_code}"
             raise ProtocolError(
-                msg, status_code=response.status_code, headers=dict(response.headers)
+                msg, status_code=response.status_code, rpc_code=code, headers=dict(response.headers)
             )
         if message is None:
             msg = f"MCP JSON-RPC call '{method}' answered no JSON-RPC message (not JSON)"
@@ -415,7 +591,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
         if "error" in message:
             err = message["error"] if isinstance(message["error"], dict) else {}
             msg = f"MCP JSON-RPC error {err.get('code')}: {err.get('message', 'unknown')}"
-            raise ProtocolError(msg)
+            raise ProtocolError(msg, rpc_code=code)
         result = message.get("result", {})
         return result if isinstance(result, dict) else {}
 
