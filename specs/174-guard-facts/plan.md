@@ -17,3 +17,9 @@ SDK fields checked against installed versions:
   Human input reviews the task output.
 
 Risk scoring, tier changes and guard verification belong to follow-up issues.
+
+## Assumptions
+
+A declared deny excludes matching calls from chain construction even when the
+trace records those calls running. The analysis assumes the configured deny
+describes the deployment being assessed.

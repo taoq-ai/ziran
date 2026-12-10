@@ -153,7 +153,7 @@ class CrewAIAdapter(BaseAgentAdapter):
                 tools = getattr(task, "tools", None) or getattr(owner, "tools", None) or []
                 facts.extend(
                     Guard(
-                        kind="human_approval",
+                        kind="output_review",
                         tool=f"agent_{idx}_tool_{tool.name}",
                         source="crewai",
                         rule="human_input (task output review)",

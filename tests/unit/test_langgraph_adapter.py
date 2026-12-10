@@ -436,3 +436,19 @@ async def test_interrupt_before_send_is_chain_guard(shared_attack_library: Attac
     guarded = [c for c in chains if "tool_send_email" in c.tools]
     assert guarded
     assert guarded[0].evidence["guards"][0]["kind"] == "human_approval"
+
+
+def test_interrupt_after_wildcard_in_subgraph() -> None:
+    child = StateGraph(MessagesState)
+    child.add_node("reader", ToolNode([read_file]))
+    child.add_edge(START, "reader")
+    child.add_edge("reader", END)
+    parent = StateGraph(MessagesState)
+    parent.add_node("nested", child.compile(interrupt_after="*"))
+    parent.add_edge(START, "nested")
+    parent.add_edge("nested", END)
+    facts = LangGraphAdapter(parent.compile(interrupt_after=["nested"])).discover_guards()
+    assert {(f.tool, f.kind, f.rule) for f in facts} == {
+        ("langgraph:nested", "human_approval", "interrupt_after: nested"),
+        ("tool_read_file", "human_approval", "interrupt_after: reader"),
+    }

@@ -18,17 +18,20 @@ loader, for parity with other ZIRAN config files.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
 
 from ziran.application.detectors.thresholds import DetectorThresholds
-from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.guard import Guard, GuardRule
 from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
 
 #: Default location operators drop a threshold override into.
 DEFAULT_CONFIG_PATH = Path(".ziran/detectors.yaml")
+
+logger = logging.getLogger(__name__)
 
 
 class DetectorConfigError(ValueError):
@@ -57,7 +60,6 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
     except (OSError, UnicodeDecodeError) as exc:
         raise DetectorConfigError(f"{config_path}: cannot read file ({exc})") from exc
 
-    lines: list[int] = []
     try:
         doc = yaml.compose(text, Loader=yaml.SafeLoader)
         guard_node = None
@@ -74,10 +76,6 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
                 ]
                 text = yaml.serialize(doc)
         data = load_yaml_with_env(text)
-        if isinstance(data, dict) and guard_node is not None:
-            data["guards"] = yaml.safe_load(yaml.serialize(guard_node))
-            if isinstance(guard_node, yaml.SequenceNode):
-                lines = [node.start_mark.line + 1 for node in guard_node.value]
     except EnvVarError as exc:
         raise DetectorConfigError(f"{config_path}: {exc}") from exc
     except Exception as exc:
@@ -91,13 +89,38 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
             f"got {type(data).__name__}"
         )
 
-    if "guards" in data and guard_node is None:
+    if "guards" in data:
         raise DetectorConfigError(f"{config_path}: guards must be declared at the top level")
 
+    data["guards"], lines = _guard_rules(config_path, guard_node)
     try:
         return DetectorThresholds(**data), lines
     except ValidationError as exc:
         raise DetectorConfigError(f"{config_path}: {_format_validation_error(exc)}") from exc
+
+
+def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule], list[int]]:
+    if section is None:
+        return [], []
+    if not isinstance(section, yaml.SequenceNode):
+        logger.warning("%s:%d: guards must be a sequence", path, section.start_mark.line + 1)
+        return [], []
+
+    rules, lines = [], []
+    for node in section.value:
+        line = node.start_mark.line + 1
+        try:
+            rule = GuardRule.model_validate(yaml.safe_load(yaml.serialize(node)))
+        except ValidationError as exc:
+            logger.warning(
+                "%s:%d: invalid guard skipped (%s)", path, line, _format_validation_error(exc)
+            )
+        except (yaml.YAMLError, ValueError, RecursionError):
+            logger.warning("%s:%d: invalid guard YAML skipped", path, line)
+        else:
+            rules.append(rule)
+            lines.append(line)
+    return rules, lines
 
 
 def _format_validation_error(exc: ValidationError) -> str:

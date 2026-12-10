@@ -103,17 +103,19 @@ def _permission_scope(tool: str, spec: str) -> GuardScope:
     if tool in {"Bash", "PowerShell"} and not spec.startswith("command:"):
         return GuardScope(commands=(spec,))
     if tool in {"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit"}:
-        return GuardScope(paths=(spec,))
+        return GuardScope(paths=(spec,), path_style="gitignore")
     return GuardScope(selector=spec)
 
 
 def _permissions(node: Node | None, file: str) -> list[Guard]:
-    facts = []
+    facts: list[Guard] = []
     fields = _mapping(node)
     # allow only pre-authorizes matching calls. It cannot override deny or ask.
     kinds: tuple[GuardKind, ...] = ("deny", "ask")
     for kind in kinds:
-        for entry in _sequence(fields.get(kind)):
+        kind_facts: list[Guard] = []
+        negated_paths: set[str] = set()
+        for entry in reversed(_sequence(fields.get(kind))):
             rule = _string(entry)
             match = _PERMISSION.fullmatch(rule)
             if not match:
@@ -122,17 +124,35 @@ def _permissions(node: Node | None, file: str) -> list[Guard]:
             scope = _permission_scope(tool, spec) if spec and spec != "*" else GuardScope()
             if tool.startswith("mcp__") and tool.count("__") == 1 and "*" not in tool:
                 tool += "__*"
-            facts.append(
+            if scope.paths:
+                if scope.paths[0].startswith("!"):
+                    negated_paths.add(tool)
+                    scope = GuardScope(selector=spec)
+                elif tool in negated_paths:
+                    # A later negation can carve out part of the rule. Keep the
+                    # rule as evidence until the overlap can be established.
+                    scope = scope.model_copy(update={"selector": spec})
+            kind_facts.append(
                 Guard(
                     kind=kind,
                     source=_SOURCE,
                     tool=tool,
                     scope=scope,
+                    tool_id_arg=(
+                        ("path", "")
+                        if scope.paths
+                        else ("command", "")
+                        if scope.commands
+                        else ("host", "domain:")
+                        if scope.hosts
+                        else None
+                    ),
                     rule=rule,
                     file=file,
                     line=entry.start_mark.line + 1,
                 )
             )
+        facts.extend(reversed(kind_facts))
     return facts
 
 
@@ -146,6 +166,12 @@ def _sandbox(fields: list[tuple[str, dict[str, Node], Node | None]]) -> list[Gua
         return []
 
     shells = ("Bash", "PowerShell", "Monitor")
+    excluded = tuple(
+        value
+        for _, sandbox, _ in fields
+        for node in _sequence(sandbox.get("excludedCommands"))
+        if (value := _string(node))
+    )
     allowed: list[str] = []
     allowed_origin = enabled_at
     facts: list[Guard] = []
@@ -163,7 +189,7 @@ def _sandbox(fields: list[tuple[str, dict[str, Node], Node | None]]) -> list[Gua
             for node in entries:
                 if value := _string(node):
                     scope = (
-                        GuardScope(hosts=(value,))
+                        GuardScope(hosts=(value,), except_commands=excluded)
                         if kind == "deny"
                         else GuardScope(commands=(value,))
                     )
@@ -172,6 +198,7 @@ def _sandbox(fields: list[tuple[str, dict[str, Node], Node | None]]) -> list[Gua
                             kind=kind,
                             tool=tool,
                             scope=scope,
+                            tool_id_arg=("command", ""),
                             source=_SOURCE,
                             file=file,
                             line=node.start_mark.line + 1,
@@ -197,6 +224,7 @@ def _sandbox(fields: list[tuple[str, dict[str, Node], Node | None]]) -> list[Gua
             kind="ask",
             tool=tool,
             scope=GuardScope(except_hosts=tuple(dict.fromkeys(allowed))),
+            tool_id_arg=("command", ""),
             source=_SOURCE,
             file=file,
             line=line,
@@ -212,14 +240,22 @@ def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = Fa
     root = Path(scan.root)
     if root.is_file():
         root = root.parent
+    plugin_root = root if scan.plugin is not None else None
     if root.name in {"agents", "skills"}:
         root = root.parent
     if root.name == ".claude":
         root = root.parent
     project = root / ".claude"
-    files = [project / "settings.json", project / "settings.local.json"]
+    # A plugin's project settings do not govern installations of that plugin.
+    files = (
+        [project / "settings.json", project / "settings.local.json"] if plugin_root is None else []
+    )
     if user_settings:
-        files.insert(0, Path.home() / ".claude" / "settings.json")
+        user_file = Path.home() / ".claude" / "settings.json"
+        if plugin_root is None or not user_file.parent.resolve().is_relative_to(
+            plugin_root.resolve()
+        ):
+            files.insert(0, user_file)
 
     facts: list[Guard] = []
     sandbox: list[tuple[str, dict[str, Node], Node | None]] = []

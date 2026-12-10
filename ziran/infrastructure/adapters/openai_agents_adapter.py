@@ -183,16 +183,21 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
     def discover_guards(self) -> list[Guard]:
         """List declared controls without evaluating callbacks or loading remote tools."""
         facts = []
-        for _, agent, _ in _walk(self.agent):
+        for name, agent, _ in _walk(self.agent):
             if agent is None:
                 continue
+            for attr in ("input_guardrails", "output_guardrails"):
+                if getattr(agent, attr, None):
+                    facts.append(
+                        Guard(
+                            kind="guardrail",
+                            tool=NODE_ID_PREFIX + name,
+                            source="openai_agents",
+                            rule=attr,
+                        )
+                    )
             for tool in agent.tools:
                 target = f"tool_{tool.name}"
-                for attr in ("input_guardrails", "output_guardrails"):
-                    if getattr(agent, attr, None):
-                        facts.append(
-                            Guard(kind="guardrail", tool=target, source="openai_agents", rule=attr)
-                        )
                 approval = getattr(tool, "needs_approval", False)
                 config = getattr(tool, "tool_config", None)
                 hosted = (

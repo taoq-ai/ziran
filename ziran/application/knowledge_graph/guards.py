@@ -43,35 +43,39 @@ def guard_matches(
         return True
 
     port_value = args.get(guard.port) if guard.port else None
-    literal_spec = spec if spec and not any(c in spec for c in "*?[") else None
-    path = port_value or args.get("path") or args.get("file_path")
-    if name in {"Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit"} and literal_spec:
-        path = literal_spec.removeprefix("/") if literal_spec.startswith("//") else literal_spec
-    command = port_value or args.get("command")
-    if name in {"Bash", "PowerShell"} and literal_spec:
-        command = literal_spec
-    host = _host(spec, args, port_value, command)
+    bound: dict[str, str] = {}
+    if guard.tool_id_arg is not None and spec and not any(c in spec for c in "*?["):
+        arg, prefix = guard.tool_id_arg
+        if spec.startswith(prefix):
+            literal = spec.removeprefix(prefix)
+            if arg == "path" and scope.path_style == "gitignore" and literal.startswith("//"):
+                literal = literal[1:]
+            bound[arg] = literal
+    path = port_value or args.get("path") or args.get("file_path") or bound.get("path")
+    command = port_value or args.get("command") or bound.get("command")
+    host = _host(port_value or args.get("host") or args.get("url") or bound.get("host"), command)
 
     for value, patterns, match in (
         (host, scope.hosts, _host_matches),
-        (path, scope.paths, lambda path, patterns: _path_matches(guard, path, patterns)),
+        (path, scope.paths, lambda path, patterns: _path_matches(path, patterns, scope.path_style)),
         (command, scope.commands, _command_matches),
     ):
         if patterns and not (match(value, patterns) if isinstance(value, str) else not proven):
             return False
-    if scope.except_hosts:
-        return not _host_matches(host, scope.except_hosts) if isinstance(host, str) else not proven
-    return True
+    if scope.except_hosts and (
+        _host_matches(host, scope.except_hosts) if isinstance(host, str) else proven
+    ):
+        return False
+    if not scope.except_commands:
+        return True
+    return (
+        not _command_matches(command, scope.except_commands)
+        if isinstance(command, str)
+        else not proven
+    )
 
 
-def _host(spec: str, args: dict[str, object], port_value: object, command: object) -> str | None:
-    value: object
-    if spec.startswith("domain:"):
-        value = spec[7:]
-    elif isinstance(port_value, str):
-        value = port_value
-    else:
-        value = args.get("host") or args.get("url")
+def _host(value: object, command: object) -> str | None:
     # Recognize simple literal shell calls, without interpreting shell syntax.
     if value is None and isinstance(command, str):
         words = command.split()
@@ -91,13 +95,12 @@ def _host(spec: str, args: dict[str, object], port_value: object, command: objec
     return host if host and not any(c in host for c in "*?") else None
 
 
-def _path_matches(guard: Guard, path: str, patterns: tuple[str, ...]) -> bool:
-    if guard.source != "claude_code_settings":
+def _path_matches(path: str, patterns: tuple[str, ...], style: str | None) -> bool:
+    if style != "gitignore":
         return any(fnmatchcase(path, pattern) for pattern in patterns)
-    # A single slash in Claude settings anchors at the settings source. Without a
-    # known runtime working directory, only prove it for a relative call path.
+    # Relative anchors only match relative calls with a known path inside the root.
     for pattern in patterns:
-        if pattern.startswith("!") or ".." in PurePosixPath(path).parts:
+        if ".." in PurePosixPath(path).parts:
             continue
         if pattern.startswith("//"):
             pattern = pattern[1:]
@@ -109,7 +112,9 @@ def _path_matches(guard: Guard, path: str, patterns: tuple[str, ...]) -> bool:
                 continue
             return True
         elif pattern.startswith("./"):
-            return not path.startswith(("/", "~")) and _rooted_path_matches(path, pattern[2:])
+            if not path.startswith(("/", "~")) and _rooted_path_matches(path, pattern[2:]):
+                return True
+            continue
         if not path.startswith("/") or pattern.startswith("/"):
             if fnmatchcase(path, pattern) and "**" in pattern:
                 return True
@@ -131,34 +136,8 @@ def _rooted_path_matches(path: str, pattern: str) -> bool:
 def denied(
     guards: tuple[Guard, ...], tool: str, arguments: dict[str, object] | None = None
 ) -> bool:
-    """Only proven denies block. A sandbox exclusion can bypass a sandbox-specific deny."""
-    for guard in guards:
-        if guard.kind != "deny" or not guard_matches(guard, tool, arguments, proven=True):
-            continue
-        if (
-            guard.source == "claude_code_settings"
-            and guard.rule == "sandbox.network.deniedDomains"
-            and any(
-                other.kind == "sandbox_excluded"
-                and other.source == guard.source
-                and guard_matches(other, tool, arguments)
-                for other in guards
-            )
-        ):
-            continue
-        if (
-            guard.source == "claude_code_settings"
-            and guard.scope.paths
-            and any(
-                other.kind == "deny"
-                and other.file == guard.file
-                and other.tool == guard.tool
-                and (other.line or 0) >= (guard.line or 0)
-                and any(p.startswith("!") for p in other.scope.paths)
-                for other in guards
-            )
-        ):
-            # A later negated gitignore rule may carve this path out.
-            continue
-        return True
-    return False
+    """Only proven denies block."""
+    return any(
+        guard.kind == "deny" and guard_matches(guard, tool, arguments, proven=True)
+        for guard in guards
+    )

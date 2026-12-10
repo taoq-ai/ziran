@@ -1639,7 +1639,12 @@ def audit(
     guards: tuple[Guard, ...] = ()
     if scan.detected:
         guards = tuple(
-            [*extract_claude_code_guards(scan, user_settings=user_settings), *operator_guards()]
+            [
+                *extract_claude_code_guards(scan, user_settings=user_settings),
+                *operator_guards(
+                    excluded_root=Path(scan.root) if scan.plugin is not None else None
+                ),
+            ]
         )
         cc = audit_claude_code(
             scan, analyzer.config, typed=typed_chains, trifecta_roles=trifecta_roles, guards=guards

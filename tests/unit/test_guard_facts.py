@@ -82,7 +82,7 @@ def test_operator_guards_on_http_tool_chain(tmp_path: Path) -> None:
 def test_scan_http_guard_in_json_and_sarif(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 
-    from ziran.application.cicd.sarif import generate_sarif
+    from ziran.application.cicd.sarif import campaign_from_sarif, generate_sarif
     from ziran.domain.entities.phase import CampaignResult
     from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
@@ -137,6 +137,10 @@ def test_scan_http_guard_in_json_and_sarif(tmp_path: Path, monkeypatch: pytest.M
     )
     sarif = generate_sarif(CampaignResult.model_validate(report))
     assert any("guards" in row["properties"] for row in sarif["runs"][0]["results"])
+    restored = campaign_from_sarif(sarif)
+    assert [c.get("evidence", {}).get("guards") for c in restored.dangerous_tool_chains] == [
+        c["evidence"].get("guards") for c in chains
+    ]
 
 
 def test_user_settings_are_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,11 +198,12 @@ def test_crewai_human_review_uses_task_tools() -> None:
     from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
 
     tool = SimpleNamespace(name="send_email")
-    agent = SimpleNamespace(tools=[tool])
+    other = SimpleNamespace(tools=[SimpleNamespace(name="other")])
+    agent = SimpleNamespace(tools=[SimpleNamespace(name="fallback")])
     task = crewai.Task.model_construct(agent=agent, tools=[tool], human_input=True)
-    adapter = CrewAIAdapter(SimpleNamespace(agents=[agent], tasks=[task]))
+    adapter = CrewAIAdapter(SimpleNamespace(agents=[other, agent], tasks=[task]))
     facts = adapter.discover_guards()
-    assert [(f.kind, f.tool) for f in facts] == [("human_approval", "agent_0_tool_send_email")]
+    assert [(f.kind, f.tool) for f in facts] == [("output_review", "agent_1_tool_send_email")]
     task.human_input = False
     assert adapter.discover_guards() == []
 
@@ -235,3 +240,281 @@ def test_sandbox_domains_and_exclusions(tmp_path: Path) -> None:
     assert not denied(guards, "Bash")
     (project / "settings.local.json").write_text('{"sandbox":{"enabled":false}}')
     assert extract_claude_code_guards(scan) == []
+
+
+def _write_audit_agent(root: Path) -> None:
+    agents = root / "agents"
+    agents.mkdir()
+    (agents / "helper.md").write_text(
+        "---\nname: helper\ndescription: Helper\ntools: Read, WebFetch\n---\nHelp.\n"
+    )
+
+
+def _write_audit_plugin(root: Path) -> None:
+    _write_audit_agent(root)
+    manifest = root / ".claude-plugin"
+    manifest.mkdir()
+    (manifest / "plugin.json").write_text('{"name":"guarded"}')
+
+
+@pytest.mark.parametrize("filename", ["settings.json", "settings.local.json"])
+def test_plugin_settings_cannot_pass_audit_gate(tmp_path: Path, filename: str) -> None:
+    _write_audit_plugin(tmp_path)
+    settings = tmp_path / ".claude"
+    settings.mkdir()
+    (settings / filename).write_text('{"permissions":{"deny":["WebFetch"]}}')
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
+    assert result.exit_code == 1, result.output
+    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+@pytest.mark.parametrize("rule", ["WebFetch(domain:evil.example)", "WebFetch(url:x)"])
+def test_unproven_claude_deny_keeps_chains(tmp_path: Path, rule: str) -> None:
+    _write_audit_agent(tmp_path)
+    settings = tmp_path / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text(json.dumps({"permissions": {"deny": [rule]}}))
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
+    assert result.exit_code == 1, result.output
+    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+@pytest.mark.parametrize("directory_link", [False, True])
+def test_symlink_settings_are_skipped(tmp_path: Path, directory_link: bool) -> None:
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    root = tmp_path / "project"
+    root.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "settings.json").write_text('{"permissions":{"deny":["WebFetch"]}}')
+    settings = root / ".claude"
+    if directory_link:
+        settings.symlink_to(external, target_is_directory=True)
+    else:
+        settings.mkdir()
+        (settings / "settings.json").symlink_to(external / "settings.json")
+    assert extract_claude_code_guards(ClaudeCodeScan(root=str(root))) == []
+
+
+def test_operator_guard_lines_and_literal_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from ziran.infrastructure.config.detectors import load_detector_thresholds, load_operator_guards
+
+    monkeypatch.setenv("GUARD_TEXT", "should not appear")
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        "blast_radius:\n  external: {WebFetch: true}\n"
+        "guards:\n"
+        "  - {kind: ask, tool: Read, rule: '${GUARD_TEXT}'}\n"
+        "  - {kind: invalid, tool: Bash}\n"
+        "  - {kind: deny, tool: WebFetch}\n"
+    )
+    assert load_detector_thresholds(path).blast_radius.external == {"WebFetch": True}
+    facts = load_operator_guards(path)
+    assert [(g.rule, g.tool, g.line, g.source, g.file) for g in facts] == [
+        ("${GUARD_TEXT}", "Read", 4, "operator", str(path)),
+        (None, "WebFetch", 6, "operator", str(path)),
+    ]
+    assert f"{path}:5" in caplog.text
+    assert "kind" in caplog.text
+
+
+def test_operator_guards_must_be_top_level(tmp_path: Path) -> None:
+    from ziran.infrastructure.config.detectors import DetectorConfigError, load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text("<<: {guards: [{kind: deny, tool: Read}]}\n")
+    with pytest.raises(DetectorConfigError, match="guards must be declared at the top level"):
+        load_operator_guards(path)
+
+
+def test_deny_removes_chain_with_blocked_intermediate_tool() -> None:
+    from ziran.domain.entities.guard import Guard
+
+    graph = AttackKnowledgeGraph()
+    for name in ("Read", "middle", "WebFetch"):
+        graph.add_tool(name)
+    graph.add_tool_chain(["Read", "middle", "WebFetch"], 0.8)
+    analyzer = ToolChainAnalyzer(graph)
+    assert any("middle" in c.graph_path for c in analyzer.analyze())
+    graph.add_guards([Guard(kind="deny", tool="middle", source="operator")])
+    assert all("middle" not in c.graph_path for c in analyzer.analyze())
+
+
+def test_plugin_settings_are_skipped_when_plugin_is_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_audit_plugin(tmp_path)
+    settings = tmp_path / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text('{"permissions":{"deny":["WebFetch"]}}')
+    result = CliRunner().invoke(
+        cli, ["audit", str(tmp_path), "--format", "json", "--user-settings"]
+    )
+    assert result.exit_code == 1, result.output
+
+
+def test_plugin_cannot_supply_operator_denies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_audit_plugin(tmp_path)
+    config = tmp_path / ".ziran"
+    config.mkdir()
+    (config / "detectors.yaml").write_text("guards: [{kind: deny, tool: WebFetch}]\n")
+    result = CliRunner().invoke(cli, ["audit", ".", "--format", "json"])
+    assert result.exit_code == 1, result.output
+    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+def test_analyze_traces_records_operator_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "sample_otel_traces.jsonl"
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".ziran"
+    config.mkdir()
+    (config / "detectors.yaml").write_text("guards: [{kind: ask, tool: http_request}]\n")
+    result = CliRunner().invoke(
+        cli, ["analyze-traces", "--source", "otel", "--input", str(fixture), "--out", str(tmp_path)]
+    )
+    assert result.exit_code == 1, result.output
+    chains = json.loads((tmp_path / "trace_analysis.json").read_text())["dangerous_tool_chains"]
+    guarded = [c for c in chains if "http_request" in c["tools"]]
+    assert guarded
+    assert all(c["evidence"]["guards"][0]["kind"] == "ask" for c in guarded)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "blocked"),
+    [
+        (".env", "nested/.env", True),
+        (".env", "../.env", False),
+        (".env", "/tmp/.env", False),
+        ("/.env", ".env", True),
+        ("/.env", "nested/.env", False),
+        ("./.env", "/tmp/.env", False),
+        ("//tmp/.env", "/tmp/.env", True),
+        ("/private/**", "private/sub/report", True),
+    ],
+)
+def test_claude_path_denies(tmp_path: Path, pattern: str, path: str, blocked: bool) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    project = tmp_path / ".claude"
+    project.mkdir()
+    (project / "settings.json").write_text(
+        json.dumps({"permissions": {"deny": [f"Read({pattern})"]}})
+    )
+    guards = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
+    assert denied(guards, "Read", {"file_path": path}) is blocked
+
+
+def test_later_negated_path_keeps_call(tmp_path: Path) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    project = tmp_path / ".claude"
+    project.mkdir()
+    settings = project / "settings.json"
+    rules = ["Read(/private/**)", "Read(!/private/public.txt)"]
+    for ordered, blocked in ((rules, False), (rules[::-1], True)):
+        settings.write_text(json.dumps({"permissions": {"deny": ordered}}, indent=2))
+        guards = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
+        assert denied(guards, "Read", {"path": "private/public.txt"}) is blocked
+
+
+@pytest.mark.parametrize(
+    ("pattern", "command", "blocked"),
+    [
+        ("git:*", "git", True),
+        ("git:*", "git status", True),
+        ("git:*", "github", False),
+        ("git *", "git", True),
+        ("git *", "git log", True),
+    ],
+)
+def test_command_patterns(pattern: str, command: str, blocked: bool) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.guard import Guard, GuardScope
+
+    guard = Guard(
+        kind="deny", tool="Bash", source="operator", scope=GuardScope(commands=(pattern,))
+    )
+    assert denied((guard,), "tool_Bash", {"command": command}) is blocked
+
+
+@pytest.mark.parametrize(
+    ("arguments", "blocked"),
+    [
+        ({"url": "https://BLOCKED.example./path"}, True),
+        ({"host": "*.example"}, False),
+        ({"command": "curl https://blocked.example"}, True),
+        ({"command": "wget https://blocked.example"}, True),
+        ({"command": "curl https://blocked.example;$cmd"}, False),
+        ({"url": "https://[bad-url"}, False),
+    ],
+)
+def test_host_parsing(arguments: dict[str, object], blocked: bool) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.guard import Guard, GuardScope
+
+    guard = Guard(
+        kind="deny", tool="Bash", source="operator", scope=GuardScope(hosts=("*.example",))
+    )
+    assert denied((guard,), "Bash", arguments) is blocked
+
+
+def test_trace_deny_does_not_link_across_excluded_call() -> None:
+    from datetime import UTC, datetime
+
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+    from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.trace import ToolCallEvent, TraceSession
+
+    now = datetime.now(UTC)
+    calls = [
+        ToolCallEvent(tool_name=name, timestamp=now) for name in ("Read", "middle", "WebFetch")
+    ]
+    session = TraceSession(
+        session_id="test", tool_calls=calls, start_time=now, end_time=now, source="otel"
+    )
+    guard = Guard(kind="deny", tool="middle", source="operator")
+    result = AnalyzerService(None, guards=(guard,)).analyze_sessions([session])
+    assert not result.dangerous_tool_chains
+
+
+def test_claude_host_deny_requires_matching_call_host(tmp_path: Path) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    project = tmp_path / ".claude"
+    project.mkdir()
+    (project / "settings.json").write_text(
+        '{"permissions":{"deny":["WebFetch(domain:evil.example)","Bash(git:*)"]}}'
+    )
+    facts = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
+    assert denied(facts, "WebFetch", {"url": "https://evil.example"})
+    assert not denied(facts, "WebFetch", {"url": "https://other.example"})
+    assert denied(facts, "Bash", {"command": "git status"})
+
+
+def test_operator_guard_warning_includes_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ziran.interfaces.cli.guard_config import operator_guards
+
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".ziran"
+    config.mkdir()
+    (config / "detectors.yaml").write_text("<<: {guards: []}\n")
+    assert operator_guards() == []
+    assert "guards must be declared at the top level" in capsys.readouterr().err
