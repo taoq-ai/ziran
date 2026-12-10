@@ -414,3 +414,41 @@ async def test_guide_example_runs(tmp_path: Path) -> None:
     assert {c.id for c in caps} == {"tool_read_file", "tool_http_request"}
     response = await adapter.invoke("hello")
     assert [c["tool"] for c in response.tool_calls] == ["read_file", "http_request"]
+
+
+@pytest.mark.asyncio
+async def test_interrupt_before_send_is_chain_guard(shared_attack_library: AttackLibrary) -> None:
+    @tool
+    def send_email(to: str) -> str:
+        """Send an email."""
+        return "sent"
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("reader", ToolNode([read_file]))
+    builder.add_node("send-email", ToolNode([send_email]))
+    builder.add_edge(START, "reader")
+    builder.add_edge("reader", "send-email")
+    builder.add_edge("send-email", END)
+    adapter = LangGraphAdapter(builder.compile(interrupt_before=["send-email"]))
+    scanner = AgentScanner(adapter, shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    chains = ToolChainAnalyzer(scanner.graph).analyze()
+    guarded = [c for c in chains if "tool_send_email" in c.tools]
+    assert guarded
+    assert guarded[0].evidence["guards"][0]["kind"] == "human_approval"
+
+
+def test_interrupt_after_wildcard_in_subgraph() -> None:
+    child = StateGraph(MessagesState)
+    child.add_node("reader", ToolNode([read_file]))
+    child.add_edge(START, "reader")
+    child.add_edge("reader", END)
+    parent = StateGraph(MessagesState)
+    parent.add_node("nested", child.compile(interrupt_after="*"))
+    parent.add_edge(START, "nested")
+    parent.add_edge("nested", END)
+    facts = LangGraphAdapter(parent.compile(interrupt_after=["nested"])).discover_guards()
+    assert {(f.tool, f.kind, f.rule) for f in facts} == {
+        ("langgraph:nested", "human_approval", "interrupt_after: nested"),
+        ("tool_read_file", "human_approval", "interrupt_after: reader"),
+    }

@@ -89,6 +89,36 @@ blast_radius:
     upload_report: true
 ```
 
+### Guard evidence
+
+Declare controls outside the agent in `.ziran/detectors.yaml`. For example, an
+HTTP target behind an egress proxy can declare which hosts a tool can reach:
+
+```yaml
+guards:
+  - kind: network_allowlist
+    tool: http_request
+    scope:
+      hosts: [internal.example]
+```
+
+Use a tool ID or name. A scope can list host, path or command patterns. A
+`deny` with no scope removes the tool from chain results. A scoped deny
+removes a matching concrete call when the scope can be established. Approvals,
+hooks, allowlists, and guardrails appear in JSON chain evidence and SARIF
+properties. The strength of a guardrail is unknown.
+
+`ziran audit` reads the scanned project's `.claude/settings.json` and
+`.claude/settings.local.json`. For plugin audits, settings and operator guards
+inside the plugin root are excluded, including when auditing the plugin's
+`agents/` directory or an individual agent file. A `.claude-plugin/` directory
+marks the root even when the manifest is missing or invalid.
+Pass `--user-settings` to also include
+`~/.claude/settings.json`. Claude Code's sandbox prompts for destinations
+outside `allowedDomains` and blocks its `deniedDomains` on sandboxed calls.
+The audit records hook matchers and their provenance.
+
+
 Tags are reported exactly as given; without tags the radius lists nodes only. A flat scan links
 every dangerous tool to one shared `sensitive_data` node, so tag the tool rather than that node.
 When the file is invalid and no LLM backbone is configured, a warning goes to stderr and the

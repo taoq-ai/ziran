@@ -226,7 +226,7 @@ def _chain_result(
     }
     if chain.get("graph_path"):
         properties["graph_path"] = chain["graph_path"]
-    for key in ("agent", "agents"):
+    for key in ("agent", "agents", "guards"):
         if key in evidence:
             properties[key] = evidence[key]
     if radius is not None:
@@ -332,6 +332,10 @@ def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
         }
         if f.agent is not None:
             result["properties"] = {"agent": f.agent, "tools": list(f.tools)}
+        if f.guards:
+            result.setdefault("properties", {})["guards"] = [
+                g.model_dump(mode="json", exclude_none=True) for g in f.guards
+            ]
         if f.atlas:
             result.setdefault("properties", {})["atlas"] = list(f.atlas)
         results.append(result)
@@ -475,6 +479,8 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             }
             if "graph_path" in props:
                 chain["graph_path"] = _array(props["graph_path"], f"results[{i}] graph_path")
+            if "guards" in props:
+                chain["evidence"] = {"guards": _array(props["guards"], f"results[{i}] guards")}
             chains.append(chain)
             continue
         if props.get("needs_review") is True:  # a note: listed, counted in no gate

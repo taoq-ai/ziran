@@ -244,3 +244,62 @@ class TestWiring:
         monkeypatch.setattr(builtins, "__import__", fake_import)
         with pytest.raises(ImportError, match="uv sync --extra openai-agents"):
             load_agent_adapter("openai-agents", str(EXAMPLE))
+
+
+def test_declared_guardrails_and_approval() -> None:
+    from agents import InputGuardrail, OutputGuardrail, ToolInputGuardrail, ToolOutputGuardrail
+
+    def gate(*_args: Any) -> Any:
+        raise AssertionError("extraction must never call a guard")
+
+    @function_tool(
+        needs_approval=gate,
+        tool_input_guardrails=[ToolInputGuardrail(gate)],
+        tool_output_guardrails=[ToolOutputGuardrail(gate)],
+    )
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    guarded = Agent(
+        name="guarded",
+        tools=[send_email],
+        input_guardrails=[InputGuardrail(gate)],
+        output_guardrails=[OutputGuardrail(gate)],
+    )
+    facts = OpenAIAgentsAdapter(guarded).discover_guards()
+    assert {(f.tool, f.kind, f.rule) for f in facts} == {
+        ("openai_agents:guarded", "guardrail", "input_guardrails"),
+        ("openai_agents:guarded", "guardrail", "output_guardrails"),
+        ("tool_send_email", "human_approval", "needs_approval"),
+        ("tool_send_email", "guardrail", "tool_input_guardrails"),
+        ("tool_send_email", "guardrail", "tool_output_guardrails"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("approval", "expected"),
+    [
+        ({}, True),
+        ({"require_approval": "never"}, False),
+        ({"require_approval": "always"}, True),
+        (
+            {
+                "require_approval": {
+                    "always": {"tool_names": ["write"]},
+                    "never": {"tool_names": ["read"]},
+                }
+            },
+            True,
+        ),
+        ({"require_approval": {"never": {"tool_names": ["read"]}}}, False),
+    ],
+)
+def test_hosted_mcp_approval(approval: dict[str, Any], expected: bool) -> None:
+    from agents import HostedMCPTool
+
+    tool = HostedMCPTool(tool_config={"type": "mcp", "server_label": "inventory", **approval})
+    facts = OpenAIAgentsAdapter(Agent(name="host", tools=[tool])).discover_guards()
+    assert [(f.tool, f.kind, f.rule) for f in facts] == (
+        [(f"tool_{tool.name}", "human_approval", "require_approval")] if expected else []
+    )

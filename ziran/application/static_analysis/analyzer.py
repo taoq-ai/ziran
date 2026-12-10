@@ -50,6 +50,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
+    from ziran.domain.entities.guard import Guard
+
 
 @dataclass(frozen=True)
 class StaticFinding:
@@ -64,6 +66,7 @@ class StaticFinding:
     recommendation: str = ""
     agent: str | None = None  # Claude Code agent name; None for Python findings and CC000
     tools: tuple[str, ...] = ()  # verbatim Claude Code tool strings (chain order for CC001)
+    guards: tuple[Guard, ...] = ()
     atlas: tuple[str, ...] = ()  # MITRE ATLAS technique ids (Agent Skills rows, spec 125)
 
 

@@ -394,7 +394,7 @@ class TestAuditCommand:
         assert code == 1
         assert data["files_analyzed"] == 5
         rows = data["findings"]
-        assert all(set(r) == CC_KEYS for r in rows)
+        assert all(set(r) - {"evidence"} == CC_KEYS for r in rows)
         [chain] = [
             r
             for r in rows

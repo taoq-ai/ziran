@@ -50,6 +50,7 @@ from ziran.domain.entities.claude_code import (
     ClaudeCodeSkill,
     claude_code_tool_capability,
 )
+from ziran.domain.entities.guard import Guard
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -89,6 +90,7 @@ def agent_chains(
     typed: bool = False,
     role_overrides: Mapping[str, Iterable[str]] | None = None,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    guards: Iterable[Guard] = (),
 ) -> list[DangerousChain]:
     """Dangerous chains over the agent's declared tool set. No execution.
 
@@ -108,6 +110,7 @@ def agent_chains(
     if not tools:
         return []
     graph = AttackKnowledgeGraph()
+    graph.add_guards(guards)
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     for tool in tools:
         graph.add_capability(tool, claude_code_tool_capability(tool))
@@ -139,12 +142,18 @@ def _audit_agent(
     config: StaticAnalysisConfig,
     typed: bool = False,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    guards: Iterable[Guard] = (),
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
 
     def finding(
-        rule: str, severity: str, message: str, rec: str, tools: tuple[str, ...] = ()
+        rule: str,
+        severity: str,
+        message: str,
+        rec: str,
+        tools: tuple[str, ...] = (),
+        guards: tuple[Guard, ...] = (),
     ) -> StaticFinding:
         return StaticFinding(
             check_id=rule,
@@ -155,6 +164,7 @@ def _audit_agent(
             recommendation=rec,
             agent=agent.name,
             tools=tools,
+            guards=guards,
         )
 
     # SA001 over a virtual file whose line numbers are the real file lines.
@@ -204,7 +214,7 @@ def _audit_agent(
                 _REC_SA007,
             )
         )
-    chains = agent_chains(agent, typed=typed, trifecta_roles=trifecta_roles)
+    chains = agent_chains(agent, typed=typed, trifecta_roles=trifecta_roles, guards=guards)
     findings += [
         finding(
             CHAIN_RULE_ID,
@@ -212,6 +222,7 @@ def _audit_agent(
             f"{label} '{agent.name}': {c.vulnerability_type} via {' -> '.join(c.tools)}",
             _REC_CC001,
             tuple(c.tools),
+            tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
         )
         for c in chains
         if c.vulnerability_type != TRIFECTA
@@ -226,6 +237,7 @@ def _audit_agent(
             f"{', '.join(c.evidence['egress'])}",
             _REC_LT001,
             tuple(c.tools),
+            tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
         )
         for c in chains
         if c.vulnerability_type == TRIFECTA
@@ -239,6 +251,7 @@ def audit_claude_code(
     *,
     typed: bool = False,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    guards: Iterable[Guard] = (),
 ) -> AnalysisReport:
     """Static findings for every agent in *scan*; files_analyzed = scan.files_analyzed.
 
@@ -257,11 +270,12 @@ def audit_claude_code(
         )
         for issue in scan.issues
     ]
+    guards = tuple(guards)
     for agent in scan.agents:
-        findings += _audit_agent(agent, config, typed, trifecta_roles)
+        findings += _audit_agent(agent, config, typed, trifecta_roles, guards)
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
-        rows = _audit_agent(skill, config, typed, trifecta_roles)
+        rows = _audit_agent(skill, config, typed, trifecta_roles, guards)
         for file in skill.bundled:
             if file.kind == "python":
                 rows += python.analyze_file(Path(file.path))

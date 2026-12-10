@@ -18,6 +18,7 @@ import networkx as nx
 from pydantic import ValidationError
 
 from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
+from ziran.domain.entities.guard import Guard
 from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
@@ -96,6 +97,12 @@ class AttackKnowledgeGraph:
         self.trifecta_roles: dict[str, frozenset[str]] = {}
         # data tags and external overrides, from .ziran/detectors.yaml (spec 091)
         self.blast_radius_config = BlastRadiusConfig()
+        self.guards: tuple[Guard, ...] = ()
+
+    def add_guards(self, guards: Iterable[Guard]) -> None:
+        """Store deduplicated guard facts alongside the graph."""
+        self.guards = tuple(dict.fromkeys((*self.guards, *guards)))
+        self._invalidate_cache()
 
     def _invalidate_cache(self) -> None:
         """Mark the cached export state as stale."""
@@ -510,6 +517,10 @@ class AttackKnowledgeGraph:
                 "node_types": self._count_node_types(),
             },
         }
+        if self.guards:
+            state["guards"] = [
+                guard.model_dump(mode="json", exclude_none=True) for guard in self.guards
+            ]
         self._cached_state = state
         return state
 
@@ -565,6 +576,7 @@ class AttackKnowledgeGraph:
         self._invalidate_cache()
         self.graph.clear()
         self._tool_summaries.clear()
+        self.guards = tuple(Guard.model_validate(row) for row in state.get("guards", []))
 
         if "campaign_start" in state:
             self.campaign_start = datetime.fromisoformat(state["campaign_start"])

@@ -92,6 +92,7 @@ With `--format json` (the default), the report is written to `<--out>/trace_anal
 | `dangerous_tool_chains[].risk_level` | `critical`, `high`, `medium` or `low`. |
 | `dangerous_tool_chains[].vulnerability_type` | e.g. `data_exfiltration`, `unrestricted_execution`. |
 | `dangerous_tool_chains[].risk_score` | Float score. |
+| `dangerous_tool_chains[].evidence.guards` | Matching declared guards with their scope and provenance, included when available. |
 | `dangerous_tool_chains[].evidence.sessions[].session_id` | Each session the chain was seen in. |
 | `dangerous_tool_chains[].evidence.sessions[].commands` | Redacted shell commands from that session (may be empty). |
 
@@ -113,6 +114,16 @@ With `--format json` (the default), the report is written to `<--out>/trace_anal
   ]
 }
 ```
+
+## Operator guards
+
+`ziran analyze-traces` reads the top-level `guards` section of
+`.ziran/detectors.yaml` in the current directory. Each entry declares a guard
+kind and tool, with optional scope and rule text. The
+[CLI configuration reference](../reference/cli.md) describes the format.
+An invalid entry is skipped with a warning. A deny whose scope can be proven
+excludes the matching call from chain construction even if the trace shows
+that it ran.
 
 ## Alerting
 

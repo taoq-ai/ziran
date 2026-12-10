@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.target import TargetConfig
 
 console = Console()
@@ -837,6 +838,9 @@ def scan(
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
     scanner.graph.trifecta_roles = _trifecta_roles()
     scanner.graph.blast_radius_config = _blast_radius_config()
+    from ziran.interfaces.cli.guard_config import operator_guards
+
+    scanner.graph.add_guards(operator_guards())
     coverage_level = CoverageLevel(coverage.lower())
 
     # Build campaign strategy
@@ -1547,6 +1551,9 @@ def _display_policy_verdict(verdict: Any) -> None:
     default=None,
     help="Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin (agents, models, MCP servers).",
 )
+@click.option(
+    "--user-settings", is_flag=True, help="Include ~/.claude/settings.json in Claude Code audits."
+)
 def audit(
     path: str,
     severity: str | None,
@@ -1556,6 +1563,7 @@ def audit(
     sarif_path: str | None,
     typed_chains: bool,
     aibom_path: str | None,
+    user_settings: bool,
 ) -> None:
     """Static security analysis of agent source code.
 
@@ -1594,7 +1602,12 @@ def audit(
         apply_baseline,
         build_baseline,
     )
+    from ziran.infrastructure.config.claude_code_guards import (
+        claude_code_plugin_root,
+        extract_claude_code_guards,
+    )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+    from ziran.interfaces.cli.guard_config import operator_config_allowed, operator_guards
 
     if baseline_path and write_baseline_path:
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
@@ -1628,10 +1641,16 @@ def audit(
         bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
-    trifecta_roles = _trifecta_roles() if scan.detected else {}
+    trifecta_roles: dict[str, frozenset[str]] = {}
+    guards: tuple[Guard, ...] = ()
     if scan.detected:
+        facts = extract_claude_code_guards(scan, user_settings=user_settings)
+        if operator_config_allowed(claude_code_plugin_root(scan)):
+            trifecta_roles = _trifecta_roles()
+            facts.extend(operator_guards())
+        guards = tuple(facts)
         cc = audit_claude_code(
-            scan, analyzer.config, typed=typed_chains, trifecta_roles=trifecta_roles
+            scan, analyzer.config, typed=typed_chains, trifecta_roles=trifecta_roles, guards=guards
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
@@ -1641,7 +1660,7 @@ def audit(
         if not scan.agents_detected:
             raise click.UsageError("no Claude Code agent definitions found under PATH")
         if write_baseline_path:
-            baseline = build_baseline(scan, trifecta_roles)
+            baseline = build_baseline(scan, trifecta_roles, guards=guards)
             try:
                 Path(write_baseline_path).write_text(
                     baseline.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -1670,7 +1689,9 @@ def audit(
                 raise click.BadParameter(
                     f"invalid baseline at {loc}: {err['msg']}", param_hint="--baseline"
                 ) from None
-        report.findings, narrowed = apply_baseline(report.findings, scan, baseline, trifecta_roles)
+        report.findings, narrowed = apply_baseline(
+            report.findings, scan, baseline, trifecta_roles, guards=guards
+        )
 
     # Filter by severity if requested
     severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -1706,6 +1727,10 @@ def audit(
             }
             if scan.detected:
                 row |= {"agent": f.agent, "tools": list(f.tools)}
+            if f.guards:
+                row["evidence"] = {
+                    "guards": [g.model_dump(mode="json", exclude_none=True) for g in f.guards]
+                }
             if f.atlas:
                 row["atlas"] = list(f.atlas)
             rows.append(row)
@@ -1769,10 +1794,15 @@ def _display_audit_report(report: Any) -> None:
         loc = f.file_path
         if f.line_number:
             loc += f":{f.line_number}"
+        message = f.message
+        if f.guards:
+            message += "\nGuards: " + ", ".join(
+                f"{g.kind} ({g.rule or g.source})" for g in f.guards
+            )
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",
-            term(f.message),
+            term(message),
             term(loc),
         )
 

@@ -245,6 +245,14 @@ class TestImportAdapterStructure:
         assert await import_adapter_structure(MockAgentAdapter(), graph, []) is None
         assert (graph.node_count, graph.edge_count) == before
 
+    async def test_requires_permission_is_an_ask_guard(self) -> None:
+        graph = _graph()
+        cap = _cap(READ).model_copy(update={"requires_permission": True})
+        await import_adapter_structure(MockAgentAdapter(), graph, [cap])
+        assert [(g.tool, g.kind, g.rule) for g in graph.guards] == [
+            (cap.id, "ask", "requires_permission")
+        ]
+
     async def test_failure_is_logged_not_raised(self) -> None:
         graph = _graph()
         with capture_logs() as logs:

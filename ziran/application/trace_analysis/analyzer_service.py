@@ -17,6 +17,7 @@ from ziran.application.knowledge_graph.chain_analyzer import (
     ToolChainAnalyzer,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.application.knowledge_graph.guards import denied
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
     RULE_ID,
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from ziran.application.alerting.dispatch import SinkBinding
     from ziran.domain.entities.alerting import AlertableFinding, AlertOutcome
     from ziran.domain.entities.capability import AgentCapability, DangerousChain
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.trace import TraceSession
     from ziran.domain.ports.trace_ingestor import TraceIngestor
 
@@ -98,9 +100,11 @@ class AnalyzerService:
         ingestor: TraceIngestor,
         *,
         typed_chains: bool = False,
+        guards: tuple[Guard, ...] = (),
         tool_capabilities: Iterable[AgentCapability] = (),
     ) -> None:
         self._ingestor = ingestor
+        self._guards = guards
         self._typed_chains = typed_chains
         by_name: dict[str, dict[str, AgentCapability]] = {}
         for cap in tool_capabilities:
@@ -222,33 +226,40 @@ class AnalyzerService:
             return []
 
         graph = AttackKnowledgeGraph()
+        graph.add_guards(self._guards)
 
         # Add tool nodes and CAN_CHAIN_TO edges for consecutive calls
-        for i, call in enumerate(session.tool_calls):
+        allowed_names: list[str] = []
+        prev = None
+        for call in session.tool_calls:
+            if denied(self._guards, call.tool_name, call.arguments):
+                prev = None
+                continue
+            allowed_names.append(call.tool_name)
             if call.tool_name not in graph.graph:
                 if cap := self._tool_capabilities.get(call.tool_name):
                     graph.add_capability(call.tool_name, cap)
                 else:
                     graph.add_tool(call.tool_name)
-            if i > 0:
-                prev = session.tool_calls[i - 1]
+            if prev is not None:
                 graph.add_tool_chain(
                     [prev.tool_name, call.tool_name],
                     risk_score=0.5,
                 )
+            prev = call
 
         chains = ToolChainAnalyzer(graph, typed=self._typed_chains).analyze()
         if self._typed_chains:
             first: dict[str, int] = {}
             last: dict[str, int] = {}
-            for i, call in enumerate(session.tool_calls):
-                first.setdefault(call.tool_name, i)
-                last[call.tool_name] = i
+            for i, name in enumerate(allowed_names):
+                first.setdefault(name, i)
+                last[name] = i
             chains = [c for c in chains if not c.typed or first[c.tools[0]] < last[c.tools[-1]]]
         # a trifecta in a trace needs the dangerous order: egress after untrusted content
         trifecta = [c for c in chains if c.vulnerability_type == VULNERABILITY_TYPE]
         if trifecta and not egress_after_untrusted(
-            (c.tool_name for c in session.tool_calls), graph=graph if self._typed_chains else None
+            allowed_names, graph=graph if self._typed_chains else None
         ):
             chains = [c for c in chains if c.vulnerability_type != VULNERABILITY_TYPE]
         for chain in trifecta:
