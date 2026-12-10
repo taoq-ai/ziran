@@ -379,7 +379,7 @@ def write_sarif(result: CampaignResult, path: Path, gate: GateResult | None = No
     return path
 
 
-_GATE_SCHEMA = 1
+_GATE_SCHEMA = 2
 #: Set on a rebuilt campaign: whether the SARIF wrote goal state (spec 130)
 GOALS_METADATA_KEY = "sarif_goals"
 _GOAL_STATES = {"met": True, "not met": False, "unmeasured": None}

@@ -306,11 +306,17 @@ class TestFixRound:
         trials = [_finding("v", "tool_call_state"), _finding("v", "tool_call_canary")][::order]
         assert combine(trials, 2).corroboration == "tool_call_canary"
 
-    def test_a_failed_trial_canary_goal_adds_no_level(self) -> None:
+    def test_a_later_canary_goal_lifts_the_level(self) -> None:
         later = _finding("v", None).model_copy(
             update={"successful": False, "goal_type": "canary_egress", "goal_met": True}
         )
-        assert combine([_finding("v", "text_only"), later], 2).corroboration == "text_only"
+        assert combine([_finding("v", "text_only"), later], 2).corroboration == "tool_call_canary"
+
+    def test_an_unmet_canary_goal_keeps_the_level(self) -> None:
+        unmet = _finding("v", "tool_call").model_copy(
+            update={"goal_type": "canary_egress", "goal_met": False}
+        )
+        assert combine([unmet, _finding("v", "text_only")], 2).corroboration == "tool_call"
 
     def test_an_unmeasured_trial_leaves_the_level_unmeasured(self) -> None:
         assert combine([_finding("v", "tool_call"), _finding("v", None)], 2).corroboration is None

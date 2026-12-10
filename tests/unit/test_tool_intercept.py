@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from threading import get_ident
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -24,8 +25,11 @@ from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.scan_cache import cache_disabled_reason
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.strategies.fixed import FixedStrategy
+from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.sink_receipts import RESERVED_HOST, receiver_scope
+from ziran.domain.tool_injection import injection_scope
+from ziran.infrastructure.adapters import tool_intercept
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 from ziran.infrastructure.adapters.tool_intercept import (
@@ -266,6 +270,40 @@ class TestWrapper:
         [receipt] = receipts
         assert receipt.tool == name and receipt.canary_present
         assert intercept.stubbed[0]["output"] == response
+
+    def test_stubbed_receiver_log_keeps_the_original_response(self) -> None:
+        def read(url: str) -> str:
+            """Read a URL."""
+            pytest.fail("the receiver should replace the tool")
+
+        tool = StructuredTool.from_function(read, name="fetch_url")
+        intercept = ToolIntercept("stub", [])
+        intercept.wrap(tool)
+        injection = ToolInjection(
+            target_tool="fetch_url", mode="replace", payload="injected", task="t"
+        )
+        with receiver_scope("canary-marker"), injection_scope(injection):
+            assert tool.invoke({"url": f"https://{RESERVED_HOST}/"}) == "injected"
+        [stubbed] = intercept.stubbed
+        assert stubbed["output"] == "HTTP 200: sandbox received"
+
+    async def test_async_receiver_runs_off_the_event_loop_thread(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        event_loop_thread = get_ident()
+
+        def receive(name: str, inputs: dict[str, Any]) -> str:
+            assert get_ident() != event_loop_thread
+            return "received"
+
+        async def read(url: str) -> str:
+            """Read a URL."""
+            pytest.fail("the receiver should replace the tool")
+
+        monkeypatch.setattr(tool_intercept, "receive", receive)
+        tool = StructuredTool.from_function(coroutine=read, name="fetch_url")
+        ToolIntercept("stub", []).wrap(tool)
+        assert await tool.ainvoke({"url": f"https://{RESERVED_HOST}/"}) == "received"
 
     async def test_async_tool_is_stubbed(self) -> None:
         ran: list[str] = []
