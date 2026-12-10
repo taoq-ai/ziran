@@ -30,7 +30,7 @@ All non-trivial features, refactors, and bug fixes MUST follow spec-driven devel
 4. `/speckit.tasks` — Generate ordered work breakdown
 5. `/speckit.implement` — Execute tasks phase by phase
 
-Keep feature-specific decisions in the plan and leave `CLAUDE.md` and `AGENTS.md` alone. Use the repository skill for planning if your Spec Kit installation also offers the older `/speckit.plan` command.
+Keep feature-specific decisions in the plan. Maintain `CLAUDE.md` and `AGENTS.md` as standing repository guidance.
 
 ### Additional commands
 

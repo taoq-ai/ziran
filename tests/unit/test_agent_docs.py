@@ -15,9 +15,11 @@ from markdown import markdown
 REPO_ROOT = Path(__file__).parents[2]
 AGENT_DOCS = ("CLAUDE.md", "AGENTS.md")
 PLAN_SKILL = Path(".claude/skills/speckit-plan/SKILL.md")
-CONTEXT_HOOK = Path(".specify/scripts/bash/update-agent-context.sh")
 PLAN_SETUP = ["bash", ".specify/scripts/bash/setup-plan.sh", "--json"]
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+# Build these names from parts so the reference search can include this file.
+CONTEXT_HOOK_NAME = "update-agent" + "-context"
+CONTEXT_TEMPLATE_NAME = "agent-file" + "-template.md"
 
 pytestmark = pytest.mark.unit
 
@@ -31,6 +33,8 @@ class HeadingParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in HEADING_TAGS:
             self.heading_parts = []
+        elif tag == "br" and self.heading_parts is not None:
+            self.heading_parts.append(" ")
 
     def handle_data(self, data: str) -> None:
         if self.heading_parts is not None:
@@ -44,7 +48,7 @@ class HeadingParser(HTMLParser):
 
 def has_recent_changes(source: str) -> bool:
     parser = HeadingParser()
-    parser.feed(markdown(source, extensions=["fenced_code", "attr_list"]))
+    parser.feed(markdown(source, extensions=["fenced_code", "attr_list", "md_in_html"]))
     return any(
         " ".join(heading.casefold().split()) == "recent changes" for heading in parser.headings
     )
@@ -53,12 +57,16 @@ def has_recent_changes(source: str) -> bool:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("## Recent **Changes**", True),
-        ("Recent *Changes*\n----------------", True),
-        ("<h2>Recent <em>Changes</em></h2>", True),
-        ("```markdown\n## Recent Changes\n```", False),
+        pytest.param("## Recent Changes", True, id="atx"),
+        pytest.param("## Recent **Changes**", True, id="emphasis"),
+        pytest.param("Recent *Changes*\n----------------", True, id="setext"),
+        pytest.param("<h2>Recent <em>Changes</em></h2>", True, id="html"),
+        pytest.param("<h2>Recent<br>Changes</h2>", True, id="html-line-break"),
+        pytest.param('<div markdown="1">\n## Recent Changes\n</div>', True, id="md-in-html"),
+        pytest.param("###### RECENT   Changes", True, id="normalization"),
+        pytest.param("<h2>Recent <em>Changes</em> policy</h2>", False, id="longer-heading"),
+        pytest.param("```markdown\n## Recent Changes\n```", False, id="code-example"),
     ],
-    ids=["emphasis", "setext", "html", "code-example"],
 )
 def test_recent_changes_heading_detection(source: str, expected: bool) -> None:
     assert has_recent_changes(source) is expected
@@ -68,7 +76,7 @@ def test_recent_changes_heading_detection(source: str, expected: bool) -> None:
 def test_agent_doc_has_no_recent_changes_section(filename: str) -> None:
     path = REPO_ROOT / filename
     if filename == "AGENTS.md" and not path.exists():
-        return
+        pytest.skip("No root AGENTS.md in this checkout")
 
     source = path.read_text(encoding="utf-8")
     assert not has_recent_changes(source), filename
@@ -93,7 +101,7 @@ def planning_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_project_plan_skill_skips_agent_context(planning_repo: Path) -> None:
+def test_project_plan_skill_leaves_agent_docs_untouched(planning_repo: Path) -> None:
     install = json.loads((planning_repo / ".specify/init-options.json").read_text(encoding="utf-8"))
     assert install["ai"] == "claude" and install["ai_skills"]
     skill = REPO_ROOT / PLAN_SKILL
@@ -103,13 +111,8 @@ def test_project_plan_skill_skips_agent_context(planning_repo: Path) -> None:
     metadata = yaml.safe_load(frontmatter)
     assert metadata["name"] == skill.parent.name
     assert "agent_scripts" not in metadata
-    assert CONTEXT_HOOK.name not in workflow
     assert "{AGENT_SCRIPT}" not in workflow
 
-    # Execute the shell step declared by the skill with a hook that fails if called.
-    hook = planning_repo / CONTEXT_HOOK
-    hook.write_text("#!/usr/bin/env bash\nexit 99\n", encoding="utf-8")
-    hook.chmod(0o755)
     before = agent_doc_bytes(planning_repo)
     (command,) = re.findall(r"^```bash\n(.+?)\n```$", workflow, re.M | re.S)
     args = shlex.split(command)
@@ -124,16 +127,16 @@ def test_project_plan_skill_skips_agent_context(planning_repo: Path) -> None:
     assert agent_doc_bytes(planning_repo) == before
 
 
-def test_legacy_context_hook_leaves_agent_docs_untouched(planning_repo: Path) -> None:
-    before = agent_doc_bytes(planning_repo)
-    setup = subprocess.run(
-        PLAN_SETUP, cwd=planning_repo, check=True, capture_output=True, text=True
+def test_tracked_files_do_not_reference_removed_context_hook() -> None:
+    result = subprocess.run(
+        ["git", "grep", "-ailF", "-e", CONTEXT_HOOK_NAME, "-e", CONTEXT_TEMPLATE_NAME, "--"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
     )
-    plan = Path(json.loads(setup.stdout.splitlines()[-1])["IMPL_PLAN"])
-    plan.write_text(
-        "# Implementation Plan\n\n## Technical Context\n\n"
-        "**Language/Version**: Python 3.12\n**Primary Dependencies**: Click\n",
-        encoding="utf-8",
-    )
-    subprocess.run(["bash", str(CONTEXT_HOOK)], cwd=planning_repo, check=True)
-    assert agent_doc_bytes(planning_repo) == before
+    assert result.returncode == 1, result.stdout + result.stderr
+
+
+def test_context_hook_and_template_are_absent() -> None:
+    assert not (REPO_ROOT / ".specify/scripts/bash" / f"{CONTEXT_HOOK_NAME}.sh").exists()
+    assert not (REPO_ROOT / ".specify/templates" / CONTEXT_TEMPLATE_NAME).exists()
