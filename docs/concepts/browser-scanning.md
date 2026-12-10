@@ -34,7 +34,8 @@ DOM mode is less precise — it cannot observe tool calls or token counts — bu
 ## Configuration
 
 Follow the [browser agents guide](../guides/browser-agents.md#step-1-create-a-target-config)
-to configure the browser target.
+to configure the browser target. If auto-detection picks the wrong endpoint, see
+[Explicit API endpoint](../guides/browser-agents.md#explicit-api-endpoint).
 
 ## Smart UI Auto-Discovery
 
