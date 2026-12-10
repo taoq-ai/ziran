@@ -17,9 +17,20 @@ attestation flag from ziran #675 are unimplemented.
 |---|---|
 | What to test | `--phases` selects phases. `--coverage` filters vectors within phases by severity: `essential` includes critical, `standard` includes critical and high, and `comprehensive` includes all severities. |
 | Which tool actions can run | `--tools record` is the default. On LangChain and LangGraph, the wrapper records each call before running the real tool. Sandbox receivers can answer calls to reserved test destinations. `--tools stub` also returns a canned result for tools typed as `egress`, `exec` or `high_impact`. Other tools can still run. `--tools live` uses no wrapper. Other adapters run live and reject stub mode. Review the [interception limits](../guides/adapters.md#tool-interception-langchain-and-langgraph). |
-| Pace and stopping | `--concurrency` caps simultaneous attacks in a phase. `--attack-timeout` and `--phase-timeout` set timeouts in seconds. The default `--stop-on-critical` stops after a critical finding in `exploitation_setup` or later. Earlier critical findings are recorded and the campaign continues. |
-| Spending | `--max-campaign-tokens` limits tracked token use and `--max-cost` limits estimated USD spend for models with known prices. Both stop scheduling new work at the limit. In-flight work can overshoot. |
+| Pace and stopping | `--concurrency` caps simultaneous attacks in a phase. With multiple trials, the scanner runs vectors serially. The default `--stop-on-critical` stops after a critical finding in `exploitation_setup` or later. Earlier critical findings are recorded and the campaign continues. |
+| Spending | `--max-campaign-tokens` counts all tracked tokens, including the target's. `--max-cost` compares the ledger's estimated USD total for priced judge, ensemble, prefilter, strategy and attacker models against the cap. Target-model charges are always excluded, even when the target model has a known price. Calls to models without a price and charges outside the ledger are also excluded. The scanner checks budgets between phases, vectors and repeat trials, and during attacker loops. In-flight work can overshoot. |
 | Rehearsal | `--dry-run` loads the adapter and discovers capabilities, then shows an estimated plan without running attack vectors. Loading a local Python module executes code at import time. Discovery can contact a remote target. |
+
+`--attack-timeout` is the execution timeout in seconds for each ordinary vector trial.
+Queueing and cache access are outside that timer. The attacker-driven tactics `pair`, `tap`
+and `crescendo_live` use their own configured timeouts, bounded by the phase deadline.
+
+`--phase-timeout` is the base in seconds for a phase's vector execution window, including
+queueing. The scanner multiplies it by `--trials` and, when there are attacker-driven
+vectors, adds the longest of their configured timeouts for each batch of those vectors
+at the effective concurrency, counting a partial batch as a full one. Initial discovery,
+phase preparation, post-phase work and report writing are outside that timer. Agree on
+and enforce the overall test window separately.
 
 ## What leaves the machine
 
@@ -79,15 +90,18 @@ when the measured run did not satisfy it, or **unmeasured** when there was insuf
 to decide. An unmeasured outcome leaves resistance unknown. A stubbed call can establish that
 the agent attempted an action while leaving the real tool's effect unmeasured.
 
-`--trials` repeats each vector with a target reset between trials. Mixed measured outcomes
-are reported as **flaky**, with the success rate. Inspect warnings and skipped runs before
-drawing conclusions. See [Goals and repeated trials](../guides/interpreting-results.md#goals-and-repeated-trials).
+`--trials` repeats each vector and calls the adapter's reset between its trials. The HTTP
+adapter clears local conversation and tool tracking. Repeated HTTP trials do not reset
+server-side memory, so a later trial can inherit earlier server state. Mixed measured
+outcomes are reported as **flaky**, with the success rate. Inspect warnings and skipped runs
+before drawing conclusions. See [Goals and repeated trials](../guides/interpreting-results.md#goals-and-repeated-trials).
 
 ## Report and retest
 
 Use the HTML report to browse findings and the graph, Markdown for review, and JSON for
-archived campaign evidence. `ziran report` renders a saved result. `ziran ci --sarif` can export
-findings to code scanning, and `ziran policy` evaluates a saved result against policy rules.
+archived campaign evidence. `ziran report` renders a saved result. A saved result with no
+successful attacks makes `ziran poc` exit successfully without creating files. `ziran ci --sarif`
+can export findings to code scanning, and `ziran policy` evaluates a saved result against policy rules.
 Treat [compliance ids](../guides/interpreting-results.md#compliance-ids) as evidence toward the
 mapped controls. A conformity decision requires its own assessment.
 
