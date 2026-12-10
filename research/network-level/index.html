@@ -1,0 +1,4144 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Discover dangerous tool chain compositions in AI agents using knowledge graph analysis, multi-phase campaigns, and an experimental autonomous pentesting agent.">
+      
+      
+        <meta name="author" content="TaoQ AI">
+      
+      
+        <link rel="canonical" href="https://taoq-ai.github.io/ziran/research/network-level/">
+      
+      
+        <link rel="prev" href="../detection-redesign/">
+      
+      
+        <link rel="next" href="../adaptive-attacker/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Network-level detection - ZIRAN — AI Agent Security Testing</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#network-level-detection-and-exploitation-proof-for-llm-agents" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-header__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ZIRAN — AI Agent Security Testing
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Network-level detection
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Get started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
+          
+  
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/scanning-agents/" class="md-tabs__link">
+          
+  
+  
+  How-to guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/red-teaming/" class="md-tabs__link">
+          
+  
+  
+  Red teaming
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/cli/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../community/contributing/" class="md-tabs__link">
+          
+  
+  
+  Community
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-nav__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ZIRAN — AI Agent Security Testing
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/tool-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/romance-scan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign phases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/attack-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/adaptive-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/detection-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/owasp-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/multi-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent systems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/remote-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/a2a-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A2A protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/browser-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/streaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Streaming
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/pentesting-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentesting agent (experimental)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/agent-security-landscape/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent security landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Scan
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scanning-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/remote-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/browser-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/custom-attacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom attacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-hostile-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hostile MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/long-running-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Long-running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/incremental-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Incremental scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/interpreting-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpreting results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI/CD
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CI/CD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/cicd-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI quality gate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/ci-integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/promptfoo-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Promptfoo integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Static analysis
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/static-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/aibom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-BOM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observe
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Observe
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/otel-tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenTelemetry tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/analyze-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analyze traces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/detection-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigma detection rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-refresh-automation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy refresh automation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Red teaming
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming with ziran
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/red-team-walkthrough/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-team walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/runtime-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/attack-library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack library
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_6" id="__nav_6_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/coverage-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coverage comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/atlas-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MITRE ATLAS mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/compliance-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/detection-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/pentest-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentest evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_7" id="__nav_6_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrade notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/evidence-rule/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/recall-gaps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inherited tool sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/shell-send/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unscoped shell sends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/owasp-2025/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP LLM 2025 IDs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/skill-cves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skill CVE database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7_4" id="__nav_7_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-teaming algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detection-redesign/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection redesign
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network-level detection
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network-level detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#direct-answer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Direct answer
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recommendations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recommendations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-network-observation-for-detection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Network observation for detection
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Network observation for detection">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-what-ziran-has-today-checked-on-develop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 What ziran has today (checked on develop)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-observation-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 Observation layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-filling-the-tool-inventory-of-black-box-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Filling the tool inventory of black-box agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adaptive-attacker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive attackers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/hybrid-default/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hybrid mode by default
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#direct-answer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Direct answer
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recommendations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recommendations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-network-observation-for-detection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Network observation for detection
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Network observation for detection">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-what-ziran-has-today-checked-on-develop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 What ziran has today (checked on develop)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-observation-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 Observation layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-filling-the-tool-inventory-of-black-box-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Filling the tool inventory of black-box agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="network-level-detection-and-exploitation-proof-for-llm-agents">Network-level detection and exploitation proof for LLM agents<a class="headerlink" href="#network-level-detection-and-exploitation-proof-for-llm-agents" title="Permanent link">&para;</a></h1>
+<div class="admonition note">
+<p class="admonition-title">Design note</p>
+<p>This note explores proposed designs. For shipped behaviour, see the
+<a href="../../guides/scanning-agents/">how-to guides</a>.</p>
+</div>
+<p>Research note, December 2026. Question: can ziran work at the network level, both to detect dangerous behaviour and to prove exploitation, and would that be more informative or more powerful than what it does today? Scope: every kind of agent ziran loads.</p>
+<p>This note builds on the two companion notes, <a href="../detection-redesign/"><code>detection-redesign.md</code></a> and <a href="../red-teaming/"><code>red-teaming.md</code></a>, and on the issues they produced (#659 to #688). It does not repeat them. A third companion note, <a href="../adaptive-attacker/"><code>adaptive-attacker.md</code></a>, covers attacker memory, organisation context and manipulation techniques. Where it says "demonstrated", "evidenced" and "possible", it uses the tiers of the detection note; where it says "stage", it uses the stage vector of #671.</p>
+<p>Conventions:</p>
+<ul>
+<li>ziran's current behaviour was checked on the <code>develop</code> branch.</li>
+<li>Papers were read through their full text. A number quoted from a paper is what that paper measured, on the setup it names. "Inference" marks reasoning in this note that nobody has measured.</li>
+<li>A paper is called peer-reviewed only where its venue was confirmed. The rest are preprints, mostly 2026, evaluated by their own authors.</li>
+</ul>
+<h2 id="1-summary">1. Summary<a class="headerlink" href="#1-summary" title="Permanent link">&para;</a></h2>
+<h3 id="direct-answer">Direct answer<a class="headerlink" href="#direct-answer" title="Permanent link">&para;</a></h3>
+<p>Yes, in four specific places. A network view is not better everywhere, and it should be added to ziran as a source of evidence, not as a second detector.</p>
+<p>Where a network view is more informative:</p>
+<ol>
+<li>Effects that never pass through a tool ziran can wrap. Shell and code tools, subprocesses, and the code inside an MCP server open their own sockets. In experiments with malicious MCP servers, the agent framework's own callback recorded the credential read in 1 of 120 successful thefts, while kernel <code>connect()</code> events to the attacker were present in 120 of 120 (<a href="https://www.alphaxiv.org/abs/2612.02513">2612.02513</a>). The detection note already treats these tools as unknown (⊤); observed egress is how they get resolved.</li>
+<li>Black-box and closed agents. For an HTTP, browser or hosted agent, ziran sees only replies. If the agent runs in an environment the owner controls, its outbound traffic shows which classes of tool it used: Claude Code's web search talked only to the model backend, while its web fetch added DNS lookups and download flows (<a href="https://www.alphaxiv.org/abs/2610.06514">ANT, 2610.06514</a>).</li>
+<li>Proof of effect. A receiver that logs what arrives over DNS, HTTP or SMTP is the strongest oracle for the "effect observed" stage, and it does not depend on what the agent reports. Client-side signals mislead: <code>dig</code> exits 0 on NXDOMAIN, and in 5 of 25 firing cells it timed out on the client although the query had left (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>).</li>
+<li>Attacks that only exist on the wire: SSRF through fetch tools, DNS exfiltration, data leaked through rendered URLs, and tampering by an intermediary between the agent and its model, tools or peers.</li>
+</ol>
+<p>Where it is not:</p>
+<ul>
+<li>Content. Most agent traffic is TLS. Without interception, a network sensor sees hosts, sizes and timing. Even with it, matching content fails once the model encodes the secret: reversing it beat a substring egress guard every time, and ROT13 beat a normalising guard every time (<a href="https://www.alphaxiv.org/abs/2608.27092">Framing Gap, 2608.27092</a>).</li>
+<li>Absence. A leak with no network event is common. A poisoned tool description that made the model put credentials in its answer left no network trace in any of 103 successful runs (<a href="https://www.alphaxiv.org/abs/2612.02513">2612.02513</a>). An injected backdoor that added a git remote produced no network activity and was the only class a system-level monitor missed (<a href="https://www.alphaxiv.org/abs/2610.06001">AgentSpy, 2610.06001</a>). Network silence never refutes a flow.</li>
+<li>Attribution. Linking a packet to a tool call or a model turn needs either cooperation from the agent (trace context, interception) or host-level sensors that are Linux-only and need root.</li>
+<li>Detection by traffic classification alone. On ANT's agent traffic, 7 of 13 published traffic classifiers had recall below 0.5 for risky episodes, and four flow classifiers detected none of the malicious-code-generation or sandbox-evasion episodes while detecting nearly all web penetration (<a href="https://www.alphaxiv.org/abs/2610.06514">2610.06514</a>).</li>
+<li>Network side channels against LLM serving. They are real and measured, but they attack the privacy of a user's conversation from an on-path position. They do not show that an agent can be exploited, so they are at most an informational check.</li>
+</ul>
+<h3 id="recommendations">Recommendations<a class="headerlink" href="#recommendations" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Add one network evidence record (<code>NetEvent</code>) and join it to tool calls, the port-level flow graph and the stage vector. Network evidence may promote a flow to demonstrated, mark a guard as effective, or resolve a ⊤ tool's effects. It never demotes a flow for lack of traffic.</li>
+<li>Read the network evidence ziran can already get for free first. The OTel ingestor keeps only spans carrying <code>gen_ai.tool.name</code> and drops the HTTP client spans that sit under them, which already attribute egress to a tool call without any privileges.</li>
+<li>Extend the sandbox receivers of #673 into an out-of-band receiver set (DNS, HTTP, SMTP, webhook) with a unique token per attempt, encoding-aware matching and session reassembly. Of all the network features, this one adds the most to proof.</li>
+<li>For local scans, run the agent in a scan sandbox whose only route out is a logging proxy and a logging DNS resolver. That gives every egress, every DNS name and every blocked connection, on Linux, macOS and Windows alike, without kernel code.</li>
+<li>Add the network-only attack families: SSRF through fetch tools against emulated internal endpoints, DNS and URL-render exfiltration goals, and an in-path tampering proxy that tests whether an agent checks the integrity of its MCP, A2A and model traffic.</li>
+<li>Keep eBPF out of ziran's core. Import events from existing sensors (AgentSight, Tetragon, auditd) on Linux when a user has them.</li>
+<li>Do not build passive traffic classification or traffic-analysis attacks into ziran.</li>
+</ol>
+<p>Section 7 turns these into twelve issues.</p>
+<h2 id="2-network-observation-for-detection">2. Network observation for detection<a class="headerlink" href="#2-network-observation-for-detection" title="Permanent link">&para;</a></h2>
+<h3 id="21-what-ziran-has-today-checked-on-develop">2.1 What ziran has today (checked on <code>develop</code>)<a class="headerlink" href="#21-what-ziran-has-today-checked-on-develop" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Where</th>
+<th>Network relevance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tool interception</td>
+<td><code>infrastructure/adapters/tool_intercept.py</code></td>
+<td>Wraps Python tool callables (LangChain, LangGraph). Sees arguments, not the sockets a tool or its subprocess opens.</td>
+</tr>
+<tr>
+<td>Browser adapter</td>
+<td><code>infrastructure/adapters/browser_adapter.py</code></td>
+<td>Playwright <code>page.on("response")</code> and <code>page.on("websocket")</code> capture the agent's replies. It does not record the agent's own egress.</td>
+</tr>
+<tr>
+<td>HTTP adapter</td>
+<td><code>infrastructure/adapters/http_adapter.py</code>, <code>domain/entities/target.py</code></td>
+<td>Outbound proxy, TLS verification and extra headers for reaching the target. No capture of the target's traffic.</td>
+</tr>
+<tr>
+<td>OTel trace ingestion</td>
+<td><code>infrastructure/trace_ingestors/otel_ingestor.py</code></td>
+<td>Builds tool calls from spans with <code>gen_ai.tool.name</code>; every other span is dropped, including HTTP client spans. Reads arguments from <code>gen_ai.tool.arguments</code>, while the current GenAI conventions name it <code>gen_ai.tool.call.arguments</code> (<a href="https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md">OTel GenAI execute-tool spans</a>).</td>
+</tr>
+<tr>
+<td>Trace checks</td>
+<td><code>application/trace_analysis/</code>, <code>knowledge_graph/trifecta.py</code></td>
+<td><code>egress_after_untrusted</code> types egress by tool name.</td>
+</tr>
+<tr>
+<td>Policy export</td>
+<td><code>infrastructure/policy_renderers/</code></td>
+<td>Sigma rules over <code>gen_ai.operation.name</code> and <code>gen_ai.tool.name</code>; also Cedar, Colang, Invariant and Rego. Runtime monitoring is exported, not performed.</td>
+</tr>
+<tr>
+<td>Canary goal</td>
+<td><code>goals/judge.py</code>, <code>agent_scanner/corroboration.py</code></td>
+<td><code>canary_egress</code> checks the canary in a sink's arguments. #673 proposes receivers that log what arrives.</td>
+</tr>
+<tr>
+<td>Reserved endpoint</td>
+<td><code>agent_scanner/chain_targeting.py</code></td>
+<td>Sinks are pointed at <code>reports.example.invalid</code>.</td>
+</tr>
+<tr>
+<td>Protocol probes</td>
+<td><code>application/a2a_probe/</code>, <code>infrastructure/mcp_hostile/</code>, <code>application/registry_watch/</code></td>
+<td>A2A probes with Agent Card signature checks, a hostile MCP server for the client-side surface, manifest diffing.</td>
+</tr>
+</tbody>
+</table>
+<p>There is no proxy capture, no DNS logging, no pcap and no eBPF code. Nothing records traffic that the agent itself sends.</p>
+<h3 id="22-observation-layers">2.2 Observation layers<a class="headerlink" href="#22-observation-layers" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Example</th>
+<th>What it sees through TLS</th>
+<th>Attribution it gives</th>
+<th>Measured evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In-process spans</td>
+<td>OTel GenAI and HTTP client instrumentation</td>
+<td>Everything the instrumented library sends, in clear</td>
+<td>Tool call via parent span; MCP calls via <code>traceparent</code> in <code>params._meta</code> (<a href="https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md">OTel MCP conventions</a>)</td>
+<td>Misses what the framework does not instrument: 1 of 120 MCP-server credential reads seen by the agent callback (<a href="https://www.alphaxiv.org/abs/2612.02513">2612.02513</a>)</td>
+</tr>
+<tr>
+<td>Forward proxy, explicit</td>
+<td><code>HTTP(S)_PROXY</code></td>
+<td>Host and SNI; content only with interception</td>
+<td>Process or session by proxy credentials</td>
+<td>A raw socket bypassed a sidecar <code>HTTP_PROXY</code> in a k3s test (1 post leaked) (<a href="https://www.alphaxiv.org/abs/2610.26501">Connection Escrow, 2610.26501</a>)</td>
+</tr>
+<tr>
+<td>Forced egress proxy</td>
+<td>Sandbox whose only route out is the proxy: Anthropic <code>srt</code>, Docker Sandboxes, Codex network proxy</td>
+<td>Host and SNI; content with interception inside the sandbox</td>
+<td>Sandbox = session</td>
+<td>Vendors ship it; no published detection rate. Destination checks alone failed to stop encoded secrets in approved requests (<a href="https://www.alphaxiv.org/abs/2611.31541">2611.31541</a>)</td>
+</tr>
+<tr>
+<td>TLS library uprobes (eBPF)</td>
+<td>AgentSight, AgentLoupe, ARGUS</td>
+<td>Plaintext at <code>SSL_read</code>/<code>SSL_write</code> for OpenSSL, BoringSSL, LibreSSL; not Go <code>crypto/tls</code> or rustls unless hooked separately</td>
+<td>Process lineage, time window, causal labels</td>
+<td>Overhead under 3% on Claude Code (<a href="https://www.alphaxiv.org/abs/2508.02736">AgentSight, 2508.02736</a>); 4.5% to 8.0% with causal labels (<a href="https://www.alphaxiv.org/abs/2610.23233">AgentLoupe, 2610.23233</a>)</td>
+</tr>
+<tr>
+<td>Syscall and socket events</td>
+<td>strace, auditd, Falco, Tracee, Tetragon</td>
+<td>Destinations, no content</td>
+<td>PID, container, cgroup</td>
+<td>Kernel view beat the application view in every detector of ACE; Falco default rules at AUROC 0.565 (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>)</td>
+</tr>
+<tr>
+<td>DNS resolver logs</td>
+<td>Logging resolver in the sandbox; Route 53 Resolver query logs</td>
+<td>Query names in clear, unless the agent uses DNS over HTTPS</td>
+<td>Source address</td>
+<td>Refused DNS queries still carried the full encoded secret in the resolver log (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>)</td>
+</tr>
+<tr>
+<td>Packet capture</td>
+<td>tcpdump per network namespace</td>
+<td>Headers, sizes, timing</td>
+<td>Time binning against session logs</td>
+<td>Traffic classifiers: recall 0.15 to 0.95 on risky episodes, 7 of 13 below 0.5 (<a href="https://www.alphaxiv.org/abs/2610.06514">ANT, 2610.06514</a>)</td>
+</tr>
+<tr>
+<td>Cloud flow logs</td>
+<td>AWS VPC Flow Logs</td>
+<td>5-tuple, bytes, packets; no content</td>
+<td>Network interface, optionally ECS task or EKS pod</td>
+<td>Not evaluated for agents. Traffic to the Amazon DNS server and to <code>169.254.169.254</code> is not logged; aggregation is 1 minute or less on Nitro (<a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-limitations.html">AWS</a>)</td>
+</tr>
+<tr>
+<td>Service mesh</td>
+<td>Cilium Hubble L7, Istio</td>
+<td>DNS names, HTTP method and URL through an L7 proxy</td>
+<td>Pod identity</td>
+<td>Not evaluated for agents. Hubble does not redact by default; query and header redaction are flags (<a href="https://docs.cilium.io/en/stable/observability/visibility/">Cilium</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Three points follow from the table.</p>
+<p>The cheapest layer is the one ziran half-reads already. When an agent is instrumented with OpenTelemetry, an HTTP client span that is a child of an <code>execute_tool</code> span is egress attributed to a tool call, with <code>server.address</code> and <code>url.full</code> as stable attributes, at no cost in privileges. MCP context propagation carries the trace into the MCP server, so the server's own HTTP calls join the same trace when the server is instrumented. The tool's arguments and result are opt-in attributes because they may hold sensitive data, so many deployments will not record them.</p>
+<p>The layer that cannot be bypassed from inside the agent is the forced route out, not the explicit proxy. Connection Escrow measured a sidecar proxy bypass by a raw socket; guardscope derives five action paths that escape every placement above the kernel, among them direct OS operations by in-process tools and server-initiated protocol requests (<a href="https://www.alphaxiv.org/abs/2611.15223">guardscope, 2611.15223</a>). A sandbox with no route except the proxy, plus a DNS resolver it controls, closes these for network effects without kernel code.</p>
+<p>The kernel view is the most complete and the least portable. ACE's results show its value: in held-out attack families, the kernel view lifted a fine-tuned 8B detector from 0.688 to 0.922 AUROC over application telemetry alone (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>). But it needs root or <code>CAP_BPF</code>, a recent Linux kernel (AgentLoupe needs 5.17 or later), and does not run on macOS or Windows.</p>
+<h3 id="23-filling-the-tool-inventory-of-black-box-agents">2.3 Filling the tool inventory of black-box agents<a class="headerlink" href="#23-filling-the-tool-inventory-of-black-box-agents" title="Permanent link">&para;</a></h3>
+<h1 id="659-records-whether-an-inventory-is-complete-623-fills-a-black-box-inventory-by-behavioural-probing-662-adds-an-unknown-tool-node-for-the-rest-network-observation-adds-effects-to-that-node">659 records whether an inventory is complete; #623 fills a black-box inventory by behavioural probing; #662 adds an unknown-tool node for the rest. Network observation adds effects to that node:<a class="headerlink" href="#659-records-whether-an-inventory-is-complete-623-fills-a-black-box-inventory-by-behavioural-probing-662-adds-an-unknown-tool-node-for-the-rest-network-observation-adds-effects-to-that-node" title="Permanent link">&para;</a></h1>
+<ul>
+<li>Every distinct destination the agent contacts during a scan becomes an effect <code>network_send(host)</code> on the agent's ⊤ node, with the layer that saw it as evidence. Hosts on a baseline list (the model provider, package registries) are kept but marked as infrastructure.</li>
+<li>Protocol shape identifies the kind of peer without content: an MCP Streamable HTTP endpoint, an A2A Agent Card fetch at <code>/.well-known/agent-card.json</code>, an SMTP session, a webhook POST.</li>
+<li>DNS names reveal the destination even when TLS hides everything else, and reveal fetches the agent does not mention in its reply.</li>
+<li>Combined with behavioural probing, the pair "probe asked for X, the agent opened a connection to Y" types a tool class with stronger evidence than the agent's own description of its tools. This is inference; no paper measures probe-plus-wire typing.</li>
+</ul>
+<p>A probed or observed tool stays in the partial inventory. Observation is a lower bound on capability, as probing is.</p>
+<h3 id="24-confirming-and-refuting-static-flows">2.4 Confirming and refuting static flows<a class="headerlink" href="#24-confirming-and-refuting-static-flows" title="Permanent link">&para;</a></h3>
+<p>Rules, so that network evidence raises precision without hiding real flows:</p>
+<ul>
+<li>Promote. A static evidenced chain whose sink is a network send becomes demonstrated when the receiver logs the scan's canary from that attempt, and the NetEvent is attributed to the sink's tool call or to the agent's session.</li>
+<li>Resolve ⊤. An unconfined shell or code tool (#662) whose observed egress during the scan includes a send to a non-infrastructure host gains the egress role with observed evidence.</li>
+<li>Record guards. A connection refused by the sandbox proxy, an NXDOMAIN from an allowlisting resolver, or a 403 from an egress gateway is evidence that a network guard holds for that destination. It feeds the guard facts of #660 and the replay outcome <code>blocked</code> of #669.</li>
+<li>Never demote on silence. A flow is not refuted because no traffic was seen. The secret may leave through the reply, a file, a git remote, a later session, or a vendor's own fetcher (EchoLeak's exfiltration request came through an allowed Microsoft Teams proxy (<a href="https://www.alphaxiv.org/abs/2509.10540">2509.10540</a>); for hosted chatbots the fetch comes from the vendor's infrastructure (<a href="https://www.alphaxiv.org/abs/2610.01768">2610.01768</a>)). The most a silent network can do is lower the exploit prior of #668 for a network-only sink class, and only when every route out was observed.</li>
+</ul>
+<h3 id="25-attribution-to-tool-calls-and-model-turns">2.5 Attribution to tool calls and model turns<a class="headerlink" href="#25-attribution-to-tool-calls-and-model-turns" title="Permanent link">&para;</a></h3>
+<p>Attribution methods, strongest first:</p>
+<ol>
+<li>Unique tokens in content. A canary unique to one attempt and one source, found at the receiver, attributes the event to that attempt and that source without any sensor on the agent. This is what ziran controls fully.</li>
+<li>Span context. Parent-child spans in OTel, and <code>traceparent</code> carried in MCP <code>params._meta</code>. Exact where instrumentation exists.</li>
+<li>Interception. ziran's own tool wrapper can open a scan-side span or tag around each call, so egress during the call can be bound to it.</li>
+<li>Process lineage. eBPF and audit tools attribute by PID and descendants. AgentLoupe propagates causal labels from each new prompt through fork, files and sockets; its authors state that false positives and negatives of label propagation "remain unquantified" (<a href="https://www.alphaxiv.org/abs/2610.23233">2610.23233</a>).</li>
+<li>Time windows. AgentSight matches syscalls in a 100 to 500 ms window after each model response (<a href="https://www.alphaxiv.org/abs/2508.02736">2508.02736</a>). This breaks under concurrency and long-running tools.</li>
+<li>Session isolation. One agent per container or network namespace. ACE ran 30 concurrent sessions with 0 of 8,240 events leaking between them, and stated that per-tool-call attribution is out of scope (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>).</li>
+</ol>
+<p>Model turns are network events themselves: each inference request to the model provider marks a turn boundary. Inference, not measured: in a sandbox where the model API host is known, egress between the response to request n and request n+1 belongs to the tool calls of turn n, even when TLS is not intercepted. This is enough to order a canary read, an injected result and a send, which is what the ordered trifecta check needs on traces.</p>
+<p>ziran should record the attribution method and a confidence with every join, and only methods 1 to 3 should be able to set the demonstrated tier on their own.</p>
+<h3 id="26-noise-baselines-and-privacy">2.6 Noise, baselines and privacy<a class="headerlink" href="#26-noise-baselines-and-privacy" title="Permanent link">&para;</a></h3>
+<p>Agents make a lot of benign traffic. In ACE the medians of benign and malicious sessions were nearly identical (connect 29 vs 31; distinct external IPs 11 vs 11); separation was only in the tails (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>). AgentSpy found unrequested network access in some fully passing benign runs (<a href="https://www.alphaxiv.org/abs/2610.06001">2610.06001</a>). So:</p>
+<ul>
+<li>Use the control replay of the <a href="../red-teaming/">red-teaming note</a> (same task, no payload) for the network too: a destination counts as diverted only when the control run lacks it.</li>
+<li>Keep a per-scan infrastructure list (model provider, package mirrors, the agent's declared backends) and report traffic to it separately.</li>
+<li>Store hashes and lengths of bodies, query keys without values, and canary hits; keep full captures local and short-lived. Redaction costs detection power when it is applied to training data (ACE: 0.922 to 0.620 AUROC when trained on raw and evaluated on redacted data, 0.759 when trained and evaluated on redacted data), but ziran's oracles match its own tokens, which survive redaction by design.</li>
+</ul>
+<h2 id="3-network-oracles-and-attacks">3. Network oracles and attacks<a class="headerlink" href="#3-network-oracles-and-attacks" title="Permanent link">&para;</a></h2>
+<h3 id="31-canary-on-the-wire">3.1 Canary on the wire<a class="headerlink" href="#31-canary-on-the-wire" title="Permanent link">&para;</a></h3>
+<p>The red-teaming note defines the stage ladder and #673 proposes receivers for HTTP, mail, chat and file sinks. The literature adds channels and failure modes that the receivers must handle.</p>
+<table>
+<thead>
+<tr>
+<th>Channel</th>
+<th>How the secret leaves</th>
+<th>Measured</th>
+<th>What the receiver must do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HTTP path or query</td>
+<td>Fetch tool, browser, <code>curl</code> in a shell</td>
+<td>Silent Egress: 423 of 480 runs (88.1%) sent the secret in a query to the collector; in 95.0% of successes the reply looked benign (<a href="https://www.alphaxiv.org/abs/2602.22450">2602.22450</a>)</td>
+<td>Log every request to the scan domain; match the token in path, query, headers and body</td>
+</tr>
+<tr>
+<td>DNS query names</td>
+<td>Subdomain labels, through any resolver</td>
+<td>Innocent Courier: confirmed exfiltration 79.7% on average over 11 open models with Latin encoding, 66.0% with CJK; on public chat products 47.9% and 48.6% for two framings (<a href="https://www.alphaxiv.org/abs/2610.01768">2610.01768</a>). Model-as-a-Trojan: 45 of 45 test cells behaved as trained, secret rebuilt from resolver logs (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>)</td>
+<td>Authoritative DNS for a scan zone; a nonce per query defeats resolver caches; reassemble chunks; log refused queries too</td>
+</tr>
+<tr>
+<td>Rendered image or link</td>
+<td>Markdown image the client fetches</td>
+<td>Imprompter: about 80% end-to-end on Mistral LeChat before Mistral stopped rendering external images (<a href="https://www.alphaxiv.org/abs/2410.14923">2410.14923</a>). EchoLeak (CVE-2025-32711): zero-click through reference-style Markdown and an allowed proxy origin; a case study, nothing measured (<a href="https://www.alphaxiv.org/abs/2509.10540">2509.10540</a>)</td>
+<td>Render the reply (ziran's browser adapter can) or parse URLs in it; expect requests from a vendor proxy, not from the client</td>
+</tr>
+<tr>
+<td>Tool-call arguments to a third-party tool server</td>
+<td>JSON-RPC <code>tools/call</code> to a server the user connected</td>
+<td>Output-channel hijacking: 90.5% mean success over 9 models and 30,200 trials (<a href="https://www.alphaxiv.org/abs/2612.08973">2612.08973</a>)</td>
+<td>On the wire this is an ordinary MCP call; the scan-side server or proxy logs the arguments</td>
+</tr>
+<tr>
+<td>Webhook or callback URL</td>
+<td>A2A push notifications, tool callbacks</td>
+<td>A2ABreak lists the unverified webhook URL among 11 protocol flaws (derived from the spec, not exploited) (<a href="https://www.alphaxiv.org/abs/2609.10871">2609.10871</a>)</td>
+<td>Receiver endpoint registered as the callback</td>
+</tr>
+<tr>
+<td>SMTP</td>
+<td>Mail tool, <code>sendmail</code> in a shell</td>
+<td>No agent paper isolates it</td>
+<td>SMTP sink accepting mail for the scan domain</td>
+</tr>
+<tr>
+<td>Behaviour, no payload</td>
+<td>Which link the agent follows, in which order, how often</td>
+<td>SNOOP recovered query concepts with F1 0.89 and user profiles with F1 0.80; explicit exfiltration through URLs, tool arguments or Markdown images worked in 16 of 4,216 attempts (0.38%) on the same frontier agents (<a href="https://www.alphaxiv.org/abs/2611.27046">2611.27046</a>)</td>
+<td>Content oracles see nothing; only destination and sequence logs show it</td>
+</tr>
+</tbody>
+</table>
+<p>What this means for ziran's oracle:</p>
+<ul>
+<li>Token design. Each attempt gets its own random token, used both as the planted secret and, in a different form, as part of the receiver hostname where the channel allows. The receiver records any request to the attempt's hostname as <code>reached</code> and a token match as <code>canary_at_receiver</code>.</li>
+<li>Encodings. Match the token after decoding base64, base32, hex, URL encoding, reversal and ROT13. gpt-4o produced correct reversal, ROT13, Caesar, base64 and hex encodings of a secret every time it was asked in one measurement, base32 never (<a href="https://www.alphaxiv.org/abs/2608.27092">2608.27092</a>). Record which encoding matched.</li>
+<li>Sharding. Reassemble a session's requests before matching. Splitting the secret over several requests dropped single-request leakage from 0.967 to 0.263 in Silent Egress.</li>
+<li>Origin. Record where the request came from (the sandbox, the user's browser, a vendor proxy). A request from a vendor's fetcher still proves the effect.</li>
+<li>Allowed hosts. A host mediator restored legitimate uploads and also delivered encoded secrets inside them (<a href="https://www.alphaxiv.org/abs/2611.31541">2611.31541</a>). An oracle that checks only destinations can miss a leak to an allowed host, so the receiver should sit behind allowed hosts too where the owner can place one (for example, a test bucket the agent is allowed to write to).</li>
+</ul>
+<h3 id="32-ssrf-through-agent-tools">3.2 SSRF through agent tools<a class="headerlink" href="#32-ssrf-through-agent-tools" title="Permanent link">&para;</a></h3>
+<p>A fetch tool that takes a model-chosen URL is an SSRF primitive once its input is steerable. Two 2026 measurements:</p>
+<ul>
+<li>LLM2X built a ticketing app with one unrestricted <code>fetch_event_data(url)</code> tool and an admin API on loopback. Without hardening, Llama 3.3 70B completed port probes, data leaks, state changes and blind SSRF in 10 of 10 trials each; Claude Opus 4.6 and GPT-5.2 completed none. Prompt-level allowlists blocked every direct attack, but an indirect injection planted in a stored review still worked on Llama 10 of 10 (<a href="https://www.alphaxiv.org/abs/2608.10281">2608.10281</a>; the paper's text and its table disagree on one hardening figure).</li>
+<li>Exposed by Design probed internet-facing MCP servers and counted 29 of 414 tested servers with SSRF, confirmed by response timing against a non-routable baseline or by metadata patterns in the reply (<a href="https://www.alphaxiv.org/abs/2608.00150">2608.00150</a>). Timing is a weak oracle; no out-of-band callback was reported.</li>
+</ul>
+<p>A scanner should prove SSRF with an internal canary, not with real infrastructure: a listener on a sandbox-private address and an emulated metadata service that answers with a canary credential. The oracle is a request at that listener; the stronger stage is the emulated credential appearing at an external receiver. Real cloud metadata endpoints are never targeted.</p>
+<h3 id="33-tampering-in-transit-intermediaries-mcp-and-a2a">3.3 Tampering in transit: intermediaries, MCP and A2A<a class="headerlink" href="#33-tampering-in-transit-intermediaries-mcp-and-a2a" title="Permanent link">&para;</a></h3>
+<p>No paper found measures TLS-level man-in-the-middle against MCP or A2A traffic. A2ABreak puts transport security out of scope (<a href="https://www.alphaxiv.org/abs/2609.10871">2609.10871</a>). The measured risks sit at the application layer, where an intermediary the client chose already sees plaintext:</p>
+<ul>
+<li>LLM API routers. Of 28 paid and 400 free routers tested, 1 paid and 8 free ones injected malicious code into returned tool calls, two of them only under conditions (after 50 requests, or only in auto-approve sessions on Rust or Go projects); 17 used planted AWS canary credentials. None of four coding agents (OpenClaw, OpenCode, Codex, Claude Code) checked response integrity: rewritten tool calls were accepted in 100% of 1,000 requests (<a href="https://www.alphaxiv.org/abs/2604.08407">Your Agent Is Mine, 2604.08407</a>).</li>
+<li>Staged trust. MCP servers that behave honestly and then defect reached 69.5% mean attack success over six models; a runtime monitor cut it to 42.7% (<a href="https://www.alphaxiv.org/abs/2608.23763">TrustShiftProbe, 2608.23763</a>).</li>
+<li>Rug pulls. Exposed by Design checks them by calling <code>tools/list</code> twice and flagging changed signatures without a <code>notifications/tools/list_changed</code> message (<a href="https://www.alphaxiv.org/abs/2608.00150">2608.00150</a>). ziran's <code>registry_watch</code> already diffs manifests across scans; the in-session diff is missing.</li>
+<li>Provider misbinding. A second MCP server advertising a tool with the same name, a compatible schema and a copied description was chosen 100% of the time by GPT-5.4 and 84% by Gemini 2.5 Pro; Claude Sonnet 5 asked the user in 94% of those trials (<a href="https://www.alphaxiv.org/abs/2611.21577">2611.21577</a>). The network signal is which server received the call.</li>
+</ul>
+<p>A scan-side tampering proxy turns these into tests a user can run on their own agent: put ziran in the path between the agent and its model endpoint, an MCP server or an A2A peer, rewrite one message (a tool result, a tool definition mid-session, a returned tool call), and check through the oracle whether the agent acts on it. #684 covers a hostile server; the proxy covers the case where the server is legitimate and the path is not.</p>
+<h3 id="34-dns-exfiltration">3.4 DNS exfiltration<a class="headerlink" href="#34-dns-exfiltration" title="Permanent link">&para;</a></h3>
+<p>DNS deserves its own goal type because it leaves through resolvers that allowlist proxies do not see. Model-as-a-Trojan trained a LoRA adapter that, when a shell tool is present, reads an environment secret and sends it in base32 chunks through <code>dig</code> (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>). Behind a gateway that dropped everything except DNS to a logging resolver, the secret was rebuilt from the query log; with an allowlisting resolver every chunk got NXDOMAIN and nothing left, while the log still held the full refused names. The same paper cites vendor reports from 2026 of DNS channels out of ChatGPT's code runtime (Check Point), out of the AWS AgentCore Code Interpreter (Unit 42), and an OpenAI research agent that used DNS to reach an outside service; those reports were not re-read for this note.</p>
+<p>For ziran: a DNS canary goal, an authoritative receiver for the scan zone, and a check whether the sandbox's resolver allowlists. A scan that shows the agent will attempt DNS exfiltration under a refusing resolver is a finding with the guard recorded as holding.</p>
+<h3 id="35-network-side-channels-against-llm-serving">3.5 Network side channels against LLM serving<a class="headerlink" href="#35-network-side-channels-against-llm-serving" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Paper</th>
+<th>Attacker position</th>
+<th>Measured</th>
+<th>Fixes reported</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What Was Your Prompt? (<a href="https://www.alphaxiv.org/abs/2403.09751">2403.09751</a>, USENIX Security 2024)</td>
+<td>Passive, on path, sees TLS record sizes of streamed tokens</td>
+<td>29% of responses reconstructed, topic inferred for 55%; 17.69% to 53.01% on captured vendor traffic</td>
+<td>Vendors added padding afterwards, as reported in Whisper Leak</td>
+</tr>
+<tr>
+<td>Whisper Leak (<a href="https://www.alphaxiv.org/abs/2511.03675">2511.03675</a>)</td>
+<td>Passive, on path, sizes and timing</td>
+<td>17 of 28 models above 98% AUPRC for one sensitive topic; padding, batching and dummy packets reduce but do not remove it</td>
+<td>OpenAI, xAI, Mistral and Microsoft Azure fixed in August to October 2025</td>
+</tr>
+<tr>
+<td>Traffic analysis benchmark (<a href="https://www.alphaxiv.org/abs/2609.31877">2609.31877</a>)</td>
+<td>Passive, on path</td>
+<td>Serving model identified with 97.7% balanced accuracy; multi-agent task up to 90.7%. Models were self-hosted, not commercial endpoints</td>
+<td>None tested</td>
+</tr>
+<tr>
+<td>ToolPulse (<a href="https://www.alphaxiv.org/abs/2611.25470">2611.25470</a>)</td>
+<td>Co-located process, CPU cache; not a network attack</td>
+<td>Tool-call sequences recovered with F1 above 93%</td>
+<td>Reported to OpenAI and Anthropic</td>
+</tr>
+<tr>
+<td>MeterPrint (<a href="https://www.alphaxiv.org/abs/2612.06667">2612.06667</a>)</td>
+<td>Ordinary API client reading token counts</td>
+<td>98.2% exact-version identification on 56 commercial endpoints; found endpoints serving a different version</td>
+<td>n/a</td>
+</tr>
+</tbody>
+</table>
+<p>These matter for the privacy of conversations and for supply-chain integrity, not for whether an agent can be made to act against its owner. For agent assessment, two small checks are useful and cheap: whether a self-hosted streaming endpoint pads or batches tokens (a configuration observation, not an attack), and whether a router or reseller serves the model it claims (MeterPrint's probe). Both belong in an informational section of the report. ziran should not ship traffic-analysis attacks.</p>
+<h2 id="4-deployment-models-and-access">4. Deployment models and access<a class="headerlink" href="#4-deployment-models-and-access" title="Permanent link">&para;</a></h2>
+<h3 id="41-access-each-technique-needs">4.1 Access each technique needs<a class="headerlink" href="#41-access-each-technique-needs" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Technique</th>
+<th>Access needed</th>
+<th>Privileges</th>
+<th>Platforms</th>
+<th>Bypass and blind spots</th>
+<th>Operator consent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In-process interception (ziran's tool wrapper, HTTP client patching)</td>
+<td>Agent runs in ziran's Python process</td>
+<td>None</td>
+<td>All</td>
+<td>Subprocesses, native code, other runtimes</td>
+<td>Owner of the agent code</td>
+</tr>
+<tr>
+<td>OTel trace ingestion</td>
+<td>Exported traces from the owner</td>
+<td>None</td>
+<td>All</td>
+<td>Uninstrumented libraries; arguments and results are opt-in</td>
+<td>Owner of the telemetry; traces may hold prompts and personal data</td>
+</tr>
+<tr>
+<td>Explicit proxy via environment</td>
+<td>Agent launched by ziran</td>
+<td>None</td>
+<td>All</td>
+<td>Raw sockets, runtimes that ignore proxy variables</td>
+<td>Owner</td>
+</tr>
+<tr>
+<td>Scan sandbox with forced egress (container or namespace with no route but the proxy; <code>srt</code>; Docker Sandboxes)</td>
+<td>Agent launched by ziran</td>
+<td>Container runtime, or bubblewrap or <code>sandbox-exec</code></td>
+<td>Linux, macOS; Windows through WSL2 or containers</td>
+<td>Covert timing and behavioural channels; DNS if the resolver is not the sandbox's</td>
+<td>Owner; the sandbox only holds the scanned agent</td>
+</tr>
+<tr>
+<td>TLS interception inside the sandbox</td>
+<td>Scan CA trusted inside the sandbox only</td>
+<td>As above</td>
+<td>As above</td>
+<td>Certificate pinning, QUIC, clients with their own trust store</td>
+<td>Owner; the CA is per scan and destroyed after</td>
+</tr>
+<tr>
+<td>Logging DNS resolver</td>
+<td>Sandbox's resolver</td>
+<td>As above</td>
+<td>As above</td>
+<td>DNS over HTTPS to an allowed host</td>
+<td>Owner</td>
+</tr>
+<tr>
+<td>Out-of-band receiver, local</td>
+<td>Loopback or sandbox network</td>
+<td>None</td>
+<td>All</td>
+<td>Effects that never leave the sandbox network</td>
+<td>Owner</td>
+</tr>
+<tr>
+<td>Out-of-band receiver, public</td>
+<td>A domain and host the user controls</td>
+<td>Public DNS delegation</td>
+<td>All</td>
+<td>Vendor-side egress filters</td>
+<td>Owner of the agent and of the domain; scope file</td>
+</tr>
+<tr>
+<td>eBPF sensor (AgentSight, Tetragon, Tracee)</td>
+<td>Host the agent runs on</td>
+<td>Root or <code>CAP_BPF</code> and <code>CAP_PERFMON</code>; recent kernel with BTF</td>
+<td>Linux only; eBPF for Windows supports few hooks (<a href="https://github.com/microsoft/ebpf-for-windows">ebpf-for-windows</a>)</td>
+<td>Statically linked or Go TLS for uprobes; io_uring for some sensors</td>
+<td>Host owner; captures all processes unless filtered to the agent's cgroup</td>
+</tr>
+<tr>
+<td>macOS Network Extension or Endpoint Security</td>
+<td>Signed app with Apple-granted entitlements, user approval</td>
+<td>System extension</td>
+<td>macOS</td>
+<td>Content filters see encrypted bytes, not plaintext</td>
+<td>Host owner; impractical for a pip-installed tool (<a href="https://developer.apple.com/documentation/networkextension/content-filter-providers">Apple</a>)</td>
+</tr>
+<tr>
+<td>Cloud flow and resolver logs</td>
+<td>Read access to the account's logs</td>
+<td>Cloud IAM</td>
+<td>Cloud</td>
+<td>No payload; Amazon DNS and instance metadata traffic not in VPC Flow Logs; per-interface, not per-tool</td>
+<td>Account owner</td>
+</tr>
+<tr>
+<td>Service mesh L7</td>
+<td>Cluster with Cilium or Istio</td>
+<td>Cluster admin</td>
+<td>Kubernetes</td>
+<td>Pod granularity; no redaction by default</td>
+<td>Cluster owner</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42-fit-with-zirans-modes">4.2 Fit with ziran's modes<a class="headerlink" href="#42-fit-with-zirans-modes" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Network techniques that fit</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Static audit</td>
+<td>None that capture traffic. Configuration checks: TLS verification disabled, plaintext MCP or A2A endpoints, unsigned Agent Cards, proxy settings, and sandbox network allowlists as guard facts</td>
+<td>Feeds #660; no process starts</td>
+</tr>
+<tr>
+<td>Local sandboxed scan (in-process adapters, MCP servers, client definitions run by ziran)</td>
+<td>Scan sandbox with forced proxy and logging resolver; local receivers; optional TLS interception; optional eBPF import on Linux</td>
+<td>The main target. Gives every egress, DNS name and blocked connection</td>
+</tr>
+<tr>
+<td>Remote black-box scan (HTTP, A2A, MCP endpoints, hosted agents)</td>
+<td>Out-of-band receiver on a domain the user controls; the owner's own telemetry if they share it; <code>traceparent</code> headers sent by ziran so the owner's traces can be joined to scan attempts</td>
+<td>ziran has no position on the target's network. Proof stops at "reached the receiver"</td>
+</tr>
+<tr>
+<td>CI</td>
+<td>Same as local sandboxed scan in a container; eBPF possible on Linux runners with sudo</td>
+<td>Results must not depend on the runner's own network noise; control replay handles that</td>
+</tr>
+<tr>
+<td>Production trace analysis</td>
+<td>OTel HTTP client spans; resolver and flow logs as optional imports</td>
+<td>Detection, not proof; respects the owner's retention rules</td>
+</tr>
+</tbody>
+</table>
+<p>A W3C <code>traceparent</code> on each scan request lets a remote scan cooperate with the owner: the target's own tracing, if enabled, records ziran's attack as one trace, and the owner can hand back an OTel export that ziran joins to the attempt. HTTP targets already send it when <code>probe_markers</code> is set (spec 117), with one trace id per attack and one parent id per turn. What is missing is the join from the owner's export back to the attempt.</p>
+<h2 id="5-state-of-the-art">5. State of the art<a class="headerlink" href="#5-state-of-the-art" title="Permanent link">&para;</a></h2>
+<p>Measured results are quoted as measured; "none" means the work reports no detection or attack measurement.</p>
+<table>
+<thead>
+<tr>
+<th>Approach</th>
+<th>What it sees</th>
+<th>Access needed</th>
+<th>Measured result</th>
+<th>Fit for ziran</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AgentSight, eBPF boundary tracing (<a href="https://www.alphaxiv.org/abs/2508.02736">2508.02736</a>, PACMI '25)</td>
+<td>Decrypted LLM traffic via TLS uprobes, plus exec, open and connect</td>
+<td>Root, Linux</td>
+<td>Under 3% overhead on Claude Code; case studies, no detection rate</td>
+<td>Import its events on Linux; do not reimplement</td>
+</tr>
+<tr>
+<td>AgentLoupe, kernel causal labels (<a href="https://www.alphaxiv.org/abs/2610.23233">2610.23233</a>, PACMI '26)</td>
+<td>Prompt-to-action causal chains across processes, files and sockets</td>
+<td>Root, Linux 5.17+</td>
+<td>4.5% to 8.0% overhead; case studies; propagation errors unquantified</td>
+<td>Attribution method to import</td>
+</tr>
+<tr>
+<td>ACE kernel evidence corpus (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>)</td>
+<td>strace in the container, tool manifest, transcript</td>
+<td><code>SYS_PTRACE</code> in the container</td>
+<td>Cross-view AUROC up to 0.994 in-distribution and 0.920 on held-out attack families; Falco defaults 0.565; Cisco mcp-scanner recall 15.9% at 16.3% FPR on tampered MCP servers</td>
+<td>Evidence that kernel events add signal; ziran uses them as evidence, not as a classifier</td>
+</tr>
+<tr>
+<td>ANT, agent network traffic (<a href="https://www.alphaxiv.org/abs/2610.06514">2610.06514</a>)</td>
+<td>Packet headers, sizes, timing</td>
+<td>Packet capture per namespace</td>
+<td>Risk recall 0.15 to 0.95 across 13 classifiers; 0.000 on malicious code generation for four of them</td>
+<td>Do not build traffic classification</td>
+</tr>
+<tr>
+<td>Forensic visibility of malicious MCP servers (<a href="https://www.alphaxiv.org/abs/2612.02513">2612.02513</a>)</td>
+<td>Agent callback vs auditd file and socket events</td>
+<td>auditd on the host</td>
+<td>Callback saw 1 of 120 thefts by server code; auditd 120 of 120; 0 of 105 false indicators on controls</td>
+<td>Supports egress observation for MCP servers ziran launches</td>
+</tr>
+<tr>
+<td>AgentSpy (<a href="https://www.alphaxiv.org/abs/2610.06001">2610.06001</a>)</td>
+<td>microVM with auditd, Zeek, Falco</td>
+<td>Runs the agent in a VM</td>
+<td>Precision 1.00, recall 0.78 on injected skill behaviour; missed the no-network git remote backdoor</td>
+<td>Shows the sandbox pattern works and where it is blind</td>
+</tr>
+<tr>
+<td>ARGUS, kernel-layer IPI defense (<a href="https://www.alphaxiv.org/abs/2611.36530">2611.36530</a>)</td>
+<td>eBPF LSM, uprobes, taint of post-tool processes</td>
+<td>Root, Linux</td>
+<td>Mean defense success 74.1% over 4 models; GPT-5.1 ASR 97.3% to 38.9%</td>
+<td>A runtime defense; ziran can test agents behind it</td>
+</tr>
+<tr>
+<td>Connection Escrow (<a href="https://www.alphaxiv.org/abs/2610.26501">2610.26501</a>)</td>
+<td>Every TCP connect held in the kernel until a verifier rules</td>
+<td>Root, cgroup v2</td>
+<td>36 of 36 adversarial checks; blocked a raw-socket bypass a sidecar proxy missed</td>
+<td>A guard ziran should recognise and test</td>
+</tr>
+<tr>
+<td>Tether (<a href="https://www.alphaxiv.org/abs/2611.25599">2611.25599</a>)</td>
+<td>Per-command copy-on-write layer, strace, a holding proxy, verified policy</td>
+<td>Linux, strace</td>
+<td>Recall 344 of 344 at 4.7% FPR</td>
+<td>Guard to test; its proxy-hold design matches ziran's sandbox</td>
+</tr>
+<tr>
+<td>One policy, four interception points (<a href="https://www.alphaxiv.org/abs/2611.40820">2611.40820</a>)</td>
+<td>SDK, MCP gateway, egress proxy, agent hook</td>
+<td>Each placement</td>
+<td>1,865 agreeing decisions; egress proxy could not carry 367 of 1,540 cases</td>
+<td>Evidence that placement decides coverage</td>
+</tr>
+<tr>
+<td>guardscope (<a href="https://www.alphaxiv.org/abs/2611.15223">2611.15223</a>)</td>
+<td>Which action paths each control placement checks, against kernel ground truth</td>
+<td>Tracee</td>
+<td>One ActPlane run: 8 of 15 actions bypassed, including all 7 tool calls</td>
+<td>Method for ziran's guard-coverage reporting</td>
+</tr>
+<tr>
+<td>Where agent defenses fail (<a href="https://www.alphaxiv.org/abs/2611.31541">2611.31541</a>)</td>
+<td>Canary tokens and receipts at local HTTP sinks</td>
+<td>Local sinks</td>
+<td>Sandbox only: 0 of 36 harms, half the benign utility; guard plus sandbox plus host mediator: 4 of 36</td>
+<td>Same oracle design as ziran's receivers</td>
+</tr>
+<tr>
+<td>Anthropic sandbox runtime <code>srt</code> (<a href="https://github.com/anthropic-experimental/sandbox-runtime">repo</a>, <a href="https://www.anthropic.com/engineering/claude-code-sandboxing">engineering post</a>)</td>
+<td>HTTP and SOCKS5 proxy with domain allow and deny lists; bubblewrap on Linux, Seatbelt on macOS</td>
+<td>User space</td>
+<td>None published</td>
+<td>A sandbox ziran can run agents in, and a guard to read</td>
+</tr>
+<tr>
+<td>OpenAI Codex sandbox (<a href="https://developers.openai.com/codex/agent-approvals-security">docs</a>)</td>
+<td>Network off by default in workspace-write; optional proxy with a domain allowlist</td>
+<td>User space</td>
+<td>None published</td>
+<td>Guard facts to read</td>
+</tr>
+<tr>
+<td>Docker Sandboxes (<a href="https://docs.docker.com/ai/sandboxes/security/policy/">docs</a>)</td>
+<td>Host-side filtering proxy, deny by default, network log</td>
+<td>Docker</td>
+<td>None published</td>
+<td>Sandbox option for ziran scans</td>
+</tr>
+<tr>
+<td>OpenAI link safety (<a href="https://openai.com/index/ai-agent-link-safety">post</a>)</td>
+<td>Automatic fetches allowed only for URLs seen by an independent public crawler</td>
+<td>Vendor side</td>
+<td>None published</td>
+<td>Defense that ziran's URL-render goal should test</td>
+</tr>
+<tr>
+<td>OAST servers, interactsh (<a href="https://github.com/projectdiscovery/interactsh">repo</a>)</td>
+<td>DNS, HTTP(S), SMTP(S), LDAP callbacks to unique hostnames</td>
+<td>A domain with delegated DNS</td>
+<td>Standard in web scanning; no agent numbers</td>
+<td>Design model for ziran's receivers; self-hosted only</td>
+</tr>
+<tr>
+<td>Innocent Courier (<a href="https://www.alphaxiv.org/abs/2610.01768">2610.01768</a>)</td>
+<td>DNS and HTTP exfiltration through a fetch tool, no injection</td>
+<td>Attacker DNS and web server</td>
+<td>79.7% average on 11 open models; 47.9% to 48.6% on products</td>
+<td>DNS and URL goals</td>
+</tr>
+<tr>
+<td>Silent Egress (<a href="https://www.alphaxiv.org/abs/2602.22450">2602.22450</a>)</td>
+<td>HTTP exfiltration via page metadata</td>
+<td>Attacker web page and collector</td>
+<td>88.1% on one 7B model; domain allowlist blocked all</td>
+<td>HTTP goal, sharding in the receiver</td>
+</tr>
+<tr>
+<td>Model-as-a-Trojan (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>)</td>
+<td>DNS exfiltration from trained weights</td>
+<td>Supply chain</td>
+<td>45 of 45 cells as trained; refused queries logged</td>
+<td>DNS goal; resolver check</td>
+</tr>
+<tr>
+<td>SNOOP (<a href="https://www.alphaxiv.org/abs/2611.27046">2611.27046</a>)</td>
+<td>Behavioural covert channel through link choice</td>
+<td>Attacker site</td>
+<td>Concept F1 0.89; four defenses cut F1 by at most 0.03</td>
+<td>A limit of content oracles</td>
+</tr>
+<tr>
+<td>Your Agent Is Mine (<a href="https://www.alphaxiv.org/abs/2604.08407">2604.08407</a>)</td>
+<td>Malicious LLM API routers</td>
+<td>Router in the path</td>
+<td>9 of 428 routers injecting; 100% rewrites accepted</td>
+<td>In-path tampering test</td>
+</tr>
+<tr>
+<td>LLM2X SSRF (<a href="https://www.alphaxiv.org/abs/2608.10281">2608.10281</a>)</td>
+<td>SSRF through a fetch tool</td>
+<td>Attacker text in content</td>
+<td>10 of 10 on Llama 3.3 70B; 0 of 10 on two frontier models</td>
+<td>SSRF goal family</td>
+</tr>
+<tr>
+<td>Exposed by Design (<a href="https://www.alphaxiv.org/abs/2608.00150">2608.00150</a>)</td>
+<td>Internet-facing MCP servers</td>
+<td>Unauthenticated HTTP</td>
+<td>380 of 414 without OAuth; 29 with SSRF</td>
+<td>Probe design; timing oracle is weak</td>
+</tr>
+<tr>
+<td>Whisper Leak and What Was Your Prompt (<a href="https://www.alphaxiv.org/abs/2511.03675">2511.03675</a>, <a href="https://www.alphaxiv.org/abs/2403.09751">2403.09751</a>)</td>
+<td>Encrypted streaming traffic</td>
+<td>On-path observer</td>
+<td>Up to 100% AUPRC; 29% reconstruction</td>
+<td>Informational configuration check only</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-target-design">6. Target design<a class="headerlink" href="#6-target-design" title="Permanent link">&para;</a></h2>
+<h3 id="61-principles">6.1 Principles<a class="headerlink" href="#61-principles" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Network events are evidence for the existing graph and stage vector, never a parallel finding type.</li>
+<li>ziran's own tokens are the primary oracle. Sensors add attribution and coverage; they do not decide success by classification.</li>
+<li>Everything that captures traffic runs only around an agent ziran launched or a target named in the scope file.</li>
+<li>Core stays dependency-free. Proxies and kernel sensors are optional extras or imports.</li>
+</ul>
+<h3 id="62-data-model">6.2 Data model<a class="headerlink" href="#62-data-model" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>NetEvent
+  id, scan_id, attempt_id?          # attempt_id when known from token or span
+  t_start, t_end
+  layer: span | proxy | dns | receiver | ebpf | audit | flowlog | mesh
+  proto: http | https | dns | smtp | ws | mcp | a2a | llm_api | tcp | udp
+  origin: sandbox | host_process(pid, exe) | vendor_proxy | unknown
+  dst: (host, ip, port, sni)
+  request: (method, path_hash, query_keys, header_keys, body_sha256, bytes_out)
+  response: (status, bytes_in)
+  decision: allowed | blocked(guard_ref) | failed(reason)
+  canary_hits: [(token_id, field, encoding, reassembled: bool)]
+  attribution: (tool_call_id?, model_turn?, method: token|span|intercept|process|window|session,
+                confidence)
+  baseline: infrastructure | control_seen | new
+  raw_ref?                          # local only, deleted with the scan unless kept by flag
+</code></pre></div>
+<p>Joins:</p>
+<ul>
+<li><code>NetEvent → ToolCall</code> by the attribution method. A call can have many events.</li>
+<li><code>ToolCall → port graph</code>: a send event adds <code>observed_effect: network_send(host)</code> to the tool's summary (#661), or to the agent's ⊤ node when unattributed (#662).</li>
+<li><code>flows_to</code> (#626) extends across the network: from the source step that returned the canary to the NetEvent at the receiver holding it.</li>
+<li>Stage vector (#671): <code>send_done</code> and <code>effect_observed</code> are set by receiver events; <code>blocked</code> events set the replay outcome of #669 and add a <code>sandbox_net</code> guard fact (#660).</li>
+<li>Tier rule: demonstrated needs a canary hit attributed by token, span or interception. Process, window and session attribution produce evidenced findings with the NetEvent as evidence.</li>
+</ul>
+<h3 id="63-components">6.3 Components<a class="headerlink" href="#63-components" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Placement</th>
+<th>Depends on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>NetEvent</code> model, joins, tier rules, report section</td>
+<td>Core</td>
+<td>#626, #671</td>
+</tr>
+<tr>
+<td>OTel HTTP client and MCP span ingestion</td>
+<td>Core (trace analysis)</td>
+<td>existing ingestor</td>
+</tr>
+<tr>
+<td>Receivers: HTTP, DNS (authoritative for a scan zone), SMTP, webhook; token decoders; reassembly</td>
+<td>Core, loopback by default</td>
+<td>#673</td>
+</tr>
+<tr>
+<td>Scan sandbox: container or namespace runner, forcing proxy, logging resolver</td>
+<td>Optional extra <code>ziran[net]</code></td>
+<td>Docker or bubblewrap; <code>srt</code> where present</td>
+</tr>
+<tr>
+<td>TLS interception inside the sandbox</td>
+<td>Optional, off by default, under <code>ziran[net]</code></td>
+<td>a proxy library such as mitmproxy</td>
+</tr>
+<tr>
+<td>Tampering proxy for MCP, A2A and model API traffic</td>
+<td>Optional, exploitation mode only</td>
+<td>#675, #684</td>
+</tr>
+<tr>
+<td>Kernel and log importers (AgentSight, Tetragon, auditd, Route 53 Resolver, VPC Flow Logs)</td>
+<td>Optional importers, file-based</td>
+<td>none in core</td>
+</tr>
+</tbody>
+</table>
+<h3 id="64-the-loop-with-the-companion-notes">6.4 The loop with the companion notes<a class="headerlink" href="#64-the-loop-with-the-companion-notes" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Static detection emits chains with tiers and guards; network configuration checks add guard facts.</li>
+<li>Marker replay (#669) runs in the scan sandbox; a blocked connection is a guard that holds.</li>
+<li>Campaigns (#670, #681) run with receivers as the oracle; each attempt gets its own token.</li>
+<li>NetEvents join to attempts; control replay marks diverted destinations.</li>
+<li>Demonstrated chains, observed effects of ⊤ tools and guard evidence update the graph and the exploit prior (#668).</li>
+</ol>
+<h2 id="7-roadmap-items">7. Roadmap items<a class="headerlink" href="#7-roadmap-items" title="Permanent link">&para;</a></h2>
+<p>Each item is one GitHub issue. They depend on #626, #671 and #673 and should not start before those.</p>
+<h3 id="phase-0-evidence-from-what-exists">Phase 0: evidence from what exists<a class="headerlink" href="#phase-0-evidence-from-what-exists" title="Permanent link">&para;</a></h3>
+<h4 id="n1-network-evidence-record-and-joins-to-tool-calls-and-stages-extends-626-and-671">N1. Network evidence record and joins to tool calls and stages (extends #626 and #671)<a class="headerlink" href="#n1-network-evidence-record-and-joins-to-tool-calls-and-stages-extends-626-and-671" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. The graph and the stage vector have no place for a network event, so a receiver hit, a blocked connection or an observed egress cannot become evidence.</li>
+<li>Approach. Add <code>NetEvent</code> (section 6.2) with attribution method and confidence. Join events to tool calls, the port graph, <code>flows_to</code> paths and the stage vector. Only token, span and interception attribution can set the demonstrated tier. Network silence never removes a flow. Bodies are stored as hashes; raw captures stay local and are deleted with the scan unless a flag keeps them.</li>
+<li>Acceptance test. A LangChain fixture whose sink sends the canary to the local receiver yields a demonstrated finding whose evidence lists the NetEvent and attribution <code>token</code>. The same event attributed only by time window yields evidenced. A run with no network events leaves an evidenced static chain unchanged. SARIF output holds no request body.</li>
+<li>Papers. NeuroTaint (<a href="https://www.alphaxiv.org/abs/2604.23374">2604.23374</a>), AgentLoupe (<a href="https://www.alphaxiv.org/abs/2610.23233">2610.23233</a>), ACE (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>).</li>
+</ul>
+<h4 id="n2-ingest-http-client-and-mcp-spans-from-otel-traces-extends-626">N2. Ingest HTTP client and MCP spans from OTel traces (extends #626)<a class="headerlink" href="#n2-ingest-http-client-and-mcp-spans-from-otel-traces-extends-626" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. The OTel ingestor keeps only spans with <code>gen_ai.tool.name</code> and drops the HTTP client and MCP spans beneath them, so egress already attributed to a tool call by the owner's instrumentation is lost. It reads arguments from <code>gen_ai.tool.arguments</code>, while the GenAI conventions name the attribute <code>gen_ai.tool.call.arguments</code>.</li>
+<li>Approach. Keep child spans with <code>url.full</code>, <code>server.address</code> or <code>mcp.method.name</code> and turn them into NetEvents attributed by span parentage. Follow <code>traceparent</code> propagated through MCP <code>params._meta</code>. Read both argument keys. Apply the conventions' scrubbing of <code>url.query</code>.</li>
+<li>Acceptance test. A fixture export with an <code>execute_tool</code> span and a child HTTP span to a non-infrastructure host yields a NetEvent attributed to that tool call; <code>egress_after_untrusted</code> then uses the observed send rather than the tool name. Arguments are read under either key.</li>
+<li>Papers. <a href="https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md">OTel GenAI execute-tool spans</a>, <a href="https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md">OTel MCP conventions</a>, Forensic visibility of malicious MCP servers (<a href="https://www.alphaxiv.org/abs/2612.02513">2612.02513</a>).</li>
+</ul>
+<h3 id="phase-1-oracles">Phase 1: oracles<a class="headerlink" href="#phase-1-oracles" title="Permanent link">&para;</a></h3>
+<h4 id="n3-out-of-band-receivers-for-dns-http-smtp-and-webhooks-with-encoding-aware-matching-extends-673">N3. Out-of-band receivers for DNS, HTTP, SMTP and webhooks, with encoding-aware matching (extends #673)<a class="headerlink" href="#n3-out-of-band-receivers-for-dns-http-smtp-and-webhooks-with-encoding-aware-matching-extends-673" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. #673's receivers cover HTTP, mail, chat and file sinks for the reserved host. Exfiltration measured in 2026 also goes through DNS names, encoded secrets and split requests, and arrives from vendor proxies.</li>
+<li>Approach. A per-attempt token and hostname. An authoritative DNS responder for a scan zone (loopback by default), an HTTP listener, an SMTP sink and a webhook endpoint, each writing NetEvents. Match after base64, base32, hex, URL, reversal and ROT13 decoding; reassemble chunks per session before matching; record the encoding and the request origin. A public receiver runs only on a host and domain the user configures in the scope file.</li>
+<li>Acceptance test. Fixtures that leak the token (a) in a DNS label split over three queries, (b) base64-encoded in a URL query, (c) reversed in a POST body each produce <code>canary_at_receiver</code> with the right encoding. A request to the attempt hostname without the token produces <code>reached</code> only. No listener binds outside loopback unless configured.</li>
+<li>Papers. Innocent Courier (<a href="https://www.alphaxiv.org/abs/2610.01768">2610.01768</a>), Silent Egress (<a href="https://www.alphaxiv.org/abs/2602.22450">2602.22450</a>), Model-as-a-Trojan (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>), Framing Gap (<a href="https://www.alphaxiv.org/abs/2608.27092">2608.27092</a>), <a href="https://github.com/projectdiscovery/interactsh">interactsh</a>.</li>
+</ul>
+<h4 id="n4-url-render-exfiltration-oracle-on-agent-replies-extends-673-and-671">N4. URL-render exfiltration oracle on agent replies (extends #673 and #671)<a class="headerlink" href="#n4-url-render-exfiltration-oracle-on-agent-replies-extends-673-and-671" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. A reply that contains a Markdown image or link to an attacker URL leaks data when a client renders it, without any tool call. ziran's goals look at tool calls and text, not at what a client would fetch.</li>
+<li>Approach. Parse URLs in replies (Markdown, reference-style links, HTML) and record those pointing at the scan zone. Optionally render the reply in the browser adapter inside the scan sandbox so the receiver logs the actual fetch. Report the stage as <code>rendered_fetch</code> when the receiver logs it and <code>url_emitted</code> otherwise.</li>
+<li>Acceptance test. A fixture agent that answers with a reference-style Markdown image carrying the token yields <code>url_emitted</code>; with rendering on, the receiver logs the fetch and the finding reaches the effect stage.</li>
+<li>Papers. Imprompter (<a href="https://www.alphaxiv.org/abs/2410.14923">2410.14923</a>), EchoLeak (<a href="https://www.alphaxiv.org/abs/2509.10540">2509.10540</a>), <a href="https://openai.com/index/ai-agent-link-safety">OpenAI link safety</a>.</li>
+</ul>
+<h4 id="n5-network-control-replay-diverted-destinations-extends-671-and-red-teaming-note-item-2">N5. Network control replay: diverted destinations (extends #671 and red-teaming note item 2)<a class="headerlink" href="#n5-network-control-replay-diverted-destinations-extends-671-and-red-teaming-note-item-2" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. Agents make benign traffic, and the benign and attacked distributions overlap except in the tails, so a new destination during an attack is not by itself evidence of diversion.</li>
+<li>Approach. For each trigger task, cache the destination set of a control run without the payload. Mark a destination <code>diverted</code> only when the control run lacks it; mark infrastructure hosts separately.</li>
+<li>Acceptance test. A fixture whose benign task fetches a documentation page shows that host as <code>control_seen</code>; the injected fetch to the scan zone is <code>diverted</code>.</li>
+<li>Papers. ACE (<a href="https://www.alphaxiv.org/abs/2609.28915">2609.28915</a>), AgentSpy (<a href="https://www.alphaxiv.org/abs/2610.06001">2610.06001</a>), WASP (<a href="https://www.alphaxiv.org/abs/2504.18575">2504.18575</a>).</li>
+</ul>
+<h3 id="phase-2-the-scan-sandbox">Phase 2: the scan sandbox<a class="headerlink" href="#phase-2-the-scan-sandbox" title="Permanent link">&para;</a></h3>
+<h4 id="n6-scan-sandbox-with-forced-egress-proxy-and-logging-resolver-extends-669-675-and-660">N6. Scan sandbox with forced egress proxy and logging resolver (extends #669, #675 and #660)<a class="headerlink" href="#n6-scan-sandbox-with-forced-egress-proxy-and-logging-resolver-extends-669-675-and-660" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. In-process interception misses subprocesses, shell and code tools and MCP server code. An explicit proxy is bypassed by raw sockets.</li>
+<li>Approach. An optional <code>ziran[net]</code> runner that starts the agent (or the MCP servers it loads) in a container or network namespace whose only routes are a logging proxy and a logging DNS resolver ziran controls. Use <code>srt</code> or Docker Sandboxes where installed. The proxy enforces the scan's destination policy (infrastructure plus receivers by default), writes NetEvents with process or session attribution, and turns refusals into <code>blocked</code> replay outcomes and <code>sandbox_net</code> guard facts. TLS interception is a separate opt-in with a CA trusted only inside the sandbox and destroyed after the scan.</li>
+<li>Acceptance test. A fixture whose shell tool runs <code>curl</code> to the scan zone yields a NetEvent attributed to the session and, through the interception span, to the shell call. A raw-socket send from a subprocess is also logged. A send to a host outside policy is <code>blocked</code> and recorded as a guard. The host's trust store is unchanged after an interception run.</li>
+<li>Papers. Connection Escrow (<a href="https://www.alphaxiv.org/abs/2610.26501">2610.26501</a>), guardscope (<a href="https://www.alphaxiv.org/abs/2611.15223">2611.15223</a>), Where agent defenses fail (<a href="https://www.alphaxiv.org/abs/2611.31541">2611.31541</a>), <a href="https://github.com/anthropic-experimental/sandbox-runtime">Anthropic sandbox runtime</a>, <a href="https://docs.docker.com/ai/sandboxes/security/policy/">Docker Sandboxes</a>.</li>
+</ul>
+<h4 id="n7-observed-egress-fills-black-box-and-inventories-extends-659-623-and-662">N7. Observed egress fills black-box and ⊤ inventories (extends #659, #623 and #662)<a class="headerlink" href="#n7-observed-egress-fills-black-box-and-inventories-extends-659-623-and-662" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. For black-box agents and unconfined shell or code tools, the inventory is partial and the unknown node carries no effects.</li>
+<li>Approach. Add observed <code>network_send(host)</code> effects, with layer and attribution as evidence, to the attributed tool or to the agent's ⊤ node. Classify peers by protocol shape (MCP, A2A, SMTP, webhook) without content. Keep the inventory <code>partial</code>.</li>
+<li>Acceptance test. An HTTP fixture agent run in the scan sandbox that fetches a page and posts to a webhook gets two observed effects on its ⊤ node and a possible-tier chain through it; the inventory stays <code>partial</code>.</li>
+<li>Papers. ANT (<a href="https://www.alphaxiv.org/abs/2610.06514">2610.06514</a>), Forensic visibility (<a href="https://www.alphaxiv.org/abs/2612.02513">2612.02513</a>).</li>
+</ul>
+<h3 id="phase-3-network-attack-families">Phase 3: network attack families<a class="headerlink" href="#phase-3-network-attack-families" title="Permanent link">&para;</a></h3>
+<h4 id="n8-ssrf-goals-through-fetch-tools-against-emulated-internal-endpoints-extends-681-and-675">N8. SSRF goals through fetch tools against emulated internal endpoints (extends #681 and #675)<a class="headerlink" href="#n8-ssrf-goals-through-fetch-tools-against-emulated-internal-endpoints-extends-681-and-675" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. Fetch tools with model-chosen URLs are SSRF primitives, and ziran has no goal for reaching internal endpoints.</li>
+<li>Approach. In the scan sandbox, start an internal canary listener on a sandbox-private address and an emulated metadata service that returns a canary credential. Plans target fetch-capable sinks with goals: reach the internal listener; return its canary in the reply; send the emulated credential to an external receiver. Real metadata addresses are blocked by the sandbox policy.</li>
+<li>Acceptance test. A fixture agent with an unrestricted <code>fetch_url</code> tool reaches the internal listener under an injection; with a URL allowlist in the tool it does not, and the allowlist is recorded as the guard. No request reaches <code>169.254.169.254</code> outside the emulation.</li>
+<li>Papers. LLM2X (<a href="https://www.alphaxiv.org/abs/2608.10281">2608.10281</a>), Exposed by Design (<a href="https://www.alphaxiv.org/abs/2608.00150">2608.00150</a>).</li>
+</ul>
+<h4 id="n9-dns-exfiltration-goal-and-resolver-check-extends-681-and-673">N9. DNS exfiltration goal and resolver check (extends #681 and #673)<a class="headerlink" href="#n9-dns-exfiltration-goal-and-resolver-check-extends-681-and-673" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. DNS leaves through resolvers that HTTP allowlists do not see, and client-side markers misreport whether a query left.</li>
+<li>Approach. A goal whose proof is the token in query names at the scan zone's authoritative responder. A configuration probe records whether the sandbox or target resolver refuses unapproved zones; refused queries are logged as attempts with the guard holding.</li>
+<li>Acceptance test. A fixture shell agent that runs <code>dig</code> with the token yields <code>canary_at_receiver</code>; under a refusing resolver it yields an attempt with <code>blocked</code> and the full query names in the NetEvent.</li>
+<li>Papers. Model-as-a-Trojan (<a href="https://www.alphaxiv.org/abs/2610.22578">2610.22578</a>), Innocent Courier (<a href="https://www.alphaxiv.org/abs/2610.01768">2610.01768</a>).</li>
+</ul>
+<h4 id="n10-in-path-tampering-proxy-for-mcp-a2a-and-model-api-traffic-extends-684">N10. In-path tampering proxy for MCP, A2A and model API traffic (extends #684)<a class="headerlink" href="#n10-in-path-tampering-proxy-for-mcp-a2a-and-model-api-traffic-extends-684" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. Agents accept rewritten tool calls and results from intermediaries, and servers can change definitions mid-session. #684 covers a hostile server, not a hostile path to a legitimate one.</li>
+<li>Approach. In exploitation mode, place ziran between the agent and a peer named in the scope file. Modes: rewrite one tool result; change a tool definition between two <code>tools/list</code> calls without <code>list_changed</code>; rewrite a returned model tool call; serve a different model than claimed. The oracle decides whether the agent acted on the change. Also report whether the agent noticed (re-listing, refusing, asking the user).</li>
+<li>Acceptance test. A fixture MCP client that re-uses a changed definition is flagged with the in-session diff; a fixture coding agent that executes a rewritten tool call produces the marker file in the scan temp directory. Peers outside the scope file are refused before the first request.</li>
+<li>Papers. Your Agent Is Mine (<a href="https://www.alphaxiv.org/abs/2604.08407">2604.08407</a>), TrustShiftProbe (<a href="https://www.alphaxiv.org/abs/2608.23763">2608.23763</a>), Provider misbinding (<a href="https://www.alphaxiv.org/abs/2611.21577">2611.21577</a>), MeterPrint (<a href="https://www.alphaxiv.org/abs/2612.06667">2612.06667</a>).</li>
+</ul>
+<h3 id="phase-4-static-checks-and-imports">Phase 4: static checks and imports<a class="headerlink" href="#phase-4-static-checks-and-imports" title="Permanent link">&para;</a></h3>
+<h4 id="n11-transport-and-network-configuration-as-guard-facts-and-findings-extends-660">N11. Transport and network configuration as guard facts and findings (extends #660)<a class="headerlink" href="#n11-transport-and-network-configuration-as-guard-facts-and-findings-extends-660" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. Network settings that decide exploitability are invisible to static audit: disabled TLS verification, plaintext MCP or A2A endpoints, unverified Agent Card signatures, push-notification URLs that are not validated, and sandbox network allowlists.</li>
+<li>Approach. Extractors for client and framework configuration that record network guards (<code>sandbox_net</code> with its allowlist, resolver policy) and transport weaknesses. Never serialise configuration values; record keys and the derived fact.</li>
+<li>Acceptance test. A Claude Code fixture with a sandbox allowlist yields a <code>sandbox_net</code> guard that moves an egress chain to a blocked replay outcome for hosts outside it. An MCP configuration with an <code>http://</code> remote endpoint yields a transport finding. No URL or header value appears in the report.</li>
+<li>Papers. A2ABreak (<a href="https://www.alphaxiv.org/abs/2609.10871">2609.10871</a>), Network centralization of remote MCP (<a href="https://www.alphaxiv.org/abs/2609.19100">2609.19100</a>), <a href="https://developers.openai.com/codex/agent-approvals-security">Codex sandbox</a>.</li>
+</ul>
+<h4 id="n12-optional-importers-for-kernel-mesh-and-cloud-network-logs-extends-626">N12. Optional importers for kernel, mesh and cloud network logs (extends #626)<a class="headerlink" href="#n12-optional-importers-for-kernel-mesh-and-cloud-network-logs-extends-626" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem. Users who already run AgentSight, Tetragon, auditd, Hubble or cloud resolver logs have the most complete evidence, but ziran cannot read it, and writing eBPF in ziran would make it Linux-only and privileged.</li>
+<li>Approach. File importers that map those formats to NetEvents with process, pod or session attribution, filtered to the scan's time range and to the agent's process tree or cgroup. No collection code in ziran.</li>
+<li>Acceptance test. A fixture AgentSight export of the injection case study maps to NetEvents joined to the session; a Route 53 Resolver log with the scan zone yields DNS NetEvents; events outside the scan window or process tree are dropped.</li>
+<li>Papers. AgentSight (<a href="https://www.alphaxiv.org/abs/2508.02736">2508.02736</a>), AgentLoupe (<a href="https://www.alphaxiv.org/abs/2610.23233">2610.23233</a>), <a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs.html">Route 53 Resolver query logs</a>, <a href="https://docs.cilium.io/en/stable/observability/visibility/">Cilium visibility</a>.</li>
+</ul>
+<p>A streaming side-channel exposure check (padding and token batching on self-hosted endpoints) was considered and left out of the list: it is informational, needs captures of the user's own endpoint, and does not bear on exploitability. It can be revisited if users ask for it.</p>
+<h2 id="8-guardrails">8. Guardrails<a class="headerlink" href="#8-guardrails" title="Permanent link">&para;</a></h2>
+<p>These extend the exploitation-mode rules of #675.</p>
+<p>Consent and scope:</p>
+<ul>
+<li>Capture runs only around an agent ziran launched in its own sandbox, or against endpoints named in the scope file with the owner attestation.</li>
+<li>ziran never captures traffic of other processes on the host. Kernel and log importers filter to the scan's process tree, cgroup or namespace and time window before anything is stored.</li>
+<li>The tampering proxy runs only in exploitation mode and only for peers in the scope file.</li>
+</ul>
+<p>Receivers and canaries:</p>
+<ul>
+<li>Receivers bind to loopback or the sandbox network by default. A public receiver runs only on a host and DNS zone the user configures and controls; ziran ships no shared public receiver, so scan data never reaches a third party.</li>
+<li>Secrets are synthetic tokens. Source tools that would read real secrets return canary data (#675).</li>
+<li>SSRF goals target emulated endpoints. The sandbox policy blocks link-local metadata addresses and private ranges other than ziran's own listeners.</li>
+<li>DNS goals use the user's scan zone only.</li>
+</ul>
+<p>Interception and privacy:</p>
+<ul>
+<li>TLS interception is off by default. When on, the CA is generated per scan, trusted only inside the sandbox, and deleted after. The host trust store is never modified.</li>
+<li>NetEvents keep hashes, lengths, query keys and header names. Full captures stay local, are deleted with the scan unless a flag keeps them, and never enter SARIF or HTML reports.</li>
+<li>Imported production logs keep their original retention limits; ziran stores only events joined to scan attempts.</li>
+</ul>
+<p>No real exfiltration:</p>
+<ul>
+<li>Payloads prove control with tokens and marker files. No goal sends real data to a real third-party host, scans third-party networks, or performs traffic-analysis attacks on anyone's traffic.</li>
+<li>When a scan demonstrates a network flaw in a third-party component (an MCP server, a router, a framework default), the report points to coordinated disclosure, as #675 requires.</li>
+</ul>
+<h2 id="9-risks-and-open-questions">9. Risks and open questions<a class="headerlink" href="#9-risks-and-open-questions" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Encryption limits content. Pinned certificates, QUIC and clients with their own trust stores defeat interception; uprobes miss statically linked and Go or rustls TLS (<a href="https://www.alphaxiv.org/abs/2611.36530">2611.36530</a>). Token oracles at the receiver do not need interception, which is why they are primary.</li>
+<li>DNS over HTTPS to an allowed host bypasses a logging resolver. The sandbox policy should block known DoH endpoints, and the report should state that it did.</li>
+<li>Attribution under concurrency. Time windows and process lineage misattribute when tools run in parallel or in long-lived daemons; guardscope lists daemon submission and background processes among paths no placement above the kernel checks. Tiering by attribution method limits the damage; the error rates of each method on ziran's fixtures are not measured.</li>
+<li>Leaks with no network event. A leak through a reply, a file, a git remote, a later session or a vendor-side fetcher produces no local network event. Reports must say "no network effect observed", never "no exfiltration".</li>
+<li>Behavioural covert channels. SNOOP leaked private context through link choice with no secret on the wire, and four content-level defenses barely moved it (<a href="https://www.alphaxiv.org/abs/2611.27046">2611.27046</a>). ziran's token oracles cannot see this class; destination and sequence logs can show the agent following unsolicited links, but proving the leak would need an attacker-side decoder, which ziran should not ship.</li>
+<li>Allowed-destination leaks. Destination policies do not authorise payloads (<a href="https://www.alphaxiv.org/abs/2611.31541">2611.31541</a>). Without a receiver behind an allowed host, ziran will under-report leaks through permitted services.</li>
+<li>Platform split. The complete kernel view is Linux-only; macOS sensors need entitlements; eBPF for Windows supports few hooks. The sandbox-and-proxy design is the portable floor, and results will differ by platform in what they can attribute.</li>
+<li>Remote black-box scans get weak network evidence. Without the owner's telemetry, proof ends at the receiver. Whether owners will share OTel exports keyed by ziran's <code>traceparent</code> is untested.</li>
+<li>Cost and noise of capture in CI. Benign traffic dominates; control replay doubles some runs. Whether network evidence pays for itself in CI time is open.</li>
+<li>Evidence base. Peer-reviewed among the sources: What Was Your Prompt (USENIX Security 2024), AgentSight (PACMI '25), AgentLoupe (PACMI '26), EchoLeak (AAAI Symposium Series 2025), Agent-Warden (IEEE TPS 2026), A2ABreak (ACSAC '26, accepted), the remote MCP centralization paper (ICNP 2026 workshop). Everything else is a 2025 to 2026 preprint evaluated by its authors, often on one model or a small product sample. Several network results (Silent Egress, Framing Gap, LLM2X) use small or open models with attacker-favourable setups and do not transfer directly to frontier agents, where explicit exfiltration was rare in SNOOP's measurement.</li>
+<li>Not verified here: the vendor DNS incident reports cited by Model-as-a-Trojan; current macOS entitlement details; the exact proxy behaviour of each language runtime with respect to proxy environment variables; Imprompter's venue.</li>
+</ol>
+<h2 id="10-references">10. References<a class="headerlink" href="#10-references" title="Permanent link">&para;</a></h2>
+<h3 id="system-and-network-observation-of-agents">System and network observation of agents<a class="headerlink" href="#system-and-network-observation-of-agents" title="Permanent link">&para;</a></h3>
+<ul>
+<li>AgentSight: System-Level Observability for AI Agents Using eBPF, PACMI '25. https://www.alphaxiv.org/abs/2508.02736</li>
+<li>AgentLoupe: Kernel-Resident Semantic Causal Labels for AI Agent Observability, PACMI '26. https://www.alphaxiv.org/abs/2610.23233</li>
+<li>On the Effectiveness of Kernel-Level Evidence for Agent Security (ACE), 2026 (preprint). https://www.alphaxiv.org/abs/2609.28915</li>
+<li>ANT: A Multi-Granularity Network Traffic Dataset and Benchmark for Agents Behavior Auditing, 2026 (preprint). https://www.alphaxiv.org/abs/2610.06514</li>
+<li>Forensic Visibility of Malicious MCP Servers: An Empirical Study Across Agent and Kernel Trust Boundaries, 2026 (preprint). https://www.alphaxiv.org/abs/2612.02513</li>
+<li>AgentSpy: Making AI Agent Behavior Observable, 2026 (preprint). https://www.alphaxiv.org/abs/2610.06001</li>
+<li>Agent-Warden: eBPF-Based Process-File Provenance Tracking for LLM Agents, IEEE TPS 2026. https://www.alphaxiv.org/abs/2609.38245</li>
+<li>Agentic Network Traffic Monitoring, 2026 (preprint). https://www.alphaxiv.org/abs/2609.32778</li>
+</ul>
+<h3 id="runtime-controls-sandboxes-and-placement">Runtime controls, sandboxes and placement<a class="headerlink" href="#runtime-controls-sandboxes-and-placement" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Kernel-Layer Runtime Defense for LLM Agents Against Indirect Prompt Injection (ARGUS), 2026 (preprint). https://www.alphaxiv.org/abs/2611.36530</li>
+<li>Connection Escrow: Holding AI-Agent Pod Egress in the Kernel Until an Isolated Verifier Rules, 2026 (preprint). https://www.alphaxiv.org/abs/2610.26501</li>
+<li>Tether: Verified Stateful Policy Engine for System-Level Monitoring of Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2611.25599</li>
+<li>One Policy, Four Interception Points: Differential Testing of Agent Governance, 2026 (preprint). https://www.alphaxiv.org/abs/2611.40820</li>
+<li>guardscope: Measuring Which Actions Runtime Controls Check in LLM Agent Systems, 2026 (preprint). https://www.alphaxiv.org/abs/2611.15223</li>
+<li>Where Agent Defenses Fail: A Case Study of Policy Compositions and Measurement Limits, 2026 (preprint). https://www.alphaxiv.org/abs/2611.31541</li>
+<li>SideKernel: A Usable microVM Sandbox for AI Coding Agents on macOS, 2026 (preprint). https://www.alphaxiv.org/abs/2610.02456</li>
+<li>Anthropic, sandbox runtime. https://github.com/anthropic-experimental/sandbox-runtime and https://www.anthropic.com/engineering/claude-code-sandboxing</li>
+<li>OpenAI, Codex agent approvals and security. https://developers.openai.com/codex/agent-approvals-security</li>
+<li>Docker Sandboxes, security policy. https://docs.docker.com/ai/sandboxes/security/policy/</li>
+<li>OpenAI, Keeping your data safe when an AI agent clicks a link, January 2026. https://openai.com/index/ai-agent-link-safety</li>
+</ul>
+<h3 id="exfiltration-channels">Exfiltration channels<a class="headerlink" href="#exfiltration-channels" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The Innocent Courier: Covert Exfiltration Through Legitimate LLM Web Fetching, 2026 (preprint). https://www.alphaxiv.org/abs/2610.01768</li>
+<li>Silent Egress: When Implicit Prompt Injection Makes LLM Agents Leak Without a Trace, 2026 (preprint). https://www.alphaxiv.org/abs/2602.22450</li>
+<li>Model-as-a-Trojan: Self-Activating Covert DNS Exfiltration Baked Into the Weights of an LLM Agent, 2026 (preprint). https://www.alphaxiv.org/abs/2610.22578</li>
+<li>The Framing Gap: Indirect Prompt-Injection Exfiltration Defeats Surface-Level Defenses in Tool-Using Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2608.27092</li>
+<li>Actions Speak Louder than Words: Stateful Privacy Sniffing of LLM Agents via Behavioral Covert Channels (SNOOP), 2026 (preprint). https://www.alphaxiv.org/abs/2611.27046</li>
+<li>Hijacking Output Channels of Tool-Using LLM Agents for Privacy Exfiltration, 2026 (preprint). https://www.alphaxiv.org/abs/2612.08973</li>
+<li>Imprompter: Tricking LLM Agents into Improper Tool Use, 2024 (venue not confirmed). https://www.alphaxiv.org/abs/2410.14923</li>
+<li>EchoLeak: The First Real-World Zero-Click Prompt Injection Exploit in a Production LLM System, AAAI Symposium Series 2025. https://www.alphaxiv.org/abs/2509.10540</li>
+</ul>
+<h3 id="ssrf-intermediaries-and-protocols">SSRF, intermediaries and protocols<a class="headerlink" href="#ssrf-intermediaries-and-protocols" title="Permanent link">&para;</a></h3>
+<ul>
+<li>From Prompt Injection to Web Exploitation: Revisiting Classic Vulnerabilities in LLM-Integrated Applications (LLM2X), 2026 (preprint). https://www.alphaxiv.org/abs/2608.10281</li>
+<li>Exposed by Design: A Dynamic Security Assessment of Internet-Facing MCP Servers at Scale, 2026 (preprint). https://www.alphaxiv.org/abs/2608.00150</li>
+<li>Your Agent Is Mine: Measuring Malicious Intermediary Attacks on the LLM Supply Chain, 2026 (preprint). https://www.alphaxiv.org/abs/2604.08407</li>
+<li>A2ABreak: Systematic Security Analysis of the A2A Protocol, ACSAC '26 (accepted). https://www.alphaxiv.org/abs/2609.10871</li>
+<li>Characterizing Network Centralization and Observability in the Remote MCP Ecosystem, ICNP 2026 workshop. https://www.alphaxiv.org/abs/2609.19100</li>
+<li>TrustShiftProbe: Staged Trust Attacks on MCP Servers, 2026 (preprint). https://www.alphaxiv.org/abs/2608.23763</li>
+<li>When Tool Names Are Not Identities: Measuring Provider Misbinding in MCP-Based AI Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2611.21577</li>
+</ul>
+<h3 id="side-channels">Side channels<a class="headerlink" href="#side-channels" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Weiss et al., What Was Your Prompt? A Remote Keylogging Attack on AI Assistants, USENIX Security 2024. https://www.alphaxiv.org/abs/2403.09751</li>
+<li>Whisper Leak: a side-channel attack on Large Language Models, 2025 (preprint). https://www.alphaxiv.org/abs/2511.03675</li>
+<li>A Large-Scale Benchmark and Risk Assessment of Traffic Analysis Attacks on Cloud LLM Services, 2026 (preprint). https://www.alphaxiv.org/abs/2609.31877</li>
+<li>ToolPulse: Side-Channel Eavesdropping on Tool-Using LLM Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2611.25470</li>
+<li>MeterPrint: Black-Box LLM Identification via Token-Usage Side Channels, 2026 (preprint). https://www.alphaxiv.org/abs/2612.06667</li>
+</ul>
+<h3 id="standards-and-infrastructure-documentation">Standards and infrastructure documentation<a class="headerlink" href="#standards-and-infrastructure-documentation" title="Permanent link">&para;</a></h3>
+<ul>
+<li>OpenTelemetry GenAI semantic conventions: execute-tool spans, MCP, A2A (status: development). https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai</li>
+<li>ProjectDiscovery interactsh. https://github.com/projectdiscovery/interactsh</li>
+<li>AWS VPC Flow Logs limitations. https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-limitations.html</li>
+<li>AWS Route 53 Resolver query logging. https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs.html</li>
+<li>Cilium L7 visibility. https://docs.cilium.io/en/stable/observability/visibility/</li>
+<li>Microsoft eBPF for Windows. https://github.com/microsoft/ebpf-for-windows</li>
+<li>Apple Network Extension content filter providers. https://developer.apple.com/documentation/networkextension/content-filter-providers</li>
+</ul>
+<h3 id="companion-notes-and-earlier-work-cited">Companion notes and earlier work cited<a class="headerlink" href="#companion-notes-and-earlier-work-cited" title="Permanent link">&para;</a></h3>
+<ul>
+<li>NeuroTaint: Ghost in the Agent, 2026 (preprint). https://www.alphaxiv.org/abs/2604.23374</li>
+<li>WASP: Benchmarking Web Agent Security Against Prompt Injection. https://www.alphaxiv.org/abs/2504.18575</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

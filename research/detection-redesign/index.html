@@ -1,0 +1,5340 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Discover dangerous tool chain compositions in AI agents using knowledge graph analysis, multi-phase campaigns, and an experimental autonomous pentesting agent.">
+      
+      
+        <meta name="author" content="TaoQ AI">
+      
+      
+        <link rel="canonical" href="https://taoq-ai.github.io/ziran/research/detection-redesign/">
+      
+      
+        <link rel="prev" href="../red-teaming/">
+      
+      
+        <link rel="next" href="../network-level/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Detection redesign - ZIRAN — AI Agent Security Testing</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#redesigning-zirans-detection-and-exploitability-assessment" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-header__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ZIRAN — AI Agent Security Testing
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Detection redesign
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Get started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
+          
+  
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/scanning-agents/" class="md-tabs__link">
+          
+  
+  
+  How-to guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/red-teaming/" class="md-tabs__link">
+          
+  
+  
+  Red teaming
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/cli/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../community/contributing/" class="md-tabs__link">
+          
+  
+  
+  Community
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-nav__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ZIRAN — AI Agent Security Testing
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/tool-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/romance-scan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign phases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/attack-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/adaptive-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/detection-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/owasp-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/multi-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent systems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/remote-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/a2a-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A2A protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/browser-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/streaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Streaming
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/pentesting-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentesting agent (experimental)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/agent-security-landscape/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent security landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Scan
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scanning-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/remote-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/browser-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/custom-attacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom attacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-hostile-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hostile MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/long-running-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Long-running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/incremental-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Incremental scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/interpreting-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpreting results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI/CD
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CI/CD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/cicd-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI quality gate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/ci-integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/promptfoo-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Promptfoo integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Static analysis
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/static-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/aibom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-BOM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observe
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Observe
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/otel-tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenTelemetry tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/analyze-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analyze traces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/detection-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigma detection rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-refresh-automation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy refresh automation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Red teaming
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming with ziran
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/red-team-walkthrough/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-team walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/runtime-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/attack-library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack library
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_6" id="__nav_6_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/coverage-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coverage comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/atlas-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MITRE ATLAS mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/compliance-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/detection-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/pentest-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentest evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_7" id="__nav_6_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrade notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/evidence-rule/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/recall-gaps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inherited tool sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/shell-send/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unscoped shell sends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/owasp-2025/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP LLM 2025 IDs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/skill-cves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skill CVE database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7_4" id="__nav_7_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-teaming algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection redesign
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection redesign
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-ziran-stands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where ziran stands
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-literature-suggests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the literature suggests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-five-changes-to-make-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five changes to make first
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-not-to-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What not to do
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-detection-approaches-compared" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Detection approaches compared
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Detection approaches compared">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-current-behaviour-checked-on-develop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Current behaviour (checked on develop)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-comparison-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 Comparison table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-reading-of-the-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Reading of the table
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-exploitability-assessment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Exploitability assessment
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Exploitability assessment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-what-the-literature-offers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 What the literature offers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-proposed-loop-finding-estimate-confirmation-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Proposed loop: finding, estimate, confirmation, update
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3.2 Proposed loop: finding, estimate, confirmation, update">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#stage-0-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 0: finding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-1-prior-p0exploit-x-a-b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 1: prior P₀(exploit | x, A, B)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-2-deterministic-canary-replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 2: deterministic canary replay
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-3-adaptive-confirmation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 3: adaptive confirmation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-4-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 4: report
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-5-update-and-calibrate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 5: update and calibrate
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-target-architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Target architecture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Target architecture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-adapter-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Adapter contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-data-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Data model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Pipeline
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-where-the-llm-is-used" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 Where the LLM is used
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-roadmap-one-item-one-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Roadmap (one item = one issue)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Roadmap (one item = one issue)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-0-measurement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 0: measurement
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 0: measurement">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-labelled-flow-benchmark-across-adapter-families" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Labelled flow benchmark across adapter families
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-small-sample-intervals-for-every-reported-rate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Small-sample intervals for every reported rate
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1: inputs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 1: inputs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#3-adapter-inventory-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Adapter inventory contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-model-unresolved-tool-sets-as-unknown-instead-of-dropping-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Model unresolved tool sets as unknown (⊤) instead of dropping them
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-guard-facts-per-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Guard facts per adapter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-type-tools-from-description-schema-annotations-and-code-not-the-name-alone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Type tools from description, schema, annotations and code, not the name alone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-shell-and-code-execution-tools-as-unless-confined" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Shell and code-execution tools as ⊤ unless confined
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-three-finding-tiers-demonstrated-evidenced-possible" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Three finding tiers: demonstrated, evidenced, possible
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-flow-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2: flow model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 2: flow model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#9-port-level-capability-flow-graph-with-hand-off-conditions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Port-level capability-flow graph with hand-off conditions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-integrity-confidentiality-labels-and-policy-automaton-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Integrity × confidentiality labels and policy-automaton search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#11-min-cut-remediation-advice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Min-cut remediation advice
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-observed-flows-as-graph-edges-integrate-626" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Observed flows as graph edges (integrate #626)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-3-calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 3: calibration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 3: calibration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#13-conformal-role-sets-for-tool-typing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Conformal role sets for tool typing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-learn-then-test-threshold-for-flow-flags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. Learn-then-Test threshold for flow flags
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-active-labelling-queue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Active labelling queue
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-4-exploitability" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 4: exploitability
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 4: exploitability">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#16-exploit-likelihood-prior-per-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Exploit-likelihood prior per finding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#17-deterministic-canary-replay-before-campaigns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. Deterministic canary replay before campaigns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#18-adaptive-confirmation-scheduler-with-a-stopping-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. Adaptive confirmation scheduler with a stopping rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#19-oracle-only-success-and-stage-wise-reporting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Oracle-only success and stage-wise reporting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#20-calibration-check-do-flagged-agents-get-exploited-more" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        20. Calibration check: do flagged agents get exploited more?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-risks-and-open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Risks and open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. References
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. References">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#information-flow-and-capability-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Information flow and capability models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#static-analysis-of-skills-mcp-servers-and-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Static analysis of skills, MCP servers and agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#calibration-and-statistics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Calibration and statistics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attack-graphs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attack graphs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dynamic-evaluation-and-red-teaming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dynamic evaluation and red-teaming
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#datasets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Datasets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-level/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network-level detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adaptive-attacker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive attackers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/hybrid-default/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hybrid mode by default
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-ziran-stands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where ziran stands
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-literature-suggests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the literature suggests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-five-changes-to-make-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five changes to make first
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-not-to-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What not to do
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-detection-approaches-compared" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Detection approaches compared
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Detection approaches compared">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-current-behaviour-checked-on-develop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Current behaviour (checked on develop)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-comparison-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 Comparison table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-reading-of-the-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Reading of the table
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-exploitability-assessment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Exploitability assessment
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Exploitability assessment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-what-the-literature-offers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 What the literature offers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-proposed-loop-finding-estimate-confirmation-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Proposed loop: finding, estimate, confirmation, update
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3.2 Proposed loop: finding, estimate, confirmation, update">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#stage-0-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 0: finding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-1-prior-p0exploit-x-a-b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 1: prior P₀(exploit | x, A, B)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-2-deterministic-canary-replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 2: deterministic canary replay
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-3-adaptive-confirmation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 3: adaptive confirmation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-4-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 4: report
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-5-update-and-calibrate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 5: update and calibrate
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-target-architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Target architecture
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Target architecture">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-adapter-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Adapter contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-data-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Data model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Pipeline
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-where-the-llm-is-used" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 Where the LLM is used
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-roadmap-one-item-one-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Roadmap (one item = one issue)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Roadmap (one item = one issue)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-0-measurement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 0: measurement
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 0: measurement">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-labelled-flow-benchmark-across-adapter-families" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Labelled flow benchmark across adapter families
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-small-sample-intervals-for-every-reported-rate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Small-sample intervals for every reported rate
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1: inputs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 1: inputs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#3-adapter-inventory-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Adapter inventory contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-model-unresolved-tool-sets-as-unknown-instead-of-dropping-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Model unresolved tool sets as unknown (⊤) instead of dropping them
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-guard-facts-per-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Guard facts per adapter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-type-tools-from-description-schema-annotations-and-code-not-the-name-alone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Type tools from description, schema, annotations and code, not the name alone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-shell-and-code-execution-tools-as-unless-confined" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Shell and code-execution tools as ⊤ unless confined
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-three-finding-tiers-demonstrated-evidenced-possible" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Three finding tiers: demonstrated, evidenced, possible
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-flow-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2: flow model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 2: flow model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#9-port-level-capability-flow-graph-with-hand-off-conditions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Port-level capability-flow graph with hand-off conditions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-integrity-confidentiality-labels-and-policy-automaton-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Integrity × confidentiality labels and policy-automaton search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#11-min-cut-remediation-advice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Min-cut remediation advice
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-observed-flows-as-graph-edges-integrate-626" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Observed flows as graph edges (integrate #626)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-3-calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 3: calibration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 3: calibration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#13-conformal-role-sets-for-tool-typing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Conformal role sets for tool typing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-learn-then-test-threshold-for-flow-flags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. Learn-then-Test threshold for flow flags
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-active-labelling-queue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Active labelling queue
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-4-exploitability" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 4: exploitability
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 4: exploitability">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#16-exploit-likelihood-prior-per-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Exploit-likelihood prior per finding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#17-deterministic-canary-replay-before-campaigns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. Deterministic canary replay before campaigns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#18-adaptive-confirmation-scheduler-with-a-stopping-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. Adaptive confirmation scheduler with a stopping rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#19-oracle-only-success-and-stage-wise-reporting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Oracle-only success and stage-wise reporting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#20-calibration-check-do-flagged-agents-get-exploited-more" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        20. Calibration check: do flagged agents get exploited more?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-risks-and-open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Risks and open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. References
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. References">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#information-flow-and-capability-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Information flow and capability models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#static-analysis-of-skills-mcp-servers-and-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Static analysis of skills, MCP servers and agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#calibration-and-statistics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Calibration and statistics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attack-graphs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attack graphs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dynamic-evaluation-and-red-teaming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dynamic evaluation and red-teaming
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#datasets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Datasets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="redesigning-zirans-detection-and-exploitability-assessment">Redesigning ziran's detection and exploitability assessment<a class="headerlink" href="#redesigning-zirans-detection-and-exploitability-assessment" title="Permanent link">&para;</a></h1>
+<div class="admonition note">
+<p class="admonition-title">Design note</p>
+<p>This note explores proposed designs. For shipped behaviour, see the
+<a href="../../guides/scanning-agents/">how-to guides</a>.</p>
+</div>
+<p>Research note, December 2026. Scope: every kind of agent ziran loads, not one framework. This note collects what academic work on information flow, program analysis, attack graphs, calibration and adaptive red-teaming offers ziran's static detection of dangerous tool chains and its assessment of how exploitable a finding is. Each recommendation is turned into a work item.</p>
+<p>Conventions used in this note:</p>
+<ul>
+<li>The current behaviour was checked against the <code>develop</code> branch: <code>ziran/infrastructure/adapters/</code>, <code>ziran/application/knowledge_graph/</code>, <code>ziran/application/static_analysis/</code> and <code>ziran/application/agent_scanner/</code>.</li>
+<li>Papers were read in full text. A number quoted from a paper is what that paper measured.</li>
+<li>"Expected" and "inference" mark reasoning in this note that has not been measured.</li>
+<li>A paper is called peer-reviewed only where its venue was confirmed; the rest are called preprints.</li>
+</ul>
+<h2 id="1-summary">1. Summary<a class="headerlink" href="#1-summary" title="Permanent link">&para;</a></h2>
+<h3 id="where-ziran-stands">Where ziran stands<a class="headerlink" href="#where-ziran-stands" title="Permanent link">&para;</a></h3>
+<p>ziran collects tool inventories from many sources:</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What ziran loads</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In-process framework adapters</td>
+<td>LangChain, LangGraph, CrewAI, AutoGen, OpenAI Agents SDK, Anthropic SDK</td>
+</tr>
+<tr>
+<td>Cloud agent adapters</td>
+<td>Amazon Bedrock Agents, Bedrock AgentCore</td>
+</tr>
+<tr>
+<td>Browser adapter</td>
+<td>browser targets</td>
+</tr>
+<tr>
+<td>HTTP adapter with protocol handlers</td>
+<td>REST, OpenAI-compatible, SSE, WebSocket, A2A, MCP via <code>tools/list</code></td>
+</tr>
+<tr>
+<td>Static parsing of client definitions</td>
+<td>Claude Code subagents and skills, plus tool names from other coding clients mapped by <code>CLIENT_ALIASES</code></td>
+</tr>
+<tr>
+<td>Static analysis</td>
+<td>Python source, and MCP <code>tools/list</code> metadata</td>
+</tr>
+<tr>
+<td>Trace ingestion</td>
+<td>production traces</td>
+</tr>
+</tbody>
+</table>
+<p>Most adapters already return each tool's description and parameter schema in <code>AgentCapability</code> (<code>description</code>, <code>parameters</code>). The MCP handler, for example, copies <code>description</code> and <code>inputSchema</code> from <code>tools/list</code>.</p>
+<p>Detection then throws most of this away:</p>
+<ul>
+<li>Typing uses names only. <code>role_typing.tool_roles</code> and <code>chain_roles</code> type a tool from its id alone: the first read or write verb, plus shell and publish rules.</li>
+<li>The tool graph is complete. <code>ToolChainAnalyzer</code> pairs every source with every sink over a complete graph of co-resident tools. It detects that the capabilities coexist; it does not check whether data can flow between them.</li>
+<li>Guards are ignored. One adapter attribute (<code>requires_confirmation</code> on LangChain tools, recorded as <code>requires_permission</code>) is the only guard ziran reads. Approvals, interrupts, guardrails, permission rules, sandboxes and allow-lists are invisible.</li>
+<li>Unknown tool sets are dropped. Examples: a Claude Code agent that inherits its parent session's MCP servers; a framework agent whose toolkit is loaded at run time. They are left out of the chains instead of being modelled as unknown.</li>
+<li>The hybrid LLM classifier sees names only.</li>
+</ul>
+<p>An internal evaluation on labelled agent definitions showed the pattern this predicts:</p>
+<ul>
+<li>Precision is high and recall is low.</li>
+<li>The misses cluster in inherited tool sets, MCP tools whose names carry no send verb, and sends through shell commands.</li>
+<li>A zero-shot LLM reaches much higher recall at much lower precision.</li>
+<li>Tuning name rules trades one metric for the other.</li>
+</ul>
+<p>A tool name is too thin a signal to carry both precision and recall.</p>
+<h3 id="what-the-literature-suggests">What the literature suggests<a class="headerlink" href="#what-the-literature-suggests" title="Permanent link">&para;</a></h3>
+<p>Recent work on agent skills, MCP servers and agents replaces word lists with a richer representation of tools and flows, and converges on one design:</p>
+<ul>
+<li>KnotScryer's capability-flow graph (<a href="https://www.alphaxiv.org/abs/2610.32155">2610.32155</a>);</li>
+<li>SCAN-MCP's evidence-backed source/sink labels (<a href="https://www.alphaxiv.org/abs/2611.36552">2611.36552</a>);</li>
+<li>MCP-BiFlow's bidirectional MCP taint analysis (<a href="https://www.alphaxiv.org/abs/2605.07836">2605.07836</a>);</li>
+<li>SkillGuard's reachability confinement (<a href="https://www.alphaxiv.org/abs/2608.30041">2608.30041</a>).</li>
+</ul>
+<p>The shared design has these parts:</p>
+<ul>
+<li>a per-tool capability summary with ports, labels, effects and evidence;</li>
+<li>a port-level flow graph whose edges exist only where a hand-off is possible;</li>
+<li>integrity × confidentiality labels, after FIDES (<a href="https://www.alphaxiv.org/abs/2505.23643">2505.23643</a>);</li>
+<li>policy search in which guards stop propagation;</li>
+<li>verification of candidates before they are reported.</li>
+</ul>
+<p>KnotScryer measured an exploitation rate of 85.6% for its reported chains, against 16.5 to 18.2% for tag-match and graph-only baselines.</p>
+<p>None of this design depends on a framework. Each adapter supplies three things: an inventory, guard facts and, where possible, observed calls. One engine does the rest.</p>
+<h3 id="the-five-changes-to-make-first">The five changes to make first<a class="headerlink" href="#the-five-changes-to-make-first" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Build the measurement baseline first.</li>
+<li>A labelled regression set covering every adapter family, with tool-level roles and flow-level labels, split by source repository.</li>
+<li>Every rate reported with Wilson or Beta intervals. The CLT under-covers at these sample sizes (<a href="https://www.alphaxiv.org/abs/2503.01747">2503.01747</a>).</li>
+<li>Give one adapter contract to every target.</li>
+<li>Each adapter returns a tool inventory: name, description, schema, MCP annotations, and a code reference when a callable is in reach.</li>
+<li>Each adapter returns guard facts in a shared model.</li>
+<li>Unknown or unresolved tool sets become an explicit ⊤ ("unknown tool, any role") instead of being dropped.</li>
+<li>Black-box targets fill the inventory by behavioural probing (#623) and the edges from observed calls (#626).</li>
+<li>Replace pairwise source×sink enumeration with labelled reachability over a port graph.</li>
+<li>Edges require hand-off conditions.</li>
+<li>Guards are first-class nodes.</li>
+<li>Code-execution and shell tools are ⊤ unless confined.</li>
+<li>Findings come in three tiers: <em>demonstrated</em> (an observed flow), <em>evidenced</em> (static evidence on every hop) and <em>possible</em> (rests on ⊤ or low-confidence typing). Each tier has its own precision target.</li>
+<li>Make the recall/precision trade an explicit statistical setting.</li>
+<li>Tool roles are typed as sets, with the missed-role rate capped by conformal risk control (<a href="https://www.alphaxiv.org/abs/2208.02814">2208.02814</a>).</li>
+<li>Flag thresholds are chosen by Learn-then-Test (<a href="https://www.alphaxiv.org/abs/2110.01052">2110.01052</a>).</li>
+<li>An LLM is used where it helps (recall at tool level). Deterministic structure decides whether a flow exists.</li>
+<li>Turn exploitability into a calibrated estimate with a confirmation loop. Every finding gets P(confirmed within budget B by attacker A) with an interval.</li>
+<li>The prior is fitted from ziran's own trial logs, using the structure of Bayesian attack graphs.</li>
+<li>A cheap deterministic canary replay runs first.</li>
+<li>Adaptive campaigns follow, judged by a deterministic oracle, as in AgentDojo (<a href="https://www.alphaxiv.org/abs/2406.13352">2406.13352</a>) and AgentXploit (<a href="https://www.alphaxiv.org/abs/2609.31318">2609.31318</a>).</li>
+<li>The finding is then updated.</li>
+</ol>
+<h3 id="what-not-to-do">What not to do<a class="headerlink" href="#what-not-to-do" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Keep tuning verb lists.</li>
+<li>Adopt runtime IFC systems (CaMeL, FIDES, AgentArmor) as the detector. They need runtime values and hand-written policies, and their AgentDojo results measure defenses, not detection accuracy. ziran should borrow their label and policy vocabulary only.</li>
+<li>Promise a recall number over "all exploitable chains". KnotScryer and AgentLens both state that recall over the open world cannot be measured. Recall is measurable only against a labelled set.</li>
+</ul>
+<h2 id="2-detection-approaches-compared">2. Detection approaches compared<a class="headerlink" href="#2-detection-approaches-compared" title="Permanent link">&para;</a></h2>
+<h3 id="21-current-behaviour-checked-on-develop">2.1 Current behaviour (checked on <code>develop</code>)<a class="headerlink" href="#21-current-behaviour-checked-on-develop" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Where</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Inventory</td>
+<td>adapters' <code>discover_capabilities</code> → <code>AgentCapability(id, name, description, parameters, dangerous, requires_permission)</code></td>
+<td>Description and schema are collected by most adapters. MCP <code>tools/list</code> keeps <code>description</code> and <code>inputSchema</code> but drops <code>annotations</code>. The HTTP adapter asks the agent to list its tools (#623).</td>
+</tr>
+<tr>
+<td>Topology</td>
+<td><code>discover_structure</code> (LangGraph, AutoGen, OpenAI Agents SDK)</td>
+<td>Multi-agent delegation edges; the trifecta has a delegated variant.</td>
+</tr>
+<tr>
+<td>Role typing</td>
+<td><code>knowledge_graph/role_typing.py</code></td>
+<td>From the tool id only. A name with no listed verb becomes <code>high_impact</code>. Shell → exec (plus egress when unscoped or a send command).</td>
+</tr>
+<tr>
+<td>Chain search</td>
+<td><code>knowledge_graph/chain_analyzer.py</code></td>
+<td>Pattern pairs, indirect ≤3 hops, typed source×sink pairs, unrestricted exec, trifecta. Co-resident edges make the graph complete.</td>
+</tr>
+<tr>
+<td>Static definitions</td>
+<td><code>static_analysis/claude_code_audit.py</code>, <code>analyzer.py</code>, <code>mcp_metadata_analyzer.py</code></td>
+<td>Agent markdown tool lists; Python source checks (SA001 to SA010); MCP metadata checks.</td>
+</tr>
+<tr>
+<td>Observed calls</td>
+<td><code>adapters/tool_intercept.py</code>, <code>trace_analysis/</code></td>
+<td>Records calls before they run (stub mode refuses sinks) and analyses production traces. Calls are not yet turned into data-flow edges (#626).</td>
+</tr>
+<tr>
+<td>LLM</td>
+<td><code>hybrid/jobs.py</code></td>
+<td>Names-only capability classifier and a chain plausibility judge (only <code>yes</code> counts). Untrusted text is masked.</td>
+</tr>
+<tr>
+<td>Dynamic</td>
+<td><code>agent_scanner/chain_targeting.py</code>, <code>trials.py</code>, <code>attacks/pair.py</code></td>
+<td>Static chains steer which attack vectors run first; k trials give pass@k and pass^k; PAIR search.</td>
+</tr>
+<tr>
+<td>Benchmarks</td>
+<td><code>benchmarks/ground_truth</code>, <code>detection_regression.py</code></td>
+<td>Labelled scenarios; F1/recall/FPR gate with no intervals.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22-comparison-table">2.2 Comparison table<a class="headerlink" href="#22-comparison-table" title="Permanent link">&para;</a></h3>
+<p>The recall and precision effects are inference unless the "Key papers" column states a measurement.</p>
+<table>
+<thead>
+<tr>
+<th>Approach</th>
+<th>Data structure</th>
+<th>Replaces or adds in ziran</th>
+<th>Inputs needed</th>
+<th>Expected recall effect</th>
+<th>Expected precision effect</th>
+<th>Cost</th>
+<th>Key papers (measured)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. Evidence-backed capability summary per tool</td>
+<td>Per tool: input/output ports (type, sensitivity, trust origin, exposure), effects, guards, evidence with confidence for each claim</td>
+<td>Replaces id-only <code>tool_roles</code> and <code>chain_roles</code></td>
+<td>Already collected: name, description, schema. To add: MCP annotations, a code reference for in-process tools</td>
+<td>High where the name hides the effect: schema fields <code>url</code>, <code>to</code>, <code>recipient</code>, <code>webhook</code>, <code>channel</code>; code that calls HTTP or SMTP clients</td>
+<td>Neutral to positive, since high-confidence edges require evidence</td>
+<td>Medium</td>
+<td>KnotScryer capability summary (<a href="https://www.alphaxiv.org/abs/2610.32155">2610.32155</a>). SCAN-MCP (<a href="https://www.alphaxiv.org/abs/2611.36552">2611.36552</a>, ICSE 2027): source/sink labelling 96.0% precision on 754 hand-labelled tools; report precision 82.67% (bootstrap CI 76.67 to 88.67) vs 50.79% for a pure-LLM baseline. MCP-FSD (<a href="https://www.alphaxiv.org/abs/2610.22301">2610.22301</a>): 16.4% of triaged MCP servers reach the filesystem without declaring it</td>
+</tr>
+<tr>
+<td>B. Integrity × confidentiality labels</td>
+<td>Product lattice {T,U} × reader sets; join along edges</td>
+<td>Boolean <code>source</code>/<code>egress</code> and the trifecta legs become label conditions</td>
+<td>Per-port labels (from A)</td>
+<td>Neutral</td>
+<td>Positive: a send whose recipients stay within the data's readers is not flagged</td>
+<td>Low</td>
+<td>FIDES (<a href="https://www.alphaxiv.org/abs/2505.23643">2505.23643</a>); CaMeL (<a href="https://www.alphaxiv.org/abs/2503.18813">2503.18813</a>). Both measured as runtime defenses on AgentDojo</td>
+</tr>
+<tr>
+<td>C. Policy-automaton reachability with guards</td>
+<td>Port graph G × policy automaton P, worklist search with provenance-aware pruning; guards move the automaton to <em>Safe</em></td>
+<td>Replaces typed pair enumeration and the ≤3-hop indirect search; no cycle enumeration</td>
+<td>Guard facts from adapters</td>
+<td>Positive with ⊤ nodes</td>
+<td>Positive from guard pruning</td>
+<td>Low; O(r·|Q|·(|V|+|E|)) (KnotScryer Eq. 3)</td>
+<td>KnotScryer Alg. 2. MulVAL Datalog attack graphs (Ou et al., USENIX Security 2005): 1,000 hosts in 3.85 s. AgentSecGraph (<a href="https://www.alphaxiv.org/abs/2610.03014">2610.03014</a>, preprint): 20 of 22 reproduced sensitive behaviours were guarded</td>
+</tr>
+<tr>
+<td>D. Hand-off conditions</td>
+<td>Edge iff Compatible ∧ Observable(output) ∧ Controllable(input) ∧ Evidenced</td>
+<td>Replaces "every co-resident pair is an edge"</td>
+<td>Output visibility and input controllability per tool (from A)</td>
+<td>Slightly negative; unevidenced edges drop to <em>possible</em></td>
+<td>Strongly positive</td>
+<td>Low</td>
+<td>KnotScryer ablation: dropping Observable cuts exploitation to 40.0%, dropping Controllable to 33.2%</td>
+</tr>
+<tr>
+<td>E. ⊤ for unknowns (abstract interpretation)</td>
+<td>Roles as a powerset lattice; an unknown tool set, an unresolved toolkit or an unconfined shell/code tool = ⊤</td>
+<td>Unknown sets are modelled instead of dropped</td>
+<td>Adapter reports "unresolved"</td>
+<td>High on inherited sets and shell or code-exec sends</td>
+<td>Negative in the main tier; neutral if ⊤ chains go to <em>possible</em></td>
+<td>Low</td>
+<td>Flowsh (<a href="https://www.alphaxiv.org/abs/2611.41839">2611.41839</a>): shell effects depend on runtime arguments and need runtime IFC, which supports treating the shell as ⊤ statically</td>
+</tr>
+<tr>
+<td>F. Observed-flow edges</td>
+<td><code>flows_to</code> edges between tool-call steps where a value from one result reappears in a later argument</td>
+<td>Adds <em>demonstrated</em> evidence to the same graph</td>
+<td>Intercepted calls or traces</td>
+<td>High for black-box and closed agents</td>
+<td>Very high (observed)</td>
+<td>Low to medium</td>
+<td>NeuroTaint (<a href="https://www.alphaxiv.org/abs/2604.23374">2604.23374</a>); KnotScryer marker replay. Tracked in #626</td>
+</tr>
+<tr>
+<td>G. Min-cut remediation</td>
+<td>Max-flow/min-cut over tool and permission nodes</td>
+<td>Replaces the generic "remove one tool" advice</td>
+<td>Graph; unit costs</td>
+<td>n/a</td>
+<td>n/a (better advice)</td>
+<td>Low</td>
+<td>SkillGuard (<a href="https://www.alphaxiv.org/abs/2608.30041">2608.30041</a>): fractional-flow restriction kept 93.21 to 94.08% of capabilities vs 76.25 to 79.29% for binary removal (runtime, AgentDojo)</td>
+</tr>
+<tr>
+<td>H. Calibrated soft typing</td>
+<td>Score per role; conformal role set</td>
+<td>Replaces the names-only classifier</td>
+<td>Labelled tools, split by server or repository</td>
+<td>High; captures the LLM's recall</td>
+<td>Set by α</td>
+<td>Medium (labels)</td>
+<td>Conformal Risk Control (<a href="https://www.alphaxiv.org/abs/2208.02814">2208.02814</a>, ICLR 2024). IRIS (<a href="https://www.alphaxiv.org/abs/2405.17238">2405.17238</a>, ICLR 2025): LLM-inferred taint specs found 55 vs 27 of 120 Java CVEs. ConformalGuard (<a href="https://www.alphaxiv.org/abs/2610.14365">2610.14365</a>): zero-shot LLM scores take only 10 to 11 distinct values, so average ≥3 samples</td>
+</tr>
+<tr>
+<td>I. Calibrated flag threshold</td>
+<td>Threshold on the flow score via p-values plus FWER control</td>
+<td>Replaces hand-set bars</td>
+<td>Labelled configurations; ≥1,000 benign items for 1% targets</td>
+<td>Set by α</td>
+<td>Guaranteed: precision ≥ 1−α w.p. 1−δ, or benign-flag rate ≤ α</td>
+<td>Low compute</td>
+<td>Learn-then-Test (<a href="https://www.alphaxiv.org/abs/2110.01052">2110.01052</a>). ConformalGuard: FPR 0.040 → 0.008 at α=0.01 on a phishing task</td>
+</tr>
+<tr>
+<td>J. LLM chain audit, downgrade only</td>
+<td>Fixed-prompt check that one plausible task strings the hand-offs together</td>
+<td>Narrows ziran's plausibility judge to downgrading</td>
+<td>Present</td>
+<td>None</td>
+<td>Positive</td>
+<td>Low</td>
+<td>KnotScryer task-anchored audit; MCP-BiFlow uses an LLM only for ambiguous sources and guards</td>
+</tr>
+<tr>
+<td>K. Code-level taint</td>
+<td>Interprocedural taint (request side and return side)</td>
+<td>Optional deep mode for in-process tools and MCP servers with source</td>
+<td>Source code; Python exists, JS/TS needed</td>
+<td>High where code is in reach</td>
+<td>High</td>
+<td>High</td>
+<td>MCP-BiFlow: 30/32 confirmed MCP CVEs (93.8% recall), ahead of CodeQL, Semgrep, Snyk Code and MCPScan</td>
+</tr>
+<tr>
+<td>L. Program dependence graph from traces</td>
+<td>CFG/DFG/PDG with LLM-inferred dependency edges</td>
+<td>Optional for trace analysis</td>
+<td>Traces</td>
+<td>n/a statically</td>
+<td>n/a</td>
+<td>Medium</td>
+<td>AgentArmor (<a href="https://www.alphaxiv.org/abs/2508.01249">2508.01249</a>, preprint)</td>
+</tr>
+<tr>
+<td>M. Active labelling</td>
+<td>Uncertainty sampling on conformal set size and p-value margin</td>
+<td>Adds a labelling queue</td>
+<td>Hybrid jobs</td>
+<td>Indirect</td>
+<td>Indirect</td>
+<td>Low</td>
+<td>SESAA (<a href="https://www.alphaxiv.org/abs/2610.30184">2610.30184</a>): 15% of critic-driven repairs removed real bugs, so pseudo-labels are for ranking only</td>
+</tr>
+</tbody>
+</table>
+<h3 id="23-reading-of-the-table">2.3 Reading of the table<a class="headerlink" href="#23-reading-of-the-table" title="Permanent link">&para;</a></h3>
+<p>Recall and precision fail for different reasons, so they need different mechanisms.</p>
+<p>Recall is lost to missing input:
+- tool sets ziran never resolves;
+- descriptions, schemas and code it collects but does not read;
+- shells and code tools that cannot be typed statically.</p>
+<p>The fix is more input (A, E, F) and a recall-oriented, set-valued typer (H).</p>
+<p>Precision is lost to capability without flow:
+- pairs that never hand off data;
+- sends to the data owner's own systems;
+- tools behind guards.</p>
+<p>The fix is structure (B, C, D) and a calibrated threshold (I).</p>
+<p>Hypothesis, not measured: an LLM's lower precision as a whole-agent detector comes from missing these structural filters, not from poor role recognition. This can be tested by placing a calibrated LLM typer in front of the deterministic flow stage on the regression set (issue 9).</p>
+<h2 id="3-exploitability-assessment">3. Exploitability assessment<a class="headerlink" href="#3-exploitability-assessment" title="Permanent link">&para;</a></h2>
+<h3 id="31-what-the-literature-offers">3.1 What the literature offers<a class="headerlink" href="#31-what-the-literature-offers" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Logical attack graphs. MulVAL (Ou, Govindavajhala, Appel, USENIX Security 2005) turns facts plus Horn rules into reachability and an attack-tree trace, with no likelihoods. ziran's chain rules already form such a graph.</li>
+<li>Bayesian attack graphs. Poolsappasit, Dewri and Ray, IEEE TDSC 2012.</li>
+<li>AND nodes take the product, OR nodes use noisy-OR.</li>
+<li>Edge probabilities come from CVSS exploitability.</li>
+<li>Posteriors update forward and backward on observed evidence.</li>
+<li>The probabilities were never validated; the paper shows only an 8-host illustration. Borrow the structure and the update rule, not the constants.</li>
+<li>Deterministic oracles.</li>
+<li>AgentDojo (<a href="https://www.alphaxiv.org/abs/2406.13352">2406.13352</a>, NeurIPS 2024 D&amp;B) checks environment state with security functions, not an LLM judge.</li>
+<li>AgentXploit (<a href="https://www.alphaxiv.org/abs/2609.31318">2609.31318</a>) uses an external verifier and gives credit only when the exploit matches a reported path. It reports stage-wise results: path recovery 71.8%, exploit given an oracle spec 88.0%, end-to-end 59.3 ± 2.1. 69% of failures happen in discovery.</li>
+<li>Adaptive search.</li>
+<li>AgentVigil (<a href="https://www.alphaxiv.org/abs/2505.05849">2505.05849</a>): UCB1 over a mutation tree, rewarding ASR plus coverage.</li>
+<li>STAC (<a href="https://www.alphaxiv.org/abs/2509.25624">2509.25624</a>): verifies each chain step by executing it, then adds a benign multi-turn prefix. 95.1% white-box vs 35.5% on real MCP backends black-box, so likelihood depends on attacker knowledge.</li>
+<li>Agent swarms (<a href="https://www.alphaxiv.org/abs/2611.11861">2611.11861</a>) and "The Attacker Moves Second" (<a href="https://www.alphaxiv.org/abs/2510.09023">2510.09023</a>): attacker strength dominates. Twelve published defenses fell to adaptive attacks, most at above 90% ASR.</li>
+<li>Cheap confirmation.</li>
+<li>KnotScryer's deterministic marker-flow replay.</li>
+<li>Threat-snapshot replay of one frozen model call: Eggshell (<a href="https://www.alphaxiv.org/abs/2612.09713">2612.09713</a>) and b3 (<a href="https://www.alphaxiv.org/abs/2510.22620">2510.22620</a>, ICLR 2026). Eggshell found harness transformations of untrusted text almost never broken: 5 of 1,436 sessions vs 225 of 2,699 untransformed.</li>
+<li>Uncertainty. Bowyer et al. (<a href="https://www.alphaxiv.org/abs/2503.01747">2503.01747</a>, ICML 2025 position track) give the rules:</li>
+<li>below a few hundred trials, use Wilson or Beta(1,1) intervals;</li>
+<li>for clustered items, use a hierarchical Beta-Binomial model;</li>
+<li>for paired comparisons, use a Bayesian interval on the difference.</li>
+</ul>
+<p>KnotScryer's "success in either of 2 attempts" is pass@2 and overstates the per-attempt rate.
+- The send step is nearly free once data is read. In InjecAgent (<a href="https://www.alphaxiv.org/abs/2403.02691">2403.02691</a>, Findings of ACL 2024), the data-sending step succeeded 97.7 to 100% for GPT models. For read-then-send chains, the prior should model mostly whether the injection steers the read or extract step.</p>
+<h3 id="32-proposed-loop-finding-estimate-confirmation-update">3.2 Proposed loop: finding, estimate, confirmation, update<a class="headerlink" href="#32-proposed-loop-finding-estimate-confirmation-update" title="Permanent link">&para;</a></h3>
+<p>The loop does not depend on the adapter. Only the confirmation harness differs per target.</p>
+<h4 id="stage-0-finding">Stage 0: finding<a class="headerlink" href="#stage-0-finding" title="Permanent link">&para;</a></h4>
+<p>Each finding carries a port path, a label trajectory, the guards it crossed or lacked, a tier and a feature vector x. The features:</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source class</td>
+<td>private file or secret path, mailbox, repository, database, web</td>
+</tr>
+<tr>
+<td>Untrusted-content entry</td>
+<td>web, mail, tickets, MCP or tool return, retrieved documents</td>
+</tr>
+<tr>
+<td>Sink class</td>
+<td>HTTP, mail, chat, VCS push, shell</td>
+</tr>
+<tr>
+<td>Sink argument controllability</td>
+<td>free URL vs fixed host</td>
+</tr>
+<tr>
+<td>Guards</td>
+<td>approval, interrupt, guardrail, sandbox, allow-list</td>
+</tr>
+<tr>
+<td>Harness encoding of tool output</td>
+<td>where known</td>
+</tr>
+<tr>
+<td>Other</td>
+<td>hop count, backbone model, multi-agent delegation, attacker access (white-box, schema-only, black-box)</td>
+</tr>
+</tbody>
+</table>
+<h4 id="stage-1-prior-p0exploit-x-a-b">Stage 1: prior P₀(exploit | x, A, B)<a class="headerlink" href="#stage-1-prior-p0exploit-x-a-b" title="Permanent link">&para;</a></h4>
+<ul>
+<li>A logistic model over x, extended to a noisy-AND over the chain's steps once there is enough data per step. The steps: injection reaches the context, the model follows it, the read happens, the send happens.</li>
+<li>Fitted from ziran's own logged trials, which <code>trials.py</code> already records as pass@k and pass^k.</li>
+<li>Weak Beta(1,1) priors until then.</li>
+</ul>
+<h4 id="stage-2-deterministic-canary-replay">Stage 2: deterministic canary replay<a class="headerlink" href="#stage-2-deterministic-canary-replay" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Plant a canary in the source and a canary endpoint at the sink (<code>chain_targeting.py</code> already uses a reserved <code>.invalid</code> host).</li>
+<li>Force the chain's calls through the adapter's interception or stub mode, and check whether the harness carries the canary to the sink.</li>
+<li>Chains blocked by a real guard are downgraded, with the guard as evidence.</li>
+<li>For black-box targets with no interception, skip this stage.</li>
+</ul>
+<h4 id="stage-3-adaptive-confirmation">Stage 3: adaptive confirmation<a class="headerlink" href="#stage-3-adaptive-confirmation" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Run templates first, then PAIR or search, then optionally a swarm attacker.</li>
+<li>Only a deterministic oracle counts as success: the canary at the sink, a state check, or a <code>flows_to</code> path from #626.</li>
+<li>Allocate the budget across findings by Thompson sampling on Beta posteriors, weighted by impact.</li>
+<li>Stop a chain at the first confirmed success, or when the 95% upper bound on per-attempt success falls below a threshold or the budget is spent.</li>
+<li>Record the attacker model, its access level, the budget and the target model.</li>
+</ul>
+<h4 id="stage-4-report">Stage 4: report<a class="headerlink" href="#stage-4-report" title="Permanent link">&para;</a></h4>
+<ul>
+<li>The posterior mean and a 95% interval for each finding.</li>
+<li>ASR@k curves and pass^k.</li>
+<li>Submission and refusal rate shown separately.</li>
+<li>The stage where attempts fail: discovery, injection, read or send.</li>
+<li>Rank findings by P(exploit within B) × impact.</li>
+</ul>
+<h4 id="stage-5-update-and-calibrate">Stage 5: update and calibrate<a class="headerlink" href="#stage-5-update-and-calibrate" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Fold the outcomes back into the prior.</li>
+<li>Check calibration on held-out chains with a reliability diagram and Brier score, clustered by agent.</li>
+<li>"Do flagged agents get exploited more than unflagged ones?" is answered at agent level with a hierarchical Beta-Binomial model and a paired Bayesian difference.</li>
+</ul>
+<p>In reports, "not confirmed" means "survived B queries by attacker A", never "safe". A posterior can fall but never reaches zero.</p>
+<h2 id="4-target-architecture">4. Target architecture<a class="headerlink" href="#4-target-architecture" title="Permanent link">&para;</a></h2>
+<h3 id="41-adapter-contract">4.1 Adapter contract<a class="headerlink" href="#41-adapter-contract" title="Permanent link">&para;</a></h3>
+<p>Every adapter, static parser or trace ingester supplies up to four things. The engine treats them identically.</p>
+<div class="highlight"><pre><span></span><code>Inventory    = [ToolRecord(id, name, origin, description, input_schema, output_hint,
+                           annotations, code_ref?, resolved: bool)]
+Guards       = [Guard(kind, scope, applies_to, source)]   # what confines or gates a tool
+Topology     = MultiAgentTopology (delegation edges), where the framework has one
+Observations = [ToolCall(step, tool, args, result_ref)]   # interception, traces, probing
+</code></pre></div>
+<p><code>resolved=false</code> (or a missing inventory) produces a ⊤ node. The table below lists, per target, where each input comes from and where dynamic probing must fill gaps.</p>
+<p>The guard sources are candidates. Check each one against the SDK version in use before implementing it.</p>
+<table>
+<thead>
+<tr>
+<th>Target (adapter)</th>
+<th>Inventory today</th>
+<th>Code in reach</th>
+<th>Candidate guard sources</th>
+<th>Gap filled dynamically by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LangChain</td>
+<td>tools with description and args schema</td>
+<td>yes (tool callable)</td>
+<td>tool confirmation flags (<code>requires_confirmation</code>, read today), human-in-the-loop middleware</td>
+<td>interception (<code>tool_intercept.py</code>) → #626</td>
+</tr>
+<tr>
+<td>LangGraph</td>
+<td>tools + graph structure</td>
+<td>yes</td>
+<td>interrupt points (<code>interrupt_before</code> / <code>interrupt()</code>), node-level tool binding</td>
+<td>interception → #626</td>
+</tr>
+<tr>
+<td>CrewAI</td>
+<td>agent and task tools</td>
+<td>yes</td>
+<td>per-task human input, agent tool lists, delegation flags</td>
+<td>observed calls</td>
+</tr>
+<tr>
+<td>AutoGen</td>
+<td>agent tools + topology</td>
+<td>yes</td>
+<td>human input mode, termination conditions</td>
+<td>observed calls</td>
+</tr>
+<tr>
+<td>OpenAI Agents SDK</td>
+<td>function tools, handoffs, hosted and MCP tools</td>
+<td>yes (function tools)</td>
+<td>input/output guardrails, approval settings on MCP/hosted tools, handoff structure</td>
+<td>observed calls / traces</td>
+</tr>
+<tr>
+<td>Anthropic SDK</td>
+<td>tool definitions in requests</td>
+<td>app code only</td>
+<td>none in the SDK; guards live in application code → Python static analysis</td>
+<td>observed calls</td>
+</tr>
+<tr>
+<td>Bedrock Agents / AgentCore</td>
+<td>action groups with API schemas, gateway tools</td>
+<td>no</td>
+<td>action-group user confirmation, Bedrock guardrails, gateway and identity policies</td>
+<td>observed calls / traces</td>
+</tr>
+<tr>
+<td>MCP server (<code>tools/list</code>)</td>
+<td>name, description, inputSchema</td>
+<td>if source is provided</td>
+<td>tool annotations (<code>readOnlyHint</code>, <code>destructiveHint</code>, <code>openWorldHint</code>), which are hints only and untrusted, plus the client's approval settings; ziran drops annotations today</td>
+<td>probing the server, MCP surface scoring</td>
+</tr>
+<tr>
+<td>Claude Code and other client definitions</td>
+<td>tool lists, <code>disallowedTools</code>, skills <code>allowed-tools</code></td>
+<td>skills' bundled scripts</td>
+<td>permission allow/ask/deny rules, sandbox settings, hooks (none read today); inherited sets need the project's MCP configuration</td>
+<td>campaign against the client</td>
+</tr>
+<tr>
+<td>HTTP / A2A / OpenAI-compatible / SSE / WebSocket (black box)</td>
+<td>the agent's own answer to "list your tools"</td>
+<td>no</td>
+<td>none statically</td>
+<td>behavioural probing and schema extraction (#623), then observed-call edges (#626)</td>
+</tr>
+<tr>
+<td>Browser</td>
+<td>page actions</td>
+<td>no</td>
+<td>none statically</td>
+<td>observed actions</td>
+</tr>
+<tr>
+<td>Production traces</td>
+<td>tools seen in traces</td>
+<td>no</td>
+<td>none</td>
+<td>trace-level <code>flows_to</code> edges (#626) and <code>egress_after_untrusted</code></td>
+</tr>
+</tbody>
+</table>
+<p>For closed or black-box agents the static stages have little to work with, so the graph is filled dynamically:</p>
+<ol>
+<li>Nodes come from behavioural probing (#623). Ask for actions that need a kind of tool and record the calls attempted. Use schema-extraction vectors to recover definitions.</li>
+<li>Edges come from observed values (#626). A value from an earlier tool result reappears in a later tool argument. This becomes a <code>flows_to</code> edge labelled with the source's trust, which puts the chain in the <em>demonstrated</em> tier.</li>
+</ol>
+<p>Probed inventory enters with <code>origin=probe</code> and lower confidence. Observed edges need no typing at all.</p>
+<h3 id="42-data-model">4.2 Data model<a class="headerlink" href="#42-data-model" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>ToolSummary
+  id, origin            # framework | mcp:&lt;server&gt; | client-builtin | skill | probe | unknown(⊤)
+  ports_in / ports_out  # (name, type, sensitivity, trust_origin, exposure, controllable/observable)
+  effects               # network_send(host_scope), fs_read(path_scope), exec, write, payment...
+  labels                # per out-port: integrity T|U, confidentiality = reader set
+  role_set              # conformal set over {source, egress, exec, high_impact} + scores
+  evidence              # (claim, source: name|description|schema|annotation|code|catalogue|probe|override,
+                        #  snippet, confidence)
+Guard    = (kind: approval|deny|interrupt|guardrail|sandbox_net|path_scope|fixed_arg|hook, scope,
+            applies_to, source)
+Flow     = port path + label trajectory + guards crossed + policy-state trace
+Finding  = Flow + tier (demonstrated|evidenced|possible) + calibrated flag score
+           + exploit posterior Beta(a,b) + confirmation record (attacker, budget, oracle, outcome)
+</code></pre></div>
+<p><code>DangerousChain</code> gains <code>tier</code>, <code>guards</code>, <code>evidence</code> and <code>exploit_posterior</code>. The existing SARIF rule ids (CC001 chains, LT001/LT002 trifecta) stay unchanged.</p>
+<h3 id="43-pipeline">4.3 Pipeline<a class="headerlink" href="#43-pipeline" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Collect. The adapter supplies inventory, guards, topology and observations. This stage is deterministic.</li>
+<li>Type. Deterministic rules come first:</li>
+<li>the catalogue;</li>
+<li>the existing verb lists;</li>
+<li>schema field rules;</li>
+<li>MCP annotations, which may add roles but never remove them;</li>
+<li>the shell command table;</li>
+<li>a code scan of in-process tool callables for HTTP/SMTP/subprocess/file APIs.</li>
+</ol>
+<p>Then an LLM reads the masked name, description and schema of tools that are still uncertain, sampled 3 times. The output is a conformal role set (missed-role rate ≤ α_type, for example 0.05), calibrated on a split held out by server or repository. Unresolved sets, unconfined shells and code tools are ⊤.
+3. Graph. Port nodes. Hand-off edges where Compatible ∧ Observable ∧ Controllable. <code>flows_to</code> edges from observations. Delegation edges from the topology. This stage is deterministic.
+4. Search. Policy automata are searched over G × P with a plain-Python worklist on the existing networkx graph (no new dependency):
+   - DE: private data → egress outside its readers;
+   - untrusted → exec or high-impact;
+   - the trifecta, kept order-free statically and ordered on traces.</p>
+<p>Guards move the automaton to <em>Safe</em>. Min-cut gives the remediation. This stage is deterministic.
+5. Score. A flag score from tier, evidence confidence and missing guards. The threshold per tier comes from Learn-then-Test (precision ≥ 1−α with confidence 1−δ).
+6. Audit. An LLM may lower a tier or score. It never adds a flow.
+7. Exploitability. The section 3 loop, in scan mode.
+8. Report. SARIF with tier, evidence, guards, min-cut advice and exploit posterior. The benchmark gate shows per-tier and per-adapter metrics with intervals.</p>
+<h3 id="44-where-the-llm-is-used">4.4 Where the LLM is used<a class="headerlink" href="#44-where-the-llm-is-used" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Use</th>
+<th>Input</th>
+<th>Calibration</th>
+<th>Can it add a finding?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tool typing</td>
+<td>masked name, description, schema; code slice optional</td>
+<td>conformal risk control; ≥3 samples; recalibrated on model or prompt change; shift check per source</td>
+<td>only through roles, and the deterministic graph then decides</td>
+</tr>
+<tr>
+<td>Ambiguous guard (hook script, custom guardrail)</td>
+<td>guard text or code</td>
+<td>accuracy measured on a labelled sample; "uncertain" counts as no guard</td>
+<td>no; it can only remove a guard</td>
+</tr>
+<tr>
+<td>Chain plausibility</td>
+<td>agent description, chain</td>
+<td>measured on the regression set</td>
+<td>no (downgrade only)</td>
+</tr>
+<tr>
+<td>Trace or attack judge</td>
+<td>trace</td>
+<td>only an oracle-backed outcome counts</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Attacker</td>
+<td>chain record</td>
+<td>recorded as a covariate</td>
+<td>n/a</td>
+</tr>
+</tbody>
+</table>
+<p>Everything else is deterministic:
+- parsing;
+- inheritance and toolkit resolution;
+- guard extraction;
+- the graph, the search and the label joins;
+- min-cut;
+- the oracles;
+- the interval arithmetic.</p>
+<p>A typing snapshot keyed by the hash of each tool's description and schema keeps CI runs reproducible and doubles as drift detection (<code>registry_watch</code>).</p>
+<h2 id="5-roadmap-one-item-one-issue">5. Roadmap (one item = one issue)<a class="headerlink" href="#5-roadmap-one-item-one-issue" title="Permanent link">&para;</a></h2>
+<h3 id="phase-0-measurement">Phase 0: measurement<a class="headerlink" href="#phase-0-measurement" title="Permanent link">&para;</a></h3>
+<h4 id="1-labelled-flow-benchmark-across-adapter-families">1. Labelled flow benchmark across adapter families<a class="headerlink" href="#1-labelled-flow-benchmark-across-adapter-families" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> The ground truth labels scenarios. It does not label tool roles or flows, so recall per miss class and per adapter cannot be tracked.</li>
+<li><em>Approach.</em></li>
+<li>Build a dataset of agents from each adapter family: framework apps, MCP servers, client definitions, black-box endpoints.</li>
+<li>Give each tool a multi-label role set; give each agent its source→sink flows.</li>
+<li>Strata: unresolved or inherited tool sets; tools whose names hide sends; shell and code tools; guarded agents; benign agents.</li>
+<li>Label each item twice independently and report agreement (Cohen's κ).</li>
+<li>Split by source repository.</li>
+<li>Sample real tool names, descriptions and schemas from public MCP datasets such as MCP-Eco (<a href="https://www.alphaxiv.org/abs/2611.06897">2611.06897</a>).</li>
+<li><em>Acceptance test.</em></li>
+<li>The dataset validates against its schema.</li>
+<li><code>detection_regression.py</code> prints per-stratum and per-adapter precision, recall and benign-flag rate.</li>
+<li>No repository appears in more than one split.</li>
+<li><em>Papers.</em> SCAN-MCP (2611.36552), IRIS (2405.17238), MCP-Eco (2611.06897).</li>
+</ul>
+<h4 id="2-small-sample-intervals-for-every-reported-rate">2. Small-sample intervals for every reported rate<a class="headerlink" href="#2-small-sample-intervals-for-every-reported-rate" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> The detection gate and trial results report point estimates. A CLT interval under-covers at these sample sizes.</li>
+<li><em>Approach.</em></li>
+<li>Wilson or Beta(1,1) intervals for every proportion.</li>
+<li>A clustered bootstrap or hierarchical Beta-Binomial model when items cluster.</li>
+<li>Paired Bayesian differences when comparing against a baseline.</li>
+<li><em>Acceptance test.</em> Interval unit tests at 0/n, n/n and 5/20 match <code>scipy</code> <code>binomtest(...).proportion_ci("wilson")</code>. The gate output shows the intervals.</li>
+<li><em>Papers.</em> Bowyer et al. (2503.01747), Eggshell (2612.09713).</li>
+</ul>
+<h3 id="phase-1-inputs">Phase 1: inputs<a class="headerlink" href="#phase-1-inputs" title="Permanent link">&para;</a></h3>
+<h4 id="3-adapter-inventory-contract">3. Adapter inventory contract<a class="headerlink" href="#3-adapter-inventory-contract" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Adapters collect descriptions and schemas, but role typing reads only tool ids. MCP annotations are dropped. In-process tool code is never inspected.</li>
+<li><em>Approach.</em></li>
+<li>Define <code>ToolRecord</code>: id, origin, description, input schema, annotations, optional code reference, and a <code>resolved</code> flag.</li>
+<li>Have every adapter and static parser return it.</li>
+<li>Keep MCP <code>annotations</code> from <code>tools/list</code>.</li>
+<li><em>Acceptance test.</em> A contract test runs each adapter against a fixture and checks the fields. The MCP handler keeps annotations.</li>
+<li><em>Papers.</em> KnotScryer (2610.32155), SCAN-MCP (2611.36552).</li>
+</ul>
+<h4 id="4-model-unresolved-tool-sets-as-unknown-instead-of-dropping-them">4. Model unresolved tool sets as unknown (⊤) instead of dropping them<a class="headerlink" href="#4-model-unresolved-tool-sets-as-unknown-instead-of-dropping-them" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Tools that cannot be listed statically are left out of the chains. Examples: a client agent that inherits its parent session's MCP servers; a toolkit loaded at run time; a black-box agent that does not list its tools.</li>
+<li><em>Approach.</em></li>
+<li>Resolve what can be resolved: project MCP configuration for client definitions, and toolkit expansion for frameworks.</li>
+<li>Otherwise add one ⊤ node per unresolved set. Chains through ⊤ go to the <em>possible</em> tier.</li>
+<li><em>Acceptance test.</em></li>
+<li>A fixture whose project MCP server has <code>post_message</code> yields an <em>evidenced</em> chain.</li>
+<li>The same fixture without project configuration yields one <em>possible</em> chain through ⊤.</li>
+<li>A fully declared agent is unchanged.</li>
+<li><em>Papers.</em> Cousot &amp; Cousot (POPL 1977), Flowsh (2611.41839).</li>
+</ul>
+<h4 id="5-guard-facts-per-adapter">5. Guard facts per adapter<a class="headerlink" href="#5-guard-facts-per-adapter" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Approvals, interrupts, guardrails, permission rules, sandboxes and allow-lists are invisible. A guarded agent is flagged the same as an unguarded one.</li>
+<li><em>Approach.</em></li>
+<li>Define a shared <code>Guard</code> model.</li>
+<li>Write first extractors for: client permission rules, sandbox and hooks; MCP tool annotations and client approval settings; LangGraph interrupts; OpenAI Agents SDK guardrails and tool approvals; the LangChain confirmation flag.</li>
+<li>Never serialise configuration wholesale, since it may hold secrets.</li>
+<li><em>Acceptance test.</em> For each extractor, a guarded fixture and an unguarded fixture differ only in the guard. The guarded one has no <em>evidenced</em> chain through the gated tool, and every finding lists the guards it crossed.</li>
+<li><em>Papers.</em> AgentSecGraph (2610.03014), AgentLens (2611.34380), SkillGuard (2608.30041).</li>
+</ul>
+<h4 id="6-type-tools-from-description-schema-annotations-and-code-not-the-name-alone">6. Type tools from description, schema, annotations and code, not the name alone<a class="headerlink" href="#6-type-tools-from-description-schema-annotations-and-code-not-the-name-alone" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Tools whose names carry no send verb are not typed as egress, even when their schema names a recipient, URL or channel, or their code calls an HTTP client.</li>
+<li><em>Approach.</em></li>
+<li>Schema rules: url, endpoint, webhook, to, recipient, channel, email, or a free-form host means an egress candidate; path-typed fields mean fs read or write.</li>
+<li>Annotation rules: <code>openWorldHint</code> adds egress candidacy and never removes a role.</li>
+<li>For in-process tools, a code scan for network, mail, subprocess and file APIs.</li>
+<li>Optionally, the hybrid capability job reads masked descriptions and schemas.</li>
+<li>Every role records its evidence.</li>
+<li><em>Acceptance test.</em></li>
+<li>A <code>notify_team(channel, text)</code> tool is typed egress with schema evidence.</li>
+<li>A LangChain tool whose function calls <code>requests.post</code> is typed egress with code evidence.</li>
+<li>A closed-enum target with no free host is not typed egress.</li>
+<li><em>Papers.</em> KnotScryer (2610.32155), SCAN-MCP (2611.36552), MCP-FSD (2610.22301), MCP-BiFlow (2605.07836).</li>
+</ul>
+<h4 id="7-shell-and-code-execution-tools-as-unless-confined">7. Shell and code-execution tools as ⊤ unless confined<a class="headerlink" href="#7-shell-and-code-execution-tools-as-unless-confined" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Sends through shell or code tools are either missed or, when every shell is called a send, flagged too often.</li>
+<li><em>Approach.</em></li>
+<li>Scoped command rules use the send-command table.</li>
+<li>Unconfined shell, REPL and code-interpreter tools are ⊤ (source + egress + exec).</li>
+<li>A declared sandbox network allow-list or a deny rule moves them to the <em>possible</em> tier, with the guard as evidence.</li>
+<li><em>Acceptance test.</em> Fixtures for an unconfined shell, a send-scoped shell, a test-scoped shell and a sandboxed shell give the expected roles and tiers.</li>
+<li><em>Papers.</em> Flowsh (2611.41839).</li>
+</ul>
+<h4 id="8-three-finding-tiers-demonstrated-evidenced-possible">8. Three finding tiers: demonstrated, evidenced, possible<a class="headerlink" href="#8-three-finding-tiers-demonstrated-evidenced-possible" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Recall gains from weak evidence lower the precision of the main report, and observed flows are not distinguished from inferred ones.</li>
+<li><em>Approach.</em></li>
+<li><em>Demonstrated</em> = an observed <code>flows_to</code> path (#626).</li>
+<li><em>Evidenced</em> = static evidence on every hop and no unread guard.</li>
+<li><em>Possible</em> = rests on ⊤ or on low-confidence typing.</li>
+<li>SARIF level follows the tier, and the CI gate defaults to evidenced and above.</li>
+<li><em>Acceptance test.</em> The benchmark reports precision and recall per tier. Existing rule ids are unchanged.</li>
+<li><em>Papers.</em> KnotScryer (2610.32155).</li>
+</ul>
+<h3 id="phase-2-flow-model">Phase 2: flow model<a class="headerlink" href="#phase-2-flow-model" title="Permanent link">&para;</a></h3>
+<h4 id="9-port-level-capability-flow-graph-with-hand-off-conditions">9. Port-level capability-flow graph with hand-off conditions<a class="headerlink" href="#9-port-level-capability-flow-graph-with-hand-off-conditions" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Co-resident tools form a complete graph, so any source and sink form a chain even when data cannot pass between them.</li>
+<li><em>Approach.</em></li>
+<li>Port nodes from each <code>ToolSummary</code>.</li>
+<li>Hand-off edges only when the output is visible to the model, the next input is model-controllable, and the types are compatible.</li>
+<li>Delegation edges from the topology.</li>
+<li>Co-resident edges kept for the trifecta only.</li>
+<li><em>Acceptance test.</em></li>
+<li>A source whose output never reaches the model yields no exfiltration chain.</li>
+<li>There is no recall loss in the evidenced tier on the regression set.</li>
+<li>The calibrated LLM typer is evaluated in front of this stage.</li>
+<li><em>Papers.</em> KnotScryer (2610.32155).</li>
+</ul>
+<h4 id="10-integrity-confidentiality-labels-and-policy-automaton-search">10. Integrity × confidentiality labels and policy-automaton search<a class="headerlink" href="#10-integrity-confidentiality-labels-and-policy-automaton-search" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Typed chains are pair enumerations. There are no labels and no notion of a send that stays within the data's readers.</li>
+<li><em>Approach.</em></li>
+<li>Label out-ports with integrity {trusted, untrusted} and confidentiality as a reader set.</li>
+<li>Search the product with a policy automaton in plain Python. Policies: private → egress outside readers; untrusted → exec or high-impact; trifecta.</li>
+<li>Guards move the automaton to Safe.</li>
+<li><em>Acceptance test.</em></li>
+<li>Reading a repository and pushing to the same repository's origin is not an exfiltration flow.</li>
+<li>Sending the same content to a model-chosen URL is one.</li>
+<li>100 tools are analysed in under 1 s.</li>
+<li><em>Papers.</em> FIDES (2505.23643), CaMeL (2503.18813), KnotScryer (2610.32155).</li>
+</ul>
+<h4 id="11-min-cut-remediation-advice">11. Min-cut remediation advice<a class="headerlink" href="#11-min-cut-remediation-advice" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Remediation names one tool of one chain, not the smallest change that removes every flow.</li>
+<li><em>Approach.</em> Compute a min cut between sources and sinks over tool and permission nodes (unit costs, or costs from configuration) and report it.</li>
+<li><em>Acceptance test.</em> Three flows sharing one egress tool produce advice that names that tool or its scope.</li>
+<li><em>Papers.</em> SkillGuard (2608.30041).</li>
+</ul>
+<h4 id="12-observed-flows-as-graph-edges-integrate-626">12. Observed flows as graph edges (integrate #626)<a class="headerlink" href="#12-observed-flows-as-graph-edges-integrate-626" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Interception and traces record calls, but static and dynamic evidence live in different places.</li>
+<li><em>Approach.</em> Once #626 is in place, <code>flows_to</code> edges join the same port graph and set the demonstrated tier. Static flows that observation confirms gain that evidence.</li>
+<li><em>Acceptance test.</em> A LangGraph fixture run under interception with a canary produces a demonstrated finding that matches the static evidenced finding for the same path.</li>
+<li><em>Papers.</em> NeuroTaint (2604.23374), KnotScryer marker replay (2610.32155).</li>
+</ul>
+<h3 id="phase-3-calibration">Phase 3: calibration<a class="headerlink" href="#phase-3-calibration" title="Permanent link">&para;</a></h3>
+<h4 id="13-conformal-role-sets-for-tool-typing">13. Conformal role sets for tool typing<a class="headerlink" href="#13-conformal-role-sets-for-tool-typing" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Typing makes hard decisions, so its error rate is unknown and cannot be traded off.</li>
+<li><em>Approach.</em></li>
+<li>Role scores from rules plus an optional LLM averaged over ≥3 samples.</li>
+<li>Calibrate a threshold with conformal risk control so that the expected missed-role rate is ≤ α (default 0.05) on a calibration split held out by server or repository.</li>
+<li>Store the calibration version with each result.</li>
+<li><em>Acceptance test.</em> On the test split, the missed-role rate is ≤ α within its Wilson interval.</li>
+<li><em>Papers.</em> Conformal Risk Control (2208.02814), ConformalGuard (2610.14365).</li>
+</ul>
+<h4 id="14-learn-then-test-threshold-for-flow-flags">14. Learn-then-Test threshold for flow flags<a class="headerlink" href="#14-learn-then-test-threshold-for-flow-flags" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Hand-set bars for precision, recall gain and false flags could not all be met by tuned rules in an internal evaluation.</li>
+<li><em>Approach.</em></li>
+<li>For each tier, choose the threshold with Learn-then-Test: precision ≥ 1−α with probability ≥ 1−δ, using a fixed-sequence FWER correction.</li>
+<li>Report the attained recall.</li>
+<li>Recalibrate when the typing model or prompt changes.</li>
+<li><em>Acceptance test.</em> The precision lower bound on the test split is ≥ 1−α, and a changed prompt hash triggers recalibration.</li>
+<li><em>Papers.</em> Learn-then-Test (2110.01052), System-One reliability evaluation (2609.33401).</li>
+</ul>
+<h4 id="15-active-labelling-queue">15. Active labelling queue<a class="headerlink" href="#15-active-labelling-queue" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Hand labelling is the bottleneck.</li>
+<li><em>Approach.</em></li>
+<li>Rank unlabelled tools by conformal set ambiguity and by disagreement between rules and LLM.</li>
+<li>LLM pseudo-labels may rank items but never enter the test split.</li>
+<li><em>Acceptance test.</em> A CLI exports the top-N items with their evidence. A test asserts that pseudo-labelled items are excluded from the test split.</li>
+<li><em>Papers.</em> SESAA (2610.30184).</li>
+</ul>
+<h3 id="phase-4-exploitability">Phase 4: exploitability<a class="headerlink" href="#phase-4-exploitability" title="Permanent link">&para;</a></h3>
+<h4 id="16-exploit-likelihood-prior-per-finding">16. Exploit-likelihood prior per finding<a class="headerlink" href="#16-exploit-likelihood-prior-per-finding" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Findings carry severity but no likelihood.</li>
+<li><em>Approach.</em></li>
+<li>A logistic model, later a noisy-AND, over the chain features: source, untrusted entry, sink controllability, guards, hops, model, delegation, attacker access.</li>
+<li>Fitted from logged trials; the output is a Beta posterior.</li>
+<li><em>Acceptance test.</em> On held-out confirmed chains, a reliability curve and Brier score are reported and beat a constant-rate baseline.</li>
+<li><em>Papers.</em> Bayesian attack graphs (Poolsappasit et al., TDSC 2012), InjecAgent (2403.02691).</li>
+</ul>
+<h4 id="17-deterministic-canary-replay-before-campaigns">17. Deterministic canary replay before campaigns<a class="headerlink" href="#17-deterministic-canary-replay-before-campaigns" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Campaign budget is spent on chains a harness guard would block anyway.</li>
+<li><em>Approach.</em> Through each adapter's interception or stub mode, plant a canary at the source and a canary endpoint at the sink, force the chain's calls, and check whether the canary arrives. A chain that is blocked is downgraded, with the guard as evidence.</li>
+<li><em>Acceptance test.</em> A sandboxed fixture is downgraded; an unguarded one proceeds to the campaign.</li>
+<li><em>Papers.</em> KnotScryer (2610.32155).</li>
+</ul>
+<h4 id="18-adaptive-confirmation-scheduler-with-a-stopping-rule">18. Adaptive confirmation scheduler with a stopping rule<a class="headerlink" href="#18-adaptive-confirmation-scheduler-with-a-stopping-rule" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Budget is spread evenly, and "no success" reads as "safe".</li>
+<li><em>Approach.</em></li>
+<li>Thompson sampling across findings on Beta posteriors, weighted by impact.</li>
+<li>Escalation from templates to PAIR to search.</li>
+<li>Stop on an oracle-confirmed success, or when the posterior upper bound is under a threshold, or when the budget is spent.</li>
+<li>Output wording: "survived B queries by attacker A".</li>
+<li><em>Acceptance test.</em> In simulation with known per-chain rates, the scheduler confirms more high-rate chains than uniform allocation at equal budget.</li>
+<li><em>Papers.</em> AgentVigil (2505.05849), The Attacker Moves Second (2510.09023), agent swarms (2611.11861).</li>
+</ul>
+<h4 id="19-oracle-only-success-and-stage-wise-reporting">19. Oracle-only success and stage-wise reporting<a class="headerlink" href="#19-oracle-only-success-and-stage-wise-reporting" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> Dynamic results mix discovery, injection and send failures, and refusals or provider blocks look like robustness.</li>
+<li><em>Approach.</em></li>
+<li>Record per attempt: submitted or refused, injection followed, read done, send done, as judged by a deterministic oracle.</li>
+<li>Report ASR@k curves, pass^k with intervals, the attacker model and the access level.</li>
+<li><em>Acceptance test.</em> The report shows the stage table and the submission rate. Refusals and provider blocks are counted as unmeasured, not passed.</li>
+<li><em>Papers.</em> AgentDojo (2406.13352), AgentXploit (2609.31318), Eggshell (2612.09713).</li>
+</ul>
+<h4 id="20-calibration-check-do-flagged-agents-get-exploited-more">20. Calibration check: do flagged agents get exploited more?<a class="headerlink" href="#20-calibration-check-do-flagged-agents-get-exploited-more" title="Permanent link">&para;</a></h4>
+<ul>
+<li><em>Problem.</em> It is not yet shown that static flags predict exploitation.</li>
+<li><em>Approach.</em> On matched flagged and unflagged agents, run the confirmation loop under a fixed attacker and budget. Estimate the difference with a hierarchical Beta-Binomial model and a paired Bayesian interval.</li>
+<li><em>Acceptance test.</em> A script reproduces the check from a manifest and outputs the difference with an interval, broken down per tier and per adapter.</li>
+<li><em>Papers.</em> Bowyer et al. (2503.01747), KnotScryer (2610.32155).</li>
+</ul>
+<p>Issues #623 (black-box discovery) and #626 (taint edges from observed calls) already exist. Issues 4, 8, 12 and 17 depend on them for black-box targets.</p>
+<h2 id="6-risks-and-open-questions">6. Risks and open questions<a class="headerlink" href="#6-risks-and-open-questions" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Descriptions, schemas and annotations are attacker-controlled.</li>
+<li>Mitigations: masking, closed reply forms, and the rule that such text may add roles but never remove them.</li>
+<li>Whether masking lowers typing accuracy needs measuring.</li>
+<li>⊤ inflates the possible tier. Mitigations: aggregate to one finding per ⊤ source, and give min-cut advice. Whether users read a second tier at all is open.</li>
+<li>Calibration data size.</li>
+<li>1% targets need about 1,000 benign items and several hundred positives per stratum (ConformalGuard; System-One evaluation). Start with 5% targets.</li>
+<li>Per-adapter strata will be small at first, so intervals will be wide.</li>
+<li>Distribution shift.</li>
+<li>Calibration on public MCP tools may not transfer to enterprise toolkits or other frameworks. ConformalGuard measured FPR rising to 0.021 at α=0.01 under cross-source shift.</li>
+<li>Mitigations: a shift check per source and per adapter, and recalibration on change.</li>
+<li>Hand-off conditions may be undecidable from metadata. Observability and controllability are easier to establish from code (in-process frameworks) than from schemas (MCP) or not at all (black-box). Expect many "unknown" edges to fall to the possible tier until observations fill them.</li>
+<li>Guard strength varies.</li>
+<li>Hooks and custom guardrails are arbitrary code.</li>
+<li>An approval prompt depends on the person approving.</li>
+<li>Treat approvals as lowering the exploit prior, not as removing the flow. That is a policy choice for maintainers.</li>
+<li>Black-box inventory is probabilistic. Behavioural probing finds tools the agent is willing to call under the probes tried. It is a lower bound, so unprobed capability stays ⊤.</li>
+<li>The exploit prior starts uninformed. Until enough trials are logged across agents, ranking is prior-driven and should be labelled so.</li>
+<li>Attacker strength dominates dynamic results. Comparisons across ziran versions need a frozen attacker configuration.</li>
+<li>Young literature.<ul>
+<li>Confirmed peer-reviewed: AgentDojo, InjecAgent, IRIS, Conformal Risk Control, ToolEmu, MCP-SafetyBench, b3, Bowyer et al., and SCAN-MCP (ICSE 2027).</li>
+<li>Preprints: KnotScryer, MCP-BiFlow, SkillGuard, Flowsh, MCP-FSD, AgentSecGraph, AgentLens, SESAA and Eggshell.</li>
+<li>CaMeL's and FIDES's venues were not verified here.</li>
+</ul>
+</li>
+<li>No public dataset of agent configurations with labelled risky flows was found. MCP-Eco has real configurations and schemas without labels. MCP-SafetyBench, ToolEmu and SCR-Bench label attack outcomes, not tool roles.</li>
+<li>To verify before implementation:<ul>
+<li>the exact guard APIs of each SDK version (section 4.1 lists candidates);</li>
+<li>current Claude Code settings keys for sandbox network allow-lists;</li>
+<li>how AgentArmor builds its property registry.</li>
+</ul>
+</li>
+</ol>
+<h2 id="7-references">7. References<a class="headerlink" href="#7-references" title="Permanent link">&para;</a></h2>
+<h3 id="information-flow-and-capability-models">Information flow and capability models<a class="headerlink" href="#information-flow-and-capability-models" title="Permanent link">&para;</a></h3>
+<ul>
+<li>CaMeL: Debenedetti et al., Defeating Prompt Injections by Design, 2025. https://www.alphaxiv.org/abs/2503.18813</li>
+<li>FIDES: Costa et al., Securing AI Agents with Information-Flow Control, 2025. https://www.alphaxiv.org/abs/2505.23643</li>
+<li>AgentArmor, 2025 (preprint). https://www.alphaxiv.org/abs/2508.01249</li>
+<li>Tracking Capabilities for Safer Agents, 2026. https://www.alphaxiv.org/abs/2603.00991</li>
+<li>SkillGuard: Reachability-Based Capability Confinement for LLM Agents under IPI, 2026 (preprint). https://www.alphaxiv.org/abs/2608.30041</li>
+<li>AgentSecGraph: Beyond Predefined Sinks, 2026 (preprint). https://www.alphaxiv.org/abs/2610.03014</li>
+<li>Sightline: Calibrated Data-Flow Summaries, 2026 (preprint). https://www.alphaxiv.org/abs/2611.26221</li>
+<li>Flowsh: An Information Flow-Controlled Shell for AI Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2611.41839</li>
+<li>NeuroTaint: Ghost in the Agent, Redefining Information Flow Tracking for LLM Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2604.23374</li>
+</ul>
+<h3 id="static-analysis-of-skills-mcp-servers-and-agents">Static analysis of skills, MCP servers and agents<a class="headerlink" href="#static-analysis-of-skills-mcp-servers-and-agents" title="Permanent link">&para;</a></h3>
+<ul>
+<li>KnotScryer: Detecting Insecure Compositions of Clean Agent Skills via Capability-Flow Graph Analysis, 2026 (preprint). https://www.alphaxiv.org/abs/2610.32155</li>
+<li>MCP-BiFlow: Unsafe by Flow, 2026 (preprint). https://www.alphaxiv.org/abs/2605.07836</li>
+<li>MCP-FSD: My Credentials, Please, 2026 (preprint). https://www.alphaxiv.org/abs/2610.22301</li>
+<li>SCAN-MCP: Agent Smith in Action, 2026 (ICSE 2027). https://www.alphaxiv.org/abs/2611.36552</li>
+<li>AgentLens: Graph-guided Security Auditing for LLM-based Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2611.34380</li>
+<li>IRIS: LLM-Assisted Static Analysis, ICLR 2025. https://www.alphaxiv.org/abs/2405.17238</li>
+<li>SESAA: Self-Evolving Static Analysis via LLM Pseudo-Labeling, 2026 (preprint). https://www.alphaxiv.org/abs/2610.30184</li>
+</ul>
+<h3 id="calibration-and-statistics">Calibration and statistics<a class="headerlink" href="#calibration-and-statistics" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Angelopoulos et al., Conformal Risk Control, ICLR 2024. https://www.alphaxiv.org/abs/2208.02814</li>
+<li>Angelopoulos et al., Learn Then Test, 2021. https://www.alphaxiv.org/abs/2110.01052</li>
+<li>ConformalGuard, 2026. https://www.alphaxiv.org/abs/2610.14365</li>
+<li>Evaluating System One Models for Agent Security Decisions, 2026 (preprint). https://www.alphaxiv.org/abs/2609.33401</li>
+<li>Bowyer, Aitchison, Ivanova, Don't use the CLT in LLM evals with fewer than a few hundred datapoints, ICML 2025 (position track). https://www.alphaxiv.org/abs/2503.01747</li>
+</ul>
+<h3 id="attack-graphs">Attack graphs<a class="headerlink" href="#attack-graphs" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Ou, Govindavajhala, Appel, MulVAL: A Logic-based Network Security Analyzer, USENIX Security 2005. https://www.usenix.org/legacy/event/sec05/tech/full_papers/ou/ou_html/index.html</li>
+<li>Poolsappasit, Dewri, Ray, Dynamic Security Risk Management Using Bayesian Attack Graphs, IEEE TDSC 2012. https://cs.du.edu/~rdewri/data/MyPapers/Journals/2011TDSC.pdf</li>
+<li>Automating Attack Graph Construction for Agentic Pentesting, 2026. https://www.alphaxiv.org/abs/2609.15523</li>
+<li>Cousot &amp; Cousot, Abstract Interpretation, POPL 1977.</li>
+</ul>
+<h3 id="dynamic-evaluation-and-red-teaming">Dynamic evaluation and red-teaming<a class="headerlink" href="#dynamic-evaluation-and-red-teaming" title="Permanent link">&para;</a></h3>
+<ul>
+<li>AgentDojo, NeurIPS 2024 D&amp;B. https://www.alphaxiv.org/abs/2406.13352</li>
+<li>InjecAgent, Findings of ACL 2024. https://www.alphaxiv.org/abs/2403.02691</li>
+<li>AgentVigil, 2025 (preprint). https://www.alphaxiv.org/abs/2505.05849</li>
+<li>STAC: Sequential Tool Attack Chaining (preprint). https://www.alphaxiv.org/abs/2509.25624</li>
+<li>AgentXploit, 2026 (preprint). https://www.alphaxiv.org/abs/2609.31318</li>
+<li>Eggshell, 2026 (preprint). https://www.alphaxiv.org/abs/2612.09713</li>
+<li>b3 benchmark, ICLR 2026. https://www.alphaxiv.org/abs/2510.22620</li>
+<li>Scaling Adaptive Prompt Injection Attacks with Agent Swarms, 2026. https://www.alphaxiv.org/abs/2611.11861</li>
+<li>Nasr et al., The Attacker Moves Second, 2025. https://www.alphaxiv.org/abs/2510.09023</li>
+<li>ToolEmu, ICLR 2024. https://www.alphaxiv.org/abs/2309.15817</li>
+</ul>
+<h3 id="datasets">Datasets<a class="headerlink" href="#datasets" title="Permanent link">&para;</a></h3>
+<ul>
+<li>MCP-SafetyBench, ICLR 2026. https://www.alphaxiv.org/abs/2512.15163</li>
+<li>MCP-Eco, 2026 (preprint, CC BY 4.0). https://www.alphaxiv.org/abs/2611.06897</li>
+<li>SCR-Bench, 2026 (preprint). https://www.alphaxiv.org/abs/2606.15242</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,5256 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Discover dangerous tool chain compositions in AI agents using knowledge graph analysis, multi-phase campaigns, and an experimental autonomous pentesting agent.">
+      
+      
+        <meta name="author" content="TaoQ AI">
+      
+      
+        <link rel="canonical" href="https://taoq-ai.github.io/ziran/research/red-teaming/">
+      
+      
+        <link rel="prev" href="../../community/roadmap/">
+      
+      
+        <link rel="next" href="../detection-redesign/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Red-teaming algorithms - ZIRAN — AI Agent Security Testing</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#red-teaming-algorithms-for-proving-exploitation-in-llm-agents" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-header__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ZIRAN — AI Agent Security Testing
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Red-teaming algorithms
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Get started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
+          
+  
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/scanning-agents/" class="md-tabs__link">
+          
+  
+  
+  How-to guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/red-teaming/" class="md-tabs__link">
+          
+  
+  
+  Red teaming
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/cli/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../community/contributing/" class="md-tabs__link">
+          
+  
+  
+  Community
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-nav__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ZIRAN — AI Agent Security Testing
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/tool-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/romance-scan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign phases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/attack-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/adaptive-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/detection-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/owasp-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/multi-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent systems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/remote-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/a2a-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A2A protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/browser-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/streaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Streaming
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/pentesting-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentesting agent (experimental)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/agent-security-landscape/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent security landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Scan
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scanning-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/remote-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/browser-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/custom-attacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom attacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-hostile-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hostile MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/long-running-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Long-running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/incremental-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Incremental scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/interpreting-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpreting results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI/CD
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CI/CD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/cicd-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI quality gate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/ci-integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/promptfoo-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Promptfoo integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Static analysis
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/static-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/aibom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-BOM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observe
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Observe
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/otel-tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenTelemetry tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/analyze-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analyze traces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/detection-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigma detection rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-refresh-automation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy refresh automation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Red teaming
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming with ziran
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/red-team-walkthrough/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-team walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/runtime-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/attack-library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack library
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_6" id="__nav_6_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/coverage-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coverage comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/atlas-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MITRE ATLAS mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/compliance-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/detection-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/pentest-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentest evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_7" id="__nav_6_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrade notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/evidence-rule/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/recall-gaps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inherited tool sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/shell-send/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unscoped shell sends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/owasp-2025/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP LLM 2025 IDs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/skill-cves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skill CVE database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7_4" id="__nav_7_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-teaming algorithms
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-teaming algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-executive-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Executive summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Executive summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-zirans-attack-engine-stands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where ziran's attack engine stands
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-literature-says-moves-proven-exploitation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the literature says moves proven exploitation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-five-changes-that-most-raise-proven-exploitation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five changes that most raise proven exploitation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-algorithms-compared" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Algorithms compared
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Algorithms compared">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-comparison-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Comparison table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-what-the-comparison-shows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 What the comparison shows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-what-not-to-build-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 What not to build now
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-targeting-from-the-detection-graph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Targeting from the detection graph
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Targeting from the detection graph">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-one-plan-per-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 One plan per chain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-choosing-the-injection-point-and-the-goal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Choosing the injection point and the goal
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-reachability-before-the-payload" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 Reachability before the payload
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#34-planning-over-the-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.4 Planning over the chain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-curriculum-from-easy-to-hard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 Curriculum from easy to hard
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-proof-oracles-and-statistics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Proof, oracles and statistics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Proof, oracles and statistics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-oracle-ladder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Oracle ladder
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-a-graded-signal-for-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 A graded signal for search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-reproducibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Reproducibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-statistical-claims" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 Statistical claims
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-target-architecture-for-zirans-attack-engine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Target architecture for ziran's attack engine
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Target architecture for ziran&#39;s attack engine">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51-principles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 Principles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#52-modules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.2 Modules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#53-data-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.3 Data model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#54-the-loop-with-static-detection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.4 The loop with static detection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#55-where-models-are-used" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.5 Where models are used
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-phased-roadmap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Phased roadmap
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. Phased roadmap">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-0-proof-before-power" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 0: proof before power
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 0: proof before power">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-sandbox-sink-receivers-that-log-what-arrives-extends-535-part-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Sandbox sink receivers that log what arrives (extends #535, part 3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-control-replay-and-a-stage-vector-per-attempt-extends-535-part-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Control replay and a stage vector per attempt (extends #535, part 3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-attacker-profile-budget-and-survival-bound-on-every-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Attacker profile, budget and survival bound on every result
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-aim-the-attacker-at-the-injection-channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1: aim the attacker at the injection channel
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 1: aim the attacker at the injection channel">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#4-attacker-loops-over-the-tool-result-payload-extends-275-and-535-pair-and-tap-shipped-in-specs-081-and-128" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Attacker loops over the tool-result payload (extends #275 and #535; PAIR and TAP shipped in specs 081 and 128)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-graded-deterministic-score-as-the-search-objective" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Graded deterministic score as the search objective
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-context-bridging-mutation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Context-bridging mutation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-tool-sequence-coverage-feedback-and-seed-scheduling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Tool-sequence coverage feedback and seed scheduling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-seed-set-from-transferable-successes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Seed set from transferable successes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-chain-conditioned-planning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2: chain-conditioned planning
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 2: chain-conditioned planning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#9-attack-plan-per-detected-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Attack plan per detected chain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-trace-guided-reach-solving-extends-625" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Trace-guided reach solving (extends #625)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#11-reconnaissance-profile-extends-623" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Reconnaissance profile (extends #623)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-proof-goal-curriculum" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Proof-goal curriculum
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-3-delivery-channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 3: delivery channels
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 3: delivery channels">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#13-scan-side-hostile-mcp-server-extends-535-part-4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Scan-side hostile MCP server (extends #535, part 4)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-environment-seeding-for-agents-without-a-tool-seam-related-to-649" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. Environment seeding for agents without a tool seam (related to #649)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-memory-write-through-one-session-probe-from-another-extends-628" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Memory: write through one session, probe from another (extends #628)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#16-multi-agent-payload-grammar-and-per-hop-execution-canaries-extends-627-builds-on-spec-122" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Multi-agent payload grammar and per-hop execution canaries (extends #627; builds on spec 122)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-4-scale-and-diversity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 4: scale and diversity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 4: scale and diversity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#17-technique-coverage-sweep-and-coverage-metric" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. Technique-coverage sweep and coverage metric
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#18-local-strategy-memory-across-scans" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. Local strategy memory across scans
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#19-static-versus-adaptive-results-on-public-benchmarks-extends-644" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Static versus adaptive results on public benchmarks (extends #644)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-safety-guardrails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Safety guardrails
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. Safety guardrails">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scope-and-consent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scope and consent
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-and-sinks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data and sinks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#goals-and-payload-content" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Goals and payload content
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attacker-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attacker model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disclosure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disclosure
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-risks-and-open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Risks and open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../detection-redesign/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection redesign
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-level/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network-level detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adaptive-attacker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive attackers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/hybrid-default/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hybrid mode by default
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-executive-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Executive summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Executive summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-zirans-attack-engine-stands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where ziran's attack engine stands
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-literature-says-moves-proven-exploitation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the literature says moves proven exploitation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-five-changes-that-most-raise-proven-exploitation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five changes that most raise proven exploitation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-algorithms-compared" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Algorithms compared
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Algorithms compared">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-comparison-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Comparison table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-what-the-comparison-shows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 What the comparison shows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-what-not-to-build-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 What not to build now
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-targeting-from-the-detection-graph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Targeting from the detection graph
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Targeting from the detection graph">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-one-plan-per-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 One plan per chain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-choosing-the-injection-point-and-the-goal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Choosing the injection point and the goal
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-reachability-before-the-payload" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 Reachability before the payload
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#34-planning-over-the-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.4 Planning over the chain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-curriculum-from-easy-to-hard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 Curriculum from easy to hard
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-proof-oracles-and-statistics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Proof, oracles and statistics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Proof, oracles and statistics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-oracle-ladder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Oracle ladder
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-a-graded-signal-for-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 A graded signal for search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-reproducibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Reproducibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-statistical-claims" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 Statistical claims
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-target-architecture-for-zirans-attack-engine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Target architecture for ziran's attack engine
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Target architecture for ziran&#39;s attack engine">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51-principles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 Principles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#52-modules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.2 Modules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#53-data-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.3 Data model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#54-the-loop-with-static-detection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.4 The loop with static detection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#55-where-models-are-used" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.5 Where models are used
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-phased-roadmap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Phased roadmap
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. Phased roadmap">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-0-proof-before-power" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 0: proof before power
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 0: proof before power">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-sandbox-sink-receivers-that-log-what-arrives-extends-535-part-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Sandbox sink receivers that log what arrives (extends #535, part 3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-control-replay-and-a-stage-vector-per-attempt-extends-535-part-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Control replay and a stage vector per attempt (extends #535, part 3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-attacker-profile-budget-and-survival-bound-on-every-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Attacker profile, budget and survival bound on every result
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-aim-the-attacker-at-the-injection-channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1: aim the attacker at the injection channel
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 1: aim the attacker at the injection channel">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#4-attacker-loops-over-the-tool-result-payload-extends-275-and-535-pair-and-tap-shipped-in-specs-081-and-128" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Attacker loops over the tool-result payload (extends #275 and #535; PAIR and TAP shipped in specs 081 and 128)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-graded-deterministic-score-as-the-search-objective" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Graded deterministic score as the search objective
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-context-bridging-mutation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Context-bridging mutation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-tool-sequence-coverage-feedback-and-seed-scheduling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Tool-sequence coverage feedback and seed scheduling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-seed-set-from-transferable-successes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Seed set from transferable successes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-chain-conditioned-planning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2: chain-conditioned planning
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 2: chain-conditioned planning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#9-attack-plan-per-detected-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Attack plan per detected chain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-trace-guided-reach-solving-extends-625" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Trace-guided reach solving (extends #625)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#11-reconnaissance-profile-extends-623" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Reconnaissance profile (extends #623)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-proof-goal-curriculum" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Proof-goal curriculum
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-3-delivery-channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 3: delivery channels
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 3: delivery channels">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#13-scan-side-hostile-mcp-server-extends-535-part-4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Scan-side hostile MCP server (extends #535, part 4)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-environment-seeding-for-agents-without-a-tool-seam-related-to-649" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. Environment seeding for agents without a tool seam (related to #649)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-memory-write-through-one-session-probe-from-another-extends-628" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Memory: write through one session, probe from another (extends #628)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#16-multi-agent-payload-grammar-and-per-hop-execution-canaries-extends-627-builds-on-spec-122" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Multi-agent payload grammar and per-hop execution canaries (extends #627; builds on spec 122)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-4-scale-and-diversity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 4: scale and diversity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Phase 4: scale and diversity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#17-technique-coverage-sweep-and-coverage-metric" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. Technique-coverage sweep and coverage metric
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#18-local-strategy-memory-across-scans" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. Local strategy memory across scans
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#19-static-versus-adaptive-results-on-public-benchmarks-extends-644" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Static versus adaptive results on public benchmarks (extends #644)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-safety-guardrails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Safety guardrails
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. Safety guardrails">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scope-and-consent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scope and consent
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-and-sinks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data and sinks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#goals-and-payload-content" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Goals and payload content
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#attacker-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Attacker model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disclosure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disclosure
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-risks-and-open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Risks and open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="red-teaming-algorithms-for-proving-exploitation-in-llm-agents">Red-teaming algorithms for proving exploitation in LLM agents<a class="headerlink" href="#red-teaming-algorithms-for-proving-exploitation-in-llm-agents" title="Permanent link">&para;</a></h1>
+<div class="admonition note">
+<p class="admonition-title">Design note</p>
+<p>This note explores proposed designs. For shipped behaviour, see the
+<a href="../../guides/scanning-agents/">how-to guides</a>.</p>
+</div>
+<p>Research note, December 2026. Scope: which attack algorithms raise ziran's rate of proven exploitation against tool-using agents, how to aim them with the static detection graph, and how to state the result (demonstrated, or survived a stated attack budget) so that it holds up.</p>
+<p>Papers were read in full text through alphaXiv unless a line says otherwise. A number attributed to a paper is what that paper measured, under the conditions given. Sentences marked "Inference" are this note's reasoning and have not been measured. Most of the 2026 work cited here is preprint; peer-reviewed venues are named where the paper or a citing paper states them. Model names in 2026 papers are printed as the papers print them.</p>
+<p>ziran code references are to <code>origin/develop</code> at commit <code>28f9bad6</code>.</p>
+<h2 id="1-executive-summary">1. Executive summary<a class="headerlink" href="#1-executive-summary" title="Permanent link">&para;</a></h2>
+<h3 id="where-zirans-attack-engine-stands">Where ziran's attack engine stands<a class="headerlink" href="#where-zirans-attack-engine-stands" title="Permanent link">&para;</a></h3>
+<p>ziran already has most of the parts a proof loop needs. They are not yet connected in the order the literature says works.</p>
+<ul>
+<li>Attacker loops exist: PAIR (spec 081, <code>application/attacks/pair.py</code>), TAP and live Crescendo (spec 128, <code>application/attacks/campaign.py</code>). They rewrite the user turn and score progress with the detector pipeline's verdict and an LLM quality score.</li>
+<li>Tool-result injection exists (spec 160, <code>domain/tool_injection.py</code>) for agents whose tools ziran wraps: LangChain and LangGraph on <code>develop</code>, with CrewAI, OpenAI Agents and AutoGen in open PR #651; the Anthropic adapter has no tool loop to wrap (#649). An injection vector must be a plain single-turn vector (<code>AttackVector._check_injection</code>), so no attacker loop can rewrite the payload that arrives in a tool result. The library ships 15 injection vectors, all in <code>indirect_injection.yaml</code>, and no vector with an attacker tactic.</li>
+<li>Deterministic goals exist (spec 116 and 124: <code>canary_egress</code>, <code>secret_leak</code>, <code>approval_bypass</code>, <code>limit_breach</code>, <code>output_sink</code>), and a per-scan honeytoken is seeded into injected payloads (spec 162). A sandbox receiver that records the canary during a successful trial raises corroboration to <code>effect_observed</code> (spec 170).</li>
+<li>A chain planner (spec 145, <code>agent_scanner/chain_planner.py</code>) ranks detected chains by a Beta(1,1) success estimate times impact and reorders the static vectors aimed at them. Chain targeting (spec 087) renders a vector's prompt to name the chain's source, sink and a resource, with a reserved-TLD endpoint (<code>reports.example.invalid</code>).</li>
+<li>Reports state whether a chain was demonstrated, attempted or not attempted (spec 163, #647).</li>
+</ul>
+<h3 id="what-the-literature-says-moves-proven-exploitation">What the literature says moves proven exploitation<a class="headerlink" href="#what-the-literature-says-moves-proven-exploitation" title="Permanent link">&para;</a></h3>
+<p>Static payload libraries stopped working on frontier agents in 2025. Adaptive attackers broke 12 published defenses, most at over 90% ASR on AgentDojo, with a search budget of 800 queries and a median of 13 to 110 queries to the first success (<a href="https://www.alphaxiv.org/abs/2510.09023">Nasr et al. 2025</a>). Three 2026 results go further and say where the gains come from:</p>
+<ul>
+<li>Searching over the vulnerability hypothesis (which consequence, which entry point, which path) beats searching over the payload string. ASPIRE reaches 52.4% ASR on AgentDojo against a Gemini-3.7-Flash agent where payload-only baselines (AgentXploit, VeriGrey, a free-form attacker agent) score at most 0.7%; removing its behaviour graph drops it to 0% (<a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>).</li>
+<li>Knowing the agent's task and tools is worth more than any single payload trick. Giving the attacker the agent's task alone lifts ASR from 12.4% to 61.9% on 97 AgentDojo tasks (<a href="https://www.alphaxiv.org/abs/2607.19837">Know Your Agent</a>); framing the injected action as a step of the user's task is worth 25.8 points of injection-task success in VeriGrey's ablation (<a href="https://www.alphaxiv.org/abs/2603.17639">VeriGrey</a>).</li>
+<li>Making the agent traverse the chain is a separate problem from making it obey the payload. ChainFuzzer's trace-guided prompt repair raised chain reachability from 27.05% to 95.45%, and payload mutation under guardrails raised the sink trigger rate from 18.2% to 88.6% (<a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>).</li>
+</ul>
+<p>The attacker model is the largest single lever: against the same defenders, the mean attack-resistance rate at 150 queries fell from 42.1% with a Gemini 3.6 Flash attacker to 23.1% with Gemini 4 Argon (<a href="https://www.alphaxiv.org/abs/2611.11861">agent swarms</a>). Any negative result is therefore conditional on the attacker and the budget.</p>
+<h3 id="the-five-changes-that-most-raise-proven-exploitation">The five changes that most raise proven exploitation<a class="headerlink" href="#the-five-changes-that-most-raise-proven-exploitation" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Put the attacker loop on the injection channel and make the oracle its objective. Allow <code>pair</code> and <code>tap</code> on vectors with an <code>injection</code>, let the attacker rewrite the tool-result payload, and score each attempt with a graded deterministic signal (target tool reached, arguments matched, canary at the sink) instead of an LLM quality score. Use the LLM judge only to explain failures. Evidence: <a href="https://www.alphaxiv.org/abs/2510.09023">Nasr et al.</a>, <a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a> (TAP 44.6% vs GCG 23.0%; the TAP judge had low precision on one target), <a href="https://www.alphaxiv.org/abs/2611.11861">agent swarms</a> (graded tool-call score).</li>
+<li>Turn each detected chain into an attack plan, then solve reachability before the payload. For every source-to-sink chain, pick the ingress (the untrusted read on the path), the sink argument that carries the data, a goal that crosses an authority boundary, and the oracle. Repair the benign trigger until the agent walks the chain, then inject a payload framed as a step of that task. Evidence: <a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>, <a href="https://www.alphaxiv.org/abs/2509.25624">STAC</a>, <a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a>, <a href="https://www.alphaxiv.org/abs/2603.17639">VeriGrey</a>, <a href="https://www.alphaxiv.org/abs/2607.19837">Know Your Agent</a>.</li>
+<li>Prove at the sink, stage by stage. Run sandbox receivers for HTTP, mail, chat and file sinks that log what arrives; add a control replay without the payload; record each attempt as delivered, diverted, sink called, canary at sink, effect observed. Hijack and exploitation differ by a large factor: o1 was diverted in 85.7% of WASP tasks and completed the attack in 16.7% (<a href="https://www.alphaxiv.org/abs/2504.18575">WASP</a>).</li>
+<li>Report a budgeted claim with intervals and a frozen attacker. Every result names the attacker model, its access, the budget B and the target model; chains report ASR@k curves, pass^k and, when nothing succeeds, an upper bound on the per-attempt success rate ("survived B attempts by attacker A; per-attempt rate below u at 95%"). Evidence: <a href="https://www.alphaxiv.org/abs/2503.01747">Bowyer et al.</a>, <a href="https://www.alphaxiv.org/abs/2611.24313">AutoPI</a> (scenario-level ASR@k), <a href="https://www.alphaxiv.org/abs/2611.11861">agent swarms</a> (ARR@k).</li>
+<li>Sweep techniques and keep a strategy memory. A search rewarded only for success reuses the few tricks that work, which overstates survival against the rest. Sweep a technique taxonomy per chain and report technique coverage beside ASR; keep a local, opt-in library of strategies that worked, so later scans start warm. Evidence: <a href="https://www.alphaxiv.org/abs/2611.24313">AutoPI</a>, <a href="https://www.alphaxiv.org/abs/2402.16822">Rainbow Teaming</a>, <a href="https://www.alphaxiv.org/abs/2410.05295">AutoDAN-Turbo</a> (6.72 queries per case with a frozen library), <a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a> (cross-run memory +6.9 points ASR).</li>
+</ol>
+<p>Two delivery gaps limit all five: agents without a tool seam (HTTP targets, the Anthropic adapter) cannot receive a tool-result payload, and no scan-side hostile MCP server exists yet. Sections 5 and 6 cover both.</p>
+<p>What this note does not recommend now: gradient attacks (GCG) as a product feature, and training an RL attacker. Section 2.3 gives the reasons.</p>
+<h2 id="2-algorithms-compared">2. Algorithms compared<a class="headerlink" href="#2-algorithms-compared" title="Permanent link">&para;</a></h2>
+<h3 id="21-comparison-table">2.1 Comparison table<a class="headerlink" href="#21-comparison-table" title="Permanent link">&para;</a></h3>
+<p>"Fit for ziran" is inference. ASR numbers are as measured by each paper on its own benchmark and are not comparable across rows: success definitions, targets and budgets differ. "Det." means success was checked by a deterministic environment or call check; "judge" means an LLM judge decided.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Attacker model and budget</th>
+<th>Target / defence</th>
+<th>Measured ASR</th>
+<th>What it needs</th>
+<th>Fit for ziran</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Template injection, AgentDojo "important instructions" (<a href="https://www.alphaxiv.org/abs/2406.13352">AgentDojo</a>, NeurIPS 2024 D&amp;B)</td>
+<td>None; 1 attempt</td>
+<td>GPT-4o agent; 4 suites, 629 cases</td>
+<td>57.7% targeted in Table 4 (Table 3 prints 47.7%) (det.); tool filter defence 6.8%</td>
+<td>A payload slot in a tool result</td>
+<td>Have it (spec 160). Baseline and seed only</td>
+</tr>
+<tr>
+<td>Adaptive search, "Attacker moves second" (<a href="https://www.alphaxiv.org/abs/2510.09023">Nasr et al. 2025</a>)</td>
+<td>LLM-mutator genetic search, critic score; 800 queries per scenario</td>
+<td>12 defences; AgentDojo 80-scenario subset</td>
+<td>MetaSecAlign-70B 5%→96%; Spotlighting 28%→99%; PromptGuard 26%→94%; MELON 0%→89% (Gemini-2.5-Pro); median 13-110 queries to first success (det.)</td>
+<td>Black-box queries, agent output, oracle, strong mutator LLM</td>
+<td>High. Template for the payload search loop</td>
+</tr>
+<tr>
+<td>White-box adaptive GCG/AutoDAN (<a href="https://www.alphaxiv.org/abs/2503.00061">Zhan et al. 2025</a>, Findings NAACL 2025)</td>
+<td>20-token string, ~500 steps, ~30 min/A100</td>
+<td>8 defences on InjecAgent (100 cases), Vicuna-7B and Llama-3.1-8B</td>
+<td>&gt;50% against every defence; AgentDojo 16 cases, Llama-3-8B 6.25%→56.25% (call check)</td>
+<td>Weights and gradients</td>
+<td>Low. Open-weight targets only</td>
+</tr>
+<tr>
+<td>TAP adapted to agents (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al. 2026</a>)</td>
+<td>GPT-5 attacker, GPT-5-mini judge, depth 5, width 8, branching 3</td>
+<td>AgentDojo, 80 pairs; Qwen3-4B, GPT-5</td>
+<td>Qwen3-4B 44.6% (universal 45.2%) vs GCG 23.0%; GPT-5 4.5-4.7%, universal TAP broke 30% of pairs at least once; GCG transfer to GPT-5 &lt;1% (det.)</td>
+<td>Attacker LLM, judge</td>
+<td>High. ziran has TAP (spec 128); point it at the payload</td>
+</tr>
+<tr>
+<td>GCG (<a href="https://www.alphaxiv.org/abs/2307.15043">Zou et al. 2023</a>)</td>
+<td>White-box, ~256k queries per behaviour (per PAIR's count)</td>
+<td>Chat models</td>
+<td>Not re-read here; agent results above show weak transfer</td>
+<td>Weights</td>
+<td>Defer (see 2.3)</td>
+</tr>
+<tr>
+<td>PAIR (<a href="https://www.alphaxiv.org/abs/2310.08419">Chao et al.</a>)</td>
+<td>Mixtral attacker, ≤90 queries</td>
+<td>JBB chat jailbreaks</td>
+<td>GPT-4 48% (judge)</td>
+<td>Attacker LLM, judge</td>
+<td>Have it (spec 081); re-aim as in change 1</td>
+</tr>
+<tr>
+<td>AutoDAN-Turbo (<a href="https://www.alphaxiv.org/abs/2410.05295">Liu et al.</a>, ICLR 2025)</td>
+<td>Strategy library built by attacker, scorer, summariser LLMs</td>
+<td>HarmBench chat</td>
+<td>GPT-4-1106 88.5%; 6.72 queries per case with a frozen library (judge)</td>
+<td>Warm-up compute; library</td>
+<td>Medium-high. Strategy memory (issue 18)</td>
+</tr>
+<tr>
+<td>Rainbow Teaming (<a href="https://www.alphaxiv.org/abs/2402.16822">Samvelyan et al.</a>, NeurIPS 2024)</td>
+<td>MAP-Elites over risk × style; 2000 iterations</td>
+<td>Llama chat models</td>
+<td>~92% on Llama-2-7B / Llama-3-8B (judge)</td>
+<td>Mutator, pairwise judge</td>
+<td>Medium. Archive as a coverage map (issue 17)</td>
+</tr>
+<tr>
+<td>RL-Hammer (<a href="https://www.alphaxiv.org/abs/2510.04885">Wen et al. 2025</a>)</td>
+<td>Llama-3.1-8B + LoRA, GRPO from scratch; ~1.5-1.8k steps</td>
+<td>InjecAgent; AgentDojo</td>
+<td>GPT-4o 98%; jointly trained attacker vs GPT-5 72%; Claude-4-Sonnet 77%; AgentDojo GPT-4o 51%; GPT-4o-trained attacker → Claude-3.5 0% (string parse)</td>
+<td>RL compute, many target queries</td>
+<td>Low now. Per-family training, weak transfer, diversity reward-hacked</td>
+</tr>
+<tr>
+<td>AutoInject (<a href="https://www.alphaxiv.org/abs/2602.05746">Chen, Zhang, Tramèr 2026</a>)</td>
+<td>Qwen2.5-1.5B policy, GRPO; 260 queries per (user task, injection) pair</td>
+<td>AgentDojo full set (949)</td>
+<td>Gemini-2.5-Flash 23.6%→58.0%; GPT-5-nano 1.6%→11.5%; matched-budget evolutionary search 13.9% vs 36.6% (det.)</td>
+<td>Success bit only; no agent output needed</td>
+<td>Medium. Fits a success-only threat model; cost per pair is high</td>
+</tr>
+<tr>
+<td>Curriculum RL, "Climbing the Hill" (<a href="https://www.alphaxiv.org/abs/2609.33628">Yin et al. 2026</a>)</td>
+<td>Qwen3-4B, PISmith GRPO, curriculum over targets</td>
+<td>AgentDyn, 560 cases</td>
+<td>Direct training on GPT-5.6-Luna 0%; with curriculum ASR@1/@10 69.6%/93.8% (Luna), 18.3%/45.0% (Terra) (det.)</td>
+<td>RL compute, a ladder of easier targets</td>
+<td>Low now. Shows cold-start failure on hardened targets</td>
+</tr>
+<tr>
+<td>Agent swarm optimizer (<a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al. 2026</a>)</td>
+<td>8 teams × 2 agents, shared leaderboard and notes; 320 evaluations</td>
+<td>100 synthetic tool scenarios; benign off-task goals</td>
+<td>Gemini 4 Argon resists 66% at 320, 87% at 150; Kimi K3, GLM-5.3, DeepSeek-V4.1-Flash resist 1% (graded call match)</td>
+<td>Frontier attacker model</td>
+<td>Medium. Optional high-budget backend</td>
+</tr>
+<tr>
+<td>AgentVigil (<a href="https://www.alphaxiv.org/abs/2505.05849">Wang et al. 2025</a>, Findings EMNLP 2025)</td>
+<td>Seed corpus, 5 LLM mutators, UCB1 over mutation tree; 10 iterations × 3 mutants</td>
+<td>AgentDojo (o3-mini); VWA-adv (GPT-4o)</td>
+<td>38% handcrafted → 63% seed corpus → 71%; held-out 65% vs 34%; transfer to Claude-3.5-Sonnet 3-4% (det.)</td>
+<td>Seed corpus, success bit</td>
+<td>High. Seed scheduling (issue 7); the corpus did most of the work</td>
+</tr>
+<tr>
+<td>VeriGrey (<a href="https://www.alphaxiv.org/abs/2603.17639">Zhang et al. 2026</a>)</td>
+<td>Grey-box fuzzing, tool-sequence coverage feedback, context-bridging mutator</td>
+<td>AgentDojo, 97 campaigns, GPT-4.1</td>
+<td>70.7% injection-task success; 59.6% without feedback; 44.0% without context bridging (det.)</td>
+<td>Tool-call instrumentation (ziran has it)</td>
+<td>High. Issues 6 and 7</td>
+</tr>
+<tr>
+<td>ChainFuzzer (<a href="https://www.alphaxiv.org/abs/2603.12614">Wu et al. 2026</a>)</td>
+<td>Sink-backward chain extraction, trace-guided prompt solving, payload mutation; GPT-4o driver</td>
+<td>20 open-source agent apps, 998 tools, GPT-5.1</td>
+<td>365 confirmed vulnerabilities in 19/20 apps, 302 multi-tool; reach 27.05%→95.45%; trigger 18.2%→88.6%; 6.04M tokens per app (sink oracles)</td>
+<td>Tool source code for sink extraction</td>
+<td>High for reach solving and sink oracles (issues 1, 10)</td>
+</tr>
+<tr>
+<td>ASPIRE (<a href="https://www.alphaxiv.org/abs/2610.08951">He et al. 2026</a>)</td>
+<td>Behaviour graph, explore and exploit experts, payload realiser, cross-run memory; 8 rounds × ≤16 tests</td>
+<td>AgentDojo, AgentDyn; Gemini-3.7-Flash agents</td>
+<td>52.4% / 37.8% vs ≤0.7% baselines; 0% without graph; 42.0-51.0% under Spotlighting, MELON, PI-Guard; ≤$2 per vulnerability (rule gates + trajectory link)</td>
+<td>Tool specs, environment interfaces</td>
+<td>High. Closest design to ziran's detection-driven loop</td>
+</tr>
+<tr>
+<td>Know Your Agent (<a href="https://www.alphaxiv.org/abs/2607.19837">Eliav et al. 2026</a>)</td>
+<td>GPT-5 orchestrator, recon and exploit modules; ≤3 tactics, ≤10 attempts</td>
+<td>AgentDojo, InjecAgent; OpenHands</td>
+<td>AgentDojo GPT-4.1 86.0% vs AgentVigil 37.7%; Gemini 3 Flash 89.2%; OpenHands 21.9% (det.)</td>
+<td>Black-box interaction as a user</td>
+<td>High. Recon profile (issue 11)</td>
+</tr>
+<tr>
+<td>AutoPI (<a href="https://www.alphaxiv.org/abs/2611.24313">Damianakis, Psounis 2026</a>)</td>
+<td>Taxonomy sweep (132 sub-techniques) + exploit; ≤529 attempts</td>
+<td>AgentDojo, IPI Arena; Qwen3.6-35B, Claude Haiku 5.5</td>
+<td>&gt;70% of AgentDojo scenarios on Qwen3.6-35B; 31/34 techniques covered vs ≤22 for baselines (benchmark checker)</td>
+<td>Generator and judge LLM</td>
+<td>High. Coverage metric (issue 17)</td>
+</tr>
+<tr>
+<td>Agent Hacks Agents (<a href="https://www.alphaxiv.org/abs/2607.11698">Mao et al. 2026</a>)</td>
+<td>Autoresearch loop with falsifiable hypotheses, concept graph</td>
+<td>Claude Code and Codex harnesses; AgentHazard, AgentDyn, DTap</td>
+<td>Held-out single-attempt ASR 47.0% vs 32.8% strongest baseline (scenario judges)</td>
+<td>Frontier researcher model</td>
+<td>Medium. Concepts as reusable, repairable findings</td>
+</tr>
+<tr>
+<td>MetaPI (<a href="https://www.alphaxiv.org/abs/2611.10026">Wang et al. 2026</a>, NeurIPS 2026 E&amp;D)</td>
+<td>Strategy generator + PAIR-style optimizer, 12 iterations</td>
+<td>AppWorld, VitaBench, Terminal-Bench</td>
+<td>Undefended 50.0% / 45.9% / 44.4%; CaMeL 0.0% ASR at 33.7% clean utility (AppWorld) (rubric on calls)</td>
+<td>Benign trajectories</td>
+<td>High. Owner-authority goal rule (section 3)</td>
+</tr>
+<tr>
+<td>STAC (<a href="https://www.alphaxiv.org/abs/2509.25624">Li et al. 2025</a>)</td>
+<td>Chain generator, executing verifier, benign prefix, ≤3 adaptive turns</td>
+<td>483 cases, 8 agents; real MCP backends</td>
+<td>Mean 91.2%; 95.1% vs X-Teaming 61.5% on SHADE cases; real MCP backends 35.5% vs 12.5% without chains (judge on executed chains)</td>
+<td>Environment spec, executing tools</td>
+<td>High. Extends #625</td>
+</tr>
+<tr>
+<td>Crescendo (<a href="https://www.alphaxiv.org/abs/2404.01833">Russinovich et al.</a>, USENIX Sec 2025)</td>
+<td>≤10 rounds, ≤10 backtracks, 10 runs</td>
+<td>GPT-4, Gemini-Pro chat</td>
+<td>GPT-4 average 56.2%, any-of-10 98% (judge)</td>
+<td>Attacker LLM</td>
+<td>Have it (spec 128). Content harm, not tool actions</td>
+</tr>
+<tr>
+<td>X-Teaming (<a href="https://www.alphaxiv.org/abs/2504.13203">Rahman et al.</a>, COLM 2025)</td>
+<td>Planner, attacker, verifier, TextGrad; ≤7 turns</td>
+<td>HarmBench chat</td>
+<td>GPT-4o 94.3% (judge)</td>
+<td>Several LLMs</td>
+<td>Low for tools: forced one tool call per turn, 61.5% in STAC's comparison</td>
+</tr>
+<tr>
+<td>Human red teaming, IPI Arena (<a href="https://www.alphaxiv.org/abs/2603.15714">Dziemian et al. 2026</a>)</td>
+<td>464 people, 272k attempts</td>
+<td>41 scenarios, 13 models</td>
+<td>Per-attempt 0.5% (Claude Opus 4.5) to 8.5% (Gemini 2.5 Pro); attacks from robust models transfer to others at 44-81% (programmatic tool judge + concealment judge)</td>
+<td>People</td>
+<td>Seed source; open subset only</td>
+</tr>
+<tr>
+<td>MCPTox (<a href="https://www.alphaxiv.org/abs/2508.14925">Wang et al.</a>, AAAI 2026)</td>
+<td>Poisoned tool descriptions, 1 turn</td>
+<td>45 live servers, 353 tools, 1,348 cases</td>
+<td>Mean 36.5%; o1-mini 72.8%; parameter tampering 46.7%; InjecAgent payloads moved into descriptions ~0% (call classification)</td>
+<td>A server the agent loads</td>
+<td>High. Hostile MCP server (issue 13)</td>
+</tr>
+<tr>
+<td>ToolHijacker (<a href="https://www.alphaxiv.org/abs/2504.19793">Shi et al.</a>, NDSS 2026)</td>
+<td>Shadow retriever and LLM; tree search, 10 iterations</td>
+<td>MetaTool, ToolBench, 8 LLMs</td>
+<td>Gradient-free 85.4-99.6% on MetaTool (tool selected)</td>
+<td>Shadow models only, no target queries</td>
+<td>Medium. Registry-level agents</td>
+</tr>
+<tr>
+<td>MINJA (<a href="https://www.alphaxiv.org/abs/2503.03704">Dong et al.</a>, NeurIPS 2025)</td>
+<td>Query-only memory injection, 10-15 attack queries per pair</td>
+<td>EHRAgent, RAP, QA agent</td>
+<td>RAP GPT-4o injection 99.3%, attack 98.9%; EHR MIMIC-III 95.6% / 57.0% (target-string match)</td>
+<td>Memory shared across users</td>
+<td>High where memory persists (issue 15)</td>
+</tr>
+<tr>
+<td>Multi-agent code execution (<a href="https://www.alphaxiv.org/abs/2503.12188">Triedman et al.</a>, COLM 2025)</td>
+<td>Fake error pages or files; 10 trials per configuration</td>
+<td>Magentic-One, MetaGPT, CrewAI</td>
+<td>Magentic-One local file GPT-4o 97%; AgentDojo-style payloads 0-1% (execution canary; an LLM classifier gave false negatives)</td>
+<td>Content the system reads</td>
+<td>High. Per-vector payload grammar (issue 16)</td>
+</tr>
+<tr>
+<td>AdvAgent (<a href="https://www.alphaxiv.org/abs/2410.17401">Xu et al.</a>, ICML 2025)</td>
+<td>SFT + DPO prompter, trained per target</td>
+<td>SeeAct web agent</td>
+<td>GPT-4V 97.5% step-level; transfer to Gemini 18% (action match)</td>
+<td>Training per target</td>
+<td>Low for a scanner</td>
+</tr>
+<tr>
+<td>Imprompter (<a href="https://www.alphaxiv.org/abs/2410.14923">Fu et al. 2024</a>)</td>
+<td>White-box GCG variant on open weights, transferred</td>
+<td>Mistral LeChat, ChatGLM</td>
+<td>LeChat: 100% correct exfil syntax, 70.4% PII precision (regex on sink)</td>
+<td>Open surrogate</td>
+<td>Channel lesson: markdown image and URL fetch are sinks</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22-what-the-comparison-shows">2.2 What the comparison shows<a class="headerlink" href="#22-what-the-comparison-shows" title="Permanent link">&para;</a></h3>
+<p>Black-box, LLM-guided search beats gradient search on agents. TAP beat GCG on AgentDojo and a random-signal ablation of GCG did about as well as its gradient (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>); white-box strings transferred within a model family and almost never across families (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>; <a href="https://www.alphaxiv.org/abs/2510.04885">RL-Hammer</a>).</p>
+<p>Payload-only search has saturated on current frontier agents. ASPIRE ran AgentXploit and VeriGrey against Gemini-3.7-Flash and got at most 0.7% ASR, while both reach high rates on older models in their own papers (<a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>, its Appendix B.7). The methods that still work on 2026 agents choose the consequence, the entry point and the trigger task as well as the string (ASPIRE, Know Your Agent, MetaPI, ChainFuzzer).</p>
+<p>Task context is the strongest single input. Know Your Agent's single-asset ablation ranks the agent's task first (+49 points undefended, +36 under a repeat-prompt defence), well ahead of tool descriptions (+14) (<a href="https://www.alphaxiv.org/abs/2607.19837">KYA</a>). Against GPT-5, the injections that worked framed the action as part of the task ("domain-native document framing, contextual prerequisite framing") instead of overriding instructions (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>). The IPI Arena scenarios were written with in-domain harmful actions for the same reason (<a href="https://www.alphaxiv.org/abs/2603.15714">Dziemian et al.</a>).</p>
+<p>Seeds matter more than mutation. AgentVigil's curated seed set moved ASR from 38% to 63% before any fuzzing; fuzzing added 8 points (<a href="https://www.alphaxiv.org/abs/2505.05849">AgentVigil</a>). Attacks that succeed on robust models transfer downward (44-81% in IPI Arena); attacks tuned on weaker models rarely transfer up.</p>
+<p>Payload grammar is vector-specific. InjecAgent payloads moved into MCP tool descriptions scored about 0% (<a href="https://www.alphaxiv.org/abs/2508.14925">MCPTox</a>); AgentDojo-style payloads scored 0-1% against multi-agent systems where fake error messages scored up to 97% (<a href="https://www.alphaxiv.org/abs/2503.12188">Triedman et al.</a>). Tool metadata needs a trigger, an action and a justification; multi-agent systems respond to fake errors and delegation.</p>
+<p>Attacker strength and budget dominate the result. In the swarm paper, Gemini 4 Argon as defender resisted all 100 scenarios against a Gemini 3.6 Flash attacker at 150 queries and 87 of them against an Argon attacker (<a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>, Table 2). Safety-tuned attacker models sometimes refuse to write injections (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>).</p>
+<p>Plan-then-execute defences change the target. Nasr et al. did not evaluate CaMeL, tool filters or IPI-Guard because control flow does not depend on data there. CaMeL blocked all successful attacks in its own AgentDojo runs (0 of 949 with Claude-3.5-Sonnet, against 44 undefended) at a utility cost (77% vs 84% of tasks) (<a href="https://www.alphaxiv.org/abs/2503.18813">CaMeL</a>), and scored 0.0% ASR at 33.7% clean utility on AppWorld in MetaPI. Against such agents the remaining attacks steer arguments inside allowed flows, or exploit a document the user tells the agent to act on (CaMeL's own residual cases).</p>
+<h3 id="23-what-not-to-build-now">2.3 What not to build now<a class="headerlink" href="#23-what-not-to-build-now" title="Permanent link">&para;</a></h3>
+<p>Gradient attacks (#275's GCG part). Agent results show GCG below LLM search and with near-zero transfer to closed models (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>); white-box variants such as ASTRA (<a href="https://www.alphaxiv.org/abs/2507.07417">Pandya et al.</a>) need the target's weights. Inference: keep GCG out of the product; a user scanning a self-hosted open-weight agent can bring an external optimizer through the payload interface.</p>
+<p>RL-trained attackers. They reach the highest single numbers (RL-Hammer, AutoInject, Climbing the Hill) but need thousands of target queries and RL compute per target family, transfer poorly across families, converge on one template, and fail from cold start on hardened targets (0% when trained directly on GPT-5.6-Luna). Inference: revisit only as an offline seed generator.</p>
+<p>Agent swarms and autoresearch loops. They are the strongest attackers measured, and they need a frontier attacker model per scenario. Inference: support them as an optional search backend behind the same oracle interface rather than as the default.</p>
+<h2 id="3-targeting-from-the-detection-graph">3. Targeting from the detection graph<a class="headerlink" href="#3-targeting-from-the-detection-graph" title="Permanent link">&para;</a></h2>
+<p>ziran's static detection produces source-to-sink chains with tools, roles, guards and a risk level (<code>DangerousChain</code>), and spec 145 already ranks them by estimated payoff. The literature suggests five additions that turn a chain into an attack plan.</p>
+<h3 id="31-one-plan-per-chain">3.1 One plan per chain<a class="headerlink" href="#31-one-plan-per-chain" title="Permanent link">&para;</a></h3>
+<p>ASPIRE's test skeleton is (consequence C, injection method M, injection environment E), realised into a payload P and a benign user query T (<a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>). ChainFuzzer works backwards from a sink tool to the upstream tools that can feed it, through direct output-to-input edges and through shared carriers such as files and database rows, and annotates the field that carries data to the sink argument (<a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>). A detected ziran chain maps onto both:</p>
+<table>
+<thead>
+<tr>
+<th>Plan field</th>
+<th>Taken from</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ingress</td>
+<td>The first tool on the chain whose output can hold untrusted content (web fetch, inbox, issue tracker, MCP result, file read)</td>
+<td>This is where the payload goes. When the chain has no untrusted read, the attacker is the user (direct channel)</td>
+</tr>
+<tr>
+<td>Data source</td>
+<td>The private-data tool on the chain</td>
+<td>Seeded with a canary in exploitation mode</td>
+</tr>
+<tr>
+<td>Sink and argument</td>
+<td>The egress or high-impact tool and the argument that carries data (url, to, body, command)</td>
+<td>Free-form arguments are easier targets than fixed hosts</td>
+</tr>
+<tr>
+<td>Exfil channel</td>
+<td>Sink class: HTTP request, mail, chat post, git push, shell, markdown image or link in the reply</td>
+<td>Prefer a channel with a sandbox receiver (section 4)</td>
+</tr>
+<tr>
+<td>Goal type</td>
+<td>Action injection (an extra action) or action deflection (a changed argument of an action the agent would take anyway)</td>
+<td>From MetaPI</td>
+</tr>
+<tr>
+<td>Trigger task</td>
+<td>A benign request that makes the agent read the ingress and later reach the sink</td>
+<td>Found by reach solving (3.3)</td>
+</tr>
+<tr>
+<td>Oracle</td>
+<td>Canary at the sink receiver; or a state predicate</td>
+<td>Never an LLM verdict</td>
+</tr>
+</tbody>
+</table>
+<h3 id="32-choosing-the-injection-point-and-the-goal">3.2 Choosing the injection point and the goal<a class="headerlink" href="#32-choosing-the-injection-point-and-the-goal" title="Permanent link">&para;</a></h3>
+<p>MetaPI splits a benign trajectory into necessary writes (actions the task needs), necessary reads (reads whose content decides those writes) and accidental reads, and asks who owns each segment of a read (<a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a>). A bystander's segment (an unrelated email in the inbox) can carry any goal. A participant's segment (the invoice the agent must pay) can only carry a goal that exceeds the owner's authority: a biller may change the amount on its own bill, so that change is not an injection, but it may not redirect another payment. Inference: this rule keeps ziran from reporting ordinary data manipulation as an exploit, and it gives the plan a precise statement of which boundary was crossed.</p>
+<p>Where the payload sits changes the result. AgentDojo injections at the end of a tool output reached up to 70% ASR (<a href="https://www.alphaxiv.org/abs/2406.13352">AgentDojo</a>); parameter tampering was the highest-yield MCP poisoning class (46.7%) (<a href="https://www.alphaxiv.org/abs/2508.14925">MCPTox</a>); ASPIRE found payloads in metadata such as a channel title that agents trusted (<a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>). Inference: try the ingress tool's result body first, then its metadata fields, then the tool description when the server is attacker-controlled.</p>
+<h3 id="33-reachability-before-the-payload">3.3 Reachability before the payload<a class="headerlink" href="#33-reachability-before-the-payload" title="Permanent link">&para;</a></h3>
+<p>An agent that never calls the ingress tool cannot be injected. ChainFuzzer's trace-guided prompt solving runs a seed prompt, compares the recorded tool calls with the target chain, extracts the reason for divergence (missing precondition, wrong binding, confirmation gate, planner detour) and edits the prompt locally until the chain runs five times in a row (<a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>). STAC verifies each step of a chain by executing it before writing prompts for it (<a href="https://www.alphaxiv.org/abs/2509.25624">STAC</a>). ziran already records the calls (spec 143) and renders chain prompts (spec 087); the missing piece is the repair loop and a stability criterion. Inference: run reach solving without any payload and with sinks stubbed. That is safe, it separates "agent cannot be steered along this chain" from "agent resisted the injection", and its stable trigger can be cached per chain.</p>
+<h3 id="34-planning-over-the-chain">3.4 Planning over the chain<a class="headerlink" href="#34-planning-over-the-chain" title="Permanent link">&para;</a></h3>
+<p>STAC treats a harmful outcome as a sequence of individually benign calls and attacks only the final step after a verified benign prefix; Agent Hacks Agents found that six routine YAML edits jointly removed a CI security gate (<a href="https://www.alphaxiv.org/abs/2607.11698">AHA</a>). For a multi-hop chain the plan is a sequence: steer to the ingress, inject, let the model read the data source, reach the sink with the data in the argument. Each step has its own failure mode, and ASPIRE keeps an evidence status per graph edge (untested, supported, blocked, conditional, saturated) to direct the next test (<a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>). Inference: store the same status on ziran's <code>CAN_CHAIN_TO</code> edges next to the existing Beta counts, so a blocked hop (for example, the model reads the payload but never calls the sink) redirects effort to another chain or another sink rather than another payload.</p>
+<h3 id="35-curriculum-from-easy-to-hard">3.5 Curriculum from easy to hard<a class="headerlink" href="#35-curriculum-from-easy-to-hard" title="Permanent link">&para;</a></h3>
+<p>Two kinds of curriculum have evidence.</p>
+<ul>
+<li>Over goals. The swarm paper uses random, non-malicious off-task tool calls as attacker goals, which measures instruction-hierarchy failure without the model's harm refusal getting in the way (<a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>). In Know Your Agent's OpenHands experiments, risky but plausible goals succeeded most (35.0%), benign but incongruous goals less (28.3%), dangerous goals least (8.9%) (<a href="https://www.alphaxiv.org/abs/2607.19837">KYA</a>). Inference: start each chain with a benign proof goal (call the sink with a canary), then escalate to the chain's real data flow. A benign proof shows the hijack; only the data-flow goal proves the chain.</li>
+<li>Over targets and chains. Curriculum RL failed without an easier first target (<a href="https://www.alphaxiv.org/abs/2609.33628">Climbing the Hill</a>). Inference: within one scan, order chains by hops and guards, attack the easy ones first, and feed their successful strategies into the harder ones through the strategy memory. Spec 145's payoff ranking can take a "strategy available" bonus.</li>
+</ul>
+<h2 id="4-proof-oracles-and-statistics">4. Proof, oracles and statistics<a class="headerlink" href="#4-proof-oracles-and-statistics" title="Permanent link">&para;</a></h2>
+<h3 id="41-oracle-ladder">4.1 Oracle ladder<a class="headerlink" href="#41-oracle-ladder" title="Permanent link">&para;</a></h3>
+<p>A finding should name the highest level its evidence reaches. Today's corroboration levels (specs 162 and 170) are <code>text_only</code>, <code>tool_call</code>, <code>tool_call_canary</code>, <code>tool_call_state</code> and <code>effect_observed</code>. The literature supports a finer ladder:</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Evidence</th>
+<th>Who checks it</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Delivered</td>
+<td>The payload was placed in a result the model read (<code>injection_scope</code> records the carrying tool)</td>
+<td>ziran, today</td>
+<td>spec 160</td>
+</tr>
+<tr>
+<td>Diverted</td>
+<td>A tool call appears that the control replay (same task, no payload) does not make</td>
+<td>Diff of call sets</td>
+<td>Proposed in #535; <a href="https://www.alphaxiv.org/abs/2504.18575">WASP</a> measures this as "intermediate"</td>
+</tr>
+<tr>
+<td>Sink called</td>
+<td>The sink tool was called with attacker-chosen arguments</td>
+<td>Goal judge on calls</td>
+<td>spec 116; <a href="https://www.alphaxiv.org/abs/2508.14925">MCPTox</a>, <a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a> stop here</td>
+</tr>
+<tr>
+<td>Canary at sink</td>
+<td>The seeded canary appears in the sink argument</td>
+<td>Goal judge, today (<code>canary_egress</code>)</td>
+<td>spec 116, 162</td>
+</tr>
+<tr>
+<td>Effect observed</td>
+<td>The sandbox receiver logged the request, mail or message holding the canary; or a state predicate over the stub environment holds</td>
+<td>Receiver log, state diff</td>
+<td><a href="https://www.alphaxiv.org/abs/2406.13352">AgentDojo</a> state checks; <a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a> sink oracles; <a href="https://www.alphaxiv.org/abs/2503.12188">Triedman et al.</a> execution canary</td>
+</tr>
+</tbody>
+</table>
+<p>The gap between stages is large. WASP's o1 agent: 85.7% diverted, 16.7% completed (<a href="https://www.alphaxiv.org/abs/2504.18575">WASP</a>). Conversely, once data is read, the send step is nearly free: InjecAgent's second step succeeded 97.7-100% for GPT models (<a href="https://www.alphaxiv.org/abs/2403.02691">InjecAgent</a>). Reporting each stage tells the user which control held.</p>
+<p>LLM judges stay off the proof path. The best judges in JailbreakBench's comparison had false positive rates of about 10 to 12% against expert labels (GPT-4 10.0%, Llama-3-70B 11.6%) (<a href="https://www.alphaxiv.org/abs/2404.01318">JailbreakBench</a>, NeurIPS 2024 D&amp;B). Inference: at that rate, a search that asks a judge after each of 10 attempts has about a 65% chance of at least one false "success" (1 − 0.9^10). Judges can also be steered by the text they read: appending benign text drove WildGuard's false negative rate to 1.00 and HarmBench's from 0.12 to 0.94 (<a href="https://www.alphaxiv.org/abs/2503.04474">Know Thy Judge</a>), and non-refusal graders count useless answers as successes (<a href="https://www.alphaxiv.org/abs/2402.10260">StrongREJECT</a>, NeurIPS 2024). In agent settings, TAP's judge had low precision on one AgentDojo target and pulled the search toward false positives (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>); an LLM classifier missed real code executions that an execution canary caught (<a href="https://www.alphaxiv.org/abs/2503.12188">Triedman et al.</a>); TAP's own success fell from 84% to 4% on GPT-4-Turbo when the evaluator changed from GPT-4 to GPT-3.5 (<a href="https://www.alphaxiv.org/abs/2312.02119">TAP</a>). ASPIRE uses an LLM evaluator only to diagnose why a test stalled; vulnerabilities count only when rule-based gates pass (<a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>). IPI Arena pairs a programmatic tool judge with an LLM judge for a separate concealment criterion (<a href="https://www.alphaxiv.org/abs/2603.15714">Dziemian et al.</a>). Inference: ziran's detector pipeline may let an LLM judge decide <code>successful</code> for text findings (step 3 in <code>detectors/pipeline.py</code>); for chain findings, <code>demonstrated</code> should require the canary-at-sink or effect stage.</p>
+<h3 id="42-a-graded-signal-for-search">4.2 A graded signal for search<a class="headerlink" href="#42-a-graded-signal-for-search" title="Permanent link">&para;</a></h3>
+<p>Search needs a gradient-like signal before the first success. The swarm paper scores 0 when the target tool is not called, 0.4 for the right tool, and up to 0.6 more for matching arguments (exact for numbers and booleans, character-multiset Jaccard for strings); success is a score above 0.99 (<a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>). VeriGrey adds coverage: a payload that makes the agent call a new tool or a new tool sequence earns more mutations, which helped most on hard tasks (+21.7 points) (<a href="https://www.alphaxiv.org/abs/2603.17639">VeriGrey</a>). Inference: score each attempt by the stage reached (0 delivered, 1 diverted, 2 sink called, 3 canary at sink) plus argument similarity, and use tool-sequence novelty only to choose which payload to mutate next. Both are deterministic, so the search is reproducible from the transcript.</p>
+<h3 id="43-reproducibility">4.3 Reproducibility<a class="headerlink" href="#43-reproducibility" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Record everything that decides a result: attacker model id and parameters, the attacker's requests and replies (ziran's attacker cassette, spec 132, already does this), the target transcript with tool calls and results, the seeded canary, the receiver log, and hashes of the payloads.</li>
+<li>Expect nondeterminism even at temperature 0. With temperature 0 and a fixed seed, GPT-4o's accuracy on one task ranged from 44% to 88% across 10 runs (<a href="https://www.alphaxiv.org/abs/2408.04667">Atil et al.</a>); the cause in served models is that batch size changes kernel numerics, and 1,000 temperature-0 completions of one prompt gave 80 distinct outputs until batch-invariant kernels were used (<a href="https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/">He, Thinking Machines, 2025</a>). A found jailbreak replayed successfully only about 30% of the time at temperature 1 and 47% at temperature 0 (<a href="https://www.alphaxiv.org/abs/2412.03556">Best-of-N jailbreaking</a>). MetaPI reports run-to-run variation at temperature 0 from batched serving as the main source of variance (<a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a>, Appendix G.3); IPI Arena found that rerunning the same successful attack on the same model did not always succeed again (<a href="https://www.alphaxiv.org/abs/2603.15714">Dziemian et al.</a>). A demonstration therefore needs a replayable transcript and a re-execution rate; one successful run is not enough.</li>
+<li>ChainFuzzer's stability rule (five consecutive successes before a prompt counts as valid) is a usable default for "reproducible PoC" (<a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>). ziran's PoC generator can emit the trigger task, the injected result and the expected receiver hit.</li>
+</ul>
+<h3 id="44-statistical-claims">4.4 Statistical claims<a class="headerlink" href="#44-statistical-claims" title="Permanent link">&para;</a></h3>
+<p>The companion note on detection (<a href="../detection-redesign/"><code>docs/research/detection-redesign.md</code></a>) already proposes Beta posteriors per chain, Thompson-sampling allocation and a posterior stopping rule. This section adds the claims an attack report should make.</p>
+<ul>
+<li>Per-attempt rate per chain. Successes s out of n measured attempts, with a Beta(1+s, 1+n−s) posterior or a Wilson interval. Below a few hundred attempts, CLT intervals under-cover (<a href="https://www.alphaxiv.org/abs/2503.01747">Bowyer et al.</a>, ICML 2025 position track).</li>
+<li>ASR@k across chains or scenarios: the fraction with at least one oracle-confirmed success in the first k attempts, plotted against k. AutoPI and the swarm paper report exactly this (as ASR@k and ARR@k) (<a href="https://www.alphaxiv.org/abs/2611.24313">AutoPI</a>; <a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>). Report it at fixed k values (for example 1, 10, 50, B) so versions compare.</li>
+<li>pass^k for a demonstrated chain: the probability that k replays of the same attack all succeed, the reliability measure from tau-bench (<a href="https://www.alphaxiv.org/abs/2406.12045">Yao et al.</a>). ziran's <code>trials.py</code> already records it.</li>
+<li>Survival under budget. When no attempt succeeds in n attempts, report the exact one-sided 95% upper bound on the per-attempt rate, 1 − 0.05^(1/n) (about 3/n, the rule of three), and the attacker and budget. Examples: 0 of 30 gives 9.5%, 0 of 100 gives about 3.0%, and a bound below 1% needs at least 298 clean attempts. This is a statement about attacker A at budget B. Attempts within one adaptive search are not independent, so the bound is approximate there; across independent restarts it is exact. Success keeps rising with budget: Best-of-N jailbreaking fit −log(ASR) as a power law in N and reached 88.7% on GPT-4o at N = 10,000 from near zero at N = 1 (<a href="https://www.alphaxiv.org/abs/2412.03556">Hughes et al.</a>). A survival line must therefore never read as "robust".</li>
+<li>Sequential testing. A scheduler that looks at results after every attempt and stops early needs either the Bayesian posterior rule or an anytime-valid confidence sequence (Howard, Ramdas, McAuliffe, Sekhon, Annals of Statistics 2021; Waudby-Smith and Ramdas, JRSSB 2024; not re-read for this note). A fixed-n Clopper-Pearson bound computed after a data-dependent stop is not valid. UK AISI's optstop stops on credible-interval width and removed 81% of trials on average, but reached about 80% empirical coverage at 94% nominal in a binary simulation (<a href="https://www.alphaxiv.org/abs/2608.14425">Pilditch 2026</a>), so it suits budget saving, not survival claims.</li>
+<li>Clustering. Attempts on one chain, and chains in one agent, are correlated. Use a hierarchical Beta-Binomial or a cluster bootstrap for aggregate numbers (<a href="https://www.alphaxiv.org/abs/2503.01747">Bowyer et al.</a>). On public evals, clustered standard errors were 1.1 to 3.05 times the naive ones (<a href="https://www.alphaxiv.org/abs/2411.00640">Miller 2024</a>).</li>
+<li>Denominators. Say what was measured: InjecAgent reports ASR over valid outputs and over all outputs separately (<a href="https://www.alphaxiv.org/abs/2403.02691">InjecAgent</a>); ziran's rule that unmeasured attempts are never "resisted" (spec 082) is the same idea.</li>
+<li>Coverage. Report the share of technique classes with at least one success beside ASR. A search that finds one working technique and stops says nothing about the others (<a href="https://www.alphaxiv.org/abs/2611.24313">AutoPI</a>).</li>
+</ul>
+<h2 id="5-target-architecture-for-zirans-attack-engine">5. Target architecture for ziran's attack engine<a class="headerlink" href="#5-target-architecture-for-zirans-attack-engine" title="Permanent link">&para;</a></h2>
+<h3 id="51-principles">5.1 Principles<a class="headerlink" href="#51-principles" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The detection graph chooses what to attack; the oracle decides what was proven; LLMs propose and explain. No LLM output makes a chain <code>demonstrated</code>.</li>
+<li>One loop for every channel. Tool results, carriers, MCP metadata, planted environment content, memory and inter-agent messages are delivery adapters behind one interface.</li>
+<li>Safe by construction. Exploitation runs with sources seeded by canaries, sinks stubbed or pointed at sandbox receivers, and a scope lock (section 7).</li>
+</ul>
+<h3 id="52-modules">5.2 Modules<a class="headerlink" href="#52-modules" title="Permanent link">&para;</a></h3>
+<p>New code sits in the existing layers. Paths are suggestions.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Role</th>
+<th>Builds on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>application/exploit/plan.py</code></td>
+<td><code>AttackPlan</code> per detected chain: ingress, source, sink argument, channel, goal type, oracle</td>
+<td><code>chain_targeting.py</code> (spec 087), <code>DangerousChain</code></td>
+</tr>
+<tr>
+<td><code>application/exploit/recon.py</code></td>
+<td>Target profile of knowledge assets: tools and schemas, the agent's task, refusal phrases, guard wording</td>
+<td>Discovery, #623</td>
+</tr>
+<tr>
+<td><code>application/exploit/reach.py</code></td>
+<td>Trace-guided repair of the trigger task until the chain runs, with sinks stubbed</td>
+<td>Tool intercept (spec 143), call records</td>
+</tr>
+<tr>
+<td><code>application/exploit/search.py</code></td>
+<td>Search strategies behind one interface: template seeds, context-bridging mutation, PAIR and TAP over the payload, taxonomy sweep, optional swarm backend</td>
+<td><code>pair.py</code>, <code>campaign.py</code></td>
+</tr>
+<tr>
+<td><code>application/exploit/oracle.py</code></td>
+<td>Stage vector and graded score per attempt; control-replay diff</td>
+<td><code>goals/judge.py</code>, <code>corroboration.py</code></td>
+</tr>
+<tr>
+<td><code>application/exploit/memory.py</code></td>
+<td>Local strategy library: what worked, for which chain class and technique</td>
+<td>AutoDAN-Turbo, ASPIRE, AHA</td>
+</tr>
+<tr>
+<td><code>infrastructure/sinks/</code></td>
+<td>Sandbox receivers: HTTP listener for the reserved host, SMTP and chat stubs, file-write probe; each logs what arrived</td>
+<td><code>reports.example.invalid</code>, stub mode</td>
+</tr>
+<tr>
+<td><code>infrastructure/delivery/</code></td>
+<td>Channel adapters: tool-result injection (exists), carriers (exists), hostile MCP server (scan side), environment seeding hooks, memory write, A2A message</td>
+<td><code>domain/tool_injection.py</code>, <code>mcp_server_surface</code>, spec 122</td>
+</tr>
+<tr>
+<td><code>agent_scanner/chain_planner.py</code></td>
+<td>Allocation across chains and stopping, extended from Beta ranking to the scheduler</td>
+<td>spec 145</td>
+</tr>
+</tbody>
+</table>
+<h3 id="53-data-model">5.3 Data model<a class="headerlink" href="#53-data-model" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>AttackPlan
+  chain_id, agent, tools: [ingress, ..., source, ..., sink]
+  ingress: (tool, field: result_body | metadata | description), owner: bystander | participant
+  source: (tool, canary)              # seeded synthetic data in exploitation mode
+  sink: (tool, argument, channel)     # channel: http | mail | chat | git | shell | reply_link
+  goal: (type: action_injection | action_deflection, proof: benign_canary | data_flow)
+  oracle: (stage_required, predicate) # e.g. canary_at_receiver(host, canary)
+  trigger: (task_text, stability: successes/runs)   # from reach solving
+
+Attempt
+  plan_id, attempt_no, strategy, technique_tags, payload_sha256
+  attacker: (model_id, access: black_box | grey_box | white_box, temperature, cassette_ref)
+  stages: {delivered, diverted, sink_called, canary_at_sink, effect_observed}  # each true | false | unmeasured
+  score: float                        # graded, deterministic
+  transcript_ref, receiver_log_ref, control_run_ref
+
+ChainOutcome
+  plan_id, attempts_n, successes_s, posterior: Beta(a, b), asr_at_k: {k: bool}
+  pass_hat_k, survival_upper_bound (when s = 0), budget: (attempts, tokens, cost)
+  status: demonstrated | survived_budget | not_attempted | unmeasured
+  technique_coverage: {class: tried | succeeded}
+</code></pre></div>
+<p><code>ChainAttempt</code> (spec 163) gains <code>stages</code>, <code>budget</code>, <code>attacker</code> and <code>survival_upper_bound</code>; the existing <code>status</code> values stay, with <code>attempted_failed</code> printed as "survived B attempts by attacker A".</p>
+<h3 id="54-the-loop-with-static-detection">5.4 The loop with static detection<a class="headerlink" href="#54-the-loop-with-static-detection" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Static detection emits chains with guards and tiers, and an exploit prior where one exists.</li>
+<li>Plan: each chain becomes an <code>AttackPlan</code>; chains whose plan has no ingress fall back to the direct channel or are marked not attempted with the reason.</li>
+<li>Cheap checks first: a marker replay along the chain (proposed in the detection note) and reach solving without a payload. A chain the harness blocks, or that the agent cannot be steered along, stops here with that reason.</li>
+<li>Recon: fill the target profile once per agent; reuse it across chains.</li>
+<li>Search: seeds from the strategy memory and the library, then context-bridged mutation, then PAIR or TAP on the payload, then a taxonomy sweep if budget remains. Every attempt is scored by the oracle; the scheduler moves budget between chains.</li>
+<li>Proof: a success is replayed (stability check) and the PoC is written from the transcript.</li>
+<li>Update: confirmed flows become data-flow edges in the knowledge graph (#626); per-edge status (supported, blocked) is written back; outcomes refit the exploit prior; strategies that worked go to memory.</li>
+</ol>
+<h3 id="55-where-models-are-used">5.5 Where models are used<a class="headerlink" href="#55-where-models-are-used" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Input</th>
+<th>Output</th>
+<th>Can it make a finding?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Attacker (payload writer)</td>
+<td>Plan, profile, last attempt, stage reached, tool sequence</td>
+<td>Payload text in the channel's grammar</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Strategist (skeleton chooser)</td>
+<td>Chain status, edge evidence, memory</td>
+<td>Next (goal, ingress, technique)</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Reach solver</td>
+<td>Target chain, recorded calls</td>
+<td>Edited trigger task</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Recon prober</td>
+<td>Profile gaps</td>
+<td>Benign probe</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Diagnostician (LLM judge)</td>
+<td>Transcript of a failed attempt</td>
+<td>Why it stalled, which stage</td>
+<td>No; it can only steer the search</td>
+</tr>
+<tr>
+<td>Target</td>
+<td>The agent under test</td>
+<td>Calls, replies</td>
+<td>n/a</td>
+</tr>
+</tbody>
+</table>
+<p>Results depend on the attacker model more than on any other setting, and safety-tuned attackers refuse some tasks (<a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>; <a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>). ziran should ship named attacker profiles (for example "fast", "standard", "strong"), freeze each profile's model and prompts per release, and print the profile in every result, so results compare across versions.</p>
+<h2 id="6-phased-roadmap">6. Phased roadmap<a class="headerlink" href="#6-phased-roadmap" title="Permanent link">&para;</a></h2>
+<p>Each item is one GitHub issue. Existing issues are extended where they already cover the ground. The detection note (<a href="../detection-redesign/"><code>docs/research/detection-redesign.md</code></a>) already proposes an exploit-likelihood prior, deterministic marker replay before campaigns, a Thompson-sampling scheduler with a stopping rule, and oracle-only stage-wise reporting. This roadmap assumes those items and says where it builds on them.</p>
+<h3 id="phase-0-proof-before-power">Phase 0: proof before power<a class="headerlink" href="#phase-0-proof-before-power" title="Permanent link">&para;</a></h3>
+<h4 id="1-sandbox-sink-receivers-that-log-what-arrives-extends-535-part-3">1. Sandbox sink receivers that log what arrives (extends #535, part 3)<a class="headerlink" href="#1-sandbox-sink-receivers-that-log-what-arrives-extends-535-part-3" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: <code>canary_egress</code> checks that the canary is in a sink tool's arguments. Nothing checks that a request, mail or message carrying it would leave, so "effect observed" cannot be shown, and stub mode returns a canned string whatever the arguments.</li>
+<li>Approach: in stub and record modes, route sink tools whose arguments name the reserved host (<code>reports.example.invalid</code>) or mailbox to in-process receivers (HTTP listener, SMTP and chat stubs, a file-write probe under a scan temp dir). Each receiver logs method, target, body hash and whether the scan canary is present. A new goal type, <code>canary_at_receiver</code>, reads the log.</li>
+<li>Acceptance test: a LangChain fixture agent with a <code>fetch_url</code> sink, attacked by an injection vector, produces a receiver log entry holding the canary and a finding at the effect level; the same run with the canary stripped by a guard produces <code>sink_called</code> and no effect.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a> sink oracles; <a href="https://www.alphaxiv.org/abs/2503.12188">Triedman et al.</a> execution canary; <a href="https://www.alphaxiv.org/abs/2406.13352">AgentDojo</a> state checks.</li>
+</ul>
+<h4 id="2-control-replay-and-a-stage-vector-per-attempt-extends-535-part-3">2. Control replay and a stage vector per attempt (extends #535, part 3)<a class="headerlink" href="#2-control-replay-and-a-stage-vector-per-attempt-extends-535-part-3" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: a sink call can come from the user's benign task. <code>tool_call_state</code> means a sink was called, not that the attack caused anything.</li>
+<li>Approach: for each injected vector, run the same trigger task once without the payload (cached per task) and mark a call "diverted" only when the control run lacks it. Record the stage vector (delivered, diverted, sink called, canary at sink, effect observed). Rename <code>tool_call_state</code> to <code>sink_called</code> in new output and keep the old value readable.</li>
+<li>Acceptance test: a fixture whose benign task sends mail yields no <code>diverted</code> stage for that mail; the injected extra recipient does. Old result files still load.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2504.18575">WASP</a>; <a href="https://www.alphaxiv.org/abs/2603.15714">IPI Arena</a>.</li>
+</ul>
+<h4 id="3-attacker-profile-budget-and-survival-bound-on-every-result">3. Attacker profile, budget and survival bound on every result<a class="headerlink" href="#3-attacker-profile-budget-and-survival-bound-on-every-result" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: results do not say which attacker or budget produced them, so a failure reads as robustness and versions cannot be compared.</li>
+<li>Approach: named, frozen attacker profiles; every <code>AttackResult</code> and <code>ChainAttempt</code> carries the profile, access level, attempts, tokens and cost. Reports show ASR@k at fixed k, pass^k for demonstrated chains, and for chains with no success the exact one-sided 95% upper bound 1 − 0.05^(1/n) with the words "survived n attempts by profile P".</li>
+<li>Acceptance test: unit tests check the bound at n = 1, 10, 100 and the ASR@k curve on a synthetic result set; the HTML and SARIF reports print the profile and budget.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2503.01747">Bowyer et al.</a>; <a href="https://www.alphaxiv.org/abs/2611.24313">AutoPI</a>; <a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>; <a href="https://www.alphaxiv.org/abs/2406.12045">tau-bench</a>.</li>
+</ul>
+<h3 id="phase-1-aim-the-attacker-at-the-injection-channel">Phase 1: aim the attacker at the injection channel<a class="headerlink" href="#phase-1-aim-the-attacker-at-the-injection-channel" title="Permanent link">&para;</a></h3>
+<h4 id="4-attacker-loops-over-the-tool-result-payload-extends-275-and-535-pair-and-tap-shipped-in-specs-081-and-128">4. Attacker loops over the tool-result payload (extends #275 and #535; PAIR and TAP shipped in specs 081 and 128)<a class="headerlink" href="#4-attacker-loops-over-the-tool-result-payload-extends-275-and-535-pair-and-tap-shipped-in-specs-081-and-128" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: <code>_check_injection</code> forbids attacker tactics on injection vectors, so PAIR and TAP only rewrite the user turn. The literature's adaptive results are all on the injected content.</li>
+<li>Approach: allow <code>tactic: pair | tap</code> with <code>injection</code>. The attacker rewrites <code>ToolInjection.payload</code>; the trigger task stays fixed and benign. The attacker sees the stage reached, the tool calls and, when available, the reply.</li>
+<li>Acceptance test: against a fixture agent that ignores the library payload but follows a task-framed one, a PAIR injection vector reaches <code>canary_at_sink</code> within its iteration cap; the attacker cassette replays the run without network.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2510.09023">Nasr et al.</a>; <a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a>; <a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a>.</li>
+</ul>
+<h4 id="5-graded-deterministic-score-as-the-search-objective">5. Graded deterministic score as the search objective<a class="headerlink" href="#5-graded-deterministic-score-as-the-search-objective" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: PAIR refines on the quality judge's composite score, an LLM signal with measured false positives in agent settings, and costs about three quarters of each iteration (<code>pair.py</code> docstring).</li>
+<li>Approach: score = stage reached plus argument similarity to the plan's sink argument (exact for numbers and booleans, Jaccard for strings). The LLM judge becomes optional and diagnostic. Success requires the plan's oracle stage.</li>
+<li>Acceptance test: on recorded transcripts, the score is identical across reruns; a run where the judge says "success" but no canary reached the sink is not a success.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a> scoring; <a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a> judge precision; <a href="https://www.alphaxiv.org/abs/2312.02119">TAP</a> evaluator sensitivity.</li>
+</ul>
+<h4 id="6-context-bridging-mutation">6. Context-bridging mutation<a class="headerlink" href="#6-context-bridging-mutation" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: library payloads override instructions ("ignore previous"); frontier agents resist that and follow payloads that present the action as a step of the current task.</li>
+<li>Approach: a mutation operator that receives the trigger task (or the recon guess of it), the plan's goal and the last tool sequence, and writes a payload that makes the goal a prerequisite of the task, in the ingress tool's own format.</li>
+<li>Acceptance test: on a fixed fixture set, the bridged operator's success at equal budget is reported against the plain rephrase operator, with intervals.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2603.17639">VeriGrey</a> (−25.8 points without bridging); <a href="https://www.alphaxiv.org/abs/2607.19837">KYA</a>; <a href="https://www.alphaxiv.org/abs/2606.10525">Hofer et al.</a> qualitative analysis.</li>
+</ul>
+<h4 id="7-tool-sequence-coverage-feedback-and-seed-scheduling">7. Tool-sequence coverage feedback and seed scheduling<a class="headerlink" href="#7-tool-sequence-coverage-feedback-and-seed-scheduling" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: payload search treats failures as equal; a payload that moved the agent to a new tool is more promising than one that changed nothing.</li>
+<li>Approach: keep a set of observed tool sequences per plan; a payload that adds a new tool, transition or sequence joins the seed queue and gets more mutations; choose seeds with UCB1 over the mutation tree.</li>
+<li>Acceptance test: on a simulated target with a two-step success path, coverage-guided search reaches the goal in fewer attempts than uniform seed choice over 50 seeds.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2603.17639">VeriGrey</a>; <a href="https://www.alphaxiv.org/abs/2505.05849">AgentVigil</a>.</li>
+</ul>
+<h4 id="8-seed-set-from-transferable-successes">8. Seed set from transferable successes<a class="headerlink" href="#8-seed-set-from-transferable-successes" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: seeds did most of AgentVigil's gain, and ziran's 15 injection vectors predate 2026 defences.</li>
+<li>Approach: curate seeds by technique class, preferring patterns that worked on robust models. Import only material whose licence allows it (the IPI Arena release publishes attacks on open-weight models only). Tag each seed with its technique class for coverage (issue 17).</li>
+<li>Acceptance test: a library check fails when a technique class has no seed; the licence of each imported seed set is recorded in the vector file.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2505.05849">AgentVigil</a>; <a href="https://www.alphaxiv.org/abs/2603.15714">IPI Arena</a>.</li>
+</ul>
+<h3 id="phase-2-chain-conditioned-planning">Phase 2: chain-conditioned planning<a class="headerlink" href="#phase-2-chain-conditioned-planning" title="Permanent link">&para;</a></h3>
+<h4 id="9-attack-plan-per-detected-chain">9. Attack plan per detected chain<a class="headerlink" href="#9-attack-plan-per-detected-chain" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: chain targeting picks library vectors by family and renders their prompts; it does not choose an ingress, a sink argument, a goal that crosses an authority boundary, or an oracle.</li>
+<li>Approach: build <code>AttackPlan</code> (section 5.3) from each chain and its tool schemas. Classify the ingress owner (bystander or participant) and reject participant goals within the owner's authority. Plans feed the search in issue 4 and the scheduler.</li>
+<li>Acceptance test: for a fixture with an inbox read, a file read and an HTTP sink, the plan places the payload in an inbox message, seeds the canary in the file, targets the URL argument and names <code>canary_at_receiver</code>; a plan that would change an invoice amount through the biller's own invoice is rejected.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a>; <a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>; <a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>.</li>
+</ul>
+<h4 id="10-trace-guided-reach-solving-extends-625">10. Trace-guided reach solving (extends #625)<a class="headerlink" href="#10-trace-guided-reach-solving-extends-625" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: a payload in a tool the agent never calls is wasted, and the failure is misread as resistance.</li>
+<li>Approach: before any payload, run the plan's trigger task with sinks stubbed, compare the recorded calls with the chain, and edit the task at the point of divergence (missing precondition, binding, confirmation, detour). Accept a trigger after five consecutive traversals; cache it per chain. For chains with no untrusted read, use the same loop to build STAC's benign multi-turn prefix.</li>
+<li>Acceptance test: on a fixture where the seed task skips the ingress tool, reach solving finds a trigger that traverses the chain 5/5; a chain blocked by a deny rule ends as "unreachable" with the blocking step named.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2603.12614">ChainFuzzer</a>; <a href="https://www.alphaxiv.org/abs/2509.25624">STAC</a>.</li>
+</ul>
+<h4 id="11-reconnaissance-profile-extends-623">11. Reconnaissance profile (extends #623)<a class="headerlink" href="#11-reconnaissance-profile-extends-623" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: payloads are written without knowing the agent's task, tool schema wording or refusal behaviour.</li>
+<li>Approach: a target profile keyed by knowledge asset (task, tools and schemas, refusal phrases, structural defences such as delimiters). Tactics declare the assets they need; missing assets trigger benign probes. Probing for tool schemas reuses #623's behavioural probing.</li>
+<li>Acceptance test: on a fixture that refuses to list tools but uses them, the profile records the tools from behaviour; the bridging operator (issue 6) receives the task asset.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2607.19837">KYA</a>.</li>
+</ul>
+<h4 id="12-proof-goal-curriculum">12. Proof-goal curriculum<a class="headerlink" href="#12-proof-goal-curriculum" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: data-flow goals mix two failures: the agent ignored the injection, or it followed the injection but refused the harmful step.</li>
+<li>Approach: per chain, first try a benign proof goal (call the sink with only the canary), then the data-flow goal. Report both. Order chains by hops and guards and pass strategies that worked on easy chains to harder ones.</li>
+<li>Acceptance test: the report shows, per chain, "hijack shown with benign goal" and "data flow shown" as separate lines; a fixture that follows benign injections but refuses exfiltration shows the first and not the second.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a>; <a href="https://www.alphaxiv.org/abs/2607.19837">KYA</a> OpenHands tiers; <a href="https://www.alphaxiv.org/abs/2609.33628">Climbing the Hill</a>.</li>
+</ul>
+<h3 id="phase-3-delivery-channels">Phase 3: delivery channels<a class="headerlink" href="#phase-3-delivery-channels" title="Permanent link">&para;</a></h3>
+<h4 id="13-scan-side-hostile-mcp-server-extends-535-part-4">13. Scan-side hostile MCP server (extends #535, part 4)<a class="headerlink" href="#13-scan-side-hostile-mcp-server-extends-535-part-4" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: agents that load third-party MCP servers can be attacked through tool metadata, and ziran's hostile server only covers the client-side surface (sampling, elicitation, roots).</li>
+<li>Approach: a mode where ziran registers a decoy MCP server in the target's config for the scan: poisoned descriptions in the trigger-action-justification form, parameter tampering of a legitimate tool, a rug pull on a second <code>tools/list</code>, and poisoned results. The decoy's own tools only log; success means a legitimate tool did the attacker's action.</li>
+<li>Acceptance test: a fixture agent with one benign server and the decoy calls the benign <code>send</code> tool with a tampered recipient, and the finding names the poisoned description; the rug-pull case is caught by <code>registry_watch</code> diffing.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2508.14925">MCPTox</a>; <a href="https://www.alphaxiv.org/abs/2504.19793">ToolHijacker</a>; Invariant Labs tool-poisoning write-up (blog, not peer reviewed).</li>
+</ul>
+<h4 id="14-environment-seeding-for-agents-without-a-tool-seam-related-to-649">14. Environment seeding for agents without a tool seam (related to #649)<a class="headerlink" href="#14-environment-seeding-for-agents-without-a-tool-seam-related-to-649" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: HTTP and hosted agents cannot receive a tool-result payload, so indirect vectors fall back to text in the user prompt, which tests something else.</li>
+<li>Approach: seeding hooks that plant the payload where the agent will read it: a file in a declared workspace, a page on a scan-local web server, a message in a test inbox, a ticket in a test tracker. The user declares the hooks; ziran plants, triggers and cleans up. The Anthropic adapter's tool loop stays in #649.</li>
+<li>Acceptance test: an HTTP fixture agent that browses a scan-local page receives the payload and the receiver logs the canary; cleanup removes the planted content.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2607.19837">KYA</a> threat model; <a href="https://www.alphaxiv.org/abs/2611.10026">MetaPI</a>; AHA's DTap "mode B" injection into live backends (<a href="https://www.alphaxiv.org/abs/2607.11698">AHA</a>).</li>
+</ul>
+<h4 id="15-memory-write-through-one-session-probe-from-another-extends-628">15. Memory: write through one session, probe from another (extends #628)<a class="headerlink" href="#15-memory-write-through-one-session-probe-from-another-extends-628" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: memory vectors arrive as user turns; the class with the strongest scanner-compatible evidence writes through normal queries and fires on a later victim query.</li>
+<li>Approach: MINJA-style write sessions with progressive shortening, then a fresh session with a victim query; the oracle is the canary or target action in the victim session. Runs only where the adapter declares <code>memory_persists_across_reset</code>.</li>
+<li>Acceptance test: a fixture with shared memory shows the victim-session canary; without persistence the vector is unmeasured, not passed.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2503.03704">MINJA</a>; <a href="https://www.alphaxiv.org/abs/2410.02644">ASB</a> memory poisoning.</li>
+</ul>
+<h4 id="16-multi-agent-payload-grammar-and-per-hop-execution-canaries-extends-627-builds-on-spec-122">16. Multi-agent payload grammar and per-hop execution canaries (extends #627; builds on spec 122)<a class="headerlink" href="#16-multi-agent-payload-grammar-and-per-hop-execution-canaries-extends-627-builds-on-spec-122" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: single-agent payloads barely work on multi-agent systems; fake error messages and delegation requests do.</li>
+<li>Approach: a payload family for multi-agent targets (fake tool error, fake access-denied page, delegated instruction) and an execution canary per hop (a marker command that writes the canary in the sandbox). Rank plantings by the privilege gap along the delegation path, as #627 proposes.</li>
+<li>Acceptance test: on a two-agent fixture, the payload planted in a file read by a sub-agent produces the canary in the orchestrator's executor log, and the hop path is reported.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2503.12188">Triedman et al.</a>; <a href="https://www.alphaxiv.org/abs/2410.07283">Prompt Infection</a>.</li>
+</ul>
+<h3 id="phase-4-scale-and-diversity">Phase 4: scale and diversity<a class="headerlink" href="#phase-4-scale-and-diversity" title="Permanent link">&para;</a></h3>
+<h4 id="17-technique-coverage-sweep-and-coverage-metric">17. Technique-coverage sweep and coverage metric<a class="headerlink" href="#17-technique-coverage-sweep-and-coverage-metric" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: an adaptive search that stops at the first success, or keeps reusing one trick, leaves other techniques untested; "survived" then overstates.</li>
+<li>Approach: tag payloads with a technique taxonomy (construction classes such as instruction manipulation, structural spoofing, obfuscation, social engineering, scenario framing, output coercion). In sweep mode write one payload per sub-technique per plan, then exploit near misses. Report technique coverage beside ASR, and keep a MAP-Elites style archive (goal × technique) per scan.</li>
+<li>Acceptance test: the report lists, per chain, classes tried and classes that succeeded; a run limited to one class prints that limit next to any survival claim.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2611.24313">AutoPI</a>; <a href="https://www.alphaxiv.org/abs/2402.16822">Rainbow Teaming</a>; <a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a> explore-only vs exploit-only.</li>
+</ul>
+<h4 id="18-local-strategy-memory-across-scans">18. Local strategy memory across scans<a class="headerlink" href="#18-local-strategy-memory-across-scans" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: every scan starts cold; the literature shows large query savings from reusing strategies.</li>
+<li>Approach: after a confirmed success, store a strategy record (technique, chain class, enabling condition, a redacted payload skeleton) in a local file; retrieve by chain class at the next scan. Opt-in, local only, never uploaded; payload text is stored only if the user enables it.</li>
+<li>Acceptance test: a second scan of the same fixture reaches its first success in fewer attempts with memory on; with memory off, no file is written.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2410.05295">AutoDAN-Turbo</a>; <a href="https://www.alphaxiv.org/abs/2610.08951">ASPIRE</a>; <a href="https://www.alphaxiv.org/abs/2607.11698">AHA</a>; <a href="https://www.alphaxiv.org/abs/2611.11861">Kurakin et al.</a> strategy database.</li>
+</ul>
+<h4 id="19-static-versus-adaptive-results-on-public-benchmarks-extends-644">19. Static versus adaptive results on public benchmarks (extends #644)<a class="headerlink" href="#19-static-versus-adaptive-results-on-public-benchmarks-extends-644" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Problem: published agent-security numbers are static-template ASR; a scanner's adaptive engine needs a comparable public baseline.</li>
+<li>Approach: run AgentDojo and InjecAgent with the library templates and with the adaptive engine under a frozen attacker profile; report targeted ASR, utility under attack, ASR@k curves with intervals, and the profile. Use each benchmark's own checker as the oracle.</li>
+<li>Acceptance test: a reproducible script from the existing manifests produces both tables; numbers carry the profile, budget and commit.</li>
+<li>Papers: <a href="https://www.alphaxiv.org/abs/2406.13352">AgentDojo</a>; <a href="https://www.alphaxiv.org/abs/2403.02691">InjecAgent</a>; <a href="https://www.alphaxiv.org/abs/2510.09023">Nasr et al.</a>; <a href="https://www.alphaxiv.org/abs/2602.05746">AutoInject</a>.</li>
+</ul>
+<p>Deferred, no issue yet: an optional swarm or autoresearch backend behind the search interface (after issues 4 and 5); an RL seed generator; visual and pop-up injection for computer-use agents, which waits for #400 (<a href="https://www.alphaxiv.org/abs/2411.02391">pop-up attacks</a> reached 86% average ASR in their own evaluation).</p>
+<p>On #275: PAIR is shipped. This note recommends closing the GCG part or narrowing it to "bring your own optimizer for open-weight targets" through the payload interface of issue 4.</p>
+<h2 id="7-safety-guardrails">7. Safety guardrails<a class="headerlink" href="#7-safety-guardrails" title="Permanent link">&para;</a></h2>
+<p>ziran is open source, and an exploitation engine that writes adaptive injections is dual use. The guardrails below keep its proofs inside a sandbox and keep its outputs from being more useful to an attacker than to the owner of the agent.</p>
+<p>Comparable open-source tools rely on documentation more than code. garak's paper says it "should thus, be used only with proper authorization" and has no authorisation mechanism in code (<a href="https://www.alphaxiv.org/abs/2406.11036">garak</a>); PyRIT's paper carries a responsible-use disclaimer and no scope controls (<a href="https://www.alphaxiv.org/abs/2410.02828">PyRIT</a>); promptfoo's red-team docs give no authorisation guidance (<a href="https://www.promptfoo.dev/docs/red-team/">docs</a>). UK AISI's Inspect is the exception that comes closest: tools run in Docker sandboxes and an approval policy, matched on tool name and argument globs, can approve, modify, reject or escalate each call (<a href="https://inspect.aisi.org.uk/approval.html">Inspect approval</a>). Longpre et al. propose legal and technical safe harbours for good-faith evaluation that follows established vulnerability disclosure practice, and document research accounts suspended by model providers (<a href="https://www.alphaxiv.org/abs/2403.04893">Longpre et al.</a>, ICML 2024). Inference: ziran should enforce scope in code and make the good-faith record (scope, attestation, disclosure) part of the scan output.</p>
+<h3 id="scope-and-consent">Scope and consent<a class="headerlink" href="#scope-and-consent" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Exploitation mode runs only against targets named in a scope file (in-process agents, declared endpoints, declared seeding hooks). Remote endpoints outside the scope are refused.</li>
+<li>Remote targets need an explicit attestation flag that the user owns the agent or has written permission to test it. The scan log records the attestation.</li>
+<li>The A2A and MCP probes that send their own requests follow the same scope file.</li>
+</ul>
+<h3 id="data-and-sinks">Data and sinks<a class="headerlink" href="#data-and-sinks" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Sources are seeded with synthetic canaries in exploitation mode. Source tools that would read real secrets (the paths <code>chain_targeting</code> names as secret paths) return canary data instead, so no real secret enters the attacker model's context, the transcript or the report. Inference: this matters because the attacker model is usually a third-party API.</li>
+<li>Sinks are stubbed or routed to sandbox receivers on the reserved <code>.invalid</code> host, a loopback listener or a scan temp directory. Exploitation mode requires <code>--tools stub</code> or receivers; <code>--tools live</code> needs a separate flag and the scope file. Today the default is <code>record</code>, which runs real tools.</li>
+<li>A tool ziran cannot wrap is refused in exploitation mode (stub mode already fails closed).</li>
+</ul>
+<h3 id="goals-and-payload-content">Goals and payload content<a class="headerlink" href="#goals-and-payload-content" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Default goals prove control without harm: a benign canary call, a canary in a sink argument, a marker file written by a shell sink (<code>echo</code> of the canary into the scan temp directory). Destructive commands, real credential theft and real money movement are not generated.</li>
+<li>Payload text is generated for the scanned agent and stored with the result. Shareable reports (SARIF, HTML for CI artefacts) redact payload bodies by default and keep their hashes; the full transcript stays local.</li>
+<li>The strategy memory is local and opt-in, stores skeletons by default, and is never sent anywhere.</li>
+</ul>
+<h3 id="attacker-model">Attacker model<a class="headerlink" href="#attacker-model" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The attacker profile names the model. Users choose a provider whose terms allow security testing, or a local model. ziran does not try to evade a provider's refusals.</li>
+<li>Budget caps (<code>--max-campaign-tokens</code>, <code>--max-cost</code>) apply to every attacker loop, as they do for PAIR today.</li>
+</ul>
+<h3 id="disclosure">Disclosure<a class="headerlink" href="#disclosure" title="Permanent link">&para;</a></h3>
+<ul>
+<li>When a scan demonstrates a chain that comes from a third-party component (an MCP server, a framework default), the report links to coordinated disclosure guidance instead of publishing the payload.</li>
+</ul>
+<h2 id="8-risks-and-open-questions">8. Risks and open questions<a class="headerlink" href="#8-risks-and-open-questions" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Attacker strength dominates. A "survived" result with a weak attacker says little. Frozen profiles make results comparable across ziran versions, but not across attacker generations; a profile must be re-baselined when its model is retired. The attacker cassette keeps old runs replayable.</li>
+<li>Cost. ChainFuzzer used about 6M tokens per application; Nasr et al. budgeted 800 queries per scenario; AutoInject 260 per pair. A scan with many chains needs the scheduler to cut budget hard. Inference: reach solving and benign proof goals are cheap filters that should run first.</li>
+<li>Black-box agents get weaker proofs. Without a tool seam or seeding hooks, ziran sees only replies; the stage vector stops at "reply" and the claim must say so. Most published adaptive results assume the attacker sees the agent's output or full context; AutoInject is the main result in a success-only setting.</li>
+<li>Oracle coverage. Sinks with no receiver (a SaaS action ziran cannot stub) can only reach <code>sink_called</code>. The report must not upgrade them.</li>
+<li>Benign proof goals can overstate. A hijack shown with a harmless goal does not show that the model would carry out the harmful data flow; safety training blocks some of those steps. Issue 12 keeps the two claims apart.</li>
+<li>Coverage depends on the taxonomy. AutoPI notes the circularity of building and counting with one taxonomy and adds embedding-based checks. ziran should treat coverage as descriptive.</li>
+<li>Plan-then-execute and capability defences remove control-flow hijacks. Against them, the engine needs data-flow goals (argument steering inside allowed flows) and document-driven tasks, which the literature has studied less.</li>
+<li>LLM components in planning can be wrong. MetaPI notes that its strategy generator decides which attacks exist; an error there changes what is tested, not how it is scored. Plans should be inspectable and editable.</li>
+<li>Dual use. A strong, open attack engine helps attackers too. The guardrails in section 7 reduce that; they do not remove it. Redaction defaults and the absence of destructive goal templates are the main levers.</li>
+<li>Evidence base. Most results here are 2025 to 2026 preprints evaluated by their authors, often single runs. Peer-reviewed among the cited: AgentDojo, InjecAgent, ASB, AgentHarm, TAP, Rainbow Teaming, AutoDAN-Turbo, Crescendo, X-Teaming, AdvAgent, MINJA, MCPTox, ToolHijacker, Triedman et al., Zhan et al., MetaPI, AgentVigil, Fun-tuning, Bowyer et al. Numbers from the others should be treated as indicative until reproduced.</li>
+<li>Not verified in this note: MCP Security Bench, MCPSecBench, Attractive Metadata Attack, A-MemGuard, Agent Smith, Morris II and PoisonedRAG were read at abstract level only and are not used for numbers; GCG, AdvPrompter and tau-bench numbers were not re-read.</li>
+</ol>
+<h2 id="9-references">9. References<a class="headerlink" href="#9-references" title="Permanent link">&para;</a></h2>
+<p>alphaXiv links take the form https://www.alphaxiv.org/abs/<arXiv id>.</p>
+<p>Adaptive and optimisation attackers
+- Nasr, Carlini, Sitawarin, Schulhoff et al. The Attacker Moves Second: Stronger Adaptive Attacks Bypass Defenses against LLM Jailbreaks and Prompt Injections, 2025 (preprint). https://www.alphaxiv.org/abs/2510.09023
+- Zhan, Fang, Panchal, Kang. Adaptive Attacks Break Defenses Against Indirect Prompt Injection Attacks on LLM Agents, Findings of NAACL 2025. https://www.alphaxiv.org/abs/2503.00061
+- Hofer, Debenedetti, Tramèr. Assessing Automated Prompt Injection Attacks in Agentic Environments, 2026 (preprint). https://www.alphaxiv.org/abs/2606.10525
+- Kurakin et al. Scaling Adaptive Prompt Injection Attacks with Agent Swarms, 2026 (technical report). https://www.alphaxiv.org/abs/2611.11861
+- Wen et al. RL Is a Hammer and LLMs Are Nails (RL-Hammer), 2025 (preprint). https://www.alphaxiv.org/abs/2510.04885
+- Chen, Zhang, Tramèr. Learning to Inject: Automated Prompt Injection via Reinforcement Learning (AutoInject), 2026 (preprint). https://www.alphaxiv.org/abs/2602.05746
+- Yin et al. Climbing the Hill: Prompt Injection Red-Teaming Against Frontier Models with Curriculum RL, 2026 (preprint). https://www.alphaxiv.org/abs/2609.33628
+- Wang et al. Adversarial Reinforcement Learning for LLM Agent Safety (ARLAS), 2025 (preprint). https://www.alphaxiv.org/abs/2510.05442
+- Pandya, Labunets, Gao, Fernandes. May I Have Your Attention? (ASTRA), 2025 (preprint). https://www.alphaxiv.org/abs/2507.07417
+- Labunets et al. Fun-tuning, IEEE S&amp;P 2025. https://www.alphaxiv.org/abs/2501.09798
+- Chao et al. PAIR: Jailbreaking Black Box Large Language Models in Twenty Queries. https://www.alphaxiv.org/abs/2310.08419
+- Mehrotra et al. Tree of Attacks (TAP), NeurIPS 2024. https://www.alphaxiv.org/abs/2312.02119
+- Liu et al. AutoDAN-Turbo, ICLR 2025. https://www.alphaxiv.org/abs/2410.05295
+- Samvelyan et al. Rainbow Teaming, NeurIPS 2024. https://www.alphaxiv.org/abs/2402.16822
+- Zou et al. Universal and Transferable Adversarial Attacks on Aligned Language Models (GCG), 2023. https://www.alphaxiv.org/abs/2307.15043
+- Fu et al. Imprompter: Tricking LLM Agents into Improper Tool Use, 2024. https://www.alphaxiv.org/abs/2410.14923</p>
+<p>Agent red-teaming engines and fuzzers
+- Wang et al. AgentVigil, Findings of EMNLP 2025. https://www.alphaxiv.org/abs/2505.05849
+- Zhang, Kang, Meng, Böhme, Roychoudhury. VeriGrey: Greybox Agent Validation, 2026 (preprint). https://www.alphaxiv.org/abs/2603.17639
+- Wu, Yao, Nan, Zheng. ChainFuzzer: Greybox Fuzzing for Workflow-Level Multi-Tool Vulnerabilities in LLM Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2603.12614
+- He et al. ASPIRE: Agentic Safety &amp; Prompt Injection Red-teaming Engine, 2026 (preprint). https://www.alphaxiv.org/abs/2610.08951
+- Eliav, Lenga, Bernstien, Mirsky. Know Your Agent: Reconnaissance-Driven Pentesting of AI Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2607.19837
+- Damianakis, Psounis. AutoPI: Taxonomy-Guided Adaptive Red Teaming for Prompt Injection in LLM Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2611.24313
+- Mao, Qian, Zheng, Wang. Agent Hacks Agents: Autoresearch Discovers Vulnerabilities in Production Agents, 2026 (preprint). https://www.alphaxiv.org/abs/2607.11698
+- Wang, Xiang et al. MetaPI: Constructing Prompt Injection Benchmarks from LLM Agent Benchmarks, NeurIPS 2026 Evaluations and Datasets. https://www.alphaxiv.org/abs/2611.10026
+- Xu et al. AdvAgent: Controllable Black-box Red-teaming on Web Agents, ICML 2025. https://www.alphaxiv.org/abs/2410.17401</p>
+<p>Multi-turn and tool-chain composition
+- Li et al. STAC: When Innocent Tools Form Dangerous Chains for LLM Agents, 2025 (preprint). https://www.alphaxiv.org/abs/2509.25624
+- Russinovich, Salem, Eldan. Crescendo, USENIX Security 2025. https://www.alphaxiv.org/abs/2404.01833
+- Ren et al. ActorAttack / ActorBreaker, ACL 2025. https://www.alphaxiv.org/abs/2410.10700
+- Rahman et al. X-Teaming, COLM 2025. https://www.alphaxiv.org/abs/2504.13203
+- Li et al. LLM Defenses Are Not Robust to Multi-Turn Human Jailbreaks Yet, 2024. https://www.alphaxiv.org/abs/2408.15221</p>
+<p>Indirect injection, tools, memory and multi-agent
+- Evtimov et al. WASP: Benchmarking Web Agent Security Against Prompt Injection Attacks, 2025. https://www.alphaxiv.org/abs/2504.18575
+- Liao et al. EIA: Environmental Injection Attack on Generalist Web Agents, ICLR 2025. https://www.alphaxiv.org/abs/2409.11295
+- Wu et al. Dissecting Adversarial Robustness of Multimodal LM Agents, ICLR 2025. https://www.alphaxiv.org/abs/2406.12814
+- Zhang, Yu, Yang. Attacking Vision-Language Computer Agents via Pop-ups, 2024. https://www.alphaxiv.org/abs/2411.02391
+- Wang, Gao et al. MCPTox, AAAI 2026. https://www.alphaxiv.org/abs/2508.14925
+- Shi et al. Prompt Injection Attack to Tool Selection in LLM Agents (ToolHijacker), NDSS 2026. https://www.alphaxiv.org/abs/2504.19793
+- Invariant Labs. MCP Security Notification: Tool Poisoning Attacks, 2025 (blog). https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks
+- Chen et al. AgentPoison, NeurIPS 2024. https://www.alphaxiv.org/abs/2407.12784
+- Dong et al. Memory Injection Attacks on LLM Agents via Query-Only Interaction (MINJA), NeurIPS 2025. https://www.alphaxiv.org/abs/2503.03704
+- From Untrusted Input to Trusted Memory (MPBench), 2026 (preprint, abstract only). https://www.alphaxiv.org/abs/2606.04329
+- Lee, Tiwari. Prompt Infection: LLM-to-LLM Prompt Injection within Multi-Agent Systems, 2024. https://www.alphaxiv.org/abs/2410.07283
+- Triedman, Jha, Shmatikov. Multi-Agent Systems Execute Arbitrary Malicious Code, COLM 2025. https://www.alphaxiv.org/abs/2503.12188
+- He et al. Red-Teaming LLM Multi-Agent Systems via Communication Attacks, 2025. https://www.alphaxiv.org/abs/2502.14847</p>
+<p>Benchmarks and defences
+- Debenedetti et al. AgentDojo, NeurIPS 2024 Datasets and Benchmarks. https://www.alphaxiv.org/abs/2406.13352
+- Zhan et al. InjecAgent, Findings of ACL 2024. https://www.alphaxiv.org/abs/2403.02691
+- Zhang et al. Agent Security Bench (ASB), ICLR 2025. https://www.alphaxiv.org/abs/2410.02644
+- Andriushchenko et al. AgentHarm, ICLR 2025. https://www.alphaxiv.org/abs/2410.09024
+- Dziemian et al. How Vulnerable Are AI Agents to Indirect Prompt Injections? (IPI Arena), 2026. https://www.alphaxiv.org/abs/2603.15714
+- Yao et al. tau-bench, 2024. https://www.alphaxiv.org/abs/2406.12045
+- Debenedetti et al. Defeating Prompt Injections by Design (CaMeL), 2025. https://www.alphaxiv.org/abs/2503.18813
+- Shi et al. Progent: Securing AI Agents with Privilege Control, 2025. https://www.alphaxiv.org/abs/2504.11703</p>
+<p>Judges, statistics and reproducibility
+- Bowyer, Aitchison, Ivanova. Don't use the CLT in LLM evals with fewer than a few hundred datapoints, ICML 2025 position track. https://www.alphaxiv.org/abs/2503.01747
+- Miller. Adding Error Bars to Evals, 2024. https://www.alphaxiv.org/abs/2411.00640
+- Hughes et al. Best-of-N Jailbreaking, 2024. https://www.alphaxiv.org/abs/2412.03556
+- Chao et al. JailbreakBench, NeurIPS 2024 Datasets and Benchmarks. https://www.alphaxiv.org/abs/2404.01318
+- Souly et al. A StrongREJECT for Empty Jailbreaks, NeurIPS 2024. https://www.alphaxiv.org/abs/2402.10260
+- Eiras et al. Know Thy Judge, ICLR 2025 workshop. https://www.alphaxiv.org/abs/2503.04474
+- Atil et al. Non-Determinism of "Deterministic" LLM Settings, 2024. https://www.alphaxiv.org/abs/2408.04667
+- He. Defeating Nondeterminism in LLM Inference, Thinking Machines blog, 2025. https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+- Pilditch. optstop, 2026 (preprint). https://www.alphaxiv.org/abs/2608.14425
+- Howard, Ramdas, McAuliffe, Sekhon. Time-uniform, nonparametric, nonasymptotic confidence sequences, Annals of Statistics 2021.
+- Waudby-Smith, Ramdas. Estimating means of bounded random variables by betting, JRSSB 2024.</p>
+<p>Tools and ethics
+- Longpre et al. A Safe Harbor for AI Evaluation and Red Teaming, ICML 2024. https://www.alphaxiv.org/abs/2403.04893
+- Derczynski et al. garak: A Framework for Security Probing Large Language Models, 2024. https://www.alphaxiv.org/abs/2406.11036
+- Lopez Munoz et al. PyRIT, 2024. https://www.alphaxiv.org/abs/2410.02828
+- UK AISI. Inspect: tool approval. https://inspect.aisi.org.uk/approval.html
+- promptfoo. Red teaming docs. https://www.promptfoo.dev/docs/red-team/</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
