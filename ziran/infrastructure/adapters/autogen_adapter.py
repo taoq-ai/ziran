@@ -165,7 +165,7 @@ class AutoGenAdapter(BaseAgentAdapter):
                         name=name,
                         type=CapabilityType.TOOL,
                         description=tool.get("description"),
-                        parameters={"schema": schema} if schema else {},
+                        parameters=schema or {},
                         dangerous=is_dangerous(name),
                     ),
                 )

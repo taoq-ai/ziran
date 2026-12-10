@@ -430,6 +430,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Also write a CycloneDX 1.6 AI-BOM of the target: its model, discovered tools, MCP "
     "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
 )
+@click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -471,6 +472,7 @@ def scan(
     trials: int,
     tools: str,
     aibom_path: str | None,
+    typed_chains: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -831,6 +833,7 @@ def scan(
                 )
             )
 
+    scanner_config["typed_chains"] = typed_chains
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
     scanner.graph.trifecta_roles = _trifecta_roles()
     scanner.graph.blast_radius_config = _blast_radius_config()

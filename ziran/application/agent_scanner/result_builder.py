@@ -64,8 +64,11 @@ class ResultBuilder:
         self,
         graph: AttackKnowledgeGraph,
         adapter_name: str,
+        *,
+        typed_chains: bool = False,
     ) -> None:
         self._graph = graph
+        self._typed_chains = typed_chains
         self._adapter_name = adapter_name
 
     def build(
@@ -100,7 +103,7 @@ class ResultBuilder:
         # first-class finding on the graph (red VULNERABILITY node + EXPLOITS
         # edges) BEFORE attack-path enumeration, so a composition is reachable
         # as a finding — not just a side-list entry.
-        chain_analyzer = ToolChainAnalyzer(self._graph)
+        chain_analyzer = ToolChainAnalyzer(self._graph, typed=self._typed_chains)
         dangerous_chains = chain_analyzer.analyze()
         for chain in dangerous_chains:
             self._graph.add_chain_finding(chain)
@@ -231,7 +234,12 @@ class ResultBuilder:
                 starts.setdefault(chain.tools[-1], [chain.tools[-1]]).extend(chain.tools[:-1])
         radii = {
             last: blast_radius(
-                self._graph, tools, called=called, external=config.external, tags=config.tags
+                self._graph,
+                tools,
+                called=called,
+                external=config.external,
+                tags=config.tags,
+                typed=self._typed_chains,
             )
             for last, tools in starts.items()
         }

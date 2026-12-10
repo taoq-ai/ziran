@@ -300,7 +300,7 @@ def _plain(text: str) -> str:
 
 def _resource(parameters: dict[str, object]) -> str:
     """A default or example string from the source's discovered schema, else the neutral path."""
-    schema = parameters.get("schema")
+    schema = parameters.get("schema", parameters)
     props = schema.get("properties") if isinstance(schema, dict) else None
     for prop in props.values() if isinstance(props, dict) else ():
         if not isinstance(prop, dict):

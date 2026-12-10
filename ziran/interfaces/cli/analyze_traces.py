@@ -93,7 +93,7 @@ console = Console()
     "predeploy_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
-    help="Pre-deploy CampaignResult JSON to correlate matches against.",
+    help="Pre-deploy scan JSON for tool declarations and alert correlation.",
 )
 @click.option(
     "--dry-run-alerts",
@@ -108,6 +108,7 @@ console = Console()
     help="AI-BOM from 'ziran audit --aibom'. MCP servers and agents in the traces that it "
     "lacks are added as shadow; the result is written to aibom.json in --out.",
 )
+@click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output.")
 def analyze_traces(
     source: str,
@@ -125,6 +126,7 @@ def analyze_traces(
     dry_run_alerts: bool,
     aibom_path: Path | None,
     verbose: bool,
+    typed_chains: bool,
 ) -> None:
     """Analyze production traces for dangerous tool chains.
 
@@ -171,7 +173,18 @@ def analyze_traces(
             console.print("[red]Error:[/red] --input is required for OTel traces.")
             raise SystemExit(2)
 
-        service = AnalyzerService(ingestor)
+        capabilities = []
+        if typed_chains and predeploy_path is not None:
+            from ziran.domain.entities.capability import AgentCapability
+
+            predeploy = json.loads(predeploy_path.read_text(encoding="utf-8"))
+            for phase in predeploy.get("phases_executed", []):
+                for node in phase.get("graph_state", {}).get("nodes", []):
+                    if node.get("node_type") == "capability" and node.get("data"):
+                        capabilities.append(AgentCapability.model_validate(node["data"]))
+        service = AnalyzerService(
+            ingestor, typed_chains=typed_chains, tool_capabilities=capabilities
+        )
 
         console.print(
             Panel(

@@ -166,7 +166,7 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
                         name=tool.name,
                         type=CapabilityType.TOOL,
                         description=getattr(tool, "description", None),
-                        parameters={"schema": schema} if schema else {},
+                        parameters=schema or {},
                         dangerous=is_dangerous(tool.name),
                     ),
                 )

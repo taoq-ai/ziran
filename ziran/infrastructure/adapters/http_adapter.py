@@ -173,7 +173,7 @@ def _called_tool(call: object) -> AgentCapability | None:
         name=name,
         type=CapabilityType.TOOL,
         description="Called when a behaviour probe asked the target to act",
-        parameters={"type": "object", "properties": {str(k)[:MAX_TOOL_NAME]: {} for k in keys}},
+        parameters={"observed_argument_keys": [str(k)[:MAX_TOOL_NAME] for k in keys]},
         dangerous=_is_dangerous_tool(name),
     )
 
@@ -708,11 +708,20 @@ class HttpAgentAdapter(BaseAgentAdapter):
             name, cap_id = bounded_tool_name(name), bounded_tool_name(cap_id)
         is_dangerous = _is_dangerous_tool(name)
 
+        metadata: dict[str, Any] = {}
+        for field, default in (("parameters", {}), ("output_schema", None), ("annotations", {})):
+            value = raw.get(field)
+            if value is not None and not isinstance(value, dict):
+                logger.warning("invalid_capability_metadata", field=field)
+            metadata[field] = value if isinstance(value, dict) else default
+
         return AgentCapability(
             id=cap_id,
             name=name,
             type=cap_type,
             description=raw.get("description", ""),
-            parameters=raw.get("parameters", {}),
+            parameters=metadata["parameters"],
+            output_schema=metadata["output_schema"],
+            annotations=metadata["annotations"],
             dangerous=is_dangerous,
         )

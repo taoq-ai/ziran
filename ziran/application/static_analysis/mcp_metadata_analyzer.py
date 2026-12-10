@@ -152,7 +152,10 @@ class MCPMetadataAnalyzer:
             # Check parameter descriptions
             params = cap.get("parameters") or cap.get("inputSchema", {}).get("properties", {})
             if isinstance(params, dict):
-                # inputSchema format: {"properties": {"param": {"description": "..."}}}
+                # Discovery stores raw JSON Schema. Also accept legacy parameter maps.
+                schema = params.get("schema", params)
+                if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+                    params = schema["properties"]
                 for param_name, param_info in params.items():
                     if isinstance(param_info, dict):
                         param_desc = param_info.get("description", "")

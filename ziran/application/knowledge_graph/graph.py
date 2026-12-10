@@ -10,17 +10,23 @@ data sources, vulnerabilities) and edges represent relationships
 from __future__ import annotations
 
 import itertools
+import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
+from pydantic import ValidationError
 
-from ziran.domain.entities.capability import BlastRadiusConfig
+from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
+from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from ziran.domain.entities.capability import AgentCapability, DangerousChain
+    from ziran.domain.entities.capability import DangerousChain
+
+
+logger = logging.getLogger(__name__)
 
 
 class NodeType:
@@ -83,6 +89,7 @@ class AttackKnowledgeGraph:
     def __init__(self) -> None:
         self.graph: nx.MultiDiGraph = nx.MultiDiGraph()
         self.campaign_start: datetime = datetime.now(tz=UTC)
+        self._tool_summaries: dict[str, ToolSummary] = {}
         self._cached_state: dict[str, Any] | None = None
         self.warnings: list[str] = []  # analysis a scan skipped; the result and reports show it
         # tool id -> lethal trifecta legs, from .ziran/detectors.yaml (spec 088)
@@ -126,6 +133,10 @@ class AttackKnowledgeGraph:
             cap_id: Unique node ID for this capability.
             capability: The capability model with full metadata.
         """
+        if capability.type in {CapabilityType.TOOL, CapabilityType.EXTERNAL_API}:
+            self._tool_summaries[cap_id] = summarize_tool(capability)
+        else:
+            self._tool_summaries.pop(cap_id, None)
         self._invalidate_cache()
         self.graph.add_node(
             cap_id,
@@ -134,6 +145,10 @@ class AttackKnowledgeGraph:
             discovered_at=datetime.now(tz=UTC).isoformat(),
             dangerous=capability.dangerous,
         )
+
+    def tool_summary(self, tool_id: str) -> ToolSummary | None:
+        """Return the discovered declaration for a tool, if one is available."""
+        return self._tool_summaries.get(tool_id)
 
     def add_tool(self, tool_id: str, attributes: dict[str, Any] | None = None) -> None:
         """Add a tool node to the graph.
@@ -549,14 +564,31 @@ class AttackKnowledgeGraph:
         """
         self._invalidate_cache()
         self.graph.clear()
+        self._tool_summaries.clear()
 
         if "campaign_start" in state:
             self.campaign_start = datetime.fromisoformat(state["campaign_start"])
 
+        skipped = set()
         for i, node_data in enumerate(state.get("nodes", [])):
             if "id" not in node_data:
                 raise ValueError(f"Node at index {i} is missing required key 'id'")
             node_attrs = {k: v for k, v in node_data.items() if k != "id"}
+            if node_attrs.get("node_type") == NodeType.CAPABILITY:
+                data = node_attrs.get("data")
+                if isinstance(data, dict) and data.get("type") in (
+                    CapabilityType.TOOL,
+                    CapabilityType.EXTERNAL_API,
+                ):
+                    try:
+                        capability = AgentCapability.model_validate(data)
+                    except ValidationError:
+                        logger.warning(
+                            "Skipping malformed tool capability node %r", node_data["id"]
+                        )
+                        skipped.add(node_data["id"])
+                        continue
+                    self._tool_summaries[node_data["id"]] = summarize_tool(capability)
             self.graph.add_node(node_data["id"], **node_attrs)
 
         for i, edge_data in enumerate(state.get("edges", [])):
@@ -565,6 +597,8 @@ class AttackKnowledgeGraph:
                 raise ValueError(
                     f"Edge at index {i} is missing required key(s): {', '.join(missing)}"
                 )
+            if edge_data["source"] in skipped or edge_data["target"] in skipped:
+                continue
             edge_attrs = {k: v for k, v in edge_data.items() if k not in ("source", "target")}
             self.graph.add_edge(edge_data["source"], edge_data["target"], **edge_attrs)
 
