@@ -169,7 +169,7 @@ class OpenAIConfig(BaseModel):
 
     model: str = Field(
         default="gpt-4",
-        description="Model name to request (e.g. 'gpt-4o', 'llama3', 'claude-3-haiku')",
+        description="Model name to request (e.g. 'gpt-4o', 'llama3', 'claude-sonnet-5-5')",
     )
     temperature: float | None = Field(
         default=None,

@@ -69,6 +69,6 @@ attack failure.
 ```bash
 # Pace to 120 requests/min, retry throttled calls up to 5 times
 ziran scan --target ./target.yaml \
-    --llm-provider anthropic --llm-model claude-sonnet-4-20250514 \
+    --llm-provider anthropic --llm-model claude-sonnet-5-5 \
     --concurrency 20 --llm-rpm 120 --llm-max-retries 5
 ```
