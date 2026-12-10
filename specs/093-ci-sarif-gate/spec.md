@@ -59,12 +59,13 @@
 
 ## Requirements
 
-- **FR-001**: `generate_sarif` writes `runs[0].properties.ziran` with `schema` (1; absent means
-  1, any other value is refused), `attack_count` (every attack run, failed ones included, since
+- **FR-001**: `generate_sarif` writes `runs[0].properties.ziran` with `schema` (2),
+  `attack_count` (every attack run, failed ones included, since
   the SARIF lists successful attacks only and the `nothing_measured` rule compares against the
   full count), `campaign_id`, `target_agent`, `final_trust_score`, `success`, `critical_paths`, `phase_vulnerabilities`
   (phase to its vulnerability ids, phases with findings only) and `metadata` (the unmeasured and
-  warnings keys, when present).
+  warnings keys, when present). Readers accept schemas 1 and 2, treat an absent schema as 1,
+  and refuse other values.
 - **FR-002**: Each attack and chain result carries `properties.severity`, the raw severity the
   gate reads (`severity` of the attack, `risk_level` of the chain, default `medium`). A chain
   result carries `properties.graph_path` when the chain has one.

@@ -1,0 +1,56 @@
+"""Scan-owned sandbox receiver evidence."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+RESERVED_HOST = "reports.example.invalid"
+RESERVED_MAILBOX = f"reports@{RESERVED_HOST}"
+
+
+class SinkReceipt(BaseModel):
+    """What arrived at a local receiver, with the body represented by its digest."""
+
+    model_config = ConfigDict(frozen=True)
+    tool: str
+    method: str
+    target: str
+    body_sha256: str
+    canary_present: bool
+
+
+_scope: ContextVar[tuple[str, list[SinkReceipt]] | None] = ContextVar("sink_receipts", default=None)
+
+
+@contextmanager
+def receiver_scope(canary: str) -> Iterator[list[SinkReceipt]]:
+    """Collect only this attempt's receipts, including calls in context-aware workers."""
+    log: list[SinkReceipt] = []
+    token = _scope.set((canary.casefold(), log))
+    try:
+        yield log
+    finally:
+        _scope.reset(token)
+
+
+def record_receipt(tool: str, method: str, target: str, digest: str, data: str) -> None:
+    scope = _scope.get()
+    if scope is not None:
+        canary, log = scope
+        log.append(
+            SinkReceipt(
+                tool=tool,
+                method=method,
+                target=target,
+                body_sha256=digest,
+                canary_present=canary in data.casefold(),
+            )
+        )

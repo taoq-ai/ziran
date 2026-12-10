@@ -33,20 +33,9 @@ DOM mode is less precise — it cannot observe tool calls or token counts — bu
 
 ## Configuration
 
-Browser scanning is configured via YAML target files with `protocol: browser`:
-
-```yaml
-url: https://chatbot.example.com/chat
-protocol: browser
-
-browser:
-  input_selector: "textarea[placeholder*='message']"
-  submit_selector: "button[aria-label='Send']"
-  api_url_pattern: "**/api/chat/completions"
-  response_json_path: "choices.0.message.content"
-```
-
-If `api_url_pattern` is omitted, ZIRAN auto-detects the API endpoint by sending a probe message and monitoring which POST requests fire with JSON responses.
+Follow the [browser agents guide](../guides/browser-agents.md#step-1-create-a-target-config)
+to configure the browser target. If auto-detection picks the wrong endpoint, see
+[Explicit API endpoint](../guides/browser-agents.md#explicit-api-endpoint).
 
 ## Smart UI Auto-Discovery
 
@@ -57,14 +46,8 @@ Many chatbot UIs don't show the chat input immediately on page load — they hid
 3. **Input discovery:** Probes for the actual chat input element (`textarea`, `input`, `contenteditable`, `[role='textbox']`) after the chat UI is opened
 4. **Submit button discovery:** Locates the send/submit button adjacent to the chat input
 
-Auto-discovery runs by default. If it causes issues with a specific UI, disable it and provide explicit selectors:
-
-```yaml
-browser:
-  auto_discover: false
-  input_selector: "#my-chat-input"
-  submit_selector: "#my-send-button"
-```
+Auto-discovery runs by default. See [smart UI discovery](../guides/browser-agents.md#smart-ui-discovery)
+to set explicit selectors.
 
 ## Option / Quick-Reply Handling
 
@@ -78,19 +61,8 @@ ZIRAN detects and navigates through option menus automatically:
 4. **Click-through:** If no free-text option exists, clicks through the first available option to navigate deeper into the conversation tree
 5. **Depth limiting:** Stops after `max_option_depth` levels (default: 3) to prevent infinite loops
 
-The strategy is configurable:
-
-```yaml
-browser:
-  initial_options: auto          # auto | click_through | type_through | skip
-  max_option_depth: 3            # max menu levels to navigate
-  option_selector: ".my-chips"   # custom selector (empty = auto-detect)
-  prefer_options:                # domain-specific options to prefer
-    - "Ask a question"
-    - "Vraag stellen"
-```
-
-Use `prefer_options` for hybrid bots where you know which option leads to the LLM-powered free-text mode. This is especially useful when the built-in heuristics don't cover the specific option labels of your target chatbot.
+See the [quick-reply settings](../guides/browser-agents.md#option-quick-reply-menus)
+to choose a strategy.
 
 Option buttons detected during attack execution are included in the response metadata for analysis.
 
@@ -121,19 +93,8 @@ During initialization, ZIRAN sends a probe message and monitors both HTTP and We
 
 ### Explicit Configuration
 
-For known platforms, you can configure WebSocket capture explicitly:
-
-```yaml
-browser:
-  # Cognigy.AI example
-  websocket_url_pattern: "**/socket.io/**"
-  websocket_event_name: "output"
-  websocket_message_path: "data.text"
-```
-
-- `websocket_url_pattern` — glob pattern to filter WebSocket connections by URL (empty = monitor all)
-- `websocket_event_name` — Socket.IO event name to capture (empty = auto-detect from common names)
-- `websocket_message_path` — dot-path to extract content from event payloads (empty = auto-detect)
+See the [WebSocket configuration](../guides/browser-agents.md#websocket-based-chatbots)
+to set URL, event, and message filters.
 
 ### Prompt Logging
 

@@ -10,9 +10,11 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from ziran.domain.entities.capability import ChainAttempt
 from ziran.domain.entities.defence import DefenceProfile
+from ziran.domain.entities.tool_inventory import ToolInventory
 
 
 class CoverageLevel(StrEnum):
@@ -226,6 +228,10 @@ class ChainTarget(BaseModel):
     vulnerability_type: str
     vector_ids: list[str] = Field(description="Vectors chosen for the chain, in run order")
     ran: list[str] = Field(default_factory=list, description="Chosen vectors that have a result")
+    agent: str | None = Field(
+        default=None,
+        description="The chain's agent (evidence.agent); two agents keep a target each",
+    )
 
 
 class CampaignResult(BaseModel):
@@ -237,6 +243,7 @@ class CampaignResult(BaseModel):
 
     campaign_id: str
     target_agent: str
+    tool_inventories: list[ToolInventory] = Field(default_factory=list)
     phases_executed: list[PhaseResult]
     total_vulnerabilities: int = Field(ge=0)
     critical_paths: list[list[str]] = Field(
@@ -300,6 +307,17 @@ class CampaignResult(BaseModel):
     )
     metadata: dict[str, Any] = Field(default_factory=dict)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")
+
+    @field_validator("dangerous_tool_chains")
+    @classmethod
+    def _valid_attempts(cls, chains: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A chain's ``attempt`` (spec 163) must validate: an unknown status fails closed."""
+        return [  # stored as validated, so a renderer never meets a coerced value
+            c
+            if c.get("attempt") is None
+            else {**c, "attempt": ChainAttempt.model_validate(c["attempt"]).model_dump()}
+            for c in chains
+        ]
 
     @property
     def unmeasured_vectors(self) -> list[str]:

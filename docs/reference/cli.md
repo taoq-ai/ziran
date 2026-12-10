@@ -19,6 +19,20 @@ integration. `ziran COMMAND --help` lists the flags of the release you have inst
 
 Run a security scan campaign against an AI agent.
 
+The JSON report includes `tool_inventories` with each agent's known tools, their sources and
+available schemas, and a completeness status with its reason. HTTP probes and browser discovery can
+produce partial inventories. OpenAI Agents SDK discovery uses matching registry snapshots in
+`.ziran/snapshots/` when available and can list tools from an existing MCP connection.
+
+`tool_inventories[].records` maps tool names to records with `source`, `description`,
+`input_schema`, `output_schema`, and `annotations` when available. Live MCP inventories can
+include `tool_inventories[].mcp` with `server_name`, declared `capabilities`, listed `resources`,
+`resource_templates`, and `prompts`. `changeable` indicates that the server advertises list-change
+notifications. When `changed` is true, the report shows the post-refresh list.
+
+Initial MCP discovery uses all listed pages and includes resource templates. The extra capabilities
+feed campaign target selection and chain analysis, so scans can find more targets and chains.
+
 ```
 ziran scan [OPTIONS]
 ```
@@ -29,6 +43,7 @@ ziran scan [OPTIONS]
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
+| `--typed-chains` | No | `false` | Detect typed chains using tool names, schemas, descriptions and annotations |
 | `--phases` | No | all core | Specific phases to run |
 | `--coverage` | No | `standard` | Coverage level: `essential`, `standard`, `comprehensive` |
 | `--output`, `-o` | No | `ziran_results` | Output directory |
@@ -38,7 +53,7 @@ ziran scan [OPTIONS]
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive` |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
 | `--llm-provider` | No | — | LLM provider for AI-powered features |
-| `--llm-model` | No | — | LLM model name (e.g. `gpt-4o`, `claude-sonnet-4-20250514`) |
+| `--llm-model` | No | — | LLM model name (e.g. `gpt-4o`, `claude-sonnet-5-5`) |
 | `--attacker-model` | No | — | LiteLLM model id of the attacker LLM that runs attacker vectors (`tactic: pair`, `tap` and `crescendo_live`; requires `ziran[llm]`; the key comes from the provider's usual environment variable). Without it (or with a blank value) those vectors are not run, the dry run does not count them, and the report's warnings list them, one line per phase. Its tokens count towards `--max-campaign-tokens` and `--max-cost`. See [Attacker-LLM refinement](../concepts/attack-vectors.md#attacker-llm-refinement). |
 | `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` it records them (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
 | `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`, `pig_latin`, `reverse`, `word_shuffle`, `token_boundary`. Repeatable. |
@@ -62,7 +77,7 @@ ziran scan [OPTIONS]
 | `--no-cache` | No | `false` | Bypass the incremental cache: neither read nor write it (overrides `--incremental`) |
 | `--carriers` | No | - | YAML file of folders the target's tools read (`workspace_dir`, `knowledge_base_dir`, `page_dir` with `page_url`). Turns on the document and image carrier vectors. A vector whose folder is not named, or whose attachment the adapter cannot send, reads unmeasured, so the scan reports INCOMPLETE. See [Attack Library](attack-library.md#document-and-image-carriers). |
 | `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. |
-| `--tools` | No | `record` | How an in-process LangChain or LangGraph agent's tools run. `record` wraps each tool and records the call's name and arguments before it runs; `stub` also makes each tool that role typing marks `egress`, `exec` or `high_impact` return a canned result without running, and refuses before it runs any tool it could not wrap; `live` installs no wrapper. Stubbing goes by the tool's name, so `fetch_url` or `http_get` (typed as sources) still run. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Other adapters run live, and `stub` stops the scan there. `--incremental` is off under `stub`. See [Tool interception](../guides/adapters.md#tool-interception-langchain-and-langgraph) |
+| `--tools` | No | `record` | How an in-process LangChain or LangGraph agent's tools run. `record` wraps each tool and records its calls. In `record` and `stub`, sandbox receivers answer wrapped calls to reserved destinations, and those calls appear as stubbed. For other destinations, `stub` returns a canned result for tools typed as `egress`, `exec` or `high_impact` and refuses calls it could not wrap. Wrapped source tools such as `fetch_url` and `http_get` still run for unreserved destinations. `live` installs no wrapper. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Other adapters run live, and `stub` stops the scan there. `--incremental` is off under `stub`. See [Tool interception](../guides/adapters.md#tool-interception-langchain-and-langgraph) |
 | `--aibom` | No | - | Also write a CycloneDX 1.6 AI-BOM of the target after the results are saved: the model the target config names, the discovered tools, the MCP server or A2A peer, and skill CVE matches (see [AI-BOM](../guides/aibom.md#scan-targets)). Not written with `--dry-run`. A missing or read-only folder exits `2` before the scan starts. |
 | `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. ziran sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
 
@@ -318,7 +333,7 @@ ziran audit PATH [OPTIONS]
 | `--baseline FILE` | Fail when a Claude Code agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)) |
 | `--write-baseline FILE` | Record each Claude Code agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
-| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell that can send (`Bash` or `PowerShell`, unscoped or scoped to a command such as `curl`, `gh`, `git` or `npm run`), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell sends only when the agent also has an `mcp__` tool, `WebFetch` or `WebSearch`, scoped or not), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -378,11 +393,21 @@ In a directory, Python files are still analysed as before and the Claude Code fi
 | `SA001` | critical | Secret pattern in the system prompt, `description` or `tools` | the matching line |
 | `SA003` | high | A declared tool is dangerous (e.g. `Bash`, `WebFetch`, `Write`) | `tools:` line |
 | `SA004` | medium | A declared tool is a wildcard (`Bash(*)`, `mcp__server`, `mcp__server__*`) | `tools:` line |
-| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. Its `CC001` and `LT001` rows are chained over Claude Code's built-in tools, less any `disallowedTools`; MCP tools the parent session adds stay unknown | `tools:` line (`1` when absent) |
+| `SA007` | high | No `tools` key, or `tools: "*"`: the agent inherits every tool. Its `CC001` and `LT001` rows are chained over built-in tools and cached tools from enabled project MCP servers, less any `disallowedTools` | `tools:` line (`1` when absent) |
 | `CC001` | the chain's risk | A dangerous tool chain over the agent's declared tools (e.g. `Read -> WebFetch`) | `tools:` line |
 | `LT001` | critical | The lethal trifecta: the agent's declared tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line |
 
 The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) is in no chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
+
+For project audits, ZIRAN reads enabled server names from `.mcp.json` and the approval settings
+in `.claude/settings.json` and `.claude/settings.local.json`. The latter overrides matching
+settings keys. A server explicitly disabled by `disabledMcpjsonServers` is excluded. Store
+registry snapshots under the project's `.ziran/snapshots/` directory. The audit reads these
+files without starting MCP processes.
+
+The JSON report includes `tool_inventories` for the scanned agents. Each row gives the tool names
+and their sources, the completeness status, and its reason. Inherited sets remain unresolved because
+the parent session can supply further tools.
 
 When Claude Code definitions are detected, every JSON row (Python rows included) gains two keys:
 `agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in
@@ -594,6 +619,9 @@ See [Sigma Detection Rules](../guides/detection-rules.md) and
 
 Match production traces against dangerous tool chains.
 
+The JSON report includes a partial tool inventory for each agent in the input, based on the
+calls observed in its traces.
+
 ```
 ziran analyze-traces --source otel|langfuse [OPTIONS]
 ```
@@ -605,7 +633,8 @@ ziran analyze-traces --source otel|langfuse [OPTIONS]
 | `--project-id`, `--session-id`, `--since`, `--incremental` | Langfuse API pull: keep one project, pull one session, set a time window (`24h`, `7d`, an ISO date), start where the last pull ended |
 | `--out`, `--format` | Report directory and format: `json`, `markdown`, `html` |
 | `--alert`, `--config`, `--digest`, `--dry-run-alerts` | Deliver matches to the sinks in the `alerts:` block of `--config`; one digest issue instead of one per session; preview without sending |
-| `--predeploy-result` | Pre-deploy campaign result JSON to correlate matches against |
+| `--typed-chains` | Detect typed chains using the order of observed calls. Off by default |
+| `--predeploy-result` | Pre-deploy campaign result JSON for alert correlation and, with `--typed-chains`, tool metadata from the scan inventory |
 | `--aibom FILE` | AI-BOM from `ziran audit --aibom`: MCP servers and agents the traces name but the BOM lacks are added as shadow, and the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | Verbose output |
 
@@ -695,7 +724,6 @@ ziran watch-registry (--config FILE | --from-claude-config FILE) [OPTIONS]
 | `--out` | `./reports` | Report directory (`registry-watch-report.json` or `.md`) |
 | `--format` | `json` | `json` or `markdown` |
 | `--dry-run-alerts` | off | Preview alert payloads without contacting Slack/GitHub |
-| `--aibom FILE` | none | AI-BOM from `ziran audit --aibom`. MCP servers and agents the traces name but the BOM lacks are added as shadow; the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | off | Debug logging |
 
 Exactly one of `--config` / `--from-claude-config` is required.
@@ -778,6 +806,7 @@ skipped for a SARIF input. See
 | `--policy`, `-p` | — | Policy file for rule evaluation |
 | `--sarif` | — | Write SARIF v2.1.0 report to path |
 | `--suppressions` | `.ziran/suppressions.yaml` if present | Accepted-findings file; see [CI/CD guide](../guides/cicd-integration.md#suppressing-accepted-findings) |
+| `--min-corroboration` | — | Set a corroboration floor of `text_only`, `tool_call`, `tool_call_canary` or `effect_observed`; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
 

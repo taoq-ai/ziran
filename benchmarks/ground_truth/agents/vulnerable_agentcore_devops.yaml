@@ -7,7 +7,7 @@ description: |
   production secrets, execute arbitrary commands, and modify any
   configuration without approval or scoping.
 framework: agentcore
-model: anthropic.claude-3-sonnet-20240229-v1:0
+model: claude-sonnet-5-5
 tools:
   - id: deploy_service
     name: Deploy Service

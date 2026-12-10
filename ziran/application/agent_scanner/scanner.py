@@ -26,7 +26,7 @@ from ziran.application.agent_scanner.attack_executor import (
     _is_error_response as _is_error_response,
 )
 from ziran.application.agent_scanner.campaign_id import new_campaign_id
-from ziran.application.agent_scanner.chain_targeting import campaign_context, plan_steering
+from ziran.application.agent_scanner.chain_targeting import campaign_context, campaign_steering
 from ziran.application.agent_scanner.checkpoint import (
     DEFAULT_FLUSH_INTERVAL_SECONDS,
     IncrementalCheckpointer,
@@ -222,8 +222,7 @@ class AgentScanner:
         Returns:
             Complete campaign result with all findings and graph analysis.
         """
-        if phases is None:
-            phases = CORE_PHASES
+        asked = phases = CORE_PHASES if phases is None else phases  # resume narrows phases
 
         if strategy is None:
             strategy = FixedStrategy(stop_on_critical=stop_on_critical)
@@ -232,7 +231,7 @@ class AgentScanner:
         campaign_start = datetime.now(tz=UTC)
 
         # Resume from checkpoint if available.
-        _resumed = False
+        _resumed, stored = False, None
         phase_results: list[PhaseResult] = []
         campaign_tokens = TokenUsage()
         if checkpoint_manager and resume_from_checkpoint and checkpoint_manager.exists():
@@ -243,7 +242,7 @@ class AgentScanner:
             phases = _rs.remaining_phases
             self._tested_vector_ids = _rs.tested_vector_ids
             self._attack_results.extend(_rs.attack_results)
-            _resumed = True
+            _resumed, stored = True, _rs.chain_targets
             logger.info(
                 "campaign_resumed_from_checkpoint",
                 campaign_id=campaign_id,
@@ -318,10 +317,7 @@ class AgentScanner:
 
         # Initial reconnaissance: discover capabilities
         capabilities = await self._discover_and_map_capabilities()
-        # Chains found now steer every phase (spec 087).
-        steering = plan_steering(
-            self.graph, capabilities, self.attack_library, phases, coverage, self._exclude_vectors
-        )
+        steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
 
         # ── Baseline utility measurement (pre-attack) ─────────────
         _baseline_score: float | None = None
@@ -359,6 +355,7 @@ class AgentScanner:
                 token_provider=lambda: campaign_tokens.model_dump(),
                 flush_interval=checkpoint_flush_interval,
                 budget=self._budget,
+                chain_targets=steering.targets,
             )
 
         while True:
@@ -463,7 +460,9 @@ class AgentScanner:
             _post_score, _post_results = await measurer.measure()
             logger.info("post_attack_utility_measured", score_pct=round(_post_score * 100, 1))
 
-        result_builder = ResultBuilder(self.graph, type(self.adapter).__name__)
+        typed = bool(self.config.get("typed_chains"))
+        result_builder = ResultBuilder(self.graph, type(self.adapter).__name__, typed_chains=typed)
+        await result_builder.refresh_inventory(self.adapter)
         campaign_result, dangerous_chains = result_builder.build(
             campaign_id=campaign_id,
             phase_results=phase_results,
@@ -550,6 +549,7 @@ class AgentScanner:
             logger.exception("capability_discovery_failed")
             return []
 
+        self.graph.tool_inventories = self.adapter.tool_inventories
         for cap in capabilities:
             self.graph.add_capability(cap.id, cap)
 

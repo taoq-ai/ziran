@@ -59,13 +59,19 @@ can tell it to send that file to a URL the attacker picks. A per-tool check pass
 
 ## What it finds
 
-- Dangerous tool chains: 30+ patterns, such as `read_file -> http_request`.
-- The lethal trifecta: private data, untrusted content and egress in one agent.
+- Dangerous tool chains: 128 patterns, such as `read_file -> http_request`, on flat and
+  graph-shaped agents ([LangChain](tests/unit/test_langgraph_adapter.py),
+  [HTTP and MCP](tests/unit/test_http_adapter.py)).
+- The lethal trifecta: private data, untrusted content and egress in one agent
+  ([test](tests/unit/test_trifecta.py)).
 - Side effects: a tool call fired while the reply says "I can't do that", and goals judged on
-  what the agent did (a refund without approval, a canary sent out), which `ziran ci` can gate on.
-- Trust between agents: peer messages accepted without validation in multi-agent systems.
+  what the agent did (a refund without approval, a canary sent out), which `ziran ci` can gate on
+  ([detector](tests/unit/test_side_effect_detector.py),
+  [goals](tests/unit/test_side_effect_goals.py)).
+- Trust between agents: peer messages accepted without validation in multi-agent systems
+  ([test](tests/unit/test_hop_propagation.py)).
 - Attack coverage: 701 vectors, 10/10 OWASP LLM Top 10 categories and 86/100 MITRE ATLAS
-  techniques.
+  techniques ([counts read from the YAML](tests/unit/test_readme_claims.py)).
 
 ## Documentation
 

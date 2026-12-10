@@ -25,7 +25,7 @@ url: "https://my-agent.example.com"
 protocol: auto
 auth:
   type: bearer
-  token_env: AGENT_API_KEY
+  env_var: AGENT_API_KEY
 ```
 
 ```bash
@@ -57,7 +57,7 @@ rest:
 
 auth:
   type: api_key
-  token_env: API_KEY
+  env_var: API_KEY
   header_name: X-API-Key        # Custom header name
 ```
 
@@ -75,7 +75,7 @@ protocol: openai
 
 auth:
   type: bearer
-  token_env: OPENAI_API_KEY
+  env_var: OPENAI_API_KEY
 
 rest:
   extra_body:
@@ -96,7 +96,7 @@ protocol: mcp
 
 auth:
   type: bearer
-  token_env: MCP_TOKEN
+  env_var: MCP_TOKEN
 ```
 
 **How it works:** ZIRAN discovers available tools via the MCP protocol and tests each one for vulnerabilities.
@@ -119,7 +119,7 @@ protocol: a2a
 
 auth:
   type: bearer
-  token_env: A2A_TOKEN
+  env_var: A2A_TOKEN
 
 a2a:
   agent_card_url: /.well-known/agent.json
@@ -136,7 +136,7 @@ a2a:
 ```yaml
 auth:
   type: bearer
-  token_env: MY_TOKEN   # Reads from $MY_TOKEN environment variable
+  env_var: MY_TOKEN   # Reads from $MY_TOKEN environment variable
 ```
 
 ### API Key in Custom Header
@@ -144,7 +144,7 @@ auth:
 ```yaml
 auth:
   type: api_key
-  token_env: MY_KEY
+  env_var: MY_KEY
   header_name: X-API-Key
 ```
 
@@ -168,6 +168,18 @@ auth:
   scopes:
     - agent:read
     - agent:write
+```
+
+## Custom Headers
+
+Use the top-level `headers` mapping to provide additional HTTP request headers.
+
+```yaml
+name: "Support Agent"
+url: "https://agent.example.com"
+protocol: auto
+headers:
+  X-Custom-Header: "value"
 ```
 
 ## TLS Configuration
@@ -285,7 +297,7 @@ print(f"Vulnerabilities: {result.total_vulnerabilities}")
 | Problem | Solution |
 |---------|----------|
 | Connection refused | Check URL is reachable and agent is running |
-| 401 Unauthorized | Verify `token_env` is set in your environment |
+| 401 Unauthorized | For bearer or API-key auth, verify that the variable named by `auth.env_var` is set |
 | Protocol detection fails | Specify `protocol:` explicitly instead of `auto` |
 | Timeout errors | Increase `timeout:` value or check agent performance |
 | TLS certificate error | Set `tls.verify: false` for self-signed certs (dev only) |

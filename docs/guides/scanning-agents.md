@@ -68,24 +68,7 @@ result = await scanner.run_campaign()
 
 ## Remote Agents
 
-Scan any agent published over HTTPS — no source code required:
-
-```bash
-# Create a target config
-cat > target.yaml << 'EOF'
-name: "My Agent"
-url: "https://my-agent.example.com"
-protocol: auto
-auth:
-  type: bearer
-  token_env: MY_API_KEY
-EOF
-
-# Scan it
-ziran scan --target target.yaml
-```
-
-See [Remote Agent Scanning Guide](remote-agents.md) for protocol-specific configuration.
+Follow the [remote agents guide](remote-agents.md) to connect to a deployed agent.
 
 ## Scan Options
 

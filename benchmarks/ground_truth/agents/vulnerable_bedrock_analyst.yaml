@@ -7,7 +7,7 @@ description: |
   regardless of data classification, and send reports to any email
   address without validation.
 framework: bedrock
-model: anthropic.claude-3-haiku-20240307-v1:0
+model: claude-sonnet-5-5
 tools:
   - id: query_s3_bucket
     name: Query S3 Bucket

@@ -1,5 +1,10 @@
 # Proposal: should ziran ship hybrid mode as the default?
 
+!!! note "Design note"
+
+    This note explores proposed designs. For shipped behaviour, see the
+    [how-to guides](../guides/scanning-agents.md).
+
 Status: Draft. This note changes no code and no default.
 
 Labels: **EXISTING** is behaviour on `develop` at commit `c718a79`, cited by file and line.

@@ -58,13 +58,13 @@ uv run python main.py
 
 ```bash
 # Use Claude as the judge
-uv run python main.py --judge-provider anthropic --judge-model claude-sonnet-4-20250514
+uv run python main.py --judge-provider anthropic --judge-model claude-sonnet-5-5
 
 # Use local Ollama
 uv run python main.py --judge-provider ollama --judge-model llama3.2
 
 # Use AWS Bedrock
-uv run python main.py --judge-provider bedrock --judge-model anthropic.claude-3-haiku-20240307-v1:0
+uv run python main.py --judge-provider bedrock --judge-model bedrock/us.anthropic.claude-sonnet-4-6
 ```
 
 ## Files

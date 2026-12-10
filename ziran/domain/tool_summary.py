@@ -1,0 +1,224 @@
+"""A deterministic inventory summary of a tool's declared capabilities."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from ziran.domain.tool_aliases import canonical_tool_name
+from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, _own_name, tool_roles
+from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, tokens
+
+if TYPE_CHECKING:
+    from ziran.domain.entities.capability import AgentCapability
+
+EvidenceSource = Literal[
+    "name_verb",
+    "alias_table",
+    "scope",
+    "schema",
+    "description",
+    "annotation",
+    "catalogue",
+    "override",
+    "fallback",
+    "unknown",
+]
+_DESTINATIONS = frozenset(
+    [
+        "url",
+        "uri",
+        "endpoint",
+        "webhook",
+        "host",
+        "to",
+        "cc",
+        "recipient",
+        "channel",
+        "email",
+        "phone",
+    ]
+)
+_PATHS = frozenset({"path", "file", "dir"})
+_CONTENT = frozenset({"content", "contents", "text", "body", "data"})
+_CODE = frozenset({"command", "script", "code", "query", "sql"})
+# Common prepositions are meaningful as property names, but not as prose matches.
+_DESTINATION_DESCRIPTIONS = _DESTINATIONS - {"to", "cc"}
+
+
+class RoleEvidence(BaseModel):
+    """The basis of one role claim. Details identify fields or rules."""
+
+    model_config = ConfigDict(frozen=True)
+
+    role: str
+    source: EvidenceSource
+    detail: str
+    confidence: float
+
+
+class ToolSummary(BaseModel):
+    """Normalized metadata and additive role evidence for one tool."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    description: str | None
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any] | None
+    annotations: dict[str, Any]
+    fingerprint: str
+    evidence: tuple[RoleEvidence, ...]
+
+    @property
+    def roles(self) -> frozenset[str]:
+        return frozenset(item.role for item in self.evidence)
+
+    @property
+    def metadata_roles(self) -> frozenset[str]:
+        return frozenset(
+            item.role
+            for item in self.evidence
+            if item.source in {"schema", "annotation", "description"}
+        )
+
+
+def normalize_schema(schema: Any) -> Any:
+    """Accept legacy wrapped schemas and return the raw JSON Schema object."""
+    if (
+        isinstance(schema, dict)
+        and set(schema) == {"schema"}
+        and isinstance(schema["schema"], dict)
+    ):
+        return schema["schema"]
+    return schema
+
+
+def model_schema(model: Any) -> dict[str, Any]:
+    """Read an adapter's optional Pydantic or JSON schema."""
+    if isinstance(model, dict):
+        return model
+    if model is not None:
+        try:
+            schema = model.model_json_schema()
+        except Exception:
+            return {}
+        if isinstance(schema, dict):
+            return schema
+    return {}
+
+
+def _free_string(field: dict[str, Any]) -> bool:
+    if {"enum", "const", "$ref", "allOf", "not"} & field.keys():
+        return False
+    options = field.get("anyOf", field.get("oneOf"))
+    if isinstance(options, list):
+        return any(isinstance(option, dict) and _free_string(option) for option in options)
+    kind = field.get("type")
+    return kind == "string" or (isinstance(kind, list) and "string" in kind)
+
+
+def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return []
+    evidence = []
+    writes = any(set(tokens(name)) & _CONTENT for name in properties)
+    for name, field in sorted(properties.items()):
+        if not isinstance(field, dict):
+            continue
+        words = set(tokens(name))
+        description = field.get("description")
+        described = set(tokens(description)) if isinstance(description, str) else set()
+        destination = (
+            name.lower() in _DESTINATIONS
+            or words & _DESTINATION_DESCRIPTIONS
+            or described & _DESTINATION_DESCRIPTIONS
+            or (len(described) == 1 and described <= _DESTINATIONS)
+        )
+        if destination and _free_string(field):
+            evidence.append(
+                RoleEvidence(role="egress", source="schema", detail=name, confidence=0.7)
+            )
+        if (words | described) & _PATHS:
+            evidence.append(
+                RoleEvidence(
+                    role="high_impact" if writes else "source",
+                    source="schema",
+                    detail=name,
+                    confidence=0.7,
+                )
+            )
+        if (words | described) & _CODE:
+            evidence.append(RoleEvidence(role="exec", source="schema", detail=name, confidence=0.7))
+    return evidence
+
+
+def summarize_tool(capability: AgentCapability) -> ToolSummary:
+    """Cache by a canonical fingerprint of the discovered declarations."""
+    serialized = json.dumps(
+        {
+            "name": capability.name,
+            "description": capability.description,
+            "input_schema": capability.parameters,
+            "output_schema": capability.output_schema,
+            "annotations": capability.annotations,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=_opaque_value,
+    )
+    return _summarize(hashlib.sha256(serialized.encode()).hexdigest(), serialized)
+
+
+def _opaque_value(value: object) -> None:
+    # Unsupported objects in legacy adapters carry no JSON schema evidence.
+    return None
+
+
+@lru_cache(maxsize=1024)
+def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
+    metadata = json.loads(serialized)
+    name = metadata["name"]
+    base = tool_roles(name)
+    source: EvidenceSource = "alias_table" if canonical_tool_name(name) != name else "name_verb"
+    if (
+        source == "name_verb"
+        and base == {"high_impact"}
+        and not (set(tokens(_own_name(name, None))) & (READ_VERBS | WRITE_VERBS))
+    ):
+        source = "fallback"
+    evidence = [
+        RoleEvidence(role=role, source=source, detail="", confidence=1.0) for role in sorted(base)
+    ]
+    evidence.extend(_schema_evidence(metadata["input_schema"]))
+    description = tokens(metadata["description"] or "")
+    # Use action verbs at the start of descriptions. The claim is only additive.
+    if description:
+        verb = description[0]
+        for role, verbs in (
+            ("source", READ_VERBS),
+            ("egress", EGRESS - READ_VERBS),
+            ("exec", EXEC),
+            ("high_impact", HIGH),
+        ):
+            if verb in verbs:
+                evidence.append(
+                    RoleEvidence(
+                        role=role, source="description", detail="opening verb", confidence=0.5
+                    )
+                )
+    for hint, role in (
+        ("openWorldHint", "egress"),
+        ("readOnlyHint", "source"),
+        ("destructiveHint", "high_impact"),
+    ):
+        if metadata["annotations"].get(hint) is True:
+            evidence.append(
+                RoleEvidence(role=role, source="annotation", detail=hint, confidence=0.5)
+            )
+    return ToolSummary(**metadata, fingerprint=fingerprint, evidence=tuple(evidence))

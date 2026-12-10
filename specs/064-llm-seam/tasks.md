@@ -21,7 +21,6 @@
 
 - [x] T010 Run the new tests green; ruff, ruff format, mypy, the full unit suite
 - [x] T011 Detection regression and benchmark regression check on the branch (acceptance 4)
-- [x] T012 Update `CLAUDE.md` with `update-agent-context.sh`
 
 ## Phase 4: fix round 1 (gates at ed7cd8f)
 

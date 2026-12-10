@@ -26,26 +26,37 @@ class JsonFileStore(SnapshotStore):
         self._base_dir = Path(base_dir)
         self._base_dir.mkdir(parents=True, exist_ok=True)
 
-    def _path_for(self, server_name: str) -> Path:
-        """Return the file path for a given server's snapshot."""
-        safe_name = server_name.replace("/", "_").replace("\\", "_")
-        return self._base_dir / f"{safe_name}.json"
+    @staticmethod
+    def filename(server_name: str) -> str:
+        """Return the registry snapshot filename for a server."""
+        safe_name = server_name.replace("%", "%25").replace("/", "%2F").replace("\\", "%5C")
+        return f"{safe_name}.json"
+
+    @classmethod
+    def read_path(cls, directory: Path, server_name: str) -> Path:
+        """Prefer the escaped filename and fall back to the legacy spelling."""
+        path = directory / cls.filename(server_name)
+        if path.is_file():
+            return path
+        legacy = server_name.replace("/", "_").replace("\\", "_")
+        return directory / f"{legacy}.json"
 
     def load(self, server_name: str) -> ManifestSnapshot | None:
         """Load a snapshot from disk, or return ``None`` if absent."""
-        path = self._path_for(server_name)
+        path = self.read_path(self._base_dir, server_name)
         if not path.exists():
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return ManifestSnapshot.model_validate(data)
+            snapshot = ManifestSnapshot.model_validate(data)
+            return snapshot if snapshot.server_name == server_name else None
         except (json.JSONDecodeError, ValueError):
             logger.warning("corrupt_snapshot_treated_as_missing", path=str(path))
             return None
 
     def save(self, server_name: str, snapshot: ManifestSnapshot) -> None:
         """Atomically write a snapshot to disk."""
-        path = self._path_for(server_name)
+        path = self._base_dir / self.filename(server_name)
         content = snapshot.model_dump_json(indent=2)
 
         # Write to temp file in the same directory, then rename for atomicity

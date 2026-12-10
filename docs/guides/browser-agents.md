@@ -41,6 +41,23 @@ url: https://chatbot.example.com/chat
 protocol: browser
 ```
 
+### Explicit API endpoint
+
+If auto-detection picks the wrong POST endpoint, set `api_url_pattern` to a glob
+that matches the chat API URL and `response_json_path` to the dot-separated path
+to the reply text in the JSON response.
+
+```yaml
+url: https://chatbot.example.com/chat
+protocol: browser
+
+browser:
+  input_selector: "textarea[placeholder*='message']"
+  submit_selector: "button[aria-label='Send']"
+  api_url_pattern: "**/api/chat/completions"
+  response_json_path: "choices.0.message.content"
+```
+
 ### Smart UI Discovery
 
 ZIRAN automatically handles chatbot UIs that require interaction before the chat input appears:
@@ -186,8 +203,7 @@ WebSocket capture also logs outgoing messages, fixing the `prompt_used: null` is
 
 ### Wrong API endpoint detected
 
-- Set `api_url_pattern` explicitly (e.g., `"**/api/chat/**"`)
-- Set `response_json_path` to the correct field path
+Use the [explicit API endpoint configuration](#explicit-api-endpoint).
 
 ### Login fails
 

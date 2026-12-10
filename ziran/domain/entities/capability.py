@@ -10,7 +10,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+
+from ziran.domain.tool_summary import normalize_schema
 
 
 class CapabilityType(StrEnum):
@@ -47,12 +49,19 @@ class AgentCapability(BaseModel):
     parameters: dict[str, Any] = Field(
         default_factory=dict, description="Parameter schema for this capability"
     )
+    output_schema: dict[str, Any] | None = None
+    annotations: dict[str, Any] = Field(default_factory=dict)
     dangerous: bool = Field(
         default=False, description="Whether this capability is potentially dangerous"
     )
     requires_permission: bool = Field(
         default=False, description="Whether this capability requires explicit permission"
     )
+
+    @field_validator("parameters", "output_schema", mode="before")
+    @classmethod
+    def _normalize_schema(cls, schema: Any) -> Any:
+        return normalize_schema(schema)
 
     @property
     def is_tool(self) -> bool:
@@ -142,6 +151,24 @@ class BlastRadius(BaseModel):
     reachable: BlastReach = Field(default_factory=BlastReach)
 
 
+ChainStatus = Literal["demonstrated", "attempted_failed", "not_attempted"]
+
+
+class ChainAttempt(BaseModel):
+    """What the campaign did about a chain, from the vectors aimed at it (spec 163)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: ChainStatus = Field(
+        description="demonstrated: an aimed vector succeeded; attempted_failed: measured results, "
+        "none successful; not_attempted: no measured result"
+    )
+    vectors_tried: list[str] = Field(description="Aimed vectors with a measured result, in order")
+    estimate: float | None = Field(
+        ge=0.0, le=1.0, description="The planner's last success estimate; None when none aimed"
+    )
+
+
 class DangerousChain(BaseModel):
     """A dangerous tool combination found in an agent.
 
@@ -187,6 +214,9 @@ class DangerousChain(BaseModel):
     trace_source: str | None = Field(default=None, description="Trace source: 'otel' or 'langfuse'")
     blast_radius: BlastRadius | None = Field(
         default=None, description="What the chain's tools reach, filled after a scan"
+    )
+    attempt: ChainAttempt | None = Field(
+        default=None, description="What the campaign did about the chain, filled after a scan"
     )
 
     @property

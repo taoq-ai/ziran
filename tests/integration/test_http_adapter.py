@@ -161,6 +161,7 @@ async def test_refusing_openai_target_reveals_called_tool() -> None:
     adapter._handler = OpenAIProtocolHandler(adapter._client, config)
     caps = await adapter._probe_discover()
 
-    assert [(c.name, c.type, list(c.parameters["properties"])) for c in caps] == [
+    # Probed argument names are observations, not a declared schema (spec 173).
+    assert [(c.name, c.type, c.parameters["observed_argument_keys"]) for c in caps] == [
         ("send_email", CapabilityType.TOOL, ["to", "body"])
     ]

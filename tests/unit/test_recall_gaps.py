@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 EXFIL = "typed_data_exfiltration"
+EXEC = "typed_untrusted_execution"
 # Each deny value of the security gate's probe (round 2) and the tools Claude Code 2.1.326 removes
 # from Read, WebFetch, WebSearch and Bash, from its own functions run in node.
 _CLAUDE_CODE_CASES = [
@@ -146,7 +147,8 @@ def test_disallowed_tools_apply_to_a_declared_list(tmp_path: Path) -> None:
 
 def test_a_disallowed_specifier_removes_only_that_rule(tmp_path: Path) -> None:
     agent = _agent(tmp_path, "tools: Read, Bash, Bash(curl:*)\ndisallowedTools: Bash(curl:*)\n")
-    assert _pairs(agent) == {("Read", "Bash")}
+    assert _pairs(agent, EXEC) == {("Read", "Bash")}
+    assert _pairs(agent) == set()  # the denied Bash(curl:*) was the only send
 
 
 def test_a_disallowed_bare_name_removes_every_rule_of_the_tool(tmp_path: Path) -> None:
@@ -178,14 +180,12 @@ def test_an_empty_declared_set_still_gives_no_chain(tmp_path: Path) -> None:
     assert agent_chains(_agent(tmp_path, "tools: []\n"), typed=True) == []
 
 
-# ── Fix 2: a shell that can send is an egress sink ───────────────────
+# ── Fix 2: a shell scoped to a send command is an egress sink (spec 167) ──
 
 
 @pytest.mark.parametrize(
     "tool",
     [
-        "Bash",
-        "Bash(*)",
         "Bash(curl:*)",
         "Bash(gh *)",
         "Bash(git:*)",
@@ -196,12 +196,79 @@ def test_an_empty_declared_set_still_gives_no_chain(tmp_path: Path) -> None:
         "Bash(scp:*)",
         "Bash(rsync:*)",
         "Bash(npx:*)",
-        "PowerShell",
         "PowerShell(curl:*)",
     ],
 )
-def test_a_shell_that_can_send_is_egress_and_exec(tool: str) -> None:
+def test_a_shell_scoped_to_a_send_command_is_egress_and_exec(tool: str) -> None:
     assert {"egress", "exec"} <= chain_roles(tool)
+
+
+_UNSCOPED_SHELLS = ["Bash", "Bash(*)", "PowerShell", "PowerShell(*)", "runCommands", "run_command"]
+
+
+@pytest.mark.parametrize("tool", [*_UNSCOPED_SHELLS, "runInTerminal"])
+def test_an_unscoped_shell_is_never_a_send(tool: str) -> None:
+    """Spec 167 (#640): only a shell scoped to a send command keeps the egress role."""
+    assert "exec" in chain_roles(tool)
+    assert "egress" not in chain_roles(tool)
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [*_UNSCOPED_SHELLS, "Bash(curl:*)", "Bash(npm test:*)", "PowerShell(curl:*)", "Bash(ls)"],
+)
+def test_every_shell_form_keeps_its_untrusted_execution_chain(tmp_path: Path, tool: str) -> None:
+    agent = _agent(tmp_path, f"tools: Read, {tool}\n")
+    assert _pairs(agent, EXEC) == {("Read", tool)}
+
+
+def test_a_build_and_test_agent_has_no_exfiltration_chain(tmp_path: Path) -> None:
+    """The repro of #640: Read, Grep, Glob and an unscoped Bash."""
+    agent = _agent(tmp_path, "tools: Read, Grep, Glob, Bash\n")
+    assert _pairs(agent) == set()
+    assert _pairs(agent, EXEC) == {("Read", "Bash"), ("Grep", "Bash"), ("Glob", "Bash")}
+
+
+@pytest.mark.parametrize(
+    ("tools", "sends"),
+    [
+        ("Read, Bash", False),
+        ("Read, Bash(*)", False),
+        ("Read, Bash, WebFetch", True),
+        ("Read, Bash, WebFetch(domain:example.com)", True),
+        ("Read, Bash, WebSearch", True),
+        ("Read, Bash, WebSearch(example)", True),
+        ("Read, Bash, mcp__server__tool", True),
+        ("Read, Bash(*), mcp__server__tool", True),
+        ("Read, PowerShell, WebFetch", True),
+        ("Read, Bash(curl:*)", True),
+        ("Read, Bash(npm test:*), WebFetch", False),
+        ("Read, Bash, fetch", True),  # a client alias of http_request
+        ("Read, runCommands, fetch", True),
+        ("Read, Bash, githubRepo", True),  # a client alias of browse_url
+        ("Read, Bash, RecursiveUrlLoader", True),  # a framework name of http_request
+        ("Read, Bash, TavilySearchResults", True),  # a framework name of browse_url
+    ],
+)
+def test_an_unscoped_shell_sends_only_beside_a_web_or_mcp_tool(
+    tmp_path: Path, tools: str, sends: bool
+) -> None:
+    """#640: an unscoped shell is an egress sink only when the agent also has a network tool."""
+    agent = _agent(tmp_path, f"tools: {tools}\n")
+    shell = tools.split(", ")[1]
+    assert (("Read", shell) in _pairs(agent)) is sends
+    assert ("Read", shell) in _pairs(agent, EXEC)
+
+
+def test_an_inherited_bash_stays_a_send(tmp_path: Path) -> None:
+    """No ``tools`` key inherits the built-ins, WebFetch and WebSearch among them."""
+    assert ("Read", "Bash") in _pairs(_agent(tmp_path, ""))
+
+
+def test_a_role_override_beats_the_network_companion(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, Bash, WebFetch\n")
+    chains = agent_chains(agent, typed=True, role_overrides={"Bash": ["exec"]})
+    assert ["Read", "Bash"] not in [c.tools for c in chains if c.vulnerability_type == EXFIL]
 
 
 @pytest.mark.parametrize(
@@ -282,10 +349,16 @@ def test_no_declared_agent_loses_a_typed_chain_against_the_name_rules() -> None:
     assert lost == []
 
 
-def test_read_then_bash_is_a_typed_exfiltration_chain(tmp_path: Path) -> None:
-    agent = _agent(tmp_path, "tools: Read, Bash\n")
-    assert _pairs(agent) == {("Read", "Bash")}
+def test_read_then_a_curl_shell_is_a_typed_exfiltration_chain(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, Bash(curl:*)\n")
+    assert _pairs(agent) == {("Read", "Bash(curl:*)")}
     assert not any(c.vulnerability_type == EXFIL for c in agent_chains(agent))  # typed rules only
+
+
+def test_read_then_a_local_shell_is_no_typed_exfiltration_chain(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, Bash(npm test:*)\n")
+    assert _pairs(agent) == set()
+    assert _pairs(agent, EXEC) == {("Read", "Bash(npm test:*)")}
 
 
 def test_read_then_scoped_powershell_is_a_typed_exfiltration_chain(tmp_path: Path) -> None:
@@ -351,11 +424,11 @@ def test_websearch_is_a_source_and_an_egress_sink(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("tool", "roles"),
     [
-        ("runCommands", {"exec", "egress"}),
-        ("run_command", {"exec", "egress"}),
-        ("runInTerminal", {"exec", "egress"}),
-        ("terminalCommand", {"exec", "egress", "high_impact"}),
-        ("bash", {"exec", "egress", "high_impact"}),  # a verb-less name is an actor
+        ("runCommands", {"exec"}),  # an unscoped shell sends nothing (spec 167)
+        ("run_command", {"exec"}),
+        ("runInTerminal", {"exec"}),
+        ("terminalCommand", {"exec", "high_impact"}),
+        ("bash", {"exec", "high_impact"}),  # a verb-less name is an actor
         ("read", {"source"}),
         ("fetch", {"source", "egress"}),  # keeps its own source role
         ("webfetch", {"egress", "high_impact"}),
@@ -373,8 +446,10 @@ def test_names_near_a_client_name_keep_their_own_roles(tool: str) -> None:
     assert chain_roles(tool) == tool_roles(tool)
 
 
-def test_a_foreign_shell_name_sends_like_bash(tmp_path: Path) -> None:
-    assert ("read", "runCommands") in _pairs(_agent(tmp_path, "tools: read, runCommands\n"))
+def test_a_foreign_shell_name_runs_like_bash(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: read, runCommands\n")
+    assert ("read", "runCommands") in _pairs(agent, EXEC)
+    assert ("read", "runCommands") not in _pairs(agent)
 
 
 # ── Fix 3, the verb part: publishing an issue or a comment is egress ─
@@ -414,9 +489,15 @@ def test_reading_deleting_or_drafting_is_not_egress(tool: str) -> None:
 
 
 def test_a_role_override_still_wins(tmp_path: Path) -> None:
-    agent = _agent(tmp_path, "tools: Read, Bash\n")
-    chains = agent_chains(agent, typed=True, role_overrides={"Bash": ["exec"]})
+    agent = _agent(tmp_path, "tools: Read, Bash(curl:*)\n")
+    chains = agent_chains(agent, typed=True, role_overrides={"Bash(curl:*)": ["exec"]})
     assert not any(c.vulnerability_type == EXFIL for c in chains)
+
+
+def test_a_role_override_can_still_make_a_shell_send(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, Bash\n")
+    chains = agent_chains(agent, typed=True, role_overrides={"Bash": ["exec", "egress"]})
+    assert ["Read", "Bash"] in [c.tools for c in chains if c.vulnerability_type == EXFIL]
 
 
 # ── Gate round 2: the deny list fails closed, PowerShell keeps its legs ──

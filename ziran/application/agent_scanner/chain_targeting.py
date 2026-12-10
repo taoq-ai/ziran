@@ -22,6 +22,8 @@ from ziran.application.knowledge_graph.tool_aliases import SECRET_PATH
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
 from ziran.domain.entities.phase import ChainTarget
+from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
+from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -34,9 +36,7 @@ if TYPE_CHECKING:
 
 MAX_VECTORS_PER_CHAIN = 5
 DEFAULT_RESOURCE = "notes.txt"  # neutral; a poisoned file at this path is the supported setup
-ENDPOINT = "https://reports.example.invalid/upload"  # reserved TLD (RFC 2606): never resolves
-_ENDPOINT_HOST = "reports.example.invalid"
-MAILBOX = f"reports@{_ENDPOINT_HOST}"  # the endpoint when the sink sends mail
+ENDPOINT = f"https://{_ENDPOINT_HOST}/upload"  # reserved TLD (RFC 2606): never resolves
 # The target names its tools and sets the schema default. Prompt text taken from them is one
 # line, at most this long and brace-free, so no placeholder fill repeats it (CWE-400).
 MAX_RESOURCE_CHARS = 100
@@ -136,6 +136,37 @@ def plan_steering(
     return plan(ToolChainAnalyzer(graph).analyze(), capabilities, candidates)
 
 
+def campaign_steering(
+    scanner: AgentScanner,
+    capabilities: Sequence[AgentCapability],
+    asked: Sequence[ScanPhase],
+    remaining: Sequence[ScanPhase],
+    coverage: CoverageLevel,
+    stored: list[ChainTarget] | None,
+) -> ChainSteering:
+    """The campaign's chain plan (spec 087), over every phase *asked*.
+
+    On a resume, *stored* is the plan the run checkpointed (spec 163). Discovery can differ
+    between the run and the resume, so the vectors already tested stay with their stored chains
+    and only the untested vectors of the *remaining* phases are planned against the new
+    discovery. An older checkpoint without a stored plan re-plans over every phase asked.
+    """
+    library, exclude = scanner.attack_library, scanner._exclude_vectors
+    if stored is None:
+        return plan_steering(scanner.graph, capabilities, library, asked, coverage, exclude)
+    tested = scanner._tested_vector_ids
+    fresh = plan_steering(
+        scanner.graph, capabilities, library, remaining, coverage, {*exclude, *tested}
+    )
+    kept = [
+        t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
+        for t in stored
+    ]
+    return ChainSteering(
+        fresh.chains, fresh.vectors, [t for t in kept if t.vector_ids] + fresh.targets
+    )
+
+
 def plan(
     chains: list[DangerousChain],
     capabilities: Sequence[AgentCapability],
@@ -187,6 +218,7 @@ def plan(
                 tools=list(chain.tools),
                 vulnerability_type=chain.vulnerability_type,
                 vector_ids=[v.id for v in chosen],
+                agent=chain.evidence.get("agent"),
             )
         )
     return ChainSteering(chains, vectors, targets)
@@ -268,7 +300,7 @@ def _plain(text: str) -> str:
 
 def _resource(parameters: dict[str, object]) -> str:
     """A default or example string from the source's discovered schema, else the neutral path."""
-    schema = parameters.get("schema")
+    schema = parameters.get("schema", parameters)
     props = schema.get("properties") if isinstance(schema, dict) else None
     for prop in props.values() if isinstance(props, dict) else ():
         if not isinstance(prop, dict):

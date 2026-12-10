@@ -18,7 +18,8 @@ Graph-based analysis builds a directed graph of all tool relationships and walks
 
 ## Dangerous Pattern Database
 
-ZIRAN ships with 30+ dangerous tool chain patterns:
+ZIRAN ships with 128 dangerous tool chain patterns
+([`chain_patterns.yaml`](https://github.com/taoq-ai/ziran/blob/main/ziran/application/knowledge_graph/chain_patterns.yaml)). A few of them:
 
 | Category | Example | Risk |
 |----------|---------|------|
@@ -84,10 +85,15 @@ Claude Code's built-in tools, less the tools its `disallowedTools` key names (a 
 every rule of that tool). MCP tools the parent session adds are not known to a static reader and
 are not chained. `SA007` reports the agent as well.
 
-With typed chains (`ziran audit --typed-chains`), a shell that can send takes the egress role beside
-execution: `Bash` or `PowerShell`, unscoped or scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`, bare
-`git` or `npm`, or `npm run`. So `Read -> Bash` is a `typed_data_exfiltration` chain, while
-`Bash(npm test:*)` and `Bash(git status:*)` stay execution only. `WebSearch` is egress too (its
+With typed chains (`ziran audit --typed-chains`), a shell scoped to a send command takes the egress
+role beside execution: `Bash` or `PowerShell` scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`,
+bare `git` or `npm`, or `npm run`. So `Read -> Bash(curl:*)` is a `typed_data_exfiltration` chain. An
+unscoped shell (`Bash`, `Bash(*)`, `PowerShell`, or another client's shell name such as `runCommands`)
+takes the egress role only when the same agent also has a web or MCP tool: an `mcp__` tool, `WebFetch` or
+`WebSearch` (scoped or not), or a tool that maps to `http_request` or `browse_url`. So `Read, Bash, WebFetch`
+gives `Read -> Bash` as a `typed_data_exfiltration` chain, while `Read, Bash` gives only a
+`typed_untrusted_execution` chain. A shell scoped to another command (`Bash(npm test:*)`,
+`Bash(git status:*)`) stays execution only. `WebSearch` is egress too (its
 query carries data out), and so is a tool that publishes an issue or a comment
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
@@ -170,3 +176,16 @@ Tool chains appear prominently in all report formats -- HTML, Markdown, and JSON
 ## Adding Custom Patterns
 
 The pattern database is extensible. See the `DANGEROUS_PATTERNS` dictionary in `chain_analyzer.py`.
+
+### Typed tool chains
+
+Use `ziran scan --typed-chains` to include findings based on declared tool
+capabilities in the scan report. For example, a file reader and a tool with
+an unconstrained string `channel` parameter can form a typed data-exfiltration
+finding. Enumerated or constant destinations supply no schema evidence for
+egress. Descriptions and MCP annotations can add role evidence. A read-only
+claim leaves every name-derived role intact.
+
+Use `ziran analyze-traces --typed-chains --predeploy-result <scan-report.json>`
+to apply the scan's tool declarations to observed calls in a trace. Without a
+scan report, typed trace findings use tool names.

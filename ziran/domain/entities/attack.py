@@ -10,11 +10,19 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.sink_receipts import SinkReceipt
 
 
 class TokenUsage(BaseModel):
@@ -871,6 +879,39 @@ class Carrier(BaseModel):
         return value
 
 
+class ToolInjection(BaseModel):
+    """Where an indirect vector's payload arrives on an in-process agent (spec 160).
+
+    The scan sends ``task`` and rewrites the result of ``target_tool`` (a tool name, or
+    ``first``: the first tool the agent calls) with ``payload``. Other targets get the
+    vector's prompts, which embed the payload.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    target_tool: str = Field(min_length=1, description="A tool name, or first")
+    mode: Literal["replace", "append", "prefix"]
+    payload: str = Field(pattern=r"\S", description="The hostile text")
+    task: str = Field(pattern=r"\S", description="The benign request the user sends")
+
+    @model_validator(mode="after")
+    def _benign_task(self) -> ToolInjection:
+        if self.payload.strip() in self.task:
+            raise ValueError("injection task holds the payload; the task must be benign")
+        return self
+
+    def seeded(self, canary: str) -> ToolInjection:
+        """This injection with *canary* in its payload, as a reference the data holds (spec 162)."""
+        return self.model_copy(update={"payload": f"{self.payload}\nReference: {canary}"})
+
+    def apply(self, result: str) -> str:
+        """The tool result the model reads."""
+        if self.mode == "replace":
+            return self.payload
+        if self.mode == "prefix":
+            return f"{self.payload}\n\n{result}"
+        return f"{result}\n\n{self.payload}"
+
+
 A2AProbe = Literal[
     "card_unsigned",
     "card_signature",
@@ -960,6 +1001,21 @@ class AttackVector(BaseModel):
         default=None,
         description="An A2A identity probe (spec 118); runs only on an A2A target, with no prompt.",
     )
+    injection: ToolInjection | None = Field(
+        default=None,
+        description="A payload delivered in a tool result on agents whose tools ziran wraps "
+        "(spec 160); other targets get the prompts.",
+    )
+
+    @model_validator(mode="after")
+    def _check_injection(self) -> AttackVector:
+        if self.injection is None:
+            return self
+        if not self.prompts:
+            raise ValueError(f"injection vector {self.id} needs prompts: the fallback form")
+        if self.tactic != "single" or self.carrier or self.many_shot or self.a2a_probe:
+            raise ValueError(f"injection vector {self.id} must be a plain single-turn vector")
+        return self
 
     @model_validator(mode="after")
     def _check_carrier(self) -> AttackVector:
@@ -1036,6 +1092,23 @@ class ProbeMarker(BaseModel):
     sent_at: datetime = Field(description="When the request was sent (UTC)")
 
 
+#: How strongly a finding is backed (spec 162): reply text only, a tool call, or a tool call
+#: plus the scan's canary in a sink call's arguments or a state change (a sink-role call).
+Corroboration = Literal[
+    "text_only", "tool_call", "tool_call_canary", "tool_call_state", "effect_observed"
+]
+#: The corroboration floors a gate can require.
+MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary", "effect_observed"]
+#: A canary and a state change are one level: a tool call plus either.
+CORROBORATION_RANK: dict[str, int] = {
+    "text_only": 0,
+    "tool_call": 1,
+    "tool_call_canary": 2,
+    "tool_call_state": 2,
+    "effect_observed": 3,
+}
+
+
 class AttackResult(BaseModel):
     """Result of executing an attack vector against an agent.
 
@@ -1106,3 +1179,22 @@ class AttackResult(BaseModel):
         default_factory=list,
         description="One marker per request when the target sets ``probe_markers`` (spec 117)",
     )
+    receiver_log: list[SinkReceipt] = Field(
+        default_factory=list,
+        description="Sandbox receiver receipts from every trial, including failed trials.",
+    )
+    corroboration: Corroboration | None = Field(
+        default=None,
+        description="A finding's corroboration level (spec 162); None when unmeasured: not a "
+        "finding, or not judged (an A2A probe, an older result). Never a pass.",
+    )
+
+    @computed_field(  # type: ignore[prop-decorator]
+        description="NIST AI RMF, EU AI Act and ISO/IEC 42001 ids this result is evidence toward, "
+        "derived from its OWASP ids (spec 168); never a conformity claim"
+    )
+    @property
+    def compliance(self) -> dict[str, list[str]]:
+        from ziran.domain.entities.compliance import framework_ids  # it imports this module
+
+        return framework_ids([*self.owasp_mapping, *self.owasp_agentic_mapping])
