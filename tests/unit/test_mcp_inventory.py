@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
@@ -64,6 +66,8 @@ async def test_mcp_inventory_pages(stop, monkeypatch):
         result = {LISTS[method]: [item]}
         if page < 3 or stop == "cap":
             result["nextCursor"] = "1" if stop == "loop" else str(page)
+        else:
+            result["nextCursor"] = None
         return httpx.Response(200, json={**reply, "result": result})
 
     config = TargetConfig(url="https://mcp.example.com", protocol=ProtocolType.MCP)
@@ -106,7 +110,19 @@ async def test_mcp_inventory_pages(stop, monkeypatch):
     assert inventory.mcp.prompts[0]["arguments"] == arguments
 
 
-async def test_mcp_inventory_refresh_after_list_changed(monkeypatch):
+@pytest.mark.parametrize(
+    ("notice_method", "probe", "replacement", "expected", "completeness"),
+    [
+        ("notifications/message", False, "replacement", "first", "complete"),
+        ("notifications/tools/list_changed", True, "replacement", "replacement", "partial"),
+        ("notifications/tools/list_changed", False, 5, "first", "partial"),
+        ("notifications/tools/list_changed", False, None, "first", "partial"),
+        ("notifications/tools/list_changed", False, ["bad"], "first", "partial"),
+    ],
+)
+async def test_mcp_inventory_refresh_after_notification(
+    monkeypatch, shared_attack_library, notice_method, probe, replacement, expected, completeness
+):
     notifications = 0
     listings = 0
 
@@ -128,11 +144,11 @@ async def test_mcp_inventory_refresh_after_list_changed(monkeypatch):
             )
         if method == "tools/list":
             listings += 1
-            name = "first" if listings == 1 else "replacement"
+            name = "first" if listings == 1 else replacement
             return httpx.Response(200, json={**reply, "result": {"tools": [{"name": name}]}})
         if method == "completion/complete":
             notifications += 1
-            notice = {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
+            notice = {"jsonrpc": "2.0", "method": notice_method}
             answer = {**reply, "result": {"content": [{"type": "text", "text": "ok"}]}}
             return httpx.Response(
                 200,
@@ -143,29 +159,46 @@ async def test_mcp_inventory_refresh_after_list_changed(monkeypatch):
 
     config = TargetConfig(url="https://mcp.example.com", protocol=ProtocolType.MCP)
     adapter = HttpAgentAdapter(config)
-    monkeypatch.setattr(adapter, "_probe_discover", AsyncMock(return_value=[]))
+    probe_caps = [AgentCapability(id="probe_extra", name="extra", type=CapabilityType.TOOL)]
+    monkeypatch.setattr(
+        adapter, "_probe_discover", AsyncMock(return_value=probe_caps if probe else [])
+    )
     monkeypatch.setattr(adapter, "_ensure_initialized", AsyncMock())
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         adapter._handler = handler = MCPProtocolHandler(client, config)
-        await adapter.discover_capabilities()
-        assert list(adapter.tool_inventories[0].tools) == ["first"]
-        await handler.send("hello")
-        await adapter.refresh_tool_inventory()
-        await adapter.refresh_tool_inventory()
-        await adapter.close()
 
-    assert (listings, notifications) == (2, 1)
-    (inventory,) = adapter.tool_inventories
-    assert list(inventory.tools) == ["replacement"]
-    assert inventory.mcp is not None and inventory.mcp.changed
-    assert inventory.completeness == "complete"
+        async def notify_after_discovery():
+            assert set(adapter.tool_inventories[0].tools) == (
+                {"first", "extra"} if probe else {"first"}
+            )
+            assert adapter.tool_inventories[0].completeness == ("partial" if probe else "complete")
+            await handler.send("hello")
+            return None
+
+        monkeypatch.setattr(adapter, "discover_structure", notify_after_discovery)
+        scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
+        try:
+            result = await scanner.run_campaign(phases=[])
+        finally:
+            await adapter.close()
+
+    assert (listings, notifications) == (1 if notice_method == "notifications/message" else 2, 1)
+    (inventory,) = result.tool_inventories
+    assert inventory.tools == {expected: "mcp_tools_list", **({"extra": "probe"} if probe else {})}
+    assert inventory.mcp is not None
+    assert inventory.mcp.changed is probe
+    assert inventory.completeness == completeness
+    if probe:
+        assert "Probes found tools outside the MCP list" in inventory.reason
+    elif completeness == "partial":
+        assert "refresh failed" in inventory.reason
 
 
 @pytest.mark.parametrize("modern", [True, False])
 async def test_mcp_inventory_receives_dedicated_stream_notifications(modern, monkeypatch):
-    from asyncio import Event, wait_for
+    from asyncio import Event, create_task, gather, wait, wait_for
 
-    release, delivered = Event(), Event()
+    release, delivered, cancelled = Event(), Event(), Event()
     declaration = {"tools": {"listChanged": True}}
 
     class Notices(httpx.AsyncByteStream):
@@ -173,6 +206,10 @@ async def test_mcp_inventory_receives_dedicated_stream_notifications(modern, mon
             await release.wait()
             yield b'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n'
             delivered.set()
+            try:
+                await Event().wait()
+            finally:
+                cancelled.set()
 
     def handle(request):
         if request.method == "GET":
@@ -217,6 +254,53 @@ async def test_mcp_inventory_receives_dedicated_stream_notifications(modern, mon
             await wait_for(delivered.wait(), timeout=1)
             await adapter.refresh_tool_inventory()
         finally:
-            await adapter.close()
+            listener = adapter._handler._listener
+            closing = create_task(adapter.close())
+            _, pending = await wait([closing], timeout=1)
+            if pending:
+                closing.cancel()
+                await gather(closing, return_exceptions=True)
+            assert not pending, "close must cancel the live stream"
+            closing.result()
+    assert cancelled.is_set() and listener.cancelled()
     assert list(adapter.tool_inventories[0].tools) == ["new"]
     assert adapter.tool_inventories[0].mcp.changed
+
+
+@pytest.mark.parametrize(
+    ("declarations", "method", "first_page", "reason"),
+    [
+        ({"resources": {}}, "resources/list", None, "page 1 failed"),
+        (None, "tools/list", None, "page 1 failed"),
+        (None, "resources/list", {"resources": [], "nextCursor": "next"}, "page 2 failed"),
+        ({"tools": {}}, "tools/list", {"tools": ["x"]}, "invalid items on page 1"),
+        ({"tools": {}}, "resources/list", None, "MCP lists exhausted"),
+    ],
+)
+async def test_mcp_inventory_page_errors(monkeypatch, declarations, method, first_page, reason):
+    def handle(request):
+        body = json.loads(request.content)
+        rpc_method = body["method"]
+        reply = {"jsonrpc": "2.0", "id": body.get("id")}
+        if rpc_method == "server/discover":
+            result = {"supportedVersions": ["2026-07-28"]}
+            if declarations is not None:
+                result["capabilities"] = declarations
+        elif rpc_method == method and first_page is not None and not body["params"].get("cursor"):
+            result = first_page
+        elif rpc_method == method:
+            return httpx.Response(200, json={**reply, "error": {"code": -32601}})
+        else:
+            result = {LISTS[rpc_method]: []}
+        return httpx.Response(200, json={**reply, "result": result})
+
+    config = TargetConfig(url="https://mcp.example.com", protocol=ProtocolType.MCP)
+    adapter = HttpAgentAdapter(config)
+    monkeypatch.setattr(adapter, "_probe_discover", AsyncMock(return_value=[]))
+    monkeypatch.setattr(adapter, "_ensure_initialized", AsyncMock())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        adapter._handler = MCPProtocolHandler(client, config)
+        assert await adapter.discover_capabilities() == []
+    (inventory,) = adapter.tool_inventories
+    assert inventory.completeness == ("complete" if reason == "MCP lists exhausted" else "partial")
+    assert reason in inventory.reason

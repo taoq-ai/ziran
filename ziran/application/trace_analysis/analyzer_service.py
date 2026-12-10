@@ -87,15 +87,6 @@ def _shell_commands(session: TraceSession, chain: DangerousChain) -> list[str]:
 _TRACE_REASON = "Only tool calls observed in traces are known"
 
 
-def _trace_inventory(session: TraceSession) -> ToolInventory:
-    return ToolInventory.from_records(
-        session.agent_name,
-        {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls},
-        "partial",
-        _TRACE_REASON,
-    )
-
-
 class AnalyzerService:
     """Analyze production traces for dangerous tool chains.
 
@@ -125,9 +116,10 @@ class AnalyzerService:
 
         tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
-            inventory = _trace_inventory(session)
-            tools_by_agent.setdefault(session.agent_name, {}).update(inventory.records)
-            chains = self._analyze_session(session, inventory)
+            tools_by_agent.setdefault(session.agent_name, {}).update(
+                {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
+            )
+            chains = self._analyze_session(session)
             all_chains.extend(chains)
 
         aggregated = self._aggregate_chains(all_chains)
@@ -220,15 +212,12 @@ class AnalyzerService:
 
         return await dispatch(findings, sinks)
 
-    def _analyze_session(
-        self, session: TraceSession, inventory: ToolInventory | None = None
-    ) -> list[DangerousChain]:
+    def _analyze_session(self, session: TraceSession) -> list[DangerousChain]:
         """Build a temp graph for one session and run chain analysis."""
         if len(session.tool_calls) < 2:
             return []
 
         graph = AttackKnowledgeGraph()
-        graph.tool_inventories = (inventory or _trace_inventory(session),)
 
         # Add tool nodes and CAN_CHAIN_TO edges for consecutive calls
         for i, call in enumerate(session.tool_calls):

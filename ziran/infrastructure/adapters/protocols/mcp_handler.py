@@ -277,9 +277,9 @@ class MCPProtocolHandler(BaseProtocolHandler):
                 reason = f"invalid items on page {page}"
                 break
             items.extend(batch)
-            if "nextCursor" not in result:
+            cursor = result.get("nextCursor")
+            if cursor is None:
                 return items
-            cursor = result["nextCursor"]
             if not isinstance(cursor, str):
                 reason = f"invalid cursor on page {page}"
                 break

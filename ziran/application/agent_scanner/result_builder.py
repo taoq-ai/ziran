@@ -68,6 +68,25 @@ class ResultBuilder:
         self._graph = graph
         self._adapter_name = adapter_name
 
+    async def refresh_inventory(self, adapter: BaseAgentAdapter) -> None:
+        """Publish the latest inventory, retaining previous records on a refresh error."""
+        previous_inventories = adapter.tool_inventories
+        try:
+            await adapter.refresh_tool_inventory()
+        except Exception as exc:
+            error_type = type(exc).__name__
+            logger.warning("Tool inventory refresh failed (%s)", error_type)
+            adapter.tool_inventories = tuple(
+                inventory.model_copy(
+                    update={
+                        "completeness": "partial",
+                        "reason": f"{inventory.reason}. Tool inventory refresh failed ({error_type})",
+                    }
+                )
+                for inventory in previous_inventories
+            )
+        self._graph.tool_inventories = adapter.tool_inventories
+
     def build(
         self,
         *,

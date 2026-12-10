@@ -174,7 +174,14 @@ class TestDiscoverCapabilities:
             name="back_office",
         )
         outer = RoundRobinGroupChat([_mailer(StubClient()), inner, UserProxyAgent("human")])
-        caps = await AutoGenAdapter(outer).discover_capabilities()
+        adapter = AutoGenAdapter(outer)
+        caps = await adapter.discover_capabilities()
+        inventories = {inventory.agent: inventory for inventory in adapter.tool_inventories}
+        assert set(inventories) == {"mailer", "billing", "clerk", "human"}
+        assert all(inventory.completeness == "complete" for inventory in inventories.values())
+        assert set(inventories["mailer"].tools) == {"read_file", "send_email"}
+        assert set(inventories["billing"].tools) == {"lookup_invoice", "read_file"}
+        assert not inventories["clerk"].tools and not inventories["human"].tools
         assert [c.id for c in caps] == ["tool_read_file", "tool_send_email", "tool_lookup_invoice"]
 
 

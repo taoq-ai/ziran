@@ -19,8 +19,18 @@ def test_trace_inventory_includes_single_call_sessions() -> None:
         tool_calls=[ToolCallEvent(tool_name="lookup", timestamp=now, arguments={"q": "private"})],
     )
 
-    result = AnalyzerService(AsyncMock()).analyze_sessions([session])
-    (inventory,) = result.tool_inventories
+    other = session.model_copy(
+        update={
+            "session_id": "other",
+            "agent_name": "reviewer",
+            "tool_calls": [ToolCallEvent(tool_name="review", timestamp=now)],
+        }
+    )
+    result = AnalyzerService(AsyncMock()).analyze_sessions([session, other])
+    inventory, reviewer = result.tool_inventories
+    assert reviewer.agent == "reviewer"
+    assert reviewer.completeness == "partial"
+    assert reviewer.tools == {"review": "trace"}
     assert inventory.agent == "assistant"
     assert inventory.completeness == "partial"
     assert inventory.tools == {"lookup": "trace"}

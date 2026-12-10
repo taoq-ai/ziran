@@ -211,6 +211,7 @@ class TestCrewAIAdapter:
         adapter.crew.agents[0].tools[0].args_schema = schema
         caps = await adapter.discover_capabilities()
         (inventory,) = adapter.tool_inventories
+        assert adapter.tool_inventories[0].completeness == "complete"
         assert inventory.records["web_search"].input_schema["properties"] == {"q": {}}
         assert inventory.tools == {"web_search": "adapter"}
         names = [c.name for c in caps]

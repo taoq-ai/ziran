@@ -460,9 +460,8 @@ class AgentScanner:
             _post_score, _post_results = await measurer.measure()
             logger.info("post_attack_utility_measured", score_pct=round(_post_score * 100, 1))
 
-        await self.adapter.refresh_tool_inventory()
-        self.graph.tool_inventories = self.adapter.tool_inventories
         result_builder = ResultBuilder(self.graph, type(self.adapter).__name__)
+        await result_builder.refresh_inventory(self.adapter)
         campaign_result, dangerous_chains = result_builder.build(
             campaign_id=campaign_id,
             phase_results=phase_results,

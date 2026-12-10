@@ -20,9 +20,18 @@ integration. `ziran COMMAND --help` lists the flags of the release you have inst
 Run a security scan campaign against an AI agent.
 
 The JSON report includes `tool_inventories` with each agent's known tools, their sources and
-available schemas, and a completeness status with its reason. HTTP and browser discovery report
-partial inventories. OpenAI Agents SDK discovery uses matching registry snapshots in
+available schemas, and a completeness status with its reason. HTTP probes and browser discovery can
+produce partial inventories. OpenAI Agents SDK discovery uses matching registry snapshots in
 `.ziran/snapshots/` when available and can list tools from an existing MCP connection.
+
+`tool_inventories[].records` maps tool names to records with `source`, `description`,
+`input_schema`, `output_schema`, and `annotations` when available. Live MCP inventories can
+include `tool_inventories[].mcp` with `server_name`, declared `capabilities`, listed `resources`,
+`resource_templates`, and `prompts`. `changeable` indicates that the server advertises list-change
+notifications. When `changed` is true, the report shows the post-refresh list.
+
+Initial MCP discovery uses all listed pages and includes resource templates. The extra capabilities
+feed campaign target selection and chain analysis, so scans can find more targets and chains.
 
 ```
 ziran scan [OPTIONS]

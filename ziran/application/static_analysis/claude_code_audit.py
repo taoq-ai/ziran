@@ -135,7 +135,6 @@ def agent_chains(
     if not tools:
         return []
     graph = AttackKnowledgeGraph()
-    graph.tool_inventories = (inventory,)
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     for tool in tools:
         graph.add_capability(tool, claude_code_tool_capability(tool))
@@ -153,12 +152,13 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     deny = set(agent.disallowed_tools or ())
     if "*" in deny:
         return tools
+    denied_servers = {entry.removesuffix("__*") for entry in deny if entry.startswith("mcp__")}
     return [
         tool
         for tool in tools
         if tool not in deny
         and tool.split("(", 1)[0] not in deny
-        and not (tool.startswith("mcp__") and "__".join(tool.split("__")[:2]) in deny)
+        and not (tool.startswith("mcp__") and "__".join(tool.split("__")[:2]) in denied_servers)
     ]
 
 

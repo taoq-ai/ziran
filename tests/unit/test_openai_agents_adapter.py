@@ -98,6 +98,102 @@ class TestConstruction:
 
 
 class TestDiscoverCapabilities:
+    @pytest.mark.parametrize("case", ["wrong_name", "callable", "allowlist", "duplicate"])
+    async def test_mcp_snapshot_resolution(self, tmp_path, monkeypatch, case) -> None:
+        from datetime import UTC, datetime
+        from unittest.mock import AsyncMock
+
+        from ziran.domain.entities.registry import ManifestSnapshot, ToolDescriptor
+        from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
+
+        monkeypatch.chdir(tmp_path)
+        store = JsonFileStore(tmp_path / ".ziran" / "snapshots")
+        snapshot = ManifestSnapshot(
+            server_name="other" if case == "wrong_name" else "docs",
+            fetched_at=datetime.now(UTC),
+            tools=[ToolDescriptor(name="lookup"), ToolDescriptor(name="hidden")],
+        )
+        if case == "wrong_name":
+            monkeypatch.setattr(JsonFileStore, "load", lambda self, name: snapshot)
+        else:
+            store.save("docs", snapshot)
+        server = AsyncMock()
+        server.name = "docs"
+        server.tool_filter = (
+            (lambda context, tool: False)
+            if case == "callable"
+            else {"allowed_tool_names": ["lookup"]}
+        )
+        server.list_tools.return_value = []
+        own_tools = (
+            [function_tool(lambda q: q, name_override="lookup")] if case == "duplicate" else []
+        )
+        child = Agent(name="child", mcp_servers=[server])
+        parent = Agent(name="parent", tools=own_tools, mcp_servers=[server], handoffs=[child])
+        adapter = OpenAIAgentsAdapter(parent)
+        await adapter.discover_capabilities()
+
+        inventories = {inventory.agent: inventory for inventory in adapter.tool_inventories}
+        assert set(inventories) == {"parent", "child"}
+        child_inventory = inventories["child"]
+        assert child_inventory.completeness == ("partial" if case == "callable" else "complete")
+        expected = {} if case in {"wrong_name", "callable"} else {"lookup": "snapshot"}
+        assert child_inventory.tools == expected
+        assert inventories["parent"].tools == (
+            {"lookup": "adapter"} if case == "duplicate" else expected
+        )
+        if case == "wrong_name":
+            assert server.list_tools.await_count == 2
+        else:
+            server.list_tools.assert_not_called()
+
+    async def test_unavailable_handoff_inventory(self, monkeypatch) -> None:
+        target = Agent(name="missing")
+        link = handoff(target)
+        monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[link]))
+        await adapter.discover_capabilities()
+        _, inventory = adapter.tool_inventories
+        assert inventory.agent == "missing"
+        assert inventory.completeness == "unresolved"
+
+    async def test_mcp_list_timeout(self, tmp_path, monkeypatch) -> None:
+        from unittest.mock import AsyncMock
+
+        monkeypatch.chdir(tmp_path)
+        timeout = asyncio.timeout
+        deadlines = []
+
+        def immediate_timeout(seconds):
+            deadlines.append(seconds)
+            return timeout(0)
+
+        cancelled = asyncio.Event()
+
+        async def list_tools():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        server = AsyncMock()
+        server.name = "slow"
+        server.list_tools.side_effect = list_tools
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", mcp_servers=[server]))
+        monkeypatch.setattr(asyncio, "timeout", immediate_timeout)
+        done, pending = await asyncio.wait(
+            [asyncio.create_task(adapter.discover_capabilities())], timeout=1
+        )
+        for task in pending:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert not pending
+        for task in done:
+            task.result()
+        assert deadlines == [5]
+        assert cancelled.is_set()
+        assert adapter.tool_inventories[0].completeness == "partial"
+
     async def test_mcp_snapshot(self, tmp_path, monkeypatch) -> None:
         from datetime import UTC, datetime
         from unittest.mock import AsyncMock

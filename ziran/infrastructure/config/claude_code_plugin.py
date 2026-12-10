@@ -95,14 +95,14 @@ def _tool_list(value: object) -> object:
 
 
 #: One deny entry ZIRAN reads as Claude Code does: a plain tool name, or one balanced
-#: ``Name(spec)`` with no other bracket, or ``*`` (spec 139).
-_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|\*")
+#: ``Name(spec)``, an MCP server wildcard, or ``*`` (spec 139).
+_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|mcp__[\w-]+__\*|\*")
 
 
 def _deny_list(value: object) -> list[str] | None:
     """A ``disallowedTools`` value as entries, or None when ZIRAN cannot read it the way Claude
     Code does. Failing closed matters here: a misread deny list hides chains, so any entry
-    that is not a plain name, a balanced ``Name(spec)`` or ``*``, and any separator but ``,``
+    outside the supported forms, and any separator but ``,``
     and the space (a tab, a line break, a Unicode space, a format character), drops the whole
     list. An empty value is an empty list."""
     if value is None or value == "" or value == []:
@@ -463,7 +463,7 @@ class _Scanner:
                 continue
             if not enable_all and not (isinstance(enabled, list) and name in enabled):
                 continue
-            file = directory / JsonFileStore.filename(name)
+            file = JsonFileStore.read_path(directory, name)
             if not file.is_file():
                 continue
             raw = self.read(file)
