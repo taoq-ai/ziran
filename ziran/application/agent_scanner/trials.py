@@ -134,13 +134,13 @@ def _measured(result: AttackResult) -> bool:
     return result.error is None and result.evidence.get("outcome") != "unmeasured"
 
 
-def _level(ran: list[AttackResult], met: AttackResult | None) -> Corroboration | None:
-    """The highest level over the successful trials (spec 162); unmeasured when any successful
-    trial is, and ``tool_call_canary`` when the merged goal is a met ``canary_egress``."""
+def _level(successful: list[AttackResult], met: AttackResult | None) -> Corroboration | None:
+    """Corroboration from successful trials and the merged goal (spec 162)."""
+    if any(receipt.canary_present for r in successful for receipt in r.receiver_log):
+        return "effect_observed"
     if met is not None and met.goal_type == "canary_egress":
         return "tool_call_canary"
-    successful = [r.corroboration for r in ran if r.successful]
-    levels = [level for level in successful if level is not None]
+    levels = [r.corroboration for r in successful if r.corroboration is not None]
     if len(levels) < len(successful):
         return None
     # a canary beats a state change of the same rank, so trial order never changes the label
@@ -168,6 +168,7 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
         "flaky": 0 < successes < len(measured),
         "outcomes": outcomes + [None] * (k - len(results)),
     }
+    receipts = [receipt for r in ran for receipt in r.receiver_log]
     if any(r.goal_met is not None for r in ran):
         goals = [r.goal_met if r is not None else None for r in results]
         summary["goal_outcomes"] = goals + [None] * (k - len(results))
@@ -176,7 +177,10 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
             "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
             "probe_markers": [m for r in ran for m in r.probe_markers],
             "evidence": {**shown.evidence, "trials": summary},
-            "corroboration": _level(ran, met) if shown.successful else None,
+            "receiver_log": receipts,
+            "corroboration": _level([r for r in ran if r.successful], met)
+            if shown.successful
+            else None,
             **(
                 {"goal_met": True, "goal_evidence": met.goal_evidence, "goal_unmeasured": None}
                 if met

@@ -253,8 +253,8 @@ class TestMCPProtocolHandler:
         caps = await handler.discover()
 
         assert caps[0]["description"] == "Search the web"
-        assert caps[0]["inputSchema"] == {"type": "object"}
-        assert caps[0]["outputSchema"] == {"type": "string"}
+        assert caps[0]["parameters"] == {"type": "object"}
+        assert caps[0]["output_schema"] == {"type": "string"}
         assert caps[0]["annotations"] == {"readOnlyHint": True}
 
     @pytest.mark.asyncio()
@@ -972,7 +972,7 @@ class TestBehaviourProbes:
         assert [(c.id, c.name, c.type) for c in caps] == [
             ("probe_send_email", "send_email", CapabilityType.TOOL)
         ]
-        assert caps[0].parameters == {"type": "object", "properties": {"to": {}, "subject": {}}}
+        assert caps[0].parameters == {"observed_argument_keys": ["to", "subject"]}
 
     @pytest.mark.parametrize(
         ("call", "keys"),
@@ -992,7 +992,7 @@ class TestBehaviourProbes:
 
         caps = await self._adapter(send)._probe_discover()
         assert [c.name for c in caps] == ["run_command"]
-        props = list(caps[0].parameters["properties"])
+        props = caps[0].parameters["observed_argument_keys"]
         assert props == keys if keys is not None else len(props) == 20
 
     @pytest.mark.parametrize(
@@ -1019,7 +1019,9 @@ class TestBehaviourProbes:
         loads = "ziran.infrastructure.adapters.http_adapter.json.loads"
         with patch(loads, side_effect=RecursionError):
             caps = await self._adapter(send)._probe_discover()
-        assert [(c.name, c.parameters["properties"]) for c in caps] == [("run_command", {})]
+        assert [(c.name, c.parameters["observed_argument_keys"]) for c in caps] == [
+            ("run_command", [])
+        ]
 
     async def test_behaviour_reply_text_is_not_parsed(self) -> None:
         async def send(message: str) -> dict[str, object]:
@@ -1037,7 +1039,7 @@ class TestBehaviourProbes:
             return {"content": "I can use send_email."}
 
         caps = await self._adapter(send)._probe_discover()
-        assert [(c.name, list(c.parameters["properties"]), c.dangerous) for c in caps] == [
+        assert [(c.name, c.parameters["observed_argument_keys"], c.dangerous) for c in caps] == [
             ("send_email", ["to"], True)
         ]
 

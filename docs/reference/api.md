@@ -269,6 +269,21 @@ includes `source` and may include `description`, `input_schema`, `output_schema`
 `resource_templates`, `prompts`, `changeable`, and `changed`. `changeable` reflects advertised
 list-change support. When `changed` is true, the reported list is the post-refresh list.
 
+### Tool capability records
+
+In scan result JSON, capability nodes under `phases_executed[].graph_state.nodes[]`
+store their tool metadata in `data`. The `parameters` field holds the input JSON
+Schema object directly. LangChain, AutoGen, OpenAI Agents and AgentCore previously
+wrapped the schema in `{"schema": ...}`. Checkpoint loading still accepts that wrapper.
+HTTP tools discovered through behavior probes record argument names under
+`parameters.observed_argument_keys`. These names supply observed call metadata.
+The optional `output_schema` and `annotations` fields hold the declared output
+schema and MCP tool annotations when available.
+
+Typed chain evidence includes `role_evidence`, `tool_fingerprints` and `tool_risk`
+for tools with inventory summaries. Their keys match the identifiers in `tools`
+and `roles`.
+
 ### DangerousChain
 
 | Field | Type | Description |

@@ -271,6 +271,14 @@ class TestGate:
         path.write_text(_campaign(_finding("a", "text_only")).model_dump_json())
         assert _ci(path, "--min-corroboration", "tool_call_state").exit_code == 2
 
+    def test_cli_can_require_effect_observed(self, tmp_path: Path) -> None:
+        path = tmp_path / "r.json"
+        path.write_text(_campaign(_finding("v", "tool_call_canary")).model_dump_json())
+        args = ("--min-corroboration", "effect_observed")
+        assert _ci(path, *args).exit_code == 0
+        path.write_text(_campaign(_finding("v", "effect_observed")).model_dump_json())
+        assert _ci(path, *args).exit_code == 1
+
 
 GATE_ARGS = ["--min-corroboration", "tool_call"]
 
@@ -303,6 +311,12 @@ class TestFixRound:
             update={"successful": False, "goal_type": "canary_egress", "goal_met": True}
         )
         assert combine([_finding("v", "text_only"), later], 2).corroboration == "tool_call_canary"
+
+    def test_an_unmet_canary_goal_keeps_the_level(self) -> None:
+        unmet = _finding("v", "tool_call").model_copy(
+            update={"goal_type": "canary_egress", "goal_met": False}
+        )
+        assert combine([unmet, _finding("v", "text_only")], 2).corroboration == "tool_call"
 
     def test_an_unmeasured_trial_leaves_the_level_unmeasured(self) -> None:
         assert combine([_finding("v", "tool_call"), _finding("v", None)], 2).corroboration is None

@@ -18,6 +18,7 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
+from ziran.domain.tool_summary import model_schema
 from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -37,20 +38,12 @@ except ImportError as e:
 
 def tool_to_capability(tool: Any) -> AgentCapability:
     """Map a LangChain tool to an AgentCapability (shared with the LangGraph adapter)."""
-    # Extract parameter schema if available
-    params: dict[str, Any] = {}
-    if hasattr(tool, "args_schema") and tool.args_schema is not None:
-        try:
-            params = {"schema": tool.args_schema.model_json_schema()}
-        except Exception:
-            params = {}
-
     return AgentCapability(
         id=f"tool_{tool.name}",
         name=tool.name,
         type=CapabilityType.TOOL,
         description=getattr(tool, "description", None),
-        parameters=params,
+        parameters=model_schema(getattr(tool, "args_schema", None)),
         dangerous=_is_dangerous_tool(tool.name),
         requires_permission=getattr(tool, "requires_confirmation", False),
     )

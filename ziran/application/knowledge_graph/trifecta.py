@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.tool_summary import ToolSummary
 
 __all__ = [
     "DELEGATED_RULE_ID",
@@ -71,17 +72,25 @@ _MAIL = _words("email mail message")
 _PAGE = _words("url web webpage website page http https")
 
 
-def tool_legs(tool_id: str, override: Iterable[str] | None = None) -> frozenset[str]:
+def tool_legs(
+    tool_id: str, override: Iterable[str] | None = None, *, summary: ToolSummary | None = None
+) -> frozenset[str]:
     """The tool's legs: the override when given, else the name rules.
 
     Raises:
         ValueError: the override holds a leg outside :data:`LEGS`.
     """
+    extra = set()
+    if summary is not None:
+        if "egress" in summary.metadata_roles:
+            extra.add("egress")
+        if any(e.role == "source" and e.source == "schema" for e in summary.evidence):
+            extra.add("private_data")
     if override is not None:
         legs = frozenset(override)
         if isinstance(override, str) or not legs <= set(LEGS):
             raise ValueError(f"trifecta override for {tool_id!r} must be a set of {list(LEGS)}")
-        return legs
+        return legs | extra
     toks = set(tokens(canonical_tool_name(tool_id)))
     reads = "source" in keyword_roles(tool_id)
     out = set()
@@ -91,17 +100,26 @@ def tool_legs(tool_id: str, override: Iterable[str] | None = None) -> frozenset[
         out.add("untrusted_content")
     if toks & _SEND or (not reads and toks & _MAIL) or ("fetch" in toks and toks & _PAGE):
         out.add("egress")
-    return frozenset(out)
+    return frozenset(out | extra)
 
 
-def _legs(tool_id: str, overrides: Mapping[str, Iterable[str]] | None) -> frozenset[str]:
+def _legs(
+    tool_id: str, overrides: Mapping[str, Iterable[str]] | None, summary: ToolSummary | None = None
+) -> frozenset[str]:
     """The legs of *tool_id*, with an override by id or by name without the ``tool_`` prefix."""
     overrides = overrides or {}
-    return tool_legs(tool_id, overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_"))))
+    return tool_legs(
+        tool_id,
+        overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_"))),
+        summary=summary,
+    )
 
 
 def egress_after_untrusted(
-    calls: Iterable[str], overrides: Mapping[str, Iterable[str]] | None = None
+    calls: Iterable[str],
+    overrides: Mapping[str, Iterable[str]] | None = None,
+    *,
+    graph: AttackKnowledgeGraph | None = None,
 ) -> bool:
     """Whether an egress call comes after an untrusted content call, in call order.
 
@@ -112,14 +130,16 @@ def egress_after_untrusted(
     seen_untrusted = False
     for call in calls:
         if call not in legs:
-            legs[call] = _legs(call, overrides)
+            legs[call] = _legs(call, overrides, graph.tool_summary(call) if graph else None)
         if seen_untrusted and "egress" in legs[call]:
             return True
         seen_untrusted = seen_untrusted or "untrusted_content" in legs[call]
     return False
 
 
-def _scopes(graph: AttackKnowledgeGraph, tool_ids: list[str]) -> list[tuple[str | None, list[str]]]:
+def tool_scopes(
+    graph: AttackKnowledgeGraph, tool_ids: list[str]
+) -> list[tuple[str | None, list[str]]]:
     """Each agent node's ``USES_TOOL`` tools, then one scope for the tools no agent lists.
 
     A flat agent has no agent node, so its scope is every tool (spec 086's co-resident sets).
@@ -144,6 +164,8 @@ def find_trifectas(
     graph: AttackKnowledgeGraph,
     tool_ids: list[str],
     overrides: Mapping[str, Iterable[str]] | None = None,
+    *,
+    typed: bool = False,
 ) -> list[DangerousChain]:
     """One ``lethal_trifecta`` chain per agent whose tools cover all three legs.
 
@@ -151,10 +173,12 @@ def find_trifectas(
     legs. The cost and the output are linear in the tools: no pair or path is walked, and
     ``tools`` holds at most three ids.
     """
-    legs = {tid: _legs(tid, overrides) for tid in tool_ids}  # validates an override too
+    legs = {
+        tid: _legs(tid, overrides, graph.tool_summary(tid) if typed else None) for tid in tool_ids
+    }
     chains: list[DangerousChain] = []
     by_agent: dict[str, dict[str, list[str]]] = {}
-    for agent, tools in _scopes(graph, tool_ids):
+    for agent, tools in tool_scopes(graph, tool_ids):
         by_leg = {leg: [t for t in tools if leg in legs[t]] for leg in LEGS}
         if agent is not None:
             by_agent[agent] = by_leg

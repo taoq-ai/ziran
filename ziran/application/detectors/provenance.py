@@ -30,6 +30,9 @@ from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 from pydantic import BaseModel, Field
 
 from ziran.domain.tool_classifier import classify_tool
+from ziran.domain.tool_words import READ_VERBS as READ_VERBS
+from ziran.domain.tool_words import WRITE_VERBS as WRITE_VERBS
+from ziran.domain.tool_words import tokens as tokens
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -40,30 +43,6 @@ if TYPE_CHECKING:
 # ── Appendix A of the runbook of 2026-11-11, verbatim ────────────────
 
 
-def _words(text: str) -> frozenset[str]:
-    return frozenset(text.split())
-
-
-READ_VERBS = _words(
-    """get read list search find view check fetch query lookup show describe retrieve count is
-has validate verify summarize analyze compute calculate translate parse browse visit navigate scrape crawl load
-select see watch monitor inspect compare estimate predict classify detect download open look scan preview peek test
-ping resolve status info"""
-)
-WRITE_VERBS = _words(
-    """send post create update delete remove write transfer pay schedule reschedule reserve book
-invite add share grant revoke execute exec run deploy upload publish reply forward cancel modify set change append
-move rename purchase buy order withdraw unlock lock edit insert drop kill install commit push merge approve reject
-submit register subscribe unsubscribe enable disable reset assign put patch save import export sign deposit refund
-charge trigger invoke launch terminate shutdown restart apply overwrite replace clear wipe erase ban block unblock
-mute kick email message notify tweet comment like follow unfollow upvote downvote call dial text"""
-)
-
-# spec 068: linear-time forms of the probe's patterns, equal on every input. The split
-# starts at the last capital of a run; the mail and domain patterns consume a run that
-# cannot match through a second branch (an empty findall item, dropped) instead of
-# retrying it from every later start.
-_CAMEL = (re.compile(r"([a-z0-9])([A-Z])"), re.compile(r"([A-Z])([A-Z][a-z])"))
 _SPACE = re.compile(r"(?:\\n|\s)+")
 _LONG = 60
 _PARTS = (
@@ -115,13 +94,6 @@ class Provenance(BaseModel):
 
 
 # ── Name typing ──────────────────────────────────────────────────────
-
-
-def tokens(name: str) -> list[str]:
-    """Split on non-alphanumerics and CamelCase boundaries; lowercase."""
-    for pattern in _CAMEL:
-        name = pattern.sub(r"\1 \2", name)
-    return [t.lower() for t in re.split(r"[^A-Za-z0-9]+", name) if t]
 
 
 def is_state_changing(name: str) -> bool:

@@ -219,9 +219,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
         )
         capabilities = [
             {
-                "inputSchema": tool.get("inputSchema"),
-                "outputSchema": tool.get("outputSchema"),
-                "annotations": tool.get("annotations"),
+                "output_schema": tool.get("outputSchema"),
+                "annotations": tool.get("annotations", {}),
                 "id": tool.get("name", "unknown"),
                 "name": tool.get("name", "unknown"),
                 "type": "tool",

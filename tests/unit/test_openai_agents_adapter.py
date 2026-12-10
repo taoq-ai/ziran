@@ -277,7 +277,7 @@ class TestDiscoverCapabilities:
         assert [c.dangerous for c in caps] == [is_dangerous(c.name) for c in caps]
         assert [c.dangerous for c in caps] == [True, True, False]
         assert caps[1].description == "Send an email to a customer."
-        assert set(caps[1].parameters["schema"]["properties"]) == {"to", "body"}
+        assert set(caps[1].parameters["properties"]) == {"to", "body"}
 
     async def test_shared_tool_and_handoff_cycle_listed_once(self) -> None:
         tool = function_tool(lambda path: path, name_override="read_file")
