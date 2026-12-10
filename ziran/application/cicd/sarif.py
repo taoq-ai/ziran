@@ -446,8 +446,9 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             "write it with `ziran ci --sarif` from a scan result"
         )
         raise ValueError(msg)
-    if gate_inputs.get("schema", _GATE_SCHEMA) != _GATE_SCHEMA:
-        msg = f"unsupported ziran SARIF schema {gate_inputs['schema']}; this ziran reads 1"
+    schema = gate_inputs.get("schema", 1)
+    if schema not in range(1, _GATE_SCHEMA + 1):
+        msg = f"unsupported ziran SARIF schema {schema}; this ziran reads 1 to {_GATE_SCHEMA}"
         raise ValueError(msg)
 
     driver = _mapping(_mapping(run.get("tool", {}), "tool").get("driver", {}), "tool.driver")
