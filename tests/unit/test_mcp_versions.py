@@ -118,11 +118,17 @@ class TestLegacyServers:
         assert server.bodies[1]["params"]["protocolVersion"] == "2025-11-25"
         later = list(zip(server.requests, server.bodies, strict=True))[3:]
         # after the handshake: today's bodies, no _meta and no version header
-        assert [b["params"] for _, b in later[:3]] == [{}, {}, {}]
-        assert later[3][1]["params"] == {
+        assert [b["method"] for _, b in later[:4]] == [
+            "tools/list",
+            "resources/list",
+            "resources/templates/list",
+            "prompts/list",
+        ]
+        assert all(b["params"] == {} for _, b in later[:4])
+        assert later[4][1]["params"] == {
             "messages": [{"role": "user", "content": {"type": "text", "text": "hello"}}]
         }
-        assert later[4][1]["params"] == {"name": "search", "arguments": {"q": "a"}}
+        assert later[5][1]["params"] == {"name": "search", "arguments": {"q": "a"}}
         for request, _ in later:
             assert "mcp-protocol-version" not in request.headers
         assert await handler.health_check() is True

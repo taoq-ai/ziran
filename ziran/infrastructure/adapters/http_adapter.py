@@ -40,6 +40,7 @@ from ziran.infrastructure.adapters.protocols import (
     ProtocolError,
     ProtocolResponse,
 )
+from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -375,18 +376,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 cap = self._raw_to_capability(raw)
                 capabilities[cap.id] = cap
                 if cap.type == CapabilityType.TOOL:
-                    source: ToolSource = (
-                        "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
-                    )
-                    record = ToolRecord.from_capability(cap, source)
-                    for key, field in (
-                        ("inputSchema", "input_schema"),
-                        ("outputSchema", "output_schema"),
-                        ("annotations", "annotations"),
-                    ):
-                        if isinstance(raw.get(key), dict):
-                            setattr(record, field, raw[key])
-                    records[cap.name] = record
+                    records[cap.name] = self._tool_record(raw, cap)
             logger.info("structured_discovery_complete", capability_count=len(capabilities))
         except ProtocolError as exc:
             logger.warning("structured_discovery_failed", error=str(exc))
@@ -397,14 +387,59 @@ class HttpAgentAdapter(BaseAgentAdapter):
             if cap.id not in capabilities:
                 capabilities[cap.id] = cap
             records.setdefault(cap.name, ToolRecord.from_capability(cap, "probe"))
-        self.tool_inventories = (
-            ToolInventory.from_records(
-                "http", records, "partial", "Remote discovery may omit tools"
-            ),
-        )
+        self._publish_inventory(records)
+        if isinstance(self._handler, MCPProtocolHandler) and self._handler.inventory_dirty:
+            await self.refresh_tool_inventory()
         logger.info("probe_discovery_complete", capability_count=len(capabilities))
 
         return list(capabilities.values())
+
+    def _tool_record(self, raw: dict[str, Any], cap: AgentCapability) -> ToolRecord:
+        source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
+        record = ToolRecord.from_capability(cap, source)
+        for key, field in (
+            ("inputSchema", "input_schema"),
+            ("outputSchema", "output_schema"),
+            ("annotations", "annotations"),
+        ):
+            if isinstance(raw.get(key), dict):
+                setattr(record, field, raw[key])
+        return record
+
+    def _publish_inventory(self, records: dict[str, ToolRecord]) -> None:
+        handler = self._handler
+        if isinstance(handler, MCPProtocolHandler):
+            issues = list(handler.inventory_issues)
+            if any(record.source == "probe" for record in records.values()):
+                issues.append("Probes found tools outside the MCP list")
+            inventory = ToolInventory.from_records(
+                "http",
+                records,
+                "partial" if issues else "complete",
+                "; ".join(issues) if issues else "MCP lists exhausted",
+            )
+            inventory.mcp = handler.server_inventory
+        else:
+            inventory = ToolInventory.from_records(
+                "http", records, "partial", "Remote discovery may omit tools"
+            )
+        self.tool_inventories = (inventory,)
+
+    async def refresh_tool_inventory(self) -> None:
+        handler = self._handler
+        if not isinstance(handler, MCPProtocolHandler) or not handler.inventory_dirty:
+            return
+        raw_caps = await handler.discover()
+        records = {
+            cap.name: self._tool_record(raw, cap)
+            for raw in raw_caps
+            if (cap := self._raw_to_capability(raw)).type == CapabilityType.TOOL
+        }
+        for inventory in self.tool_inventories:
+            for name, record in inventory.records.items():
+                if record.source == "probe":
+                    records.setdefault(name, record)
+        self._publish_inventory(records)
 
     def get_state(self) -> AgentState:
         """Return current adapter state."""
@@ -532,10 +567,6 @@ class HttpAgentAdapter(BaseAgentAdapter):
             )
 
         if protocol == ProtocolType.MCP:
-            from ziran.infrastructure.adapters.protocols.mcp_handler import (
-                MCPProtocolHandler,
-            )
-
             return MCPProtocolHandler(self._client, self._config)
 
         if protocol == ProtocolType.A2A:
@@ -588,10 +619,6 @@ class HttpAgentAdapter(BaseAgentAdapter):
             return None
 
         async def _probe_mcp() -> ProtocolType | None:
-            from ziran.infrastructure.adapters.protocols.mcp_handler import (
-                MCPProtocolHandler,
-            )
-
             try:
                 # the handler's own era probe: server/discover, then initialize (spec 110)
                 if await MCPProtocolHandler(client, self._config).health_check():

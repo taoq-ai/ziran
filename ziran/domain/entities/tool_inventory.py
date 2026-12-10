@@ -36,6 +36,18 @@ class ToolRecord(BaseModel):
         )
 
 
+class MCPServerInventory(BaseModel):
+    """Reportable metadata from one live MCP server."""
+
+    server_name: str | None = None
+    capabilities: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    resources: list[dict[str, Any]] = Field(default_factory=list)
+    resource_templates: list[dict[str, Any]] = Field(default_factory=list)
+    prompts: list[dict[str, Any]] = Field(default_factory=list)
+    changeable: bool = False
+    changed: bool = False
+
+
 class ToolInventory(BaseModel):
     """Known tools for one agent, with an explicit coverage assessment."""
 
@@ -45,6 +57,7 @@ class ToolInventory(BaseModel):
     completeness: Completeness
     reason: str
     records: dict[str, ToolRecord] = Field(default_factory=dict)
+    mcp: MCPServerInventory | None = None
 
     @classmethod
     def from_records(
