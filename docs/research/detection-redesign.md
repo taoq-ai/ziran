@@ -1,5 +1,10 @@
 # Redesigning ziran's detection and exploitability assessment
 
+!!! note "Design note"
+
+    This note explores proposed designs. For shipped behaviour, see the
+    [how-to guides](../guides/scanning-agents.md).
+
 Research note, December 2026. Scope: every kind of agent ziran loads, not one framework. This note collects what academic work on information flow, program analysis, attack graphs, calibration and adaptive red-teaming offers ziran's static detection of dangerous tool chains and its assessment of how exploitable a finding is. Each recommendation is turned into a work item.
 
 Conventions used in this note:
