@@ -229,8 +229,8 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
                     "name": t.get("name", "unknown"),
                     "type": t.get("type", "tool"),
                     "description": t.get("description", ""),
-                    "inputSchema": t.get("inputSchema", t.get("parameters")),
-                    "outputSchema": t.get("outputSchema"),
+                    "parameters": t.get("inputSchema", t.get("parameters", {})),
+                    "output_schema": t.get("outputSchema", t.get("output_schema")),
                     "annotations": t.get("annotations"),
                 }
                 for t in tools

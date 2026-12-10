@@ -28,11 +28,12 @@ class ToolRecord(BaseModel):
 
     @classmethod
     def from_capability(cls, capability: AgentCapability, source: ToolSource) -> ToolRecord:
-        schema = capability.parameters.get("schema", capability.parameters)
         return cls(
             source=source,
             description=capability.description,
-            input_schema=schema if isinstance(schema, dict) and schema else None,
+            input_schema=(capability.parameters or None) if source != "probe" else None,
+            output_schema=capability.output_schema,
+            annotations=capability.annotations or None,
         )
 
 

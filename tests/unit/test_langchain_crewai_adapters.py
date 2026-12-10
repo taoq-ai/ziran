@@ -96,10 +96,10 @@ class TestLangChainAdapter:
         tool = adapter.agent.tools[0]
         tool.args_schema = {"type": "object", "properties": {"q": {"type": "string"}}}
         tool.metadata = {"readOnlyHint": True, "_meta": {"headers": {"key": "private"}}}
-        await adapter.discover_capabilities()
+        caps = await adapter.discover_capabilities()
         record = adapter.tool_inventories[0].records["search"]
         assert record.input_schema == tool.args_schema
-        assert record.annotations == {"readOnlyHint": True}
+        assert record.annotations == caps[0].annotations == {"readOnlyHint": True}
 
     def test_get_state(self, adapter) -> None:
         state = adapter.get_state()

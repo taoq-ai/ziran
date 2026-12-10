@@ -26,7 +26,6 @@ from ziran.domain.entities.multi_agent import (
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_adapter import (
-    langchain_tool_record,
     tool_to_capability,
 )
 from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
@@ -145,7 +144,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             for tool in tool_node.tools_by_name.values():
                 cap = tool_to_capability(tool)
                 capabilities.setdefault(cap.id, cap)
-                records.setdefault(cap.name, langchain_tool_record(tool, cap))
+                records.setdefault(cap.name, ToolRecord.from_capability(cap, "adapter"))
 
         result = list(capabilities.values())
         logger.info(

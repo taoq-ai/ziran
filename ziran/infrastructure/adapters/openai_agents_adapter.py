@@ -113,18 +113,21 @@ async def _mcp_records(server: MCPServer) -> dict[str, ToolRecord] | None:
 
         async with asyncio.timeout(5):
             tools = await server.list_tools()
-        return {
-            tool.name: ToolRecord(
-                source="mcp_tools_list",
+        records = {}
+        for tool in tools:
+            capability = AgentCapability(
+                id=f"tool_{tool.name}",
+                name=tool.name,
+                type=CapabilityType.TOOL,
                 description=tool.description,
-                input_schema=tool.inputSchema,
+                parameters=tool.inputSchema,
                 output_schema=tool.outputSchema,
                 annotations=tool.annotations.model_dump(exclude_none=True)
                 if tool.annotations
-                else None,
+                else {},
             )
-            for tool in tools
-        }
+            records[capability.name] = ToolRecord.from_capability(capability, "mcp_tools_list")
+        return records
     except Exception:
         logger.debug("sdk_mcp_inventory_unavailable")
         return None

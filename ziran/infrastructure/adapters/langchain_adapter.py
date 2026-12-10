@@ -15,7 +15,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
-from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.domain.tool_summary import model_schema
@@ -38,28 +38,23 @@ except ImportError as e:
 
 def tool_to_capability(tool: Any) -> AgentCapability:
     """Map a LangChain tool to an AgentCapability (shared with the LangGraph adapter)."""
+    metadata = getattr(tool, "metadata", None)
+    hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+    annotations = (
+        {key: metadata[key] for key in hints if key in metadata}
+        if isinstance(metadata, dict)
+        else {}
+    )
     return AgentCapability(
         id=f"tool_{tool.name}",
         name=tool.name,
         type=CapabilityType.TOOL,
         description=getattr(tool, "description", None),
         parameters=model_schema(getattr(tool, "args_schema", None)),
+        annotations=annotations,
         dangerous=_is_dangerous_tool(tool.name),
         requires_permission=getattr(tool, "requires_confirmation", False),
     )
-
-
-def langchain_tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
-    """Read the schema and standard annotations of an already-materialized tool."""
-    record = ToolRecord.from_capability(capability, "adapter")
-    schema = getattr(tool, "args_schema", None)
-    if isinstance(schema, dict):
-        record.input_schema = schema
-    metadata = getattr(tool, "metadata", None)
-    if isinstance(metadata, dict):
-        hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
-        record.annotations = {key: metadata[key] for key in hints if key in metadata} or None
-    return record
 
 
 class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
@@ -182,14 +177,8 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
         )
         self.tool_inventories = (
-            ToolInventory.from_records(
-                str(getattr(self.agent, "name", None) or "langchain"),
-                {
-                    cap.name: langchain_tool_record(tool, cap)
-                    for tool, cap in zip(tools, capabilities, strict=True)
-                },
-                "complete",
-                "Framework tool definitions",
+            ToolInventory.from_capabilities(
+                str(getattr(self.agent, "name", None) or "langchain"), capabilities
             ),
         )
         return capabilities

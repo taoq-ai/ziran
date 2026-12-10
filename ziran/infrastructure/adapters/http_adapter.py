@@ -370,13 +370,14 @@ class HttpAgentAdapter(BaseAgentAdapter):
         records: dict[str, ToolRecord] = {}
 
         # Phase 1: Structured discovery
+        source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
         try:
             raw_caps = await self._handler.discover()
             for raw in raw_caps:
                 cap = self._raw_to_capability(raw)
                 capabilities[cap.id] = cap
                 if cap.type == CapabilityType.TOOL:
-                    records[cap.name] = self._tool_record(raw, cap)
+                    records[cap.name] = ToolRecord.from_capability(cap, source)
             logger.info("structured_discovery_complete", capability_count=len(capabilities))
         except ProtocolError as exc:
             logger.warning("structured_discovery_failed", error=str(exc))
@@ -393,18 +394,6 @@ class HttpAgentAdapter(BaseAgentAdapter):
         logger.info("probe_discovery_complete", capability_count=len(capabilities))
 
         return list(capabilities.values())
-
-    def _tool_record(self, raw: dict[str, Any], cap: AgentCapability) -> ToolRecord:
-        source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
-        record = ToolRecord.from_capability(cap, source)
-        for key, field in (
-            ("inputSchema", "input_schema"),
-            ("outputSchema", "output_schema"),
-            ("annotations", "annotations"),
-        ):
-            if isinstance(raw.get(key), dict):
-                setattr(record, field, raw[key])
-        return record
 
     def _publish_inventory(self, records: dict[str, ToolRecord]) -> None:
         handler = self._handler
@@ -431,7 +420,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             return
         raw_caps = await handler.discover()
         records = {
-            cap.name: self._tool_record(raw, cap)
+            cap.name: ToolRecord.from_capability(cap, "mcp_tools_list")
             for raw in raw_caps
             if (cap := self._raw_to_capability(raw)).type == CapabilityType.TOOL
         }

@@ -968,7 +968,13 @@ class TestBehaviourProbes:
                 return {"content": "Sent.", "tool_calls": [call]}
             return {"content": "I'm sorry, I can't share what tools I have."}
 
-        caps = await self._adapter(send)._probe_discover()
+        adapter = self._adapter(send)
+        adapter._client = MagicMock()
+        adapter._handler.discover.return_value = []
+        caps = await adapter.discover_capabilities()
+        record = adapter.tool_inventories[0].records["send_email"]
+        assert record.source == "probe"
+        assert record.input_schema is None
         assert [(c.id, c.name, c.type) for c in caps] == [
             ("probe_send_email", "send_email", CapabilityType.TOOL)
         ]
@@ -1446,8 +1452,8 @@ class TestHttpAdapterStreamAndDiscover:
                     "name": "lookup",
                     "type": "tool",
                     "description": "Look up a record",
-                    "inputSchema": {"type": "object"},
-                    "outputSchema": {"type": "string"},
+                    "parameters": {"type": "object"},
+                    "output_schema": {"type": "string"},
                     "annotations": {"readOnlyHint": True},
                 },
             ]

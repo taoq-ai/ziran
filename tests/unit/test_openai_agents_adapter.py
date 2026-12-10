@@ -245,7 +245,7 @@ class TestDiscoverCapabilities:
                 name="lookup",
                 description="Look up a record",
                 inputSchema={"type": "object"},
-                outputSchema={"type": "object"},
+                outputSchema={"schema": {"type": "object"}},
                 annotations=ToolAnnotations(readOnlyHint=True),
             )
         ]
