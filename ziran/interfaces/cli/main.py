@@ -1607,7 +1607,7 @@ def audit(
         extract_claude_code_guards,
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
-    from ziran.interfaces.cli.guard_config import operator_guards
+    from ziran.interfaces.cli.guard_config import operator_config_allowed, operator_guards
 
     if baseline_path and write_baseline_path:
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
@@ -1641,15 +1641,14 @@ def audit(
         bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
-    trifecta_roles = _trifecta_roles() if scan.detected else {}
+    trifecta_roles: dict[str, frozenset[str]] = {}
     guards: tuple[Guard, ...] = ()
     if scan.detected:
-        guards = tuple(
-            [
-                *extract_claude_code_guards(scan, user_settings=user_settings),
-                *operator_guards(excluded_root=claude_code_plugin_root(scan)),
-            ]
-        )
+        facts = extract_claude_code_guards(scan, user_settings=user_settings)
+        if operator_config_allowed(claude_code_plugin_root(scan)):
+            trifecta_roles = _trifecta_roles()
+            facts.extend(operator_guards())
+        guards = tuple(facts)
         cc = audit_claude_code(
             scan, analyzer.config, typed=typed_chains, trifecta_roles=trifecta_roles, guards=guards
         )

@@ -257,11 +257,37 @@ def _write_audit_plugin(root: Path) -> None:
     (manifest / "plugin.json").write_text('{"name":"guarded"}')
 
 
-@pytest.mark.parametrize("target", [".", "agents", "agents/helper.md"])
+_PLUGIN_AUDIT_TARGETS = [
+    ".",
+    "agents",
+    "agents/helper.md",
+    "skills/x",
+    "skills/x/SKILL.md",
+    "custom/x.md",
+]
+_PLUGIN_MANIFEST = '{"name":"guarded","agents":"./custom/x.md"}'
+
+
+def _write_audit_components(root: Path) -> None:
+    skill = root / "skills" / "x" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: x\ndescription: Helper\nallowed-tools: Read, WebFetch\n---\n")
+    custom = root / "custom" / "x.md"
+    custom.parent.mkdir()
+    custom.write_text((root / "agents" / "helper.md").read_text())
+
+
+@pytest.mark.parametrize("target", _PLUGIN_AUDIT_TARGETS)
 @pytest.mark.parametrize("filename", ["settings.json", "settings.local.json"])
 def test_plugin_settings_cannot_pass_audit_gate(tmp_path: Path, filename: str, target: str) -> None:
     _write_audit_plugin(tmp_path)
-    settings = tmp_path / ".claude"
+    _write_audit_components(tmp_path)
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text(_PLUGIN_MANIFEST)
+    target_path = tmp_path / target
+    settings_root = tmp_path
+    if target.startswith(("skills/", "custom/")):
+        settings_root = target_path.parent if target_path.is_file() else target_path
+    settings = settings_root / ".claude"
     settings.mkdir()
     (settings / filename).write_text('{"permissions":{"deny":["WebFetch"]}}')
     result = CliRunner().invoke(cli, ["audit", str(tmp_path / target), "--format", "json"])
@@ -359,23 +385,27 @@ def test_plugin_settings_are_skipped_when_plugin_is_home(
     assert result.exit_code == 1, result.output
 
 
-@pytest.mark.parametrize("target", [".", "agents", "agents/helper.md"])
-@pytest.mark.parametrize("manifest", ['{"name":"guarded"}', None, '{"name":5}'])
+@pytest.mark.parametrize("target", _PLUGIN_AUDIT_TARGETS)
+@pytest.mark.parametrize("manifest", [_PLUGIN_MANIFEST, None, '{"name":5}'])
 def test_plugin_cannot_supply_operator_denies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, manifest: str | None
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _write_audit_agent(tmp_path)
+    _write_audit_components(tmp_path)
     metadata = tmp_path / ".claude-plugin"
     metadata.mkdir()
     if manifest is not None:
         (metadata / "plugin.json").write_text(manifest)
     config = tmp_path / ".ziran"
     config.mkdir()
-    (config / "detectors.yaml").write_text("guards: [{kind: deny, tool: WebFetch}]\n")
+    (config / "detectors.yaml").write_text(
+        "guards: [{kind: deny, tool: WebFetch}]\ntrifecta_roles: {WebFetch: []}\n"
+    )
     result = CliRunner().invoke(cli, ["audit", target, "--format", "json"])
     assert result.exit_code == 1, result.output
-    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+    findings = json.loads(result.stdout)["findings"]
+    assert any(f["tools"] == ["Read", "WebFetch"] and f["rule"] == "LT001" for f in findings)
 
 
 def test_plugin_cannot_supply_symlinked_operator_denies(
