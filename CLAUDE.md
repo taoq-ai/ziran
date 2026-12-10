@@ -26,11 +26,11 @@ All non-trivial features, refactors, and bug fixes MUST follow spec-driven devel
 
 1. `/speckit.specify` — Create feature spec (what and why)
 2. `/speckit.clarify` — Resolve ambiguities (if needed)
-3. `/speckit.plan` — Design implementation (how)
+3. `/speckit-plan` — Design implementation (how) with the repository's Claude skill
 4. `/speckit.tasks` — Generate ordered work breakdown
 5. `/speckit.implement` — Execute tasks phase by phase
 
-Keep feature-specific decisions in the plan. During planning, skip the agent context update and leave `CLAUDE.md` and `AGENTS.md` alone.
+Keep feature-specific decisions in the plan and leave `CLAUDE.md` and `AGENTS.md` alone. Use the repository skill for planning if your Spec Kit installation also offers the older `/speckit.plan` command.
 
 ### Additional commands
 

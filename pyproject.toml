@@ -136,6 +136,7 @@ test = [
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
     "respx>=0.21,<1",
+    "markdown>=3.8,<4",
     # The promptfoo live-server integration test serves examples/15 (spec 083: no ui extra now).
     "fastapi>=0.115,<1",
     "uvicorn>=0.27,<1",

@@ -77,6 +77,13 @@ ziran-results.sarif
 .ziran/scan_cache/
 .ziran/trace_cache/
 .claude/
+!/.claude/
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/speckit-plan/
+/.claude/skills/speckit-plan/*
+!/.claude/skills/speckit-plan/SKILL.md
 
 # Hybrid request files hold rendered benchmark or user text (spec 064)
 *.requests.jsonl
