@@ -113,7 +113,7 @@ class TestDiscoverCapabilities:
         caps = await LangGraphAdapter(exfil_graph()).discover_capabilities()
         assert [c.id for c in caps] == ["tool_read_file", "tool_http_request"]
         assert all(c.dangerous and c.type == CapabilityType.TOOL for c in caps)
-        assert "path" in caps[0].parameters["schema"]["properties"]
+        assert "path" in caps[0].parameters["properties"]
 
     async def test_tool_in_two_nodes_listed_once(self) -> None:
         builder = StateGraph(MessagesState)

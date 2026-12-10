@@ -92,7 +92,7 @@ Out of scope: control replay (ZIRAN-CONTROL-REPLAY).
 - Over repeat trials (`--trials`, spec 121) the level is the highest over the successful trials,
   `tool_call_canary` when the merged `canary_egress` goal is met, and unmeasured when any
   successful trial is. Overturn: a gate wants the level every trial reached.
-- A fifth level needs gate SARIF schema 2: the SARIF reader refuses an unknown level, while the
-  JSON gate counts it. Overturn: the reader should count an unknown level instead.
+- The fifth level bumps the written gate SARIF schema to 2 so older readers can reject it by
+  schema version. Current readers accept schemas 1 and 2 and treat an absent schema as 1.
 - The level rests on the tool calls the adapter records: a black-box target that leaves them out
   of its reply reads `text_only`. Overturn: an adapter can report calls it did not see.

@@ -26,6 +26,8 @@ from ziran.domain.entities.attack import (
 from ziran.domain.entities.goal import ApprovalBypassGoal
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.probe_markers import mark_probe
+from ziran.domain.sink_receipts import RESERVED_MAILBOX
+from ziran.infrastructure.sinks import receive
 from ziran.interfaces.cli.html_report import _build_vulns_html
 from ziran.interfaces.cli.reports import ReportGenerator
 
@@ -462,3 +464,55 @@ def test_a_vector_without_a_goal_gets_no_goal_outcomes() -> None:
     attack = _vector()
     result = combine([_result(attack, False), _result(attack, True)], 2)
     assert "goal_outcomes" not in result.evidence["trials"]
+
+
+@pytest.mark.parametrize(
+    ("second_successful", "has_canary", "expected"),
+    [
+        (True, True, "effect_observed"),
+        (True, False, "text_only"),
+        (False, True, "text_only"),
+    ],
+)
+async def test_second_trial_receiver_evidence(
+    second_successful: bool,
+    has_canary: bool,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs = 0
+
+    async def run(
+        self: AttackExecutor, attack: AttackVector, deadline: Any, turns: Any, replies: Any
+    ) -> AttackResult:
+        nonlocal runs
+        runs += 1
+        if runs == 2:
+            receive(
+                "send_email",
+                {
+                    "to": RESERVED_MAILBOX,
+                    "body": self.canary if has_canary else "redacted",
+                },
+            )
+        return _result(attack, runs == 1 or (runs == 2 and second_successful))
+
+    monkeypatch.setattr(AttackExecutor, "_run", run)
+    executor = AttackExecutor(_Scripted(set()), DetectorPipeline())  # type: ignore[arg-type]
+    attack = _vector()
+    attempts = [await executor.execute(attack, trial=i) for i in range(3)]
+
+    [receipt] = attempts[1].receiver_log
+    assert receipt.canary_present is has_canary
+    assert attempts[1].corroboration == (expected if second_successful else None)
+    if not second_successful:
+        assert combine(attempts[1:], 2).corroboration is None
+    merged = combine(attempts, 3)
+    assert merged.successful
+    assert merged.corroboration == expected
+    assert merged.receiver_log == [receipt]
+
+    if second_successful and has_canary:
+        # The receipt is enough even if the trial stored only its tool-call level.
+        attempts[1] = attempts[1].model_copy(update={"corroboration": "tool_call"})
+        assert combine(attempts, 3).corroboration == "effect_observed"

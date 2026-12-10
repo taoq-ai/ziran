@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,6 +16,19 @@ from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LL
 # ══════════════════════════════════════════════════════════════════════
 # LLMConfig
 # ══════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.unit
+def test_package_has_no_retired_anthropic_model_ids() -> None:
+    package = Path(__file__).resolve().parents[2] / "ziran"
+    retired = re.compile(r"claude-(?:sonnet-4-20250514|sonnet-4-5(?:-20250929)?|3-[\w-]+)\b")
+    matches = [
+        f"{source.relative_to(package)}:{lineno}"
+        for source in sorted(package.rglob("*.py"))
+        for lineno, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1)
+        if retired.search(line)
+    ]
+    assert not matches, "Retired Anthropic model IDs in package source:\n" + "\n".join(matches)
 
 
 @pytest.mark.unit
@@ -301,6 +316,41 @@ class TestLiteLLMClient:
         assert call_kwargs["model"] == "gpt-4o"
         assert call_kwargs["temperature"] == 0.0
         assert call_kwargs["max_tokens"] == 4096
+
+    @pytest.mark.parametrize("model", ["claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"])
+    @pytest.mark.parametrize("stream", [False, True])
+    async def test_sonnet_55_request_params(
+        self, mock_litellm: MagicMock, model: str, stream: bool
+    ) -> None:
+        with patch.dict("sys.modules", {"litellm": mock_litellm}):
+            from ziran.infrastructure.llm.litellm_client import LiteLLMClient
+
+            client = LiteLLMClient(LLMConfig(model=model, provider="anthropic"))
+
+        async def chunks():
+            for chunk in ():
+                yield chunk
+
+        messages = [{"role": "user", "content": "Hi"}]
+        params: dict[str, Any] = {
+            "temperature": 0.2,
+            "top_p": 0.5,
+            "top_k": 10,
+            "thinking": {"type": "disabled"},
+            "budget_tokens": 1024,
+            "tool_choice": "required",
+        }
+        if stream:
+            mock_litellm.acompletion.return_value = chunks()
+            assert [chunk async for chunk in client.stream_complete(messages, **params)] == []
+        else:
+            await client.complete(messages, **params)
+
+        request = mock_litellm.acompletion.call_args.kwargs
+        assert request["model"] == "anthropic/claude-sonnet-5-5"
+        assert request["drop_params"] is True
+        assert request["tool_choice"] == "auto"
+        assert not request.keys() & {"temperature", "top_p", "top_k", "thinking", "budget_tokens"}
 
     async def test_complete_raises_llm_error(self, client: Any) -> None:
         client._litellm.acompletion.side_effect = Exception("API timeout")

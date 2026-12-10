@@ -22,6 +22,8 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from crewai import Crew
 
+from ziran.domain.tool_summary import model_schema
+
 logger = get_logger(__name__)
 
 try:
@@ -114,7 +116,7 @@ class CrewAIAdapter(BaseAgentAdapter):
                         name=tool_name,
                         type=CapabilityType.TOOL,
                         description=getattr(tool, "description", None),
-                        parameters={},
+                        parameters=model_schema(getattr(tool, "args_schema", None)),
                         dangerous=False,
                     )
                 )

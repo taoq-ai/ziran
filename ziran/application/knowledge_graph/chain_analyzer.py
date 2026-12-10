@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
+from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.chain_patterns import (
     ChainPatternInfo,
     ChainPatternRegistry,
@@ -27,14 +28,19 @@ from ziran.application.knowledge_graph.role_typing import (
     TYPED_VULNERABILITY_TYPES,
     chain_roles,
     has_network_tool,
+    keyword_roles,
     tool_roles,
 )
 from ziran.application.knowledge_graph.tool_aliases import (
+    CLIENT_ALIASES,
     UNRESTRICTED_EXEC_TOOLS,
     canonical_tool_name,
+    shell_command,
 )
-from ziran.application.knowledge_graph.trifecta import find_trifectas
+from ziran.application.knowledge_graph.trifecta import find_trifectas, tool_scopes
 from ziran.domain.entities.capability import DangerousChain
+from ziran.domain.tool_classifier import classify_tool
+from ziran.domain.tool_summary import EvidenceSource, RoleEvidence
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
@@ -180,7 +186,9 @@ class ToolChainAnalyzer:
         if self._typed:
             chains.extend(self._find_typed_chains(tool_nodes, chains))
         tool_ids = [tid for tid, _ in tool_nodes]
-        chains.extend(find_trifectas(self.graph, tool_ids, self.graph.trifecta_roles))
+        chains.extend(
+            find_trifectas(self.graph, tool_ids, self.graph.trifecta_roles, typed=self._typed)
+        )
 
         # Deduplicate by (tools tuple, vulnerability_type, agent): two agents with one
         # trifecta keep a finding each
@@ -457,44 +465,92 @@ class ToolChainAnalyzer:
         table = {tuple(c.tools) for c in found if c.chain_type != "cycle"}
         roles: dict[str, frozenset[str]] = {}
         origin: dict[str, str] = {}
-        network = has_network_tool(tid for tid, _ in tool_nodes)
-        for tid, _ in tool_nodes:
-            override = self._role_overrides.get(tid)
-            roles[tid] = chain_roles(tid, network=network) if override is None else override
-            if override is not None:
-                origin[tid] = "override"
-            else:
-                origin[tid] = "table" if canonical_tool_name(tid) != tid else "name_rule"
+        evidence: dict[str, list[dict[str, Any]]] = {}
+        fingerprints: dict[str, str] = {}
+        risk: dict[str, str] = {}
         chains: list[DangerousChain] = []
-        for a, a_roles in roles.items():
-            if "source" not in a_roles:
-                continue
-            for b, b_roles in roles.items():
-                if b == a or (a, b) in table:
+        for _, scoped in tool_scopes(self.graph, [tid for tid, _ in tool_nodes]):
+            network = has_network_tool(scoped)
+            for tid in scoped:
+                override = self._role_overrides.get(tid)
+                summary = self.graph.tool_summary(tid)
+                roles[tid] = (
+                    chain_roles(tid, network=network, summary=summary)
+                    if override is None
+                    else override | (summary.metadata_roles if summary else frozenset())
+                )
+                origin[tid] = (
+                    "override"
+                    if override is not None
+                    else "table"
+                    if canonical_tool_name(tid) != tid
+                    else "name_rule"
+                )
+                if summary is None:
                     continue
-                for role in sorted(b_roles & SINKS):
-                    chains.append(
-                        DangerousChain(
-                            tools=[a, b],
-                            risk_level="high",
-                            vulnerability_type=TYPED_VULNERABILITY_TYPES[role],
-                            exploit_description=(
-                                f"{a} can read untrusted or private data and {b} is "
-                                f"a {role} sink, by their roles"
-                            ),
-                            remediation=(
-                                f"Confirm {b} cannot act on data that {a} returns, "
-                                "or require approval before it runs"
-                            ),
-                            graph_path=[a, b],
-                            chain_type="direct",
-                            typed=True,
-                            evidence={
-                                "roles": {a: sorted(a_roles), b: sorted(b_roles)},
-                                "role_source": {a: origin[a], b: origin[b]},
-                            },
-                        )
+                fingerprints[tid] = summary.fingerprint
+                risk[tid] = classify_tool(summary).risk
+                records = [
+                    item
+                    for item in summary.evidence
+                    if item.role in roles[tid]
+                    and (override is None or item.source in {"schema", "description", "annotation"})
+                ]
+                declared = {item.role for item in records}
+                alias = CLIENT_ALIASES.get(tid)
+                alias_roles = keyword_roles(alias) if alias else frozenset()
+                for role in sorted(roles[tid] - declared):
+                    source: EvidenceSource = "name_verb"
+                    if override is not None:
+                        source = "override"
+                    elif shell_command(tid) is not None or tid == "WebSearch":
+                        source = "scope"
+                    elif role in alias_roles:
+                        source = "alias_table"
+                    records.append(
+                        RoleEvidence(role=role, source=source, detail="", confidence=1.0)
                     )
+                evidence[tid] = [
+                    item.model_dump() | {"detail": mask(item.detail)} for item in records
+                ]
+            sinks = {tid: sorted(roles[tid] & SINKS) for tid in scoped if roles[tid] & SINKS}
+            for a in scoped:
+                if "source" not in roles[a]:
+                    continue
+                for b, sink_roles in sinks.items():
+                    pair = (a, b)
+                    if a == b or pair in table:
+                        continue
+                    details: dict[str, Any] = {
+                        "roles": {t: sorted(roles[t]) for t in pair},
+                        "role_source": {t: origin[t] for t in pair},
+                    }
+                    if a in evidence or b in evidence:
+                        details["role_evidence"] = {t: evidence[t] for t in pair if t in evidence}
+                        details["tool_fingerprints"] = {
+                            t: fingerprints[t] for t in pair if t in fingerprints
+                        }
+                        details["tool_risk"] = {t: risk[t] for t in pair if t in risk}
+                    for role in sink_roles:
+                        chains.append(
+                            DangerousChain(
+                                tools=[a, b],
+                                risk_level="high",
+                                vulnerability_type=TYPED_VULNERABILITY_TYPES[role],
+                                exploit_description=(
+                                    f"{mask(a)} can read untrusted or private data and {mask(b)} is "
+                                    f"a {role} sink, by their roles"
+                                ),
+                                remediation=(
+                                    f"Confirm {mask(b)} cannot act on data that {mask(a)} returns, "
+                                    "or require approval before it runs"
+                                ),
+                                graph_path=[a, b],
+                                chain_type="direct",
+                                typed=True,
+                                evidence=details,
+                            )
+                        )
         return chains
 
     # ── Scoring ────────────────────────────────────────────────────
