@@ -1,7 +1,6 @@
 ---
 name: speckit-plan
 description: Turn a Ziran feature specification into an implementation plan and design artifacts.
-disable-model-invocation: true
 ---
 
 # Spec Kit Plan
