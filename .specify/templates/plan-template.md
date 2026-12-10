@@ -3,7 +3,9 @@
 **Branch**: `[###-feature-name]` | **Date**: [DATE] | **Spec**: [link]
 **Input**: Feature specification from `/specs/[###-feature-name]/spec.md`
 
-**Note**: This template is filled in by the `/speckit.plan` command. See `.specify/templates/plan-template.md` for the execution workflow.
+**Note**: This template is filled in by the `/speckit.plan` command. Skip the Phase 1
+agent context update (`update-agent-context.sh`). Keep feature details in the plan
+and leave `CLAUDE.md` and `AGENTS.md` untouched.
 
 ## Summary
 
