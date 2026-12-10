@@ -1,5 +1,10 @@
 # Adaptive attackers for LLM agents: lesson memory, organisation context and manipulation techniques
 
+!!! note "Design note"
+
+    This note explores proposed designs. For shipped behaviour, see the
+    [how-to guides](../guides/scanning-agents.md).
+
 Research note, December 2026. Scope: three additions to ziran's attack engine. The first is an attacker that keeps lessons across runs. The second is an organisation profile (roles, data classes, workflows, approval rules) that the attack planner uses to choose goals. The third is a technique taxonomy that covers persuasion, social engineering and elicitation, since a deployed agent usually plays a role. For each, the note asks what has been measured, on what kind of target, and what ziran should build.
 
 This note builds on the two earlier research notes, [`red-teaming.md`](red-teaming.md) and [`detection-redesign.md`](detection-redesign.md), and on the roadmap issues #668 to #688. It does not repeat them. A third companion note, [`network-level.md`](network-level.md), covers network observation and network oracles. Where an earlier note already gives a number, this note cites the note.
