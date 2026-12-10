@@ -150,7 +150,7 @@ class TestRunProperties:
         assert props["final_trust_score"] == 0.42
         assert props["success"] is True
         assert props["critical_paths"] == [["x", "v1"], ["y", "a", "b"], [], ["a", "b"]]
-        assert (props["schema"], props["attack_count"]) == (1, 5)
+        assert (props["schema"], props["attack_count"]) == (2, 5)
 
     def test_each_result_carries_its_severity(self) -> None:
         rows = generate_sarif(_mixed())["runs"][0]["results"]
@@ -220,7 +220,7 @@ class TestGateParity:
         result = _campaign().model_copy(update={"phases_executed": rows})
         assert _round_trip(result).all_vulnerabilities == ["v1", "v2"]
 
-    def test_schema_defaults_to_1(self) -> None:
+    def test_schema_defaults_to_2(self) -> None:
         doc = generate_sarif(_mixed())
         del doc["runs"][0]["properties"]["ziran"]["schema"]
         assert campaign_from_sarif(doc).final_trust_score == 0.42
@@ -330,13 +330,26 @@ class TestCiCommand:
         assert "--policy skipped" in out.output
         assert "policy evaluation failed" not in out.output
 
-    def test_unknown_schema_refused(self, ci_env: Path) -> None:
+    @pytest.mark.parametrize("schema", [1, None], ids=["schema-1", "schema-absent"])
+    def test_legacy_schema_accepted(self, ci_env: Path, schema: int | None) -> None:
+        doc = generate_sarif(_campaign().model_copy(update={"final_trust_score": 1.0}))
+        gate_inputs = doc["runs"][0]["properties"]["ziran"]
+        if schema is None:
+            del gate_inputs["schema"]
+        else:
+            gate_inputs["schema"] = schema
+        (ci_env / "s.sarif").write_text(json.dumps(doc))
+        out = _ci("s.sarif")
+        assert out.exit_code == 0, out.output
+
+    def test_schema_3_refused(self, ci_env: Path) -> None:
         doc = generate_sarif(_campaign())
-        doc["runs"][0]["properties"]["ziran"]["schema"] = 2
+        doc["runs"][0]["properties"]["ziran"]["schema"] = 3
         (ci_env / "s.sarif").write_text(json.dumps(doc))
         out = _ci("s.sarif")
         assert out.exit_code == 1
-        assert "schema 2" in out.output
+        assert "unsupported ziran SARIF schema 3" in out.output
+        assert "this ziran reads 1 to 2" in out.output
 
     def test_wrong_type_names_the_array(self, ci_env: Path) -> None:
         doc = generate_sarif(_mixed())

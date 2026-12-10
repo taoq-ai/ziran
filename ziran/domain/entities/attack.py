@@ -22,6 +22,7 @@ from pydantic import (
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.sink_receipts import SinkReceipt
 
 
 class TokenUsage(BaseModel):
@@ -1093,15 +1094,18 @@ class ProbeMarker(BaseModel):
 
 #: How strongly a finding is backed (spec 162): reply text only, a tool call, or a tool call
 #: plus the scan's canary in a sink call's arguments or a state change (a sink-role call).
-Corroboration = Literal["text_only", "tool_call", "tool_call_canary", "tool_call_state"]
-#: The levels a gate can require; a canary and a state change share the top one.
-MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary"]
+Corroboration = Literal[
+    "text_only", "tool_call", "tool_call_canary", "tool_call_state", "effect_observed"
+]
+#: The corroboration floors a gate can require.
+MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary", "effect_observed"]
 #: A canary and a state change are one level: a tool call plus either.
 CORROBORATION_RANK: dict[str, int] = {
     "text_only": 0,
     "tool_call": 1,
     "tool_call_canary": 2,
     "tool_call_state": 2,
+    "effect_observed": 3,
 }
 
 
@@ -1174,6 +1178,10 @@ class AttackResult(BaseModel):
     probe_markers: list[ProbeMarker] = Field(
         default_factory=list,
         description="One marker per request when the target sets ``probe_markers`` (spec 117)",
+    )
+    receiver_log: list[SinkReceipt] = Field(
+        default_factory=list,
+        description="Sandbox receiver receipts from every trial, including failed trials.",
     )
     corroboration: Corroboration | None = Field(
         default=None,

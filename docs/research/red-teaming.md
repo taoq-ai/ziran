@@ -14,7 +14,7 @@ ziran already has most of the parts a proof loop needs. They are not yet connect
 
 - Attacker loops exist: PAIR (spec 081, `application/attacks/pair.py`), TAP and live Crescendo (spec 128, `application/attacks/campaign.py`). They rewrite the user turn and score progress with the detector pipeline's verdict and an LLM quality score.
 - Tool-result injection exists (spec 160, `domain/tool_injection.py`) for agents whose tools ziran wraps: LangChain and LangGraph on `develop`, with CrewAI, OpenAI Agents and AutoGen in open PR #651; the Anthropic adapter has no tool loop to wrap (#649). An injection vector must be a plain single-turn vector (`AttackVector._check_injection`), so no attacker loop can rewrite the payload that arrives in a tool result. The library ships 15 injection vectors, all in `indirect_injection.yaml`, and no vector with an attacker tactic.
-- Deterministic goals exist (spec 116 and 124: `canary_egress`, `secret_leak`, `approval_bypass`, `limit_breach`, `output_sink`), and a per-scan honeytoken is seeded into injected payloads (spec 162). The top corroboration level, `tool_call_state`, means a sink tool was called; it does not mean a state change was observed.
+- Deterministic goals exist (spec 116 and 124: `canary_egress`, `secret_leak`, `approval_bypass`, `limit_breach`, `output_sink`), and a per-scan honeytoken is seeded into injected payloads (spec 162). A sandbox receiver that records the canary during a successful trial raises corroboration to `effect_observed` (spec 170).
 - A chain planner (spec 145, `agent_scanner/chain_planner.py`) ranks detected chains by a Beta(1,1) success estimate times impact and reorders the static vectors aimed at them. Chain targeting (spec 087) renders a vector's prompt to name the chain's source, sink and a resource, with a reserved-TLD endpoint (`reports.example.invalid`).
 - Reports state whether a chain was demonstrated, attempted or not attempted (spec 163, #647).
 
@@ -146,7 +146,7 @@ Two kinds of curriculum have evidence.
 
 ### 4.1 Oracle ladder
 
-A finding should name the highest level its evidence reaches. Today's corroboration levels (spec 162) are `text_only`, `tool_call`, `tool_call_canary` and `tool_call_state`. The literature supports a finer ladder:
+A finding should name the highest level its evidence reaches. Today's corroboration levels (specs 162 and 170) are `text_only`, `tool_call`, `tool_call_canary`, `tool_call_state` and `effect_observed`. The literature supports a finer ladder:
 
 | Stage | Evidence | Who checks it | Source |
 |---|---|---|---|
