@@ -260,7 +260,7 @@ def test_scan_cli_reports_typed_chain(
 
     mock_adapter._capabilities = [
         capability("read_file"),
-        capability("notify_team", CHANNEL),
+        capability("opaque_sink", CHANNEL),
     ]
     monkeypatch.setattr(
         "ziran.interfaces.cli.main.load_agent_adapter", Mock(return_value=mock_adapter)
@@ -286,12 +286,14 @@ def test_scan_cli_reports_typed_chain(
     )
     assert result.exit_code == 0, result.output
     (report,) = output_dir.glob("*_report.json")
-    chains = json.loads(report.read_text())["dangerous_tool_chains"]
+    data = json.loads(report.read_text())
+    chains = data["dangerous_tool_chains"]
     chain = next(item for item in chains if item["vulnerability_type"] == "typed_data_exfiltration")
-    assert chain["tools"] == ["read_file", "notify_team"]
+    assert chain["tools"] == ["read_file", "opaque_sink"]
+    assert "opaque_sink" in data["blast_radius"]["opaque_sink"]["reachable"]["egress"]
     assert any(
         item["source"] == "schema" and item["detail"] == "channel"
-        for item in chain["evidence"]["role_evidence"]["notify_team"]
+        for item in chain["evidence"]["role_evidence"]["opaque_sink"]
     )
 
 
@@ -334,6 +336,14 @@ def test_mcp_annotation_evidence(hint: str, role: str, value: object, expected: 
     )
 
 
+def test_path_evidence_from_field_description() -> None:
+    schema = {"properties": {"target": {"type": "string", "description": "Filesystem path"}}}
+    summary = summarize_tool(capability("opaque", schema))
+    assert any(
+        (e.role, e.source, e.detail) == ("source", "schema", "target") for e in summary.evidence
+    )
+
+
 def test_trifecta_uses_summary_legs() -> None:
     from ziran.application.knowledge_graph.trifecta import tool_legs
 
@@ -341,6 +351,22 @@ def test_trifecta_uses_summary_legs() -> None:
     sink = summarize_tool(capability("opaque", CHANNEL))
     assert "private_data" in tool_legs("opaque", summary=source)
     assert "egress" in tool_legs("opaque", summary=sink)
+
+
+def test_chain_analyzer_reports_schema_trifecta() -> None:
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    graph = AttackKnowledgeGraph()
+    path = {"properties": {"path": {"type": "string"}}}
+    graph.add_capability("opaque_p", capability("opaque_p", path))
+    graph.add_capability("web_search", capability("web_search"))
+    graph.add_capability("opaque_c", capability("opaque_c", CHANNEL))
+
+    assert any(
+        chain.vulnerability_type == "lethal_trifecta"
+        and set(chain.tools) == {"opaque_p", "web_search", "opaque_c"}
+        for chain in ToolChainAnalyzer(graph, typed=True).analyze()
+    )
 
 
 def test_blast_radius_uses_summary_sink() -> None:
@@ -370,6 +396,29 @@ def test_chain_override_keeps_metadata_roles() -> None:
         "typed_untrusted_execution",
         "typed_data_exfiltration",
     }
+
+    execution = next(c for c in chains if c.vulnerability_type == "typed_untrusted_execution")
+    assert any(
+        item["role"] == "exec" and item["source"] == "override"
+        for item in execution.evidence["role_evidence"]["route"]
+    )
+
+
+def test_trace_analyzer_reports_schema_trifecta() -> None:
+    from unittest.mock import Mock
+
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+
+    path = {"properties": {"path": {"type": "string"}}}
+    inventory = [capability("opaque_p", path), capability("relay", CHANNEL)]
+    calls = ["opaque_p", "web_search", "relay"]
+    result = AnalyzerService(
+        Mock(), typed_chains=True, tool_capabilities=inventory
+    ).analyze_sessions([trace_session(calls)])
+    assert any(
+        chain["vulnerability_type"] == "lethal_trifecta" and set(chain["tools"]) == set(calls)
+        for chain in result.dangerous_tool_chains
+    )
 
 
 @pytest.mark.parametrize(
@@ -546,7 +595,13 @@ def test_name_evidence_provenance(name: str, source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("sink", "source"), [("WebSearch", "scope"), ("create_issue", "name_verb"), ("Bash", "scope")]
+    ("sink", "source"),
+    [
+        ("WebSearch", "scope"),
+        ("create_issue", "name_verb"),
+        ("Bash", "scope"),
+        ("fetch", "alias_table"),
+    ],
 )
 def test_chain_evidence_keeps_provenance_and_joinable_keys(sink: str, source: str) -> None:
     from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
