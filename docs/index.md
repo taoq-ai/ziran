@@ -83,6 +83,7 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 
 - :rocket: [Getting Started](getting-started.md) -- Your first scan in 5 minutes
 - :brain: [Concepts](concepts/architecture.md) -- Understand how ZIRAN works
+- [Red teaming with ziran](concepts/red-teaming.md) -- Set rules of engagement and review campaign evidence
 - :people_holding_hands: [Multi-Agent Scanning](concepts/multi-agent.md) -- Test coordinated agent systems
 - :zap: [Streaming](concepts/streaming.md) -- Real-time attack monitoring
 - :dart: [Adaptive Campaigns](concepts/adaptive-campaigns.md) -- Intelligent attack strategies

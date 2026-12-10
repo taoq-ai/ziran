@@ -52,6 +52,7 @@ nav:
   - Home: index.md
   - Getting Started: getting-started.md
   - Concepts:
+    - Red teaming: concepts/red-teaming.md
     - Trust Exploitation: concepts/romance-scan.md
     - Knowledge Graph: concepts/knowledge-graph.md
     - Tool Chain Analysis: concepts/tool-chains.md
@@ -68,6 +69,8 @@ nav:
     - Browser Scanning: concepts/browser-scanning.md
     - Agent Security Landscape: concepts/agent-security-landscape.md
   - Guides:
+    - Red teaming:
+      - Red-team walkthrough: guides/red-team-walkthrough.md
     - Scanning Agents: guides/scanning-agents.md
     - Remote Agents: guides/remote-agents.md
     - Browser Agents: guides/browser-agents.md
