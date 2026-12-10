@@ -235,16 +235,29 @@ def _sandbox(fields: list[tuple[str, dict[str, Node], Node | None]]) -> list[Gua
     return facts
 
 
-def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
-    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
+def _settings_root(scan: ClaudeCodeScan) -> Path:
     root = Path(scan.root)
+    if scan.plugin is not None or (root / ".claude-plugin").is_dir():
+        return root
     if root.is_file():
         root = root.parent
-    plugin_root = root if scan.plugin is not None else None
     if root.name in {"agents", "skills"}:
         root = root.parent
     if root.name == ".claude":
         root = root.parent
+    return root
+
+
+def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
+    """Find the plugin boundary even when the target is a component or lacks a manifest."""
+    root = _settings_root(scan)
+    return root if scan.plugin is not None or (root / ".claude-plugin").is_dir() else None
+
+
+def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
+    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
+    root = _settings_root(scan)
+    plugin_root = claude_code_plugin_root(scan)
     project = root / ".claude"
     # A plugin's project settings do not govern installations of that plugin.
     files = (

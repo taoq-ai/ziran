@@ -1602,7 +1602,10 @@ def audit(
         apply_baseline,
         build_baseline,
     )
-    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+    from ziran.infrastructure.config.claude_code_guards import (
+        claude_code_plugin_root,
+        extract_claude_code_guards,
+    )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
     from ziran.interfaces.cli.guard_config import operator_guards
 
@@ -1644,9 +1647,7 @@ def audit(
         guards = tuple(
             [
                 *extract_claude_code_guards(scan, user_settings=user_settings),
-                *operator_guards(
-                    excluded_root=Path(scan.root) if scan.plugin is not None else None
-                ),
+                *operator_guards(excluded_root=claude_code_plugin_root(scan)),
             ]
         )
         cc = audit_claude_code(

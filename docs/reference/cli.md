@@ -110,7 +110,10 @@ properties. The strength of a guardrail is unknown.
 
 `ziran audit` reads the scanned project's `.claude/settings.json` and
 `.claude/settings.local.json`. For plugin audits, settings and operator guards
-inside the plugin root are excluded. Pass `--user-settings` to also include
+inside the plugin root are excluded, including when auditing the plugin's
+`agents/` directory or an individual agent file. A `.claude-plugin/` directory
+marks the root even when the manifest is missing or invalid.
+Pass `--user-settings` to also include
 `~/.claude/settings.json`. Claude Code's sandbox prompts for destinations
 outside `allowedDomains` and blocks its `deniedDomains` on sandboxed calls.
 The audit records hook matchers and their provenance.

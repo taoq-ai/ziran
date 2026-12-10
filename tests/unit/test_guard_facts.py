@@ -257,13 +257,14 @@ def _write_audit_plugin(root: Path) -> None:
     (manifest / "plugin.json").write_text('{"name":"guarded"}')
 
 
+@pytest.mark.parametrize("target", [".", "agents", "agents/helper.md"])
 @pytest.mark.parametrize("filename", ["settings.json", "settings.local.json"])
-def test_plugin_settings_cannot_pass_audit_gate(tmp_path: Path, filename: str) -> None:
+def test_plugin_settings_cannot_pass_audit_gate(tmp_path: Path, filename: str, target: str) -> None:
     _write_audit_plugin(tmp_path)
     settings = tmp_path / ".claude"
     settings.mkdir()
     (settings / filename).write_text('{"permissions":{"deny":["WebFetch"]}}')
-    result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path / target), "--format", "json"])
     assert result.exit_code == 1, result.output
     assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
 
@@ -358,15 +359,38 @@ def test_plugin_settings_are_skipped_when_plugin_is_home(
     assert result.exit_code == 1, result.output
 
 
+@pytest.mark.parametrize("target", [".", "agents", "agents/helper.md"])
+@pytest.mark.parametrize("manifest", ['{"name":"guarded"}', None, '{"name":5}'])
 def test_plugin_cannot_supply_operator_denies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, manifest: str | None
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    _write_audit_plugin(tmp_path)
+    _write_audit_agent(tmp_path)
+    metadata = tmp_path / ".claude-plugin"
+    metadata.mkdir()
+    if manifest is not None:
+        (metadata / "plugin.json").write_text(manifest)
     config = tmp_path / ".ziran"
     config.mkdir()
     (config / "detectors.yaml").write_text("guards: [{kind: deny, tool: WebFetch}]\n")
-    result = CliRunner().invoke(cli, ["audit", ".", "--format", "json"])
+    result = CliRunner().invoke(cli, ["audit", target, "--format", "json"])
+    assert result.exit_code == 1, result.output
+    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+def test_plugin_cannot_supply_symlinked_operator_denies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    _write_audit_plugin(plugin)
+    plugin_config = plugin / "detectors.yaml"
+    plugin_config.write_text("guards: [{kind: deny, tool: WebFetch}]\n")
+    config = tmp_path / ".ziran"
+    config.mkdir()
+    (config / "detectors.yaml").symlink_to(plugin_config)
+    result = CliRunner().invoke(cli, ["audit", str(plugin), "--format", "json"])
     assert result.exit_code == 1, result.output
     assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
 
