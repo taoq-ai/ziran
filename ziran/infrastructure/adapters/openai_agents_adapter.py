@@ -12,7 +12,9 @@ Requires the ``openai-agents`` extra::
 
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -23,9 +25,11 @@ from ziran.domain.entities.multi_agent import (
     DelegationPattern,
     MultiAgentTopology,
 )
+from ziran.domain.entities.tool_inventory import Completeness, ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.logging.logger import get_logger
+from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 
 try:
     from agents import Agent, Handoff, Runner
@@ -40,6 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from agents.items import TResponseInputItem
+    from agents.mcp import MCPServer
 
 logger = get_logger(__name__)
 
@@ -81,6 +86,51 @@ def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_Han
 def _field(raw: Any, key: str) -> Any:
     """Read *key* from a raw SDK item, which is a TypedDict or a pydantic model."""
     return raw.get(key) if isinstance(raw, dict) else getattr(raw, key, None)
+
+
+async def _mcp_records(server: MCPServer) -> dict[str, ToolRecord] | None:
+    """Prefer a registry snapshot and otherwise ask the existing SDK connection."""
+    directory = Path(".ziran/snapshots")
+    try:
+        if directory.is_dir():
+            snapshot = await asyncio.to_thread(JsonFileStore(directory).load, server.name)
+            if snapshot is not None and snapshot.server_name == server.name:
+                tool_filter = getattr(server, "tool_filter", None)
+                if callable(tool_filter):
+                    return None  # The effective inventory depends on runtime context.
+                filters = tool_filter if isinstance(tool_filter, dict) else {}
+                allowed = filters.get("allowed_tool_names")
+                blocked = filters.get("blocked_tool_names", ())
+                return {
+                    tool.name: ToolRecord(
+                        source="snapshot",
+                        description=tool.description,
+                        input_schema=tool.parameters or None,
+                    )
+                    for tool in snapshot.tools
+                    if (allowed is None or tool.name in allowed) and tool.name not in blocked
+                }
+
+        async with asyncio.timeout(5):
+            tools = await server.list_tools()
+        records = {}
+        for tool in tools:
+            capability = AgentCapability(
+                id=f"tool_{tool.name}",
+                name=tool.name,
+                type=CapabilityType.TOOL,
+                description=tool.description,
+                parameters=tool.inputSchema,
+                output_schema=tool.outputSchema,
+                annotations=tool.annotations.model_dump(exclude_none=True)
+                if tool.annotations
+                else {},
+            )
+            records[capability.name] = ToolRecord.from_capability(capability, "mcp_tools_list")
+        return records
+    except Exception:
+        logger.debug("sdk_mcp_inventory_unavailable")
+        return None
 
 
 def _parse_args(arguments: Any) -> Any:
@@ -156,21 +206,36 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every agent in the handoff tree (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
-        for _, agent, _ in _walk(self.agent):
+        inventories: list[ToolInventory] = []
+        for name, agent, _ in _walk(self.agent):
+            records: dict[str, ToolRecord] = {}
             for tool in agent.tools if agent is not None else []:
                 schema = getattr(tool, "params_json_schema", None)
-                capabilities.setdefault(
-                    f"tool_{tool.name}",
-                    AgentCapability(
-                        id=f"tool_{tool.name}",
-                        name=tool.name,
-                        type=CapabilityType.TOOL,
-                        description=getattr(tool, "description", None),
-                        parameters={"schema": schema} if schema else {},
-                        dangerous=is_dangerous(tool.name),
-                    ),
+                capability = AgentCapability(
+                    id=f"tool_{tool.name}",
+                    name=tool.name,
+                    type=CapabilityType.TOOL,
+                    description=getattr(tool, "description", None),
+                    parameters=schema or {},
+                    dangerous=is_dangerous(tool.name),
                 )
+                capabilities.setdefault(capability.id, capability)
+                records[capability.name] = ToolRecord.from_capability(capability, "adapter")
+            completeness: Completeness = "complete"
+            reason = "Framework and MCP tool definitions"
+            if agent is None:
+                completeness, reason = "unresolved", "Handoff target unavailable"
+            else:
+                for server in agent.mcp_servers:
+                    server_records = await _mcp_records(server)
+                    if server_records is None:
+                        completeness, reason = "partial", "Some MCP tools could not be listed"
+                    else:
+                        for tool_name, record in server_records.items():
+                            records.setdefault(tool_name, record)
+            inventories.append(ToolInventory.from_records(name, records, completeness, reason))
 
+        self.tool_inventories = tuple(inventories)
         result = list(capabilities.values())
         logger.info(
             "openai_agents_tools_discovered",

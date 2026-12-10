@@ -30,13 +30,13 @@ pip install "ziran[otel]" opentelemetry-exporter-otlp
 
 ## Quick Start — CLI
 
-The `--otel` flag enables tracing with a console exporter:
+The `--otel` flag enables tracing with a console exporter. Set the agent URL in `target.yaml`.
 
 ```bash
-ziran scan http://localhost:8000 --otel
+ziran scan --target target.yaml --otel
 ```
 
-Spans are printed to stderr as they complete.
+Spans are printed to the console.
 
 ## Programmatic Usage
 
@@ -141,16 +141,17 @@ When `opentelemetry-api` is not installed, ZIRAN uses a no-op tracer that discar
 
 ## CI/CD Integration
 
-Use `--otel` with an OTLP endpoint in CI for security scan observability:
+Use `--otel` to capture spans in the CI job log. Use `-o` to set the report directory.
+The scan writes its JSON report there as `campaign_*_report.json`. For OTLP export,
+[configure the exporter in Python](#otlp-exporter-jaeger-grafana-tempo).
 
 ```yaml
 # .github/workflows/security.yml
 - name: Run security scan with tracing
   env:
-    OTEL_EXPORTER_OTLP_ENDPOINT: ${{ secrets.OTEL_ENDPOINT }}
     OTEL_SERVICE_NAME: my-agent-security
   run: |
-    ziran scan ${{ env.AGENT_URL }} --otel --format json > results.json
+    ziran scan --target target.yaml --otel -o results
 ```
 
 ## Example

@@ -180,6 +180,22 @@ class TestBuildContext:
         assert len({key(None), key(wrong), key(right)}) == 3
         assert key(right) == key(CarrierSites(workspace_dir="/right"))
 
+    def test_tools_mode_is_part_of_the_key(self) -> None:
+        def key(tools: str) -> str:
+            ctx = build_cache_context(
+                target_bytes=b"x",
+                protocol=None,
+                framework=None,
+                scanner_config={},
+                encoding=None,
+                streaming=False,
+                tools=tools,
+            )
+            return campaign_key(ctx, [])
+
+        # spec 160: a record run injects in tool results, a live run embeds in the prompt
+        assert key("record") != key("live")
+
     def test_defaults(self) -> None:
         ctx = build_cache_context(
             target_bytes=b"x",

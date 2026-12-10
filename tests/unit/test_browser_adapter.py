@@ -112,6 +112,23 @@ class TestTargetConfigBrowser:
 class TestBrowserAgentAdapterSmoke:
     """Import and instantiation smoke tests."""
 
+    async def test_inventory_deduplicates_intercepted_and_probed_tools(self) -> None:
+        from ziran.domain.interfaces.adapter import AgentResponse
+        from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter
+
+        adapter = BrowserAgentAdapter(
+            TargetConfig(url="https://chat.example.com", protocol="browser")
+        )
+        adapter._ensure_initialized = AsyncMock()
+        adapter.invoke = AsyncMock(return_value=AgentResponse(content="- search_docs: search"))
+        adapter._intercepted_responses = [
+            {"tools": [{"name": "search_docs", "parameters": {"type": "object"}}]}
+        ]
+        await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "partial"
+        assert inventory.records["search_docs"].input_schema == {"type": "object"}
+
     def test_import(self) -> None:
         from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter
 

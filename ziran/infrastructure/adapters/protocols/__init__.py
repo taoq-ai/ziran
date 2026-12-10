@@ -39,10 +39,12 @@ class ProtocolError(Exception):
         message: str,
         *,
         status_code: int | None = None,
+        rpc_code: int | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.rpc_code = rpc_code
         self.headers = headers
 
 

@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from ziran.domain.entities.attack import MinCorroboration
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -121,6 +123,11 @@ class QualityGateConfig(BaseModel):
     fail_on_goal_met: bool = Field(
         default=False,
         description="Fail the gate when a vector's side-effect goal was met (spec 126).",
+    )
+    min_corroboration: MinCorroboration | None = Field(
+        default=None,
+        description="Count only findings at this corroboration level or above (spec 162); a "
+        "finding with no level still counts. None: every finding counts.",
     )
     require_owasp_coverage: bool = Field(
         default=False,

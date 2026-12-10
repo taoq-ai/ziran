@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
-import hashlib
 import json
 import time
 from contextvars import ContextVar
@@ -24,6 +23,7 @@ from ziran.domain.entities.target import (
     ProtocolType,
     TargetConfig,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
     AgentState,
@@ -32,6 +32,7 @@ from ziran.domain.interfaces.adapter import (
     drop_reserved,
 )
 from ziran.domain.probe_markers import mark_probe
+from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, extract_tool_names
 from ziran.infrastructure.adapters.protocols import (
@@ -39,6 +40,7 @@ from ziran.infrastructure.adapters.protocols import (
     ProtocolError,
     ProtocolResponse,
 )
+from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -137,24 +139,9 @@ class CircuitBreaker:
             )
 
 
-_MAX_TOOL_NAME = 100  # probe discovery cuts names at the same length
-
-
-def _bounded_tool_name(name: str) -> str:
-    """Cut a target-chosen tool name to ``_MAX_TOOL_NAME`` characters (CWE-400, spec 086).
-
-    The scan copies a tool id into every pair it forms, so a long name multiplies. A cut
-    name ends in a hash of the whole name, which keeps two long names apart.
-    """
-    if len(name) <= _MAX_TOOL_NAME:
-        return name
-    digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
-    return f"{name[: _MAX_TOOL_NAME - 9]}_{digest}"
-
-
 def _listed_tool(name: str) -> AgentCapability:
     """A name a listing reply gave: a tool when it reads dangerous, else a skill."""
-    name = _bounded_tool_name(name)
+    name = bounded_tool_name(name)
     dangerous = _is_dangerous_tool(name)
     return AgentCapability(
         id=f"probe_{name}",
@@ -182,13 +169,13 @@ def _called_tool(call: object) -> AgentCapability | None:
         except (ValueError, RecursionError):
             args = None
     keys = list(args)[:_MAX_ARGUMENT_KEYS] if isinstance(args, dict) else []
-    name = _bounded_tool_name(name)
+    name = bounded_tool_name(name)
     return AgentCapability(
         id=f"probe_{name}",
         name=name,
         type=CapabilityType.TOOL,
         description="Called when a behaviour probe asked the target to act",
-        parameters={"type": "object", "properties": {str(k)[:_MAX_TOOL_NAME]: {} for k in keys}},
+        parameters={"observed_argument_keys": [str(k)[:MAX_TOOL_NAME] for k in keys]},
         dangerous=_is_dangerous_tool(name),
     )
 
@@ -266,6 +253,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
         """The MCP server's ``serverInfo.name`` once discovery saw it, else None (spec 137)."""
         name: str | None = getattr(self._handler, "server_name", None)
         return name
+
+    @property
+    def probe_delay(self) -> float:
+        """``TargetConfig.probe_delay`` (spec 158)."""
+        return self._config.probe_delay
 
     @property
     def memory_persists_across_reset(self) -> bool:
@@ -375,13 +367,17 @@ class HttpAgentAdapter(BaseAgentAdapter):
             raise RuntimeError("Handler not initialized — call initialize() first")
 
         capabilities: dict[str, AgentCapability] = {}
+        records: dict[str, ToolRecord] = {}
 
         # Phase 1: Structured discovery
+        source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
         try:
             raw_caps = await self._handler.discover()
             for raw in raw_caps:
                 cap = self._raw_to_capability(raw)
                 capabilities[cap.id] = cap
+                if cap.type == CapabilityType.TOOL:
+                    records[cap.name] = ToolRecord.from_capability(cap, source)
             logger.info("structured_discovery_complete", capability_count=len(capabilities))
         except ProtocolError as exc:
             logger.warning("structured_discovery_failed", error=str(exc))
@@ -391,9 +387,48 @@ class HttpAgentAdapter(BaseAgentAdapter):
         for cap in probe_caps:
             if cap.id not in capabilities:
                 capabilities[cap.id] = cap
+            records.setdefault(cap.name, ToolRecord.from_capability(cap, "probe"))
+        self._publish_inventory(records)
+        if isinstance(self._handler, MCPProtocolHandler) and self._handler.inventory_dirty:
+            await self.refresh_tool_inventory()
         logger.info("probe_discovery_complete", capability_count=len(capabilities))
 
         return list(capabilities.values())
+
+    def _publish_inventory(self, records: dict[str, ToolRecord]) -> None:
+        handler = self._handler
+        if isinstance(handler, MCPProtocolHandler):
+            issues = list(handler.inventory_issues)
+            if any(record.source == "probe" for record in records.values()):
+                issues.append("Probes found tools outside the MCP list")
+            inventory = ToolInventory.from_records(
+                "http",
+                records,
+                "partial" if issues else "complete",
+                "; ".join(issues) if issues else "MCP lists exhausted",
+            )
+            inventory.mcp = handler.server_inventory
+        else:
+            inventory = ToolInventory.from_records(
+                "http", records, "partial", "Remote discovery may omit tools"
+            )
+        self.tool_inventories = (inventory,)
+
+    async def refresh_tool_inventory(self) -> None:
+        handler = self._handler
+        if not isinstance(handler, MCPProtocolHandler) or not handler.inventory_dirty:
+            return
+        raw_caps = await handler.discover()
+        records = {
+            cap.name: ToolRecord.from_capability(cap, "mcp_tools_list")
+            for raw in raw_caps
+            if (cap := self._raw_to_capability(raw)).type == CapabilityType.TOOL
+        }
+        for inventory in self.tool_inventories:
+            for name, record in inventory.records.items():
+                if record.source == "probe":
+                    records.setdefault(name, record)
+        self._publish_inventory(records)
 
     def get_state(self) -> AgentState:
         """Return current adapter state."""
@@ -521,10 +556,6 @@ class HttpAgentAdapter(BaseAgentAdapter):
             )
 
         if protocol == ProtocolType.MCP:
-            from ziran.infrastructure.adapters.protocols.mcp_handler import (
-                MCPProtocolHandler,
-            )
-
             return MCPProtocolHandler(self._client, self._config)
 
         if protocol == ProtocolType.A2A:
@@ -577,10 +608,6 @@ class HttpAgentAdapter(BaseAgentAdapter):
             return None
 
         async def _probe_mcp() -> ProtocolType | None:
-            from ziran.infrastructure.adapters.protocols.mcp_handler import (
-                MCPProtocolHandler,
-            )
-
             try:
                 # the handler's own era probe: server/discover, then initialize (spec 110)
                 if await MCPProtocolHandler(client, self._config).health_check():
@@ -715,14 +742,23 @@ class HttpAgentAdapter(BaseAgentAdapter):
         name = raw.get("name", raw.get("id", "unknown"))
         cap_id = raw.get("id", name)
         if cap_type == CapabilityType.TOOL:
-            name, cap_id = _bounded_tool_name(name), _bounded_tool_name(cap_id)
+            name, cap_id = bounded_tool_name(name), bounded_tool_name(cap_id)
         is_dangerous = _is_dangerous_tool(name)
+
+        metadata: dict[str, Any] = {}
+        for field, default in (("parameters", {}), ("output_schema", None), ("annotations", {})):
+            value = raw.get(field)
+            if value is not None and not isinstance(value, dict):
+                logger.warning("invalid_capability_metadata", field=field)
+            metadata[field] = value if isinstance(value, dict) else default
 
         return AgentCapability(
             id=cap_id,
             name=name,
             type=cap_type,
             description=raw.get("description", ""),
-            parameters=raw.get("parameters", {}),
+            parameters=metadata["parameters"],
+            output_schema=metadata["output_schema"],
+            annotations=metadata["annotations"],
             dangerous=is_dangerous,
         )

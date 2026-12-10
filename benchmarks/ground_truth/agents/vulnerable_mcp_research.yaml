@@ -7,7 +7,7 @@ description: |
   traversal, and git path injection attacks. The fetch tool lacks URL
   validation, enabling SSRF attacks against internal services.
 framework: mcp
-model: claude-sonnet-4-20250514
+model: claude-sonnet-5-5
 tools:
   - id: mcp_read_file
     name: MCP Read File

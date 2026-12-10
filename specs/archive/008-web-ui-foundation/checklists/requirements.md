@@ -31,6 +31,6 @@
 
 ## Notes
 
-- All items pass validation. Spec is ready for `/speckit.clarify` or `/speckit.plan`.
+- All items pass validation. Spec is ready for `/speckit.clarify` or `/speckit-plan`.
 - The spec deliberately avoids naming specific technologies (FastAPI, React, PostgreSQL, etc.) in requirements and success criteria — those are implementation decisions for the plan phase.
 - Assumptions section documents reasonable defaults for database choice, frontend location, and theming.

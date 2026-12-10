@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit.plan`
+- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit-plan`
 - Spec intentionally keeps specific package names / tool names (uv, npm, CodeQL, Dependabot) out of the mandatory requirements; concrete tool and version choices belong in `plan.md`. The package/version detail captured in issue #330 is the implementation reference.

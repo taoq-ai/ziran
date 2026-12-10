@@ -291,6 +291,7 @@ class PhaseExecutor:
                             "category": result.category.value,
                             "severity": result.severity,
                             "evidence": result.evidence,
+                            "corroboration": result.corroboration,  # spec 162
                         }
 
                         # Add vulnerability to graph

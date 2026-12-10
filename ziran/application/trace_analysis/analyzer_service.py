@@ -29,14 +29,17 @@ from ziran.application.trace_analysis.alerting import (
     chain_to_alertable,
     match_predeploy,
 )
+from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from ziran.application.alerting.dispatch import SinkBinding
     from ziran.domain.entities.alerting import AlertableFinding, AlertOutcome
-    from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.capability import AgentCapability, DangerousChain
     from ziran.domain.entities.trace import TraceSession
     from ziran.domain.ports.trace_ingestor import TraceIngestor
 
@@ -83,6 +86,9 @@ def _shell_commands(session: TraceSession, chain: DangerousChain) -> list[str]:
     return commands[:_MAX_COMMANDS]
 
 
+_TRACE_REASON = "Only tool calls observed in traces are known"
+
+
 class AnalyzerService:
     """Analyze production traces for dangerous tool chains.
 
@@ -91,8 +97,22 @@ class AnalyzerService:
     findings with trace metadata.
     """
 
-    def __init__(self, ingestor: TraceIngestor) -> None:
+    def __init__(
+        self,
+        ingestor: TraceIngestor,
+        *,
+        typed_chains: bool = False,
+        tool_capabilities: Iterable[AgentCapability] = (),
+    ) -> None:
         self._ingestor = ingestor
+        self._typed_chains = typed_chains
+        by_name: dict[str, dict[str, AgentCapability]] = {}
+        for cap in tool_capabilities:
+            if cap.type in {CapabilityType.TOOL, CapabilityType.EXTERNAL_API}:
+                by_name.setdefault(cap.name, {})[cap.id] = cap
+        self._tool_capabilities = {
+            name: next(iter(caps.values())) for name, caps in by_name.items() if len(caps) == 1
+        }
 
     async def analyze(self, source: Path | str, **kwargs: Any) -> CampaignResult:
         """Analyze traces and produce findings.
@@ -110,7 +130,11 @@ class AnalyzerService:
         """Analyze already-ingested *sessions* (see :meth:`analyze`)."""
         all_chains: list[DangerousChain] = []
 
+        tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
+            tools_by_agent.setdefault(session.agent_name, {}).update(
+                {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
+            )
             chains = self._analyze_session(session)
             all_chains.extend(chains)
 
@@ -137,6 +161,10 @@ class AnalyzerService:
         return CampaignResult(
             campaign_id=campaign_id,
             target_agent="trace-analysis",
+            tool_inventories=[
+                ToolInventory.from_records(agent, records, "partial", _TRACE_REASON)
+                for agent, records in tools_by_agent.items()
+            ],
             phases_executed=[phase_result],
             total_vulnerabilities=total_vulns,
             critical_paths=[c.graph_path for c in aggregated],
@@ -209,7 +237,11 @@ class AnalyzerService:
 
         # Add tool nodes and CAN_CHAIN_TO edges for consecutive calls
         for i, call in enumerate(session.tool_calls):
-            graph.add_tool(call.tool_name)
+            if call.tool_name not in graph.graph:
+                if cap := self._tool_capabilities.get(call.tool_name):
+                    graph.add_capability(call.tool_name, cap)
+                else:
+                    graph.add_tool(call.tool_name)
             if i > 0:
                 prev = session.tool_calls[i - 1]
                 graph.add_tool_chain(
@@ -217,10 +249,19 @@ class AnalyzerService:
                     risk_score=0.5,
                 )
 
-        chains = ToolChainAnalyzer(graph).analyze()
+        chains = ToolChainAnalyzer(graph, typed=self._typed_chains).analyze()
+        if self._typed_chains:
+            first: dict[str, int] = {}
+            last: dict[str, int] = {}
+            for i, call in enumerate(session.tool_calls):
+                first.setdefault(call.tool_name, i)
+                last[call.tool_name] = i
+            chains = [c for c in chains if not c.typed or first[c.tools[0]] < last[c.tools[-1]]]
         # a trifecta in a trace needs the dangerous order: egress after untrusted content
         trifecta = [c for c in chains if c.vulnerability_type == VULNERABILITY_TYPE]
-        if trifecta and not egress_after_untrusted(c.tool_name for c in session.tool_calls):
+        if trifecta and not egress_after_untrusted(
+            (c.tool_name for c in session.tool_calls), graph=graph if self._typed_chains else None
+        ):
             chains = [c for c in chains if c.vulnerability_type != VULNERABILITY_TYPE]
         for chain in trifecta:
             chain.evidence["rule_id"] = RULE_ID

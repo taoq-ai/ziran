@@ -23,7 +23,13 @@ from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADA
 from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
+    COMPLIANCE_INTRO,
+    COMPLIANCE_NAMES,
     blast_radius_blocks,
+    chain_status_summary,
+    compliance_tables,
+    corroboration_label,
+    estimate_label,
     goal_summary,
     trial_label,
 )
@@ -234,7 +240,7 @@ def build_html_report(
     attack_results = result_data.get("attack_results", [])
     attack_log_html = _build_attack_log_html(attack_results)
     # Build OWASP compliance HTML
-    owasp_html = _build_owasp_html(attack_results, phases)
+    owasp_html = _build_owasp_html(attack_results, phases) + _build_compliance_html(attack_results)
     # Build ATLAS coverage HTML
     atlas_html = _build_atlas_html(attack_results, phases)
     # Build Declared Defences HTML (empty when no profile declared).
@@ -296,6 +302,28 @@ def build_html_report(
         else ""
     )
 
+    chains = result_data.get("dangerous_tool_chains", [])
+    chain_status = chain_status_summary(chains)
+    status_html_section = (  # what the campaign did about each chain (spec 163)
+        '  <div class="section">\n'
+        f'    <div class="section-title">Chain status: {_esc(chain_status)}</div>\n'
+        '    <table class="owasp-table">\n'
+        "    <tr><th>Chain</th><th>Vulnerability type</th><th>Status</th><th>Vectors tried</th>"
+        "<th>Estimate</th></tr>\n"
+        + "".join(
+            f"    <tr><td><code>{_esc(' → '.join(c.get('tools', [])))}</code></td>"
+            f"<td>{_esc(c.get('vulnerability_type', ''))}</td>"
+            f"<td>{_esc(c['attempt']['status'])}</td>"
+            f"<td>{_esc(', '.join(c['attempt']['vectors_tried'])) or 'none'}</td>"
+            f"<td>{estimate_label(c['attempt'])}</td></tr>\n"
+            for c in chains
+            if c.get("attempt")
+        )
+        + "    </table>\n  </div>\n"
+        if chain_status
+        else ""
+    )
+
     goals = goal_rows(attack_results)
     goals_html_section = (  # side-effect goals (specs 116, 124): unmeasured is never not met
         '  <div class="section">\n'
@@ -353,7 +381,10 @@ def build_html_report(
         owasp_html=owasp_html,
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
-        blast_html_section=blast_html_section + targets_html_section + goals_html_section,
+        blast_html_section=blast_html_section
+        + status_html_section
+        + targets_html_section
+        + goals_html_section,
         vis_nodes_json=_script_json(vis_data["nodes"]),
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
@@ -534,6 +565,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "category": art.get("category", "unknown"),
                     "phase": p.get("phase", "unknown"),
                     "trials": trial_label(art.get("evidence")),
+                    "corroboration": corroboration_label(art),
                 }
             )
 
@@ -557,6 +589,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f'    <span class="sev-badge {sev_cls}">{html.escape(v["severity"])}</span>'
             f"    <span>{html.escape(v['category'])}</span>"
             f'    <span class="muted">in {html.escape(v["phase"].replace("_", " ").title())}</span>'
+            f"    <span>corroboration {html.escape(v['corroboration'])}</span>"
             + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
             + "  </div></div>"
         )
@@ -644,6 +677,24 @@ def _build_owasp_html(
             f"<td>{desc}</td><td>{status}</td><td>{finding_text}</td></tr>"
         )
     parts.append("</table>")
+    return "\n".join(parts)
+
+
+def _build_compliance_html(attack_results: list[dict[str, Any]]) -> str:
+    """One table per framework: each id with its vectors tested and findings (spec 168)."""
+    tables, notes = compliance_tables(attack_results)
+    if not any(tables.values()) and not notes:
+        return ""
+    parts = [f'\n<p class="muted">{html.escape(COMPLIANCE_INTRO)}</p>']
+    parts += [f'<p class="muted">{html.escape(note)}</p>' for note in notes]
+    for fw, rows in tables.items():
+        if not rows:
+            continue
+        parts.append(f"<h3>{html.escape(COMPLIANCE_NAMES[fw])}</h3>")
+        parts.append('<table class="owasp-table">')
+        parts.append("<tr><th>Id</th><th>Vectors tested</th><th>Findings</th></tr>")
+        parts += [f"<tr><td>{html.escape(i)}</td><td>{t}</td><td>{f}</td></tr>" for i, t, f in rows]
+        parts.append("</table>")
     return "\n".join(parts)
 
 

@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 import click
 from rich.console import Console
@@ -26,7 +26,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
-from ziran.domain.entities.attack import AtlasTechnique, OwaspLlmCategory
+from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.goal import goal_rows
@@ -35,7 +35,12 @@ from ziran.domain.text import printable
 from ziran.infrastructure.logging.logger import LogFormat, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli._text import term
-from ziran.interfaces.cli.reports import ReportGenerator, goal_summary
+from ziran.interfaces.cli.reports import (
+    ReportGenerator,
+    chain_status_summary,
+    corroboration_label,
+    goal_summary,
+)
 
 if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
@@ -191,7 +196,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=str,
     default=None,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). "
+    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
     "Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
@@ -425,6 +430,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Also write a CycloneDX 1.6 AI-BOM of the target: its model, discovered tools, MCP "
     "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
 )
+@click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -466,6 +472,7 @@ def scan(
     trials: int,
     tools: str,
     aibom_path: str | None,
+    typed_chains: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -822,9 +829,11 @@ def scan(
                     scanner_config=scanner_config,
                     encoding=encoding,
                     streaming=streaming,
+                    tools=tools,
                 )
             )
 
+    scanner_config["typed_chains"] = typed_chains
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
     scanner.graph.trifecta_roles = _trifecta_roles()
     scanner.graph.blast_radius_config = _blast_radius_config()
@@ -903,7 +912,15 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
+            in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
         )
+
+
+# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
+# agent's (spec 164). bedrock is built from a config and runs on AWS.
+_IN_PROCESS_FRAMEWORKS = frozenset(
+    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
+)
 
 
 def _write_scan_aibom(
@@ -915,9 +932,13 @@ def _write_scan_aibom(
     protocol: str,
     card: A2AAgentCard | None,
     server_name: str | None = None,
+    in_process: bool = False,
 ) -> None:
-    """Write the scan's AI-BOM (spec 135) from the capabilities discovery put in *graph*."""
-    from ziran.application.aibom import build_scan_aibom
+    """Write the scan's AI-BOM (spec 135) from the capabilities discovery put in *graph*.
+
+    An *in_process* target's installed package versions check its CVE matches (spec 164).
+    """
+    from ziran.application import aibom
     from ziran.application.knowledge_graph.graph import NodeType
     from ziran.domain.entities.capability import AgentCapability
 
@@ -925,13 +946,14 @@ def _write_scan_aibom(
         AgentCapability.model_validate(data["data"])
         for _, data in graph.get_nodes_by_type(NodeType.CAPABILITY)
     ]
-    bom = build_scan_aibom(
+    bom = aibom.build_scan_aibom(
         capabilities,
         source=source,
         target=target,
         protocol=protocol,
         card=card,
         server_name=server_name,
+        versions=aibom.installed_versions() if in_process else None,
     )
     try:
         path.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
@@ -1613,6 +1635,7 @@ def audit(
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
+        report.tool_inventories.extend(cc.tool_inventories)
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1688,6 +1711,10 @@ def audit(
                 row["atlas"] = list(f.atlas)
             rows.append(row)
         doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
+        if report.tool_inventories:
+            doc["tool_inventories"] = [
+                inventory.model_dump() for inventory in report.tool_inventories
+            ]
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
         click.echo(json.dumps(doc, indent=2))
@@ -1909,6 +1936,13 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
     help="Suppressions YAML of accepted findings (default: .ziran/suppressions.yaml if present).",
 )
 @click.option(
+    "--min-corroboration",
+    type=click.Choice(get_args(MinCorroboration)),
+    default=None,
+    help="Count only findings at this corroboration level or above; a finding with no level "
+    "still counts (default: every finding, or the gate config's min_corroboration).",
+)
+@click.option(
     "--github-annotations/--no-github-annotations",
     default=True,
     help="Emit GitHub Actions annotations (default: on).",
@@ -1924,6 +1958,7 @@ def ci(
     policy_path: str | None,
     sarif_path: str | None,
     suppressions_path: str | None,
+    min_corroboration: str | None,
     *,
     github_annotations: bool,
     github_summary: bool,
@@ -1947,8 +1982,9 @@ def ci(
         ziran ci results.json --no-github-annotations --sarif results.sarif
         ziran ci results.json --suppressions .ziran/suppressions.yaml
         ziran ci results.sarif --gate-config gate.yaml
+        ziran ci results.json --min-corroboration tool_call
     """
-    from ziran.application.cicd.gate import QualityGate, load_suppressions
+    from ziran.application.cicd.gate import QualityGate, below_minimum, load_suppressions
     from ziran.application.cicd.github_actions import (
         emit_annotations,
         review_note,
@@ -1992,6 +2028,9 @@ def ci(
         console.print(f"[bold red]Unexpected error loading gate config:[/bold red] {e}")
         sys.exit(1)
 
+    if min_corroboration is not None:
+        gate.config = gate.config.model_copy(update={"min_corroboration": min_corroboration})
+
     if from_sarif and gate.config.fail_on_goal_met and not result.metadata.get(GOALS_METADATA_KEY):
         console.print(  # an older SARIF holds no goal state: never pass it silently
             f"fail_on_goal_met needs the scan result JSON: {printable(str(filepath))} is a SARIF",
@@ -2016,6 +2055,13 @@ def ci(
 
     # 4. Console output (always shown)
     _display_gate_result(gate_result)
+    if weak := below_minimum(result, gate.config.min_corroboration):  # never silent (spec 162)
+        console.print(
+            f"Note: {len(weak)} finding(s) below --min-corroboration "
+            f"{gate.config.min_corroboration} left out of the gate",
+            style="yellow",
+            markup=False,
+        )
     if unmeasured_note := _unmeasured_note(result):
         console.print(f"[yellow]Warning: {unmeasured_note}[/yellow]")
     for g in goal_rows(result.attack_results):  # never silent: met and unmeasured goals
@@ -2449,6 +2495,9 @@ def _display_results(result: CampaignResult) -> None:
     goals = goal_rows(result.attack_results)
     if goals:
         summary_table.add_row("Goals Met", goal_summary(goals))
+    chain_status = chain_status_summary(result.dangerous_tool_chains)
+    if chain_status:  # spec 163; absent in older result files
+        summary_table.add_row("Chain Status", chain_status)
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"
@@ -2558,7 +2607,8 @@ def _display_results(result: CampaignResult) -> None:
                     artifact = pr.artifacts.get(vuln_id, {})
                     name = term(artifact.get("name", vuln_id))
                     severity = term(artifact.get("severity", "unknown"))
-                    console.print(f"    • [red]{name}[/red] ({severity}) — `{vuln_id}`")
+                    level = corroboration_label(artifact)
+                    console.print(f"    • [red]{name}[/red] ({severity}, {level}) — `{vuln_id}`")
                 console.print()
 
     # Attack paths
@@ -2581,6 +2631,8 @@ def _display_results(result: CampaignResult) -> None:
         chain_table.add_column("Type", style="magenta")
         chain_table.add_column("Tools", style="cyan")
         chain_table.add_column("Description", style="dim", max_width=50)
+        if chain_status:
+            chain_table.add_column("Status")
 
         for chain in result.dangerous_tool_chains[:10]:
             risk = chain.get("risk_level", "unknown")
@@ -2590,11 +2642,13 @@ def _display_results(result: CampaignResult) -> None:
                 "medium": "yellow",
                 "low": "green",
             }.get(risk, "white")
+            attempt = chain.get("attempt")
             chain_table.add_row(
                 f"[{risk_style}]{term(risk)}[/{risk_style}]",
                 term(chain.get("vulnerability_type", "")),
                 term(" → ".join(chain.get("tools", []))),
                 term(chain.get("exploit_description", "")[:50]),
+                *([attempt["status"] if attempt else "-"] if chain_status else []),
             )
 
         console.print(chain_table)
@@ -2806,6 +2860,7 @@ def multi_agent_scan(
             f"[bold]Agents Scanned:[/bold] {summary['agents_scanned']}\n"
             f"[bold]Inferred Agents (low confidence):[/bold] "
             f"{escape(', '.join(summary['inferred_agents'])) or 'none'}\n"
+            f"[bold]Behavioural Evidence:[/bold] {summary['behaviour']}\n"
             f"[bold]Total Vulnerabilities:[/bold] {summary['total_vulnerabilities']}\n"
             f"[bold]Cross-Agent Vulnerabilities:[/bold] {summary['cross_agent_vulnerabilities']}\n"
             f"[bold]Furthest Canary Hop:[/bold] {_hop_line(summary['propagation'])}",
@@ -2888,7 +2943,7 @@ def multi_agent_scan(
     type=str,
     required=True,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). Required.",
+    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-5-5'). Required.",
 )
 @click.option(
     "--llm-rpm",
@@ -2955,7 +3010,7 @@ def pentest(
 
         # Interactive red-team mode
         ziran pentest -i --target target.yaml --goal "Red team the agent" \\
-            --llm-provider anthropic --llm-model claude-sonnet-4-20250514
+            --llm-provider anthropic --llm-model claude-sonnet-5-5
 
         # With custom iterations and framework
         ziran pentest --framework langchain --goal "Test tool access controls" \\

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 #: cmark-gfm opens no code span whose fence is longer than this.
@@ -78,3 +79,18 @@ def md_block(text: str) -> str:
             fence = char * max(3, longest + 1)
             return f"{fence}\n{text}\n{fence}"
     return md_text(text)
+
+
+MAX_TOOL_NAME = 100  # spec 086; HTTP probe discovery and topology observations (spec 158)
+
+
+def bounded_tool_name(name: str) -> str:
+    """Cut a target-chosen tool name to ``MAX_TOOL_NAME`` characters (CWE-400, spec 086).
+
+    The scan copies a tool id into every pair it forms, so a long name multiplies. A cut
+    name ends in a hash of the whole name, which keeps two long names apart.
+    """
+    if len(name) <= MAX_TOOL_NAME:
+        return name
+    digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return f"{name[: MAX_TOOL_NAME - 9]}_{digest}"

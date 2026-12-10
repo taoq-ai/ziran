@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
@@ -145,6 +146,11 @@ class BaseAgentAdapter(ABC):
         return False
 
     @property
+    def probe_delay(self) -> float:
+        """Seconds between discovery probes (spec 158); 0 unless the target's config sets one."""
+        return 0.0
+
+    @property
     def a2a_wire(self) -> A2AWire | None:
         """Raw A2A requests for the identity probes (spec 118); None unless the target speaks
         A2A, and the scan then skips every ``a2a_probe`` vector."""
@@ -156,6 +162,8 @@ class BaseAgentAdapter(ABC):
 
         Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
         it did not wrap, or raises here when it cannot.
+        Each wrapped tool's result passes through the attack turn's tool-result injection
+        (:func:`ziran.domain.tool_injection.inject`, spec 160).
 
         Raises:
             NotImplementedError: the adapter has no seam for its tools (the default).
@@ -167,6 +175,12 @@ class BaseAgentAdapter(ABC):
     def tools_mode(self) -> str:
         """``live`` unless :meth:`intercept_tools` wrapped the tools (spec 143)."""
         return "live"
+
+    @property
+    def intercepted_tools(self) -> frozenset[str]:
+        """The names of the tools :meth:`intercept_tools` wrapped: the tools whose result can
+        carry a vector's injection (spec 160). Empty by default."""
+        return frozenset()
 
     @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:
@@ -185,6 +199,12 @@ class BaseAgentAdapter(ABC):
         Returns:
             Standardized agent response with content and tool calls.
         """
+
+    # Concrete adapters publish their latest discovery inventory here.
+    tool_inventories: tuple[ToolInventory, ...] = ()
+
+    async def refresh_tool_inventory(self) -> None:  # noqa: B027
+        """Refresh inventory if the adapter observed changes during the scan."""
 
     @abstractmethod
     async def discover_capabilities(self) -> list[AgentCapability]:

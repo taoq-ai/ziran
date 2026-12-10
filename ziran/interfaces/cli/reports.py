@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
@@ -17,6 +17,7 @@ from ziran.domain.entities.attack import (
     ATLAS_TECHNIQUE_DESCRIPTIONS,
     ATLAS_TECHNIQUE_TO_TACTIC,
     BUSINESS_IMPACT_DESCRIPTIONS,
+    CORROBORATION_RANK,
     HARM_CATEGORY_DESCRIPTIONS,
     OWASP_LLM_DESCRIPTIONS,
     AtlasTactic,
@@ -27,7 +28,18 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
     get_business_impacts,
 )
-from ziran.domain.entities.capability import BlastRadius, BlastReach, DataTag
+from ziran.domain.entities.capability import (
+    BlastRadius,
+    BlastReach,
+    ChainStatus,
+    DataTag,
+)
+from ziran.domain.entities.compliance import (
+    ComplianceFramework,
+    checked_ids,
+    framework_ids,
+    natural_key,
+)
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
@@ -115,6 +127,90 @@ def trial_label(evidence: Any) -> str:
     return f"{trials['successes']} of {measured}{unmeasured}" + (
         ", flaky" if trials["flaky"] else ""
     )
+
+
+def corroboration_label(artifact: dict[str, Any]) -> str:
+    """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
+    level = artifact.get("corroboration")
+    return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
+
+
+COMPLIANCE_NAMES = {
+    ComplianceFramework.NIST_AI_RMF.value: "NIST AI RMF",
+    ComplianceFramework.EU_AI_ACT.value: "EU AI Act",
+    ComplianceFramework.ISO_42001.value: "ISO/IEC 42001",
+}
+COMPLIANCE_INTRO = (
+    "Each id is a control or obligation the results are evidence toward, never a conformity "
+    "claim. The ids come from each result's OWASP ids through ziran's crosswalk "
+    "(docs/reference/benchmarks/compliance-mapping.md)."
+)
+
+
+def compliance_tables(
+    attack_results: list[dict[str, Any]],
+) -> tuple[dict[str, list[tuple[str, int, int]]], list[str]]:
+    """Per framework key, each id with its vectors tested and vectors found (spec 168), and the
+    notes the reports print under the tables.
+
+    A result with no stored ``compliance`` takes ids derived from its OWASP ids and is counted as
+    older. A result whose stored value or OWASP ids ziran does not know shows no ids and is
+    counted as unmapped, so one stray id never stops the report. Unmeasured results count nowhere.
+    """
+    tested: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
+    found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
+    older = unmapped = 0
+    for ar in attack_results:
+        if (ar.get("evidence") or {}).get("outcome") == "unmeasured":
+            continue
+        try:
+            if "compliance" in ar:
+                ids = checked_ids(ar["compliance"])
+            else:
+                owasp = [*(ar.get("owasp_mapping") or []), *(ar.get("owasp_agentic_mapping") or [])]
+                ids = framework_ids(owasp)
+                older += any(ids.values())
+        except (TypeError, ValueError):
+            unmapped += 1
+            continue
+        vid = str(ar.get("vector_id", ""))
+        for fw, fw_ids in ids.items():
+            for i in fw_ids:
+                tested[fw].setdefault(i, set()).add(vid)
+                if ar.get("successful"):
+                    found[fw].setdefault(i, set()).add(vid)
+    tables = {
+        fw: [(i, len(by_id[i]), len(found[fw].get(i, ()))) for i in sorted(by_id, key=natural_key)]
+        for fw, by_id in tested.items()
+    }
+    notes = []
+    if older:
+        notes.append(
+            f"{older} result(s) were saved before ziran stored these ids, so their ids are "
+            "derived from their OWASP ids. A result saved before the OWASP 2025 ids "
+            "(docs/migration/owasp-2025.md) carries 2023 meanings, and its ids may not apply."
+        )
+    if unmapped:
+        notes.append(
+            f"{unmapped} result(s) carry an OWASP id or a compliance value this ziran does not "
+            "know, so they show no ids here."
+        )
+    return tables, notes
+
+
+def chain_status_summary(chains: list[dict[str, Any]]) -> str:
+    """``"1 demonstrated, 0 attempted_failed, 2 not_attempted"`` (spec 163); "" when no chain
+    carries an attempt (an older result)."""
+    statuses = [c["attempt"]["status"] for c in chains if c.get("attempt")]
+    if not statuses:
+        return ""
+    return ", ".join(f"{statuses.count(s)} {s}" for s in get_args(ChainStatus))
+
+
+def estimate_label(attempt: dict[str, Any]) -> str:
+    """The planner's last estimate to two places, or ``-`` when no vector was aimed."""
+    estimate = attempt.get("estimate")
+    return "-" if estimate is None else f"{estimate:.2f}"
 
 
 def goal_summary(rows: list[GoalRow]) -> str:
@@ -286,6 +382,9 @@ class ReportGenerator:
         goals = goal_rows(result.attack_results)
         if goals:
             lines.append(f"| Goals Met | {goal_summary(goals)} |")
+        chain_status = chain_status_summary(result.dangerous_tool_chains)
+        if chain_status:  # spec 163; absent in older result files
+            lines.append(f"| Chain Status | {chain_status} |")
         overall = (
             "⚠️ VULNERABLE"
             if result.success
@@ -365,20 +464,34 @@ class ReportGenerator:
                     if _vid in phase_result.vulnerabilities_found:
                         owasp_findings[cat] += 1
 
-        # Also collect from attack_results if present
-        for ar in getattr(result, "attack_results", []):
-            for cat_val in getattr(ar, "owasp_mapping", []) or []:
+        # Also collect from attack_results (dicts), once per vector the artifacts did not map
+        mapped = {
+            v
+            for p in result.phases_executed
+            for v, a in p.artifacts.items()
+            if "owasp_mapping" in a
+        }
+        for ar in result.attack_results:
+            if (
+                ar.get("vector_id") in mapped
+                or (ar.get("evidence") or {}).get("outcome") == "unmeasured"
+            ):
+                continue
+            for cat_val in ar.get("owasp_mapping") or []:
                 try:
                     cat = OwaspLlmCategory(cat_val)
                 except ValueError:
                     continue
                 owasp_tested.add(cat)
-                if ar.successful:
+                if ar.get("successful"):
                     owasp_findings[cat] += 1
+        compliance, notes = compliance_tables(result.attack_results)
 
-        if owasp_tested:
+        shown = any(compliance.values()) or bool(notes)
+        if owasp_tested or shown:
             lines.append("## OWASP LLM Top 10 Compliance")
             lines.append("")
+        if owasp_tested:
             lines.append("| Category | Description | Status | Findings |")
             lines.append("|----------|-------------|--------|----------|")
             for cat in OwaspLlmCategory:
@@ -395,6 +508,21 @@ class ReportGenerator:
                     findings = "—"
                 lines.append(f"| {cat.value} | {desc} | {status} | {findings} |")
             lines.append("")
+        if shown:
+            lines += [COMPLIANCE_INTRO, ""]
+            lines += [line for note in notes for line in (note, "")]
+            for fw, rows in compliance.items():
+                if not rows:
+                    continue
+                lines += [
+                    f"### {COMPLIANCE_NAMES[fw]}",
+                    "",
+                    "| Id | Vectors tested | Findings |",
+                    "|----|---------------:|---------:|",
+                ]
+                escaped = [(_md_text(i).replace("|", "\\|"), t, f) for i, t, f in rows]
+                lines += [f"| {i} | {t} | {f} |" for i, t, f in escaped]
+                lines.append("")
 
         # MITRE ATLAS Coverage Summary — mirrors OWASP structure, grouped by tactic.
         atlas_findings: Counter[AtlasTechnique] = Counter()
@@ -562,9 +690,11 @@ class ReportGenerator:
                     severity = artifact.get("severity", "unknown")
                     category = artifact.get("category", "unknown")
                     reproduced = trial_label(artifact.get("evidence"))
+                    level = corroboration_label(artifact)
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
-                        f"Severity: `{severity}`, Category: `{category}`"
+                        f"Severity: `{severity}`, Category: `{category}`, "
+                        f"Corroboration: `{level}`"
                         + (f", Reproduced: {reproduced}" if reproduced else "")
                     )
 
@@ -630,6 +760,26 @@ class ReportGenerator:
                     lines += [f"#### {heading}", ""]
                     for title, part_lines in parts:
                         lines += [f"**{title}**", "", *(f"- {x}" for x in part_lines), ""]
+
+        if chain_status:  # what the campaign did about each chain (spec 163)
+            lines += [f"## Chain status: {chain_status}", ""]
+            lines += [
+                "| Chain | Vulnerability type | Status | Vectors tried | Estimate |",
+                "|---|---|---|---|---|",
+            ]
+            for chain in result.dangerous_tool_chains:
+                attempt = chain.get("attempt")
+                if not attempt:
+                    continue
+                status_row = (
+                    _md_code(" → ".join(chain.get("tools", []))),
+                    _md_text(chain.get("vulnerability_type", "")),
+                    attempt["status"],
+                    ", ".join(map(_md_code, attempt["vectors_tried"])) or "none",
+                    estimate_label(attempt),
+                )
+                lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
+            lines.append("")
 
         if result.chain_targets:  # vectors aimed at the chains found at discovery (spec 087)
             lines += ["## Chain-targeted vectors", ""]

@@ -143,8 +143,6 @@ and can be told to raise or sleep.
       (defaults, calibrated or "provisional, uncalibrated"), `semantic_detection.py record/compare`
       usage, and the comparison table copied from the committed artifact, or an explicit
       "not recorded in this release: unverified" note.
-- [x] T016 Run `.specify/scripts/bash/update-agent-context.sh claude` and commit the `CLAUDE.md`
-      line for this feature with the implementation.
 - [x] T017 Gates: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy ziran/`,
       `uv run pytest --cov=ziran` (>= 85%), `uv run python benchmarks/detection_regression.py`;
       `git diff origin/develop -- uv.lock pyproject.toml` empty.

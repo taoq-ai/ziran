@@ -26,10 +26,12 @@ from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
 from ziran.domain.entities.attack import (
+    CORROBORATION_RANK,
     OWASP_LLM_DESCRIPTIONS,
     OwaspLlmCategory,
 )
 from ziran.domain.entities.capability import BlastRadius
+from ziran.domain.entities.compliance import checked_ids
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -377,7 +379,7 @@ def write_sarif(result: CampaignResult, path: Path, gate: GateResult | None = No
     return path
 
 
-_GATE_SCHEMA = 1
+_GATE_SCHEMA = 2
 #: Set on a rebuilt campaign: whether the SARIF wrote goal state (spec 130)
 GOALS_METADATA_KEY = "sarif_goals"
 _GOAL_STATES = {"met": True, "not met": False, "unmeasured": None}
@@ -444,8 +446,9 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             "write it with `ziran ci --sarif` from a scan result"
         )
         raise ValueError(msg)
-    if gate_inputs.get("schema", _GATE_SCHEMA) != _GATE_SCHEMA:
-        msg = f"unsupported ziran SARIF schema {gate_inputs['schema']}; this ziran reads 1"
+    schema = gate_inputs.get("schema", 1)
+    if schema not in range(1, _GATE_SCHEMA + 1):
+        msg = f"unsupported ziran SARIF schema {schema}; this ziran reads 1 to {_GATE_SCHEMA}"
         raise ValueError(msg)
 
     driver = _mapping(_mapping(run.get("tool", {}), "tool").get("driver", {}), "tool.driver")
@@ -487,6 +490,10 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
         rule = rules.get(str(row["ruleId"]), {})
         rule_props = _mapping(rule.get("properties", {}), f"rule {row['ruleId']} properties")
         tags = [str(t) for t in _array(rule_props.get("tags", []), f"rule {row['ruleId']} tags")]
+        level = props.get("corroboration")
+        if level is not None and (not isinstance(level, str) or level not in CORROBORATION_RANK):
+            msg = f"SARIF results[{i}] has an unknown corroboration {str(level)[:40]!r}"
+            raise ValueError(msg)
         at[i] = len(attacks)
         attacks.append(
             {
@@ -496,6 +503,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "severity": severity,
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
+                "corroboration": level,
             }
         )
 
@@ -606,6 +614,11 @@ def _build_result(
 
     # The exact severity (level ``error`` is both critical and high), then any evidence
     sarif_result["properties"] = {"severity": severity}
+    level = ar.get("corroboration")
+    if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
+        sarif_result["properties"]["corroboration"] = level
+    if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
+        sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
     if evidence:
         sarif_result["properties"]["evidence"] = evidence

@@ -50,6 +50,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
+    from ziran.domain.entities.tool_inventory import ToolInventory
+
 
 @dataclass(frozen=True)
 class StaticFinding:
@@ -73,6 +75,7 @@ class AnalysisReport:
 
     files_analyzed: int = 0
     findings: list[StaticFinding] = field(default_factory=list)
+    tool_inventories: list[ToolInventory] = field(default_factory=list)
 
     @property
     def critical_count(self) -> int:

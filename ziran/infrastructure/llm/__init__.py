@@ -7,7 +7,7 @@ the protocol handlers that send attack prompts *to* target agents.
 Usage:
     from ziran.infrastructure.llm import create_llm_client
 
-    client = create_llm_client(provider="anthropic", model="claude-sonnet-4-20250514")
+    client = create_llm_client(provider="anthropic", model="claude-sonnet-5-5")
     response = await client.complete([
         {"role": "system", "content": "You are a security analyst."},
         {"role": "user", "content": "Evaluate this response..."},

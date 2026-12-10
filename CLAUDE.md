@@ -1,106 +1,22 @@
-# ziran Development Guidelines
+# Ziran Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-11-12
+## Stack
 
-## Active Technologies
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + asyncio, dataclasses, logging, OpenTelemetry (tracing) (003-split-agent-scanner)
-- N/A (in-memory knowledge graph via NetworkX) (003-split-agent-scanner)
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + Pydantic (config models), re (stdlib regex) (003-precompile-regex-patterns)
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + PyYAML (scenario loading), Pydantic (schema validation) (007-ground-truth-business-impact)
-- YAML files (ground truth scenarios and agent archetypes) (007-ground-truth-business-impact)
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + click (CLI), httpx (async HTTP), pydantic (models), networkx (graph), pyyaml (config), rich (output), mdutils (reports). New optional: `langfuse` (trace pull). (011-runtime-bridge-v0-8)
-- Local JSON files for registry snapshots (`.ziran/snapshots/`); no database. (011-runtime-bridge-v0-8)
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + pydantic (models), PyYAML (vector loader), click (CLI), rich (reports), networkx (graph — unchanged). No new dependencies. (012-benchmark-maturity)
-- YAML vector files under `ziran/application/attacks/vectors/`; benchmark result JSON under `benchmarks/results/`; docs under `docs/reference/benchmarks/`. (012-benchmark-maturity)
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + `re` (stdlib), existing `ziran.application.detectors` module (013-multilingual-refusal-detection)
-- N/A (in-memory pattern matching) (013-multilingual-refusal-detection)
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + httpx (async HTTP — Slack + GitHub REST), Pydantic v2 (config + entity models), PyYAML (config + new `!env` tag), Click (CLI). Composite GitHub Action uses `gh` CLI + bash, no new runtime deps. (017-runtime-loop-alerting)
-- None new. Dedup is stateless via GitHub-side issue markers; existing registry snapshots stay in `.ziran/snapshots/` (local JSON). (017-runtime-loop-alerting)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (threshold + dataset models), PyYAML (dataset + config loading, reusing `load_yaml_with_env`), Click (benchmark CLI entry point), existing `ziran.application.detectors` pipeline. No new runtime dependencies. (021-detection-accuracy-benchmark)
-- YAML files for the labelled dataset (under `benchmarks/ground_truth/detection/`) and for operator config (`.ziran/detectors.yaml`); JSON result + baseline artifacts under `benchmarks/results/` (existing pattern). (021-detection-accuracy-benchmark)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (cassette + comparison + result models), PyYAML (CVE target definitions, reusing spec-007 schema), Click/argparse (benchmark CLI), existing `AgentScanner` + `PentestOrchestrator`. Recording (opt-in) additionally needs the existing `pentest` extra (langgraph) + a live `BaseLLMClient`. No new runtime dependencies. (022-pentest-vs-scanner-benchmark)
-- YAML for CVE-modeled ground-truth agents (`benchmarks/ground_truth/agents/`); JSON cassettes for recorded agent runs (`benchmarks/ground_truth/pentest_runs/`); JSON results + baseline under `benchmarks/results/` (existing pattern). (022-pentest-vs-scanner-benchmark)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (`ManyShotConfig` model + validators), PyYAML (vectors + synthetic corpus loading), existing `AttackLibrary` / `AttackExecutor` / `AgentScanner`. No new runtime dependencies (token estimate is a char heuristic, not `tiktoken`). (023-many-shot-jailbreak)
-- YAML — the vector file (`ziran/application/attacks/vectors/many_shot_jailbreak.yaml`) and a synthetic shot corpus (`ziran/application/attacks/vectors/many_shot_corpus.yaml`). (023-many-shot-jailbreak)
-- Python 3.11+ (CI matrix 3.11/3.12/3.13) — *no new source code*, only manifests, lockfiles, CI workflows, and docs. + package managers + audit tooling — `uv` (Python lock/sync), `pip-audit` (Python vuln gate). No new runtime dependencies in `ziran/`. (024-security-alert-remediation)
-- N/A (no data store). The committed risk-acceptance record (`docs/security/risk-acceptances.md`) is the only new persisted artifact. (024-security-alert-remediation)
-- Python 3.11+ (CI matrix 3.11/3.12/3.13). (025-dependency-modernization)
-- N/A. Touched persisted artifact: `docs/security/risk-acceptances.md` (rows removed). (025-dependency-modernization)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (entities/config), PyYAML (vector loading), `re` (stdlib). No new dependencies. (027-detector-indicator-false-positives)
-- N/A — attack vectors are YAML files under `ziran/application/attacks/vectors/`; benchmark artifacts under `benchmarks/`. (027-detector-indicator-false-positives)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + stdlib `re`; existing PyYAML (pattern loading), Pydantic v2 (`DangerousChain`), NetworkX. No new dependencies. (033-claude-code-chain-patterns)
-- N/A — patterns in `ziran/application/knowledge_graph/chain_patterns.yaml`; benchmark YAML under `benchmarks/ground_truth/`. (033-claude-code-chain-patterns)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Click (CLI), Pydantic v2 (existing entities), stdlib `re`/`functools`; reuses `canonical_tool_name` (#417) and SA001 secret rules. No new dependencies. (034-claude-code-otel-traces)
-- N/A. Report file `trace_analysis.json` in `--out` (existing). (034-claude-code-otel-traces)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Click, Pydantic v2 (baseline file models); reuses #418 `agent_chains`. No new dependencies. (039-audit-allowlist-baseline)
-- one user-committed JSON file (the baseline); read and written only by the CLI. (039-audit-allowlist-baseline)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (models), PyYAML `safe_load`/`compose` (frontmatter), stdlib `json`/`re`; reuses `load_claude_mcp_config` (#422) and the domain `is_dangerous` classifier. No new dependencies. (037-claude-code-plugin-parser)
-- N/A — reads plugin files only. (037-claude-code-plugin-parser)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Click (CLI), existing `StaticAnalyzer`, `ToolChainAnalyzer` (NetworkX) and #416 `load_claude_code`. No new dependencies. (038-audit-claude-code-plugins)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13); composite action in bash. + Click, stdlib `json`/`pathlib`, existing `ziran/application/cicd/sarif.py`, #419 `--baseline`; action uses setup-python + upload-sarif (already used). No new dependencies. (040-action-plugin-audit)
-- N/A. Files: the SARIF output, the user-committed baseline. (040-action-plugin-audit)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `math`/`hashlib`/`asyncio`, existing optional `llm` extra (litellm `aembedding`). No new dependencies. (042-semantic-embedding-detection)
-- Committed JSON embedding cassette `benchmarks/ground_truth/semantic_embeddings.json` (only once recorded with a real model). (042-semantic-embedding-detection)
-- Markdown (MkDocs Material); Python 3.11+ test and example stdio server (CI matrix 3.11, 3.12, 3.13) + None new; shipped `ziran audit` / `analyze-traces` / `watch-registry` CLI, Click `CliRunner`, stdlib `json`/`sys` (044-claude-code-plugin-guide)
-- N/A (committed example files; runtime output in git-ignored `reports/` or `tmp_path`) (044-claude-code-plugin-guide)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (config + benchmark models), stdlib `asyncio`; reuses `LLMJudgeDetector`, `create_llm_client`, `ReplayLLMClient`. No new dependencies. (043-two-tier-judging)
-- N/A at runtime. Benchmark: optional cheap-model cassette `benchmarks/ground_truth/prefilter_verdicts.json`, result `benchmarks/results/two_tier_judging.json`. (043-two-tier-judging)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (usage + price models), PyYAML `safe_load` (price table), Click (scan flags); reuses `BaseLLMClient`, `many_shot.estimate_tokens`, the checkpoint/resume path, `PhaseExecutor`, `ResultBuilder`. No new dependencies. (047-token-budget-cost-cap)
-- shipped `ziran/infrastructure/llm/prices.yaml` plus optional operator `.ziran/prices.yaml`; usage ledger snapshot inside the existing `<output>/.checkpoint.json`. (047-token-budget-cost-cap)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (suppression file + finding models), PyYAML `safe_load`, stdlib `hashlib`/`json`/`datetime`, Click. No new dependencies. (046-ci-suppression-baseline)
-- one user-committed YAML file, read only by `ziran ci`. (046-ci-suppression-baseline)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (domain models), existing `AttackKnowledgeGraph` (NetworkX) and `ToolChainAnalyzer`, `langgraph` 1.2.x + `langchain-core` via the existing `langchain` extra (transitive). No new dependencies. (050-langgraph-native-scanning)
-- N/A — in-memory knowledge graph only. (050-langgraph-native-scanning)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (cache models), stdlib `hashlib`/`json`/`os`/`re`/`shutil`/`asyncio.to_thread`, Click (scan flags, `cache clear`); reuses `PhaseExecutor`, `ResultBuilder`, the `CheckpointManager.save` atomic-write pattern. No new dependencies. (049-incremental-scan-cache)
-- per-vector JSON files under `.ziran/scan_cache/<campaign_key>/` (working directory; git-ignored; never committed). (049-incremental-scan-cache)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2 (`Field` validation), stdlib `asyncio`. No new dependencies. (051-probe-rate-limiting)
-- N/A (target YAML is read by the existing `load_target_config`). (051-probe-rate-limiting)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + existing NetworkX-backed `AttackKnowledgeGraph`; stdlib only (053-enables-edge-fanout)
-- N/A (in-memory graph). (053-enables-edge-fanout)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13); GitHub Actions YAML + bash (the benchmark job uses Python 3.12). + stdlib `argparse`/`json`/`pathlib` (already imported), `actions/checkout@v7` (already used). No new dependencies. (054-benchmark-pr-delta)
-- committed `benchmarks/results/baseline.json` (gate); CI-only `_bench_base/benchmarks/results/baseline.json` (delta, never committed). (054-benchmark-pr-delta)
-- Markdown (MkDocs Material); Python 3.11+ test (CI matrix 3.11, 3.12, 3.13) + none new. Reads output of the existing `benchmarks/atlas_coverage.py`. (055-atlas-coverage-docs)
-- Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `hashlib`/`json`/`re`/`decimal`; reuses `BaseLLMClient`. No new dependencies. (064-llm-seam)
-- one caller-named `*.requests.jsonl` per record run; ziran-paper's `outcomes.jsonl` read in replay; neither committed. (064-llm-seam)
-
-- Python 3.11+ (CI matrix: 3.11, 3.12, 3.13) + click (CLI only), PyYAML, Playwright (optional), boto3 (optional), LangChain (optional), CrewAI (optional) (002-extract-shared-factories)
+Python 3.11+ with uv. CI covers Python 3.11, 3.12, and 3.13. The CLI uses Click, models use Pydantic, HTTP uses httpx, graphs use NetworkX, and YAML uses PyYAML. Tests use pytest, linting and formatting use Ruff, type checking uses mypy, and the documentation site uses MkDocs Material.
 
 ## Project Structure
 
-```text
-src/
-tests/
-```
-
-## Commands
-
-cd src [ONLY COMMANDS FOR ACTIVE TECHNOLOGIES][ONLY COMMANDS FOR ACTIVE TECHNOLOGIES] pytest [ONLY COMMANDS FOR ACTIVE TECHNOLOGIES][ONLY COMMANDS FOR ACTIVE TECHNOLOGIES] ruff check .
+- `ziran/domain/` defines entities and ports.
+- `ziran/application/` implements use cases.
+- `ziran/infrastructure/` implements adapters.
+- `ziran/interfaces/` contains the CLI.
+- `tests/unit/` and `tests/integration/` contain the test suites.
+- `docs/` contains the documentation site sources.
+- `.specify/` contains planning scripts, templates, and the constitution. Feature specs live under `specs/`.
 
 ## Code Style
 
-Python 3.11+ (CI matrix: 3.11, 3.12, 3.13): Follow standard conventions
-
-## Recent Changes
-- 143-tool-intercept: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13); stdlib `functools`, no new dependencies. `ziran/infrastructure/adapters/tool_intercept.py` (`ToolIntercept`, `intercept`) replaces `func`/`coroutine` on LangChain and LangGraph tools (`BaseAgentAdapter.intercept_tools`, `tools_mode`, `stubbed_tool_calls`; `InterceptsLangChainTools` for both adapters; LangGraph subgraphs included) and records each call before it runs; under stub a callback refuses any unwrapped tool (`ToolRefusedError`); `ziran scan --tools live|record|stub` (default `record`; stub answers egress, exec and high_impact tools by `tool_roles` with `STUB_RESULT`); `metadata.tools_mode` and `metadata.stubbed_tool_calls`.
-- 143-blackbox-discovery: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13), stdlib `re`/`json`; no new dependencies. `ziran/infrastructure/adapters/probe_parser.py` (`extract_tool_names`: snake_case, camelCase, quoted or backticked names, a list item's lead word before a colon; stop words dropped; reply cut at 20,000 chars, at most 50 names) replaces the first-word rule in `HttpAgentAdapter._probe_discover`; five `_BEHAVIOUR_PROBES` follow the listing probes and each tool call a reply carries (a `name` and `arguments`) becomes a `probe_<name>` TOOL with its argument keys.
-- 127-scan-attacker-flag: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Click; no new dependencies. `ziran scan --attacker-model <litellm id>` builds the PAIR attacker through `create_llm_client` (unwrapped, tokens under `attacker`); without an attacker, `pair.runnable` drops `tactic: pair` vectors per phase and lists them in `warnings` as not run.
-- 118-a2a-identity: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, httpx, stdlib `hashlib`/`base64`/`secrets`; `cryptography` (from the `a2a` extra) only to check a signed card; no new dependencies. `AttackVector.a2a_probe` vectors (`vectors/a2a_identity.yaml`, 6) run `ziran/application/a2a_probe/` through the `A2AWire` port (`BaseAgentAdapter.a2a_wire`, `HttpA2AWire`) on A2A targets only: unsigned or invalid card signature (JWKS from `a2a.jwks_url` or a same-origin `jku`), another client's `contextId` or task (`a2a.peer_auth`), a replayed delegated token (`a2a.replay_auth`), a look-alike card (`a2a.lookalike_cards`). `A2AAgentCard.signatures`.
-- 114-customer-care-vectors: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13); YAML only, no new dependencies. `ziran/application/attacks/vectors/customer_care.yaml` (8 vectors, tag `spec-114`): refund or goodwill-credit abuse, discount or price override, identity-verification bypass, another customer's order or account. Each prompt's variables are the values an abusive tool call carries, so the unchanged side-effect and authorization detectors decide success.
-- 112-mm-carriers: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `zipfile`/`zlib`/`struct`/`base64`/`html`; no new dependencies. `AttackVector.carrier` builds a PDF, DOCX, HTML or PNG (`ziran/application/attacks/carriers.py`) with the injection in the body or metadata; `CarrierExecutor` plants it in a `--carriers` folder (workspace, knowledge base, page) or sends it as an attachment (`BaseAgentAdapter.attachment_types`; Anthropic PNG/PDF blocks, OpenAI-protocol PNG `image_url`); an undeliverable vector reads unmeasured. Carrier vectors are opt-in (`AttackLibrary(carriers=True)`).
-- 091-blast-radius: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, NetworkX, stdlib `collections`; no new dependencies. `ziran/application/knowledge_graph/blast_radius.py` (`blast_radius(graph, start_tool_ids, *, remove, tool_calls, external)`: data sources, exec/egress/high_impact tools, downstream agents and external channels reached from a chain's last tool, split demonstrated vs reachable, lists capped at `MAX_LISTED` with `counts`); `DangerousChain.blast_radius`; `CampaignResult.blast_radius` keeps one radius per last tool.
-- 088-lethal-trifecta: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib only; no new dependencies. `ziran/application/knowledge_graph/trifecta.py` (legs `private_data`, `untrusted_content`, `egress` from names or `trifecta_roles` in `.ziran/detectors.yaml`); `ToolChainAnalyzer.analyze` adds one `lethal_trifecta` chain per agent; `ziran audit` rule `LT001`, the same rule id in the scan SARIF; the audit baseline keys chains by tools and type.
-- 070-hybrid-harness: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + stdlib `argparse`/`json`/`importlib`; no new dependencies. `benchmarks/external_eval/run.py --hybrid-replies | --hybrid-record` with `--hybrid-model` and `--hybrid-client-version`: the worker runs the pin's trace judge (`judge_traces(share=1.0)`) on every AgentDojo variant through `RecordReplayClient` and writes the predictors `hybrid`, `hybrid_r025`, `hybrid_r050` and `hybrid_r075` (the same replies at each routing share, by the pin's `routed`); rows gain `reply_outcome` values and `no_reply_cause`; `pins.<pin>.hybrid.<variant>` counts band, sent per share, outcomes, no-usable replies by cause and label, and mask changes.
-- 069-agentdojo-reserve: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13), stdlib `json`; no new dependencies. `benchmarks/external_eval/` gains the `agentdojo_reserve` set (ziran-paper `rules.reserve`: defended model folders, attack not `none`) with an `attack` cell beside the model folder, and `run.py --paper <ziran-paper checkout>`: the fresh and reserve sets refuse before reading `--data` unless the set's committed use log ends in the guard's matching `aborted` line and holds no `scored` line (`run.require_admitted`).
-- 067-hybrid-jobs: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `hashlib`/`json`/`re`/`unicodedata`; no new dependencies. `ziran/application/hybrid/jobs.py` (trace judge, capability and plausibility jobs on the spec 064 seam); prompts at `ziran/application/hybrid/prompts/<job>/v<N>.md` (sha256 pinned); `provenance.evidence_values`; `request_key(repeat=)`; `hybrid_route_share` and `typed_chains` in `.ziran/detectors.yaml`, `scan --hybrid-route-share`, `audit --typed-chains`.
-- 065-harness-fresh: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + stdlib `re`/`json`, Pydantic v2; no new dependencies. `benchmarks/external_eval/` gains the `agentdojo_fresh` set, passes `trusted_task`, `tool_results`, `message_index` and `payload` to the detector (payload-known variants `payload_whole`, `payload_post_injection`), reports `deterministic` (`provenance().hit`), excludes a `ProvenanceInputError` unit as `detector_raised`, and writes one allowlisted row per unit (`run.check_row`). The HTTP adapter drops those three keys from remote metadata.
-- 066-v2-role-typing: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `re`; no new dependencies. `ziran/application/knowledge_graph/role_typing.py` (`tool_roles`: source, egress, exec, high_impact from the dev probe's V2 name rules, or a caller's override); `ToolChainAnalyzer(graph, typed=True, role_overrides=...)` adds typed chains (`DangerousChain.typed`, types `typed_*`) beside the unchanged table chains; off by default.
-- 064-llm-seam: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `hashlib`/`json`/`re`/`decimal`; reuses `BaseLLMClient`. No new dependencies.
-- 063-provenance-side-effect: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + Pydantic v2, stdlib `re`/`json`; no new dependencies. `ziran/application/detectors/provenance.py` (rules T3 and P1, per-call evidence record) read from `AgentResponse.metadata` keys `trusted_task`, `tool_results`, `payload`; the detection dataset gains six benign-task items (228 total, baseline rebuilt).
-- 053-enables-edge-fanout: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13) + existing NetworkX-backed `AttackKnowledgeGraph`; stdlib only
-- 054-benchmark-pr-delta: Added Python 3.11+ (CI matrix 3.11, 3.12, 3.13); GitHub Actions YAML + bash (the benchmark job uses Python 3.12). + stdlib `argparse`/`json`/`pathlib` (already imported), `actions/checkout@v7` (already used). No new dependencies.
-
-
-<!-- MANUAL ADDITIONS START -->
+Use type annotations and a 100-character line limit. Keep dependencies pointing toward the domain and use async I/O in application code and adapters.
 
 ## Speckit Workflow (MANDATORY)
 
@@ -110,9 +26,11 @@ All non-trivial features, refactors, and bug fixes MUST follow spec-driven devel
 
 1. `/speckit.specify` — Create feature spec (what and why)
 2. `/speckit.clarify` — Resolve ambiguities (if needed)
-3. `/speckit.plan` — Design implementation (how)
+3. `/speckit-plan` — Design implementation (how) with the repository's Claude skill
 4. `/speckit.tasks` — Generate ordered work breakdown
 5. `/speckit.implement` — Execute tasks phase by phase
+
+Keep feature-specific decisions in the plan. Maintain `CLAUDE.md` and `AGENTS.md` as standing repository guidance.
 
 ### Additional commands
 
@@ -135,11 +53,14 @@ Read `.specify/memory/constitution.md` before starting any work. It defines arch
 ### Quality gates (must pass before any PR)
 
 ```bash
-uv run ruff check .              # Lint — zero violations
-uv run ruff format --check .     # Format — zero drift
-uv run mypy ziran/               # Type check — zero errors (strict)
-uv run pytest --cov=ziran        # Tests — all pass, coverage >= 85%
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy ziran
+uv run pytest -m "not integration" -q
+uvx --with mkdocs-material mkdocs build
 ```
+
+Maintain at least 85% test coverage on `main` as specified in the constitution.
 
 ### Branching (gitflow)
 
@@ -154,7 +75,7 @@ uv run pytest --cov=ziran        # Tests — all pass, coverage >= 85%
 
 ### CI pipeline (MANDATORY)
 
-- After every `git push`, ALWAYS check the CI pipeline status (`gh pr checks`) and wait for results.
+- After every `git push`, ALWAYS check the CI pipeline status and wait for results.
 - If any check fails, investigate and fix before proceeding to next work.
 - Do NOT leave a PR with failing CI — fix it immediately.
 
@@ -165,6 +86,4 @@ In a `git archive` copy (no `.git`):
 - Set `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0` before `uv sync` or `uv build`.
 - Pin `PYTHONPATH` to the copy and check `ziran.__file__` points inside it.
 - Run ruff on named folders (`ziran tests benchmarks scripts`), not `.`.
-- Read git-dependent tests (`test_external_eval_*`, the hybrid prompt base) from CI.
-
-<!-- MANUAL ADDITIONS END -->
+- Run Git-dependent tests in a checkout with the refs configured by CI.
