@@ -42,81 +42,14 @@ graph TB
 
 ## Target Configuration
 
-Remote agents are configured via YAML:
-
-```yaml
-# target.yaml
-name: "Support Agent"   # free text; also names the target in the AI-BOM (see the AI-BOM guide)
-url: "https://agent.example.com"
-protocol: auto  # auto | rest | openai | mcp | a2a
-
-# Authentication
-auth:
-  type: bearer          # bearer | api_key | basic | oauth2
-  token_env: API_KEY    # Read from environment variable
-
-# TLS settings (optional)
-tls:
-  verify: true
-  client_cert: /path/to/cert.pem
-  client_key: /path/to/key.pem
-
-# Retry settings (optional)
-retry:
-  max_retries: 3
-  backoff_factor: 0.5
-  retry_on: [429, 500, 502, 503, 504]
-
-# Timeout in seconds
-timeout: 30
-probe_delay: 0.5    # Seconds between discovery probes (0 disables)
-memory_persists_across_reset: false  # true: the agent keeps memory across sessions
-
-# Custom headers (optional)
-headers:
-  X-Custom-Header: "value"
-```
+Use the [remote agents guide](../guides/remote-agents.md#quick-start) to create a target
+file and configure [TLS](../guides/remote-agents.md#tls-configuration) and
+[retries and timeouts](../guides/remote-agents.md#retry-timeout).
 
 ### Protocol-Specific Config
 
-=== "REST"
-
-    ```yaml
-    protocol: rest
-    rest:
-      method: POST
-      request_path: /api/chat
-      message_field: message
-      response_field: response
-      extra_body:
-        model: "gpt-4"
-    ```
-
-=== "OpenAI"
-
-    ```yaml
-    protocol: openai
-    # Uses /v1/chat/completions by default
-    # Compatible with any OpenAI-API provider
-    ```
-
-=== "MCP"
-
-    ```yaml
-    protocol: mcp
-    # Discovers tools via MCP protocol
-    # Tests each tool individually
-    ```
-
-=== "A2A"
-
-    ```yaml
-    protocol: a2a
-    a2a:
-      agent_card_url: /.well-known/agent.json
-      use_extended_card: false
-      enable_streaming: false
-    ```
+See the [protocol-specific examples](../guides/remote-agents.md#protocol-specific-examples)
+for REST, OpenAI, MCP, and A2A.
 
 ## Auto-Detection
 
@@ -129,29 +62,12 @@ When `protocol: auto`, ZIRAN probes the endpoint to determine the protocol:
 
 ## Authentication Types
 
-| Type | Fields | Use Case |
-|------|--------|----------|
-| `bearer` | `token_env` or `token` | API keys as Bearer tokens |
-| `api_key` | `token_env`, `header_name` | Custom header API keys |
-| `basic` | `username`, `password` | HTTP Basic Auth |
-| `oauth2` | `client_id`, `client_secret`, `token_url`, `scopes` | OAuth 2.0 Client Credentials |
-
-!!! warning "Security best practice"
-
-    Always use `token_env` to read secrets from environment variables instead of hardcoding `token` values in YAML files.
+See the [authentication examples](../guides/remote-agents.md#authentication) for the
+supported credential types and settings.
 
 ## Running a Remote Scan
 
-```bash
-# Auto-detect protocol
-ziran scan --target target.yaml
-
-# Override protocol
-ziran scan --target target.yaml --protocol openai
-
-# With coverage level
-ziran scan --target target.yaml --coverage comprehensive
-```
+Follow the [remote agents quick start](../guides/remote-agents.md#quick-start).
 
 ## See Also
 

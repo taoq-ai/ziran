@@ -170,6 +170,18 @@ auth:
     - agent:write
 ```
 
+## Custom Headers
+
+Use the top-level `headers` mapping to provide additional HTTP request headers.
+
+```yaml
+name: "Support Agent"
+url: "https://agent.example.com"
+protocol: auto
+headers:
+  X-Custom-Header: "value"
+```
+
 ## TLS Configuration
 
 ```yaml

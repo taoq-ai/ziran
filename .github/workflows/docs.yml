@@ -34,7 +34,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Build
-        run: uvx --with mkdocs-material mkdocs build
+        run: uvx --with mkdocs-material mkdocs build --strict
 
   deploy:
     if: github.event_name != 'pull_request'
@@ -52,4 +52,4 @@ jobs:
         run: uv python install 3.12
 
       - name: Deploy to GitHub Pages
-        run: uvx --with mkdocs-material mkdocs gh-deploy --force
+        run: uvx --with mkdocs-material mkdocs gh-deploy --force --strict

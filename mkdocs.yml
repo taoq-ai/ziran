@@ -48,65 +48,87 @@ markdown_extensions:
   - toc:
       permalink: true
 
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    unrecognized_links: warn
+    anchors: warn
+
+not_in_nav: |
+  /decisions/
+  /security/
+
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
+  - Get started: getting-started.md
   - Concepts:
-    - Red teaming: concepts/red-teaming.md
-    - Trust Exploitation: concepts/romance-scan.md
-    - Knowledge Graph: concepts/knowledge-graph.md
-    - Tool Chain Analysis: concepts/tool-chains.md
-    - Attack Vectors: concepts/attack-vectors.md
-    - Remote Scanning: concepts/remote-scanning.md
-    - A2A Protocol: concepts/a2a-protocol.md
-    - Detection Pipeline: concepts/detection-pipeline.md
-    - OWASP Mapping: concepts/owasp-mapping.md
     - Architecture: concepts/architecture.md
-    - Multi-Agent Coordination: concepts/multi-agent.md
-    - Adaptive Campaigns: concepts/adaptive-campaigns.md
-    - Pentesting Agent: concepts/pentesting-agent.md
+    - Knowledge graph: concepts/knowledge-graph.md
+    - Tool chains: concepts/tool-chains.md
+    - Campaign phases: concepts/romance-scan.md
+    - Attack vectors: concepts/attack-vectors.md
+    - Adaptive campaigns: concepts/adaptive-campaigns.md
+    - Detection pipeline: concepts/detection-pipeline.md
+    - OWASP mapping: concepts/owasp-mapping.md
+    - Multi-agent systems: concepts/multi-agent.md
+    - Remote scanning: concepts/remote-scanning.md
+    - A2A protocol: concepts/a2a-protocol.md
+    - Browser scanning: concepts/browser-scanning.md
     - Streaming: concepts/streaming.md
-    - Browser Scanning: concepts/browser-scanning.md
-    - Agent Security Landscape: concepts/agent-security-landscape.md
-  - Guides:
-    - Red teaming:
-      - Red-team walkthrough: guides/red-team-walkthrough.md
-    - Scanning Agents: guides/scanning-agents.md
-    - Remote Agents: guides/remote-agents.md
-    - Browser Agents: guides/browser-agents.md
-    - CI/CD Integration: guides/cicd-integration.md
-    - CI Integrations: guides/ci-integrations.md
-    - Promptfoo Integration: guides/promptfoo-integration.md
-    - OpenTelemetry Tracing: guides/otel-tracing.md
-    - Analyze Traces: guides/analyze-traces.md
-    - Sigma Detection Rules: guides/detection-rules.md
-    - Policy Refresh Automation: guides/policy-refresh-automation.md
-    - Static Analysis: guides/static-analysis.md
-    - Claude Code Plugins: guides/claude-code.md
-    - AI-BOM: guides/aibom.md
-    - Hostile MCP Server: guides/mcp-hostile-server.md
-    - Interpreting Results: guides/interpreting-results.md
-    - Long-Running Campaigns: guides/long-running-campaigns.md
-    - Incremental Scanning: guides/incremental-scanning.md
-    - Custom Attacks: guides/custom-attacks.md
-    - Framework Adapters: guides/adapters.md
-    - "Migration: Evidence Rule": migration/evidence-rule.md
-    - "Migration: Inherited Tool Sets": migration/recall-gaps.md
-    - "Migration: Unscoped Shell Sends Only Beside a Web or MCP Tool": migration/shell-send.md
-    - "Migration: OWASP LLM 2025 ids": migration/owasp-2025.md
+    - Pentesting agent (experimental): concepts/pentesting-agent.md
+    - Agent security landscape: concepts/agent-security-landscape.md
+  - How-to guides:
+    - Scan:
+      - Scan an agent: guides/scanning-agents.md
+      - Remote agents: guides/remote-agents.md
+      - Browser agents: guides/browser-agents.md
+      - Framework adapters: guides/adapters.md
+      - Custom attacks: guides/custom-attacks.md
+      - Hostile MCP server: guides/mcp-hostile-server.md
+      - Long-running campaigns: guides/long-running-campaigns.md
+      - Incremental scanning: guides/incremental-scanning.md
+      - Interpreting results: guides/interpreting-results.md
+    - CI/CD:
+      - CI quality gate: guides/cicd-integration.md
+      - CI templates: guides/ci-integrations.md
+      - Promptfoo integration: guides/promptfoo-integration.md
+    - Static analysis:
+      - Static analysis: guides/static-analysis.md
+      - Claude Code plugins: guides/claude-code.md
+      - AI-BOM: guides/aibom.md
+    - Observe:
+      - OpenTelemetry tracing: guides/otel-tracing.md
+      - Analyze traces: guides/analyze-traces.md
+      - Sigma detection rules: guides/detection-rules.md
+      - Policy refresh automation: guides/policy-refresh-automation.md
+  - Red teaming:
+    - Red teaming with ziran: concepts/red-teaming.md
+    - Red-team walkthrough: guides/red-team-walkthrough.md
   - Reference:
-    - CLI Reference: reference/cli.md
-    - Runtime Configuration: reference/runtime-config.md
+    - CLI: reference/cli.md
     - Python API: reference/api.md
+    - Runtime configuration: reference/runtime-config.md
     - Observability: reference/observability.md
-    - Attack Library: reference/attack-library.md
+    - Attack library: reference/attack-library.md
     - Benchmarks:
-      - Coverage Comparison: reference/benchmarks/coverage-comparison.md
-      - MITRE ATLAS Mapping: reference/benchmarks/atlas-mapping.md
-      - Compliance Mapping: reference/benchmarks/compliance-mapping.md
-      - Detection Accuracy: reference/benchmarks/detection-accuracy.md
-      - Pentest Evaluation: reference/benchmarks/pentest-evaluation.md
+      - Coverage comparison: reference/benchmarks/coverage-comparison.md
+      - MITRE ATLAS mapping: reference/benchmarks/atlas-mapping.md
+      - Compliance mapping: reference/benchmarks/compliance-mapping.md
+      - Detection accuracy: reference/benchmarks/detection-accuracy.md
+      - Pentest evaluation: reference/benchmarks/pentest-evaluation.md
+    - Upgrade notes:
+      - Evidence rule: migration/evidence-rule.md
+      - Inherited tool sets: migration/recall-gaps.md
+      - Unscoped shell sends: migration/shell-send.md
+      - OWASP LLM 2025 IDs: migration/owasp-2025.md
   - Community:
     - Contributing: community/contributing.md
-    - Skill CVEs: community/skill-cves.md
+    - Skill CVE database: community/skill-cves.md
     - Roadmap: community/roadmap.md
+    - Research notes:
+      - Red-teaming algorithms: research/red-teaming.md
+      - Detection redesign: research/detection-redesign.md
+      - Network-level detection: research/network-level.md
+      - Adaptive attackers: research/adaptive-attacker.md
+      - Hybrid mode by default: proposals/hybrid-default.md

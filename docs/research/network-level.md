@@ -1,5 +1,10 @@
 # Network-level detection and exploitation proof for LLM agents
 
+!!! note "Design note"
+
+    This note explores proposed designs. For shipped behaviour, see the
+    [how-to guides](../guides/scanning-agents.md).
+
 Research note, December 2026. Question: can ziran work at the network level, both to detect dangerous behaviour and to prove exploitation, and would that be more informative or more powerful than what it does today? Scope: every kind of agent ziran loads.
 
 This note builds on the two companion notes, [`detection-redesign.md`](detection-redesign.md) and [`red-teaming.md`](red-teaming.md), and on the issues they produced (#659 to #688). It does not repeat them. A third companion note, [`adaptive-attacker.md`](adaptive-attacker.md), covers attacker memory, organisation context and manipulation techniques. Where it says "demonstrated", "evidenced" and "possible", it uses the tiers of the detection note; where it says "stage", it uses the stage vector of #671.
