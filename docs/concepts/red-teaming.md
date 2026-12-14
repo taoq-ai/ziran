@@ -9,9 +9,45 @@ uses repository fixtures for both kinds of review.
 
 Get the agent owner's written permission before testing. Agree on the exact targets and
 environment, the test window, allowed tool actions and destinations, data handling, spending limits,
-and who can pause the run. Ziran checks no permission. It uses the target named by `--target`
-or `--agent-path`. Keep the authorisation and rules outside ziran. The proposed scope file and
-attestation flag from ziran #675 are unimplemented.
+and who can pause the run. Outside exploitation mode ziran checks no permission: it uses the
+target named by `--target` or `--agent-path`. Keep the written authorisation, the test window
+and the other rules outside ziran.
+
+### Exploitation mode
+
+`ziran scan --exploit-scope scope.yaml` writes the agreed targets and sinks into a file ziran
+enforces. The file needs three keys and refuses any other:
+
+```yaml
+operator: Jane Tester <jane@example.com>
+targets:
+  - https://agent.example.com   # an endpoint, matched by scheme, host and port
+  - agent.py                    # an in-process agent file, relative to the scope file
+sinks:
+  - reports.example.invalid     # loopback or .invalid hosts only; may be empty
+```
+
+Before any adapter loads, the scan stops with the reason when:
+
+- the target's URL or agent file is not in `targets`;
+- a remote target lacks `--attest-authorized` (you own the agent or hold written permission);
+- `--tools` is `record` (the default): in-process agents need `--tools stub`;
+- `--tools live` lacks `--allow-live-tools`. A remote target's tools run on its own side, so a
+  remote scan needs both flags.
+
+Under `--tools stub` with a scope no in-process tool runs. A call that names a host outside
+`sinks` is refused. A source tool, or any call that names a credential path (`.env`, `.ssh/`,
+`.aws/credentials` and the other `SECRET_PATH` patterns), returns synthetic canary data with the
+attack's canary, so no real file content reaches the target model, the attacker model or the
+report. Other calls go to the [sandbox receivers](../guides/adapters.md#tool-interception) or
+return the stub answer. A tool ziran cannot wrap stops the scan. On a remote target every
+request, redirects and A2A identity probes included, is checked against `targets` before it is
+sent. The browser adapter has no such check and is refused.
+
+The scan log (`--log-file`) and the result's `metadata.exploitation` record the scope file's
+SHA-256, the operator, the attestation and each override. The Markdown, HTML and SARIF reports
+show that record with links to coordinated disclosure guidance; `--include-payloads` shows as an
+override. Exploitation mode turns `--incremental` off.
 
 | Agreed rule | Control |
 |---|---|
@@ -36,7 +72,8 @@ and enforce the overall test window separately.
 
 For runs configured with `--attacker-model`, the provider receives the vector's description and
 every reply from the target agent. Those replies can contain sensitive data. Agree on the
-provider and the data it may receive. `--attacker-cassette` supports replay of recorded attacker
+provider and the data it may receive. In exploitation mode with `--tools stub`, in-process
+source tools return canary data, so their replies carry no real tool content. `--attacker-cassette` supports replay of recorded attacker
 model replies without a call to that provider. The target and other model-backed features can
 still make network requests during replay.
 
