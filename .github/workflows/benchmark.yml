@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - uses: astral-sh/setup-uv@v7
         with:

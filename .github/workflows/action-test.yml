@@ -70,6 +70,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - name: Gate the campaign JSON
         id: json
@@ -146,6 +148,8 @@ jobs:
       SAMPLE: examples/07-cicd-quality-gate/claude-code-plugin
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - name: Audit the unchanged sample plugin (must pass)
         id: clean
