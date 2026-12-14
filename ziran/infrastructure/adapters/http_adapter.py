@@ -503,7 +503,9 @@ class HttpAgentAdapter(BaseAgentAdapter):
         """Construct the httpx AsyncClient with auth, TLS, proxy, etc., for *config* (the
         adapter's own by default) under the adapter's :attr:`scope_guard`."""
         config = config or self._config
-        hooks: list[Callable[[httpx.Request], Awaitable[None]]] = [self._check_scope]
+        hooks: list[Callable[[httpx.Request], Awaitable[None]]] = []
+        if self.scope_guard is not None:  # set before the first request builds a client
+            hooks.append(self._check_scope)
         if config.probe_markers:
             hooks.append(_add_probe_headers)
         kwargs: dict[str, Any] = {
