@@ -1,8 +1,8 @@
 # Security Risk Acceptances
 
 Decisions for security alerts that are **not** resolved by upgrading a dependency.
-Each row mirrors a GitHub dismiss-with-reason (code-scanning or Dependabot), so the
-rationale is discoverable in-repo and survives GitHub state changes.
+Rows record the rationale in-repo and mirror the GitHub dismissal reason when one
+has been selected.
 
 The `accept-risk-no-fix` / `accept-risk-not-reachable` rows with **Eco = pip** are the
 authoritative source for the CI `pip-audit --ignore-vuln` suppression list (see
@@ -11,7 +11,8 @@ authoritative source for the CI `pip-audit --ignore-vuln` suppression list (see
 Conventions:
 - **Decision** ∈ `dismiss-false-positive` | `accept-risk-not-reachable` | `accept-risk-no-fix` | `mitigated` | `pinned`.
 - **Reachable?** is required for dependency rows (`no` here means the vulnerable code path is
-  not exercised by ZIRAN; `unknown` MUST be treated as `yes` — cannot accept-risk, must mitigate).
+  not exercised by ZIRAN; `unknown` must be mitigated). A confirmed reached risk with
+  no fix may use `accept-risk-no-fix` with explicit owner approval and a dated revisit.
 - The **GH dismissal reason** column must match the reason actually selected in GitHub.
 
 ## History: the crewai-pinned cluster was upgraded (spec 025)
@@ -50,3 +51,22 @@ spec-025 resolution (the package caps below its patched line, and the feature is
 > and the langchain LangSmith-prompt-pull advisory (#82) were all **fixed by the spec-025 upgrade**
 > — removed from this table. `pytest` (GHSA-6w46) and the in-range pip/npm alerts were fixed by
 > lockfile bump in spec 024.
+
+## Dependencies — owner-accepted reached risks
+
+All rows are **pip**, use `accept-risk-no-fix`, and record an explicit UTC revisit date.
+Revisit on publication of a fixed orjson release or on the listed date, whichever comes first.
+CI's unit tests reject waivers after their listed date.
+
+| Advisory | Package | Reachable? | Justification | Owner accepted | GH reason | Revisit date (UTC) |
+|---|---|---|---|---|---|---|
+| PYSEC-2026-4403 | orjson 3.11.9 | yes | A compiled graph with a remote graph node reaches LangGraph SDK 0.4.6 at `langgraph_sdk/sse.py:105`, where `orjson.loads` decodes server event data. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP decoder. | 2026-12-14 | — | 2027-01-13 |
+| PYSEC-2026-4405 | orjson 3.11.9 | yes (decoder) | The LangGraph SDK 0.4.6 remote graph client calls `orjson.loads` with a bytearray at `langgraph_sdk/sse.py:105` and bytes at `langgraph_sdk/_async/http.py:307`–`:309`. The reviewed SDK paths do not pass a released memoryview. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP decoder. | 2026-12-14 | — | 2027-01-13 |
+| PYSEC-2026-4406 | orjson 3.11.9 | yes | The LangGraph SDK 0.4.6 remote graph client encodes caller-controlled graph input with compact `orjson.dumps` in `langgraph_sdk/_async/http.py:198` and `:295`. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP encoder. | 2026-12-14 | — | 2027-01-13 |
+
+With tracing off, the tracing gate at `langchain_core/callbacks/manager.py:2497`
+keeps the reviewed LangSmith 0.8.5 paths
+(`langsmith/client.py:2519`, `:2564`, and `:2574`) inactive. CrewAI 1.15.33
+selects LanceDB for default memory at `crewai/memory/unified_memory.py:248`.
+That path stays outside ChromaDB 1.5.9's HTTP encoder and decoder
+(`chromadb/api/fastapi.py:124` and `:133`).
