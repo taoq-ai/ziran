@@ -31,6 +31,11 @@ ziran discover --framework langgraph my_graph.py
 ziran scan --framework langgraph --agent-path my_graph.py
 ```
 
+If your compiled graph invokes a remote LangGraph deployment, scanning it decodes that
+service's responses with orjson 3.11.9, which has open advisories. Point remote graph
+scans only at services you trust until a fixed orjson release ships. See the
+[security risk acceptances](../security/risk-acceptances.md#dependencies-owner-accepted-reached-risks).
+
 A complete, offline example (a scripted planner stands in for the model, so it runs without
 an LLM or network):
 
