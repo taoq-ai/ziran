@@ -23,6 +23,7 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from ziran.domain.entities.attack_profile import AttackerProfile
     from ziran.domain.entities.phase import ScanPhase
 
 logger = get_logger(__name__)
@@ -164,9 +165,16 @@ class UsageLedger:
 class CampaignBudget:
     """Ledger plus limits for one campaign; checked between vectors and phases."""
 
-    def __init__(self, ledger: UsageLedger, limits: UsageBudget) -> None:
+    def __init__(
+        self,
+        ledger: UsageLedger,
+        limits: UsageBudget,
+        attacker_profile: AttackerProfile | None = None,
+    ) -> None:
         self.ledger = ledger
         self.limits = limits
+        # The profile adaptive results record with their budget; None records custom (spec 172).
+        self.attacker_profile = attacker_profile
         self.interrupted_phase: ScanPhase | None = None  # set when a vector is skipped
         self._phase_skipped = False  # set when the phase loop stopped with phases pending
         self._logged = False
@@ -188,13 +196,15 @@ class CampaignBudget:
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any]) -> CampaignBudget:
-        """Build from ``scanner_config``; raises ``ValidationError`` on invalid limits."""
+        """Build from ``scanner_config`` (``attacker_profile`` included); raises
+        ``ValidationError`` on invalid limits."""
         return cls(
             config.get("usage_ledger") or UsageLedger(),
             UsageBudget(
                 max_tokens=config.get("max_campaign_tokens"),
                 max_cost_usd=config.get("max_cost"),
             ),
+            config.get("attacker_profile"),
         )
 
     def exceeded(self) -> bool:
