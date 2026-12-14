@@ -701,7 +701,8 @@ def scan(
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
         if tools != "live":
             adapter.intercept_tools(tools, scope)
-            if scope is not None and getattr(adapter.tool_intercept, "scope", None) is not scope:
+            intercept = getattr(adapter, "tool_intercept", None)
+            if scope is not None and getattr(intercept, "scope", None) is not scope:
                 raise click.ClickException(  # fail closed: its sources would run for real
                     f"{type(adapter).__name__} did not take the exploitation scope"
                 )
