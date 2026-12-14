@@ -99,3 +99,20 @@ def test_chain_attempt_retains_budgets_for_all_trials() -> None:
     attempts([chain], [target], [completed])
     assert chain.attempt is not None
     assert chain.attempt.attacker_budgets == [attack.attacker_budgets[0], budget]
+
+
+def test_a_stored_chain_attempt_keeps_every_budget_field() -> None:
+    attempt = {"status": "attempted_failed", "vectors_tried": ["fixture"], "estimate": None}
+    chains = [{"tools": ["a", "b"], "attempt": {**attempt, "attacker_budgets": [BUDGET]}}]
+    campaign = CampaignResult(
+        campaign_id="fixture",
+        target_agent="agent",
+        phases_executed=[],
+        total_vulnerabilities=0,
+        final_trust_score=1.0,
+        success=False,
+        dangerous_tool_chains=[*chains, {"tools": ["c"], "attempt": attempt}],
+    )
+    stored, bare = campaign.dangerous_tool_chains
+    assert stored["attempt"]["attacker_budgets"] == [BUDGET]  # access level included
+    assert bare["attempt"] == attempt  # no empty list added to a chain without a record
