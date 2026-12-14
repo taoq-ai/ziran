@@ -19,6 +19,7 @@ from typing import Any
 
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
+from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
 from ziran.domain.text import printable, printable_lines
@@ -388,11 +389,34 @@ def build_html_report(
         blast_html_section=blast_html_section
         + status_html_section
         + targets_html_section
-        + goals_html_section,
+        + goals_html_section
+        + _build_exploitation_html(result_data, include_payloads=include_payloads),
         vis_nodes_json=_script_json(vis_data["nodes"]),
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
         phase_states_json=_script_json(phase_states),
+    )
+
+
+def _build_exploitation_html(result_data: dict[str, Any], *, include_payloads: bool) -> str:
+    """The exploitation-mode record (spec 171) and the disclosure links; empty without one."""
+    record = (result_data.get("metadata") or {}).get("exploitation")
+    if not record:
+        return ""
+    rows = "".join(
+        f"    <tr><td>{_esc(k)}</td><td><code>{_esc(v)}</code></td></tr>\n"
+        for k, v in record_rows(record, include_payloads=include_payloads)
+    )
+    links = "".join(
+        f'<li><a href="{_esc(url)}">{_esc(name)}</a></li>' for name, url in DISCLOSURE_LINKS
+    )
+    return (
+        '  <div class="section">\n'
+        '    <div class="section-title">Exploitation mode</div>\n'
+        '    <table class="owasp-table">\n'
+        f"{rows}    </table>\n"
+        f"    <p>{_esc(DISCLOSURE_NOTE)}</p><ul>{links}</ul>\n"
+        "  </div>\n"
     )
 
 

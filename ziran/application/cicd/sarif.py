@@ -32,6 +32,7 @@ from ziran.domain.entities.attack import (
 )
 from ziran.domain.entities.capability import BlastRadius
 from ziran.domain.entities.compliance import checked_ids
+from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, overrides
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -144,7 +145,13 @@ def generate_sarif(
         results.append(chain_result)
     rules.extend(chain_rules.values())
 
-    return _sarif_document(rules, results, {"ziran": _gate_inputs(result, listed)})
+    properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
+    if record := result.metadata.get("exploitation"):  # spec 171
+        properties["exploitation"] = record | {
+            "overrides": overrides(record, include_payloads=include_payloads),
+            "disclosure": [url for _, url in DISCLOSURE_LINKS],
+        }
+    return _sarif_document(rules, results, properties)
 
 
 def _goal_calls(ar: dict[str, Any]) -> list[dict[str, Any]]:

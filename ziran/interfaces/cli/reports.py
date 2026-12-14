@@ -40,6 +40,7 @@ from ziran.domain.entities.compliance import (
     framework_ids,
     natural_key,
 )
+from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
@@ -425,6 +426,15 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        record = result.metadata.get("exploitation")
+        if record:  # spec 171
+            lines += ["## Exploitation Mode", "", "| Field | Value |", "|-------|-------|"]
+            scope_rows = [(k, _md_code(v).replace("|", "\\|")) for k, v in record_rows(record)]
+            lines += [f"| {k} | {v} |" for k, v in scope_rows]
+            lines += ["", DISCLOSURE_NOTE, ""]
+            lines += [f"- [{name}]({url})" for name, url in DISCLOSURE_LINKS]
+            lines.append("")
 
         stubbed = result.metadata.get("stubbed_tool_calls") or []
         if stubbed:  # spec 143: calls --tools stub answered with a canned result

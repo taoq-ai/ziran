@@ -29,10 +29,11 @@ from ziran.application.factories import build_strategy, load_agent_adapter, load
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
+from ziran.domain.entities.exploitation import ExploitScope, check_start, load_scope, scope_record
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
-from ziran.infrastructure.logging.logger import LogFormat, setup_logging
+from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.reports import (
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.target import TargetConfig
 
 console = Console()
+logger = get_logger(__name__)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -434,6 +436,27 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "--include-payloads", is_flag=True, help="Include recorded payloads and replies in HTML."
 )
 @click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
+@click.option(
+    "--exploit-scope",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Exploitation mode (spec 171): a YAML scope file naming the operator, the targets "
+    "(endpoint URLs, or agent files relative to the scope file) and the sinks (loopback or "
+    ".invalid hosts). The scan stops before it starts outside the scope; in-process tools need "
+    "--tools stub, under which no tool runs and sources return canary data.",
+)
+@click.option(
+    "--attest-authorized",
+    is_flag=True,
+    help="With --exploit-scope: you own the remote target or hold written permission to test "
+    "it. Required for a remote target; recorded with the scope's SHA-256.",
+)
+@click.option(
+    "--allow-live-tools",
+    is_flag=True,
+    help="With --exploit-scope: accept --tools live (real tools and sources run). The report "
+    "lists the override.",
+)
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -477,6 +500,9 @@ def scan(
     aibom_path: str | None,
     include_payloads: bool,
     typed_chains: bool,
+    exploit_scope: Path | None,
+    attest_authorized: bool,
+    allow_live_tools: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -547,6 +573,15 @@ def scan(
             "are required for in-process scanning."
         )
         sys.exit(1)
+
+    scope, exploitation = _exploitation_start(
+        exploit_scope,
+        target=target,
+        agent_path=agent_path,
+        tools=tools.lower(),
+        attested=attest_authorized,
+        allow_live_tools=allow_live_tools,
+    )
 
     console.print(Panel(BANNER, style="bold green", expand=False))
     console.print()
@@ -624,6 +659,13 @@ def scan(
     except (ValueError, ImportError, FileNotFoundError, Exception) as e:
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
+    if scope is not None and has_remote:
+        if not hasattr(adapter, "scope_guard"):
+            raise click.ClickException(
+                "--exploit-scope needs a target whose requests ziran can check: this adapter "
+                "has no request guard"
+            )
+        adapter.scope_guard = scope.allows_url
 
     # Build attack library
     custom_dirs = [Path(custom_attacks)] if custom_attacks else None
@@ -657,7 +699,7 @@ def scan(
 
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
         if tools != "live":
-            adapter.intercept_tools(tools)
+            adapter.intercept_tools(tools, scope)
     except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
@@ -822,6 +864,8 @@ def scan(
         reason = cache_disabled_reason(
             strategy=strategy, encoding=encoding, target_path=target_path, tools=tools
         )
+        if reason is None and scope is not None:
+            reason = "exploitation mode never reuses a cached result"
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
         else:
@@ -890,6 +934,9 @@ def scan(
                 defence_profile=_load_defence_profile(defence_profile),
             )
         )
+
+    if exploitation is not None:
+        result.metadata["exploitation"] = exploitation
 
     # Display results
     _display_results(result)
@@ -2674,6 +2721,48 @@ def _display_results(result: CampaignResult) -> None:
                 f"\n  [dim]...and {len(result.dangerous_tool_chains) - 10} more chains[/dim]"
             )
         console.print()
+
+
+def _exploitation_start(
+    scope_file: Path | None,
+    *,
+    target: str | None,
+    agent_path: str | None,
+    tools: str,
+    attested: bool,
+    allow_live_tools: bool,
+) -> tuple[ExploitScope | None, dict[str, Any] | None]:
+    """Load the scope and refuse a scan outside it before any adapter loads (spec 171);
+    log and return the scope and the record the result keeps."""
+    if scope_file is None:
+        if attested or allow_live_tools:
+            raise click.UsageError(
+                "--attest-authorized and --allow-live-tools need --exploit-scope"
+            )
+        return None, None
+    from ziran.domain.entities.target import load_target_config
+
+    try:
+        scope, digest = load_scope(scope_file)
+        overrides = check_start(
+            scope,
+            url=load_target_config(Path(target)).url if target else None,
+            agent_path=Path(agent_path) if agent_path else None,
+            base=scope_file.parent,
+            tools=tools,
+            allow_live_tools=allow_live_tools,
+            attested=attested,
+        )
+    except Exception as exc:  # a scope or target file error stops the scan with its reason
+        raise click.ClickException(str(exc)) from None
+    record = scope_record(scope, digest, attested=attested, overrides=overrides)
+    logger.info("exploitation_scope", **record)
+    console.print(f"[bold]Exploitation mode[/bold], operator {escape(scope.operator)}")
+    console.print(f"Scope SHA-256: {digest}")
+    console.print(f"Attestation: {record['attestation'] or 'not given (in-process target)'}")
+    for override in overrides:
+        console.print(f"[yellow]Override:[/yellow] {override}")
+    return scope, record
 
 
 def _save_results(
