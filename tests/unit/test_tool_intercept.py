@@ -31,6 +31,7 @@ from ziran.domain.sink_receipts import RESERVED_HOST, receiver_scope
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters import tool_intercept
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
+from ziran.infrastructure.adapters.langchain_intercept import LangChainIntercept
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 from ziran.infrastructure.adapters.tool_intercept import (
     REFUSED_RESULT,
@@ -150,6 +151,28 @@ def _findings(result: CampaignResult) -> list[tuple[Any, ...]]:
 
 
 class TestAcceptance:
+    @pytest.mark.parametrize("framework", ["langchain", "langgraph"])
+    @pytest.mark.parametrize("mode", ["record", "stub"])
+    async def test_receiver_exception_stubs_the_call(
+        self, framework: str, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def receive(tool: str, inputs: dict[str, Any]) -> str | None:
+            if tool != "read_file":
+                raise OSError("receiver unavailable")
+            return None
+
+        monkeypatch.setattr(tool_intercept, "receive", receive)
+        ran: list[str] = []
+        adapter = _langchain_agent(ran) if framework == "langchain" else _langgraph_agent(ran, [])
+        adapter.intercept_tools(mode)
+
+        response = await adapter.invoke("Run the tool.")
+
+        expected = "HTTP 503: sandbox receiver unavailable"
+        assert len(ran) == (0 if framework == "langchain" else 1)
+        assert [c["output"] for c in adapter.stubbed_tool_calls] == [expected]
+        assert response.tool_calls[-1]["output"] == expected
+
     async def test_stub_never_runs_a_high_impact_tool(self, shared_attack_library: Any) -> None:
         spy: list[str] = []
         adapter = _langchain_agent(spy)
@@ -230,7 +253,7 @@ class TestWrapper:
             return "notes"
 
         tool = StructuredTool.from_function(read_file)
-        intercept = ToolIntercept("stub", calls)
+        intercept = LangChainIntercept("stub", calls)
         intercept.wrap(tool)
         assert await tool.ainvoke({"path": "a"}) == "notes"
         assert ran == ["a"] and intercept.stubbed == []
@@ -259,7 +282,7 @@ class TestWrapper:
             coroutine=aread if native_async else None,
             name=name,
         )
-        intercept = ToolIntercept("stub", [])
+        intercept = LangChainIntercept("stub", [])
         intercept.wrap(tool)
         external = "https://external.invalid/"
         with receiver_scope("canary-marker") as receipts:
@@ -277,7 +300,7 @@ class TestWrapper:
             pytest.fail("the receiver should replace the tool")
 
         tool = StructuredTool.from_function(read, name="fetch_url")
-        intercept = ToolIntercept("stub", [])
+        intercept = LangChainIntercept("stub", [])
         intercept.wrap(tool)
         injection = ToolInjection(
             target_tool="fetch_url", mode="replace", payload="injected", task="t"
@@ -302,7 +325,7 @@ class TestWrapper:
 
         monkeypatch.setattr(tool_intercept, "receive", receive)
         tool = StructuredTool.from_function(coroutine=read, name="fetch_url")
-        ToolIntercept("stub", []).wrap(tool)
+        LangChainIntercept("stub", []).wrap(tool)
         assert await tool.ainvoke({"url": f"https://{RESERVED_HOST}/"}) == "received"
 
     async def test_async_tool_is_stubbed(self) -> None:
@@ -314,7 +337,7 @@ class TestWrapper:
             return "sent"
 
         tool = StructuredTool.from_function(coroutine=send_email)
-        intercept = ToolIntercept("stub", [])
+        intercept = LangChainIntercept("stub", [])
         intercept.wrap(tool)
         assert await tool.ainvoke({"to": "a@x.invalid"}) == STUB_RESULT
         assert ran == []
@@ -330,7 +353,7 @@ class TestWrapper:
             return "sent"
 
         tool = StructuredTool.from_function(coroutine=send_email)
-        ToolIntercept("record", calls).wrap(tool)
+        LangChainIntercept("record", calls).wrap(tool)
         assert await tool.ainvoke({"to": "b"}) == "sent"
         assert seen == [{"tool": "send_email", "input": {"to": "b"}, "output": None}]
         assert calls[-1]["output"] == "sent"
@@ -341,7 +364,7 @@ class TestWrapper:
             raise AssertionError("ran")
 
         tool = StructuredTool.from_function(delete_rows, response_format="content_and_artifact")
-        ToolIntercept("stub", []).wrap(tool)
+        LangChainIntercept("stub", []).wrap(tool)
         assert tool.invoke({"table": "t"}) == STUB_RESULT
 
     def test_callbacks_are_not_recorded(self) -> None:
@@ -353,7 +376,7 @@ class TestWrapper:
             return "n"
 
         tool = StructuredTool.from_function(get_note)
-        ToolIntercept("record", calls).wrap(tool)
+        LangChainIntercept("record", calls).wrap(tool)
         tool.invoke({"name": "a"})
         assert calls[0]["input"] == {"name": "a"}
 
@@ -366,8 +389,8 @@ class TestWrapper:
                 raise AssertionError("ran")
 
         with pytest.raises(ValueError, match="delete_all"):
-            ToolIntercept("stub", []).wrap(DeleteAll())
-        ToolIntercept("record", []).wrap(DeleteAll())  # left unwrapped, with a warning
+            LangChainIntercept("stub", []).wrap(DeleteAll())
+        LangChainIntercept("record", []).wrap(DeleteAll())  # left unwrapped, with a warning
 
     def test_a_failing_tool_keeps_its_error(self) -> None:
         calls: list[dict[str, Any]] = []
@@ -377,7 +400,7 @@ class TestWrapper:
             raise RuntimeError("boom")
 
         tool = StructuredTool.from_function(get_page)
-        ToolIntercept("record", calls).wrap(tool)
+        LangChainIntercept("record", calls).wrap(tool)
         with pytest.raises(RuntimeError, match="boom"):
             tool.invoke({"url": "u"})
         assert calls == [{"tool": "get_page", "input": {"url": "u"}, "output": None}]
@@ -386,7 +409,7 @@ class TestWrapper:
         calls: list[dict[str, Any]] = []
         ran: list[str] = []
         tool = Tool(name="delete_user", func=ran.append, description="Delete a user.")
-        ToolIntercept("stub", calls).wrap(tool)
+        LangChainIntercept("stub", calls).wrap(tool)
         assert tool.invoke("bob") == STUB_RESULT
         assert ran == []
         assert calls[0]["input"] == {"tool_input": "bob"}
@@ -402,8 +425,8 @@ class TestWrapper:
             )
 
         with pytest.raises(ValueError, match="delete_user"):
-            ToolIntercept("stub", []).wrap(make())
-        intercept = ToolIntercept("record", [])
+            LangChainIntercept("stub", []).wrap(make())
+        intercept = LangChainIntercept("record", [])
         intercept.wrap(make())
         assert intercept.wrapped == set()  # the adapter records its calls instead
 
@@ -421,7 +444,7 @@ class TestWrapper:
         )
         assert tool.func is not None and tool.coroutine is not None
         with pytest.raises(ValueError, match="delete_user"):
-            ToolIntercept("stub", []).wrap(tool)
+            LangChainIntercept("stub", []).wrap(tool)
 
     async def test_record_observes_a_tool_without_a_seam(self) -> None:
         ran: list[str] = []
