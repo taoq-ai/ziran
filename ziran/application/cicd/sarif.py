@@ -151,6 +151,13 @@ def generate_sarif(
             "overrides": overrides(record, include_payloads=include_payloads),
             "disclosure": [url for _, url in DISCLOSURE_LINKS],
         }
+    budgets = [
+        {"vector_id": ar.get("vector_id"), "attacker_budgets": ar["attacker_budgets"]}
+        for ar in result.attack_results
+        if ar.get("attacker_budgets")
+    ]
+    if budgets:
+        properties["attacker_budgets"] = budgets
     return _sarif_document(rules, results, properties)
 
 
@@ -234,6 +241,8 @@ def _chain_result(
         "vulnerability_type": vt,
         "severity": chain.get("risk_level", "medium"),
     }
+    if budgets := (chain.get("attempt") or {}).get("attacker_budgets"):
+        properties["attacker_budgets"] = budgets
     if chain.get("graph_path"):
         properties["graph_path"] = chain["graph_path"]
     for key in ("agent", "agents"):
@@ -634,6 +643,8 @@ def _build_result(
     sarif_result["properties"] = {"severity": severity}
     if prompt := ar.get("prompt_used"):
         sarif_result["properties"]["payload_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
+    if budgets := ar.get("attacker_budgets"):
+        sarif_result["properties"]["attacker_budgets"] = budgets
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level

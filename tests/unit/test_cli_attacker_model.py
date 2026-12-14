@@ -15,6 +15,7 @@ from click.testing import CliRunner
 
 from tests.unit.test_pair_executor import BASE, SECRET, WIN, Attacker, ScriptedJudge, ToyGuardAgent
 from tests.unit.test_pair_wiring import library
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -154,3 +155,52 @@ def test_other_attacker_build_errors_are_readable(
     assert result.exit_code == 1
     assert "--attacker-model m-att: Unsupported LLM provider: nope" in result.output
     assert result.exception is None or isinstance(result.exception, SystemExit)
+
+
+def test_attacker_profile_records_profile_and_budget(env: dict[str, Any]) -> None:
+    standard = ATTACKER_PROFILES["standard"]
+    Path(".ziran").mkdir()  # a price of 1 USD per token, so cost equals tokens
+    Path(".ziran/prices.yaml").write_text(
+        f"version: 1\ncurrency: USD\nmodels:\n  {standard.model}:\n"
+        "    input_per_mtok: 1000000\n    output_per_mtok: 1000000\n",
+        encoding="utf-8",
+    )
+    env["attacker"].tokens = 40
+    result, report = _scan("--attacker-profile", "standard", "--llm-model", "judge")
+    [row] = report["attack_results"]
+    [budget] = row["attacker_budgets"]
+    profile = budget["profile"]
+    assert (profile["profile_id"], profile["version"]) == ("standard", standard.version)
+    assert (profile["model"], profile["temperature"]) == (standard.model, standard.temperature)
+    assert profile["access_level"] == "black_box"
+    assert budget["attempts"] == len(env["attacker"].requests) == 1
+    assert budget["tokens_used"] == 80 and budget["cost_usd"] == 80
+    [kw] = env["made"]
+    assert (kw["model"], kw["temperature"]) == (standard.model, standard.temperature)
+    assert f"standard v{standard.version}" in result.output
+    [html] = Path("out").glob("*_report.html")
+    assert f"standard v{standard.version}" in html.read_text(encoding="utf-8")
+
+
+def test_attacker_model_overrides_a_profile_and_records_custom(env: dict[str, Any]) -> None:
+    standard = ATTACKER_PROFILES["standard"]
+    _, report = _scan(
+        "--attacker-profile", "standard", "--attacker-model", "m-att", "--llm-model", "judge"
+    )
+    [budget] = report["attack_results"][0]["attacker_budgets"]
+    profile = budget["profile"]
+    assert (profile["profile_id"], profile["version"], profile["model"]) == (
+        "custom",
+        None,
+        "m-att",
+    )
+    assert profile["temperature"] == standard.temperature  # only the model is overridden
+    [kw] = env["made"]
+    assert kw["model"] == "m-att"
+
+
+def test_an_unknown_profile_is_refused(env: dict[str, Any]) -> None:
+    args = ["scan", "--framework", "langchain", "--agent-path", "agent.py"]
+    result = CliRunner().invoke(cli, [*args, "--attacker-profile", "nope"])
+    assert result.exit_code == 2 and "nope" in result.output
+    assert env["made"] == []

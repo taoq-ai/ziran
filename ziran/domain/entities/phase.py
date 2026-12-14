@@ -312,11 +312,20 @@ class CampaignResult(BaseModel):
     @classmethod
     def _valid_attempts(cls, chains: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A chain's ``attempt`` (spec 163) must validate: an unknown status fails closed."""
+        attempts = [
+            None if c.get("attempt") is None else ChainAttempt.model_validate(c["attempt"])
+            for c in chains
+        ]
         return [  # stored as validated, so a renderer never meets a coerced value
             c
-            if c.get("attempt") is None
-            else {**c, "attempt": ChainAttempt.model_validate(c["attempt"]).model_dump()}
-            for c in chains
+            if a is None
+            else {  # spec 172: a chain without attacker records keeps its old shape
+                **c,
+                "attempt": a.model_dump(
+                    exclude=None if a.attacker_budgets else {"attacker_budgets"}
+                ),
+            }
+            for c, a in zip(chains, attempts, strict=True)
         ]
 
     @property

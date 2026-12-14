@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from tests.unit.test_campaign_executor import (
     tree,
 )
 from ziran.application.attacks.library import AttackLibrary
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
 from ziran.infrastructure.llm.attacker_cassette import Cassette, Recorder
 from ziran.infrastructure.llm.base import LLMResponse
 from ziran.interfaces.cli.main import cli
@@ -188,3 +190,34 @@ def test_dry_run_counts_attacker_vectors_with_a_cassette(
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
     assert f"Attack Vectors {count} (" in " ".join(result.output.replace("│", " ").split())
+
+
+# -- the recorded attacker profile (spec 172) ----------------------------------
+
+
+def test_a_replay_reproduces_the_recorded_profile(env: dict[str, Any]) -> None:
+    _, live = _scan("--attacker-profile", "fast", "--attacker-cassette", "att.jsonl")
+    shutil.rmtree("out")  # the replay's report is then the only one _scan can read
+    _, replayed = _scan("--attacker-cassette", "att.jsonl")
+    assert live and replayed.keys() == live.keys()
+    for vector_id, row in live.items():
+        [budget] = replayed[vector_id]["attacker_budgets"]
+        assert budget["profile"]["profile_id"] == "fast"
+        assert budget["profile"]["version"] == ATTACKER_PROFILES["fast"].version
+        assert budget == row["attacker_budgets"][0]
+
+
+async def test_recording_another_profile_into_a_cassette_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "att.jsonl"
+    rec = Recorder(FakeAttacker(replies=['{"a": 1}']), path, ATTACKER_PROFILES["fast"])
+    await rec.complete(MSGS)
+    Recorder(FakeAttacker(), path, ATTACKER_PROFILES["fast"])  # the same profile goes on
+    with pytest.raises(ValueError, match="profile"):
+        Recorder(FakeAttacker(), path, ATTACKER_PROFILES["strong"])
+
+
+def test_a_malformed_recorded_profile_is_a_readable_error(env: dict[str, Any]) -> None:
+    row = {"key": "0" * 64, "outcome": "reply", "fields": {}, "profile": {"profile_id": ""}}
+    Path("att.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    result, _ = _scan("--attacker-cassette", "att.jsonl", code=1)
+    assert "--attacker-cassette" in result.output and "Traceback" not in result.output
