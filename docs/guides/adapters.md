@@ -161,7 +161,7 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
     handoff target after the wrap);
   - a hosted tool that is a sink (`code_interpreter`) stops the scan at the start;
   - an agent called as a tool runs in a nested run the run hook does not reach, so the scan stops
-    at the start when such an agent has MCP servers, a tool that is not a `FunctionTool` (a
+    at the start when such an agent has MCP servers, sandbox capabilities, a tool that is not a `FunctionTool` (a
     `ComputerTool`, a hosted tool), or a handoff whose target ZIRAN cannot find, and when an agent
     tool does not expose its agent;
   - `invoke` refuses a `hooks` argument.

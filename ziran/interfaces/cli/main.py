@@ -420,7 +420,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "typing marks egress, exec or high_impact return a canned result and never run, and a tool "
     "ZIRAN could not wrap is refused through "
     "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
-    "the tool's name. live: no wrapper.",
+    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the scan there.",
 )
 @click.option(
     "--aibom",

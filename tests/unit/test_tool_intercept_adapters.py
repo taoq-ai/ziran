@@ -531,7 +531,6 @@ class TestFailClosed:
         assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["delete_user"]
 
     async def test_crewai_concurrent_turns_keep_their_own_calls(self) -> None:
-        import asyncio
 
         first, second = Tools(), Tools()
         a, _ = _crew(first, "delete_user")
@@ -754,7 +753,6 @@ class TestAutoGenSeam:
     @pytest.mark.parametrize("raw", ['"bob"', '["bob"]', "1", "true"])
     @pytest.mark.parametrize("mode", ["record", "stub"])
     async def test_non_object_arguments_finish_the_turn(self, mode: str, raw: str) -> None:
-        import asyncio
 
         tools = Tools()
         adapter, model = _autogen(tools, "delete_user")
