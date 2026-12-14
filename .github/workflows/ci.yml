@@ -46,6 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - name: Install uv
         if: needs.changes.outputs.code == 'true'
@@ -82,6 +84,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - name: Install uv
         if: needs.changes.outputs.code == 'true'

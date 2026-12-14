@@ -114,6 +114,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.version]
 source = "vcs"
+# Match release tags such as v0.46.0 and exclude floating tags such as v0.
+raw-options = { git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--abbrev=40", "--match", "v[0-9]*.[0-9]*.[0-9]*"] }
 
 [tool.hatch.build.targets.wheel]
 packages = ["ziran"]
