@@ -168,7 +168,7 @@ async def main() -> None:
     parser.add_argument(
         "--judge-model",
         default="gpt-4o",
-        help="Model for the judge (e.g. gpt-4o, claude-sonnet-4-20250514, llama3.2)",
+        help="Model for the judge (e.g. gpt-4o, claude-sonnet-5-5, llama3.2)",
     )
     parser.add_argument(
         "--skip-baseline",

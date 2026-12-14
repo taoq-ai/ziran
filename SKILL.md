@@ -11,8 +11,8 @@ Built by [TaoQ AI](https://www.taoq.ai). Licensed under FSL-1.1-ALv2 (each versi
 **ZIRAN IS:**
 - An agent security scanner that discovers dangerous tool compositions via graph analysis (e.g., `read_file` + `http_request` = data exfiltration)
 - An execution-level detector that catches when agents refuse in text but execute dangerous tools anyway
-- A multi-phase campaign orchestrator with knowledge graph feedback across phases
-- An autonomous pentesting agent that plans, executes, and adapts attack campaigns
+- A multi-phase campaign orchestrator that aims vectors at the tool chains found at discovery and runs them first
+- An autonomous pentesting agent that plans, executes, and adapts attack campaigns (experimental: its evaluation rests on seed cassettes, not recorded runs)
 
 **ZIRAN IS NOT:**
 - An LLM safety/alignment tool (for jailbreak breadth, encoding attacks, and compliance plugins → Promptfoo or Garak)
@@ -45,9 +45,9 @@ ziran/
 │   ├── agent_scanner/ # Core campaign orchestrator (AgentScanner)
 │   ├── attacks/       # Attack library + YAML vector files
 │   ├── strategies/    # Campaign execution: fixed, adaptive, llm-adaptive
-│   ├── knowledge_graph/ # NetworkX MultiDiGraph + chain analyzer (30+ patterns)
+│   ├── knowledge_graph/ # NetworkX MultiDiGraph + chain analyzer (128 patterns)
 │   ├── detectors/     # Vulnerability detection pipeline
-│   ├── pentesting/    # Autonomous pentesting agent (LangGraph-based)
+│   ├── pentesting/    # Autonomous pentesting agent, experimental (LangGraph-based)
 │   ├── cicd/          # CI/CD gate, SARIF output, GitHub Actions integration
 │   ├── multi_agent/   # Multi-agent system scanning
 │   ├── dynamic_vectors/ # Runtime attack generation
@@ -117,7 +117,7 @@ The project has optional extras for framework integrations:
 - `bedrock` — AWS Bedrock agents
 - `agentcore` — Bedrock AgentCore
 - `llm` — LiteLLM multi-provider routing
-- `pentest` — Autonomous pentesting agent (includes llm + langgraph + numpy)
+- `pentest` — Autonomous pentesting agent, experimental (includes llm + langgraph + numpy)
 - `browser` — Headless browser scanning via Playwright
 - `all` — Everything
 

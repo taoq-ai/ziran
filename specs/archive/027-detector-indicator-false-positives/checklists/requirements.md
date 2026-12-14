@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Spec validated; all items pass. Ready for `/speckit.plan`.
+- Spec validated; all items pass. Ready for `/speckit-plan`.
 - The fix is well-scoped (a defect with a known reproduction); no [NEEDS CLARIFICATION] markers required.

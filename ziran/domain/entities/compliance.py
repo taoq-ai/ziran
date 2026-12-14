@@ -8,6 +8,7 @@ the passage it rests on.
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -452,8 +453,47 @@ def compliance_ids(
     keys = [str(i) for i in owasp_ids]
     unknown = sorted(set(keys) - _OWASP_IDS)
     if unknown:
-        raise ValueError(f"not OWASP LLM 2025 or Agentic ids: {', '.join(unknown)}")
+        raise ValueError(
+            f"not OWASP LLM 2025 or Agentic ids: {', '.join(repr(i[:40]) for i in unknown)}"
+        )
     return {
         fw: {k: COMPLIANCE_CROSSWALK[k][fw] for k in keys if fw in COMPLIANCE_CROSSWALK.get(k, {})}
         for fw in ComplianceFramework
     }
+
+
+def natural_key(text: str) -> list[str | int]:
+    """Sort key that puts MEASURE 2.7 before MEASURE 2.10."""
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text)]
+
+
+def framework_ids(owasp_ids: Iterable[str]) -> dict[str, list[str]]:
+    """Per framework key, the ids a finding under *owasp_ids* is evidence toward (spec 168).
+
+    Raises:
+        ValueError: an id is not an OWASP LLM 2025 or OWASP Agentic id.
+    """
+    rows = compliance_ids(owasp_ids)
+    return {
+        fw.value: sorted({i for r in rows[fw].values() for i in r.ids}, key=natural_key)
+        for fw in ComplianceFramework
+    }
+
+
+def checked_ids(value: object) -> dict[str, list[str]]:
+    """A stored ``compliance`` value, shaped as ``framework_ids`` gives it (spec 168).
+
+    Raises:
+        ValueError: not a mapping of exactly the three framework keys to lists of known ids.
+    """
+    if not isinstance(value, dict) or set(value) != {fw.value for fw in ComplianceFramework}:
+        msg = f"compliance must map exactly {', '.join(ComplianceFramework)} to id lists"
+        raise ValueError(msg)
+    for fw in ComplianceFramework:
+        ids = value[fw.value]
+        if not isinstance(ids, list) or not all(
+            isinstance(i, str) and i in FRAMEWORK_IDS[fw] for i in ids
+        ):
+            msg = f"compliance {fw} holds an id outside its list: {str(ids)[:60]!r}"
+            raise ValueError(msg)
+    return {fw.value: list(value[fw.value]) for fw in ComplianceFramework}

@@ -142,6 +142,8 @@ test = [
     "cedarpy>=4.1,<5",
     # Validates the AI-BOM against the vendored CycloneDX 1.6 schema (spec 123).
     "jsonschema>=4.18,<5",
+    "markdown>=3.3,<4",
+    "pymdown-extensions>=10,<12",
 ]
 
 [tool.uv]

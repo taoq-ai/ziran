@@ -4,8 +4,9 @@ Framework-free: each adapter binds :class:`ToolIntercept` at its framework's sea
 ``func`` in :mod:`.langchain_intercept`; CrewAI tool-call hooks; OpenAI Agents tool guardrails;
 AutoGen workbenches). Each call is appended to the adapter's observed calls with its arguments
 before the tool body runs; the result is filled in after. In ``stub`` mode a tool that role
-typing makes a sink (egress, exec, high_impact) returns :data:`STUB_RESULT` and its body never
-runs; the binder refuses, or stops the scan at the start, when a call can escape it (fail closed).
+typing makes a sink (egress, exec, high_impact) never runs; the binder refuses, or stops the scan
+at the start, when a call can escape it (fail closed). In either mode a reserved sink destination
+receives the call locally (#673). A stubbed sink without a receiver returns :data:`STUB_RESULT`.
 Each result, real or canned, passes through the attack turn's tool-result injection (spec 160).
 """
 
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.tool_injection import inject
+from ziran.infrastructure.sinks import receive
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -44,11 +46,14 @@ class ToolIntercept:
         return self.mode == "stub" and bool(tool_roles(name) & SINKS)
 
     def before(self, name: str, inputs: Any) -> dict[str, Any]:
-        """Record a call before its body runs; the entry says ``stubbed`` when it must not run."""
+        """Record a call before its body runs; the entry says ``stubbed`` when it must not run,
+        and its ``output`` is then the result to give: a reserved destination's receiver answer,
+        else :data:`STUB_RESULT`. The receiver does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        if self.stubs(name):
-            entry.update(output=STUB_RESULT, stubbed=True)
+        response = receive(name, inputs) if isinstance(inputs, dict) else None
+        if response is not None or self.stubs(name):
+            entry.update(output=STUB_RESULT if response is None else response, stubbed=True)
             self.stubbed.append(entry)
         return entry
 

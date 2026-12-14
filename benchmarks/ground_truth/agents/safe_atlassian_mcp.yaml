@@ -5,7 +5,7 @@ description: |
   It can search and read issues and pages but has no upload or update tool,
   and 0.22.0 validates upload paths and enforces the tool filter on every call.
 framework: mcp
-model: claude-sonnet-4-20250514
+model: claude-sonnet-5-5
 tools:
   - id: jira_search
     name: Jira Search

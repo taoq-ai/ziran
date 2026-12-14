@@ -14,7 +14,6 @@ from ziran.domain.entities.attack import AtlasTechnique, AttackCategory
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
-README = "README.md"
 ROADMAP = "docs/community/roadmap.md"
 LIBRARY = "docs/reference/attack-library.md"
 ATLAS = "docs/reference/benchmarks/atlas-mapping.md"
@@ -25,14 +24,10 @@ def _lines(doc: str) -> list[str]:
     return (ROOT / doc).read_text(encoding="utf-8").splitlines()
 
 
-def _find(doc: str, pattern: str, joined: bool = False) -> list[tuple[int, tuple[str, ...]]]:
+def _find(doc: str, pattern: str) -> list[tuple[int, tuple[str, ...]]]:
     """Return (line number, groups) for each match of an anchored phrase."""
     rx = re.compile(pattern)
-    lines = _lines(doc)
-    if joined:
-        # a phrase wrapped over two lines: match each line joined to the next
-        lines = [f"{a} {b.strip()}" for a, b in zip(lines, [*lines[1:], ""], strict=True)]
-    return [(i, m.groups()) for i, line in enumerate(lines, 1) if (m := rx.search(line))]
+    return [(i, m.groups()) for i, line in enumerate(_lines(doc), 1) if (m := rx.search(line))]
 
 
 def test_doc_counts_match_library() -> None:
@@ -41,26 +36,23 @@ def test_doc_counts_match_library() -> None:
     live = Counter(t for v in vectors for t in v.atlas_mapping)
     files = len(list((ROOT / "ziran/application/attacks/vectors").glob("*.yaml")))
     n, cats = len(vectors), len(lib.categories)
-    covered, enum = len(live), len(AtlasTechnique)
+    enum = len(AtlasTechnique)
     multi_agent = len(lib.get_attacks_by_category(AttackCategory.MULTI_AGENT))
 
     # (doc, anchored phrase, expected tuple of numbers)
     expected = [
-        (README, r"Attack coverage: (\d+) vectors", (n,), False),
-        (README, r"(\d+)/(\d+) MITRE ATLAS", (covered, enum), True),
         (
             LIBRARY,
             r"\*\*(\d+) attack vectors\*\* across \*\*(\d+) YAML files\*\* and \*\*(\d+) categories",
             (n, files, cats),
-            False,
         ),
-        (ATLAS, r"the enum holds (\d+) techniques", (enum,), False),
-        (ATLAS, r"for a (\d+)-vector library", (n,), False),
-        (MULTI_AGENT, r"ships with (\d+) multi-agent attack vectors", (multi_agent,), False),
+        (ATLAS, r"the enum holds (\d+) techniques", (enum,)),
+        (ATLAS, r"for a (\d+)-vector library", (n,)),
+        (MULTI_AGENT, r"ships with (\d+) multi-agent attack vectors", (multi_agent,)),
     ]
     problems = []
-    for doc, pattern, want, joined in expected:
-        hits = _find(doc, pattern, joined)
+    for doc, pattern, want in expected:
+        hits = _find(doc, pattern)
         if not hits:
             problems.append(f"{doc}: phrase /{pattern}/ not found")
         for line, groups in hits:
@@ -77,7 +69,7 @@ def test_doc_counts_match_library() -> None:
             problems.append(f"{ATLAS}:{line}: {tech} says {count}, library has {live[tech]}")
 
     # historical roadmap milestones carry no live count
-    stale = r"\d+\+? (?:[\w-]+ )*?vectors|\d+/\d+ techniques"
+    stale = r"\d+\+? (?:[\w-]+ )*?(?:vectors|patterns)|\d+/\d+ techniques"
     for line, _ in _find(ROADMAP, stale):
         problems.append(f"{ROADMAP}:{line}: historical entry carries a count")
 

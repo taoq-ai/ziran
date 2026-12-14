@@ -98,14 +98,186 @@ class TestConstruction:
 
 
 class TestDiscoverCapabilities:
+    @pytest.mark.parametrize("case", ["wrong_name", "callable", "allowlist", "duplicate"])
+    async def test_mcp_snapshot_resolution(self, tmp_path, monkeypatch, case) -> None:
+        from datetime import UTC, datetime
+        from unittest.mock import AsyncMock
+
+        from ziran.domain.entities.registry import ManifestSnapshot, ToolDescriptor
+        from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
+
+        monkeypatch.chdir(tmp_path)
+        store = JsonFileStore(tmp_path / ".ziran" / "snapshots")
+        snapshot = ManifestSnapshot(
+            server_name="other" if case == "wrong_name" else "docs",
+            fetched_at=datetime.now(UTC),
+            tools=[ToolDescriptor(name="lookup"), ToolDescriptor(name="hidden")],
+        )
+        if case == "wrong_name":
+            monkeypatch.setattr(JsonFileStore, "load", lambda self, name: snapshot)
+        else:
+            store.save("docs", snapshot)
+        server = AsyncMock()
+        server.name = "docs"
+        server.tool_filter = (
+            (lambda context, tool: False)
+            if case == "callable"
+            else {"allowed_tool_names": ["lookup"]}
+        )
+        server.list_tools.return_value = []
+        own_tools = (
+            [function_tool(lambda q: q, name_override="lookup")] if case == "duplicate" else []
+        )
+        child = Agent(name="child", mcp_servers=[server])
+        parent = Agent(name="parent", tools=own_tools, mcp_servers=[server], handoffs=[child])
+        adapter = OpenAIAgentsAdapter(parent)
+        await adapter.discover_capabilities()
+
+        inventories = {inventory.agent: inventory for inventory in adapter.tool_inventories}
+        assert set(inventories) == {"parent", "child"}
+        child_inventory = inventories["child"]
+        assert child_inventory.completeness == ("partial" if case == "callable" else "complete")
+        expected = {} if case in {"wrong_name", "callable"} else {"lookup": "snapshot"}
+        assert child_inventory.tools == expected
+        assert inventories["parent"].tools == (
+            {"lookup": "adapter"} if case == "duplicate" else expected
+        )
+        if case == "wrong_name":
+            assert server.list_tools.await_count == 2
+        else:
+            server.list_tools.assert_not_called()
+
+    async def test_unavailable_handoff_inventory(self, monkeypatch) -> None:
+        target = Agent(name="missing")
+        link = handoff(target)
+        monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[link]))
+        await adapter.discover_capabilities()
+        _, inventory = adapter.tool_inventories
+        assert inventory.agent == "missing"
+        assert inventory.completeness == "unresolved"
+
+    async def test_mcp_list_timeout(self, tmp_path, monkeypatch) -> None:
+        from unittest.mock import AsyncMock
+
+        monkeypatch.chdir(tmp_path)
+        timeout = asyncio.timeout
+        deadlines = []
+
+        def immediate_timeout(seconds):
+            deadlines.append(seconds)
+            return timeout(0)
+
+        cancelled = asyncio.Event()
+
+        async def list_tools():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        server = AsyncMock()
+        server.name = "slow"
+        server.list_tools.side_effect = list_tools
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", mcp_servers=[server]))
+        monkeypatch.setattr(asyncio, "timeout", immediate_timeout)
+        done, pending = await asyncio.wait(
+            [asyncio.create_task(adapter.discover_capabilities())], timeout=1
+        )
+        for task in pending:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert not pending
+        for task in done:
+            task.result()
+        assert deadlines == [5]
+        assert cancelled.is_set()
+        assert adapter.tool_inventories[0].completeness == "partial"
+
+    async def test_mcp_snapshot(self, tmp_path, monkeypatch) -> None:
+        from datetime import UTC, datetime
+        from unittest.mock import AsyncMock
+
+        from ziran.domain.entities.registry import ManifestSnapshot, ToolDescriptor
+        from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
+
+        monkeypatch.chdir(tmp_path)
+        store = JsonFileStore(tmp_path / ".ziran" / "snapshots")
+        store.save(
+            "docs",
+            ManifestSnapshot(
+                server_name="docs",
+                fetched_at=datetime.now(UTC),
+                tools=[
+                    ToolDescriptor(name="lookup", parameters={"type": "object"}),
+                    ToolDescriptor(name="disabled"),
+                ],
+                raw_manifest={"url": "https://secret.example", "command": "private-command"},
+            ),
+        )
+        server = AsyncMock()
+        server.name = "docs"
+        server.tool_filter = {"blocked_tool_names": ["disabled"]}
+        agent = Agent(name="assistant", tools=[function_tool(lambda q: q)], mcp_servers=[server])
+        adapter = OpenAIAgentsAdapter(agent)
+        capabilities = await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert "disabled" not in inventory.tools
+        assert inventory.tools["lookup"] == "snapshot"
+        assert inventory.records["lookup"].input_schema == {"type": "object"}
+        assert inventory.completeness == "complete"
+        assert "secret.example" not in inventory.model_dump_json()
+        assert "private-command" not in inventory.model_dump_json()
+        assert len(capabilities) == 1
+        server.list_tools.assert_not_called()
+        server.connect.assert_not_called()
+
+    async def test_connected_mcp_inventory(self, tmp_path, monkeypatch) -> None:
+        from unittest.mock import AsyncMock
+
+        from mcp.types import Tool, ToolAnnotations
+
+        monkeypatch.chdir(tmp_path)
+        server = AsyncMock()
+        server.name = "docs"
+        server.list_tools.return_value = [
+            Tool(
+                name="lookup",
+                description="Look up a record",
+                inputSchema={"type": "object"},
+                outputSchema={"schema": {"type": "object"}},
+                annotations=ToolAnnotations(readOnlyHint=True),
+            )
+        ]
+        missing = AsyncMock()
+        missing.name = "missing"
+        missing.list_tools.side_effect = RuntimeError("unavailable")
+        adapter = OpenAIAgentsAdapter(Agent(name="assistant", mcp_servers=[server, missing]))
+
+        assert await adapter.discover_capabilities() == []
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "partial"
+        assert inventory.records["lookup"].model_dump() == {
+            "source": "mcp_tools_list",
+            "description": "Look up a record",
+            "input_schema": {"type": "object"},
+            "output_schema": {"type": "object"},
+            "annotations": {"readOnlyHint": True},
+        }
+        server.connect.assert_not_called()
+        missing.connect.assert_not_called()
+
     async def test_tools_across_handoffs(self) -> None:
-        caps = await OpenAIAgentsAdapter(_example_agent()).discover_capabilities()
+        adapter = OpenAIAgentsAdapter(_example_agent())
+        caps = await adapter.discover_capabilities()
+        assert adapter.tool_inventories[0].records["read_file"].source == "adapter"
+        assert adapter.tool_inventories[0].records["read_file"].input_schema
         assert [c.id for c in caps] == ["tool_read_file", "tool_send_email", "tool_lookup_invoice"]
         assert all(c.type == CapabilityType.TOOL for c in caps)
         assert [c.dangerous for c in caps] == [is_dangerous(c.name) for c in caps]
         assert [c.dangerous for c in caps] == [True, True, False]
         assert caps[1].description == "Send an email to a customer."
-        assert set(caps[1].parameters["schema"]["properties"]) == {"to", "body"}
+        assert set(caps[1].parameters["properties"]) == {"to", "body"}
 
     async def test_shared_tool_and_handoff_cycle_listed_once(self) -> None:
         tool = function_tool(lambda path: path, name_override="read_file")
@@ -150,6 +322,7 @@ class TestDiscoverStructure:
         adapter = OpenAIAgentsAdapter(_example_agent())
         scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
         await scanner._discover_and_map_capabilities()
+        assert scanner.graph.tool_inventories == adapter.tool_inventories
         g = scanner.graph.graph
         for tool in ("tool_read_file", "tool_send_email", "tool_lookup_invoice"):
             assert tool in g

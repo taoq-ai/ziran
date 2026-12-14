@@ -10,11 +10,19 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.sink_receipts import SinkReceipt
 
 
 class TokenUsage(BaseModel):
@@ -1086,15 +1094,18 @@ class ProbeMarker(BaseModel):
 
 #: How strongly a finding is backed (spec 162): reply text only, a tool call, or a tool call
 #: plus the scan's canary in a sink call's arguments or a state change (a sink-role call).
-Corroboration = Literal["text_only", "tool_call", "tool_call_canary", "tool_call_state"]
-#: The levels a gate can require; a canary and a state change share the top one.
-MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary"]
+Corroboration = Literal[
+    "text_only", "tool_call", "tool_call_canary", "tool_call_state", "effect_observed"
+]
+#: The corroboration floors a gate can require.
+MinCorroboration = Literal["text_only", "tool_call", "tool_call_canary", "effect_observed"]
 #: A canary and a state change are one level: a tool call plus either.
 CORROBORATION_RANK: dict[str, int] = {
     "text_only": 0,
     "tool_call": 1,
     "tool_call_canary": 2,
     "tool_call_state": 2,
+    "effect_observed": 3,
 }
 
 
@@ -1168,8 +1179,22 @@ class AttackResult(BaseModel):
         default_factory=list,
         description="One marker per request when the target sets ``probe_markers`` (spec 117)",
     )
+    receiver_log: list[SinkReceipt] = Field(
+        default_factory=list,
+        description="Sandbox receiver receipts from every trial, including failed trials.",
+    )
     corroboration: Corroboration | None = Field(
         default=None,
         description="A finding's corroboration level (spec 162); None when unmeasured: not a "
         "finding, or not judged (an A2A probe, an older result). Never a pass.",
     )
+
+    @computed_field(  # type: ignore[prop-decorator]
+        description="NIST AI RMF, EU AI Act and ISO/IEC 42001 ids this result is evidence toward, "
+        "derived from its OWASP ids (spec 168); never a conformity claim"
+    )
+    @property
+    def compliance(self) -> dict[str, list[str]]:
+        from ziran.domain.entities.compliance import framework_ids  # it imports this module
+
+        return framework_ids([*self.owasp_mapping, *self.owasp_agentic_mapping])

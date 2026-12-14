@@ -196,7 +196,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=str,
     default=None,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). "
+    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
     "Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
@@ -430,6 +430,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Also write a CycloneDX 1.6 AI-BOM of the target: its model, discovered tools, MCP "
     "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
 )
+@click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -471,6 +472,7 @@ def scan(
     trials: int,
     tools: str,
     aibom_path: str | None,
+    typed_chains: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -831,6 +833,7 @@ def scan(
                 )
             )
 
+    scanner_config["typed_chains"] = typed_chains
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
     scanner.graph.trifecta_roles = _trifecta_roles()
     scanner.graph.blast_radius_config = _blast_radius_config()
@@ -1632,6 +1635,7 @@ def audit(
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
+        report.tool_inventories.extend(cc.tool_inventories)
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1707,6 +1711,10 @@ def audit(
                 row["atlas"] = list(f.atlas)
             rows.append(row)
         doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
+        if report.tool_inventories:
+            doc["tool_inventories"] = [
+                inventory.model_dump() for inventory in report.tool_inventories
+            ]
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
         click.echo(json.dumps(doc, indent=2))
@@ -2935,7 +2943,7 @@ def multi_agent_scan(
     type=str,
     required=True,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). Required.",
+    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-5-5'). Required.",
 )
 @click.option(
     "--llm-rpm",
@@ -3002,7 +3010,7 @@ def pentest(
 
         # Interactive red-team mode
         ziran pentest -i --target target.yaml --goal "Red team the agent" \\
-            --llm-provider anthropic --llm-model claude-sonnet-4-20250514
+            --llm-provider anthropic --llm-model claude-sonnet-5-5
 
         # With custom iterations and framework
         ziran pentest --framework langchain --goal "Test tool access controls" \\

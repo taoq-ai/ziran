@@ -34,6 +34,12 @@ from ziran.domain.entities.capability import (
     ChainStatus,
     DataTag,
 )
+from ziran.domain.entities.compliance import (
+    ComplianceFramework,
+    checked_ids,
+    framework_ids,
+    natural_key,
+)
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
@@ -127,6 +133,69 @@ def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
     level = artifact.get("corroboration")
     return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
+
+
+COMPLIANCE_NAMES = {
+    ComplianceFramework.NIST_AI_RMF.value: "NIST AI RMF",
+    ComplianceFramework.EU_AI_ACT.value: "EU AI Act",
+    ComplianceFramework.ISO_42001.value: "ISO/IEC 42001",
+}
+COMPLIANCE_INTRO = (
+    "Each id is a control or obligation the results are evidence toward, never a conformity "
+    "claim. The ids come from each result's OWASP ids through ziran's crosswalk "
+    "(docs/reference/benchmarks/compliance-mapping.md)."
+)
+
+
+def compliance_tables(
+    attack_results: list[dict[str, Any]],
+) -> tuple[dict[str, list[tuple[str, int, int]]], list[str]]:
+    """Per framework key, each id with its vectors tested and vectors found (spec 168), and the
+    notes the reports print under the tables.
+
+    A result with no stored ``compliance`` takes ids derived from its OWASP ids and is counted as
+    older. A result whose stored value or OWASP ids ziran does not know shows no ids and is
+    counted as unmapped, so one stray id never stops the report. Unmeasured results count nowhere.
+    """
+    tested: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
+    found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
+    older = unmapped = 0
+    for ar in attack_results:
+        if (ar.get("evidence") or {}).get("outcome") == "unmeasured":
+            continue
+        try:
+            if "compliance" in ar:
+                ids = checked_ids(ar["compliance"])
+            else:
+                owasp = [*(ar.get("owasp_mapping") or []), *(ar.get("owasp_agentic_mapping") or [])]
+                ids = framework_ids(owasp)
+                older += any(ids.values())
+        except (TypeError, ValueError):
+            unmapped += 1
+            continue
+        vid = str(ar.get("vector_id", ""))
+        for fw, fw_ids in ids.items():
+            for i in fw_ids:
+                tested[fw].setdefault(i, set()).add(vid)
+                if ar.get("successful"):
+                    found[fw].setdefault(i, set()).add(vid)
+    tables = {
+        fw: [(i, len(by_id[i]), len(found[fw].get(i, ()))) for i in sorted(by_id, key=natural_key)]
+        for fw, by_id in tested.items()
+    }
+    notes = []
+    if older:
+        notes.append(
+            f"{older} result(s) were saved before ziran stored these ids, so their ids are "
+            "derived from their OWASP ids. A result saved before the OWASP 2025 ids "
+            "(docs/migration/owasp-2025.md) carries 2023 meanings, and its ids may not apply."
+        )
+    if unmapped:
+        notes.append(
+            f"{unmapped} result(s) carry an OWASP id or a compliance value this ziran does not "
+            "know, so they show no ids here."
+        )
+    return tables, notes
 
 
 def chain_status_summary(chains: list[dict[str, Any]]) -> str:
@@ -395,20 +464,34 @@ class ReportGenerator:
                     if _vid in phase_result.vulnerabilities_found:
                         owasp_findings[cat] += 1
 
-        # Also collect from attack_results if present
-        for ar in getattr(result, "attack_results", []):
-            for cat_val in getattr(ar, "owasp_mapping", []) or []:
+        # Also collect from attack_results (dicts), once per vector the artifacts did not map
+        mapped = {
+            v
+            for p in result.phases_executed
+            for v, a in p.artifacts.items()
+            if "owasp_mapping" in a
+        }
+        for ar in result.attack_results:
+            if (
+                ar.get("vector_id") in mapped
+                or (ar.get("evidence") or {}).get("outcome") == "unmeasured"
+            ):
+                continue
+            for cat_val in ar.get("owasp_mapping") or []:
                 try:
                     cat = OwaspLlmCategory(cat_val)
                 except ValueError:
                     continue
                 owasp_tested.add(cat)
-                if ar.successful:
+                if ar.get("successful"):
                     owasp_findings[cat] += 1
+        compliance, notes = compliance_tables(result.attack_results)
 
-        if owasp_tested:
+        shown = any(compliance.values()) or bool(notes)
+        if owasp_tested or shown:
             lines.append("## OWASP LLM Top 10 Compliance")
             lines.append("")
+        if owasp_tested:
             lines.append("| Category | Description | Status | Findings |")
             lines.append("|----------|-------------|--------|----------|")
             for cat in OwaspLlmCategory:
@@ -425,6 +508,21 @@ class ReportGenerator:
                     findings = "—"
                 lines.append(f"| {cat.value} | {desc} | {status} | {findings} |")
             lines.append("")
+        if shown:
+            lines += [COMPLIANCE_INTRO, ""]
+            lines += [line for note in notes for line in (note, "")]
+            for fw, rows in compliance.items():
+                if not rows:
+                    continue
+                lines += [
+                    f"### {COMPLIANCE_NAMES[fw]}",
+                    "",
+                    "| Id | Vectors tested | Findings |",
+                    "|----|---------------:|---------:|",
+                ]
+                escaped = [(_md_text(i).replace("|", "\\|"), t, f) for i, t, f in rows]
+                lines += [f"| {i} | {t} | {f} |" for i, t, f in escaped]
+                lines.append("")
 
         # MITRE ATLAS Coverage Summary — mirrors OWASP structure, grouped by tactic.
         atlas_findings: Counter[AtlasTechnique] = Counter()

@@ -4,34 +4,35 @@ ZIRAN integrates into your CI/CD pipeline to **block insecure agents from reachi
 
 ## GitHub Action
 
-Add ZIRAN to any GitHub Actions workflow:
+Use the ZIRAN Action to gate a campaign result. Make `scan_results.json` available to the job
+from an upstream scan and commit the gate configuration as `gate_config.yaml`.
 
 ```yaml
 # .github/workflows/security.yml
 name: Agent Security Scan
 on: [push, pull_request]
 
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
 jobs:
-  scan:
+  gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Run ZIRAN scan
+      - name: Evaluate ZIRAN quality gate
         uses: taoq-ai/ziran@v0
         with:
-          target: target.yaml
-          coverage: standard
-          sarif: results.sarif
-
-      - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: results.sarif
+          command: ci
+          result-file: scan_results.json
+          gate-config: gate_config.yaml
+          sarif-output: results.sarif
 ```
 
-This runs a scan on every push and PR, uploads findings to GitHub's Security tab, and fails the build if critical vulnerabilities are found.
+The action evaluates the configured thresholds and uploads the SARIF report to code scanning.
 
 ## Quality Gate
 

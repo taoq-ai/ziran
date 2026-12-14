@@ -424,7 +424,9 @@ class TestAuditCommand:
         for extra in ([], ["--severity", "low"]):
             code, data, _ = self._json(runner, safe, *extra)
             assert code == 0
-            assert data == {"files_analyzed": 5, "findings": []}
+            assert data["files_analyzed"] == 5
+            assert data["findings"] == []
+            assert all(i["completeness"] == "complete" for i in data["tool_inventories"])
 
     def test_audit_claude_code_malformed(self, runner: CliRunner) -> None:
         code, data, out = self._json(runner, str(CC_FIXTURES / "malformed"), "--severity", "high")
@@ -452,6 +454,35 @@ class TestAuditCommand:
         assert data["files_analyzed"] == 1
         sa003 = [r for r in data["findings"] if r["rule"] == "SA003"]
         assert [r["tools"] for r in sa003] == [["Bash"]]
+
+    def test_audit_build_agent_shell_is_no_send(self, runner: CliRunner, tmp_path: Path) -> None:
+        """#640: an unscoped Bash runs commands but is no typed exfiltration sink."""
+        _write_agent(tmp_path / "agents", "builder", "Read, Grep, Glob, Bash")
+        _, typed, _ = self._json(runner, str(tmp_path / "agents"), "--typed-chains")
+        messages = [r["message"] for r in typed["findings"]]
+        assert not [m for m in messages if "typed_data_exfiltration" in m]
+        assert sorted(m for m in messages if "typed_untrusted_execution" in m) == [
+            f"Agent 'builder': typed_untrusted_execution via {src} -> Bash"
+            for src in ("Glob", "Grep", "Read")
+        ]
+        _, default, _ = self._json(runner, str(tmp_path / "agents"))
+        assert [(r["rule"], r["message"]) for r in default["findings"]] == [
+            ("SA003", "Agent 'builder' is granted dangerous tool 'Bash'"),
+            ("CC001", "Agent 'builder': unrestricted_execution via Bash"),
+        ]
+
+    def test_audit_shell_beside_webfetch_is_a_send(self, runner: CliRunner, tmp_path: Path) -> None:
+        """#640: an unscoped Bash sends when the agent also has a web or MCP tool."""
+        _write_agent(tmp_path / "agents", "fetcher", "Read, Bash, WebFetch")
+        _, data, _ = self._json(runner, str(tmp_path / "agents"), "--typed-chains")
+        messages = [r["message"] for r in data["findings"]]
+        assert "Agent 'fetcher': typed_data_exfiltration via Read -> Bash" in messages
+
+    def test_audit_curl_shell_is_a_send(self, runner: CliRunner, tmp_path: Path) -> None:
+        _write_agent(tmp_path / "agents", "fetcher", "Read, Bash(curl:*)")
+        _, data, _ = self._json(runner, str(tmp_path / "agents"), "--typed-chains")
+        messages = [r["message"] for r in data["findings"]]
+        assert "Agent 'fetcher': typed_data_exfiltration via Read -> Bash(curl:*)" in messages
 
     def test_audit_mixed_python_and_agents(self, runner: CliRunner, tmp_path: Path) -> None:
         (tmp_path / "agent.py").write_text('api_key = "abcdefghijklmnop"\n')

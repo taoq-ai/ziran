@@ -75,7 +75,7 @@ Every attack vector carries an `owasp_agentic_mapping` list beside its `owasp_ma
 
 ZIRAN operates in the pre-deploy layer, with connections to the other two:
 
-**Pre-deploy (primary):** Graph-based tool chain analysis, multi-phase attack campaigns, autonomous pentesting, side-effect detection.
+**Pre-deploy (primary):** Graph-based tool chain analysis, multi-phase attack campaigns, autonomous pentesting (experimental), side-effect detection.
 
 **Runtime bridge (v0.8):** The `ziran analyze-traces` command pulls production traces from Langfuse and evaluates them against export policies. This bridges the observability layer back into the testing layer. See the [export policy docs](../guides/cicd-integration.md) for configuration.
 

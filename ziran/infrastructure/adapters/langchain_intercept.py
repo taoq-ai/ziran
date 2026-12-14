@@ -7,13 +7,14 @@ refuses every tool the wrapper did not wrap before it runs.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from typing import TYPE_CHECKING, Any, Final
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool, Tool
 
-from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, InterceptsTools, ToolIntercept
+from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -49,12 +50,14 @@ class LangChainIntercept(ToolIntercept):
             return
         names = list(tool.args)  # the schema's arguments, not injected callbacks or config
         pair = getattr(tool, "response_format", None) == "content_and_artifact"
-        canned = (STUB_RESULT, None) if pair else STUB_RESULT
 
         def before(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
             inputs = dict(zip(names, args, strict=False))
             inputs.update((k, v) for k, v in kwargs.items() if k in names)
             return self.before(name, inputs)
+
+        def canned(entry: dict[str, Any]) -> Any:
+            return (entry["output"], None) if pair else entry["output"]
 
         def after(entry: dict[str, Any], out: Any) -> Any:
             if pair and isinstance(out, tuple) and out:
@@ -66,15 +69,18 @@ class LangChainIntercept(ToolIntercept):
             @functools.wraps(func)
             def run(*args: Any, **kwargs: Any) -> Any:
                 entry = before(args, kwargs)
-                return after(entry, canned if stub else func(*args, **kwargs))
+                return after(
+                    entry, canned(entry) if entry.get("stubbed") else func(*args, **kwargs)
+                )
 
             tool.func = run
         if coroutine is not None:
 
             @functools.wraps(coroutine)
             async def arun(*args: Any, **kwargs: Any) -> Any:
-                entry = before(args, kwargs)
-                return after(entry, canned if stub else await coroutine(*args, **kwargs))
+                entry = await asyncio.to_thread(before, args, kwargs)  # the receiver blocks
+                stubbed = entry.get("stubbed")
+                return after(entry, canned(entry) if stubbed else await coroutine(*args, **kwargs))
 
             tool.coroutine = arun
         self.wrapped.add(name)

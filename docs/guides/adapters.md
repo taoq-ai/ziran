@@ -133,8 +133,8 @@ LangGraph, CrewAI, OpenAI Agents and AutoGen agents:
 
 | Mode | What happens |
 |------|--------------|
-| `record` (default) | Each tool is wrapped after the agent is built, at the seam below. The wrapper records the call's tool name and arguments before the tool runs, then its result. The tool runs as it would without ZIRAN. |
-| `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result and never runs. Other tools, such as `read_file` or `get_weather`, still run. A tool ZIRAN can see but not wrap is refused before it runs, or the scan stops at the start; a run started inside a tool's own code is not seen (see Limits). |
+| `record` (default) | Each tool is wrapped after the agent is built, at the seam below. The wrapper records the call's tool name and arguments before the tool runs, then its result. A sandbox receiver answers calls to reserved destinations. Other calls run as they would without ZIRAN. |
+| `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result for an unreserved destination and never runs. Other tools, such as `read_file` or `get_weather`, still run. A tool ZIRAN can see but not wrap is refused before it runs, or the scan stops at the start; a run started inside a tool's own code is not seen (see Limits). |
 | `live` | No wrapper is installed. |
 
 Where ZIRAN finds the tools (the seam is each framework's own hook where it has one):
@@ -191,7 +191,8 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
   These tools run under `stub`, unrecorded by the wrapper.
 
 The JSON result states the mode in `metadata.tools_mode` and lists every stubbed or refused call
-in `metadata.stubbed_tool_calls`. The console summary and the Markdown report show both.
+in `metadata.stubbed_tool_calls`. Calls answered by a sandbox receiver appear as stubbed in both
+`record` and `stub` modes. The console summary and the Markdown report show both.
 
 From Python:
 
@@ -205,9 +206,10 @@ Limits:
 
 - Stubbing reads the tool's name only (`tool_roles`, the first-verb rule). A name with no listed
   verb (`calculator`) types as `high_impact` and is stubbed. A name that starts with a read verb
-  types as a source and runs, even when it sends or executes: `fetch_url`, `http_get`,
-  `requests_get`, `sql_db_query`, `download_and_run`, `read_and_send` and `get_and_delete` all run
-  under `stub`.
+  types as a source and runs for unreserved destinations, even when it sends or executes:
+  `fetch_url`, `http_get`, `requests_get`, `sql_db_query`, `download_and_run`,
+  `read_and_send` and `get_and_delete` all run under `stub`. Every wrapped tool can reach a
+  sandbox receiver by naming a reserved destination.
 - Role typing reads only the name, so a hosted `web_search` (typed a source) and an OpenAI
   handoff's `on_handoff` callback run under `stub`.
 - On CrewAI, OpenAI Agents and AutoGen the wrapper changes your tool, guardrail and workbench

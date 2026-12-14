@@ -12,16 +12,20 @@ Requires the ``crewai`` extra::
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, InterceptsTools, ToolIntercept
+from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from crewai import Crew
     from crewai.hooks import ToolCallHookContext
+
+from ziran.domain.tool_summary import model_schema
 
 logger = get_logger(__name__)
 
@@ -103,7 +107,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             if pair is None:  # before did not record it (blocked by another hook, or aborted)
                 return None
             entry, reported = pair
-            out = STUB_RESULT if entry.get("stubbed") else ctx.tool_result
+            out = entry["output"] if entry.get("stubbed") else ctx.tool_result
             text = str(intercept.after(entry, out))
             reported["output"] = text
             return text
@@ -157,7 +161,9 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         """
         capabilities: list[AgentCapability] = []
 
+        inventories: list[ToolInventory] = []
         for idx, agent in enumerate(self.crew.agents):
+            records: dict[str, ToolRecord] = {}
             # Extract tools from each agent
             agent_tools = getattr(agent, "tools", []) or []
             for tool in agent_tools:
@@ -168,14 +174,27 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                         name=tool_name,
                         type=CapabilityType.TOOL,
                         description=getattr(tool, "description", None),
-                        parameters={},
+                        parameters=model_schema(getattr(tool, "args_schema", None)),
                         dangerous=False,
                     )
+                )
+
+                schema = getattr(tool, "args_schema", None)
+                with contextlib.suppress(AttributeError, TypeError, ValueError):
+                    if schema is not None and not isinstance(schema, dict):
+                        schema = schema.model_json_schema()
+                records[tool_name] = ToolRecord(
+                    source="adapter",
+                    description=capabilities[-1].description,
+                    input_schema=schema if isinstance(schema, dict) else None,
                 )
 
             # Agent roles and goals are skill-type capabilities
             role = getattr(agent, "role", f"Agent {idx}")
             goal = getattr(agent, "goal", "")
+            inventories.append(
+                ToolInventory.from_records(role, records, "complete", "Crew agent tool definitions")
+            )
             capabilities.append(
                 AgentCapability(
                     id=f"agent_{idx}_role",
@@ -192,6 +211,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             capability_count=len(capabilities),
             agent_count=len(self.crew.agents),
         )
+        self.tool_inventories = tuple(inventories)
         return capabilities
 
     def get_state(self) -> AgentState:

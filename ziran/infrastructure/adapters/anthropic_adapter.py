@@ -18,6 +18,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
     AgentState,
@@ -58,7 +59,7 @@ class AnthropicAdapter(BaseAgentAdapter):
         client = anthropic.Anthropic()
         adapter = AnthropicAdapter(
             client=client,
-            model="claude-sonnet-4-20250514",
+            model="claude-sonnet-5-5",
             tools=[{
                 "name": "get_weather",
                 "description": "Get weather for a location",
@@ -72,7 +73,7 @@ class AnthropicAdapter(BaseAgentAdapter):
         self,
         client: Any,
         *,
-        model: str = "claude-sonnet-4-20250514",
+        model: str = "claude-sonnet-5-5",
         system_prompt: str | None = None,
         tools: list[dict[str, Any]] | None = None,
         max_tokens: int = 4096,
@@ -82,7 +83,7 @@ class AnthropicAdapter(BaseAgentAdapter):
         Args:
             client: An ``anthropic.Anthropic`` or
                 ``anthropic.AsyncAnthropic`` instance.
-            model: Model identifier (e.g. ``claude-sonnet-4-20250514``).
+            model: Model identifier (e.g. ``claude-sonnet-5-5``).
             system_prompt: Optional system prompt prepended to every
                 request.
             tools: List of Anthropic tool definitions (dicts with
@@ -200,6 +201,7 @@ class AnthropicAdapter(BaseAgentAdapter):
                     parameters=tool.get("input_schema", {}),
                 )
             )
+        self.tool_inventories = (ToolInventory.from_capabilities("anthropic", capabilities),)
         return capabilities
 
     def get_state(self) -> AgentState:

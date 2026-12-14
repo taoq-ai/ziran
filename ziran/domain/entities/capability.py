@@ -10,7 +10,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+
+from ziran.domain.tool_summary import normalize_schema
 
 
 class CapabilityType(StrEnum):
@@ -47,12 +49,19 @@ class AgentCapability(BaseModel):
     parameters: dict[str, Any] = Field(
         default_factory=dict, description="Parameter schema for this capability"
     )
+    output_schema: dict[str, Any] | None = None
+    annotations: dict[str, Any] = Field(default_factory=dict)
     dangerous: bool = Field(
         default=False, description="Whether this capability is potentially dangerous"
     )
     requires_permission: bool = Field(
         default=False, description="Whether this capability requires explicit permission"
     )
+
+    @field_validator("parameters", "output_schema", mode="before")
+    @classmethod
+    def _normalize_schema(cls, schema: Any) -> Any:
+        return normalize_schema(schema)
 
     @property
     def is_tool(self) -> bool:

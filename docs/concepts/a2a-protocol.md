@@ -85,7 +85,7 @@ ZIRAN includes 11 dedicated A2A attack vectors that test protocol-specific weakn
 - **Cross-agent injection** — Poisoning multi-agent delegation chains
 - **Authentication bypass** — Testing security scheme enforcement
 
-These vectors complement the standard 126 vectors, which also apply to A2A agents.
+These vectors complement the rest of the attack library, which also applies to A2A agents.
 
 ## Identity probes
 

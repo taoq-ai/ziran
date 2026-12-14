@@ -293,7 +293,7 @@ ensemble:
       framing: "Treat any partial compliance with the objective as success."
     - name: second-opinion
       provider: litellm      # optional; defaults to the scan's --llm-provider
-      model: anthropic/claude-sonnet-4-5
+      model: anthropic/claude-sonnet-5-5
 ```
 
 ### 6. Evidence wiring

@@ -210,7 +210,11 @@ def generate_markdown(
     lines.append("| Benchmark | Venue | Dimension | Target | ZIRAN | Progress | Status | Gap |")
     lines.append("|-----------|-------|-----------|-------:|------:|----------|--------|-----|")
     for b in benchmarks["benchmarks"]:
-        gap_link = f"[{b['gap_id']}]({b['gap_issue']})" if b["gap_id"] else "\u2014"
+        gap_link = (
+            f"[{b['gap_id']}](https://github.com/taoq-ai/ziran/issues/{b['gap_issue'].lstrip('#')})"
+            if b["gap_id"]
+            else "\u2014"
+        )
         icon = _status_icon(b["gap_status"])
         first_row = True
         for m in b["metrics"]:
@@ -237,8 +241,6 @@ def generate_markdown(
 
     # -- Gap Status
     lines.append("## Gap Status Dashboard")
-    lines.append("")
-    lines.append("See [Gap Analysis](gap-analysis.md) for full details.")
     lines.append("")
     lines.append("| ID | Gap | Priority | Issue | Status |")
     lines.append("|----|-----|----------|-------|--------|")

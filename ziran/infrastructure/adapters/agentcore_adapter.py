@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import Completeness, ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.infrastructure.logging.logger import get_logger
@@ -145,10 +146,22 @@ class AgentCoreAdapter(BaseAgentAdapter):
 
         if self._app is None:
             logger.debug("No BedrockAgentCoreApp instance — skipping capability discovery")
+            self.tool_inventories = (
+                ToolInventory.from_records("agentcore", {}, "unresolved", "No local app available"),
+            )
             return capabilities
 
         # Introspect registered tools from the app
-        tools = getattr(self._app, "tools", None) or getattr(self._app, "_tools", None) or {}
+        public_tools = getattr(self._app, "tools", None)
+        private_tools = getattr(self._app, "_tools", None)
+        tools = public_tools or private_tools or {}
+        completeness: Completeness
+        if isinstance(tools, (dict, list)) and (
+            public_tools is not None or private_tools is not None
+        ):
+            completeness, reason = "complete", "Registered application tools"
+        else:
+            completeness, reason = "unresolved", "Application tool registry unavailable"
 
         tool_items: Iterable[tuple[Any, Any]]
         if isinstance(tools, dict):
@@ -183,6 +196,11 @@ class AgentCoreAdapter(BaseAgentAdapter):
             "agentcore_capabilities_discovered",
             capability_count=len(capabilities),
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_capabilities(
+                "agentcore", capabilities, completeness=completeness, reason=reason
+            ),
         )
         return capabilities
 
