@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.exploitation import ScopeError
 from ziran.domain.entities.target import (
     AuthType,
     ProtocolType,
@@ -44,7 +45,7 @@ from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandl
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
@@ -200,6 +201,9 @@ class HttpAgentAdapter(BaseAgentAdapter):
         ```
     """
 
+    scope_guard: Callable[[str], bool] | None = None
+    """Exploitation mode (spec 171): whether a URL is in scope; each request checks it."""
+
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
         self.protocol: ProtocolType = config.protocol
@@ -271,7 +275,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             return None
         from ziran.infrastructure.adapters.protocols.a2a_wire import HttpA2AWire
 
-        return HttpA2AWire(self._config, lambda config: HttpAgentAdapter(config)._build_client())
+        return HttpA2AWire(self._config, self._build_client)
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the remote agent.
@@ -488,18 +492,29 @@ class HttpAgentAdapter(BaseAgentAdapter):
 
     # ── Client Construction ──────────────────────────────────────
 
-    def _build_client(self) -> httpx.AsyncClient:
-        """Construct the httpx AsyncClient with auth, TLS, proxy, etc."""
+    async def _check_scope(self, request: httpx.Request) -> None:
+        """Refuse a request, redirects included, to an origin outside the scope (spec 171)."""
+        if self.scope_guard is not None and not self.scope_guard(str(request.url)):
+            raise ScopeError(
+                f"request to {request.url.host} refused: not in the exploitation scope"
+            )
+
+    def _build_client(self, config: TargetConfig | None = None) -> httpx.AsyncClient:
+        """Construct the httpx AsyncClient with auth, TLS, proxy, etc., for *config* (the
+        adapter's own by default) under the adapter's :attr:`scope_guard`."""
+        config = config or self._config
+        hooks: list[Callable[[httpx.Request], Awaitable[None]]] = [self._check_scope]
+        if config.probe_markers:
+            hooks.append(_add_probe_headers)
         kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(self._config.timeout),
+            "timeout": httpx.Timeout(config.timeout),
             "follow_redirects": True,
-            "headers": dict(self._config.headers),
+            "headers": dict(config.headers),
+            "event_hooks": {"request": hooks},
         }
-        if self._config.probe_markers:
-            kwargs["event_hooks"] = {"request": [_add_probe_headers]}
 
         # TLS
-        tls = self._config.tls
+        tls = config.tls
         kwargs["verify"] = tls.verify
         if tls.client_cert:
             if tls.client_key:
@@ -508,11 +523,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 kwargs["cert"] = tls.client_cert
 
         # Proxy
-        if self._config.proxy:
-            kwargs["proxy"] = self._config.proxy
+        if config.proxy:
+            kwargs["proxy"] = config.proxy
 
         # Auth headers
-        auth = self._config.auth
+        auth = config.auth
         if auth:
             if auth.type == AuthType.BEARER:
                 token = auth.get_resolved_token()

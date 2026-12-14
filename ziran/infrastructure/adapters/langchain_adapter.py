@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     # langchain 1.0 moved the classic AgentExecutor to the langchain-classic package.
     from langchain_classic.agents import AgentExecutor
 
+    from ziran.domain.entities.exploitation import ExploitScope
+
 logger = get_logger(__name__)
 
 try:
@@ -85,9 +87,9 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap every tool so each call is recorded before it runs, or stubbed (spec 143)."""
-        self._wrap_tools(getattr(self.agent, "tools", []), mode)
+        self._wrap_tools(getattr(self.agent, "tools", []), mode, scope)
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the LangChain agent.

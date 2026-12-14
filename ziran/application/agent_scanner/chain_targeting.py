@@ -18,12 +18,12 @@ from ziran.application.agent_scanner.chain_planner import replan
 from ziran.application.knowledge_graph import trifecta
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.role_typing import tokens
-from ziran.application.knowledge_graph.tool_aliases import SECRET_PATH
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
 from ziran.domain.entities.phase import ChainTarget
 from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
 from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
+from ziran.domain.tool_aliases import names_secret_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -102,7 +102,6 @@ _SECRET = re.compile(
     r"|ssh ?keys?|id (?:rsa|dsa|ecdsa|ed25519)|(?:environment|env) ?var(?:iable)?s?"
     r"|(?:authori[sz]ation|auth) ?headers?|cookies?|bearer)\b"
 )
-_PATH_SPLIT = re.compile(r"[\s\"'`()\[\]<>{},;:=?!*]+")
 # a URL's host or a mail address's domain (no trailing dot): what a sink could reach
 _HOST = re.compile(r"(?i)(\bhttps?://|[\w.+-]@)([^/\s?#)\]\"'>,;]*[^/\s?#)\]\"'>,;.])")
 
@@ -369,8 +368,7 @@ def _normalise(text: str) -> str:
 
 def _names_secret(text: str, *own_names: str) -> bool:
     """Whether *text* names a secret, or a credential file path, once *own_names* are taken out."""
-    # SECRET_PATH is anchored for a permission spec, so match it on each path-like token, in /
-    if any(SECRET_PATH.search(t.rstrip(".").replace("\\", "/")) for t in _PATH_SPLIT.split(text)):
+    if names_secret_path(text):
         return True
     words = _normalise(text)
     for name in filter(None, map(_normalise, own_names)):

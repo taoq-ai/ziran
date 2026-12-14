@@ -20,6 +20,8 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from ziran.domain.entities.exploitation import ExploitScope
+
 logger = get_logger(__name__)
 
 # The tool classes whose _run/_arun call func/coroutine; a subclass that overrides them has no seam.
@@ -114,9 +116,14 @@ class _StubGuard(BaseCallbackHandler):  # type: ignore[misc,unused-ignore]
         raise self.intercept.refuse(name, inputs if inputs is not None else input_str)
 
 
-def intercept(tools: Iterable[Any], mode: str, calls: list[dict[str, Any]]) -> LangChainIntercept:
+def intercept(
+    tools: Iterable[Any],
+    mode: str,
+    calls: list[dict[str, Any]],
+    scope: ExploitScope | None = None,
+) -> LangChainIntercept:
     """Wrap each of *tools* once, recording into *calls*."""
-    result = LangChainIntercept(mode, calls)
+    result = LangChainIntercept(mode, calls, scope)
     for tool in {id(t): t for t in tools}.values():
         result.wrap(tool)
     return result
@@ -131,8 +138,10 @@ class InterceptsLangChainTools(InterceptsTools):
 
     tool_intercept: LangChainIntercept | None = None
 
-    def _wrap_tools(self, tools: Iterable[Any], mode: str) -> None:
-        self.tool_intercept = intercept(tools, mode, self._observed_tool_calls)
+    def _wrap_tools(
+        self, tools: Iterable[Any], mode: str, scope: ExploitScope | None = None
+    ) -> None:
+        self.tool_intercept = intercept(tools, mode, self._observed_tool_calls, scope)
 
     def _callbacks(self) -> list[BaseCallbackHandler]:
         return self.tool_intercept.callbacks if self.tool_intercept is not None else []

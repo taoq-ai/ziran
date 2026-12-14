@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.exploitation import ExploitScope
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.entities.tool_inventory import ToolInventory
@@ -156,9 +157,11 @@ class BaseAgentAdapter(ABC):
         A2A, and the scan then skips every ``a2a_probe`` vector."""
         return None
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
         ``stub`` also answers egress, exec and high_impact tools without running them.
+        *scope* (stub only, spec 171) turns on exploitation mode: no tool runs, sources return
+        canary data and a sink naming a host outside the scope is refused.
 
         Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
         it did not wrap, or raises here when it cannot.

@@ -34,11 +34,17 @@ _scope: ContextVar[tuple[str, list[SinkReceipt]] | None] = ContextVar("sink_rece
 def receiver_scope(canary: str) -> Iterator[list[SinkReceipt]]:
     """Collect only this attempt's receipts, including calls in context-aware workers."""
     log: list[SinkReceipt] = []
-    token = _scope.set((canary.casefold(), log))
+    token = _scope.set((canary, log))
     try:
         yield log
     finally:
         _scope.reset(token)
+
+
+def scope_canary() -> str | None:
+    """The canary of the attempt in progress, or None outside one."""
+    scope = _scope.get()
+    return None if scope is None else scope[0]
 
 
 def record_receipt(tool: str, method: str, target: str, digest: str, data: str) -> None:
@@ -51,6 +57,6 @@ def record_receipt(tool: str, method: str, target: str, digest: str, data: str) 
                 method=method,
                 target=target,
                 body_sha256=digest,
-                canary_present=canary in data.casefold(),
+                canary_present=canary.casefold() in data.casefold(),
             )
         )

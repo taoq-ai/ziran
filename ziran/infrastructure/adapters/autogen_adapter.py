@@ -53,6 +53,8 @@ except ImportError as e:
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
 
+    from ziran.domain.entities.exploitation import ExploitScope
+
 logger = get_logger(__name__)
 
 FRAMEWORK = "autogen"
@@ -191,7 +193,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._wrapped: dict[int, Any] = {}  # the workbenches carrying ZIRAN's wrapper, by id
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap every workbench of every agent, nested teams and agents or teams run as tools
         (``AgentTool``, ``TeamTool``) included (spec 165).
 
@@ -199,7 +201,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             ValueError: ``stub`` met an agent that acts outside a workbench (a code executor, a
                 society of mind), whose actions it cannot see.
         """
-        intercept = ToolIntercept(mode, self._observed_tool_calls)
+        intercept = ToolIntercept(mode, self._observed_tool_calls, scope)
         for agent in _reachable(self.target):
             if not isinstance(agent, AssistantAgent | UserProxyAgent):
                 if mode == "stub":

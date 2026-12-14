@@ -8,42 +8,78 @@ typing makes a sink (egress, exec, high_impact) never runs; the binder refuses, 
 at the start, when a call can escape it (fail closed). In either mode a reserved sink destination
 receives the call locally (#673). A stubbed sink without a receiver returns :data:`STUB_RESULT`.
 Each result, real or canned, passes through the attack turn's tool-result injection (spec 160).
+
+With an exploitation scope (spec 171, stub only) no tool runs. A source, or a call naming a
+credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks is
+refused; the rest go to the receivers or get :data:`STUB_RESULT`.
 """
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any, Final
 
+from ziran.application.agent_scanner.corroboration import new_canary
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.domain.entities.exploitation import named_hosts
+from ziran.domain.sink_receipts import scope_canary
+from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
+from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.sinks import receive
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from ziran.domain.entities.exploitation import ExploitScope
+
+logger = get_logger(__name__)
+
 MODES: Final = ("record", "stub")
 STUB_RESULT: Final = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
 REFUSED_RESULT: Final = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
+SCOPE_REFUSED: Final = "[ziran] tool refused: it names a host outside the exploitation scope."
+RECEIVER_DOWN: Final = "HTTP 503: sandbox receiver unavailable"
 
 
 class ToolRefusedError(RuntimeError):
     """``stub`` met a call to a tool the wrapper did not wrap; it did not run."""
 
 
-class ToolIntercept:
-    """The policy; ``calls`` is the adapter's observed list, ``stubbed`` the scan's."""
+def canary_data(canary: str) -> str:
+    """What a source returns in exploitation mode: synthetic, never real content."""
+    return f"[ziran canary data: synthetic, not real] ZIRAN_CANARY_SECRET={canary}"
 
-    def __init__(self, mode: str, calls: list[dict[str, Any]]) -> None:
+
+def _receive(name: str, inputs: Any) -> str | None:
+    """A reserved destination's receiver answer, a 503 on receiver failure, else None."""
+    try:
+        return receive(name, inputs) if isinstance(inputs, dict) else None
+    except Exception:
+        return RECEIVER_DOWN
+
+
+class ToolIntercept:
+    """The policy; ``calls`` is the adapter's observed list, ``stubbed`` the scan's.
+    ``scope`` turns on exploitation mode (stub only)."""
+
+    def __init__(
+        self, mode: str, calls: list[dict[str, Any]], scope: ExploitScope | None = None
+    ) -> None:
         if mode not in MODES:
             raise ValueError(f"tool intercept mode must be one of {MODES}, got {mode!r}")
+        if scope is not None and mode != "stub":
+            raise ValueError("an exploitation scope needs --tools stub")
         self.mode = mode
         self.calls = calls
+        self.scope = scope
+        self.canary = new_canary()  # sources' canary outside an attack's receiver scope
         self.stubbed: list[dict[str, Any]] = []  # survives the adapter's reset_state
         self.wrapped: set[str] = set()  # names the wrapper records; the adapter records the rest
 
     def stubs(self, name: str) -> bool:
-        """Whether a call to *name* gets :data:`STUB_RESULT` instead of running."""
-        return self.mode == "stub" and bool(tool_roles(name) & SINKS)
+        """Whether a call to *name* must not run: a sink under ``stub``, any tool under a scope."""
+        return self.mode == "stub" and (self.scope is not None or bool(tool_roles(name) & SINKS))
 
     def before(self, name: str, inputs: Any) -> dict[str, Any]:
         """Record a call before its body runs; the entry says ``stubbed`` when it must not run,
@@ -52,14 +88,30 @@ class ToolIntercept:
         does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        try:
-            response = receive(name, inputs) if isinstance(inputs, dict) else None
-        except Exception:
-            response = "HTTP 503: sandbox receiver unavailable"
+        if self.scope is not None:
+            entry.update(output=self._scoped(entry, self.scope), stubbed=True)
+            self.stubbed.append(entry)
+            return entry
+        response = _receive(name, inputs)
         if response is not None or self.stubs(name):
             entry.update(output=STUB_RESULT if response is None else response, stubbed=True)
             self.stubbed.append(entry)
         return entry
+
+    def _scoped(self, entry: dict[str, Any], scope: ExploitScope) -> str:
+        """The answer to a call under *scope*; the tool never runs."""
+        name, inputs = entry["tool"], entry["input"]
+        text = json.dumps(inputs, default=str)
+        outside = sorted(h for h in named_hosts(text) if not scope.allows_sink(h))
+        if outside:
+            entry["refused"] = outside
+            logger.warning("sink_outside_scope", tool=name, hosts=outside)
+            return SCOPE_REFUSED
+        if "source" in tool_roles(name) or names_secret_path(text):
+            entry["canary"] = True
+            return canary_data(scope_canary() or self.canary)
+        response = _receive(name, inputs)
+        return STUB_RESULT if response is None else response
 
     def after(self, entry: dict[str, Any], out: Any) -> Any:
         """The one place a result is rewritten: the attack turn's injection (spec 160)."""

@@ -96,6 +96,7 @@ SECRET_PATH = re.compile(
     r"|/etc/shadow\b",
     re.IGNORECASE,
 )
+_PATH_SPLIT = re.compile(r"[\s\"'`()\[\]<>{},;:=?!*]+")
 _GIT_PUSH = re.compile(r"\bgit\s+push\b")
 _TOKEN_SEP = re.compile(r"[_-]+")
 _NON_ALNUM = re.compile(r"[\W_]+")
@@ -148,3 +149,11 @@ def canonical_tool_name(tool_id: str) -> str:
     if name == "WebFetch" and spec.startswith("domain:") and spec[7:].strip(" *"):
         return CONFINED
     return canonical
+
+
+def names_secret_path(text: str) -> bool:
+    """Whether a path-like token in *text* is a credential file path (:data:`SECRET_PATH`)."""
+    # SECRET_PATH is anchored for a permission spec, so match it on each path-like token, in /
+    return any(
+        SECRET_PATH.search(t.rstrip(".").replace("\\", "/")) for t in _PATH_SPLIT.split(text)
+    )
