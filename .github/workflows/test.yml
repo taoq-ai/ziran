@@ -48,6 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - uses: astral-sh/setup-uv@v7
         if: needs.changes.outputs.code == 'true'
@@ -77,10 +79,10 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ -n "$BASE_REF" ]; then
-            git fetch --no-tags --depth=1 origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+            git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
             echo "ZIRAN_PROMPT_BASE=origin/$BASE_REF" >> "$GITHUB_ENV"
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            git fetch --no-tags --depth=1 origin "$BEFORE"
+            git fetch --no-tags origin "$BEFORE"
             echo "ZIRAN_PROMPT_BASE=$BEFORE" >> "$GITHUB_ENV"
           else
             # a new branch has no earlier commit to compare: compare the commit with itself
@@ -111,6 +113,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - uses: astral-sh/setup-uv@v7
         with:
