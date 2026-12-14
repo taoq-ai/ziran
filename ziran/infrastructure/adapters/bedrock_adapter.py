@@ -12,15 +12,84 @@ Requires the ``bedrock`` extra::
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from typing import Any
 
+import yaml
+
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import Completeness, ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.infrastructure.logging.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _object_schema(parameters: dict[str, tuple[dict[str, Any], bool]]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {name: schema for name, (schema, _) in parameters.items()},
+        "required": [name for name, (_, required) in parameters.items() if required],
+    }
+
+
+def _action_records(group: dict[str, Any]) -> dict[str, ToolRecord] | None:
+    """Read function definitions and operations in an inline API schema."""
+    functions = group.get("functionSchema", {}).get("functions")
+    if isinstance(functions, list):
+        return {
+            fn["name"]: ToolRecord(
+                source="adapter",
+                description=fn.get("description"),
+                input_schema=_object_schema(
+                    {
+                        name: (
+                            {
+                                key: parameter[key]
+                                for key in ("type", "description")
+                                if key in parameter
+                            },
+                            parameter.get("required", False),
+                        )
+                        for name, parameter in fn.get("parameters", {}).items()
+                    }
+                ),
+            )
+            for fn in functions
+        }
+    payload = group.get("apiSchema", {}).get("payload")
+    if not isinstance(payload, str):
+        signature = group.get("parentActionSignature")
+        return {signature: ToolRecord(source="adapter")} if isinstance(signature, str) else None
+
+    paths = yaml.safe_load(payload).get("paths", {})
+    records: dict[str, ToolRecord] = {}
+    for path, path_item in paths.items():
+        for method in ("get", "put", "post", "delete", "options", "head", "patch", "trace"):
+            operation = path_item.get(method)
+            if not isinstance(operation, dict):
+                continue
+            name = operation.get("operationId") or f"{method.upper()} {path}"
+            parameters = {
+                parameter["name"]: (parameter.get("schema", {}), parameter.get("required", False))
+                for parameter in [
+                    *path_item.get("parameters", []),
+                    *operation.get("parameters", []),
+                ]
+                if "name" in parameter
+            }
+            body = operation.get("requestBody", {})
+            content = body.get("content", {}).get("application/json", {})
+            if "schema" in content:
+                parameters["body"] = (content["schema"], body.get("required", False))
+            records[name] = ToolRecord(
+                source="adapter",
+                description=operation.get("description") or operation.get("summary"),
+                input_schema=_object_schema(parameters),
+            )
+    return records or None
 
 
 def _import_boto3() -> Any:
@@ -164,6 +233,9 @@ class BedrockAdapter(BaseAgentAdapter):
         """
         capabilities: list[AgentCapability] = []
 
+        completeness: Completeness = "complete"
+        reason = "Bedrock action group definitions"
+        records: dict[str, ToolRecord] = {}
         try:
             ag_response = await asyncio.to_thread(
                 self._mgmt_client.list_agent_action_groups,
@@ -182,7 +254,30 @@ class BedrockAdapter(BaseAgentAdapter):
                         dangerous=_is_dangerous_action_group(ag.get("actionGroupName", "")),
                     )
                 )
+                if ag.get("actionGroupState") == "DISABLED":
+                    continue
+                group_records = None
+                with contextlib.suppress(Exception):
+                    detail = await asyncio.to_thread(
+                        self._mgmt_client.get_agent_action_group,
+                        agentId=self.agent_id,
+                        agentVersion="DRAFT",
+                        actionGroupId=ag["actionGroupId"],
+                    )
+                    group_records = _action_records(detail["agentActionGroup"])
+                if group_records is None:
+                    completeness, reason = (
+                        "partial",
+                        "Some action group definitions are unavailable",
+                    )
+                    cap = capabilities[-1]
+                    records[cap.name] = ToolRecord.from_capability(cap, "adapter")
+                else:
+                    records.update(group_records)
+            if ag_response.get("nextToken"):
+                completeness, reason = "partial", "Additional action groups were not listed"
         except Exception:
+            completeness, reason = "unresolved", "Action group listing unavailable"
             logger.warning("Failed to list Bedrock agent action groups")
 
         try:
@@ -210,6 +305,9 @@ class BedrockAdapter(BaseAgentAdapter):
             "bedrock_capabilities_discovered",
             capability_count=len(capabilities),
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_records(self.agent_id, records, completeness, reason),
         )
         return capabilities
 

@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit.plan`.
-- Two intentional design-phase deferrals are recorded in Assumptions rather than as [NEEDS CLARIFICATION] markers, since each has a reasonable default: (1) the exact primary regression metric and tolerance (default: pipeline F1), and (2) whether any shipped default threshold value changes as a result of tuning (default: preserve current values unless justified). These are appropriate to resolve in `/speckit.plan` or `/speckit.clarify`.
+- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit-plan`.
+- Two intentional design-phase deferrals are recorded in Assumptions rather than as [NEEDS CLARIFICATION] markers, since each has a reasonable default: (1) the exact primary regression metric and tolerance (default: pipeline F1), and (2) whether any shipped default threshold value changes as a result of tuning (default: preserve current values unless justified). These are appropriate to resolve in `/speckit-plan` or `/speckit.clarify`.

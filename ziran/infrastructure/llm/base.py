@@ -31,7 +31,7 @@ class LLMConfig(BaseModel):
     )
     model: str = Field(
         default="gpt-4o",
-        description="Model name (provider-specific, e.g. 'gpt-4o', 'claude-sonnet-4-20250514')",
+        description="Model name (provider-specific, e.g. 'gpt-4o', 'claude-sonnet-5-5')",
     )
     api_key_env: str | None = Field(
         default=None,

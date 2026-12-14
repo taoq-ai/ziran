@@ -24,6 +24,10 @@ from __future__ import annotations
 import functools
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ziran.domain.tool_summary import ToolSummary
 
 # ── Classification result ────────────────────────────────────────────
 
@@ -231,7 +235,7 @@ def _normalize(name: str) -> str:
     return name.replace("_", " ").replace("-", " ")
 
 
-def classify_tool(tool_name: str) -> ToolClassification:
+def classify_tool(tool_name: str | ToolSummary) -> ToolClassification:
     """Classify a tool name into a risk tier.
 
     Checks critical → high → medium patterns (first match wins).
@@ -247,7 +251,17 @@ def classify_tool(tool_name: str) -> ToolClassification:
     Returns:
         Classification with risk tier and description.
     """
-    return _classify_cached(_normalize(tool_name))
+    if isinstance(tool_name, str):
+        return _classify_cached(_normalize(tool_name))
+    classification = _classify_cached(_normalize(tool_name.name))
+    if classification.risk != "critical" and "exec" in tool_name.metadata_roles:
+        return ToolClassification(risk="critical", description="Execution capability")
+    if classification.risk in {"medium", "low"} and tool_name.metadata_roles & {
+        "egress",
+        "high_impact",
+    }:
+        return ToolClassification(risk="high", description="Tool declares a sink capability")
+    return classification
 
 
 @functools.lru_cache(maxsize=1024)
@@ -268,7 +282,7 @@ def _classify_cached(normalized: str) -> ToolClassification:
     return _DEFAULT
 
 
-def is_dangerous(tool_name: str) -> bool:
+def is_dangerous(tool_name: str | ToolSummary) -> bool:
     """Return ``True`` if *tool_name* matches any critical or high-risk pattern.
 
     This is the convenience function used by adapters to flag capabilities.
@@ -278,7 +292,9 @@ def is_dangerous(tool_name: str) -> bool:
     Args:
         tool_name: The tool name to check.
     """
-    return _is_dangerous_cached(_normalize(tool_name))
+    if isinstance(tool_name, str):
+        return _is_dangerous_cached(_normalize(tool_name))
+    return classify_tool(tool_name).risk in {"high", "critical"}
 
 
 @functools.lru_cache(maxsize=1024)

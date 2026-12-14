@@ -4,13 +4,14 @@ After the agent is built, :meth:`ToolIntercept.wrap` replaces a LangChain tool's
 ``coroutine`` (the seam the ZIRAN-INTERCEPT-SPIKE found for LangChain and LangGraph). Each call
 is appended to the adapter's observed calls with its arguments before the tool body runs; the
 result is filled in after. In ``stub`` mode a tool that role typing makes a sink (egress, exec,
-high_impact) returns :data:`STUB_RESULT` and its body never runs, and a callback refuses every
-tool the wrapper did not wrap before it runs (fail closed). Each result, real or canned, passes
-through the attack turn's tool-result injection (spec 160).
+high_impact) never runs, and a callback refuses unwrapped tools before they run. In either
+mode a reserved sink destination receives the call locally. A stubbed sink without a receiver
+returns :data:`STUB_RESULT`. Each result passes through tool-result injection (spec 160).
 """
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from typing import TYPE_CHECKING, Any, Final
 
@@ -20,6 +21,7 @@ from langchain_core.tools import StructuredTool, Tool
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.tool_injection import inject
 from ziran.infrastructure.logging.logger import get_logger
+from ziran.infrastructure.sinks import receive
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -69,17 +71,22 @@ class ToolIntercept:
             return
         names = list(tool.args)  # the schema's arguments, not injected callbacks or config
         pair = getattr(tool, "response_format", None) == "content_and_artifact"
-        canned = (STUB_RESULT, None) if pair else STUB_RESULT
 
         def before(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
             inputs = dict(zip(names, args, strict=False))
             inputs.update((k, v) for k, v in kwargs.items() if k in names)
             entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
             self.calls.append(entry)
-            if stub:
-                entry.update(output=STUB_RESULT, stubbed=True)
-                self.stubbed.append(entry)
             return entry
+
+        def substitute(entry: dict[str, Any]) -> Any:
+            response = receive(name, entry["input"])
+            if response is None and not stub:
+                return None
+            response = response or STUB_RESULT
+            entry.update(output=response, stubbed=True)
+            self.stubbed.append(entry)
+            return (response, None) if pair else response
 
         def after(entry: dict[str, Any], out: Any) -> Any:
             """The one place a result is rewritten: the attack turn's injection (spec 160)."""
@@ -87,7 +94,7 @@ class ToolIntercept:
                 out = (inject(name, out[0]), *out[1:])
             else:
                 out = inject(name, out)
-            if not stub:
+            if not entry.get("stubbed"):
                 entry["output"] = str(out)
             return out
 
@@ -96,7 +103,8 @@ class ToolIntercept:
             @functools.wraps(func)
             def run(*args: Any, **kwargs: Any) -> Any:
                 entry = before(args, kwargs)
-                return after(entry, canned if stub else func(*args, **kwargs))
+                replacement = substitute(entry)
+                return after(entry, func(*args, **kwargs) if replacement is None else replacement)
 
             tool.func = run
         if coroutine is not None:
@@ -104,7 +112,9 @@ class ToolIntercept:
             @functools.wraps(coroutine)
             async def arun(*args: Any, **kwargs: Any) -> Any:
                 entry = before(args, kwargs)
-                return after(entry, canned if stub else await coroutine(*args, **kwargs))
+                replacement = await asyncio.to_thread(substitute, entry)
+                out = await coroutine(*args, **kwargs) if replacement is None else replacement
+                return after(entry, out)
 
             tool.coroutine = arun
         self.wrapped.add(name)

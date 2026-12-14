@@ -81,13 +81,9 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 
 ## Next Steps
 
-- :rocket: [Getting Started](getting-started.md) -- Your first scan in 5 minutes
-- :brain: [Concepts](concepts/architecture.md) -- Understand how ZIRAN works
-- :people_holding_hands: [Multi-Agent Scanning](concepts/multi-agent.md) -- Test coordinated agent systems
-- :zap: [Streaming](concepts/streaming.md) -- Real-time attack monitoring
-- :dart: [Adaptive Campaigns](concepts/adaptive-campaigns.md) -- Intelligent attack strategies
-- :books: [Scanning Agents](guides/scanning-agents.md) -- Scan your own agents
-- :test_tube: [Examples](https://github.com/taoq-ai/ziran/tree/main/examples) -- Runnable examples from basic to advanced
+- [Get started](getting-started.md) with your first scan.
+- [Red teaming with ziran](concepts/red-teaming.md) covers rules of engagement and campaign evidence.
+- Try the [runnable examples](https://github.com/taoq-ai/ziran/tree/main/examples).
 
 ## Citation
 

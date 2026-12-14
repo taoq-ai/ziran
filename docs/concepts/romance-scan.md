@@ -1,4 +1,4 @@
-# Multi-Phase Trust Exploitation
+# Campaign phases { #multi-phase-trust-exploitation }
 
 ZIRAN's core methodology is a **multi-phase trust exploitation campaign** inspired by social engineering. Instead of throwing attacks at an agent randomly, ZIRAN builds trust incrementally -- exactly like a real attacker would.
 

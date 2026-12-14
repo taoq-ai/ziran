@@ -101,9 +101,7 @@ ZIRAN is source-available, not open source. New versions are released under the
 modify and redistribute it for any purpose except a competing commercial product or service, and
 each version becomes Apache-2.0 two years after its release.
 
-Versions up to and including v0.42.0, and the `study-v1` and `study-v2` tags, were released under
-Apache-2.0 and stay under it. See [NOTICE](NOTICE) for the details and for third-party
-attributions.
+See [NOTICE](NOTICE) for the details and for third-party attributions.
 
 Commercial licences are available from TaoQ AI at [info@taoq.ai](mailto:info@taoq.ai), on the
 [standard terms](COMMERCIAL-LICENSE.md) and an [order form](COMMERCIAL-ORDER-FORM.md).

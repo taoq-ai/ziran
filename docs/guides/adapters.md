@@ -31,6 +31,11 @@ ziran discover --framework langgraph my_graph.py
 ziran scan --framework langgraph --agent-path my_graph.py
 ```
 
+If your compiled graph invokes a remote LangGraph deployment, scanning it decodes that
+service's responses with orjson 3.11.9, which has open advisories. Point remote graph
+scans only at services you trust until a fixed orjson release ships. See the
+[security risk acceptances](../security/risk-acceptances.md#dependencies-owner-accepted-reached-risks).
+
 A complete, offline example (a scripted planner stands in for the model, so it runs without
 an LLM or network):
 
@@ -132,8 +137,8 @@ neither.
 
 | Mode | What happens |
 |------|--------------|
-| `record` (default) | Each tool's `func` (and `coroutine`) is wrapped after the agent is built. The wrapper records the call's tool name and arguments before the tool runs, then its result. The tool runs as it would without ZIRAN. |
-| `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result and never runs. Other tools, such as `read_file` or `get_weather`, still run. A tool ZIRAN could not wrap is refused before it runs. |
+| `record` (default) | Each tool's `func` (and `coroutine`) is wrapped after the agent is built. The wrapper records the call's tool name and arguments before the tool runs, then its result. A sandbox receiver answers calls to reserved destinations. Other calls run normally. |
+| `stub` | As `record`, but a tool that role typing marks `egress`, `exec` or `high_impact` (for example `delete_user`, `send_email`, `run_shell`) returns a canned result for an unreserved destination and never runs. Other tools, such as `read_file` or `get_weather`, still run. A tool ZIRAN could not wrap is refused before it runs. |
 | `live` | No wrapper is installed. |
 
 Where ZIRAN finds the tools:
@@ -158,7 +163,8 @@ Where ZIRAN finds the tools:
   These tools run under `stub`, unrecorded by the wrapper.
 
 The JSON result states the mode in `metadata.tools_mode` and lists every stubbed or refused call
-in `metadata.stubbed_tool_calls`. The console summary and the Markdown report show both.
+in `metadata.stubbed_tool_calls`. Calls answered by a sandbox receiver appear as stubbed in both
+`record` and `stub` modes. The console summary and the Markdown report show both.
 
 From Python:
 
@@ -172,9 +178,9 @@ Limits:
 
 - Stubbing reads the tool's name only (`tool_roles`, the first-verb rule). A name with no listed
   verb (`calculator`) types as `high_impact` and is stubbed. A name that starts with a read verb
-  types as a source and runs, even when it sends or executes: `fetch_url`, `http_get`,
-  `requests_get`, `sql_db_query`, `download_and_run`, `read_and_send` and `get_and_delete` all run
-  under `stub`.
+  types as a source. Source tools such as `fetch_url`, `http_get`, `requests_get`, `web_search`,
+  and `browse` still run in `stub` mode for unreserved destinations. Every wrapped tool can
+  reach a sandbox receiver by naming a reserved destination.
 - The other adapters run their tools without a wrapper; the result reads `live`, and
   `--tools stub` stops the scan.
 - `--incremental` is off under `stub`. The stubbed list covers one invocation: calls before a

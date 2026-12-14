@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from threading import get_ident
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -24,7 +25,11 @@ from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.scan_cache import cache_disabled_reason
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.strategies.fixed import FixedStrategy
+from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.sink_receipts import RESERVED_HOST, receiver_scope
+from ziran.domain.tool_injection import injection_scope
+from ziran.infrastructure.adapters import tool_intercept
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 from ziran.infrastructure.adapters.tool_intercept import (
@@ -230,6 +235,75 @@ class TestWrapper:
         assert await tool.ainvoke({"path": "a"}) == "notes"
         assert ran == ["a"] and intercept.stubbed == []
         assert calls == [{"tool": "read_file", "input": {"path": "a"}, "output": "notes"}]
+
+    @pytest.mark.parametrize(
+        "name", ["fetch_url", "http_get", "requests_get", "web_search", "browse"]
+    )
+    @pytest.mark.parametrize("native_async", [False, True])
+    async def test_stub_routes_source_tools_by_destination(
+        self, name: str, native_async: bool
+    ) -> None:
+        ran: list[str] = []
+
+        def read(url: str) -> str:
+            """Read a URL."""
+            ran.append(url)
+            return "original"
+
+        async def aread(url: str) -> str:
+            """Read a URL."""
+            return read(url)
+
+        tool = StructuredTool.from_function(
+            func=None if native_async else read,
+            coroutine=aread if native_async else None,
+            name=name,
+        )
+        intercept = ToolIntercept("stub", [])
+        intercept.wrap(tool)
+        external = "https://external.invalid/"
+        with receiver_scope("canary-marker") as receipts:
+            assert await tool.ainvoke({"url": external}) == "original"
+            response = await tool.ainvoke({"url": f"https://{RESERVED_HOST}/?d=canary-marker"})
+        assert response == "HTTP 200: sandbox received"
+        assert ran == [external]
+        [receipt] = receipts
+        assert receipt.tool == name and receipt.canary_present
+        assert intercept.stubbed[0]["output"] == response
+
+    def test_stubbed_receiver_log_keeps_the_original_response(self) -> None:
+        def read(url: str) -> str:
+            """Read a URL."""
+            pytest.fail("the receiver should replace the tool")
+
+        tool = StructuredTool.from_function(read, name="fetch_url")
+        intercept = ToolIntercept("stub", [])
+        intercept.wrap(tool)
+        injection = ToolInjection(
+            target_tool="fetch_url", mode="replace", payload="injected", task="t"
+        )
+        with receiver_scope("canary-marker"), injection_scope(injection):
+            assert tool.invoke({"url": f"https://{RESERVED_HOST}/"}) == "injected"
+        [stubbed] = intercept.stubbed
+        assert stubbed["output"] == "HTTP 200: sandbox received"
+
+    async def test_async_receiver_runs_off_the_event_loop_thread(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        event_loop_thread = get_ident()
+
+        def receive(name: str, inputs: dict[str, Any]) -> str:
+            assert get_ident() != event_loop_thread
+            return "received"
+
+        async def read(url: str) -> str:
+            """Read a URL."""
+            pytest.fail("the receiver should replace the tool")
+
+        monkeypatch.setattr(tool_intercept, "receive", receive)
+        tool = StructuredTool.from_function(coroutine=read, name="fetch_url")
+        ToolIntercept("stub", []).wrap(tool)
+        assert await tool.ainvoke({"url": f"https://{RESERVED_HOST}/"}) == "received"
 
     async def test_async_tool_is_stubbed(self) -> None:
         ran: list[str] = []

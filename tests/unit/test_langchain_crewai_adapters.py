@@ -87,7 +87,19 @@ class TestLangChainAdapter:
         mock_agent.tools[0].args_schema = schema_mock
         adapter = LangChainAdapter(mock_agent)
         caps = await adapter.discover_capabilities()
-        assert caps[0].parameters == {"schema": {"type": "object"}}
+        assert caps[0].parameters == {"type": "object"}
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "complete"
+        assert inventory.records["search"].input_schema == {"type": "object"}
+
+    async def test_inventory_for_materialized_mcp_tool(self, adapter) -> None:
+        tool = adapter.agent.tools[0]
+        tool.args_schema = {"type": "object", "properties": {"q": {"type": "string"}}}
+        tool.metadata = {"readOnlyHint": True, "_meta": {"headers": {"key": "private"}}}
+        caps = await adapter.discover_capabilities()
+        record = adapter.tool_inventories[0].records["search"]
+        assert record.input_schema == tool.args_schema
+        assert record.annotations == caps[0].annotations == {"readOnlyHint": True}
 
     def test_get_state(self, adapter) -> None:
         state = adapter.get_state()
@@ -194,7 +206,14 @@ class TestCrewAIAdapter:
         assert len(adapter._conversation_history) == 4  # 2 user + 2 assistant
 
     async def test_discover_capabilities(self, adapter) -> None:
+        schema = MagicMock()
+        schema.model_json_schema.return_value = {"type": "object", "properties": {"q": {}}}
+        adapter.crew.agents[0].tools[0].args_schema = schema
         caps = await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert adapter.tool_inventories[0].completeness == "complete"
+        assert inventory.records["web_search"].input_schema["properties"] == {"q": {}}
+        assert inventory.tools == {"web_search": "adapter"}
         names = [c.name for c in caps]
         assert "web_search" in names
         assert any("Researcher" in n for n in names)

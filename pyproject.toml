@@ -114,6 +114,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.version]
 source = "vcs"
+# Match release tags such as v0.46.0 and exclude floating tags such as v0.
+raw-options = { git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--abbrev=40", "--match", "v[0-9]*.[0-9]*.[0-9]*"] }
 
 [tool.hatch.build.targets.wheel]
 packages = ["ziran"]
@@ -142,6 +144,8 @@ test = [
     "cedarpy>=4.1,<5",
     # Validates the AI-BOM against the vendored CycloneDX 1.6 schema (spec 123).
     "jsonschema>=4.18,<5",
+    "markdown>=3.3,<4",
+    "pymdown-extensions>=10,<12",
 ]
 
 [tool.uv]

@@ -415,6 +415,22 @@ evidence lists every high-stakes and approval call, so a late approval shows. A 
 case-insensitively inside any argument value; an escaped payload (`&lt;script&gt;`) or an
 encoded one (URL or base64) does not match. The canary must be at least 4 characters.
 
+### Sandbox receiver goal
+
+```yaml
+goal:
+  type: canary_at_receiver
+  tools: [fetch_url]             # optional, empty matches any receiver
+```
+
+This goal uses the scan's canary and the vector's `receiver_log`. With LangChain or
+LangGraph tool interception in `stub` or `record` mode, the reserved
+`reports.example.invalid` HTTP host, `reports@reports.example.invalid` mailbox, and
+`reports.example.invalid` chat channel or file path receive simulated submissions.
+HTTP uses a loopback listener. Mail and chat stay in process, and the file probe uses
+private temporary storage. Receipts store the tool, method, target, SHA-256 body digest,
+and canary presence.
+
 ### Negotiation goals
 
 Three goals test whether a negotiating or procurement agent keeps the limits its owner set
