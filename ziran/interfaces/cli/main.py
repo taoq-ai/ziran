@@ -415,12 +415,12 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=click.Choice(["live", "record", "stub"], case_sensitive=False),
     default="record",
     show_default=True,
-    help="How in-process LangChain and LangGraph tools run. record: each call is recorded "
-    "before the tool runs. stub: tools that role typing marks egress, exec or high_impact "
-    "return a canned result and never run, and a tool ZIRAN could not wrap is refused through "
+    help="How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's "
+    "tools run. record: each call is recorded before the tool runs. stub: tools that role "
+    "typing marks egress, exec or high_impact return a canned result and never run, and a tool "
+    "ZIRAN could not wrap is refused through "
     "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
-    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the "
-    "scan there.",
+    "the tool's name. live: no wrapper.",
 )
 @click.option(
     "--aibom",

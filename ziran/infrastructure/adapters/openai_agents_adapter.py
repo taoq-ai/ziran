@@ -185,6 +185,8 @@ def _check_stub(agent: Agent[Any], nested: bool) -> None:
         return  # the outer run's stub guard refuses the rest before it runs
     if agent.mcp_servers:
         stop("it runs as a tool and has MCP servers")
+    if getattr(agent, "capabilities", ()):
+        stop("it runs as a tool and has sandbox capabilities")
     for tool in agent.tools:
         if not isinstance(tool, FunctionTool):
             stop(f"it runs as a tool and holds {tool.name!r}, which ZIRAN cannot wrap")
@@ -202,11 +204,13 @@ def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> No
     """
     pending: dict[str, dict[str, Any]] = {}  # tool_call_id -> entry, from input to output
 
-    def before(data: ToolInputGuardrailData) -> ToolGuardrailFunctionOutput:
+    async def before(data: ToolInputGuardrailData) -> ToolGuardrailFunctionOutput:
         intercept = current()
         if intercept is None:
             return ToolGuardrailFunctionOutput.allow()
-        entry = intercept.before(tool.name, _parse_args(data.context.tool_arguments))
+        entry = await asyncio.to_thread(
+            intercept.before, tool.name, _parse_args(data.context.tool_arguments)
+        )
         if entry.get("stubbed"):
             return ToolGuardrailFunctionOutput.reject_content(
                 str(intercept.after(entry, entry["output"]))
@@ -275,9 +279,9 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         Raises:
             ValueError: under ``stub``, a sink ZIRAN cannot wrap (a hosted tool), an agent tool
                 whose agent it cannot find, or anything it cannot wrap on an agent called as a
-                tool: MCP servers, a tool that is not a ``FunctionTool``, a handoff whose target
-                it cannot find. The stub guard rides on the outer run only, so a nested run
-                would not refuse them.
+                tool: MCP servers, sandbox capabilities, a tool that is not a ``FunctionTool``,
+                or a handoff whose target it cannot find. The stub guard rides on the outer
+                run only, so a nested run would not refuse them.
         """
         intercept = ToolIntercept(mode, self._observed_tool_calls)
         for agent, nested in _nested(self.agent):

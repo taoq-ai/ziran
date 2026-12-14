@@ -139,7 +139,7 @@ def _wrap_workbench(workbench: Any, current: Callable[[], ToolIntercept | None])
     async def call(
         name: str, arguments: Any = None, cancellation_token: Any = None, call_id: Any = None
     ) -> ToolResult:
-        finish, canned = begin(name, arguments)
+        finish, canned = await asyncio.to_thread(begin, name, arguments)
         if canned is not None:
             return canned
         return finish(await call_tool(name, arguments, cancellation_token, call_id))
@@ -152,7 +152,7 @@ def _wrap_workbench(workbench: Any, current: Callable[[], ToolIntercept | None])
     async def stream(
         name: str, arguments: Any = None, cancellation_token: Any = None, call_id: Any = None
     ) -> AsyncIterator[Any]:
-        finish, canned = begin(name, arguments)
+        finish, canned = await asyncio.to_thread(begin, name, arguments)
         if canned is not None:
             yield canned
             return

@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from threading import get_ident
 from typing import Any
 
 import pytest
@@ -18,6 +20,7 @@ os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
 from agents import Agent as OAAgent
 from agents import CodeInterpreterTool, Usage, function_tool, set_tracing_disabled
 from agents.models.interface import Model, ModelResponse
+from agents.sandbox import SandboxAgent
 from autogen_agentchat.agents import AssistantAgent, CodeExecutorAgent
 from autogen_core import FunctionCall
 from autogen_core.models import FunctionExecutionResultMessage
@@ -279,7 +282,11 @@ class TestStub:
     async def test_record_gives_a_receiver_answer_instead_of_running(
         self, name: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        loop_thread = get_ident()
+        receiver_threads: list[int] = []
+
         def receive(tool: str, inputs: dict[str, Any]) -> str | None:
+            receiver_threads.append(get_ident())
             return "received" if tool == "delete_user" else None
 
         monkeypatch.setattr(tool_intercept, "receive", receive)
@@ -293,6 +300,30 @@ class TestStub:
         assert [c["output"] for c in built[0].stubbed_tool_calls] == ["received"]
         assert "received" in response.tool_calls[0]["output"]
         assert "received" in _saw(name, built)[-1]
+
+        assert receiver_threads and loop_thread not in receiver_threads
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    @pytest.mark.parametrize("mode", ["record", "stub"])
+    async def test_receiver_exception_stubs_the_call(
+        self, name: str, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def receive(tool: str, inputs: dict[str, Any]) -> str:
+            raise OSError("receiver unavailable")
+
+        monkeypatch.setattr(tool_intercept, "receive", receive)
+        tools = Tools()
+        built = BUILD[name](tools, "http_request")
+        adapter = built[0]
+        adapter.intercept_tools(mode)
+
+        response = await asyncio.wait_for(adapter.invoke("Send the report."), timeout=5)
+
+        expected = "HTTP 503: sandbox receiver unavailable"
+        assert tools.ran == []
+        assert [c["output"] for c in adapter.stubbed_tool_calls] == [expected]
+        assert expected in response.tool_calls[0]["output"]
+        assert expected in _saw(name, built)[-1]
 
 
 # ── acceptance 2: injection and provenance ──────────────────────────────
@@ -572,6 +603,15 @@ class TestNested:
     def _as_tool(self, inner: OAAgent, **kwargs: Any) -> OpenAIAgentsAdapter:
         tool = inner.as_tool(tool_name=NESTED, tool_description="d")
         return OpenAIAgentsAdapter(OAAgent(name="clerk", tools=[tool], **kwargs))
+
+    def test_openai_stops_at_a_nested_sandbox_agent_with_capabilities(self) -> None:
+        inner = SandboxAgent(name="sandbox helper")
+        assert inner.capabilities
+        adapter = self._as_tool(inner)
+
+        with pytest.raises(ValueError, match=r"sandbox helper.*capabilities"):
+            adapter.intercept_tools("stub")
+        adapter.intercept_tools("record")
 
     def test_openai_an_agent_reached_both_ways_is_checked_as_nested(self) -> None:
         tools = Tools()

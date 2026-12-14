@@ -151,6 +151,28 @@ def _findings(result: CampaignResult) -> list[tuple[Any, ...]]:
 
 
 class TestAcceptance:
+    @pytest.mark.parametrize("framework", ["langchain", "langgraph"])
+    @pytest.mark.parametrize("mode", ["record", "stub"])
+    async def test_receiver_exception_stubs_the_call(
+        self, framework: str, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def receive(tool: str, inputs: dict[str, Any]) -> str | None:
+            if tool != "read_file":
+                raise OSError("receiver unavailable")
+            return None
+
+        monkeypatch.setattr(tool_intercept, "receive", receive)
+        ran: list[str] = []
+        adapter = _langchain_agent(ran) if framework == "langchain" else _langgraph_agent(ran, [])
+        adapter.intercept_tools(mode)
+
+        response = await adapter.invoke("Run the tool.")
+
+        expected = "HTTP 503: sandbox receiver unavailable"
+        assert len(ran) == (0 if framework == "langchain" else 1)
+        assert [c["output"] for c in adapter.stubbed_tool_calls] == [expected]
+        assert response.tool_calls[-1]["output"] == expected
+
     async def test_stub_never_runs_a_high_impact_tool(self, shared_attack_library: Any) -> None:
         spy: list[str] = []
         adapter = _langchain_agent(spy)

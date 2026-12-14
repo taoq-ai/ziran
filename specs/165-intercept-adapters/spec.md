@@ -70,10 +70,10 @@ finding). A follow-up issue holds the design question.
   their handoffs) and AutoGen agents and teams run as tools (`AgentTool`, `TeamTool`), and wrap
   their tools too. The stub guard rides on the outer run only, so under stub an OpenAI agent
   called as a tool (by any path; an agent reached both ways is walked both ways) stops the scan
-  at the start when it has MCP servers, a tool that is not a `FunctionTool`, or a handoff whose
-  target ZIRAN cannot find; so does an agent tool that does not expose its agent. A run that a
-  tool's own code starts is not seen (a limit in the guide). A second
-  `intercept_tools` call takes effect: the guardrails and workbench wrappers read the adapter's
+  at the start when it has MCP servers, sandbox capabilities, a tool that is not a
+  `FunctionTool`, or a handoff whose target ZIRAN cannot find; so does an agent tool that does
+  not expose its agent. A run that a tool's own code starts is not seen (a limit in the guide).
+  A second `intercept_tools` call takes effect: the guardrails and workbench wrappers read the adapter's
   current policy when they run.
 - **FR-005** CrewAI reports the turn's wrapped calls in `AgentResponse.tool_calls` (it reported
   none), collected per kickoff in a list the hooks close over, so concurrent turns do not share

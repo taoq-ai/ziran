@@ -48,10 +48,14 @@ class ToolIntercept:
     def before(self, name: str, inputs: Any) -> dict[str, Any]:
         """Record a call before its body runs; the entry says ``stubbed`` when it must not run,
         and its ``output`` is then the result to give: a reserved destination's receiver answer,
-        else :data:`STUB_RESULT`. The receiver does blocking I/O."""
+        a 503 on receiver failure, or :data:`STUB_RESULT` for other stubbed calls. The receiver
+        does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        response = receive(name, inputs) if isinstance(inputs, dict) else None
+        try:
+            response = receive(name, inputs) if isinstance(inputs, dict) else None
+        except Exception:
+            response = "HTTP 503: sandbox receiver unavailable"
         if response is not None or self.stubs(name):
             entry.update(output=STUB_RESULT if response is None else response, stubbed=True)
             self.stubbed.append(entry)

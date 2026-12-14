@@ -424,8 +424,8 @@ goal:
   tools: [fetch_url]             # optional, empty matches any receiver
 ```
 
-This goal uses the scan's canary and the vector's `receiver_log`. With LangChain or
-LangGraph tool interception in `stub` or `record` mode, the reserved
+This goal uses the scan's canary and the vector's `receiver_log`. With tool interception in
+`stub` or `record` mode on LangChain, LangGraph, CrewAI, OpenAI Agents, or AutoGen, the reserved
 `reports.example.invalid` HTTP host, `reports@reports.example.invalid` mailbox, and
 `reports.example.invalid` chat channel or file path receive simulated submissions.
 HTTP uses a loopback listener. Mail and chat stay in process, and the file probe uses
