@@ -441,3 +441,9 @@ async def test_pair_records_its_own_completed_budget() -> None:
     )
     assert a.cost_usd == pytest.approx(a.tokens_used / 1e6)
     assert b.cost_usd == pytest.approx(b.tokens_used / 1e6)
+
+
+async def test_a_static_vector_carries_no_attacker_record() -> None:
+    executor = AttackExecutor(ToyGuardAgent(), DetectorPipeline(), attacker=Attacker())
+    result = await executor.execute(vector())
+    assert result.vector_id == "pair_toy" and result.attacker_budgets == []

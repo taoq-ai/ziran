@@ -14,7 +14,7 @@ from ziran.domain.entities.attack import AttackResult
 from ziran.domain.entities.capability import DangerousChain
 from ziran.domain.entities.phase import CampaignResult, ChainTarget
 from ziran.interfaces.cli import main
-from ziran.interfaces.cli.reports import ReportGenerator
+from ziran.interfaces.cli.reports import ReportGenerator, attacker_budget_rows
 
 pytestmark = pytest.mark.unit
 
@@ -116,3 +116,36 @@ def test_a_stored_chain_attempt_keeps_every_budget_field() -> None:
     stored, bare = campaign.dangerous_tool_chains
     assert stored["attempt"]["attacker_budgets"] == [BUDGET]  # access level included
     assert bare["attempt"] == attempt  # no empty list added to a chain without a record
+    first, second = generate_sarif(campaign)["runs"][0]["results"]
+    assert first["properties"]["attacker_budgets"] == [BUDGET]
+    assert "attacker_budgets" not in second["properties"]
+
+
+def test_a_scan_without_adaptive_results_shows_no_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    static = _attack().model_copy(update={"attacker_budgets": []}).model_dump(mode="json")
+    campaign = CampaignResult(
+        campaign_id="fixture",
+        target_agent="agent",
+        phases_executed=[],
+        total_vulnerabilities=1,
+        final_trust_score=0.5,
+        success=False,
+        attack_results=[static],
+    )
+    run = generate_sarif(campaign)["runs"][0]
+    assert "attacker_budgets" not in run["properties"]
+    assert "attacker_budgets" not in run["results"][0]["properties"]
+    console = io.StringIO()
+    monkeypatch.setattr(main, "console", Console(file=console, width=200))
+    main._display_results(campaign)
+    assert "Attacker budget" not in console.getvalue()
+    reports = ReportGenerator(tmp_path)
+    for report in (reports.save_html(campaign), reports.save_markdown(campaign)):
+        assert "Attacker budgets" not in report.read_text()
+
+
+def test_a_malformed_saved_record_is_skipped() -> None:
+    rows = attacker_budget_rows([{"vector_id": "v", "attacker_budgets": [{"profile": {}}, BUDGET]}])
+    assert [vector for vector, _ in rows] == ["v"]

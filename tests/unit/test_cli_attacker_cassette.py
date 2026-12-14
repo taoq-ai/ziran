@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -196,13 +197,14 @@ def test_dry_run_counts_attacker_vectors_with_a_cassette(
 
 def test_a_replay_reproduces_the_recorded_profile(env: dict[str, Any]) -> None:
     _, live = _scan("--attacker-profile", "fast", "--attacker-cassette", "att.jsonl")
+    shutil.rmtree("out")  # the replay's report is then the only one _scan can read
     _, replayed = _scan("--attacker-cassette", "att.jsonl")
-    assert live
+    assert live and replayed.keys() == live.keys()
     for vector_id, row in live.items():
-        [budget] = row["attacker_budgets"]
+        [budget] = replayed[vector_id]["attacker_budgets"]
         assert budget["profile"]["profile_id"] == "fast"
         assert budget["profile"]["version"] == ATTACKER_PROFILES["fast"].version
-        assert replayed[vector_id]["attacker_budgets"] == row["attacker_budgets"]
+        assert budget == row["attacker_budgets"][0]
 
 
 async def test_recording_another_profile_into_a_cassette_is_refused(tmp_path: Path) -> None:
