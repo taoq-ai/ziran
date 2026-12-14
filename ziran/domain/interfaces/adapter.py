@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.entities.tool_inventory import ToolInventory
@@ -216,6 +217,10 @@ class BaseAgentAdapter(ABC):
         Returns:
             List of discovered capabilities.
         """
+
+    def discover_guards(self) -> list[Guard]:
+        """Return statically declared framework guards."""
+        return []
 
     async def discover_structure(self) -> MultiAgentTopology | None:
         """Return the agent's internal graph structure, if the framework exposes one.

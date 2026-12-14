@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import CapabilityType
+from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import MultiAgentTopology
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -37,7 +38,7 @@ async def import_adapter_structure(
     graph: AttackKnowledgeGraph,
     capabilities: Iterable[AgentCapability],
 ) -> MultiAgentTopology | None:
-    """Call ``adapter.discover_structure()`` and import the result; never raises.
+    """Import the adapter's guard facts and structure into the scan graph.
 
     When the import linked no two of the tool *capabilities*, tools that share a context are
     linked as co-resident (spec 086): all of them when no agents were reported (a flat agent,
@@ -45,6 +46,17 @@ async def import_adapter_structure(
     set for the tools no agent lists. Over the tool cap or the id-length cap no set is linked
     and ``graph.warnings`` says so.
     """
+    capabilities = tuple(capabilities)
+    graph.add_guards(
+        Guard(kind="ask", tool=cap.id, source="adapter", rule="requires_permission")
+        for cap in capabilities
+        if cap.requires_permission
+    )
+    try:
+        graph.add_guards(adapter.discover_guards())
+    except Exception:
+        logger.exception("guard_discovery_failed")
+
     topology = await _discover_and_import(adapter, graph)
     tools = [c.id for c in capabilities if c.type == CapabilityType.TOOL and c.id in graph.graph]
     tool_set = set(tools)

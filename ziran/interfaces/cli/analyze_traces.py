@@ -173,6 +173,8 @@ def analyze_traces(
             console.print("[red]Error:[/red] --input is required for OTel traces.")
             raise SystemExit(2)
 
+        from ziran.interfaces.cli.guard_config import operator_guards
+
         capabilities = []
         if typed_chains and predeploy_path is not None:
             from ziran.domain.entities.capability import AgentCapability
@@ -183,7 +185,10 @@ def analyze_traces(
                     if node.get("node_type") == "capability" and node.get("data"):
                         capabilities.append(AgentCapability.model_validate(node["data"]))
         service = AnalyzerService(
-            ingestor, typed_chains=typed_chains, tool_capabilities=capabilities
+            ingestor,
+            typed_chains=typed_chains,
+            tool_capabilities=capabilities,
+            guards=tuple(operator_guards()),
         )
 
         console.print(

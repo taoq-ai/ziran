@@ -217,7 +217,7 @@ def _audit_narrowed(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         "audit_claude_code",
         lambda *_a, **_k: MagicMock(files_analyzed=0, findings=[]),
     )
-    monkeypatch.setattr(claude_code_baseline, "apply_baseline", lambda *_a: ([], narrowed))
+    monkeypatch.setattr(claude_code_baseline, "apply_baseline", lambda *_a, **_k: ([], narrowed))
     monkeypatch.setattr(main, "_trifecta_roles", dict)
     baseline = tmp_path / "baseline.json"
     baseline.write_text('{"version": 1, "agents": {}}')
