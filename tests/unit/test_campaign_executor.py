@@ -673,3 +673,16 @@ async def test_a_node_stores_capped_prompt_and_reply_and_the_target_gets_it_whol
     (node,) = tree(result)["nodes"]
     assert node["prompt"] == long_prompt[:2000] and len(node["reply"]) == 500
     assert target.prompts == [long_prompt] and result.prompt_used == long_prompt
+
+
+@pytest.mark.parametrize("vector_id", [TAP, LIVE])
+async def test_completed_campaign_records_attacker_budget(vector_id: str) -> None:
+    ledger = UsageLedger()
+    result = await run(example(vector_id, depth=2, width=2, branching=2, turns=3), ledger=ledger)
+    [budget] = result.attacker_budgets
+    usage = next(entry for entry in ledger.entries() if entry.stage == "attacker")
+    assert budget.profile.model == usage.model
+    assert budget.profile.round_budget == (2 if vector_id == TAP else 3)
+    assert budget.profile.query_budget == (6 if vector_id == TAP else 3)
+    assert budget.attempts == usage.calls
+    assert budget.tokens_used == usage.total_tokens and budget.cost_usd is None

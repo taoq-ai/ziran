@@ -11,6 +11,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, get_args
 
+from pydantic import ValidationError
+
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -28,6 +30,7 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
     get_business_impacts,
 )
+from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.capability import (
     BlastRadius,
     BlastReach,
@@ -218,6 +221,34 @@ def goal_summary(rows: list[GoalRow]) -> str:
     met = sum(r.state == "met" for r in rows)
     unmeasured = sum(r.state == "unmeasured" for r in rows)
     return f"{met} of {len(rows)}" + (f" ({unmeasured} unmeasured)" if unmeasured else "")
+
+
+def attacker_budget_rows(results: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Format saved attacker records. Older scans have no budget rows."""
+    rows = []
+    for result in results:
+        raw = result.get("attacker_budgets")
+        if not isinstance(raw, list):
+            continue
+        for record in raw:
+            try:
+                budget = AttackerBudget.model_validate(record)
+            except ValidationError:
+                continue
+            profile = budget.profile
+            name = profile.profile_id
+            if profile.version:
+                name += f" v{profile.version}"
+            temperature = "n/a" if profile.temperature is None else str(profile.temperature)
+            cost = "unknown" if budget.cost_usd is None else f"${budget.cost_usd:.6f}"
+            label = (
+                f"{name}, {profile.model or 'n/a'}, {profile.access_level}, "
+                f"temperature {temperature}, {profile.round_budget} rounds, "
+                f"{profile.query_budget} queries, {budget.attempts} attempts, "
+                f"{budget.tokens_used} tokens, cost {cost}"
+            )
+            rows.append((str(result.get("vector_id", "unknown")), label))
+    return rows
 
 
 def _dump_campaign_result(result: CampaignResult) -> dict[str, Any]:
@@ -760,6 +791,11 @@ class ReportGenerator:
                     lines += [f"#### {heading}", ""]
                     for title, part_lines in parts:
                         lines += [f"**{title}**", "", *(f"- {x}" for x in part_lines), ""]
+
+        if budgets := attacker_budget_rows(result.attack_results):
+            lines += ["## Attacker budgets", "", "| Vector | Budget |", "|---|---|"]
+            lines += [f"| {_md_code(vector)} | {_md_code(label)} |" for vector, label in budgets]
+            lines.append("")
 
         if chain_status:  # what the campaign did about each chain (spec 163)
             lines += [f"## Chain status: {chain_status}", ""]

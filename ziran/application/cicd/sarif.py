@@ -141,7 +141,15 @@ def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> di
         results.append(chain_result)
     rules.extend(chain_rules.values())
 
-    return _sarif_document(rules, results, {"ziran": _gate_inputs(result, listed)})
+    run_properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
+    budgets = [
+        {"vector_id": ar.get("vector_id"), "attacker_budgets": ar["attacker_budgets"]}
+        for ar in result.attack_results
+        if ar.get("attacker_budgets")
+    ]
+    if budgets:
+        run_properties["attacker_budgets"] = budgets
+    return _sarif_document(rules, results, run_properties)
 
 
 def _goal_calls(ar: dict[str, Any]) -> list[dict[str, Any]]:
@@ -224,6 +232,8 @@ def _chain_result(
         "vulnerability_type": vt,
         "severity": chain.get("risk_level", "medium"),
     }
+    if budgets := (chain.get("attempt") or {}).get("attacker_budgets"):
+        properties["attacker_budgets"] = budgets
     if chain.get("graph_path"):
         properties["graph_path"] = chain["graph_path"]
     for key in ("agent", "agents"):
@@ -614,6 +624,8 @@ def _build_result(
 
     # The exact severity (level ``error`` is both critical and high), then any evidence
     sarif_result["properties"] = {"severity": severity}
+    if budgets := ar.get("attacker_budgets"):
+        sarif_result["properties"]["attacker_budgets"] = budgets
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level

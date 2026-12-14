@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
+from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.tool_summary import normalize_schema
 
 
@@ -163,6 +164,7 @@ class ChainAttempt(BaseModel):
         description="demonstrated: an aimed vector succeeded; attempted_failed: measured results, "
         "none successful; not_attempted: no measured result"
     )
+    attacker_budgets: list[AttackerBudget] = Field(default_factory=list)
     vectors_tried: list[str] = Field(description="Aimed vectors with a measured result, in order")
     estimate: float | None = Field(
         ge=0.0, le=1.0, description="The planner's last success estimate; None when none aimed"

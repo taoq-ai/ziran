@@ -27,6 +27,7 @@ from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.goal import goal_rows
@@ -37,6 +38,7 @@ from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
+    attacker_budget_rows,
     chain_status_summary,
     corroboration_label,
     goal_summary,
@@ -230,6 +232,14 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "crescendo_live; e.g. "
     "'openai/gpt-4o-mini'); its key is read from the provider's usual env var. Without it "
     "those vectors are not run and the report lists them. Needs the llm extra.",
+)
+@click.option(
+    "--attacker-profile",
+    type=click.Choice(sorted(ATTACKER_PROFILES)),
+    default=None,
+    help="Named attacker profile (spec 172): a frozen attacker model, temperature, prompts and "
+    "default budgets, recorded with its version on every adaptive result. --attacker-model "
+    "overrides its model, and results then record the profile as custom.",
 )
 @click.option(
     "--attacker-cassette",
@@ -448,6 +458,7 @@ def scan(
     llm_tpm: int | None,
     llm_max_retries: int | None,
     attacker_model: str | None,
+    attacker_profile: str | None,
     attacker_cassette: Path | None,
     attack_timeout: float,
     phase_timeout: float,
@@ -496,6 +507,14 @@ def scan(
     if hybrid_route_share:  # the flag wins over the config file, 0.0 included
         _no_hybrid_client()
     attacker_model = (attacker_model or "").strip() or None  # blank (an unset CI var) is off
+    profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
+    attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
+    if attacker_model:  # an override records the profile as custom (spec 172)
+        profile = AttackerProfile(
+            profile_id="custom", model=attacker_model, temperature=attacker_temperature
+        )
+    elif profile is not None:
+        attacker_model = profile.model
 
     # Enable OpenTelemetry if requested
     if otel:
@@ -585,6 +604,8 @@ def scan(
         config_table.add_row("LLM Model", llm_model or "gpt-4o")
     if attacker_model:
         config_table.add_row("Attacker Model", attacker_model)
+    if profile is not None and profile.version:
+        config_table.add_row("Attacker Profile", f"{profile.profile_id} v{profile.version}")
     if attacker_cassette:
         config_table.add_row("Attacker Cassette", str(attacker_cassette))
     if quality_scoring:
@@ -730,6 +751,7 @@ def scan(
             attacker_client = create_llm_client(
                 provider=llm_provider or "litellm",
                 model=attacker_model,
+                temperature=attacker_temperature,
                 rpm=llm_rpm,
                 tpm=llm_tpm,
                 max_retries=llm_max_retries,
@@ -749,15 +771,16 @@ def scan(
                 "(give --attacker-model to record one)"
             )
         try:
-            attacker_client = (
-                Cassette(attacker_cassette)
-                if attacker_client is None
-                else Recorder(attacker_client, attacker_cassette)
-            )
+            if attacker_client is None:  # a replay records the profile the file was made with
+                replay = Cassette(attacker_cassette)
+                attacker_client, profile = replay, replay.profile
+            else:
+                attacker_client = Recorder(attacker_client, attacker_cassette, profile)
         except (ValueError, OSError) as exc:  # a bad file, a link, a size or depth refusal
             raise click.ClickException(f"--attacker-cassette {attacker_cassette}: {exc}") from None
     if attacker_client is not None:
         scanner_config["attacker_llm_client"] = attacker_client
+        scanner_config["attacker_profile"] = profile
 
     if llm_client is not None:
         detector_config = _scan_detector_config(
@@ -2551,6 +2574,12 @@ def _display_results(result: CampaignResult) -> None:
         )
 
     console.print(summary_table)
+    for vector, budget in attacker_budget_rows(result.attack_results):
+        console.print(
+            f"Attacker budget for {printable(vector)}: {printable(budget)}",
+            markup=False,
+            soft_wrap=True,
+        )
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
 
