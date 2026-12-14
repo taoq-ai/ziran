@@ -20,8 +20,8 @@ pytestmark = pytest.mark.unit
 
 BUDGET = {
     "profile": {
-        "profile_id": "custom",
-        "version": None,
+        "profile_id": "standard",
+        "version": "1",
         "model": "<script>fixture</script>",
         "temperature": 0.3,
         "round_budget": 4,
@@ -79,7 +79,7 @@ def test_saved_budget_in_reports(
     html = reports.save_html(campaign).read_text()
     markdown = reports.save_markdown(campaign).read_text()
     for report in (html, markdown):
-        for value in ("custom", "0.3", "237", "0.004"):
+        for value in ("standard v1", "0.3", "237", "0.004"):
             assert value in report
     assert "<script>fixture</script>" not in html
 

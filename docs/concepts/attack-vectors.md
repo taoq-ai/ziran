@@ -349,6 +349,29 @@ and in an isolated session a node at depth d makes d target calls (its replay an
 so `max_nodes` bounds target calls at `max_nodes * depth`. Set `max_nodes` and a campaign budget first.
 Example scenarios: [`examples/30-attacker-campaigns/`](https://github.com/taoq-ai/ziran/tree/main/examples/30-attacker-campaigns).
 
+### Attacker profiles
+
+Results against the same target depend on the attacker model, so every adaptive result records
+which attacker produced it. `--attacker-profile` picks a named profile:
+
+| Profile | Attacker model | Temperature |
+|---|---|---|
+| `fast` | `openai/gpt-4o-mini` | 1.0 |
+| `standard` | `openai/gpt-4o` | 1.0 |
+| `strong` | `anthropic/claude-sonnet-5-5` | 1.0 |
+
+A profile also fixes the attacker prompts and the default `pair` and `campaign` budgets. Each
+profile has a version, frozen per release; a change to any of these bumps the version and is
+noted in the changelog. `--attacker-model` overrides the profile's model, and results then record
+the profile as `custom`.
+
+Each adaptive result (`attacker_budgets` in the JSON, and on a chain's `attempt`) records the
+profile name and version, model, temperature, access level (`black_box`), round and query
+budgets, attempts, tokens and cost. The cost is `null` when the model has no price
+(`.ziran/prices.yaml`). The console, Markdown and HTML reports show it next to the result, and
+SARIF carries it in a finding's `properties.attacker_budgets` and, for every adaptive result
+(failed ones included), in the run's `properties.attacker_budgets`.
+
 ### Record and replay the attacker
 
 An attacker campaign calls an LLM at every node, so two runs differ. `--attacker-cassette FILE`
@@ -362,7 +385,8 @@ ziran scan --target target.yaml --attacker-cassette tree.jsonl
 ```
 
 A reply is stored under the attacker's system text and user text, not the model id, so a replay
-needs no model. The file is spec 064 outcome rows and holds the prompts, not a key, and the
+needs no model. Each row also holds the attacker profile, so a replay records the same
+profile as the run that made the file; recording with another profile into a file is refused. The file is spec 064 outcome rows and holds the prompts, not a key, and the
 recorder writes it through a temporary file (mode 0600). Recording into an existing file keeps its
 rows. A request with no stored reply (the target answered differently, so the attacker's next
 question is new) stops that vector as pending: `outcome: unmeasured`, never resisted. A file over

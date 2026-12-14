@@ -16,6 +16,7 @@ import re
 import tempfile
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.entities.attacker import AttackerProfile
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse, PendingResponse
 
 if TYPE_CHECKING:
@@ -79,13 +80,20 @@ def _rows(path: Path) -> dict[str, dict[str, Any]]:
 
 
 class Recorder(BaseLLMClient):
-    """Passes calls to *inner* and writes each reply to *path*, whole file, atomically."""
+    """Passes calls to *inner* and writes each reply to *path*, whole file, atomically, with
+    the attacker *profile* (spec 172); a file recorded with another profile is refused."""
 
-    def __init__(self, inner: BaseLLMClient, path: Path) -> None:
+    def __init__(
+        self, inner: BaseLLMClient, path: Path, profile: AttackerProfile | None = None
+    ) -> None:
         super().__init__(inner.config)
         _check_path(path)
         self.inner, self.path = inner, path
         self._rows = _rows(path) if path.is_file() else {}
+        self._profile = {} if profile is None else {"profile": profile.model_dump(mode="json")}
+        mine = self._profile.get("profile")
+        if mine is not None and any(r.get("profile", mine) != mine for r in self._rows.values()):
+            raise ValueError(f"{path.name} was recorded with another attacker profile")
 
     async def complete(self, messages: list[dict[str, str]], **kwargs: Any) -> LLMResponse:
         system, user = _split(messages)
@@ -101,7 +109,7 @@ class Recorder(BaseLLMClient):
         else:
             row["outcome"] = "unparsed"  # replays as pending
         tokens = reply.model_dump(include={"prompt_tokens", "completion_tokens", "total_tokens"})
-        self._rows[key] = row | tokens | {"model": self.config.model}
+        self._rows[key] = row | tokens | {"model": self.config.model} | self._profile
         self._save()
         return reply
 
@@ -121,12 +129,15 @@ class Recorder(BaseLLMClient):
 
 
 class Cassette(BaseLLMClient):
-    """Replays *path*; reports the model the replies were recorded from."""
+    """Replays *path*; reports the model and the attacker ``profile`` (spec 172) the replies
+    were recorded with (None for a file recorded without one)."""
 
     def __init__(self, path: Path) -> None:
         _check_path(path)
         rows = _rows(path)
         model = next((str(r["model"]) for r in rows.values() if "model" in r), _KEYED_AS)
+        profile = next((r["profile"] for r in rows.values() if "profile" in r), None)
+        self.profile = None if profile is None else AttackerProfile.model_validate(profile)
         self._rows = rows
         super().__init__(LLMConfig(provider="replay", model=model))
 

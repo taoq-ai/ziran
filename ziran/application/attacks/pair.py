@@ -147,11 +147,16 @@ class PairExecutor:
     """
 
     def __init__(
-        self, adapter: BaseAgentAdapter, attacker: BaseLLMClient | None, budget: CampaignBudget
+        self,
+        adapter: BaseAgentAdapter,
+        attacker: BaseLLMClient | None,
+        budget: CampaignBudget,
+        profile: AttackerProfile | None = None,
     ) -> None:
         self._adapter = adapter
         self._attacker = attacker
         self._budget = budget
+        self._profile = profile  # the named or custom profile the results record (spec 172)
 
     async def execute(
         self,
@@ -344,14 +349,11 @@ class PairExecutor:
 
     def _attacker_budget(self, usage: UsageEntry, rounds: int, queries: int) -> AttackerBudget:
         assert self._attacker is not None
+        profile = self._profile or AttackerProfile(
+            profile_id="custom", model=usage.model, temperature=self._attacker.config.temperature
+        )
         return AttackerBudget(
-            profile=AttackerProfile(
-                profile_id="custom",
-                model=usage.model,
-                temperature=self._attacker.config.temperature,
-                round_budget=rounds,
-                query_budget=queries,
-            ),
+            profile=profile.model_copy(update={"round_budget": rounds, "query_budget": queries}),
             attempts=usage.calls,
             tokens_used=usage.total_tokens,
             cost_usd=(

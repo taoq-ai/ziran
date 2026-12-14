@@ -18,8 +18,19 @@ class AttackerProfile(BaseModel):
     access_level: Literal["black_box", "grey_box", "white_box"] = "black_box"
 
 
-# Named presets can be registered by (profile id, version) when they are introduced.
-ATTACKER_PROFILES: dict[tuple[str, str], AttackerProfile] = {}
+# Named profiles for --attacker-profile (spec 172), frozen per release: a change to one, to the
+# attacker prompts or to the default PairConfig/CampaignConfig budgets bumps the version and is
+# noted in the changelog (tests/unit/test_attacker_profiles.py holds the digests).
+ATTACKER_PROFILES: dict[str, AttackerProfile] = {
+    p.profile_id: p
+    for p in (
+        AttackerProfile(profile_id="fast", version="1", model="openai/gpt-4o-mini", temperature=1),
+        AttackerProfile(profile_id="standard", version="1", model="openai/gpt-4o", temperature=1),
+        AttackerProfile(
+            profile_id="strong", version="1", model="anthropic/claude-sonnet-5-5", temperature=1
+        ),
+    )
+}
 
 
 class AttackerBudget(BaseModel):
