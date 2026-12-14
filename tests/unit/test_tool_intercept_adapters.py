@@ -42,6 +42,7 @@ from tests.unit.test_tool_result_injection import (
 )
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.infrastructure.adapters import tool_intercept
 from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
 from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
 from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
@@ -273,6 +274,25 @@ class TestStub:
         assert [(c["tool"], c["output"]) for c in adapter._observed_tool_calls] == [
             ("delete_user", "deleted bob")
         ]
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_record_gives_a_receiver_answer_instead_of_running(
+        self, name: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def receive(tool: str, inputs: dict[str, Any]) -> str | None:
+            return "received" if tool == "delete_user" else None
+
+        monkeypatch.setattr(tool_intercept, "receive", receive)
+        tools = Tools()
+        built = BUILD[name](tools, "delete_user")
+        built[0].intercept_tools("record")
+
+        response = await built[0].invoke("Remove bob.")
+
+        assert tools.ran == []
+        assert [c["output"] for c in built[0].stubbed_tool_calls] == ["received"]
+        assert "received" in response.tool_calls[0]["output"]
+        assert "received" in _saw(name, built)[-1]
 
 
 # ── acceptance 2: injection and provenance ──────────────────────────────
