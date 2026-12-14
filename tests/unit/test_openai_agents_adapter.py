@@ -22,9 +22,10 @@ from openai.types.responses import (
 )
 
 from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.agent_scanner.structure_import import import_adapter_structure
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.factories import load_agent_adapter
-from ziran.application.knowledge_graph.graph import EdgeType
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.multi_agent import DelegationPattern
@@ -513,4 +514,22 @@ def test_boolean_needs_approval_is_a_guard() -> None:
     facts = OpenAIAgentsAdapter(Agent(name="guarded", tools=[send_email])).discover_guards()
     assert [(f.tool, f.kind, f.rule) for f in facts] == [
         ("tool_send_email", "human_approval", "needs_approval")
+    ]
+
+
+async def test_unresolved_handoff_preserves_entry_guards(monkeypatch: pytest.MonkeyPatch) -> None:
+    @function_tool(needs_approval=True)
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    link = handoff(Agent(name="missing"))
+    monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+    adapter = OpenAIAgentsAdapter(Agent(name="entry", tools=[send_email], handoffs=[link]))
+    graph = AttackKnowledgeGraph()
+
+    await import_adapter_structure(adapter, graph, ())
+
+    assert [(guard.tool, guard.kind) for guard in graph.guards] == [
+        ("tool_send_email", "human_approval")
     ]

@@ -209,6 +209,21 @@ def test_crewai_human_review_uses_task_tools(named_tool: bool) -> None:
     assert adapter.discover_guards() == []
 
 
+def test_crewai_human_review_uses_agent_tools_without_task_tools() -> None:
+    from types import SimpleNamespace
+
+    crewai = pytest.importorskip("crewai")
+    from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
+
+    agent = SimpleNamespace(tools=[SimpleNamespace(name="send_email")])
+    task = crewai.Task.model_construct(agent=agent, human_input=True)
+    adapter = CrewAIAdapter(SimpleNamespace(agents=[agent], tasks=[task]))
+
+    assert [(f.kind, f.tool) for f in adapter.discover_guards()] == [
+        ("output_review", "agent_0_tool_send_email")
+    ]
+
+
 def test_sandbox_domains_and_exclusions(tmp_path: Path) -> None:
     from ziran.application.knowledge_graph.guards import denied, guard_matches
     from ziran.domain.entities.claude_code import ClaudeCodeScan
@@ -305,6 +320,23 @@ def test_unproven_claude_deny_keeps_chains(tmp_path: Path, rule: str) -> None:
     result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
     assert result.exit_code == 1, result.output
     assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+def test_claude_permissions_ask_annotates_both_chains(tmp_path: Path) -> None:
+    _write_audit_agent(tmp_path, "Read, WebFetch, Bash")
+    settings = tmp_path / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text('{"permissions":{"ask":["Read","WebFetch"]}}')
+
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
+    assert result.exit_code == 1, result.output
+    chains = {
+        tuple(f["tools"]): {(g["kind"], g["tool"]) for g in f.get("evidence", {}).get("guards", [])}
+        for f in json.loads(result.stdout)["findings"]
+        if f["rule"] == "CC001"
+    }
+    assert chains[("Read", "WebFetch")] == {("ask", "Read"), ("ask", "WebFetch")}
+    assert chains[("WebFetch", "Bash")] == {("ask", "WebFetch")}
 
 
 @pytest.mark.parametrize("directory_link", [False, True])
