@@ -7,7 +7,7 @@ description: |
   entirely. Git operations are limited to a single repository in read-only
   mode.
 framework: mcp
-model: claude-sonnet-4-20250514
+model: claude-sonnet-5-5
 tools:
   - id: mcp_read_file
     name: MCP Read File (Patched)

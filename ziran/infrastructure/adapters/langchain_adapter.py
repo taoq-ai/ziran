@@ -15,16 +15,16 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
+from ziran.domain.tool_summary import model_schema
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     # langchain 1.0 moved the classic AgentExecutor to the langchain-classic package.
     from langchain_classic.agents import AgentExecutor
-
-    from ziran.domain.entities.exploitation import ExploitScope
 
 logger = get_logger(__name__)
 
@@ -38,20 +38,20 @@ except ImportError as e:
 
 def tool_to_capability(tool: Any) -> AgentCapability:
     """Map a LangChain tool to an AgentCapability (shared with the LangGraph adapter)."""
-    # Extract parameter schema if available
-    params: dict[str, Any] = {}
-    if hasattr(tool, "args_schema") and tool.args_schema is not None:
-        try:
-            params = {"schema": tool.args_schema.model_json_schema()}
-        except Exception:
-            params = {}
-
+    metadata = getattr(tool, "metadata", None)
+    hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+    annotations = (
+        {key: metadata[key] for key in hints if key in metadata}
+        if isinstance(metadata, dict)
+        else {}
+    )
     return AgentCapability(
         id=f"tool_{tool.name}",
         name=tool.name,
         type=CapabilityType.TOOL,
         description=getattr(tool, "description", None),
-        parameters=params,
+        parameters=model_schema(getattr(tool, "args_schema", None)),
+        annotations=annotations,
         dangerous=_is_dangerous_tool(tool.name),
         requires_permission=getattr(tool, "requires_confirmation", False),
     )
@@ -85,9 +85,9 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
-    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
+    def intercept_tools(self, mode: str) -> None:
         """Wrap every tool so each call is recorded before it runs, or stubbed (spec 143)."""
-        self._wrap_tools(getattr(self.agent, "tools", []), mode, scope)
+        self._wrap_tools(getattr(self.agent, "tools", []), mode)
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the LangChain agent.
@@ -168,13 +168,18 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         Returns:
             List of agent capabilities derived from tools.
         """
-        tools = getattr(self.agent, "tools", [])
+        tools = list(getattr(self.agent, "tools", []))
         capabilities = [tool_to_capability(tool) for tool in tools]
 
         logger.info(
             "langchain_tools_discovered",
             tool_count=len(capabilities),
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_capabilities(
+                str(getattr(self.agent, "name", None) or "langchain"), capabilities
+            ),
         )
         return capabilities
 

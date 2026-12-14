@@ -98,8 +98,6 @@ still exits 1 only on critical findings.
 - Changing text-mode exit semantics, `_display_audit_report`, `StaticAnalyzer`, or the
   silent-skip of unreadable files inside `analyze_file`.
 - SARIF output, schema version field, `recommendation` in JSON (add on request).
-- `update-agent-context.sh`: skipped; no new technology, and four parallel branches appending to
-  `CLAUDE.md` would conflict (specs 029-032 did not update it either).
 
 ## Phases
 - P1 (tests first): add the three failing tests; confirm they fail (`--format` unknown -> exit 2).

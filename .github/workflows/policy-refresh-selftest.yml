@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -50,6 +52,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"

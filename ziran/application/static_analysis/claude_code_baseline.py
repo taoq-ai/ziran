@@ -29,7 +29,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.static_analysis.analyzer import StaticFinding
-from ziran.application.static_analysis.claude_code_audit import agent_chains, declared_tools
+from ziran.application.static_analysis.claude_code_audit import (
+    agent_chains,
+    agent_inventory,
+    declared_tools,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -89,7 +93,11 @@ def build_baseline(
                             vulnerability_type=c.vulnerability_type,
                             severity=c.risk_level,
                         )
-                        for c in agent_chains(a, trifecta_roles=trifecta_roles)
+                        for c in agent_chains(
+                            a,
+                            inventory=agent_inventory(a, scan.mcp_snapshot_tools),
+                            trifecta_roles=trifecta_roles,
+                        )
                     ),
                     key=lambda c: c.tools,
                 ),
@@ -149,7 +157,11 @@ def apply_baseline(
         entry = baseline.agents.get(agent.name)
         name = agent.name
         tools = declared_tools(agent)  # None: the agent inherits every tool
-        chains = agent_chains(agent, trifecta_roles=trifecta_roles)
+        chains = agent_chains(
+            agent,
+            inventory=agent_inventory(agent, scan.mcp_snapshot_tools),
+            trifecta_roles=trifecta_roles,
+        )
         if entry is None:
             violations.append(
                 _violation(

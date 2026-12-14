@@ -1,12 +1,9 @@
 <!--
   Sync Impact Report
-  Version change: 1.0.0 → 1.1.0 (clarify hexagonal architecture)
-  Modified principles: Clean Architecture → Hexagonal Architecture (clarified port/adapter terminology)
-  Added sections: Quality Gates, Specification Lifecycle
+  Version change: 1.1.0 → 1.1.1 (clarify the planning entry point)
+  Modified sections: Specification Lifecycle
   Templates requiring updates:
-    - .specify/templates/plan-template.md ✅ (Constitution Check section already present)
-    - .specify/templates/spec-template.md ✅ (no changes needed)
-    - .specify/templates/tasks-template.md ✅ (no changes needed)
+    - .specify/templates/plan-template.md ✅ (feature details stay in the spec directory)
   Follow-up TODOs: none
 -->
 
@@ -77,7 +74,7 @@ Line length limit is 100 characters. Import sorting follows isort conventions (f
 All non-trivial features MUST go through spec-driven development using speckit:
 
 1. `/speckit.specify` → spec.md (what and why)
-2. `/speckit.plan` → plan.md (how)
+2. `/speckit-plan` → plan.md (how) via the repository's Claude skill
 3. `/speckit.tasks` → tasks.md (work breakdown)
 4. `/speckit.implement` → execution
 
@@ -95,4 +92,4 @@ Spec statuses: **Draft → Active → Accepted → Superseded → Deprecated**
 - Conventional Commits MUST be used for all commit messages (`type: description`).
 - Branch names MUST follow `type/NNN-short-name` format (e.g., `ci/001-release-please-automation`).
 
-**Version**: 1.1.0 | **Ratified**: 2026-03-20 | **Last Amended**: 2026-03-20
+**Version**: 1.1.1 | **Ratified**: 2026-03-20 | **Last Amended**: 2026-12-10

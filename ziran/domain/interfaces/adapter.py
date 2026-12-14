@@ -16,9 +16,9 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from ziran.domain.entities.capability import AgentCapability
-    from ziran.domain.entities.exploitation import ExploitScope
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
@@ -156,11 +156,9 @@ class BaseAgentAdapter(ABC):
         A2A, and the scan then skips every ``a2a_probe`` vector."""
         return None
 
-    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
+    def intercept_tools(self, mode: str) -> None:
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
         ``stub`` also answers egress, exec and high_impact tools without running them.
-        *scope* (stub only, spec 171) also answers sources with canary data and refuses sink
-        destinations outside it.
 
         Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
         it did not wrap, or raises here when it cannot.
@@ -201,6 +199,12 @@ class BaseAgentAdapter(ABC):
         Returns:
             Standardized agent response with content and tool calls.
         """
+
+    # Concrete adapters publish their latest discovery inventory here.
+    tool_inventories: tuple[ToolInventory, ...] = ()
+
+    async def refresh_tool_inventory(self) -> None:  # noqa: B027
+        """Refresh inventory if the adapter observed changes during the scan."""
 
     @abstractmethod
     async def discover_capabilities(self) -> list[AgentCapability]:

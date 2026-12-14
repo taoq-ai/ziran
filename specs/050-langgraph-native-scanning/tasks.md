@@ -138,9 +138,6 @@ Shared fixture (defined in `tests/unit/test_langgraph_adapter.py`; copied, not a
 - [x] T014 Write plan §9 (`docs/guides/adapters.md` LangGraph section, `docs/reference/cli.md`).
       T013 passes. Run once by hand (record the real output in the PR, nothing invented):
       `uv run ziran discover --framework langgraph <the guide file>`.
-- [x] T015 (not needed: Technical Context unchanged) `.specify/scripts/bash/update-agent-context.sh claude` only if the plan's Technical
-      Context changed during implementation (CLAUDE.md "Recent Changes" churn is expected; keep
-      sibling entries on conflict).
 - [x] T016 Gates: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy ziran/`,
       `uv run pytest --cov=ziran` (>= 85%). `git diff --stat origin/develop` lists only the files
       in plan §Project Structure (plus this spec dir and CLAUDE.md); `pyproject.toml` and

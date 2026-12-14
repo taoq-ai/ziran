@@ -23,14 +23,14 @@ from ziran.domain.entities.multi_agent import (
     MultiAgentTopology,
     StateChannel,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_adapter import tool_to_capability
-from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
-    from ziran.domain.entities.exploitation import ExploitScope
 
 try:
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -67,7 +67,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
-    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
+    def intercept_tools(self, mode: str) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
         stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
         subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
@@ -81,7 +81,6 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 for tool in node.bound.tools_by_name.values()
             ),
             mode,
-            scope,
         )
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
@@ -138,16 +137,21 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every ``ToolNode`` (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
+        records: dict[str, ToolRecord] = {}
         for _, tool_node in self._tool_nodes():
             for tool in tool_node.tools_by_name.values():
                 cap = tool_to_capability(tool)
                 capabilities.setdefault(cap.id, cap)
+                records.setdefault(cap.name, ToolRecord.from_capability(cap, "adapter"))
 
         result = list(capabilities.values())
         logger.info(
             "langgraph_tools_discovered",
             tool_count=len(result),
             dangerous_count=sum(1 for c in result if c.dangerous),
+        )
+        self.tool_inventories = (
+            ToolInventory.from_records("langgraph", records, "complete", "ToolNode definitions"),
         )
         return result
 

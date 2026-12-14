@@ -294,7 +294,7 @@ def load_agent_adapter(framework: str, agent_path: str) -> Any:
         try:
             model = _load_python_object(agent_path, "model")
         except (FileNotFoundError, ImportError, ValueError):
-            model = "claude-sonnet-4-20250514"
+            model = "claude-sonnet-5-5"
         return AnthropicAdapter(client=agent_module, model=model, tools=tools)
 
     raise ValueError(f"Unsupported framework: {framework}")

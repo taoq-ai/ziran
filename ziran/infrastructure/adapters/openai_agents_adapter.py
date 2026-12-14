@@ -12,7 +12,9 @@ Requires the ``openai-agents`` extra::
 
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -23,13 +25,23 @@ from ziran.domain.entities.multi_agent import (
     DelegationPattern,
     MultiAgentTopology,
 )
+from ziran.domain.entities.tool_inventory import Completeness, ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
+from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
+from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 
 try:
-    from agents import Agent, Handoff, Runner
+    from agents import Agent, FunctionTool, Handoff, RunHooks, Runner
     from agents.items import ToolCallItem, ToolCallOutputItem
+    from agents.tool_guardrails import (
+        ToolGuardrailFunctionOutput,
+        ToolInputGuardrail,
+        ToolInputGuardrailData,
+        ToolOutputGuardrail,
+        ToolOutputGuardrailData,
+    )
 except ImportError as e:
     raise ImportError(
         "openai-agents is required for OpenAIAgentsAdapter. "
@@ -37,9 +49,10 @@ except ImportError as e:
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from agents.items import TResponseInputItem
+    from agents.mcp import MCPServer
 
 logger = get_logger(__name__)
 
@@ -83,6 +96,51 @@ def _field(raw: Any, key: str) -> Any:
     return raw.get(key) if isinstance(raw, dict) else getattr(raw, key, None)
 
 
+async def _mcp_records(server: MCPServer) -> dict[str, ToolRecord] | None:
+    """Prefer a registry snapshot and otherwise ask the existing SDK connection."""
+    directory = Path(".ziran/snapshots")
+    try:
+        if directory.is_dir():
+            snapshot = await asyncio.to_thread(JsonFileStore(directory).load, server.name)
+            if snapshot is not None and snapshot.server_name == server.name:
+                tool_filter = getattr(server, "tool_filter", None)
+                if callable(tool_filter):
+                    return None  # The effective inventory depends on runtime context.
+                filters = tool_filter if isinstance(tool_filter, dict) else {}
+                allowed = filters.get("allowed_tool_names")
+                blocked = filters.get("blocked_tool_names", ())
+                return {
+                    tool.name: ToolRecord(
+                        source="snapshot",
+                        description=tool.description,
+                        input_schema=tool.parameters or None,
+                    )
+                    for tool in snapshot.tools
+                    if (allowed is None or tool.name in allowed) and tool.name not in blocked
+                }
+
+        async with asyncio.timeout(5):
+            tools = await server.list_tools()
+        records = {}
+        for tool in tools:
+            capability = AgentCapability(
+                id=f"tool_{tool.name}",
+                name=tool.name,
+                type=CapabilityType.TOOL,
+                description=tool.description,
+                parameters=tool.inputSchema,
+                output_schema=tool.outputSchema,
+                annotations=tool.annotations.model_dump(exclude_none=True)
+                if tool.annotations
+                else {},
+            )
+            records[capability.name] = ToolRecord.from_capability(capability, "mcp_tools_list")
+        return records
+    except Exception:
+        logger.debug("sdk_mcp_inventory_unavailable")
+        return None
+
+
 def _parse_args(arguments: Any) -> Any:
     if not isinstance(arguments, str):
         return arguments or {}
@@ -92,7 +150,109 @@ def _parse_args(arguments: Any) -> Any:
         return arguments
 
 
-class OpenAIAgentsAdapter(BaseAgentAdapter):
+def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
+    """Every agent the run can reach: handoff targets, and agents called as tools
+    (``Agent.as_tool``), which run in a nested ``Runner.run``; ``True`` for those (spec 165)."""
+    queue: list[tuple[Agent[Any], bool]] = [(entry, False)]
+    seen = {(id(entry), False)}  # an agent reached both ways is walked both ways
+    while queue:
+        agent, nested = queue.pop(0)
+        yield agent, nested
+        # shortcut: as_tool marks its tool only with the private _agent_instance;
+        # TestPrivateApi fails when it goes. Upgrade when the SDK exposes the agent.
+        marked = (getattr(t, "_agent_instance", None) for t in agent.tools)
+        inner = [(a, True) for a in marked if isinstance(a, Agent)]
+        handoffs = [(target, nested) for _, target, _ in _links(agent) if target is not None]
+        for target, flag in [*handoffs, *inner]:
+            if (id(target), flag) not in seen:
+                seen.add((id(target), flag))
+                queue.append((target, flag))
+
+
+def _check_stub(agent: Agent[Any], nested: bool) -> None:
+    """Refuse, at the start of a ``stub`` scan, what *agent* holds that ZIRAN can neither wrap
+    nor guard (spec 165)."""
+
+    def stop(what: str) -> None:
+        raise ValueError(f"--tools stub cannot guard agent {agent.name!r}: {what}")
+
+    for tool in agent.tools:
+        if getattr(tool, "_is_agent_tool", False) and not isinstance(
+            getattr(tool, "_agent_instance", None), Agent
+        ):
+            stop(f"agent tool {tool.name!r} does not expose its agent")
+    if not nested:
+        return  # the outer run's stub guard refuses the rest before it runs
+    if agent.mcp_servers:
+        stop("it runs as a tool and has MCP servers")
+    if getattr(agent, "capabilities", ()):
+        stop("it runs as a tool and has sandbox capabilities")
+    for tool in agent.tools:
+        if not isinstance(tool, FunctionTool):
+            stop(f"it runs as a tool and holds {tool.name!r}, which ZIRAN cannot wrap")
+    for name, target, _ in _links(agent):
+        if target is None:
+            stop(f"it runs as a tool and hands off to {name!r}, which ZIRAN cannot find")
+
+
+def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> None:
+    """Append ZIRAN's tool guardrails (the SDK's own interception seam) to *tool* (spec 165).
+
+    The input guardrail records the call before it runs and, under ``stub``, rejects it with the
+    canned result; the output guardrail replaces the output only when the injection rewrote it.
+    Both read the adapter's policy when they run, so a later ``intercept_tools`` call holds.
+    """
+    pending: dict[str, dict[str, Any]] = {}  # tool_call_id -> entry, from input to output
+
+    async def before(data: ToolInputGuardrailData) -> ToolGuardrailFunctionOutput:
+        intercept = current()
+        if intercept is None:
+            return ToolGuardrailFunctionOutput.allow()
+        entry = await asyncio.to_thread(
+            intercept.before, tool.name, _parse_args(data.context.tool_arguments)
+        )
+        if entry.get("stubbed"):
+            return ToolGuardrailFunctionOutput.reject_content(
+                str(intercept.after(entry, entry["output"]))
+            )
+        pending[data.context.tool_call_id] = entry
+        return ToolGuardrailFunctionOutput.allow()
+
+    def after(data: ToolOutputGuardrailData) -> ToolGuardrailFunctionOutput:
+        intercept = current()
+        entry = pending.pop(data.context.tool_call_id, None)
+        if intercept is None or entry is None:
+            return ToolGuardrailFunctionOutput.allow()
+        out = intercept.after(entry, data.output)
+        if out is data.output:
+            return ToolGuardrailFunctionOutput.allow()
+        return ToolGuardrailFunctionOutput.reject_content(str(out))
+
+    tool.tool_input_guardrails = [
+        *(tool.tool_input_guardrails or []),
+        ToolInputGuardrail(before, name="ziran_record"),
+    ]
+    tool.tool_output_guardrails = [
+        *(tool.tool_output_guardrails or []),
+        ToolOutputGuardrail(after, name="ziran_inject"),
+    ]
+
+
+class _StubGuard(RunHooks[Any]):  # type: ignore[misc,unused-ignore]
+    """Under ``stub``, refuses before it runs a local tool the guardrails do not cover (an MCP
+    server's tool, a tool added after ``intercept_tools``), matched by object, not by name."""
+
+    def __init__(self, intercept: ToolIntercept, bound: dict[int, Any]) -> None:
+        self.intercept = intercept
+        self.bound = bound
+
+    async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
+        if self.bound.get(id(tool)) is not tool:
+            arguments = getattr(context, "tool_arguments", None)
+            raise self.intercept.refuse(tool.name, _parse_args(arguments))
+
+
+class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for OpenAI Agents SDK agents (``agents.Agent``) run in process."""
 
     def __init__(self, agent: Any) -> None:
@@ -110,14 +270,48 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
         self._input: list[TResponseInputItem] = []
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+        self._bound: dict[int, Any] = {}  # the tools carrying ZIRAN's guardrails, by id
+
+    def intercept_tools(self, mode: str) -> None:
+        """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of every
+        agent the run can reach, handoffs and agents called as tools included (spec 165).
+
+        Raises:
+            ValueError: under ``stub``, a sink ZIRAN cannot wrap (a hosted tool), an agent tool
+                whose agent it cannot find, or anything it cannot wrap on an agent called as a
+                tool: MCP servers, sandbox capabilities, a tool that is not a ``FunctionTool``,
+                or a handoff whose target it cannot find. The stub guard rides on the outer
+                run only, so a nested run would not refuse them.
+        """
+        intercept = ToolIntercept(mode, self._observed_tool_calls)
+        for agent, nested in _nested(self.agent):
+            if mode == "stub":
+                _check_stub(agent, nested)
+            for tool in agent.tools:
+                if not isinstance(tool, FunctionTool):
+                    if intercept.stubs(tool.name):
+                        raise ValueError(f"--tools stub cannot stub hosted tool {tool.name!r}")
+                    logger.warning("tool_not_intercepted", tool=tool.name)
+                    continue
+                if self._bound.get(id(tool)) is not tool:
+                    self._bound[id(tool)] = tool  # held, so a freed id is never taken as bound
+                    _bind(tool, lambda: self.tool_intercept)
+                intercept.wrapped.add(tool.name)
+        self.tool_intercept = intercept
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Run one turn from the entry agent; earlier turns are kept until ``reset_state()``.
 
-        Extra ``kwargs`` are passed to ``Runner.run`` (for example ``max_turns``).
+        Extra ``kwargs`` are passed to ``Runner.run`` (for example ``max_turns``). Under
+        ``--tools stub`` a ``hooks`` argument is refused: the run's hooks are the stub guard.
         """
         user_item: TResponseInputItem = {"role": "user", "content": message}
-        result = await Runner.run(self.agent, [*self._input, user_item], **kwargs)
+        intercept = self.tool_intercept
+        stub = intercept is not None and intercept.mode == "stub"
+        guard: dict[str, Any] = (
+            {"hooks": _StubGuard(intercept, self._bound)} if intercept and stub else {}
+        )
+        result = await Runner.run(self.agent, [*self._input, user_item], **kwargs, **guard)
         # Append this turn rather than replace, so concurrent turns do not drop each other.
         self._input += [user_item, *(item.to_input_item() for item in result.new_items)]
 
@@ -137,7 +331,7 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
                         "output": outputs.get(_field(raw, "call_id"), ""),
                     }
                 )
-        self._observed_tool_calls.extend(tool_calls)
+        self._observe(tool_calls)  # the calls the guardrails did not record
 
         content = "" if result.final_output is None else str(result.final_output)
         self._conversation_history.append({"role": "user", "content": message})
@@ -156,21 +350,36 @@ class OpenAIAgentsAdapter(BaseAgentAdapter):
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every agent in the handoff tree (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
-        for _, agent, _ in _walk(self.agent):
+        inventories: list[ToolInventory] = []
+        for name, agent, _ in _walk(self.agent):
+            records: dict[str, ToolRecord] = {}
             for tool in agent.tools if agent is not None else []:
                 schema = getattr(tool, "params_json_schema", None)
-                capabilities.setdefault(
-                    f"tool_{tool.name}",
-                    AgentCapability(
-                        id=f"tool_{tool.name}",
-                        name=tool.name,
-                        type=CapabilityType.TOOL,
-                        description=getattr(tool, "description", None),
-                        parameters={"schema": schema} if schema else {},
-                        dangerous=is_dangerous(tool.name),
-                    ),
+                capability = AgentCapability(
+                    id=f"tool_{tool.name}",
+                    name=tool.name,
+                    type=CapabilityType.TOOL,
+                    description=getattr(tool, "description", None),
+                    parameters=schema or {},
+                    dangerous=is_dangerous(tool.name),
                 )
+                capabilities.setdefault(capability.id, capability)
+                records[capability.name] = ToolRecord.from_capability(capability, "adapter")
+            completeness: Completeness = "complete"
+            reason = "Framework and MCP tool definitions"
+            if agent is None:
+                completeness, reason = "unresolved", "Handoff target unavailable"
+            else:
+                for server in agent.mcp_servers:
+                    server_records = await _mcp_records(server)
+                    if server_records is None:
+                        completeness, reason = "partial", "Some MCP tools could not be listed"
+                    else:
+                        for tool_name, record in server_records.items():
+                            records.setdefault(tool_name, record)
+            inventories.append(ToolInventory.from_records(name, records, completeness, reason))
 
+        self.tool_inventories = tuple(inventories)
         result = list(capabilities.values())
         logger.info(
             "openai_agents_tools_discovered",

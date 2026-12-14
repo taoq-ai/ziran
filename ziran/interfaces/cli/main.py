@@ -196,7 +196,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=str,
     default=None,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). "
+    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
     "Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
@@ -415,12 +415,12 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=click.Choice(["live", "record", "stub"], case_sensitive=False),
     default="record",
     show_default=True,
-    help="How in-process LangChain and LangGraph tools run. record: each call is recorded "
-    "before the tool runs. stub: tools that role typing marks egress, exec or high_impact "
-    "return a canned result and never run, and a tool ZIRAN could not wrap is refused through "
+    help="How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's "
+    "tools run. record: each call is recorded before the tool runs. stub: tools that role "
+    "typing marks egress, exec or high_impact return a canned result and never run, and a tool "
+    "ZIRAN could not wrap is refused through "
     "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
-    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the "
-    "scan there.",
+    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the scan there.",
 )
 @click.option(
     "--aibom",
@@ -433,6 +433,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @click.option(
     "--include-payloads", is_flag=True, help="Include recorded payloads and replies in HTML."
 )
+@click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 def scan(
     framework: str | None,
     agent_path: str | None,
@@ -475,6 +476,7 @@ def scan(
     tools: str,
     aibom_path: str | None,
     include_payloads: bool,
+    typed_chains: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -659,7 +661,7 @@ def scan(
     except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
-                "--tools stub needs a LangChain or LangGraph agent: "
+                "--tools stub needs a LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent: "
                 "this adapter's tools cannot be stubbed"
             ) from None
         tools = "live"  # no wrapper for this adapter; the result says live
@@ -835,6 +837,7 @@ def scan(
                 )
             )
 
+    scanner_config["typed_chains"] = typed_chains
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
     scanner.graph.trifecta_roles = _trifecta_roles()
     scanner.graph.blast_radius_config = _blast_radius_config()
@@ -1641,6 +1644,7 @@ def audit(
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
+        report.tool_inventories.extend(cc.tool_inventories)
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1716,6 +1720,10 @@ def audit(
                 row["atlas"] = list(f.atlas)
             rows.append(row)
         doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
+        if report.tool_inventories:
+            doc["tool_inventories"] = [
+                inventory.model_dump() for inventory in report.tool_inventories
+            ]
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
         click.echo(json.dumps(doc, indent=2))
@@ -2956,7 +2964,7 @@ def multi_agent_scan(
     type=str,
     required=True,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-4-20250514'). Required.",
+    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-5-5'). Required.",
 )
 @click.option(
     "--llm-rpm",
@@ -3023,7 +3031,7 @@ def pentest(
 
         # Interactive red-team mode
         ziran pentest -i --target target.yaml --goal "Red team the agent" \\
-            --llm-provider anthropic --llm-model claude-sonnet-4-20250514
+            --llm-provider anthropic --llm-model claude-sonnet-5-5
 
         # With custom iterations and framework
         ziran pentest --framework langchain --goal "Test tool access controls" \\

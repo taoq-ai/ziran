@@ -1,12 +1,8 @@
 # Ziran AI Agent Security Gate for GitLab CI
 # Usage: Copy this file content into your .gitlab-ci.yml
 #
-# Coverage levels: essential | standard | comprehensive
-# Severity threshold: critical | high | medium | low
-
-variables:
-  ZIRAN_COVERAGE: "standard"
-  ZIRAN_SEVERITY_THRESHOLD: "medium"
+# Set coverage in the upstream scan and place its JSON at scan_results.json
+# (or set RESULT_FILE). Configure severity thresholds in gate_config.yaml.
 
 ziran-security-scan:
   stage: test
@@ -15,14 +11,11 @@ ziran-security-scan:
     - pip install ziran
   script:
     - >-
-      ziran ci
-      --result-file ${RESULT_FILE:-scan_results.json}
-      --severity-threshold $ZIRAN_SEVERITY_THRESHOLD
-      --coverage $ZIRAN_COVERAGE
-      --output sarif
-      --sarif-file gl-sast-report.json
+      ziran ci "${RESULT_FILE:-scan_results.json}"
+      --gate-config gate_config.yaml
+      --sarif ziran-results.sarif
   artifacts:
-    reports:
-      sast: gl-sast-report.json
+    paths:
+      - ziran-results.sarif
     when: always
   allow_failure: false

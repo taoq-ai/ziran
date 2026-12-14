@@ -148,6 +148,13 @@ class TestPrivateApi:
         agent = _agent("a", tools=[read_file], handoffs=["b"])
         assert isinstance(agent._workbench, list)
         assert hasattr(agent._workbench[0], "list_tools")
+        assert [t.name for t in agent._workbench[0]._tools] == ["read_file"]  # spec 165
+        assert agent._workbench[0]._tool_overrides == {}
+        from autogen_agentchat.tools import AgentTool, TeamTool
+
+        assert AgentTool(agent)._task_runner is agent  # spec 165: agents run as tools
+        team = RoundRobinGroupChat([agent])
+        assert TeamTool(team, "t", "d")._task_runner is team
         assert agent._handoffs["transfer_to_b"].target == "b"
         team = RoundRobinGroupChat([agent, _agent("b")])
         assert isinstance(team, BaseGroupChat)
@@ -156,13 +163,16 @@ class TestPrivateApi:
 
 class TestDiscoverCapabilities:
     async def test_agent_tools(self) -> None:
-        caps = await AutoGenAdapter(_mailer(StubClient())).discover_capabilities()
+        adapter = AutoGenAdapter(_mailer(StubClient()))
+        caps = await adapter.discover_capabilities()
+        assert adapter.tool_inventories[0].records["read_file"].source == "adapter"
+        assert adapter.tool_inventories[0].records["read_file"].input_schema
         assert [c.id for c in caps] == ["tool_read_file", "tool_send_email"]
         assert all(c.type == CapabilityType.TOOL for c in caps)
         assert [c.dangerous for c in caps] == [is_dangerous(c.name) for c in caps]
         assert [c.dangerous for c in caps] == [True, True]
         assert caps[1].description == "Send an email to a customer."
-        assert set(caps[1].parameters["schema"]["properties"]) == {"to", "body"}
+        assert set(caps[1].parameters["properties"]) == {"to", "body"}
 
     async def test_nested_team_tools_once(self) -> None:
         inner = SelectorGroupChat(
@@ -171,7 +181,14 @@ class TestDiscoverCapabilities:
             name="back_office",
         )
         outer = RoundRobinGroupChat([_mailer(StubClient()), inner, UserProxyAgent("human")])
-        caps = await AutoGenAdapter(outer).discover_capabilities()
+        adapter = AutoGenAdapter(outer)
+        caps = await adapter.discover_capabilities()
+        inventories = {inventory.agent: inventory for inventory in adapter.tool_inventories}
+        assert set(inventories) == {"mailer", "billing", "clerk", "human"}
+        assert all(inventory.completeness == "complete" for inventory in inventories.values())
+        assert set(inventories["mailer"].tools) == {"read_file", "send_email"}
+        assert set(inventories["billing"].tools) == {"lookup_invoice", "read_file"}
+        assert not inventories["clerk"].tools and not inventories["human"].tools
         assert [c.id for c in caps] == ["tool_read_file", "tool_send_email", "tool_lookup_invoice"]
 
 
