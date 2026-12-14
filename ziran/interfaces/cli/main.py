@@ -1641,12 +1641,11 @@ def audit(
         bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
-    trifecta_roles: dict[str, frozenset[str]] = {}
+    trifecta_roles = _trifecta_roles() if scan.detected else {}
     guards: tuple[Guard, ...] = ()
     if scan.detected:
         facts = extract_claude_code_guards(scan, user_settings=user_settings)
         if operator_config_allowed(claude_code_plugin_root(scan)):
-            trifecta_roles = _trifecta_roles()
             facts.extend(operator_guards())
         guards = tuple(facts)
         cc = audit_claude_code(

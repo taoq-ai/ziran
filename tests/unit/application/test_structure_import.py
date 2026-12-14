@@ -36,6 +36,7 @@ from ziran.domain.entities.multi_agent import (
 
 if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
+    from ziran.domain.entities.guard import Guard
 
 pytestmark = pytest.mark.unit
 
@@ -281,6 +282,19 @@ class TestImportAdapterStructure:
         assert "state:messages" in graph.graph
         hits = [e for e in logs if e["event"] == "structure_imported"]
         assert hits and (hits[0]["agents"], hits[0]["edges"], hits[0]["channels"]) == (2, 2, 1)
+
+
+async def test_guard_discovery_failure_logs_and_imports_topology() -> None:
+    class BrokenGuardAdapter(_StructureAdapter):
+        def discover_guards(self) -> list[Guard]:
+            raise RuntimeError("guard introspection failed")
+
+    graph = _graph()
+    topology = _topology()
+    with capture_logs() as logs:
+        assert await import_adapter_structure(BrokenGuardAdapter(topology), graph, []) is topology
+    assert "state:messages" in graph.graph
+    assert any(entry["event"] == "guard_discovery_failed" for entry in logs)
 
 
 def _build(graph: AttackKnowledgeGraph) -> tuple[Any, list[Any]]:

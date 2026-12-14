@@ -174,7 +174,7 @@ class CrewAIAdapter(BaseAgentAdapter):
                 facts.extend(
                     Guard(
                         kind="output_review",
-                        tool=f"agent_{idx}_tool_{tool.name}",
+                        tool=f"agent_{idx}_tool_{getattr(tool, 'name', str(tool))}",
                         source="crewai",
                         rule="human_input (task output review)",
                     )

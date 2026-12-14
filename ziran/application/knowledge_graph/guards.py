@@ -1,6 +1,7 @@
 """Match guard facts against chain tools and, when available, concrete call scopes."""
 
 import contextlib
+import re
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
@@ -11,7 +12,10 @@ _UNSCOPED = GuardScope()
 
 
 def _names(tool_id: str) -> set[str]:
-    return {tool_id, tool_id.removeprefix("tool_"), tool_id.removeprefix("probe_")}
+    names = {tool_id, tool_id.removeprefix("tool_"), tool_id.removeprefix("probe_")}
+    if match := re.fullmatch(r"agent_[0-9]+_tool_(.+)", tool_id):
+        names.add(match[1])
+    return names
 
 
 def _host_matches(host: str, patterns: tuple[str, ...]) -> bool:

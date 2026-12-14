@@ -476,3 +476,15 @@ def test_hosted_mcp_approval(approval: dict[str, Any], expected: bool) -> None:
     assert [(f.tool, f.kind, f.rule) for f in facts] == (
         [(f"tool_{tool.name}", "human_approval", "require_approval")] if expected else []
     )
+
+
+def test_boolean_needs_approval_is_a_guard() -> None:
+    @function_tool(needs_approval=True)
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    facts = OpenAIAgentsAdapter(Agent(name="guarded", tools=[send_email])).discover_guards()
+    assert [(f.tool, f.kind, f.rule) for f in facts] == [
+        ("tool_send_email", "human_approval", "needs_approval")
+    ]

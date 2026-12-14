@@ -127,6 +127,8 @@ properties. The strength of a guardrail is unknown.
 inside the plugin root are excluded, including when auditing the plugin's
 `agents/` directory or an individual agent file. A `.claude-plugin/` directory
 marks the root even when the manifest is missing or invalid.
+The audit still reads `trifecta_roles` from the working directory's
+`.ziran/detectors.yaml` when auditing a plugin.
 Pass `--user-settings` to also include
 `~/.claude/settings.json`. Claude Code's sandbox prompts for destinations
 outside `allowedDomains` and blocks its `deniedDomains` on sandboxed calls.

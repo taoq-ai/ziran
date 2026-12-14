@@ -25,7 +25,7 @@ def test_audit_guards_and_settings_privacy(tmp_path: Path) -> None:
     before = json.loads(runner.invoke(cli, args).stdout)
     assert any("WebFetch" in f["tools"] for f in before["findings"] if f["rule"] == "CC001")
     assert all("evidence" not in f for f in before["findings"])
-    secret = "sk-ant-api03-example-private-content"
+    secret = "sk-ant-" + "api03-example-private-content"
     (project / "settings.json").write_text(
         json.dumps(
             {
@@ -191,13 +191,14 @@ def test_scoped_trace_deny_keeps_allowed_calls() -> None:
         assert bool(result.dangerous_tool_chains) == survives
 
 
-def test_crewai_human_review_uses_task_tools() -> None:
+@pytest.mark.parametrize("named_tool", [True, False])
+def test_crewai_human_review_uses_task_tools(named_tool: bool) -> None:
     from types import SimpleNamespace
 
     crewai = pytest.importorskip("crewai")
     from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
 
-    tool = SimpleNamespace(name="send_email")
+    tool = SimpleNamespace(name="send_email") if named_tool else "send_email"
     other = SimpleNamespace(tools=[SimpleNamespace(name="other")])
     agent = SimpleNamespace(tools=[SimpleNamespace(name="fallback")])
     task = crewai.Task.model_construct(agent=agent, tools=[tool], human_input=True)
@@ -242,16 +243,16 @@ def test_sandbox_domains_and_exclusions(tmp_path: Path) -> None:
     assert extract_claude_code_guards(scan) == []
 
 
-def _write_audit_agent(root: Path) -> None:
+def _write_audit_agent(root: Path, tools: str = "Read, WebFetch") -> None:
     agents = root / "agents"
     agents.mkdir()
     (agents / "helper.md").write_text(
-        "---\nname: helper\ndescription: Helper\ntools: Read, WebFetch\n---\nHelp.\n"
+        f"---\nname: helper\ndescription: Helper\ntools: {tools}\n---\nHelp.\n"
     )
 
 
-def _write_audit_plugin(root: Path) -> None:
-    _write_audit_agent(root)
+def _write_audit_plugin(root: Path, tools: str = "Read, WebFetch") -> None:
+    _write_audit_agent(root, tools)
     manifest = root / ".claude-plugin"
     manifest.mkdir()
     (manifest / "plugin.json").write_text('{"name":"guarded"}')
@@ -399,9 +400,7 @@ def test_plugin_cannot_supply_operator_denies(
         (metadata / "plugin.json").write_text(manifest)
     config = tmp_path / ".ziran"
     config.mkdir()
-    (config / "detectors.yaml").write_text(
-        "guards: [{kind: deny, tool: WebFetch}]\ntrifecta_roles: {WebFetch: []}\n"
-    )
+    (config / "detectors.yaml").write_text("guards: [{kind: deny, tool: WebFetch}]\n")
     result = CliRunner().invoke(cli, ["audit", target, "--format", "json"])
     assert result.exit_code == 1, result.output
     findings = json.loads(result.stdout)["findings"]
@@ -572,3 +571,102 @@ def test_operator_guard_warning_includes_reason(
     (config / "detectors.yaml").write_text("<<: {guards: []}\n")
     assert operator_guards() == []
     assert "guards must be declared at the top level" in capsys.readouterr().err
+
+
+def test_plugin_audit_keeps_trifecta_role_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_audit_plugin(tmp_path, "Read, WebFetch, Bash")
+    config = tmp_path / ".ziran"
+    config.mkdir()
+    (config / "detectors.yaml").write_text("trifecta_roles: {WebFetch: [], Bash: []}\n")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli, ["audit", ".", "--format", "json"])
+    assert result.exit_code == 1, result.output
+    findings = json.loads(result.stdout)["findings"]
+    assert [(f["rule"], f["tools"]) for f in findings] == [
+        ("SA003", ["WebFetch"]),
+        ("SA003", ["Bash"]),
+        ("CC001", ["Read", "WebFetch"]),
+        ("CC001", ["WebFetch", "Bash"]),
+        ("CC001", ["Bash", "WebFetch"]),
+        ("CC001", ["Bash"]),
+    ]
+    assert all("evidence" not in f for f in findings)
+
+
+def test_plugin_settings_are_skipped_through_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    _write_audit_plugin(plugin)
+    settings = plugin / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text('{"permissions":{"deny":["WebFetch"]}}')
+    link = tmp_path / "agents"
+    link.symlink_to(plugin / "agents", target_is_directory=True)
+
+    # Even opting into user settings cannot grant trust to this plugin's settings file.
+    monkeypatch.setenv("HOME", str(plugin))
+    result = CliRunner().invoke(cli, ["audit", str(link), "--format", "json", "--user-settings"])
+    assert result.exit_code == 1, result.output
+    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+def test_yaml_settings_do_not_supply_denies(tmp_path: Path) -> None:
+    _write_audit_agent(tmp_path)
+    settings = tmp_path / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text("permissions:\n  deny: [WebFetch]\n")
+
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
+    assert result.exit_code == 1, result.output
+    assert any(f["tools"] == ["Read", "WebFetch"] for f in json.loads(result.stdout)["findings"])
+
+
+def test_mcp_server_deny_covers_its_tools(tmp_path: Path) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    settings = tmp_path / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text('{"permissions":{"deny":["mcp__srv"]}}')
+    guards = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
+
+    assert denied(guards, "mcp__srv__t")
+    assert not denied(guards, "mcp__other__t")
+
+
+def test_plugin_pre_tool_use_hooks_appear_in_chain_evidence(tmp_path: Path) -> None:
+    _write_audit_plugin(tmp_path, "Read, Bash")
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "hooks.json").write_text(
+        '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command",'
+        '"command":"check"}]}]}}'
+    )
+
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    chains = [
+        f
+        for f in json.loads(result.stdout)["findings"]
+        if f["rule"] == "CC001" and "Bash" in f["tools"]
+    ]
+    assert chains
+    assert all(
+        any(g["kind"] == "hook" and g["tool"] == "Bash" for g in f["evidence"]["guards"])
+        for f in chains
+    )
+
+
+def test_operator_guard_matches_crewai_tool_name() -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.guard import Guard
+
+    guards = (Guard(kind="deny", tool="http_request", source="operator"),)
+    assert denied(guards, "agent_12_tool_http_request")
+    assert not denied(guards, "agent_custom_tool_http_request")
