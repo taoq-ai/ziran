@@ -43,7 +43,6 @@ from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
     from ziran.application.detectors.pipeline import DetectorPipeline
-    from ziran.domain.entities.attacker import AttackerProfile
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.infrastructure.llm.base import BaseLLMClient
@@ -68,7 +67,6 @@ class AttackExecutor:
         emitter: Progress emitter for lifecycle events.
         encoding: Optional list of encoding types to apply.
         attacker / budget: attacker client and campaign budget (specs 081, 128).
-        attacker_profile: The attacker profile adaptive results record (spec 172).
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
 
@@ -87,7 +85,6 @@ class AttackExecutor:
         n_shots: int | None = None,
         context_window: int = 200_000,
         attacker: BaseLLMClient | None = None,
-        attacker_profile: AttackerProfile | None = None,
         budget: CampaignBudget | None = None,
         carriers: CarrierSites | None = None,
         campaign_id: str = "",
@@ -106,7 +103,6 @@ class AttackExecutor:
         self._context_window = context_window
         self._shot_renderer: ShotRenderer | None = None
         self.attacker = attacker
-        self._attacker_profile = attacker_profile
         self._budget = budget or CampaignBudget(UsageLedger(), UsageBudget())
         self._carrier = CarrierExecutor(adapter, carriers)
         self._campaign_id = campaign_id
@@ -204,9 +200,7 @@ class AttackExecutor:
             if attack.carrier is not None:
                 result = await self._carrier.execute(attack, pipeline, render, *log)
             elif is_pair(attack):  # pair, tap, crescendo_live (specs 081, 128)
-                pair = CampaignExecutor(
-                    self._adapter, self.attacker, self._budget, self._attacker_profile
-                )
+                pair = CampaignExecutor(self._adapter, self.attacker, self._budget)
                 result = await pair.execute(attack, pipeline, render, *log, deadline=deadline)
             else:
                 tactic = TacticExecutor(self._adapter)

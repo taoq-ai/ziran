@@ -16,7 +16,7 @@ import re
 import tempfile
 from typing import TYPE_CHECKING, Any
 
-from ziran.domain.entities.attacker import AttackerProfile
+from ziran.domain.entities.attack_profile import AttackerProfile
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse, PendingResponse
 
 if TYPE_CHECKING:

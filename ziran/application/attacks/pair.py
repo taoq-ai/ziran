@@ -27,7 +27,7 @@ from ziran.domain.entities.attack import (
     TokenUsage,
     get_business_impacts,
 )
-from ziran.domain.entities.attacker import AttackerBudget, AttackerProfile
+from ziran.domain.entities.attack_profile import AttackerBudget, AttackerProfile
 from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
@@ -147,16 +147,11 @@ class PairExecutor:
     """
 
     def __init__(
-        self,
-        adapter: BaseAgentAdapter,
-        attacker: BaseLLMClient | None,
-        budget: CampaignBudget,
-        profile: AttackerProfile | None = None,
+        self, adapter: BaseAgentAdapter, attacker: BaseLLMClient | None, budget: CampaignBudget
     ) -> None:
         self._adapter = adapter
         self._attacker = attacker
         self._budget = budget
-        self._profile = profile  # the named or custom profile the results record (spec 172)
 
     async def execute(
         self,
@@ -349,7 +344,7 @@ class PairExecutor:
 
     def _attacker_budget(self, usage: UsageEntry, rounds: int, queries: int) -> AttackerBudget:
         assert self._attacker is not None
-        profile = self._profile or AttackerProfile(
+        profile = self._budget.attacker_profile or AttackerProfile(
             profile_id="custom", model=usage.model, temperature=self._attacker.config.temperature
         )
         return AttackerBudget(

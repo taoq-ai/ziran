@@ -27,7 +27,7 @@ from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
-from ziran.domain.entities.attacker import ATTACKER_PROFILES, AttackerProfile
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.goal import goal_rows

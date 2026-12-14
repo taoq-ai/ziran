@@ -15,7 +15,7 @@ from click.testing import CliRunner
 
 from tests.unit.test_pair_executor import BASE, SECRET, WIN, Attacker, ScriptedJudge, ToyGuardAgent
 from tests.unit.test_pair_wiring import library
-from ziran.domain.entities.attacker import ATTACKER_PROFILES
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit

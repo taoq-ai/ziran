@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
-from ziran.domain.entities.attacker import AttackerBudget
+from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.tool_summary import normalize_schema
 
 

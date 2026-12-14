@@ -20,7 +20,7 @@ from tests.unit.test_campaign_executor import (
     tree,
 )
 from ziran.application.attacks.library import AttackLibrary
-from ziran.domain.entities.attacker import ATTACKER_PROFILES
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
 from ziran.infrastructure.llm.attacker_cassette import Cassette, Recorder
 from ziran.infrastructure.llm.base import LLMResponse
 from ziran.interfaces.cli.main import cli

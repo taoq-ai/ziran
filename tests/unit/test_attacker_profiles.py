@@ -8,7 +8,7 @@ import pytest
 from ziran.application.attacks.campaign import CRESCENDO_SYSTEM_PROMPT, TAP_SYSTEM_PROMPT
 from ziran.application.attacks.pair import ATTACKER_SYSTEM_PROMPT
 from ziran.domain.entities.attack import CampaignConfig, PairConfig
-from ziran.domain.entities.attacker import ATTACKER_PROFILES, AttackerProfile
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 
 pytestmark = pytest.mark.unit
 

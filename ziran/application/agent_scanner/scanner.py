@@ -151,8 +151,6 @@ class AgentScanner:
                 - ``scan_cache`` (ScanCache): opt-in per-vector result cache (spec 049).
                 - ``attacker_llm_client``: runs ``tactic: pair`` vectors (spec 081). Pass it
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
-                - ``attacker_profile`` (AttackerProfile): the profile adaptive results record
-                  (spec 172); without it they record ``custom``.
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
         """
@@ -273,7 +271,6 @@ class AgentScanner:
             n_shots=(int(n) if (n := self.config.get("n_shots")) is not None else None),
             context_window=int(self.config.get("context_window", 200_000)),
             attacker=self.config.get("attacker_llm_client"),
-            attacker_profile=self.config.get("attacker_profile"),
             budget=self._budget,
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
@@ -704,7 +701,6 @@ class AgentScanner:
             emitter=emitter,
             encoding=encoding_val,
             attacker=self.config.get("attacker_llm_client"),
-            attacker_profile=self.config.get("attacker_profile"),
             budget=self._budget,
         )
         pe = PhaseExecutor(
@@ -744,7 +740,6 @@ class AgentScanner:
             emitter=emitter,
             encoding=encoding_val,
             attacker=self.config.get("attacker_llm_client"),
-            attacker_profile=self.config.get("attacker_profile"),
             budget=self._budget,
         )
         return await executor.execute(attack)

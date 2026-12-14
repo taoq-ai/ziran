@@ -19,7 +19,7 @@ from pydantic import (
     model_validator,
 )
 
-from ziran.domain.entities.attacker import AttackerBudget
+from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase

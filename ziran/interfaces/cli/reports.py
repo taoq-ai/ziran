@@ -30,7 +30,7 @@ from ziran.domain.entities.attack import (
     OwaspLlmCategory,
     get_business_impacts,
 )
-from ziran.domain.entities.attacker import AttackerBudget
+from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.capability import (
     BlastRadius,
     BlastReach,
