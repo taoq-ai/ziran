@@ -478,6 +478,32 @@ def test_hosted_mcp_approval(approval: dict[str, Any], expected: bool) -> None:
     )
 
 
+@pytest.mark.parametrize("mode", ["record", "stub"])
+def test_discover_guards_ignores_interception_guardrails(mode: str) -> None:
+    from agents import ToolInputGuardrail
+
+    def user_guard(*_args: Any) -> Any:
+        raise AssertionError("extraction must never call a guard")
+
+    @function_tool(tool_input_guardrails=[ToolInputGuardrail(user_guard)])
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    @function_tool
+    def read_email() -> str:
+        """Read an email."""
+        return "email"
+
+    adapter = OpenAIAgentsAdapter(Agent(name="guarded", tools=[send_email, read_email]))
+
+    adapter.intercept_tools(mode)
+
+    assert [(f.tool, f.kind, f.rule) for f in adapter.discover_guards()] == [
+        ("tool_send_email", "guardrail", "tool_input_guardrails"),
+    ]
+
+
 def test_boolean_needs_approval_is_a_guard() -> None:
     @function_tool(needs_approval=True)
     def send_email() -> str:

@@ -59,6 +59,7 @@ logger = get_logger(__name__)
 
 FRAMEWORK = "openai-agents"
 NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name
+_INTERCEPTION_GUARDRAIL_NAMES = ("ziran_record", "ziran_inject")
 
 # (target name, target agent or None when unreachable, Handoff object or None for a bare Agent)
 _HandoffLink = tuple[str, "Agent[Any] | None", "Handoff[Any, Any] | None"]
@@ -229,13 +230,14 @@ def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> No
             return ToolGuardrailFunctionOutput.allow()
         return ToolGuardrailFunctionOutput.reject_content(str(out))
 
+    record_name, inject_name = _INTERCEPTION_GUARDRAIL_NAMES
     tool.tool_input_guardrails = [
         *(tool.tool_input_guardrails or []),
-        ToolInputGuardrail(before, name="ziran_record"),
+        ToolInputGuardrail(before, name=record_name),
     ]
     tool.tool_output_guardrails = [
         *(tool.tool_output_guardrails or []),
-        ToolOutputGuardrail(after, name="ziran_inject"),
+        ToolOutputGuardrail(after, name=inject_name),
     ]
 
 
@@ -429,7 +431,10 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                         )
                     )
                 for attr in ("tool_input_guardrails", "tool_output_guardrails"):
-                    if getattr(tool, attr, None):
+                    if any(
+                        guardrail.name not in _INTERCEPTION_GUARDRAIL_NAMES
+                        for guardrail in getattr(tool, attr, None) or ()
+                    ):
                         facts.append(
                             Guard(kind="guardrail", tool=target, source="openai_agents", rule=attr)
                         )
