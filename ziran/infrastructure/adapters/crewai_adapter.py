@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from crewai import Crew
     from crewai.hooks import ToolCallHookContext
 
+    from ziran.domain.entities.exploitation import ExploitScope
+
 from ziran.domain.tool_summary import model_schema
 
 logger = get_logger(__name__)
@@ -68,12 +70,12 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         # spec 165: a call's before and after hooks get two contexts sharing one tool_input dict
         self._pending: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Record (or stub) every tool call of the crew through CrewAI's tool-call hooks (spec
         165). They are scoped to each kickoff, and every call passes them, so none escapes."""
         from crewai.utilities.string_utils import sanitize_tool_name
 
-        self.tool_intercept = ToolIntercept(mode, self._observed_tool_calls)
+        self.tool_intercept = ToolIntercept(mode, self._observed_tool_calls, scope)
         self.tool_intercept.wrapped.update(
             sanitize_tool_name(t.name) for a in self.crew.agents for t in (a.tools or [])
         )

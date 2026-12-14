@@ -111,3 +111,13 @@ id ziran cannot vouch for. `ziran ci` refuses to write SARIF for such a `complia
 2. **Review tool chains** — Even if no prompt injection was found, dangerous tool combinations are a latent risk
 3. **Check Skill CVEs** — Cross-reference findings with known CVEs in your agent's tools
 4. **Re-scan after fixes** — Verify that remediations are effective
+
+## Payloads in shareable reports
+
+Campaign HTML and SARIF report the SHA-256 of recorded prompts. By default,
+HTML omits the prompts, replies and matched indicators from its attack log,
+and SARIF omits prompt and reply previews and raw attack evidence. Use
+`--include-payloads` with `ziran scan` or `ziran report --format html` to
+include attack-log details, or with `ziran ci --sarif` to include preview
+text and raw attack evidence. The local campaign JSON retains the recorded
+content.

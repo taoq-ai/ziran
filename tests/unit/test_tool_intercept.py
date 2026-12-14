@@ -561,7 +561,7 @@ class TestCli:
         adapter = MagicMock()
         result = self._scan(tmp_path, monkeypatch, adapter, *extra)
         assert result.exit_code == 0, result.output
-        adapter.intercept_tools.assert_called_once_with(mode)
+        adapter.intercept_tools.assert_called_once_with(mode, None)
         assert f"Tools mode: {mode}" in result.output
         assert "stub (1 calls stubbed)" in result.output  # the summary row
 

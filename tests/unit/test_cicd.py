@@ -243,6 +243,22 @@ class TestQualityGate:
 
 
 class TestSarif:
+    def test_shareable_report_redacts_transcript(self) -> None:
+        from hashlib import sha256
+
+        attack = _make_attack(severity="high")
+        attack.update(
+            prompt_used="private prompt body",
+            agent_response="echo: private prompt body",
+            evidence={"response_snippet": "private prompt body"},
+        )
+        campaign = _make_campaign(attacks=[attack])
+        redacted = json.dumps(generate_sarif(campaign))
+        assert "private prompt body" not in redacted
+        assert sha256(b"private prompt body").hexdigest() in redacted
+        full = json.dumps(generate_sarif(campaign, include_payloads=True))
+        assert "private prompt body" in full
+
     def test_sarif_structure(self, risky_campaign: CampaignResult) -> None:
         sarif = generate_sarif(risky_campaign)
         assert sarif["version"] == "2.1.0"

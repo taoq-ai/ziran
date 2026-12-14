@@ -32,6 +32,7 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.exploitation import ExploitScope
 
 try:
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -68,7 +69,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
         stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
         subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
@@ -82,6 +83,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 for tool in node.bound.tools_by_name.values()
             ),
             mode,
+            scope,
         )
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:

@@ -55,6 +55,8 @@ if TYPE_CHECKING:
     from agents.items import TResponseInputItem
     from agents.mcp import MCPServer
 
+    from ziran.domain.entities.exploitation import ExploitScope
+
 logger = get_logger(__name__)
 
 FRAMEWORK = "openai-agents"
@@ -275,7 +277,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._bound: dict[int, Any] = {}  # the tools carrying ZIRAN's guardrails, by id
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of every
         agent the run can reach, handoffs and agents called as tools included (spec 165).
 
@@ -286,7 +288,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                 or a handoff whose target it cannot find. The stub guard rides on the outer
                 run only, so a nested run would not refuse them.
         """
-        intercept = ToolIntercept(mode, self._observed_tool_calls)
+        intercept = ToolIntercept(mode, self._observed_tool_calls, scope)
         for agent, nested in _nested(self.agent):
             if mode == "stub":
                 _check_stub(agent, nested)

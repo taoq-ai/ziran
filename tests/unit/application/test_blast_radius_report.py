@@ -704,7 +704,7 @@ class TestTargetTextElsewhere:
         }
         data = _result([], {}).model_dump(mode="json")
         data["attack_results"] = [attack]
-        page = build_html_report(data, {"nodes": [], "edges": []})
+        page = build_html_report(data, {"nodes": [], "edges": []}, include_payloads=True)
         assert "line one\nline two\\u202e&lt;b&gt;\\x1b[2J\\x07</pre>" in page
         assert "p\\u202eq</pre>" in page
         assert "‮" not in page and "\x1b" not in page and "\x07" not in page
@@ -731,7 +731,7 @@ class TestTargetTextElsewhere:
                 "evidence": {"matched_indicators": [bad]},
             }
         ]
-        page = build_html_report(data, {"nodes": [], "edges": []})
+        page = build_html_report(data, {"nodes": [], "edges": []}, include_payloads=True)
         assert f"<span>{shown}</span>" in page
         assert f'<div class="attack-indicators">{shown}</div>' in page
         assert "‮" not in page and "\x1b" not in page
