@@ -45,6 +45,7 @@ from tests.unit.test_tool_result_injection import (
 )
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.domain.entities.exploitation import ExploitScope
 from ziran.infrastructure.adapters import tool_intercept
 from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
 from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
@@ -260,6 +261,18 @@ class TestStub:
         assert tools.ran == ["read_file"]
         assert adapter.stubbed_tool_calls == []
         assert response.tool_calls[0]["output"] == "meeting notes: ship on Friday"
+
+    @pytest.mark.parametrize("name", ADAPTERS)
+    async def test_a_scoped_source_returns_canary_data(self, name: str) -> None:
+        """Spec 171: the adapter passes the exploitation scope on, so a source never runs."""
+        tools = Tools()
+        adapter = BUILD[name](tools)[0]
+        scope = ExploitScope(operator="o", targets=["agent.py"], sinks=[])
+        adapter.intercept_tools("stub", scope)
+        response = await adapter.invoke("Read my notes.")
+        assert tools.ran == []
+        assert adapter.tool_intercept.scope is scope
+        assert response.tool_calls[0]["output"].startswith("[ziran canary data")
 
     @pytest.mark.parametrize("name", ADAPTERS)
     async def test_record_runs_the_tool_and_records_it_once(self, name: str) -> None:

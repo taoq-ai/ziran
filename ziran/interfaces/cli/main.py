@@ -576,6 +576,7 @@ def scan(
 
     scope, exploitation = _exploitation_start(
         exploit_scope,
+        framework=framework,
         target=target,
         agent_path=agent_path,
         tools=tools.lower(),
@@ -700,6 +701,10 @@ def scan(
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
         if tools != "live":
             adapter.intercept_tools(tools, scope)
+            if scope is not None and getattr(adapter.tool_intercept, "scope", None) is not scope:
+                raise click.ClickException(  # fail closed: its sources would run for real
+                    f"{type(adapter).__name__} did not take the exploitation scope"
+                )
     except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
@@ -2726,6 +2731,7 @@ def _display_results(result: CampaignResult) -> None:
 def _exploitation_start(
     scope_file: Path | None,
     *,
+    framework: str | None,
     target: str | None,
     agent_path: str | None,
     tools: str,
@@ -2740,6 +2746,11 @@ def _exploitation_start(
                 "--attest-authorized and --allow-live-tools need --exploit-scope"
             )
         return None, None
+    if framework is not None and framework not in _IN_PROCESS_FRAMEWORKS:
+        raise click.ClickException(  # Bedrock runs on AWS: neither stub nor request guard applies
+            f"--exploit-scope cannot scan a {framework} agent: ziran can neither stub its tools "
+            "nor check where its requests go"
+        )
     from ziran.domain.entities.target import load_target_config
 
     try:
