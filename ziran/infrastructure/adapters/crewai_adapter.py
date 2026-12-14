@@ -16,6 +16,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
@@ -215,6 +216,28 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         )
         self.tool_inventories = tuple(inventories)
         return capabilities
+
+    def discover_guards(self) -> list[Guard]:
+        """CrewAI's task-level human review of the final answer."""
+        facts: list[Guard] = []
+        for task in self.crew.tasks:
+            if getattr(task, "human_input", False) is not True:
+                continue
+            agent = getattr(task, "agent", None)
+            for idx, owner in enumerate(self.crew.agents):
+                if owner is not agent:
+                    continue
+                tools = getattr(task, "tools", None) or getattr(owner, "tools", None) or []
+                facts.extend(
+                    Guard(
+                        kind="output_review",
+                        tool=f"agent_{idx}_tool_{getattr(tool, 'name', str(tool))}",
+                        source="crewai",
+                        rule="human_input (task output review)",
+                    )
+                    for tool in tools
+                )
+        return facts
 
     def get_state(self) -> AgentState:
         """Get current crew state snapshot.

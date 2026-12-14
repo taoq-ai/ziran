@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from ziran.domain.entities.claude_code import ClaudeCodeAgent, ClaudeCodeScan
+    from ziran.domain.entities.guard import Guard
 
 _RERECORD = "re-record the baseline with --write-baseline."
 _REC = {
@@ -75,7 +76,10 @@ class BaselineNarrowing(BaseModel):
 
 
 def build_baseline(
-    scan: ClaudeCodeScan, trifecta_roles: Mapping[str, Iterable[str]] | None = None
+    scan: ClaudeCodeScan,
+    trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    *,
+    guards: tuple[Guard, ...] = (),
 ) -> AuditBaseline:
     """Baseline of every parsed agent: agents sorted by name, chains sorted by ``tools``.
 
@@ -97,6 +101,7 @@ def build_baseline(
                             a,
                             inventory=agent_inventory(a, scan.mcp_snapshot_tools),
                             trifecta_roles=trifecta_roles,
+                            guards=guards,
                         )
                     ),
                     key=lambda c: c.tools,
@@ -136,6 +141,8 @@ def apply_baseline(
     scan: ClaudeCodeScan,
     baseline: AuditBaseline,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    *,
+    guards: tuple[Guard, ...] = (),
 ) -> tuple[list[StaticFinding], list[BaselineNarrowing]]:
     """Return (findings with accepted rows removed and violations appended, narrowings).
 
@@ -161,6 +168,7 @@ def apply_baseline(
             agent,
             inventory=agent_inventory(agent, scan.mcp_snapshot_tools),
             trifecta_roles=trifecta_roles,
+            guards=guards,
         )
         if entry is None:
             violations.append(

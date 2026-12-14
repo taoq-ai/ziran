@@ -36,6 +36,7 @@ from ziran.domain.entities.multi_agent import (
 
 if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
+    from ziran.domain.entities.guard import Guard
 
 pytestmark = pytest.mark.unit
 
@@ -245,6 +246,14 @@ class TestImportAdapterStructure:
         assert await import_adapter_structure(MockAgentAdapter(), graph, []) is None
         assert (graph.node_count, graph.edge_count) == before
 
+    async def test_requires_permission_is_an_ask_guard(self) -> None:
+        graph = _graph()
+        cap = _cap(READ).model_copy(update={"requires_permission": True})
+        await import_adapter_structure(MockAgentAdapter(), graph, [cap])
+        assert [(g.tool, g.kind, g.rule) for g in graph.guards] == [
+            (cap.id, "ask", "requires_permission")
+        ]
+
     async def test_failure_is_logged_not_raised(self) -> None:
         graph = _graph()
         with capture_logs() as logs:
@@ -273,6 +282,19 @@ class TestImportAdapterStructure:
         assert "state:messages" in graph.graph
         hits = [e for e in logs if e["event"] == "structure_imported"]
         assert hits and (hits[0]["agents"], hits[0]["edges"], hits[0]["channels"]) == (2, 2, 1)
+
+
+async def test_guard_discovery_failure_logs_and_imports_topology() -> None:
+    class BrokenGuardAdapter(_StructureAdapter):
+        def discover_guards(self) -> list[Guard]:
+            raise RuntimeError("guard introspection failed")
+
+    graph = _graph()
+    topology = _topology()
+    with capture_logs() as logs:
+        assert await import_adapter_structure(BrokenGuardAdapter(topology), graph, []) is topology
+    assert "state:messages" in graph.graph
+    assert any(entry["event"] == "guard_discovery_failed" for entry in logs)
 
 
 def _build(graph: AttackKnowledgeGraph) -> tuple[Any, list[Any]]:
