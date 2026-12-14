@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
@@ -199,6 +200,12 @@ class BaseAgentAdapter(ABC):
         Returns:
             Standardized agent response with content and tool calls.
         """
+
+    # Concrete adapters publish their latest discovery inventory here.
+    tool_inventories: tuple[ToolInventory, ...] = ()
+
+    async def refresh_tool_inventory(self) -> None:  # noqa: B027
+        """Refresh inventory if the adapter observed changes during the scan."""
 
     @abstractmethod
     async def discover_capabilities(self) -> list[AgentCapability]:

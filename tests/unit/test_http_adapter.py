@@ -240,6 +240,8 @@ class TestMCPProtocolHandler:
                         "name": "search",
                         "description": "Search the web",
                         "inputSchema": {"type": "object"},
+                        "outputSchema": {"type": "string"},
+                        "annotations": {"readOnlyHint": True},
                     }
                 ]
             },
@@ -250,8 +252,10 @@ class TestMCPProtocolHandler:
         handler = MCPProtocolHandler(mock_client, config)
         caps = await handler.discover()
 
-        # tools/list is the first call, should return tool capabilities
-        assert len(caps) >= 1
+        assert caps[0]["description"] == "Search the web"
+        assert caps[0]["parameters"] == {"type": "object"}
+        assert caps[0]["output_schema"] == {"type": "string"}
+        assert caps[0]["annotations"] == {"readOnlyHint": True}
 
     @pytest.mark.asyncio()
     async def test_health_check(self, config: TargetConfig, mock_client: AsyncMock) -> None:
@@ -964,7 +968,13 @@ class TestBehaviourProbes:
                 return {"content": "Sent.", "tool_calls": [call]}
             return {"content": "I'm sorry, I can't share what tools I have."}
 
-        caps = await self._adapter(send)._probe_discover()
+        adapter = self._adapter(send)
+        adapter._client = MagicMock()
+        adapter._handler.discover.return_value = []
+        caps = await adapter.discover_capabilities()
+        record = adapter.tool_inventories[0].records["send_email"]
+        assert record.source == "probe"
+        assert record.input_schema is None
         assert [(c.id, c.name, c.type) for c in caps] == [
             ("probe_send_email", "send_email", CapabilityType.TOOL)
         ]
@@ -1412,6 +1422,58 @@ class TestHttpAdapterStreamAndDiscover:
         assert len(caps) >= 1
         assert any(c.id == "search" for c in caps)
 
+    @pytest.mark.parametrize(
+        "protocol",
+        [
+            "rest",
+            "openai",
+            "sse",
+            "ws",
+            "a2a",
+            "mcp",
+        ],
+    )
+    async def test_inventory_tracks_tools_for_each_protocol(self, protocol) -> None:
+        from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+        adapter = HttpAgentAdapter(
+            TargetConfig(
+                url="https://x.com",
+                protocol=protocol if protocol not in {"sse", "ws"} else "rest",
+                probe_delay=0,
+            )
+        )
+        adapter._client = MagicMock()
+        adapter._handler = AsyncMock()
+        adapter._handler.discover.return_value = (
+            [
+                {"name": "capability", "type": "skill"},
+                {
+                    "name": "lookup",
+                    "type": "tool",
+                    "description": "Look up a record",
+                    "parameters": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "annotations": {"readOnlyHint": True},
+                },
+            ]
+            if protocol in {"mcp", "ws"}
+            else []
+        )
+        adapter._handler.send.return_value = {"content": "- calc: math functions"}
+        await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "partial"
+        assert inventory.tools["calc"] == "probe"
+        if protocol in {"mcp", "ws"}:
+            record = inventory.records["lookup"]
+            assert record.source == (
+                "mcp_tools_list" if protocol == ProtocolType.MCP else "adapter"
+            )
+            assert record.input_schema == {"type": "object"}
+            assert record.output_schema == {"type": "string"}
+            assert record.annotations == {"readOnlyHint": True}
+
     async def test_discover_capabilities_structured_fails(self) -> None:
         from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
@@ -1428,6 +1490,9 @@ class TestHttpAdapterStreamAndDiscover:
         adapter._session_id = "s1"
 
         caps = await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "partial"
+        assert inventory.tools == {"calc": "probe"}
         # Should still get probe-based results
         assert len(caps) >= 1
 

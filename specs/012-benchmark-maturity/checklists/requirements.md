@@ -35,4 +35,4 @@
 - Success criteria such as "at least 60 distinct ATLAS techniques" and "all 14 agent-specific techniques" are quantitative and framework-specific but technology-agnostic (they don't dictate how the mapping is stored or generated).
 - Five user stories (P1×2, P2×2, P3×1) are each independently testable — MITRE ATLAS (US1) and OWASP gap closure (US2) can each land as standalone releases without the others.
 - No [NEEDS CLARIFICATION] markers were introduced. Reasonable defaults were chosen and recorded in the **Assumptions** section — notably ATLAS granularity (technique-level), ATLAS as a static snapshot, defence-evasion as schema + metric only, no UI work in scope.
-- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit.plan`.
+- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit-plan`.

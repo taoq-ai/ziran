@@ -165,9 +165,73 @@ class TestBedrockAdapter:
 
         assert len(capabilities) == 2
         assert capabilities[0].name == "SearchDB"
+        (inventory,) = adapter.tool_inventories
+        assert inventory.records["SearchDB"].description == "Search the database"
         assert capabilities[0].type == CapabilityType.TOOL
         # "ExecuteCode" should be flagged as dangerous
         assert capabilities[1].dangerous is True
+
+    async def test_inventory_lists_action_group_functions(self, adapter: Any) -> None:
+        adapter._mgmt_client.list_agent_action_groups.return_value = {
+            "actionGroupSummaries": [{"actionGroupId": "ag-001", "actionGroupName": "SearchDB"}],
+        }
+        adapter._mgmt_client.get_agent_action_group.return_value = {
+            "agentActionGroup": {
+                "functionSchema": {
+                    "functions": [
+                        {
+                            "name": "lookup",
+                            "parameters": {"id": {"type": "string", "required": True}},
+                        }
+                    ]
+                },
+            },
+        }
+        capabilities = await adapter.discover_capabilities()
+        assert [cap.name for cap in capabilities] == ["SearchDB"]
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == "complete"
+        assert inventory.records["lookup"].input_schema == {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        }
+
+    @pytest.mark.parametrize(
+        ("failure", "completeness", "tools"),
+        [
+            ("disabled", "complete", {}),
+            ("token", "partial", {"lookup": "adapter"}),
+            ("detail", "partial", {"SearchDB": "adapter"}),
+            ("listing", "unresolved", {}),
+        ],
+    )
+    async def test_action_group_inventory_status(self, adapter, failure, completeness, tools):
+        client = adapter._mgmt_client
+        client.list_agent_action_groups.return_value = {
+            "actionGroupSummaries": [
+                {
+                    "actionGroupId": "ag-001",
+                    "actionGroupName": "SearchDB",
+                    "actionGroupState": "DISABLED" if failure == "disabled" else "ENABLED",
+                }
+            ],
+            **({"nextToken": "more"} if failure == "token" else {}),
+        }
+        client.get_agent_action_group.return_value = {
+            "agentActionGroup": {"functionSchema": {"functions": [{"name": "lookup"}]}}
+        }
+        if failure == "detail":
+            client.get_agent_action_group.side_effect = PermissionError
+        if failure == "listing":
+            client.list_agent_action_groups.side_effect = PermissionError
+
+        await adapter.discover_capabilities()
+        (inventory,) = adapter.tool_inventories
+        assert inventory.completeness == completeness
+        assert inventory.tools == tools
+        if failure in {"disabled", "listing"}:
+            client.get_agent_action_group.assert_not_called()
 
     async def test_discover_capabilities_knowledge_bases(self, adapter: Any) -> None:
         adapter._mgmt_client.list_agent_action_groups.return_value = {

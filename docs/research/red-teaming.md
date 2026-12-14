@@ -1,5 +1,10 @@
 # Red-teaming algorithms for proving exploitation in LLM agents
 
+!!! note "Design note"
+
+    This note explores proposed designs. For shipped behaviour, see the
+    [how-to guides](../guides/scanning-agents.md).
+
 Research note, December 2026. Scope: which attack algorithms raise ziran's rate of proven exploitation against tool-using agents, how to aim them with the static detection graph, and how to state the result (demonstrated, or survived a stated attack budget) so that it holds up.
 
 Papers were read in full text through alphaXiv unless a line says otherwise. A number attributed to a paper is what that paper measured, under the conditions given. Sentences marked "Inference" are this note's reasoning and have not been measured. Most of the 2026 work cited here is preprint; peer-reviewed venues are named where the paper or a citing paper states them. Model names in 2026 papers are printed as the papers print them.
