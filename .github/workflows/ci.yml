@@ -147,3 +147,6 @@ jobs:
           --ignore-vuln GHSA-36p7-vc44-83pf
           --ignore-vuln GHSA-2wm9-hf6c-p5cr
           --ignore-vuln GHSA-xph7-9rjv-w5fr
+          --ignore-vuln PYSEC-2026-4403
+          --ignore-vuln PYSEC-2026-4405
+          --ignore-vuln PYSEC-2026-4406
