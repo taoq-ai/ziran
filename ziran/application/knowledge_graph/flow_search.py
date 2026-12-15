@@ -77,14 +77,15 @@ class Endpoint:
     label: FlowLabel
     tier: Tier
     reason: DemotionReason | None
-    parts: tuple[list[_Step], list[_Step], _Step]  # start, middle, use: joined on demand
+    start: list[_Step]  # start, middle and use step: joined on demand
+    middle: list[_Step]
+    use_step: _Step
     judgment: Judgment
     use: Use | None
 
     @property
     def steps(self) -> tuple[_Step, ...]:
-        start, middle, use = self.parts
-        return (*start, *middle, use)
+        return (*self.start, *self.middle, self.use_step)
 
     @property
     def rank(self) -> tuple[bool, int, list[str]]:
@@ -266,8 +267,7 @@ class PolicySearch:
                 break
             middle_tier, middle = found
             self._judge(
-                policy,
-                source,
+                key,
                 sink,
                 sink_info,
                 seed,
@@ -294,8 +294,7 @@ class PolicySearch:
 
     def _judge(
         self,
-        policy: PolicyName,
-        source: Node,
+        key: tuple[PolicyName, Node, Node],
         sink: Node,
         sink_info: Labelled,
         seed: LabelSeed,
@@ -306,6 +305,7 @@ class PolicySearch:
         start: list[_Step],
         middle: list[_Step],
     ) -> None:
+        policy, source, _ = key
         memo: tuple[Any, ...]
         if policy == "disclosure":
             if sink_info.use is None or label.readers.scope == "anyone":
@@ -326,7 +326,6 @@ class PolicySearch:
                 self._judged[memo] = integrity(label, self._open(sink), sink_info.roles)
             weak = label.integrity_strength == "possible"
         judged = self._judged[memo]
-        key = (policy, source, sink)
         if judged.verdict == "not_applicable":
             return
         use = self._fill(sink, judged.port)
@@ -368,7 +367,9 @@ class PolicySearch:
             label,
             tier,
             reason,
-            (start, middle, use),
+            start,
+            middle,
+            use,
             judged,
             sink_info.use,
         )

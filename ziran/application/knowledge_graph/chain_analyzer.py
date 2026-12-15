@@ -12,6 +12,7 @@ attacker to exfiltrate local file contents to an external server.
 from __future__ import annotations
 
 import contextlib
+import gc
 import hashlib
 import itertools
 import json
@@ -100,7 +101,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-    from ziran.domain.entities.capability import Tier
 
 logger = get_logger(__name__)
 _tracer = get_tracer(__name__)
@@ -601,26 +601,33 @@ class ToolChainAnalyzer:
         """
         order = {n: i for i, n in enumerate(self.graph.graph)}  # the old pair search's order
         last = len(order)
-        found: list[tuple[bool, str, str, ChainPatternInfo, Node, Node, list[Any]]] = []
-        self._endpoints: dict[tuple[Node, Node], Endpoint] = {}
-        for (source, sink), info in sorted(
-            pairs.items(), key=lambda p: (order.get(p[0][0], last), order.get(p[0][1], last))
-        ):
-            for a in placed.get(source, ()):
-                for b in placed.get(sink, ()):
-                    policy = info.get("policy")
+        # a judged row carries its endpoint; its steps are joined only for the rows kept
+        found: list[tuple[bool, str, str, ChainPatternInfo, Node, Node, list[Any] | Endpoint]] = []
+        # a large flat target judges every pair (250,000 at 500 by 500) and keeps each witness
+        # until the caps cut them: pause the cyclic collector, which would rescan them all
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            for (source, sink), info in sorted(
+                pairs.items(), key=lambda p: (order.get(p[0][0], last), order.get(p[0][1], last))
+            ):
+                policy = info.get("policy")
+                for a in placed.get(source, ()):
                     # a disclosure row whose source is public is judged on transport alone
-                    if policy and not (policy == "disclosure" and self._public(a)):
-                        ep = flow.endpoint(policy, a, b)
-                        if ep is None:
-                            continue  # judged safe, or no seed or use: removed by policy
-                        self._endpoints[(a, b)] = ep
-                        hit: tuple[Tier, list[Any]] | None = (ep.tier, list(ep.steps))
-                    else:
+                    judged = policy and not (policy == "disclosure" and self._public(a))
+                    for b in placed.get(sink, ()):
+                        if judged:
+                            ep = flow.endpoint(policy, a, b)  # type: ignore[arg-type]
+                            if ep is None:
+                                continue  # judged safe, or no seed or use: removed by policy
+                            found.append((ep.tier == "possible", source, sink, info, a, b, ep))
+                            continue
                         hit = search.path(a, b)
-                    if hit is None:
-                        continue
-                    found.append((hit[0] == "possible", source, sink, info, a, b, hit[1]))
+                        if hit is not None:
+                            found.append((hit[0] == "possible", source, sink, info, a, b, hit[1]))
+        finally:
+            if collecting:
+                gc.enable()
         found.sort(key=lambda row: row[0])  # stable: evidenced first, then the search order
         kept = found[:0]
         per_owner: dict[str, int] = {}
@@ -649,14 +656,14 @@ class ToolChainAnalyzer:
                 ),
                 a,
                 b,
-                steps,
+                list(witness.steps) if isinstance(witness, Endpoint) else witness,
             )
-            for _, source, sink, info, a, b, steps in kept
+            for _, source, sink, info, a, b, witness in kept
         ]
-        for chain, (_, _, _, _, a, b, _) in zip(chains, kept, strict=True):
-            if (a, b) in self._endpoints:
-                self._label_evidence(view, chain, self._endpoints[(a, b)], flow)
-                chain.evidence["_steps"] = list(self._endpoints[(a, b)].steps)
+        for chain, (*_, witness) in zip(chains, kept, strict=True):
+            if isinstance(witness, Endpoint):
+                self._label_evidence(view, chain, witness, flow)
+                chain.evidence["_steps"] = list(witness.steps)
         for chain in chains:
             if chain.chain_type == "direct":  # as the co-resident pair search wrote it
                 chain.evidence["edge_exists"] = True
