@@ -451,3 +451,19 @@ def test_a_fixed_port_has_no_fill_edge_and_stays_on_the_binding() -> None:
 def test_exclusive_branches_make_the_pair_possible() -> None:
     view = _state([edge("s", "w", data_shared=[]), edge("s", "r", data_shared=[])], {"s": []})
     assert pairs(view)[(READ, SEND)] == "possible"
+
+
+def test_export_writes_the_flow_block_only_when_one_exists_and_import_ignores_it() -> None:
+    plain = AttackKnowledgeGraph()
+    plain.add_tool(READ)
+    assert "flow" not in plain.export_state()
+    graph = agents({"a": [READ], "b": [SEND]}, [edge("a", "b", data_shared=[])])
+    state = graph.export_state()
+    assert state["flow"]["version"] == 1
+    assert [h["key"] for h in state["flow"]["handoffs"]] == ["handoff/a/b/0"]
+    assert state["flow"]["handoffs"][0]["reason"] == "control_only"
+    expected = state["flow"]
+    state = {**state, "flow": {"version": 1, "ports": {}, "handoffs": []}}
+    restored = AttackKnowledgeGraph()
+    restored.import_state(state)  # output only: a changed block changes nothing on import
+    assert restored.export_state()["flow"] == expected
