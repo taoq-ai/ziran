@@ -103,7 +103,12 @@ def test_endpoint_caps_mark_the_analysis_incomplete_with_an_exact_count(
     graph = _flat(5)
     capped = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
     assert sum("flow" in c.evidence for c in [*capped.evidenced, *capped.possible]) == 3
-    assert graph.chain_analysis == {"complete": False, "reasons": ["endpoint_cap"], "dropped": 2}
+    assert graph.chain_analysis == {
+        "complete": False,
+        "reasons": ["endpoint_cap"],
+        "dropped": 2,
+        "unknown_remainder": False,
+    }
     assert capped.status == graph.chain_analysis
     assert any(w.startswith("Chain analysis incomplete (endpoint_cap)") for w in capped.warnings)
     monkeypatch.setattr(analyzer_mod, "MAX_ENDPOINTS", 50_000)
@@ -119,7 +124,12 @@ def test_status_is_reset_between_two_runs_on_one_graph(monkeypatch: pytest.Monke
     assert graph.chain_analysis["complete"] is False
     monkeypatch.setattr(analyzer_mod, "MAX_ENDPOINTS", 50_000)
     analysis = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
-    assert graph.chain_analysis == {"complete": True, "reasons": [], "dropped": None}
+    assert graph.chain_analysis == {
+        "complete": True,
+        "reasons": [],
+        "dropped": None,
+        "unknown_remainder": False,
+    }
     assert not any("incomplete" in w for w in analysis.warnings)
 
 

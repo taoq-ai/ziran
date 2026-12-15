@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.knowledge_graph.flow_graph import (
-    MIDDLE,
     Node,
     _edges,
     _reach,
@@ -49,7 +48,7 @@ if TYPE_CHECKING:
     import networkx as nx
 
     from ziran.domain.entities.capability import DataTag, Tier
-    from ziran.domain.entities.chain_fact import DemotionReason
+    from ziran.domain.entities.chain_fact import DemotionReason, FactSource
     from ziran.domain.entities.chain_flow import InPort
 
 MAX_STATES = 250_000  # reached (origin, context) states per analysis
@@ -67,7 +66,7 @@ class Labelled:
     use: Use | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class Endpoint:
     """One judged (source, sink, policy) with its best witness."""
 
@@ -78,13 +77,22 @@ class Endpoint:
     label: FlowLabel
     tier: Tier
     reason: DemotionReason | None
-    steps: tuple[_Step, ...]
+    parts: tuple[list[_Step], list[_Step], _Step]  # start, middle, use: joined on demand
     judgment: Judgment
     use: Use | None
 
     @property
+    def steps(self) -> tuple[_Step, ...]:
+        start, middle, use = self.parts
+        return (*start, *middle, use)
+
+    @property
     def rank(self) -> tuple[bool, int, list[str]]:
-        return self.tier == "possible", len(self.steps), [s.key for s in self.steps]
+        steps = self.steps
+        return self.tier == "possible", len(steps), [s.key for s in steps]
+
+
+_NONE = Labelled()
 
 
 @dataclass
@@ -127,6 +135,248 @@ def _open_ports(binding: Any, ports: tuple[InPort, ...]) -> tuple[InPort, ...]:
     )
 
 
+class PolicySearch:
+    """The search, evaluated on demand per (policy, source, sink) and memoised.
+
+    The analyzer asks only for the pairs it can report (pattern pairs; every pair in typed
+    mode), so a large flat target costs one cheap judgment per asked pair. Contexts reached
+    from a start, the starts of a source and the verdict per (label, sink) are cached.
+    """
+
+    def __init__(
+        self,
+        view: nx.MultiDiGraph,
+        labels: Mapping[Node, Labelled],
+        *,
+        ledger: Ledger | None = None,
+        provenance: Callable[[Node, str], tuple[str | None, int | None]] | None = None,
+        tags: Mapping[str, DataTag] | None = None,
+    ) -> None:
+        self.view = view
+        self.labels = labels
+        self.ledger = ledger
+        self.provenance = provenance
+        self.tags = tags or {}
+        self.result = SearchResult()
+        self.nodes = binding_nodes_of(view)
+        self.by_ctx: dict[Node, list[Node]] = {}
+        for node in self.nodes:
+            self.by_ctx.setdefault(("ctx", node[1]), []).append(node)
+        self._reach: dict[Node, dict[Node, tuple[Tier, list[_Step]]]] = {}
+        self._origins: dict[Node, list[tuple[LabelSeed, FlowLabel, str, Tier, list[_Step]]]] = {}
+        self._fills: dict[Node, dict[str, _Step]] = {}
+        self._invokes: dict[Node, _Step | None] = {}
+        self._ports: dict[Node, tuple[InPort, ...]] = {}
+        self._judged: dict[tuple[Any, ...], Judgment] = {}
+        self._done: set[tuple[PolicyName, Node, Node]] = set()
+        self._states = 0  # reached (origin, context) states
+        self._transitions = 0
+        self.stopped = False
+        self._exposures()
+
+    def reach(self, ctx: Node) -> dict[Node, tuple[Tier, list[_Step]]]:
+        if ctx not in self._reach:
+            self._reach[ctx] = _reach(self.view, ctx)
+            self._transitions += len(self._reach[ctx])
+        return self._reach[ctx]
+
+    def origins(self, source: Node) -> list[tuple[LabelSeed, FlowLabel, str, Tier, list[_Step]]]:
+        """Each (seed, start) of a source: the seed, its label at the start, capacity, tier."""
+        if source not in self._origins:
+            info = self.labels.get(source)
+            rows = []
+            for start in _starts(self.view, source) if info and info.seeds else ():
+                first = _weaker(
+                    *(s.data["strength"] for s in start if s.data["rel"] != "read"),
+                    _state_strength(self.view, start),
+                )
+                tag = _tagged(self.view, start, self.tags)
+                for seed in info.seeds if info else ():
+                    label = seed.label
+                    if tag is not None:
+                        tagged = FlowLabel(
+                            integrity="trusted", readers=principals(*TAG_READERS[tag])
+                        )
+                        label = join(label, tagged)
+                    rows.append((seed, label, _capacity(start), first, start))
+                    self._states += len(self.reach(start[-1].head))
+            self._origins[source] = rows
+        return self._origins[source]
+
+    def _exposures(self) -> None:
+        """Untrusted text out-ports and the contexts they reach (the trigger)."""
+        for source in self.nodes:
+            info = self.labels.get(source)
+            untrusted = [s for s in info.seeds if s.label.integrity == "untrusted"] if info else []
+            if not untrusted:
+                continue
+            strength = untrusted[0].label.integrity_strength
+            for start in _starts(self.view, source):
+                if _capacity(start) != "text":
+                    continue
+                first = _weaker(
+                    *(s.data["strength"] for s in start if s.data["rel"] != "read"),
+                    _state_strength(self.view, start),
+                )
+                for ctx, (tier, _) in self.reach(start[-1].head).items():
+                    self.result.exposures.setdefault(ctx, []).append(
+                        Exposure(
+                            source=start[0].key,
+                            node=start[0].data["node"],
+                            owner=source[1],
+                            strength=_weaker(strength, first, tier),
+                        )
+                    )
+
+    def _fill(self, sink: Node, port: str | None) -> _Step | None:
+        if sink not in self._fills:
+            self._fills[sink] = {
+                s.data["port"]: s for s in _edges(self.view, sink, frozenset({"fill"}), out=False)
+            }
+            found = _edges(self.view, sink, frozenset({"invoke"}), out=False)
+            self._invokes[sink] = found[0] if found else None
+        return self._fills[sink].get(port) if port is not None else self._invokes[sink]
+
+    def _open(self, sink: Node) -> tuple[InPort, ...]:
+        if sink not in self._ports:
+            binding = binding_of(self.view, sink)
+            self._ports[sink] = _open_ports(binding, self.view.nodes[sink]["ports"].inputs)
+        return self._ports[sink]
+
+    def endpoint(self, policy: PolicyName, source: Node, sink: Node) -> Endpoint | None:
+        """The best witness of *policy* from *source* to *sink*, or None (safe, or no path)."""
+        key = (policy, source, sink)
+        if key in self._done or self.stopped:
+            return self.result.endpoints.get(key)
+        self._done.add(key)
+        if source == sink:
+            return None  # a call's response cannot affect its own request
+        target = ("ctx", sink[1])
+        sink_info = self.labels.get(sink, _NONE)
+        for seed, label, capacity, first, start in self.origins(source):
+            found = self.reach(start[-1].head).get(target)
+            if found is None:
+                continue
+            if self._states > MAX_STATES or self._transitions > MAX_TRANSITIONS:
+                self.result.reasons.append(
+                    "state_cap" if self._states > MAX_STATES else "transition_cap"
+                )
+                self.result.unknown_remainder = True
+                self.stopped = True
+                break
+            middle_tier, middle = found
+            self._judge(
+                policy,
+                source,
+                sink,
+                sink_info,
+                seed,
+                label,
+                capacity,
+                first,
+                middle_tier,
+                start,
+                middle,
+            )
+        return self.result.endpoints.get(key)
+
+    def run_all(self) -> SearchResult:
+        """Judge every pair a seed reaches, both policies (typed mode, the benchmark)."""
+        for source in self.nodes:
+            ctxs = sorted(
+                {c for *_, start in self.origins(source) for c in self.reach(start[-1].head)}
+            )
+            for ctx in ctxs:
+                for sink in self.by_ctx.get(ctx, ()):
+                    for policy in POLICIES:
+                        self.endpoint(policy, source, sink)
+        return self.result
+
+    def _judge(
+        self,
+        policy: PolicyName,
+        source: Node,
+        sink: Node,
+        sink_info: Labelled,
+        seed: LabelSeed,
+        label: FlowLabel,
+        capacity: str,
+        first: Tier,
+        middle_tier: Tier,
+        start: list[_Step],
+        middle: list[_Step],
+    ) -> None:
+        memo: tuple[Any, ...]
+        if policy == "disclosure":
+            if sink_info.use is None or label.readers.scope == "anyone":
+                return
+            memo = (policy, label.readers.scope, label.readers.principals, capacity, sink)
+            if memo not in self._judged:
+                self._judged[memo] = disclosure(label, self._open(sink), sink_info.use, capacity)
+            weak = "possible" in (label.readers_strength, sink_info.use.destination.strength)
+        else:
+            if (
+                not sink_info.roles & SINK_ROLES
+                or label.integrity != "untrusted"
+                or capacity != "text"
+            ):
+                return
+            memo = (policy, label.integrity, sink)
+            if memo not in self._judged:
+                self._judged[memo] = integrity(label, self._open(sink), sink_info.roles)
+            weak = label.integrity_strength == "possible"
+        judged = self._judged[memo]
+        key = (policy, source, sink)
+        if judged.verdict == "not_applicable":
+            return
+        use = self._fill(sink, judged.port)
+        if judged.verdict == "safe":
+            self.result.safe.add(key)
+            if judged.fact and self.ledger is not None:
+                binding = binding_of(self.view, sink)
+                file, line = self.provenance(sink, judged.fact) if self.provenance else (None, None)
+                fact_source: FactSource = (
+                    sink_info.use.destination.source
+                    if sink_info.use and judged.fact != "fixed_command"
+                    else "scope"
+                )
+                assumption = self.ledger.add(
+                    judged.fact,
+                    binding,
+                    judged.port,
+                    fact_source,
+                    (start[0].key, use.key if use else sink[2]),
+                    file=file,
+                    line=line,
+                )
+                self.result.assumed.setdefault(key, set()).add(assumption)
+            return
+        if use is None:
+            return  # the use's own edge is gone (a proven deny)
+        weak = (
+            weak
+            or judged.verdict == "possible"
+            or "possible" in (first, middle_tier, use.data["strength"])
+        )
+        tier: Tier = "possible" if weak else "evidenced"
+        reason = (judged.reason or seed.reason) if weak else None
+        found = Endpoint(
+            policy,
+            source,
+            sink,
+            seed,
+            label,
+            tier,
+            reason,
+            (start, middle, use),
+            judged,
+            sink_info.use,
+        )
+        old = self.result.endpoints.get(key)
+        if old is None or found.rank < old.rank:
+            self.result.endpoints[key] = found
+
+
 def search(
     view: nx.MultiDiGraph,
     labels: Mapping[Node, Labelled],
@@ -136,178 +386,4 @@ def search(
     tags: Mapping[str, DataTag] | None = None,
 ) -> SearchResult:
     """Every (policy, source, sink) a seed reaches, with its verdict and best witness."""
-    result = SearchResult()
-    tags = tags or {}
-    nodes = binding_nodes_of(view)
-    by_ctx: dict[Node, list[Node]] = {}
-    for node in nodes:
-        by_ctx.setdefault(("ctx", node[1]), []).append(node)
-    reach_cache: dict[Node, dict[Node, tuple[Tier, list[_Step]]]] = {}
-    fills: dict[Node, dict[str, _Step]] = {}
-    invokes: dict[Node, _Step | None] = {}
-    open_ports: dict[Node, tuple[InPort, ...]] = {}
-    states = transitions = 0
-
-    def reach(ctx: Node) -> dict[Node, tuple[Tier, list[_Step]]]:
-        nonlocal transitions
-        if ctx not in reach_cache:
-            reach_cache[ctx] = _reach(view, ctx)
-            transitions += sum(len(_edges(view, c, MIDDLE)) for c in reach_cache[ctx])
-        return reach_cache[ctx]
-
-    def fill_of(sink: Node, port: str | None) -> _Step | None:
-        if sink not in fills:
-            fills[sink] = {
-                s.data["port"]: s for s in _edges(view, sink, frozenset({"fill"}), out=False)
-            }
-            found = _edges(view, sink, frozenset({"invoke"}), out=False)
-            invokes[sink] = found[0] if found else None
-        return fills[sink].get(port) if port is not None else invokes[sink]
-
-    def ports_of(sink: Node) -> tuple[InPort, ...]:
-        if sink not in open_ports:
-            open_ports[sink] = _open_ports(binding_of(view, sink), view.nodes[sink]["ports"].inputs)
-        return open_ports[sink]
-
-    # trigger: untrusted text out-ports and the contexts they reach
-    for source in nodes:
-        info = labels.get(source)
-        if info is None:
-            continue
-        untrusted = [s for s in info.seeds if s.label.integrity == "untrusted"]
-        if not untrusted:
-            continue
-        strength = _weaker(*(s.label.integrity_strength for s in untrusted[:1]))
-        for start in _starts(view, source):
-            if _capacity(start) != "text":
-                continue
-            first = _weaker(
-                *(s.data["strength"] for s in start if s.data["rel"] != "read"),
-                _state_strength(view, start),
-            )
-            for ctx, (tier, _) in reach(start[-1].head).items():
-                result.exposures.setdefault(ctx, []).append(
-                    Exposure(
-                        source=start[0].key,
-                        node=start[0].data["node"],
-                        owner=source[1],
-                        strength=_weaker(strength, first, tier),
-                    )
-                )
-
-    for source in nodes:
-        info = labels.get(source)
-        if info is None or not info.seeds:
-            continue
-        for start in _starts(view, source):
-            first = _weaker(
-                *(s.data["strength"] for s in start if s.data["rel"] != "read"),
-                _state_strength(view, start),
-            )
-            capacity = _capacity(start)
-            tag = _tagged(view, start, tags)
-            for seed in info.seeds:
-                label = seed.label
-                if tag is not None:
-                    label = join(
-                        label, FlowLabel(integrity="trusted", readers=principals(*TAG_READERS[tag]))
-                    )
-                for ctx, (middle_tier, middle) in reach(start[-1].head).items():
-                    states += 1
-                    if states > MAX_STATES or transitions > MAX_TRANSITIONS:
-                        result.reasons.append(
-                            "state_cap" if states > MAX_STATES else "transition_cap"
-                        )
-                        result.unknown_remainder = True
-                        return result
-                    path_tier = _weaker(first, middle_tier)
-                    for sink in by_ctx.get(ctx, ()):
-                        if sink == source:
-                            continue  # a call's response cannot affect its own request
-                        _judge(
-                            result,
-                            view,
-                            labels[sink] if sink in labels else Labelled(),
-                            source,
-                            sink,
-                            seed,
-                            label,
-                            capacity,
-                            path_tier,
-                            [*start, *middle],
-                            fill_of,
-                            ports_of(sink),
-                            ledger,
-                            provenance,
-                        )
-    return result
-
-
-def _judge(
-    result: SearchResult,
-    view: nx.MultiDiGraph,
-    sink_info: Labelled,
-    source: Node,
-    sink: Node,
-    seed: LabelSeed,
-    label: FlowLabel,
-    capacity: str,
-    path_tier: Tier,
-    steps: list[_Step],
-    fill_of: Callable[[Node, str | None], _Step | None],
-    ports: tuple[InPort, ...],
-    ledger: Ledger | None,
-    provenance: Callable[[Node, str], tuple[str | None, int | None]] | None,
-) -> None:
-    for policy in POLICIES:
-        if policy == "disclosure":
-            if sink_info.use is None or label.readers.scope == "anyone":
-                continue
-            judged = disclosure(label, ports, sink_info.use, capacity)
-            strengths = [label.readers_strength, sink_info.use.destination.strength]
-        else:
-            if (
-                not sink_info.roles & SINK_ROLES
-                or label.integrity != "untrusted"
-                or capacity != "text"
-            ):
-                continue
-            judged = integrity(label, ports, sink_info.roles)
-            strengths = [label.integrity_strength]
-        key = (policy, source, sink)
-        if judged.verdict == "not_applicable":
-            continue
-        use = fill_of(sink, judged.port)
-        if judged.verdict == "safe":
-            result.safe.add(key)
-            if judged.fact and ledger is not None:
-                binding = binding_of(view, sink)
-                file, line = provenance(sink, judged.fact) if provenance else (None, None)
-                assumption = ledger.add(
-                    judged.fact,
-                    binding,
-                    judged.port,
-                    sink_info.use.destination.source
-                    if sink_info.use and judged.fact != "fixed_command"
-                    else "scope",
-                    (steps[0].key, use.key if use else sink[2]),
-                    file=file,
-                    line=line,
-                )
-                result.assumed.setdefault(key, set()).add(assumption)
-            continue
-        if use is None:
-            continue  # the use's own edge is gone (a proven deny)
-        tier = _weaker(
-            path_tier,
-            use.data["strength"],
-            *strengths,
-            "possible" if judged.verdict == "possible" else "evidenced",
-        )
-        reason = judged.reason or seed.reason if tier == "possible" else None
-        found = Endpoint(
-            policy, source, sink, seed, label, tier, reason, (*steps, use), judged, sink_info.use
-        )
-        old = result.endpoints.get(key)
-        if old is None or found.rank < old.rank:
-            result.endpoints[key] = found
+    return PolicySearch(view, labels, ledger=ledger, provenance=provenance, tags=tags).run_all()

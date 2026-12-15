@@ -246,6 +246,26 @@ def label_seeds(
     )
 
 
+def catalogue_seed(seed: LabelSeed) -> LabelSeed:
+    """A fallback dimension of a pattern row's source, made evidenced by the row: the row is
+    catalogue evidence that its source keyword reads data (FR-009). Other rows are kept."""
+    label = seed.label
+    update: dict[str, object] = {}
+    if seed.detail == "fallback":
+        update["integrity_strength"] = "evidenced"
+    if seed.readers_row == "fallback":
+        update["readers_strength"] = "evidenced"
+    if not update:
+        return seed
+    return seed.model_copy(
+        update={
+            "label": label.model_copy(update=update),
+            "source": "catalogue" if seed.detail == "fallback" else seed.source,
+            "reason": None if seed.reason == "fallback_role" else seed.reason,
+        }
+    )
+
+
 # ── Delivery uses and destinations ───────────────────────────────────
 
 

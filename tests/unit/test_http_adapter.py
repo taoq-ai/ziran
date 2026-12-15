@@ -1650,16 +1650,20 @@ class TestFlatChains:
         assert kinds.count("lethal_trifecta") == 1  # spec 088: one per agent, not per pair
         import json
 
-        # Keep the original bound on legacy output, plus a bounded cost per fact and per
-        # flow witness (spec 181): ids are bounded, so neither grows with the names.
-        assert len(result.model_dump_json()) < 12_500_000
+        # Keep the original bound on legacy output, plus a bounded cost per fact, per flow
+        # witness (spec 181) and per label block (spec 182: hop labels, source, destination,
+        # at most three trigger exposures): ids are bounded, so none grows with the names.
+        assert len(result.model_dump_json()) < 18_000_000
         legacy = result.model_dump(mode="json")
         flow_keys = ("flow", "flow_version", "sink_ports", "observed", "chain_key", "inventory")
+        label_keys = ("policy", "source", "destination", "trigger", "assumptions")
         for row in legacy["dangerous_tool_chains"]:
             facts = row["evidence"].pop("facts")
-            assert len(facts) <= 3
+            assert len(facts) <= 5  # role facts, and the two label facts of the source
             flow = {k: row["evidence"].pop(k) for k in flow_keys if k in row["evidence"]}
-            assert len(json.dumps(flow, separators=(",", ":"))) < 2_000
+            assert len(json.dumps(flow, separators=(",", ":"))) < 3_000
+            labels = {k: row["evidence"].pop(k) for k in label_keys if k in row["evidence"]}
+            assert len(json.dumps(labels, separators=(",", ":"))) < 1_500
         assert len(json.dumps(legacy, separators=(",", ":"))) < 5_000_000
 
     async def test_mcp_over_the_cap_warns_in_result_reports_and_ci(

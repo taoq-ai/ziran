@@ -23,7 +23,7 @@ from ziran.application.hybrid.jobs import (
     render_pairs,
 )
 from ziran.application.hybrid.prompts import load
-from ziran.application.static_analysis.claude_code_audit import agent_chains
+from ziran.application.static_analysis.claude_code_audit import agent_analysis
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
 from ziran.infrastructure.llm.base import LLMResponse
 from ziran.infrastructure.llm.replay_client import RecordReplayClient
@@ -53,7 +53,9 @@ def _agent(tools: list[str], system_prompt: str = "You help.") -> ClaudeCodeAgen
 def _unit(tools: list[str], **kw: object) -> PairUnit:
     agent = _agent(tools, **{k: v for k, v in kw.items() if k == "system_prompt"})  # type: ignore[arg-type]
     rest = {k: v for k, v in kw.items() if k != "system_prompt"}
-    return PairUnit(agent, agent_chains(agent, typed=True), **rest)  # type: ignore[arg-type]
+    # both tiers: spec 182 demotes a typed pair whose source has the fallback label to possible
+    found = agent_analysis(agent, typed=True)
+    return PairUnit(agent, found.evidenced + found.possible, **rest)  # type: ignore[arg-type]
 
 
 def _prompt():  # type: ignore[no-untyped-def]

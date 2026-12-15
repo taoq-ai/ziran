@@ -93,6 +93,8 @@ class AnalysisReport:
             "unknown_remainder": False,
         }
     )
+    # spec 182: host-side facts that made a use safe, each with its own provenance
+    chain_assumptions: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def critical_count(self) -> int:

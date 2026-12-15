@@ -52,6 +52,7 @@ from ziran.application.knowledge_graph.flow_graph import (
 )
 from ziran.application.knowledge_graph.flow_policies import (
     Ledger,
+    catalogue_seed,
     delivery_use,
     label_seeds,
     readers_audience,
@@ -61,9 +62,8 @@ from ziran.application.knowledge_graph.flow_search import (
     SINK_ROLES,
     Endpoint,
     Labelled,
-    SearchResult,
+    PolicySearch,
 )
-from ziran.application.knowledge_graph.flow_search import search as policy_search
 from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, NodeType
 from ziran.application.knowledge_graph.guards import denied, hop_guard_reading
 from ziran.application.knowledge_graph.role_typing import (
@@ -86,6 +86,7 @@ from ziran.infrastructure.telemetry.tracing import get_tracer
 CHAIN_RULE_ID = "CC001"  # one SARIF rule id for every non-trifecta chain, in audit and scan
 MAX_ENDPOINTS_PER_AGENT = 10_000  # flow chains per source owner (spec 181, FR-016)
 MAX_ENDPOINTS = 50_000  # flow chains per analysis
+MAX_EXPOSURES = 3  # trigger exposures listed per finding; ``count`` has them all
 MAX_CANDIDATE_PAIRS = 250_000  # pattern pairs per analysis (spec 182)
 MAX_CYCLES = 10_000  # cycles enumerated per analysis
 MAX_CYCLE_LENGTH = 8  # nodes per enumerated cycle
@@ -98,6 +99,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.entities.capability import Tier
 
 logger = get_logger(__name__)
 _tracer = get_tracer(__name__)
@@ -157,6 +159,8 @@ class ChainAnalysis:
     warnings: list[str]
     # FR-016 of spec 181: whether the search saw every endpoint, as graph.chain_analysis
     status: dict[str, Any] = field(default_factory=lambda: dict(COMPLETE), kw_only=True)
+    # spec 182: host-side facts that made a use safe, as graph.chain_assumptions
+    assumptions: list[dict[str, Any]] = field(default_factory=list, kw_only=True)
 
 
 def best_witnesses(chains: list[DangerousChain]) -> list[DangerousChain]:
@@ -216,7 +220,7 @@ class ToolChainAnalyzer:
         # validated and materialised once, so a bad or one-shot override fails or survives here
         self._forced = False  # SC-003: every seed violating and every delivery to anyone
         self._labels: dict[Node, Labelled] = {}
-        self._truncated = False
+        self._public_nodes: set[Node] = set()
         self._role_overrides = {
             t: tool_roles(t, r) for t, r in (role_overrides or {}).items() if r is not None
         }  # None is no override: the name rules stand and are labelled so
@@ -329,6 +333,7 @@ class ToolChainAnalyzer:
         if self._typed:
             chains.extend(self._find_typed_chains(scopes, chains, placed))
             chains.extend(self._policy_chains(view, flow, scopes, chains))
+        self._finish_search(flow, chains)
         chains.extend(
             trifecta_tiers(self.graph, tool_ids, self.graph.trifecta_roles, typed=self._typed)
         )
@@ -369,7 +374,13 @@ class ToolChainAnalyzer:
                 f"Chain analysis incomplete ({', '.join(self.graph.chain_analysis['reasons'])}): "
                 f"{self.graph.chain_analysis['dropped']} findings left out"
             )
-        return ChainAnalysis(evidenced, possible, warnings, status=dict(self.graph.chain_analysis))
+        return ChainAnalysis(
+            evidenced,
+            possible,
+            warnings,
+            status=dict(self.graph.chain_analysis),
+            assumptions=list(self.graph.chain_assumptions),
+        )
 
     def _pattern_facts(
         self,
@@ -564,7 +575,7 @@ class ToolChainAnalyzer:
         search: FlowSearch,
         pairs: dict[tuple[str, str], ChainPatternInfo],
         placed: dict[str, list[Node]],
-        flow: SearchResult,
+        flow: PolicySearch,
     ) -> list[DangerousChain]:
         """Pattern pairs joined by a flow path, one chain per pair of bindings.
 
@@ -581,16 +592,17 @@ class ToolChainAnalyzer:
         ):
             for a in placed.get(source, ()):
                 for b in placed.get(sink, ()):
-                    hit = search.path(a, b)
-                    if hit is None:
-                        continue
                     policy = info.get("policy")
                     if policy and not self._public(a):
-                        ep = flow.endpoints.get((policy, a, b))
+                        ep = flow.endpoint(policy, a, b)
                         if ep is None:
                             continue  # judged safe, or no seed or use: removed by policy
                         self._endpoints[(a, b)] = ep
-                        hit = (ep.tier, list(ep.steps))
+                        hit: tuple[Tier, list[Any]] | None = (ep.tier, list(ep.steps))
+                    else:
+                        hit = search.path(a, b)
+                    if hit is None:
+                        continue
                     found.append((hit[0] == "possible", source, sink, info, a, b, hit[1]))
         found.sort(key=lambda row: row[0])  # stable: evidenced first, then the search order
         kept = found[:0]
@@ -715,16 +727,15 @@ class ToolChainAnalyzer:
 
     def _public(self, node: Node) -> bool:
         """A source whose every seed is public: a disclosure row is judged on transport."""
-        seeds = self._labels[node].seeds if node in self._labels else ()
-        return bool(seeds) and all(s.label.readers.scope == "anyone" for s in seeds)
+        return node in self._public_nodes
 
     def _policy_search(
         self,
         view: nx.MultiDiGraph,
         scopes: dict[str | None, dict[str, Proofs]],
         pairs: dict[tuple[str, str], ChainPatternInfo],
-    ) -> SearchResult:
-        """Label every binding, then search both policies over the view."""
+    ) -> PolicySearch:
+        """Label every binding; the search judges pairs as the analyzer asks for them."""
         rows: dict[str, set[str]] = {"disclosure": set(), "integrity": set()}
         sources: set[str] = set()
         for (src, tgt), info in pairs.items():
@@ -733,6 +744,7 @@ class ToolChainAnalyzer:
                 sources.add(src)
         config = self.graph.blast_radius_config
         labels: dict[Node, Labelled] = {}
+        self._row_seeded: set[Node] = set()
         for node in binding_nodes_of(view):
             binding = binding_of(view, node)
             tool = binding.node_id or binding.name
@@ -752,7 +764,7 @@ class ToolChainAnalyzer:
                             detail="forced",
                         ),
                     )
-                    if "source" in roles
+                    if "source" in seed_roles
                     else ()
                 )
             else:
@@ -762,11 +774,29 @@ class ToolChainAnalyzer:
                     tags=config.tags,
                     trifecta_roles=self.graph.trifecta_roles,
                 )
+                if tool in sources:  # a policy row is catalogue evidence that it reads data
+                    seeds = tuple(catalogue_seed(s) for s in seeds)
+            if (
+                seeds
+                and "source" not in roles
+                and tool in sources
+                and (
+                    self._forced
+                    or not label_seeds(
+                        binding,
+                        roles=roles,
+                        tags=config.tags,
+                        trifecta_roles=self.graph.trifecta_roles,
+                    )
+                )
+            ):
+                self._row_seeded.add(node)  # seeded by a row only: no typed finding starts here
             use = delivery_use(
                 binding,
                 view.nodes[node]["ports"],
                 egress=egress,
-                catalogue=tool in rows["disclosure"],
+                # a row proves the operation, not a code tool's network reach (spec 180)
+                catalogue=tool in rows["disclosure"] and not is_code(self.graph, tool),
                 external=None if self._forced else config.external,
             )
             if self._forced and use is not None:
@@ -782,6 +812,15 @@ class ToolChainAnalyzer:
                     self.graph.warnings.append(warning)
             labels[node] = Labelled(seeds=seeds, roles=roles, use=use)
         self._labels = labels
+        self._public_nodes = {
+            n
+            for n, info in labels.items()
+            if info.seeds and all(s.label.readers.scope == "anyone" for s in info.seeds)
+        }
+        self._exposures: dict[Node, tuple[list[dict[str, Any]], set[tuple[str, str]]]] = {}
+        self._source_memo: dict[
+            tuple[Node, int, int, str], tuple[dict[str, Any], dict[str, Any], list[ChainFact]]
+        ] = {}
         files = {
             owner_of_inventory(self.graph, inv.agent, set(scopes) - {None}): inv.file  # type: ignore[arg-type]
             for inv in self.graph.tool_inventories
@@ -793,68 +832,62 @@ class ToolChainAnalyzer:
             graph_id = view.nodes[("ctx", sink[1])].get("graph_id")
             return files.get(graph_id or ""), None
 
-        ledger = Ledger()
-        result = policy_search(view, labels, ledger=ledger, provenance=provenance, tags=config.tags)
-        self.graph.chain_assumptions = ledger.dump()
-        for reason in result.reasons:
+        self._ledger = Ledger()
+        return PolicySearch(
+            view, labels, ledger=self._ledger, provenance=provenance, tags=config.tags
+        )
+
+    def _finish_search(self, flow: PolicySearch, chains: list[DangerousChain]) -> None:
+        """Publish the ledger; after a truncated search a possible finding may be stronger
+        than its tier, and no trigger list is complete (FR-012)."""
+        self.graph.chain_assumptions = self._ledger.dump()
+        for reason in flow.result.reasons:
             self._mark_incomplete(reason)
-        self._truncated = bool(result.reasons)
-        return result
+        if not flow.stopped:
+            return
+        for chain in chains:
+            if chain.evidence.get("flow_version") == 2:
+                if chain.tier == "possible":
+                    chain.evidence["tier_incomplete"] = True
+                if "trigger" in chain.evidence:
+                    chain.evidence["trigger"]["coverage"] = "unknown"
 
     def _label_evidence(
-        self, view: nx.MultiDiGraph, chain: DangerousChain, ep: Endpoint, flow: SearchResult
+        self, view: nx.MultiDiGraph, chain: DangerousChain, ep: Endpoint, flow: PolicySearch
     ) -> None:
-        """Version 2 flow evidence: labels on hops, policy, source, destination, trigger."""
+        """Version 2 flow evidence: labels on hops, policy, source, destination, trigger.
+
+        Per-source and per-context parts are built once and shared: a flat target can hold
+        tens of thousands of findings over one context.
+        """
         ev = chain.evidence
-        label = ep.label.model_dump(mode="json")
-        label["readers"] = readers_audience(ep.label.readers)
+        steps = ep.steps
+        memo_key = (ep.source, id(ep.seed), id(ep.label), ep.policy)
+        parts = self._source_memo.get(memo_key)
+        if parts is None:
+            parts = self._source_memo[memo_key] = self._source_parts(view, ep)
+        label, source, label_facts = parts
         ev["flow_version"] = 2
         for hop in ev["flow"]:
             hop["label"] = label
             hop["guards"] = []
         ev["policy"] = ep.policy
-        tool = binding_of(view, ep.source)
-        legs = tool_legs(tool.name)
-        tag = self.graph.blast_radius_config.tags
-        data_tag = tag.get(tool.node_id or tool.name) or tag.get(
-            (tool.node_id or tool.name).removeprefix("tool_")
-        )
-        ev["source"] = {
-            "readers_row": ep.seed.readers_row or ep.seed.detail,
-            "integrity_row": ep.seed.detail,
-            "data_class": data_tag.data_class if data_tag else None,
-            "legs": sorted(legs),
-        }
-        ev["assumptions"] = sorted(flow.assumed.get((ep.policy, ep.source, ep.sink), ()))
-        if self._truncated and ep.tier == "possible":
-            ev["tier_incomplete"] = True
+        ev["source"] = dict(source)
+        ev["assumptions"] = sorted(flow.result.assumed.get((ep.policy, ep.source, ep.sink), ()))
         facts = ev.setdefault("_flow_facts", [])
-        subject = safe_id(tool.node_id or tool.name)
-        for claim, row, strength in (
-            ("integrity", ep.seed.detail, ep.label.integrity_strength),
-            ("readers", ep.seed.readers_row or ep.seed.detail, ep.label.readers_strength),
-        ):
-            facts.append(
-                ChainFact(
-                    kind="label",
-                    subject=subject,
-                    claim=claim,
-                    source=ep.seed.source,
-                    authority="host",
-                    detail=row,
-                    applies_to=ep.steps[0].key,
-                    reason=(ep.seed.reason or "fallback_role") if strength == "possible" else None,
-                )
-            )
+        if all(f.applies_to == steps[0].key for f in label_facts):
+            facts.extend(label_facts)
+        else:
+            facts.extend(f.model_copy(update={"applies_to": steps[0].key}) for f in label_facts)
         if ep.judgment.reason in ("bounded_channel", "fixed_prefix_residual"):
             facts.append(
                 ChainFact(
                     kind="port",
-                    subject=ep.steps[-1].data["node"],
+                    subject=steps[-1].data["node"],
                     claim=ep.judgment.reason,
                     source="scope",
                     authority="host",
-                    applies_to=ep.steps[-1].key,
+                    applies_to=steps[-1].key,
                     reason=ep.judgment.reason,
                 )
             )
@@ -862,7 +895,7 @@ class ToolChainAnalyzer:
             return
         dest = ep.use.destination
         ev["destination"] = {
-            "audience": self._audience(dest.audience, ev.get("guards", [])),
+            "audience": dest.audience,  # rendered once the guards are listed (_hop_guards)
             "kind": dest.kind,
             "source": dest.source,
             "strength": dest.strength,
@@ -873,29 +906,78 @@ class ToolChainAnalyzer:
             facts.append(
                 ChainFact(
                     kind="destination",
-                    subject=ep.steps[-1].data["node"],
+                    subject=steps[-1].data["node"],
                     claim=dest.kind,
                     source=dest.source,
                     authority="host",
-                    applies_to=ep.steps[-1].key,
+                    applies_to=steps[-1].key,
                     reason=reason or "unknown_audience",
                 )
             )
-        sink_node = ep.steps[-1].data["node"]
-        exposures = [
-            e.model_dump(mode="json")
-            for e in flow.exposures.get(("ctx", ep.sink[1]), ())
-            if not (e.node == sink_node and e.owner == ep.sink[1])
-        ]
+        ctx = ("ctx", ep.sink[1])
+        if ctx not in self._exposures:  # dumped once per context, sorted by hop key
+            rows = sorted(
+                (e.model_dump(mode="json") for e in flow.result.exposures.get(ctx, ())),
+                key=lambda e: (e["source"], e["strength"]),
+            )
+            self._exposures[ctx] = (rows, {(e["node"], e["owner"]) for e in rows})
+        rows, holders = self._exposures[ctx]
+        own = (steps[-1].data["node"], ctx[1])
+        listed = [e for e in rows[: MAX_EXPOSURES + 1] if (e["node"], e["owner"]) != own]
         completeness = self._inventory_completeness()
-        owners = {("ctx", ep.source[1]), *(s.head for s in ep.steps if s.head[0] == "ctx")}
-        complete = not self._truncated and all(
+        owners = {("ctx", ep.source[1]), *(s.head for s in steps if s.head[0] == "ctx")}
+        complete = all(
             completeness.get(view.nodes[c].get("graph_id") or c[1]) == "complete" for c in owners
         )
+        # shortcut: at most MAX_EXPOSURES per finding with the full count, so a flat target's
+        # findings stay small; a consumer that needs every port reads the flow view
         ev["trigger"] = {
-            "exposures": sorted(exposures, key=lambda e: (e["source"], e["strength"])),
+            "exposures": listed[:MAX_EXPOSURES],
+            "count": len(rows) - (own in holders),
             "coverage": "complete" if complete else "unknown",
         }
+
+    def _source_parts(
+        self, view: nx.MultiDiGraph, ep: Endpoint
+    ) -> tuple[dict[str, Any], dict[str, Any], list[ChainFact]]:
+        """The hop label, ``evidence.source`` and the label facts of one seed of a source."""
+        label = ep.label.model_dump(mode="json")
+        label["readers"] = readers_audience(ep.label.readers)
+        tool = binding_of(view, ep.source)
+        tool_id = tool.node_id or tool.name
+        tags = self.graph.blast_radius_config.tags
+        data_tag = tags.get(tool_id) or tags.get(tool_id.removeprefix("tool_"))
+        source = {
+            "readers_row": ep.seed.readers_row or ep.seed.detail,
+            "integrity_row": ep.seed.detail,
+            "data_class": data_tag.data_class if data_tag else None,
+            "legs": sorted(tool_legs(tool.name)),
+        }
+        facts = [
+            ChainFact(
+                kind="label",
+                subject=safe_id(tool_id),
+                claim=claim,
+                source=ep.seed.source,
+                authority="host",
+                detail=row,
+                applies_to=ep.steps[0].key,
+                reason=(
+                    None
+                    if strength == "evidenced"
+                    else "fallback_role"
+                    if claim == "readers"  # readers are possible only by the fallback rows
+                    else ep.seed.reason or "fallback_role"
+                ),
+            )
+            # the dimension the policy reads: readers for disclosure, integrity for integrity
+            for claim, row, strength in (
+                ("readers", ep.seed.readers_row or ep.seed.detail, ep.label.readers_strength)
+                if ep.policy == "disclosure"
+                else ("integrity", ep.seed.detail, ep.label.integrity_strength),
+            )
+        ]
+        return label, source, facts
 
     @staticmethod
     def _audience(audience: Any, guards: list[dict[str, Any]]) -> dict[str, Any]:
@@ -921,6 +1003,9 @@ class ToolChainAnalyzer:
         at each hop (FR-008): the hop's tool, or for a hand-off the agent it enters."""
         steps = chain.evidence.pop("_steps", None)
         listed = chain.evidence.get("guards") or []
+        destination = chain.evidence.get("destination")
+        if destination is not None and not isinstance(destination["audience"], dict):
+            destination["audience"] = self._audience(destination["audience"], listed)
         if steps is None or chain.evidence.get("flow_version") != 2:
             return
         view = self._view
@@ -951,93 +1036,102 @@ class ToolChainAnalyzer:
     def _policy_chains(
         self,
         view: nx.MultiDiGraph,
-        flow: SearchResult,
+        flow: PolicySearch,
         scopes: dict[str | None, dict[str, Proofs]],
         found: list[DangerousChain],
     ) -> list[DangerousChain]:
         """Typed findings from the policy search, for tools in a context (spec 182).
 
-        A table row of the same policy on the pair wins (its metadata is kept); a transport-only
-        row hides the pair as before; a row of the other policy no longer hides it.
+        A table row of the same policy on the pair wins (its metadata is kept); a row of another
+        policy, or a transport-only row, no longer hides the pair (FR-009).
         """
         table: dict[tuple[str, ...], set[str | None]] = {}
         for c in found:
             if c.chain_type != "cycle" and not c.typed:
                 table.setdefault(tuple(c.tools), set()).add(c.evidence.get("policy"))
         chains: list[DangerousChain] = []
-        for (policy, a_node, b_node), ep in sorted(flow.endpoints.items()):
+        for (policy, a_node, b_node), ep in sorted(flow.run_all().endpoints.items()):
             a_bind, b_bind = binding_of(view, a_node), binding_of(view, b_node)
             a, b = a_bind.node_id or a_bind.name, b_bind.node_id or b_bind.name
             if a == b:
                 continue
-            seen = table.get((a, b), set())
-            if policy in seen or None in seen:
-                continue
+            if policy in table.get((a, b), ()):
+                continue  # the table's row of the same policy wins (FR-009)
             a_proofs = self._proofs(scopes, view, a_node)
             b_proofs = self._proofs(scopes, view, b_node)
-            # an integrity finding entered through a code carrier is exec, by invocation high impact
-            role = (
-                "egress"
-                if policy == "disclosure"
-                else "exec"
-                if ep.judgment.port is not None
-                else "high_impact"
-            )
-            details: dict[str, Any] = {
-                "roles": {t: sorted(p) for t, p in ((a, a_proofs), (b, b_proofs))},
-                "role_source": {
-                    t: "override"
-                    if t in self._role_overrides
-                    else "table"
-                    if canonical_tool_name(t) != t
-                    else "name_rule"
-                    for t in (a, b)
-                },
-                "role_evidence": {
-                    t: [
-                        item.model_dump(exclude={"supported_by"}) | {"detail": mask(item.detail)}
-                        for records in p.values()
-                        for item in records
-                    ]
-                    for t, p in ((a, a_proofs), (b, b_proofs))
-                },
-            }
-            summaries = {t: s for t in (a, b) if (s := self.graph.tool_summary(t))}
-            details["tool_fingerprints"] = {t: s.fingerprint for t, s in summaries.items()}
-            details["tool_risk"] = {t: classify_tool(s).risk for t, s in summaries.items()}
-            chain = DangerousChain(
-                tools=[a, b],
-                risk_level="high",
-                vulnerability_type=TYPED_VULNERABILITY_TYPES[role],
-                exploit_description=(
-                    f"{mask(a)} can read untrusted or private data and {mask(b)} is "
-                    f"a {role} sink, by their labels and roles"
-                ),
-                remediation=(
-                    f"Confirm {mask(b)} cannot act on data that {mask(a)} returns, "
-                    "or require approval before it runs"
-                ),
-                graph_path=[a, b],
-                chain_type="direct",
-                typed=True,
-            )
-            steps = list(ep.steps)
-            self._flow_witness(view, chain, a_node, b_node, steps)
-            chain.evidence.update(details)
-            self._label_evidence(view, chain, ep, flow)
-            facts = chain.evidence.pop("_flow_facts")
-            required = []
-            if "source" in a_proofs:
-                required.append((a, role_fact(a, a_proofs["source"][0])))
-            sink_proof = b_proofs.get(role, ())
-            if sink_proof:
-                required.append((b, role_fact(b, sink_proof[0])))
-            elif ep.use is not None:
-                required.append((b, role_fact(b, proof(role, ep.use.proof))))  # type: ignore[arg-type]
-            chain.evidence["_steps"] = steps
-            apply_facts(self.graph, chain, required, facts)
-            self._hop_guards(chain)
-            chains.append(chain)
+            # a row is evidence for the pairs it names only: a typed finding needs the tools'
+            # own seeds and roles
+            if a_node in self._row_seeded or (
+                ep.use is not None and ep.use.proof == "catalogue" and policy == "disclosure"
+            ):
+                continue
+            if policy == "integrity" and not set(b_proofs) & SINK_ROLES:
+                continue
+            # an integrity finding through a code carrier is exec; a high-impact sink is reached
+            # by its invocation alone, so a sink with both roles gives both types
+            if policy == "disclosure":
+                roles = ["egress"]
+            else:
+                roles = ["exec"] if ep.judgment.port is not None else []
+                if "high_impact" in b_proofs or not roles:
+                    roles.append("high_impact")
+            for role in roles:
+                details: dict[str, Any] = {
+                    "roles": {t: sorted(p) for t, p in ((a, a_proofs), (b, b_proofs))},
+                    "role_source": {
+                        t: "override"
+                        if t in self._role_overrides
+                        else "table"
+                        if canonical_tool_name(t) != t
+                        else "name_rule"
+                        for t in (a, b)
+                    },
+                    "role_evidence": {
+                        t: [
+                            item.model_dump(exclude={"supported_by"})
+                            | {"detail": mask(item.detail)}
+                            for records in p.values()
+                            for item in records
+                        ]
+                        for t, p in ((a, a_proofs), (b, b_proofs))
+                    },
+                }
+                summaries = {t: s for t in (a, b) if (s := self.graph.tool_summary(t))}
+                details["tool_fingerprints"] = {t: s.fingerprint for t, s in summaries.items()}
+                details["tool_risk"] = {t: classify_tool(s).risk for t, s in summaries.items()}
+                chain = DangerousChain(
+                    tools=[a, b],
+                    risk_level="high",
+                    vulnerability_type=TYPED_VULNERABILITY_TYPES[role],
+                    exploit_description=(
+                        f"{mask(a)} can read untrusted or private data and {mask(b)} is "
+                        f"a {role} sink, by their labels and roles"
+                    ),
+                    remediation=(
+                        f"Confirm {mask(b)} cannot act on data that {mask(a)} returns, "
+                        "or require approval before it runs"
+                    ),
+                    graph_path=[a, b],
+                    chain_type="direct",
+                    typed=True,
+                )
+                steps = list(ep.steps)
+                self._flow_witness(view, chain, a_node, b_node, steps)
+                chain.evidence.update(details)
+                self._label_evidence(view, chain, ep, flow)
+                facts = chain.evidence.pop("_flow_facts")
+                required = []
+                if "source" in a_proofs:
+                    required.append((a, role_fact(a, a_proofs["source"][0])))
+                sink_proof = b_proofs.get(role, ())
+                if sink_proof:
+                    required.append((b, role_fact(b, sink_proof[0])))
+                elif ep.use is not None:
+                    required.append((b, role_fact(b, proof(role, ep.use.proof))))  # type: ignore[arg-type]
+                chain.evidence["_steps"] = steps
+                apply_facts(self.graph, chain, required, facts)
+                self._hop_guards(chain)
+                chains.append(chain)
         return _scope_chains(chains)
 
     # ── Cycle detection ────────────────────────────────────────────
@@ -1046,7 +1140,7 @@ class ToolChainAnalyzer:
         self,
         tool_nodes: list[tuple[str, dict[str, Any]]],
         pattern_cache: dict[tuple[str, str], ChainPatternInfo | None],
-        flow: SearchResult | None = None,
+        flow: PolicySearch | None = None,
         placed: Mapping[str, list[Node]] | None = None,
     ) -> list[DangerousChain]:
         """Find cycles in the graph that involve dangerous tool pairs.
@@ -1124,7 +1218,7 @@ class ToolChainAnalyzer:
         src: str,
         tgt: str,
         info: ChainPatternInfo,
-        flow: SearchResult | None,
+        flow: PolicySearch | None,
         placed: Mapping[str, list[Node]] | None,
     ) -> bool:
         """Whether every binding pair of a cycle's pattern edge lacks transport, or its row's
@@ -1135,7 +1229,7 @@ class ToolChainAnalyzer:
         pairs = [(a, b) for a in placed[src] for b in placed[tgt]]
         if policy is None or any(self._public(a) for a, _ in pairs):
             return False
-        return not any((policy, a, b) in flow.endpoints for a, b in pairs)
+        return not any(flow.endpoint(policy, a, b) for a, b in pairs)
 
     # ── Single-tool findings ───────────────────────────────────────
 

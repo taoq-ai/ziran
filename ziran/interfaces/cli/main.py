@@ -1774,6 +1774,7 @@ def audit(
         report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
         report.chain_analysis = cc.chain_analysis
+        report.chain_assumptions = cc.chain_assumptions
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1886,6 +1887,8 @@ def audit(
             doc["warnings"] = report.warnings
         if not report.chain_analysis["complete"]:
             doc["chain_analysis"] = report.chain_analysis
+        if report.chain_assumptions:
+            doc["chain_assumptions"] = report.chain_assumptions
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -1904,12 +1907,30 @@ def audit(
         sys.exit(1)
 
 
+def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:
+    """The assumption ledger as one block (spec 182): each host-side fact that made a flow
+    safe, with its own provenance and the count of uses it covers."""
+    if not assumptions:
+        return
+    lines = []
+    for a in assumptions:
+        where = a.get("file") or "unknown file"
+        if a.get("line"):
+            where += f":{a['line']}"
+        port = f" {a['port']}" if a.get("port") else ""
+        lines.append(
+            term(f"{a['kind']}: {a['tool']}{port} ({where}), covers {a['uses_covered']} use(s)")
+        )
+    console.print(Panel("\n".join(lines), title="Chain assumptions", expand=False))
+
+
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
 
     for warning in report.warnings:
         console.print(term(warning))
+    _display_assumptions(getattr(report, "chain_assumptions", []))
     if not report.findings and not report.possible_findings:
         console.print(
             Panel(

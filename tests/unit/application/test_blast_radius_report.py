@@ -105,7 +105,10 @@ class TestTags:
 
     async def test_external_override_from_config(self) -> None:
         graph = await _flat("read_file", "http_request")
-        graph.blast_radius_config = BlastRadiusConfig(external={"http_request": False})
+        # a secret is readable by the user only, so the tenant's sink still receives it (182)
+        graph.blast_radius_config = BlastRadiusConfig(
+            external={"http_request": False}, tags={"read_file": DataTag(data_class="secret")}
+        )
         _, chains = _build(graph, [_attack(*CALLS)])
         (chain,) = [c for c in chains if c.vulnerability_type == "data_exfiltration"]
         assert chain.blast_radius.demonstrated.egress == [HTTP]
