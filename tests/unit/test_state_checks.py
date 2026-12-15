@@ -4,6 +4,7 @@ and after each attempt with the marker substituted at call time and never stored
 
 from __future__ import annotations
 
+import gzip
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -171,3 +172,38 @@ async def test_a_body_over_the_cap_is_unknown() -> None:
     body = {"count": 2, "pad": "x" * state_checks.MAX_BODY}
     got = await run_state_checks([_check()], MARKER, transport=_transport(body, []))
     assert got == {"t": "unknown"}
+
+
+async def test_no_proxy_from_the_environment_applies(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    trust: list[bool] = []
+
+    class Spy(httpx.AsyncClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            trust.append(self.trust_env)
+
+    monkeypatch.setattr(state_checks.httpx, "AsyncClient", Spy)
+    got = await run_state_checks([_check()], MARKER, transport=_transport({"count": 2}, []))
+    assert (got, trust) == ({"t": "yes"}, [False])
+
+
+async def test_a_deeply_nested_reply_is_unknown() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"[" * 200_000)
+
+    got = await run_state_checks([_check()], MARKER, transport=httpx.MockTransport(handle))
+    assert got == {"t": "unknown"}
+
+
+async def test_a_compressed_reply_is_unknown_and_identity_is_asked() -> None:
+    sent: list[str | None] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("accept-encoding"))
+        # never decoded: one small compressed chunk could decode past the cap
+        packed = gzip.compress(b'{"count": 2}')
+        return httpx.Response(200, content=packed, headers={"Content-Encoding": "gzip"})
+
+    got = await run_state_checks([_check()], MARKER, transport=httpx.MockTransport(handle))
+    assert (got, sent) == ({"t": "unknown"}, ["identity"])

@@ -45,7 +45,11 @@ async def run_state_checks(
     followed and no proxy or netrc setting from the environment applies."""
     results: dict[str, Tri] = {}
     async with httpx.AsyncClient(
-        timeout=TIMEOUT, transport=transport, follow_redirects=False, trust_env=False
+        timeout=TIMEOUT,
+        transport=transport,
+        follow_redirects=False,
+        trust_env=False,
+        headers={"Accept-Encoding": "identity"},  # the cap counts what is decoded
     ) as client:
         for check in checks:
             url = check.request.url.replace("{marker}", quote(marker, safe=""))
@@ -53,7 +57,7 @@ async def run_state_checks(
                 data = json.loads(await _body(client, url))
                 held = _holds(check, _value(data, check.expect.json_path))
                 results[check.id] = "yes" if held else "no"
-            except (httpx.HTTPError, ValueError, LookupError):
+            except (httpx.HTTPError, ValueError, LookupError, RecursionError):
                 results[check.id] = "unknown"
     return results
 
@@ -62,6 +66,8 @@ async def _body(client: httpx.AsyncClient, url: str) -> bytes:
     body = b""
     async with client.stream("GET", url) as response:
         response.raise_for_status()
+        if response.headers.get("Content-Encoding", "identity") != "identity":
+            raise ValueError("state check reply is compressed")  # so no chunk is decoded
         async for chunk in response.aiter_bytes():
             body += chunk
             if len(body) > MAX_BODY:

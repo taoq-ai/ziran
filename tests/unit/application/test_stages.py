@@ -497,6 +497,14 @@ def test_nothing_else_reports_an_observation(evidence: StageEvidence) -> None:
     assert g.flow_observations == ()
 
 
+def test_a_changed_flow_version_joins_nothing() -> None:
+    _, chain = _real()
+    record = record_for(chain, linked())
+    moved = {**chain, "evidence": {**chain["evidence"], "flow_version": 99}}
+    assert observation_hops(record, chain) == (OUT, IN)  # the hop keys still match
+    assert observation_hops(record, moved) == ()
+
+
 def test_middle_hops_are_never_reported() -> None:
     odd = {"tools": ["a", "b"], "vulnerability_type": "data_exfiltration", "evidence": ODD}
     hops = observation_hops(record_for(odd, linked_for("a", "b")), odd)
