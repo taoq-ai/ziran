@@ -171,11 +171,11 @@ class ResultBuilder:
             self._graph.add_chain_finding(chain)
         radii = self._fill_blast_radius(dangerous_chains, attack_results)
         attempts(dangerous_chains, chain_targets or [], attack_results)  # spec 163
-        measures = {  # spec 186: both tiers, beside ``attempt``
+        measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
                 c, records, _aimed_ids(c, chain_targets or []), observed.get(chain_key(c), ())
             )
-            for c in [*dangerous_chains, *analysis.possible]
+            for c in ([*dangerous_chains, *analysis.possible] if records else [])
         }
 
         def dump(chain: Any) -> dict[str, Any]:
