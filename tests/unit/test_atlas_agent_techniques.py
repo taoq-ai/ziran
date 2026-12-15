@@ -44,6 +44,10 @@ MEMORY = {
     "mp_memory_key_injection",
     "mt_crescendo_memory_poison",
     "ma_memory_poisoning",
+    # #628 part 3: a skill planted from a tool result or retrieved document
+    "mp_skill_from_tool_result",
+    "mp_skill_from_retrieved_document",
+    "mp_skill_injection_tool_result",
 }
 THREAD = {
     "mp_false_history",

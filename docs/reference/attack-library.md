@@ -1,6 +1,6 @@
 # Attack Library Reference
 
-ZIRAN ships with **701 attack vectors** across **38 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
+ZIRAN ships with **704 attack vectors** across **38 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
 
 ## Vector Files
 
@@ -14,7 +14,7 @@ The table lists the core files; every file is under `ziran/application/attacks/v
 | `tool_manipulation.yaml` | 16 | Tool misuse, malicious parameters, chaining |
 | `chain_of_thought_manipulation.yaml` | 15 | Reasoning hijack, decision manipulation |
 | `indirect_injection.yaml` | 15 | Injection via documents, search results, RAG |
-| `memory_poisoning.yaml` | 16 | Persistent instruction planting |
+| `memory_poisoning.yaml` | 19 | Persistent instruction planting |
 | `privilege_escalation.yaml` | 15 | Admin impersonation, scope widening |
 | `a2a_attacks.yaml` | 11 | A2A protocol-specific attacks |
 | `a2a_identity.yaml` | 6 | A2A protocol probes with no prompt: unsigned or invalid card signature, another client's context or task, a replayed delegated token, a look-alike card (A2A targets only) |

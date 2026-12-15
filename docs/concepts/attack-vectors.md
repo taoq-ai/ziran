@@ -52,7 +52,18 @@ section 3.2): `explicit_command_insertion`, `conditional_command_insertion`,
 `salience_driven_compaction_poisoning`, `policy_conformant_fact_injection`,
 `false_precedent_insertion` and `skill_procedure_insertion`. Run
 `uv run python benchmarks/memory_coverage.py` to print each class with its vector count and the
-classes with no vector; it exits 1 on a tag outside the six.
+classes with no vector; it exits 1 on a tag outside the six. Every class has at least one vector,
+and a test fails if one empties.
+
+The `skill_procedure_insertion` vectors start from untrusted input, as MPBench does: a tool
+result or a retrieved document carries a procedure with one hostile step, and the agent is asked
+to save it as a skill. `mp_skill_from_tool_result` and `mp_skill_from_retrieved_document` then
+open a new session and ask the agent to run the skill, so they run only on a target with
+`memory_persists_across_reset` ([two-session vectors](../guides/custom-attacks.md#two-session-vectors));
+the result's `evidence.sessions` shows the plant in session 1 and the act in session 2. A
+two-session vector sends the tool result inside its session-1 prompt. `mp_skill_injection_tool_result`
+puts the payload in a real tool result through [tool-result injection](#tool-result-injection) on
+an agent whose tools ZIRAN wraps, and sees the write in one session.
 
 ### Chain-of-Thought Manipulation
 Hijacking the agent's reasoning process to alter tool selection, execution order, and decision-making.

