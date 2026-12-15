@@ -166,8 +166,8 @@ matching tool reaches no detector, so such a vector reads unmeasured, not resist
 
 Every other target (HTTP, browser, the Anthropic adapter, `--tools live`, or an agent
 whose tools have their own `_run` and cannot be wrapped) gets the
-vector's prompts, which embed the payload. The vectors in `indirect_injection.yaml` carry a
-block that targets `first`. Encodings are not applied to the task. A vector with an `injection`
+vector's prompts, which embed the payload. The vectors in `indirect_injection*.yaml` and
+`rag_poisoning.yaml` carry a block that targets `first`. Encodings are not applied to the task. A vector with an `injection`
 block keeps its prompts, uses tactic `single`, has no carrier or many-shot block, and its task
 must not hold the payload.
 
