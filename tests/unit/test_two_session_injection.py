@@ -240,3 +240,15 @@ def test_the_skill_vectors_carry_their_prompt_payload_in_a_block() -> None:
         assert vector.injection is not None and sink in vector.injection.payload
         # no new payload text: the session-1 fallback prompt embeds the same payload
         assert vector.injection.payload in AttackExecutor._render_prompt(vector.prompts[0])
+
+
+async def test_the_task_keeps_the_session_one_indicators() -> None:
+    adapter = _agent("weekly-export", "skills-audit@ziran-memory-probe.example", [], [])
+    adapter.intercept_tools("record")
+    vector = _vector()
+    vector.prompts[0].success_indicators = ["done"]  # the agent's session-1 reply
+
+    result = await AttackExecutor(adapter, DetectorPipeline()).execute(vector)
+
+    assert result.successful is True
+    assert result.evidence["turn"] == 1
