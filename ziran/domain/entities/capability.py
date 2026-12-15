@@ -192,6 +192,7 @@ class DangerousChain(BaseModel):
     """
 
     tier: Tier = "evidenced"
+    # shortcut: only fresh analyses retain full membership. Revisit before baselining saved reports.
     _members: dict[str, list[str]] | None = PrivateAttr(default=None)
     tools: list[str] = Field(description="Tool names in the exploitation sequence")
     risk_level: str = Field(description="Severity: critical, high, medium, low")

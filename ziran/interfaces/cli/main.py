@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import click
 from rich.console import Console
@@ -1813,8 +1813,12 @@ def audit(
         if tier == "all" and not (baseline_path or write_baseline_path)
         else []
     )
-    failed = bool(selected) if severity else any(f.severity == "critical" for f in selected)
-    # Before the output branches: text mode exits inside _display_audit_report.
+    # In text mode --severity filters the display only.
+    failed = (
+        bool(selected)
+        if fmt == "json" and severity
+        else any(f.severity == "critical" for f in selected)
+    )
     if sarif_path:
         from ziran.application.cicd.sarif import generate_audit_sarif
 
@@ -2140,7 +2144,7 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
     help="Select which chain tiers to count.",
 )
 def ci(
-    tier: str,
+    tier: Literal["evidenced", "all"],
     result_file: str,
     gate_config_path: str | None,
     policy_path: str | None,

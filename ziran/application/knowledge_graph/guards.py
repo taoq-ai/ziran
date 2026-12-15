@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from ziran.domain.entities.chain_fact import GuardEffect
 from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
-from ziran.domain.tool_summary import _CODE, _DESTINATIONS
+from ziran.domain.tool_summary import CODE_FIELDS, DESTINATION_FIELDS
 
 _UNSCOPED = GuardScope()
 
@@ -175,8 +175,8 @@ def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | Non
     if guard.kind == "network_allowlist" and role != "egress":
         return None
     if guard.kind == "fixed_argument" and (
-        (role == "egress" and guard.port in _DESTINATIONS)
-        or (role == "exec" and guard.port in _CODE)
+        (role == "egress" and guard.port in DESTINATION_FIELDS)
+        or (role == "exec" and guard.port in CODE_FIELDS)
     ):
         return "restricts"
     return GUARD_EFFECT[guard.kind]

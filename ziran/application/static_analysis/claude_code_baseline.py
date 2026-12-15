@@ -75,10 +75,7 @@ class AuditBaseline(BaseModel):
 MAX_BASELINE_MEMBERS = 1000
 
 
-class BaselineChainV2(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    tools: list[str] = Field(min_length=1)
-    vulnerability_type: str
+class BaselineChainV2(BaselineChain):
     tier: Tier
     member_digest: str | None = None
     members: dict[str, list[str]] | None = None
@@ -116,6 +113,7 @@ def _v2(chain: DangerousChain) -> BaselineChainV2:
     return BaselineChainV2(
         tools=chain.tools,
         vulnerability_type=chain.vulnerability_type,
+        severity=chain.risk_level,
         tier=chain.tier,
         member_digest=chain.evidence.get("member_digest"),
         members=members if complete else None,
@@ -310,23 +308,21 @@ def apply_baseline(
                 and chain.vulnerability_type == "incomplete_inventory"
             ):
                 change = _membership(old, _v2(chain))
-            if change in ("member_removed", "chain_demoted"):
-                narrowed.append(
-                    BaselineNarrowing(
-                        agent=name,
-                        change="member_removed" if change == "member_removed" else "chain_demoted",
-                        tools=chain.tools,
+            match change:
+                case "member_removed" | "chain_demoted" as narrowing:
+                    narrowed.append(
+                        BaselineNarrowing(agent=name, change=narrowing, tools=chain.tools)
                     )
-                )
-            elif change:
-                violations.append(
-                    _violation(
-                        agent,
-                        "BL003",
-                        f"Agent '{name}': new {chain.risk_level} chain {chain.vulnerability_type} via {' -> '.join(chain.tools)} {change}",
-                        tuple(chain.tools),
+                case _ if change:
+                    violations.append(
+                        _violation(
+                            agent,
+                            "BL003",
+                            f"Agent '{name}': new {chain.risk_level} chain "
+                            f"{chain.vulnerability_type} via {' -> '.join(chain.tools)} {change}",
+                            tuple(chain.tools),
+                        )
                     )
-                )
         if entry is None:
             continue
         if entry.tools is not None and tools is not None:

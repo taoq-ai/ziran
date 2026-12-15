@@ -28,7 +28,7 @@ EvidenceSource = Literal[
     "fallback",
     "unknown",
 ]
-_DESTINATIONS = frozenset(
+DESTINATION_FIELDS = frozenset(
     [
         "url",
         "uri",
@@ -45,9 +45,9 @@ _DESTINATIONS = frozenset(
 )
 _PATHS = frozenset({"path", "file", "dir"})
 _CONTENT = frozenset({"content", "contents", "text", "body", "data"})
-_CODE = frozenset({"command", "script", "code", "query", "sql"})
+CODE_FIELDS = frozenset({"command", "script", "code", "query", "sql"})
 # Common prepositions are meaningful as property names, but not as prose matches.
-_DESTINATION_DESCRIPTIONS = _DESTINATIONS - {"to", "cc"}
+_DESTINATION_DESCRIPTIONS = DESTINATION_FIELDS - {"to", "cc"}
 
 
 class RoleEvidence(BaseModel):
@@ -135,10 +135,10 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
         description = field.get("description")
         described = set(tokens(description)) if isinstance(description, str) else set()
         destination = (
-            name.lower() in _DESTINATIONS
+            name.lower() in DESTINATION_FIELDS
             or words & _DESTINATION_DESCRIPTIONS
             or described & _DESTINATION_DESCRIPTIONS
-            or (len(described) == 1 and described <= _DESTINATIONS)
+            or (len(described) == 1 and described <= DESTINATION_FIELDS)
         )
         if destination and _free_string(field):
             evidence.append(
@@ -153,7 +153,7 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
                     confidence=0.7,
                 )
             )
-        if (words | described) & _CODE:
+        if (words | described) & CODE_FIELDS:
             evidence.append(RoleEvidence(role="exec", source="schema", detail=name, confidence=0.7))
     return evidence
 

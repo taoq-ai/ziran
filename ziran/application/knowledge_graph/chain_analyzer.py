@@ -552,11 +552,9 @@ class ToolChainAnalyzer:
 
     def _find_typed_chains(
         self,
-        scopes: dict[str | None, dict[str, Proofs]] | list[tuple[str, dict[str, Any]]],
+        scopes: dict[str | None, dict[str, Proofs]],
         found: list[DangerousChain],
     ) -> list[DangerousChain]:
-        if isinstance(scopes, list):
-            scopes = self._resolve_scopes([t for t, _ in scopes])
         table = {tuple(c.tools) for c in found if c.chain_type != "cycle"}
         sends = {
             tuple(c.tools)

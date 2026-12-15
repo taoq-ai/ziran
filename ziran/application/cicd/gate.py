@@ -16,7 +16,7 @@ Usage::
 from __future__ import annotations
 
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -130,7 +130,7 @@ class QualityGate:
         suppressions: SuppressionFile | None = None,
         *,
         today: date | None = None,
-        tier: str = "evidenced",
+        tier: Literal["evidenced", "all"] = "evidenced",
     ) -> GateResult:
         """Run all quality checks and return the gate outcome.
 
@@ -138,6 +138,8 @@ class QualityGate:
         content hash) are left out of the thresholds; a fingerprint match with a
         different content hash is a regression; expired entries are violations.
         """
+        if tier not in ("evidenced", "all"):
+            raise ValueError("Invalid gate tier")
         violations: list[GateViolation] = []
         weak = below_minimum(result, self.config.min_corroboration)
         findings = [
@@ -350,7 +352,9 @@ class QualityGate:
         return QualityGate._tally(QualityGate._findings(result))
 
     @staticmethod
-    def _findings(result: CampaignResult, tier: str = "evidenced") -> list[GateFinding]:
+    def _findings(
+        result: CampaignResult, tier: Literal["evidenced", "all"] = "evidenced"
+    ) -> list[GateFinding]:
         """Every finding the gate counts: successful attacks, then tool chains."""
         findings: list[GateFinding] = []
         for i, raw in enumerate(result.attack_results):

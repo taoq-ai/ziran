@@ -116,11 +116,9 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
         completeness="unresolved" if unresolved else "complete",
         reason=reason,
         reason_code="wildcard"
-        if agent.tools == ["*"]
+        if agent.tools == ["*"] or (unresolved and not inherited)
         else "inherited"
         if inherited
-        else "wildcard"
-        if unresolved
         else None,
     )
 
