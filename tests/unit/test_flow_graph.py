@@ -415,3 +415,39 @@ def test_view_is_rebuilt_after_every_input_changes() -> None:
 
 def view_out(view, tool: str) -> str:
     return next(d["status"] for u, _, d in view.edges(data=True) if u[0] == "tool" and u[2] == tool)
+
+
+def test_unknown_pattern_row_comes_before_the_carrier_row() -> None:
+    view = agents(
+        {"a": [READ], "b": [SEND]},
+        [edge("a", "b", delegation=DelegationPattern.UNKNOWN, data_shared=[])],
+    ).flow_view()
+    assert [d["reason"] for _, _, d in view.edges(data=True) if d["rel"] == "handoff"] == [
+        "unknown_handoff"
+    ]
+
+
+def test_a_fixed_port_has_no_fill_edge_and_stays_on_the_binding() -> None:
+    graph = flat(READ, SEND)
+    schema = {"type": "object", "properties": {"to": {"type": "string"}, "body": {}}}
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "",
+            {READ: ToolRecord(**HOST), SEND: ToolRecord(**HOST, input_schema=schema)},
+            "complete",
+            "x",
+        ),
+    )
+    graph.add_guards([Guard(kind="fixed_argument", tool=SEND, port="to", source="adapter")])
+    view = graph.flow_view()
+    fills = sorted(
+        k for _, v, k, d in view.edges(keys=True, data=True) if d["rel"] == "fill" and v[2] == SEND
+    )
+    assert fills == [f"in//{SEND}/%2Fbody"]
+    ports = {p.name: p.controllable for p in view.nodes[("tool", "", SEND)]["ports"].inputs}
+    assert ports == {"/body": "yes", "/to": "no"}
+
+
+def test_exclusive_branches_make_the_pair_possible() -> None:
+    view = _state([edge("s", "w", data_shared=[]), edge("s", "r", data_shared=[])], {"s": []})
+    assert pairs(view)[(READ, SEND)] == "possible"

@@ -202,3 +202,36 @@ def test_a_twin_scope_sharing_tool_ids_leaves_scoped_chains_byte_identical() -> 
     alone = build(False)
     assert alone
     assert build(True) == alone
+
+
+def test_a_pair_in_two_owner_scopes_is_scoped_in_both() -> None:
+    from ziran.application.cicd.gate import _composition_node_id
+    from ziran.domain.entities.ci import chain_content_hash
+
+    read, send = "read_file", "send_email"
+    graph = AttackKnowledgeGraph()
+    for t in (read, send):
+        graph.add_capability(t, AgentCapability(id=t, name=t, type=CapabilityType.TOOL))
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[
+                AgentNode(id="a", name="a", capabilities=[read, send]),
+                AgentNode(id="b", name="b", capabilities=[read, send]),
+            ]
+        ),
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    found = [c for c in result.evidenced if c.tools == [read, send] and "flow" in c.evidence]
+    assert sorted(c.evidence["scope"] for c in found) == ["a|a", "b|b"]
+    rows = [c.model_dump(mode="json") for c in found]
+    assert len({_composition_node_id(r) for r in rows}) == 2
+    assert (
+        len(
+            {
+                chain_content_hash(r["tools"], r["risk_level"], scope=r["evidence"]["scope"])
+                for r in rows
+            }
+        )
+        == 2
+    )
