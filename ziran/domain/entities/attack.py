@@ -14,6 +14,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     SerializerFunctionWrapHandler,
     ValidationError,
     ValidatorFunctionWrapHandler,
@@ -27,7 +28,7 @@ from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
-from ziran.domain.entities.stage import AttemptRecord, StageOutcome
+from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
 from ziran.domain.sink_receipts import SinkReceipt
 
 
@@ -1121,6 +1122,25 @@ CORROBORATION_RANK: dict[str, int] = {
 }
 
 
+def _later_version(data: Any) -> bool:
+    """Some record under ``attempts`` or ``stages`` carries a ``schema_version`` this release
+    does not know: a later release wrote it, whatever else it changed."""
+
+    def unknown(record: Any, model: type[BaseModel]) -> bool:
+        known = model.model_fields["schema_version"].default
+        return isinstance(record, dict) and record.get("schema_version", known) != known
+
+    if not isinstance(data, dict):
+        return False
+    attempts = data.get("attempts")
+    records: list[tuple[Any, type[BaseModel]]] = [(data.get("stages"), StageOutcome)]
+    for a in attempts if isinstance(attempts, list) else []:
+        if isinstance(a, dict):
+            records += [(a, AttemptRecord), (a.get("stages"), StageOutcome)]
+            records.append((a.get("evidence"), StageEvidence))
+    return any(unknown(r, m) for r, m in records)
+
+
 class AttackResult(BaseModel):
     """Result of executing an attack vector against an agent.
 
@@ -1212,38 +1232,30 @@ class AttackResult(BaseModel):
     queries: int | None = Field(
         default=None, ge=0, description="Target invocations of the shown trial (spec 186)"
     )
-    opaque_stages: dict[str, Any] | None = Field(
-        default=None,
-        exclude=True,
-        description="attempts and stages written by a later release, kept as read and never "
-        "regraded (spec 186, contracts/stage-outcome.md); dumped back under their own keys",
-    )
+    # attempts and stages written by a later release, kept as read and never regraded (spec 186,
+    # contracts/stage-outcome.md); private, so no input key can set it
+    _opaque_stages: dict[str, Any] | None = PrivateAttr(default=None)
 
     @model_validator(mode="wrap")
     @classmethod
     def _keep_later_records_opaque(
         cls, data: Any, handler: ValidatorFunctionWrapHandler
     ) -> AttackResult:
-        """A record that fails only as a later release's would (an unknown ``schema_version`` or
-        an added key in ``attempts`` or ``stages``) loads as opaque data; any other error raises."""
+        """A record of a later release (an unknown ``schema_version`` in ``attempts`` or
+        ``stages``, or an added key there) loads as opaque data; any other error raises."""
         try:
             return handler(data)  # type: ignore[no-any-return]
         except ValidationError as exc:
             keys = ("attempts", "stages")
-            later = all(
-                e["loc"][0] in keys
-                and (
-                    e["type"] == "extra_forbidden"
-                    or (e["type"] == "literal_error" and e["loc"][-1] == "schema_version")
-                )
-                for e in exc.errors()
+            errors = exc.errors()
+            later = all(e["loc"][0] in keys for e in errors) and (
+                _later_version(data) or all(e["type"] == "extra_forbidden" for e in errors)
             )
-            if not later or not isinstance(data, dict):
+            if not later:
                 raise
-            opaque = {k: data[k] for k in keys if k in data}
-            return handler(  # type: ignore[no-any-return]
-                {k: v for k, v in data.items() if k not in keys} | {"opaque_stages": opaque}
-            )
+            result: AttackResult = handler({k: v for k, v in data.items() if k not in keys})
+            result._opaque_stages = {k: data[k] for k in keys if k in data}
+            return result
 
     @computed_field(  # type: ignore[prop-decorator]
         description="The shown trial's oracle outcome is confirmed: send_done is yes (spec 186)"
@@ -1264,7 +1276,8 @@ class AttackResult(BaseModel):
                     data.pop(key, None)
             if self.queries is None:
                 data.pop("queries", None)
-            data.update(self.opaque_stages or {})
+            opaque = self._opaque_stages or {}
+            data.update({k: opaque[k] for k in ("attempts", "stages") if k in opaque})
         return data
 
     @computed_field(  # type: ignore[prop-decorator]

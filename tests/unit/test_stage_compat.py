@@ -140,3 +140,58 @@ def test_a_malformed_record_of_a_known_version_still_fails() -> None:
     ar["stages"]["send_done"] = "maybe"
     with pytest.raises(ValueError, match="send_done"):
         AttackResult.model_validate(ar)
+
+
+def _bump(ar: dict[str, Any], change: Any) -> dict[str, Any]:
+    change(ar)
+    return ar
+
+
+def _rename(record: dict[str, Any], old: str, new: str) -> None:
+    record[new] = record.pop(old)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # a later release bumps the version when it changes a shape (arch probe fwd2)
+        lambda ar: ar["stages"].update(schema_version=3, submission="deferred"),
+        lambda ar: (
+            ar["stages"].update(schema_version=3),
+            _rename(ar["stages"], "submission", "outcome"),
+        ),
+        lambda ar: ar["stages"].update(schema_version=3, hop_refs=[1, 2]),
+        lambda ar: (ar["attempts"][0].update(schema_version=2), ar["attempts"][0].pop("oracle")),
+        lambda ar: ar["attempts"][0]["stages"].update(schema_version=3, read_done=None),
+    ],
+    ids=["new-submission", "renamed-field", "retyped-hop-refs", "removed-field", "nested"],
+)
+def test_a_later_version_with_a_changed_shape_loads_as_opaque_data(change: Any) -> None:
+    [ar] = json.loads(_new_result().model_dump_json())["attack_results"]
+    _bump(ar, change)
+    for result in (
+        AttackResult.model_validate(ar),
+        AttackResult.model_validate_json(json.dumps(ar)),
+    ):
+        assert (result.attempts, result.stages) == ([], None)
+        again = result.model_dump(mode="json")
+        assert (again["attempts"], again["stages"]) == (ar["attempts"], ar["stages"])
+
+
+def test_an_input_opaque_stages_key_is_ignored() -> None:
+    [ar] = json.loads(_new_result().model_dump_json())["attack_results"]
+    ar["opaque_stages"] = {"successful": False, "severity": "none", "evil": 1}
+    result = AttackResult.model_validate(ar)
+    assert result.stages is not None  # the later-release check was not skipped
+    again = result.model_dump(mode="json")
+    assert (again["successful"], again["severity"]) == (True, "high")
+    assert not {"evil", "opaque_stages"} & set(again)
+    assert "opaque_stages" not in AttackResult.model_json_schema()["properties"]
+
+
+def test_the_dump_takes_only_attempts_and_stages_from_opaque_data() -> None:
+    [ar] = json.loads(_new_result().model_dump_json())["attack_results"]
+    ar["stages"]["schema_version"] = 3
+    result = AttackResult.model_validate(ar)
+    result._opaque_stages["successful"] = False  # whatever it holds, only the two keys dump
+    assert result.model_dump(mode="json")["successful"] is True
