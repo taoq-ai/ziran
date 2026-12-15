@@ -43,16 +43,20 @@ _NOT_BINDINGS = frozenset({CapabilityType.SKILL})
 ContractRow = Literal["no_record", "builtin", "host", "mcp_protocol", "observed_call", "unknown"]
 
 #: Which default a binding gets when no schema, route or table decides (owner decision 1), read
-#: top to bottom: row, then (in-side, out-side) as (status, source, detail). In-side ``None`` is
-#: one remainder port; ``"schema"`` the supplier-side schema rules; ``"keys"`` one port per
-#: observed argument key.
+#: top to bottom: row, then (in-side, out-side) as (status, source, detail). A schema, when the
+#: record has one, decides the in-side first; ``"keys"`` is one port per observed argument key.
 LOOP_CONTRACT: tuple[
     tuple[ContractRow, tuple[PortStatus, str, str], tuple[PortStatus, str, str]], ...
 ] = (
     ("no_record", ("yes", "loop_default", ""), ("yes", "loop_default", "")),
     ("builtin", ("yes", "alias_table", ""), ("yes", "alias_table", "")),
     ("host", ("yes", "loop_default", ""), ("yes", "loop_default", "")),
-    ("mcp_protocol", ("unknown", "unknown", "schema"), ("yes", "loop_default", "mcp_protocol")),
+    # MCP requires an inputSchema: a listed tool without one on its record lost it here
+    (
+        "mcp_protocol",
+        ("yes", "loop_default", "mcp_protocol"),
+        ("yes", "loop_default", "mcp_protocol"),
+    ),
     ("observed_call", ("yes", "observed_call", "keys"), ("unknown", "unknown", "")),
     ("unknown", ("unknown", "unknown", ""), ("unknown", "unknown", "")),
 )
@@ -282,6 +286,7 @@ def _contract_inputs(
             capacity="text",
             source=source,  # type: ignore[arg-type]
             authority=authority(record) if record else "host",
+            detail=detail,
         ),
     )
 

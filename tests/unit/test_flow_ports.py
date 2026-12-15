@@ -89,6 +89,11 @@ def test_observed_argument_keys_give_controllable_ports():
     assert out(ToolRecord(source="trace"), keys=("url",))[0][1] == "unknown"
 
 
+def test_mcp_list_without_a_schema_keeps_the_protocol_default():
+    # MCP requires an inputSchema, so a record without one lost it on the ziran side
+    assert ins(ToolRecord(source="snapshot")) == {"": ("yes", "text", "loop_default")}
+
+
 def test_mcp_list_reads_the_schema_supplier_side_and_returns_results():
     record = ToolRecord(source="mcp_tools_list", input_schema=obj(to=S))
     assert ins(record) == {"/to": ("yes", "text", "schema")}
@@ -118,9 +123,7 @@ def test_builtin_table_needs_the_builtin_mark():
     assert ins(builtin, name="Read")["/limit"] == ("yes", "bounded", "alias_table")
     assert out(builtin, name="Read")[0][3] == "alias_table"
     # a third-party tool called Read gets no built-in ports
-    assert ins(ToolRecord(source="mcp_tools_list"), name="Read") == {
-        "*": ("unknown", "text", "unknown")
-    }
+    assert ins(ToolRecord(source="adapter"), name="Read") == {"*": ("unknown", "text", "unknown")}
 
 
 def test_scoped_shell_rule_fixes_the_command_prefix():
@@ -164,11 +167,8 @@ def test_scoped_shell_rule_fixes_the_command_prefix():
 )
 def test_four_schema_states(schema, state, host, supplier):
     assert ins(ToolRecord(**HOST, input_schema=schema, input_state=state)) == host
-    record = ToolRecord(source="mcp_tools_list", input_schema=schema, input_state=state)
-    if state == "absent":
-        assert ins(record) == supplier
-    else:
-        assert ins(record) == supplier
+    # a remote declaration: supplier-side, no loop contract read
+    assert ins(ToolRecord(source="adapter", input_schema=schema, input_state=state)) == supplier
 
 
 def test_schema_state_tells_the_four_apart():

@@ -38,13 +38,16 @@ class ToolRecord(BaseModel):
     output_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
 
     @classmethod
-    def from_capability(cls, capability: AgentCapability, source: ToolSource) -> ToolRecord:
+    def from_capability(
+        cls, capability: AgentCapability, source: ToolSource, authority: Authority | None = None
+    ) -> ToolRecord:
         return cls(
             source=source,
             description=capability.description,
             input_schema=(capability.parameters or None) if source != "probe" else None,
             output_schema=capability.output_schema,
             annotations=capability.annotations or None,
+            authority=authority,
         )
 
 
@@ -130,11 +133,12 @@ class ToolInventory(BaseModel):
         completeness: Completeness = "complete",
         reason: str = "Framework tool definitions",
         reason_code: ReasonCode | None = None,
+        authority: Authority | None = None,
     ) -> ToolInventory:
         return cls.from_records(
             agent,
             {
-                cap.name: ToolRecord.from_capability(cap, "adapter")
+                cap.name: ToolRecord.from_capability(cap, "adapter", authority)
                 for cap in capabilities
                 if cap.type == "tool"
             },

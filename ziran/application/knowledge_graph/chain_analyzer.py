@@ -39,6 +39,17 @@ from ziran.application.knowledge_graph.chain_patterns import (
     ChainPatternInfo,
     ChainPatternRegistry,
 )
+from ziran.application.knowledge_graph.flow_graph import (
+    MIDDLE,
+    NO_PROVENANCE,
+    FlowSearch,
+    Node,
+    binding_nodes_of,
+    binding_of,
+    observed_summary,
+    to_hop,
+)
+from ziran.application.knowledge_graph.flow_ports import owner_of_inventory
 from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, NodeType
 from ziran.application.knowledge_graph.guards import denied
 from ziran.application.knowledge_graph.role_typing import (
@@ -51,13 +62,15 @@ from ziran.application.knowledge_graph.tool_aliases import (
     canonical_tool_name,
 )
 from ziran.application.knowledge_graph.trifecta import tool_scopes
-from ziran.domain.entities.capability import DangerousChain
+from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.tool_classifier import classify_tool
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
 CHAIN_RULE_ID = "CC001"  # one SARIF rule id for every non-trifecta chain, in audit and scan
+MAX_ENDPOINTS_PER_AGENT = 10_000  # flow chains per source owner (spec 181, FR-016)
+MAX_ENDPOINTS = 50_000  # flow chains per analysis
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -102,13 +115,13 @@ class ChainAnalysis:
 
 
 def best_witnesses(chains: list[DangerousChain]) -> list[DangerousChain]:
-    best: dict[tuple[tuple[str, ...], str, Any], DangerousChain] = {}
+    best: dict[str, DangerousChain] = {}
 
     def rank(c: DangerousChain) -> tuple[bool, int, list[str]]:
         return c.tier == "possible", len(c.graph_path), c.graph_path
 
     for chain in chains:
-        key = tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent")
+        key = chain_key(chain)
         if key not in best or rank(chain) < rank(best[key]):
             best[key] = chain
     return list(best.values())
@@ -197,6 +210,7 @@ class ToolChainAnalyzer:
         co_resident = self.graph.has_co_resident_tools()
         if include_cycles is None:
             include_cycles = not co_resident
+        self.graph.chain_analysis = {"complete": True, "reasons": [], "dropped": None}
         chains: list[DangerousChain] = []
         _chain_span = _tracer.start_span("ziran.chain_analysis")
 
@@ -216,9 +230,25 @@ class ToolChainAnalyzer:
             with contextlib.suppress(nx.NetworkXError):
                 centrality = nx.betweenness_centrality(self.graph.structure_view())
 
-        pairs = self._candidate_pairs(tool_nodes)
-        chains.extend(self._find_direct_chains(tool_nodes, pairs))
-        chains.extend(self._find_indirect_chains(pairs, pattern_cache, max_hops=3))
+        # Tools in a context are searched on the flow view (spec 181); the rest, a graph of
+        # explicit edges, by the direct and indirect search over those edges.
+        view = self.graph.flow_view()
+        placed: dict[str, list[Node]] = {}
+        for node in binding_nodes_of(view):
+            binding = binding_of(view, node)
+            placed.setdefault(binding.node_id or binding.name, []).append(node)
+        listed_only = {
+            binding_of(view, n).name: binding_of(view, n).owner
+            for nodes in placed.values()
+            for n in nodes
+            if binding_of(view, n).analysis_only
+        }
+        pairs = self._candidate_pairs([*tool_nodes, *((t, {}) for t in sorted(listed_only))])
+        legacy = {p: i for p, i in pairs.items() if not (p[0] in placed and p[1] in placed)}
+        chains.extend(self._find_direct_chains(tool_nodes, legacy))
+        chains.extend(self._find_indirect_chains(legacy, pattern_cache, max_hops=3))
+        search = FlowSearch(view)
+        chains.extend(self._find_flow_chains(view, search, pairs, placed))
         if include_cycles:
             chains.extend(self._find_chain_cycles(tool_nodes, pattern_cache))
         chains.extend(self._find_unrestricted_execution(tool_nodes))
@@ -226,6 +256,16 @@ class ToolChainAnalyzer:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
         tool_ids = [tid for tid, _ in tool_nodes]
         scopes = self._resolve_scopes(tool_ids)
+        for name, owner in listed_only.items():
+            scopes.setdefault(owner if owner in self.graph.graph else None, {})[name] = (
+                resolve_roles(
+                    self.graph,
+                    owner,
+                    name,
+                    overrides=self._role_overrides,
+                    network_names={name: name},
+                )
+            )
 
         # A flat graph can reuse the same frozen operation fact in thousands of pairs.
         # Keep the cache local so tool names do not outlive this analysis.
@@ -235,7 +275,7 @@ class ToolChainAnalyzer:
 
         chains = [c for c in chains if self._pattern_facts(c, scopes, catalogue_fact)]
         if self._typed:
-            chains.extend(self._find_typed_chains(scopes, chains))
+            chains.extend(self._find_typed_chains(scopes, chains, search, placed))
         chains.extend(
             trifecta_tiers(self.graph, tool_ids, self.graph.trifecta_roles, typed=self._typed)
         )
@@ -266,13 +306,17 @@ class ToolChainAnalyzer:
         _chain_span.end()
 
         evidenced, possible = split_tiers(unique)
-        return ChainAnalysis(
-            evidenced,
-            possible,
-            [*self.graph.warnings]
-            if self.graph.tool_inventories
-            else [*self.graph.warnings, "Tool inventory coverage unavailable"],
-        )
+        warnings = [*self.graph.warnings]
+        if not self.graph.tool_inventories:
+            warnings.append("Tool inventory coverage unavailable")
+        if view.graph.get("provenance_unavailable") and self.graph.tool_inventories:
+            warnings.append(NO_PROVENANCE)
+        if not self.graph.chain_analysis["complete"]:
+            warnings.append(
+                f"Chain analysis incomplete ({', '.join(self.graph.chain_analysis['reasons'])}): "
+                f"{self.graph.chain_analysis['dropped']} findings left out"
+            )
+        return ChainAnalysis(evidenced, possible, warnings)
 
     def _pattern_facts(
         self,
@@ -281,6 +325,7 @@ class ToolChainAnalyzer:
         catalogue_fact: Callable[[str, str], ChainFact],
     ) -> bool:
         src, tgt = c.evidence.pop("_operations", (c.tools[0], c.tools[-1]))
+        flow = c.evidence.pop("_flow_facts", [])
         # A shared tool can have different network witnesses in different owners.
         owners = [group for group in scopes.values() if tgt in group]
         common = [group for group in owners if src in group]
@@ -304,7 +349,7 @@ class ToolChainAnalyzer:
             required = [(tgt, catalogue_fact(tgt, sink))]
         if src != tgt:
             required.insert(0, (src, catalogue_fact(src, "source")))
-        apply_facts(self.graph, c, required)
+        apply_facts(self.graph, c, required, flow)
         return True
 
     # ── Direct chains ──────────────────────────────────────────────
@@ -349,16 +394,14 @@ class ToolChainAnalyzer:
         The pair rule: the only reader of co-resident edges (spec 086).
         """
         chains: list[DangerousChain] = []
+        structure = self.graph.structure_view()
 
         for source_id, _source_data in tool_nodes:
             for target_id, _target_data in tool_nodes:
                 if source_id == target_id:
                     continue
-                if not self.graph.graph.has_edge(source_id, target_id):
-                    continue
-
                 pattern_info = pairs.get((source_id, target_id))
-                if pattern_info is not None:
+                if pattern_info is not None and structure.has_edge(source_id, target_id):
                     chains.append(
                         DangerousChain(
                             tools=[source_id, target_id],
@@ -388,7 +431,7 @@ class ToolChainAnalyzer:
         structure = self.graph.structure_view()
         for (source_id, target_id), pattern_info in pairs.items():
             # Skip if there's already a direct edge (handled above)
-            if self.graph.graph.has_edge(source_id, target_id):
+            if structure.has_edge(source_id, target_id):
                 continue
 
             # Fast reachability check before expensive path enumeration
@@ -444,6 +487,124 @@ class ToolChainAnalyzer:
                 )
 
         return chains
+
+    # ── Flow chains (spec 181) ─────────────────────────────────────
+
+    def _find_flow_chains(
+        self,
+        view: nx.MultiDiGraph,
+        search: FlowSearch,
+        pairs: dict[tuple[str, str], ChainPatternInfo],
+        placed: dict[str, list[Node]],
+    ) -> list[DangerousChain]:
+        """Pattern pairs joined by a flow path, one chain per pair of bindings.
+
+        Witnesses are found first and chains built only for those the endpoint caps keep,
+        evidenced first (FR-016), so a target with many tools costs a cheap search per pair.
+        """
+        order = {n: i for i, n in enumerate(self.graph.graph)}  # the old pair search's order
+        last = len(order)
+        found: list[tuple[bool, str, str, ChainPatternInfo, Node, Node, list[Any]]] = []
+        for (source, sink), info in sorted(
+            pairs.items(), key=lambda p: (order.get(p[0][0], last), order.get(p[0][1], last))
+        ):
+            for a in placed.get(source, ()):
+                for b in placed.get(sink, ()):
+                    hit = search.path(a, b)
+                    if hit is not None:
+                        found.append((hit[0] == "possible", source, sink, info, a, b, hit[1]))
+        found.sort(key=lambda row: row[0])  # stable: evidenced first, then the search order
+        kept = found[:0]
+        per_owner: dict[str, int] = {}
+        for row in found:
+            owner = row[4][1]
+            if len(kept) < MAX_ENDPOINTS and per_owner.get(owner, 0) < MAX_ENDPOINTS_PER_AGENT:
+                per_owner[owner] = per_owner.get(owner, 0) + 1
+                kept.append(row)
+        if len(kept) < len(found):
+            self.graph.chain_analysis = {
+                "complete": False,
+                "reasons": ["endpoint_cap"],
+                "dropped": len(found) - len(kept),
+            }
+        chains = [
+            self._flow_witness(
+                view,
+                DangerousChain(
+                    tools=[source, sink],
+                    risk_level=info["risk"],
+                    vulnerability_type=info["type"],
+                    exploit_description=info["description"],
+                    remediation=info.get("remediation", ""),
+                ),
+                a,
+                b,
+                steps,
+            )
+            for _, source, sink, info, a, b, steps in kept
+        ]
+        return _scope_chains(chains)
+
+    def _flow_witness(
+        self,
+        view: nx.MultiDiGraph,
+        chain: DangerousChain,
+        source: Node,
+        sink: Node,
+        steps: list[Any],
+    ) -> DangerousChain:
+        """Write the path's graph ids, hops, sink ports and flow facts onto *chain*."""
+        crossing = any(s.data["rel"] in MIDDLE or s.data["rel"] == "write" for s in steps)
+        path = [chain.tools[0]]
+        handed = False
+        for step in steps[:-1]:  # graph ids only: state channels and the agents a hand-off joins
+            if step.data["rel"] == "write":
+                path.append(view.nodes[step.head].get("graph_id"))
+            elif step.data["rel"] in MIDDLE:
+                if not handed:
+                    path.append(view.nodes[step.tail].get("graph_id"))
+                handed = True
+                path.append(view.nodes[step.head].get("graph_id"))
+        path = [chain.tools[0], *(n for n in path[1:] if n is not None), chain.tools[-1]]
+        chain.graph_path = path
+        if crossing:
+            via_state = any(s.data["rel"] == "write" for s in steps)
+            chain.chain_type = "indirect"
+            chain.exploit_description += (
+                f" (via {len(path) - 2} intermediate node(s)"
+                f"{'; possible via shared state' if via_state else ''})"
+            )
+        ctxs = [("ctx", source[1]), *(s.head for s in steps if s.head[0] == "ctx")]
+        agents = list(
+            dict.fromkeys(g for c in ctxs if (g := view.nodes[c].get("graph_id")) is not None)
+        )
+        chain.evidence = {
+            "flow_version": 1,
+            "flow": [to_hop(step).model_dump(mode="json") for step in steps],
+            "sink_ports": [_sink_port(p) for p in view.nodes[sink]["ports"].inputs],
+            "observed": observed_summary(steps),
+            "_owners": (source[1], sink[1]),
+            "_flow_facts": [
+                _flow_fact(step) for step in steps if step.data["strength"] == "possible"
+            ],
+        }
+        if len(agents) > 1:
+            chain.evidence["agents"] = [safe_id(a) for a in agents]
+        completeness = self._inventory_completeness()
+        owners = dict.fromkeys(c[1] for c in ctxs)
+        found = {safe_id(o): completeness[o] for o in owners if o in completeness}
+        if found:
+            chain.evidence["inventory"] = found
+        return chain
+
+    def _inventory_completeness(self) -> dict[str, str]:
+        owners = {
+            n for n, d in self.graph.graph.nodes(data=True) if d.get("node_type") == NodeType.AGENT
+        }
+        return {
+            owner_of_inventory(self.graph, inv.agent, owners): inv.completeness
+            for inv in self.graph.tool_inventories
+        }
 
     # ── Cycle detection ────────────────────────────────────────────
 
@@ -554,7 +715,10 @@ class ToolChainAnalyzer:
         self,
         scopes: dict[str | None, dict[str, Proofs]],
         found: list[DangerousChain],
+        search: FlowSearch | None = None,
+        placed: Mapping[str, list[Node]] | None = None,
     ) -> list[DangerousChain]:
+        """Typed pairs per scope; a pair of tools in a context needs a flow path (spec 181)."""
         table = {tuple(c.tools) for c in found if c.chain_type != "cycle"}
         sends = {
             tuple(c.tools)
@@ -562,7 +726,7 @@ class ToolChainAnalyzer:
             if c.chain_type != "cycle" and re.search("exfil|leak", c.vulnerability_type)
         }
         chains: list[DangerousChain] = []
-        for scoped in scopes.values():
+        for owner, scoped in scopes.items():
             roles = {t: frozenset(r) for t, r in scoped.items()}
             origin = {
                 t: "override"
@@ -600,6 +764,11 @@ class ToolChainAnalyzer:
                         t: fingerprints[t] for t in pair if t in fingerprints
                     }
                     details["tool_risk"] = {t: risk[t] for t in pair if t in risk}
+                    witness = None
+                    if search is not None and placed and a in placed and b in placed:
+                        witness = _scoped_path(search, placed, owner, a, b)
+                        if witness is None:
+                            continue  # in a context, and no flow path joins them
                     for role in sink_roles:
                         if pair in table and not (
                             role == "egress" and is_code(self.graph, b) and pair not in sends
@@ -624,6 +793,11 @@ class ToolChainAnalyzer:
                                 evidence=details.copy(),
                             )
                         )
+                        flow: list[ChainFact] = []
+                        if witness is not None and search is not None:
+                            self._flow_witness(search.view, chains[-1], *witness)
+                            chains[-1].evidence.update(details)
+                            flow = chains[-1].evidence.pop("_flow_facts")
                         apply_facts(
                             self.graph,
                             chains[-1],
@@ -631,7 +805,9 @@ class ToolChainAnalyzer:
                                 (a, role_fact(a, scoped[a]["source"][0])),
                                 (b, role_fact(b, scoped[b][role][0])),
                             ],
+                            flow,
                         )
+        _scope_chains([c for c in chains if "_owners" in c.evidence])
         return chains
 
     # ── Scoring ────────────────────────────────────────────────────
@@ -841,3 +1017,63 @@ class ToolChainAnalyzer:
             apply_facts(self.graph, chain, [(gap, inventory_fact)])
             results.append(chain)
         return results
+
+
+def _flow_fact(step: Any) -> ChainFact:
+    rel = step.data["rel"]
+    return ChainFact(
+        kind="state" if rel in ("write", "read") else "handoff" if rel in MIDDLE else "port",
+        subject=step.data["node"],
+        claim=rel,
+        source=step.data["source"],
+        authority=step.data["authority"],
+        detail=safe_id(str(step.data["port"] or "")),
+        applies_to=step.key,
+        reason=step.data["reason"] or "unknown_port",
+    )
+
+
+def _sink_port(port: Any) -> dict[str, Any]:
+    """One row of ``evidence.sink_ports``: the pointer, and the argument a caller binds by."""
+    argument = None
+    if port.name.startswith("/"):
+        argument = port.name[1:].split("/", 1)[0].replace("~1", "/").replace("~0", "~")[:64]
+    return {
+        "name": port.name[:256],
+        "argument": argument,
+        "kind": port.kind,
+        "controllable": port.controllable,
+        "fixed": port.controllable == "no",
+        "source": port.source,
+    }
+
+
+def _scope_chains(chains: list[DangerousChain]) -> list[DangerousChain]:
+    """Write ``evidence.scope``: owners that differ, or one pair and type in several owners."""
+    owners: dict[tuple[tuple[str, ...], str], set[tuple[str, str]]] = {}
+    for c in chains:
+        owners.setdefault((tuple(c.tools), c.vulnerability_type), set()).add(c.evidence["_owners"])
+    for c in chains:
+        source, sink = c.evidence.pop("_owners")
+        if source != sink or len(owners[(tuple(c.tools), c.vulnerability_type)]) > 1:
+            c.evidence["scope"] = scope_of(source, sink)
+        c.evidence["chain_key"] = chain_key(c)
+    return chains
+
+
+def _scoped_path(
+    search: FlowSearch, placed: Mapping[str, list[Node]], owner: str | None, a: str, b: str
+) -> tuple[Node, Node, list[Any]] | None:
+    """The best flow path from *a* to *b* inside one scope: an agent, or the flat contexts."""
+
+    def mine(node: Node) -> bool:
+        graph_id = search.view.nodes[("ctx", node[1])].get("graph_id")
+        return node[1] == owner if owner is not None else graph_id is None
+
+    best = None
+    for na in filter(mine, placed[a]):
+        for nb in filter(mine, placed[b]):
+            found = search.path(na, nb)
+            if found is not None and (best is None or (found[0], len(found[1])) < best[0]):
+                best = ((found[0], len(found[1])), (na, nb, found[1]))
+    return None if best is None else best[1]

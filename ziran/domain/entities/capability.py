@@ -6,9 +6,11 @@ during reconnaissance and capability mapping phases.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
+from urllib.parse import quote, unquote
 
 from pydantic import (
     BaseModel,
@@ -244,3 +246,43 @@ class DangerousChain(BaseModel):
     def length(self) -> int:
         """Number of tools in the chain."""
         return len(self.tools)
+
+
+def _chain_field(chain: DangerousChain | Mapping[str, Any], name: str) -> Any:
+    return getattr(chain, name) if isinstance(chain, DangerousChain) else chain.get(name)
+
+
+def chain_scope(chain: DangerousChain | Mapping[str, Any]) -> str:
+    """The chain's owner scope (``evidence.scope``), or ``""`` for the single default scope."""
+    evidence = _chain_field(chain, "evidence") or {}
+    scope = evidence.get("scope") if isinstance(evidence, Mapping) else None
+    return scope if isinstance(scope, str) else ""
+
+
+def chain_key(chain: DangerousChain | Mapping[str, Any]) -> str:
+    """The serialised identity of a chain (spec 181): type, source owner, sink owner, tools.
+
+    Each part is percent-encoded and the parts are joined with ``!``, which sorts below every
+    character an encoded part holds, so string order equals the order of the part tuples and a
+    chain with no agent sorts before the same chain in a named agent. Two chains have one key
+    exactly when de-duplication merges them. It reads only the chain, so it works on a dict
+    loaded from JSON and on a result written before spec 181.
+    """
+    evidence = _chain_field(chain, "evidence") or {}
+    scope = chain_scope(chain)
+    if scope:
+        owners = [unquote(part) for part in scope.split("|", 1)]
+    else:
+        agent = evidence.get("agent") if isinstance(evidence, Mapping) else None
+        owners = [str(agent) if agent is not None else ""] * 2
+    parts = [
+        str(_chain_field(chain, "vulnerability_type") or ""),
+        *owners,
+        *(str(t) for t in _chain_field(chain, "tools") or ()),
+    ]
+    return "!".join(quote(part, safe="") for part in parts)
+
+
+def scope_of(source_owner: str, sink_owner: str) -> str:
+    """``evidence.scope`` for a chain from *source_owner* to *sink_owner*."""
+    return f"{quote(source_owner, safe='')}|{quote(sink_owner, safe='')}"

@@ -80,12 +80,14 @@ async def import_adapter_structure(
             id_char_cap=MAX_CO_RESIDENT_ID_CHARS,
         )
         warning = (
-            f"Tool chains between tools of one agent were not analysed: {count} tools with "
+            f"Co-resident links between tools of one agent were not stored: {count} tools with "
             f"{chars} characters of ids is over the cap of {MAX_CO_RESIDENT_TOOLS} tools or "
             f"{MAX_CO_RESIDENT_ID_CHARS} characters of ids"
         )
         if warning not in graph.warnings:
             graph.warnings.append(warning)
+        for s in sets:
+            graph.add_context_set(s)  # the flow search still runs on them (spec 181)
         return topology
     for s in sets:
         graph.add_co_resident_tools(s)
@@ -136,13 +138,26 @@ def import_structure(graph: AttackKnowledgeGraph, topology: MultiAgentTopology) 
         )
 
     edges = 0
+    ordinals: dict[tuple[str, str], int] = {}
     for edge in topology.edges:
         if edge.source_id in agent_ids and edge.target_id in agent_ids:
+            pair = (edge.source_id, edge.target_id)
+            ordinals[pair] = ordinals.get(pair, -1) + 1
             graph.add_delegation_edge(
                 edge.source_id,
                 edge.target_id,
                 delegation_pattern=edge.delegation.value,
-                metadata={"conditional": edge.conditional, "branch_label": edge.branch_label},
+                metadata={
+                    "conditional": edge.conditional,
+                    "branch_label": edge.branch_label,
+                    # the hand-off facts of the flow view (spec 181, FR-009)
+                    "confidence": edge.confidence,
+                    "bidirectional": edge.bidirectional,
+                    "trust_boundary": edge.trust_boundary.value,
+                    "data_shared": list(edge.data_shared),
+                    "via_tool": edge.via_tool,
+                    "ordinal": ordinals[pair],
+                },
             )
             edges += 1
 

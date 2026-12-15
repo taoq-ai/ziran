@@ -26,7 +26,11 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.langchain_adapter import tool_to_capability
+from ziran.infrastructure.adapters.langchain_adapter import (
+    injected_guards,
+    tool_record,
+    tool_to_capability,
+)
 from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -145,7 +149,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             for tool in tool_node.tools_by_name.values():
                 cap = tool_to_capability(tool)
                 capabilities.setdefault(cap.id, cap)
-                records.setdefault(cap.name, ToolRecord.from_capability(cap, "adapter"))
+                records.setdefault(cap.name, tool_record(tool, cap))
 
         result = list(capabilities.values())
         logger.info(
@@ -160,7 +164,12 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
 
     def discover_guards(self) -> list[Guard]:
         """Static interrupt points declared on compiled Pregel graphs."""
-        facts: list[Guard] = []
+        facts: list[Guard] = [
+            g
+            for _, tool_node in self._tool_nodes()
+            for tool in tool_node.tools_by_name.values()
+            for g in injected_guards(tool, source="langgraph")
+        ]
         subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
         graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
         for graph in graphs:

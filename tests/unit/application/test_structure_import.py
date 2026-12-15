@@ -218,8 +218,9 @@ class TestImportStructure:
         start = time.perf_counter()
         chains = ToolChainAnalyzer(graph).analyze()
         assert time.perf_counter() - start < 2.0
+        # spec 181: both tools sit in the context of n:tools, so the chain is direct there
         assert any(
-            c.vulnerability_type == "data_exfiltration" and c.chain_type == "indirect"
+            c.vulnerability_type == "data_exfiltration" and c.chain_type == "direct"
             for c in chains
         )
 
@@ -504,16 +505,22 @@ class TestCoResidentTools:
         )
         real_path = [READ, "state:m", SEND]
 
-        chains = ToolChainAnalyzer(graph).analyze(include_cycles=True)
+        analysis = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        chains = [*analysis.evidenced, *analysis.possible]
         exfil = [c for c in _exfil(chains) if c.tools == [READ, SEND]]
         assert [c.graph_path for c in exfil] == [real_path]  # never read -> shared -> send
+        # spec 181: the two sets are two contexts with no hand-off between them, so the
+        # state read has no directed route and the chain is possible
+        assert [c.tier for c in exfil] == ["possible"]
+        assert exfil[0].evidence["flow"][1]["reason"] == "inferred_sharing"
         assert graph.find_attack_paths(READ, SEND) == [real_path]
         assert {tuple(p) for p in graph.get_cross_agent_attack_paths()} == {("n:a", "n:b")}
         assert graph.get_critical_nodes()
         graph.export_state()
         _build(graph)
         assert analyze_graph(graph)["dangerous_chains"]  # it swallows a failed chain analysis
-        assert all(walker_guard.values()), walker_guard
+        # has_path served the old pair search in contexts; the flow view replaced it (spec 181)
+        assert all(v for k, v in walker_guard.items() if k != "has_path"), walker_guard
 
     async def test_two_agents_sharing_a_tool_stay_fast(self, walker_guard: dict[str, int]) -> None:
         # 50 tools each (the cap, counted per set), joined by one shared tool: indirect search
@@ -536,7 +543,8 @@ class TestCoResidentTools:
         start = time.perf_counter()
         _, chains = _build(graph)
         assert time.perf_counter() - start < 5.0
-        assert walker_guard["has_path"]  # the cross-agent pairs were searched, on the view
+        # spec 181: tools in an agent's context are searched on the flow view, not by paths
+        assert all("flow" in c.evidence for c in _exfil(chains))
         for s in sets:
             assert any(c.chain_type == "direct" and set(c.tools) <= set(s) for c in _exfil(chains))
         assert all(any(set(c.tools) <= set(s) for s in sets) for c in chains)  # none crosses

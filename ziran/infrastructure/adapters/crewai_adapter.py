@@ -190,6 +190,11 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                     source="adapter",
                     description=capabilities[-1].description,
                     input_schema=schema if isinstance(schema, dict) else None,
+                    authority="host",
+                    # a tool whose result is the agent's final answer (spec 181)
+                    output_route="caller"
+                    if getattr(tool, "result_as_answer", False) is True
+                    else "model",
                 )
 
             # Agent roles and goals are skill-type capabilities

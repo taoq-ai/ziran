@@ -210,6 +210,7 @@ class AgentCoreAdapter(BaseAgentAdapter):
                 completeness=completeness,
                 reason=reason,
                 reason_code="registry_unavailable" if completeness != "complete" else None,
+                authority="host",  # tools read from the local app object
             ),
         )
         return capabilities

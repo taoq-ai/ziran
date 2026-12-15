@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ziran.domain.entities.tool_inventory import SchemaState
 from ziran.domain.tool_aliases import canonical_tool_name
 from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, _own_name, tool_roles
 from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, tokens
 
 if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.tool_inventory import SchemaState
 
 EvidenceSource = Literal[
     "name_verb",

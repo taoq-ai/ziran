@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 
 from ziran.domain.entities.attack import CORROBORATION_RANK
+from ziran.domain.entities.capability import chain_scope
 from ziran.domain.entities.ci import (
     FindingCount,
     GateFinding,
@@ -90,7 +91,9 @@ def _composition_node_id(chain: dict[str, Any]) -> str:
     Mirrors ``AttackKnowledgeGraph.add_chain_finding``; pinned by a drift test.
     """
     tools = [str(t) for t in chain.get("tools", [])]
-    return f"composition::{chain.get('vulnerability_type', 'unknown')}::{'->'.join(tools)}"
+    vuln_id = f"composition::{chain.get('vulnerability_type', 'unknown')}::{'->'.join(tools)}"
+    scope = chain_scope(chain)
+    return f"{vuln_id}::@{scope}" if scope else vuln_id
 
 
 class QualityGate:

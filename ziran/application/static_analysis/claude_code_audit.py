@@ -112,7 +112,15 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
         agent=agent.name,
         file=agent.file,
         tools={tool: tools[tool] for tool in allowed},
-        records={tool: ToolRecord(source=tools[tool]) for tool in allowed},
+        records={
+            tool: ToolRecord(
+                source=tools[tool],
+                # the client's own built-ins get the reviewed port table (spec 181)
+                builtin=tool.split("(", 1)[0] in CLAUDE_CODE_BUILTIN_TOOLS,
+                authority="host" if tools[tool] != "snapshot" else None,
+            )
+            for tool in allowed
+        },
         completeness="unresolved" if unresolved else "complete",
         reason=reason,
         reason_code="wildcard"
