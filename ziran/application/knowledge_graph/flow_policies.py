@@ -92,7 +92,9 @@ ROWS = (
     "fallback",
     "gap",
 )
-_OWN_REMOTE = re.compile(r"git\s+push\s+origin(?::\*|\s.*)?")
+# plain refspec tokens only: a shell metacharacter (; & | < > $ ` newline) or a flag could run
+# or redirect something besides the push to origin
+_OWN_REMOTE = re.compile(r"git[ \t]+push[ \t]+origin(?::\*|(?:[ \t]+[\w.:/^~+*@][\w.:/^~+*@-]*)*)")
 _GIT_PUSH = re.compile(r"git\s+push\b.*")
 USER = principals("user")
 WORKSPACE = principals("user", "tenant", "repo")

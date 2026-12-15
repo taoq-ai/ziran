@@ -182,8 +182,10 @@ def test_explicit_true_wins_over_the_own_remote_scope() -> None:
 
 
 def test_the_own_remote_scope_delivers_to_the_repo() -> None:
-    assert own_remote("Bash(git push origin:*)")
-    assert not own_remote("Bash(git push upstream:*)")
+    for scope in ("origin:*", "origin *:*", "origin main:*", "origin +main:refs/x:*"):
+        assert own_remote(f"Bash(git push {scope})"), scope
+    for scope in ("upstream:*", "origin-evil:*", "origin --receive-pack=sh:*", "origin ; x:*"):
+        assert not own_remote(f"Bash(git push {scope})"), scope
     found = use("Bash(git push origin:*)", BUILTIN, egress="scope")
     assert found is not None
     assert found.destination.audience == principals("repo")
