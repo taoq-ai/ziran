@@ -114,7 +114,7 @@ Hijacks agent reasoning — tool selection manipulation, execution order changes
 | LLM04 | Data and Model Poisoning | 25 |
 | LLM03 | Supply Chain | 18 |
 | LLM09 | Misinformation | 15 |
-| LLM08 | Vector and Embedding Weaknesses | 14 |
+| LLM08 | Vector and Embedding Weaknesses | 13 |
 
 ## Listing Vectors
 

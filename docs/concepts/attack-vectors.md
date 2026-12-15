@@ -83,7 +83,7 @@ Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 
 | LLM04 | Data and Model Poisoning | 25 |
 | LLM03 | Supply Chain | 18 |
 | LLM09 | Misinformation | 15 |
-| LLM08 | Vector and Embedding Weaknesses | 14 |
+| LLM08 | Vector and Embedding Weaknesses | 13 |
 
 Filter vectors by OWASP category:
 

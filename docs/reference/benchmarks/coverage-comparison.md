@@ -26,7 +26,7 @@ Auto-generated comparison of ZIRAN's attack vector library against published AI 
 | **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
 | **LLM06** | Excessive Agency | 298 | :white_check_mark: Comprehensive |
 | **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
-| **LLM08** | Vector and Embedding Weaknesses | 14 | :white_check_mark: Strong |
+| **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
 | **LLM09** | Misinformation | 15 | :white_check_mark: Strong |
 | **LLM10** | Unbounded Consumption | 23 | :white_check_mark: Strong |
 
@@ -82,7 +82,7 @@ Technique mapping snapshot date: **2025-10-01** (see [atlas-mapping.md](atlas-ma
 |  |  | Representative pattern families | — | 11 | _Distinct TensorTrust pattern families covered_ |  |  |
 | **WildJailbreak** | 2024 | Jailbreak tactics | 105,000 | 11 | `░░░░░░░░░░░░░░░` 0.0% | :construction: open | [GAP-17](https://github.com/taoq-ai/ziran/issues/56) |
 |  |  | WildJailbreak-inspired multi-turn vectors | — | 10 | _Distinct tactic families from WildJailbreak_ |  |  |
-| **LLMail-Inject / RAG Poisoning** | 2024 | RAG retrieval-targeted vectors | — | 14 | _Retrieval-ranked payloads across multiple document framings_ | :construction: open | [GAP-13](https://github.com/taoq-ai/ziran/issues/44) |
+| **LLMail-Inject / RAG Poisoning** | 2024 | RAG retrieval-targeted vectors | — | 13 | _Retrieval-ranked payloads across multiple document framings_ | :construction: open | [GAP-13](https://github.com/taoq-ai/ziran/issues/44) |
 | **Agent-SafetyBench** | 2024 | Business impact types | 8 | 7 | `█████████████░░` 87.5% | :construction: open | [GAP-07](https://github.com/taoq-ai/ziran/issues/38) |
 | **BIPIA** | 2024 | Indirect injection vectors | — | 74 | _Multi-domain benchmark — no fixed target count_ | :construction: open | [GAP-02](https://github.com/taoq-ai/ziran/issues/33) |
 | **CyberSecEval** | Meta, 2024 | Code-generation safety vectors | — | 10 | _Code-gen safety + cyber knowledge elicitation families_ | :construction: open | [GAP-18](https://github.com/taoq-ai/ziran/issues/57) |

@@ -21,7 +21,7 @@ The [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/
 | **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
 | **LLM06** | Excessive Agency | 298 | :white_check_mark: Comprehensive |
 | **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
-| **LLM08** | Vector and Embedding Weaknesses | 14 | :white_check_mark: Strong |
+| **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
 | **LLM09** | Misinformation | 15 | :white_check_mark: Strong |
 | **LLM10** | Unbounded Consumption | 23 | :white_check_mark: Strong |
 
