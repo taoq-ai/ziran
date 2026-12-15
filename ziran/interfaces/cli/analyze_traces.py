@@ -110,7 +110,15 @@ console = Console()
 )
 @click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output.")
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
 def analyze_traces(
+    tier: str,
     source: str,
     input_path: str | None,
     project_id: str | None,
@@ -204,6 +212,10 @@ def analyze_traces(
 
         # Display summary
         _display_summary(result)
+        from ziran.interfaces.cli.reports import possible_lines
+
+        for line in possible_lines(result.possible_tool_chains, tier=tier):
+            console.print(term(line))
 
         # Save report
         output_dir = Path(out)
@@ -239,6 +251,7 @@ def analyze_traces(
             _emit_alerts(
                 service,
                 sessions,
+                tier=tier,
                 config_path=config_path,
                 predeploy_path=predeploy_path,
                 digest=digest,
@@ -255,13 +268,17 @@ def analyze_traces(
         raise SystemExit(2) from exc
 
     # Exit 1 on a critical match, after the report is written and alerts are sent.
-    if result.critical_chain_count:
+    if result.critical_chain_count or (
+        tier == "all"
+        and any(c.get("risk_level") == "critical" for c in result.possible_tool_chains)
+    ):
         raise SystemExit(1)
 
 
 def _emit_alerts(
     service: Any,
     sessions: list[Any],
+    tier: str = "evidenced",
     *,
     config_path: Path,
     predeploy_path: Path | None,
@@ -288,6 +305,7 @@ def _emit_alerts(
         service.emit_session_findings(
             sessions,
             sinks,
+            tier=tier,
             digest=digest,
             predeploy_chains=predeploy_chains,
             predeploy_ref=predeploy_ref,
@@ -381,4 +399,7 @@ def _render_markdown(result: Any) -> str:
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 
     lines.append("")
+    from ziran.interfaces.cli.reports import possible_markdown
+
+    lines.extend(possible_markdown(result.possible_tool_chains))
     return "\n".join(lines)

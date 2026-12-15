@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.campaign.evasion import compute_evasion_rate
-from ziran.application.knowledge_graph.blast_radius import blast_radius, called_tools
+from ziran.application.knowledge_graph.blast_radius import (
+    BlastRadiusCache,
+    blast_radius,
+    called_tools,
+)
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.domain.entities.capability import ChainStatus
 from ziran.domain.entities.phase import (
@@ -23,6 +27,7 @@ from ziran.domain.entities.phase import (
     PhaseResult,
     compute_resilience,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory
 
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.scan_cache import ScanCache
@@ -83,11 +88,36 @@ class ResultBuilder:
                 inventory.model_copy(
                     update={
                         "completeness": "partial",
+                        "reason_code": "refresh_failed",
                         "reason": f"{inventory.reason}. Tool inventory refresh failed ({error_type})",
                     }
                 )
                 for inventory in previous_inventories
             )
+            if not previous_inventories:
+                adapter.tool_inventories = (
+                    ToolInventory.from_records(
+                        self._adapter_name,
+                        {},
+                        "unresolved",
+                        "Tool inventory refresh failed",
+                        reason_code="refresh_failed",
+                    ),
+                )
+        else:
+            if adapter.tool_inventories != previous_inventories:
+                names = {
+                    s.name
+                    if (s := self._graph.tool_summary(t))
+                    else t.removeprefix("tool_").removeprefix("probe_")
+                    for t in self._graph.graph
+                }
+                adapter.tool_inventories = tuple(
+                    inv.model_copy(update={"reason_code": "refresh_changed"})
+                    if inv.tools.keys() - names
+                    else inv
+                    for inv in adapter.tool_inventories
+                )
         self._graph.tool_inventories = adapter.tool_inventories
 
     def build(
@@ -123,7 +153,8 @@ class ResultBuilder:
         # edges) BEFORE attack-path enumeration, so a composition is reachable
         # as a finding — not just a side-list entry.
         chain_analyzer = ToolChainAnalyzer(self._graph, typed=self._typed_chains)
-        dangerous_chains = chain_analyzer.analyze()
+        analysis = chain_analyzer.analyze_tiers()
+        dangerous_chains = analysis.evidenced
         for chain in dangerous_chains:
             self._graph.add_chain_finding(chain)
         radii = self._fill_blast_radius(dangerous_chains, attack_results)
@@ -169,7 +200,11 @@ class ResultBuilder:
         ]
         if unmeasured:  # no reply measured these vectors (spec 082); absent when none
             metadata[UNMEASURED_METADATA_KEY] = unmeasured
-        warnings = [*self._graph.warnings, *self._unreached_tags_warning(radii)]
+        warnings = list(
+            dict.fromkeys(
+                [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+            )
+        )
         if warnings:  # analysis the scan skipped (spec 086); absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
 
@@ -196,6 +231,9 @@ class ResultBuilder:
                 or critical_chain_count > 0
             ),
             attack_results=serialized_results,
+            possible_tool_chains=[
+                c.model_dump(mode="json", exclude={"blast_radius"}) for c in analysis.possible
+            ],
             dangerous_tool_chains=[
                 c.model_dump(mode="json", exclude={"blast_radius"}) for c in dangerous_chains
             ],
@@ -252,11 +290,13 @@ class ResultBuilder:
         for chain in chains:
             if chain.tools:
                 starts.setdefault(chain.tools[-1], [chain.tools[-1]]).extend(chain.tools[:-1])
+        cache = BlastRadiusCache()
         radii = {
             last: blast_radius(
                 self._graph,
                 tools,
                 called=called,
+                cache=cache,
                 external=config.external,
                 tags=config.tags,
                 typed=self._typed_chains,

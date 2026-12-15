@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import click
 from rich.console import Console
@@ -472,7 +472,15 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="With --exploit-scope: accept --tools live (real tools and sources run). The report "
     "lists the override.",
 )
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
 def scan(
+    tier: str,
     framework: str | None,
     agent_path: str | None,
     target: str | None,
@@ -976,7 +984,7 @@ def scan(
         result.metadata["exploitation"] = exploitation
 
     # Display results
-    _display_results(result)
+    _display_results(result, tier=tier)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
             f"[yellow]Budget reached; checkpoint kept in {output_dir}. "
@@ -1643,7 +1651,15 @@ def _display_policy_verdict(verdict: Any) -> None:
 @click.option(
     "--user-settings", is_flag=True, help="Include ~/.claude/settings.json in Claude Code audits."
 )
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
 def audit(
+    tier: str,
     path: str,
     severity: str | None,
     fmt: str,
@@ -1686,10 +1702,10 @@ def audit(
     )
     from ziran.application.static_analysis.claude_code_audit import audit_claude_code
     from ziran.application.static_analysis.claude_code_baseline import (
-        AuditBaseline,
         BaselineNarrowing,
         apply_baseline,
         build_baseline,
+        read_baseline,
     )
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
@@ -1742,6 +1758,8 @@ def audit(
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
+        report.possible_findings.extend(cc.possible_findings)
+        report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
 
     narrowed: list[BaselineNarrowing] | None = None
@@ -1749,7 +1767,7 @@ def audit(
         if not scan.agents_detected:
             raise click.UsageError("no Claude Code agent definitions found under PATH")
         if write_baseline_path:
-            baseline = build_baseline(scan, trifecta_roles, guards=guards)
+            baseline = build_baseline(scan, trifecta_roles, guards=guards, tier=tier)
             try:
                 Path(write_baseline_path).write_text(
                     baseline.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -1764,9 +1782,7 @@ def audit(
             )
         else:
             try:
-                baseline = AuditBaseline.model_validate_json(
-                    Path(cast("str", baseline_path)).read_bytes()
-                )
+                baseline = read_baseline(Path(cast("str", baseline_path)).read_bytes())
             except OSError as exc:
                 raise click.BadParameter(
                     f"cannot read file ({exc.strerror})", param_hint="--baseline"
@@ -1779,7 +1795,7 @@ def audit(
                     f"invalid baseline at {loc}: {err['msg']}", param_hint="--baseline"
                 ) from None
         report.findings, narrowed = apply_baseline(
-            report.findings, scan, baseline, trifecta_roles, guards=guards
+            report.findings, scan, baseline, trifecta_roles, guards=guards, tier=tier
         )
 
     # Filter by severity if requested
@@ -1788,13 +1804,30 @@ def audit(
         min_level = severity_order[severity]
         report.findings = [f for f in report.findings if severity_order[f.severity] <= min_level]
 
-    # Before the output branches: text mode exits inside _display_audit_report.
+        report.possible_findings = [
+            f for f in report.possible_findings if severity_order[f.severity] <= min_level
+        ]
+
+    selected = report.findings + (
+        report.possible_findings
+        if tier == "all" and not (baseline_path or write_baseline_path)
+        else []
+    )
+    # In text mode --severity filters the display only.
+    failed = (
+        bool(selected)
+        if fmt == "json" and severity
+        else any(f.severity == "critical" for f in selected)
+    )
     if sarif_path:
         from ziran.application.cicd.sarif import generate_audit_sarif
 
         try:
             Path(sarif_path).write_text(
-                json.dumps(generate_audit_sarif(report.findings), indent=2) + "\n",
+                json.dumps(
+                    generate_audit_sarif(report.findings + report.possible_findings), indent=2
+                )
+                + "\n",
                 encoding="utf-8",
             )
         except OSError as exc:
@@ -1806,7 +1839,8 @@ def audit(
     if fmt == "json":
         # Explicit keys only: `context` holds the matched source line and may contain a secret.
         rows: list[dict[str, Any]] = []
-        for f in report.findings:
+        possible_rows: list[dict[str, Any]] = []
+        for f in report.findings + report.possible_findings:
             row: dict[str, Any] = {
                 "rule": f.check_id,
                 "severity": f.severity,
@@ -1816,14 +1850,24 @@ def audit(
             }
             if scan.detected:
                 row |= {"agent": f.agent, "tools": list(f.tools)}
-            if f.guards:
+            if f.vulnerability_type:
+                row.update(
+                    tier=f.tier, vulnerability_type=f.vulnerability_type, evidence=dict(f.evidence)
+                )
+            elif f.guards:
                 row["evidence"] = {
                     "guards": [g.model_dump(mode="json", exclude_none=True) for g in f.guards]
                 }
             if f.atlas:
                 row["atlas"] = list(f.atlas)
-            rows.append(row)
-        doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
+            (possible_rows if f.tier == "possible" else rows).append(row)
+        doc: dict[str, Any] = {
+            "files_analyzed": report.files_analyzed,
+            "findings": rows,
+            "possible_findings": possible_rows,
+        }
+        if report.warnings:
+            doc["warnings"] = report.warnings
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -1831,21 +1875,24 @@ def audit(
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
         click.echo(json.dumps(doc, indent=2))
-        failed = bool(report.findings) if severity else not report.passed
         sys.exit(1 if failed else 0)
 
     if narrowed:
         lines = [term(f"{n.agent}: {n.change} {' -> '.join(n.tools)}".rstrip()) for n in narrowed]
         lines.append("Re-record with --write-baseline to lock in the narrowing.")
         console.print(Panel("\n".join(lines), title="Baseline narrowed", expand=False))
-    _display_audit_report(report)
+    _display_audit_report(report, tier=tier)
+    if failed:
+        sys.exit(1)
 
 
-def _display_audit_report(report: Any) -> None:
+def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
 
-    if not report.findings:
+    for warning in report.warnings:
+        console.print(term(warning))
+    if not report.findings and not report.possible_findings:
         console.print(
             Panel(
                 "[bold green]No issues found[/bold green]",
@@ -1888,6 +1935,10 @@ def _display_audit_report(report: Any) -> None:
         if f.line_number:
             loc += f":{f.line_number}"
         message = f.message
+        if f.check_id == "SA007":
+            for gap in report.possible_findings:
+                if gap.agent == f.agent and gap.vulnerability_type == "incomplete_inventory":
+                    message += "\n  CC001 possible " + gap.tools[0]
         if f.guards:
             message += "\nGuards: " + ", ".join(
                 f"{g.kind} ({g.rule or g.source})" for g in f.guards
@@ -1900,6 +1951,16 @@ def _display_audit_report(report: Any) -> None:
         )
 
     console.print(findings_table)
+    from ziran.interfaces.cli.reports import possible_lines
+
+    for line in possible_lines(
+        [
+            dict(tools=f.tools, risk_level=f.severity, vulnerability_type=f.vulnerability_type)
+            for f in report.possible_findings
+        ],
+        tier=tier,
+    ):
+        console.print(term(line))
 
     # Recommendations
     recs = {f.check_id: f.recommendation for f in report.findings if f.recommendation}
@@ -2075,7 +2136,15 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
     is_flag=True,
     help="Include payload and reply previews and raw attack evidence in SARIF.",
 )
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
 def ci(
+    tier: Literal["evidenced", "all"],
     result_file: str,
     gate_config_path: str | None,
     policy_path: str | None,
@@ -2175,7 +2244,7 @@ def ci(
             sys.exit(1)
 
     # 3. Evaluate
-    gate_result = gate.evaluate(result, suppressions)
+    gate_result = gate.evaluate(result, suppressions, tier=tier)
 
     # 4. Console output (always shown)
     _display_gate_result(gate_result)
@@ -2575,7 +2644,7 @@ def _load_defence_profile(path: str | None) -> DefenceProfile | None:
     return DefenceProfile.model_validate(raw)
 
 
-def _display_results(result: CampaignResult) -> None:
+def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None:
     """Display campaign results in the terminal with Rich formatting.
 
     Args:
@@ -2789,6 +2858,11 @@ def _display_results(result: CampaignResult) -> None:
                 f"\n  [dim]...and {len(result.dangerous_tool_chains) - 10} more chains[/dim]"
             )
         console.print()
+
+    from ziran.interfaces.cli.reports import possible_lines
+
+    for line in possible_lines(result.possible_tool_chains, tier=tier):
+        console.print(term(line))
 
 
 def _exploitation_start(

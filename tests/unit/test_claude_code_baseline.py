@@ -231,3 +231,61 @@ class TestApplyBaseline:
         findings, narrowed = _apply(scan, baseline)
         assert [f.tools for f in _rules(findings, "BL001")] == [("Bash(npm test:*)",)]
         assert _narrow("builder", "tool_removed", ["Bash"]) in narrowed
+
+
+@pytest.mark.unit
+def test_tier_baseline():
+    from ziran.domain.entities.guard import Guard
+
+    scan = _scan(_agent("a", "Read, WebFetch"))
+    guards = (Guard(kind="network_allowlist", tool="WebFetch", source="operator"),)
+    one = build_baseline(scan)
+    two = build_baseline(scan, tier="all", guards=guards)
+    assert two.version == 2 and one.version == 1
+    assert [c.severity for c in two.agents["a"].chains] == [
+        c.severity for c in one.agents["a"].chains
+    ]
+    assert _rules(apply_baseline([], scan, two)[0], "BL003")
+    assert any(
+        n.change == "chain_demoted"
+        for n in apply_baseline([], scan, one, tier="all", guards=guards)[1]
+    )
+    scan = _scan(_agent("a", None))
+    two = build_baseline(scan, tier="all")
+    gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    assert gap.severity == "medium"
+    assert gap.members
+    gap.members["sources"][0] = "replacement"
+    assert _rules(apply_baseline([], scan, two, tier="all")[0], "BL003")
+    assert not _rules(apply_baseline([], scan, two)[0], "BL003")
+
+
+@pytest.mark.unit
+def test_membership_bounds_and_removal(monkeypatch):
+    from ziran.application.static_analysis import claude_code_baseline as baseline
+
+    scan = _scan(_agent("a", None))
+    one = build_baseline(scan)
+    raw = one.model_dump_json(indent=2)
+    assert baseline.read_baseline(raw.encode()).model_dump_json(indent=2) == raw
+    added, _ = apply_baseline([], scan, one, tier="all")
+    assert any("version 2" in row.message for row in added)
+    two = build_baseline(scan, tier="all")
+    gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    gap.members["sources"].append("obsolete")
+    rows, changes = apply_baseline([], scan, two, tier="all")
+    assert not rows and [n.change for n in changes] == ["member_removed"]
+    monkeypatch.setattr(baseline, "MAX_BASELINE_MEMBERS", 1)
+    large = build_baseline(scan, tier="all")
+    gap = next(c for c in large.agents["a"].chains if c.member_digest)
+    assert gap.members is None and not gap.members_complete
+    assert not apply_baseline([], scan, large, tier="all")[0]
+    gap.member_digest = "changed"
+    assert "not comparable" in apply_baseline([], scan, large, tier="all")[0][0].message
+
+
+@pytest.mark.unit
+def test_explicit_wildcard_reason() -> None:
+    from ziran.application.static_analysis.claude_code_audit import agent_inventory
+
+    assert agent_inventory(_agent("a", "*")).reason_code == "wildcard"

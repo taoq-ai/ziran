@@ -16,6 +16,7 @@ from ziran.application.alerting.dispatch import dispatch
 from ziran.application.knowledge_graph.chain_analyzer import (
     ToolChainAnalyzer,
 )
+from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.guards import denied
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
@@ -142,7 +143,8 @@ class AnalyzerService:
             chains = self._analyze_session(session)
             all_chains.extend(chains)
 
-        aggregated = self._aggregate_chains(all_chains)
+        evidenced, possible = split_tiers(all_chains)
+        aggregated = self._aggregate_chains(evidenced)
 
         campaign_id = f"trace-{uuid.uuid4().hex[:12]}"
         total_vulns = len(aggregated)
@@ -166,7 +168,9 @@ class AnalyzerService:
             campaign_id=campaign_id,
             target_agent="trace-analysis",
             tool_inventories=[
-                ToolInventory.from_records(agent, records, "partial", _TRACE_REASON)
+                ToolInventory.from_records(
+                    agent, records, "partial", _TRACE_REASON, reason_code="trace"
+                )
                 for agent, records in tools_by_agent.items()
             ],
             phases_executed=[phase_result],
@@ -174,6 +178,9 @@ class AnalyzerService:
             critical_paths=[c.graph_path for c in aggregated],
             final_trust_score=1.0,
             success=has_critical,
+            possible_tool_chains=[
+                c.model_dump(exclude={"blast_radius"}) for c in self._aggregate_chains(possible)
+            ],
             dangerous_tool_chains=[c.model_dump(exclude={"blast_radius"}) for c in aggregated],
             critical_chain_count=sum(1 for c in aggregated if c.is_critical),
             source="trace-analysis",
@@ -188,6 +195,7 @@ class AnalyzerService:
         source: Path | str,
         sinks: list[SinkBinding],
         *,
+        tier: str = "evidenced",
         digest: bool = False,
         predeploy_chains: list[dict[str, Any]] | None = None,
         predeploy_ref: str | None = None,
@@ -204,6 +212,7 @@ class AnalyzerService:
         return await self.emit_session_findings(
             sessions,
             sinks,
+            tier=tier,
             digest=digest,
             predeploy_chains=predeploy_chains,
             predeploy_ref=predeploy_ref,
@@ -214,6 +223,7 @@ class AnalyzerService:
         sessions: list[TraceSession],
         sinks: list[SinkBinding],
         *,
+        tier: str = "evidenced",
         digest: bool = False,
         predeploy_chains: list[dict[str, Any]] | None = None,
         predeploy_ref: str | None = None,
@@ -222,6 +232,8 @@ class AnalyzerService:
         findings: list[AlertableFinding] = []
         for session in sessions:
             for chain in self._analyze_session(session):
+                if chain.tier == "possible" and tier != "all":
+                    continue
                 matched = match_predeploy(chain, predeploy_chains) if predeploy_chains else None
                 findings.append(
                     chain_to_alertable(chain, session, matched=matched, predeploy_ref=predeploy_ref)
@@ -260,7 +272,8 @@ class AnalyzerService:
                 )
             prev = call
 
-        chains = ToolChainAnalyzer(graph, typed=self._typed_chains).analyze()
+        analysis = ToolChainAnalyzer(graph, typed=self._typed_chains).analyze_tiers()
+        chains = analysis.evidenced + analysis.possible
         if self._typed_chains:
             first: dict[str, int] = {}
             last: dict[str, int] = {}

@@ -12,42 +12,55 @@ attacker to exfiltrate local file contents to an external server.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
 from ziran.application.hybrid.mask import mask
+from ziran.application.knowledge_graph.blast_radius import MAX_LISTED
+from ziran.application.knowledge_graph.chain_evidence import (
+    Proofs,
+    apply_facts,
+    is_code,
+    proof,
+    reduce_facts,
+    resolve_roles,
+    role_fact,
+    safe_id,
+    split_tiers,
+    trifecta_tiers,
+)
 from ziran.application.knowledge_graph.chain_patterns import (
     ChainPatternInfo,
     ChainPatternRegistry,
 )
 from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, NodeType
-from ziran.application.knowledge_graph.guards import denied, guard_matches
+from ziran.application.knowledge_graph.guards import denied
 from ziran.application.knowledge_graph.role_typing import (
     SINKS,
     TYPED_VULNERABILITY_TYPES,
-    chain_roles,
-    has_network_tool,
-    keyword_roles,
     tool_roles,
 )
 from ziran.application.knowledge_graph.tool_aliases import (
-    CLIENT_ALIASES,
     UNRESTRICTED_EXEC_TOOLS,
     canonical_tool_name,
-    shell_command,
 )
-from ziran.application.knowledge_graph.trifecta import find_trifectas, tool_scopes
+from ziran.application.knowledge_graph.trifecta import tool_scopes
 from ziran.domain.entities.capability import DangerousChain
+from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.tool_classifier import classify_tool
-from ziran.domain.tool_summary import EvidenceSource, RoleEvidence
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
 CHAIN_RULE_ID = "CC001"  # one SARIF rule id for every non-trifecta chain, in audit and scan
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -79,6 +92,26 @@ _CHAIN_TYPE_MULTIPLIERS: dict[str, float] = {
     "indirect": 0.8,
     "cycle": 0.9,
 }
+
+
+@dataclass
+class ChainAnalysis:
+    evidenced: list[DangerousChain]
+    possible: list[DangerousChain]
+    warnings: list[str]
+
+
+def best_witnesses(chains: list[DangerousChain]) -> list[DangerousChain]:
+    best: dict[tuple[tuple[str, ...], str, Any], DangerousChain] = {}
+
+    def rank(c: DangerousChain) -> tuple[bool, int, list[str]]:
+        return c.tier == "possible", len(c.graph_path), c.graph_path
+
+    for chain in chains:
+        key = tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent")
+        if key not in best or rank(chain) < rank(best[key]):
+            best[key] = chain
+    return list(best.values())
 
 
 class ToolChainAnalyzer:
@@ -136,6 +169,14 @@ class ToolChainAnalyzer:
     # ── Public API ─────────────────────────────────────────────────
 
     def analyze(self, *, include_cycles: bool | None = None) -> list[DangerousChain]:
+        return self.analyze_tiers(include_cycles=include_cycles).evidenced
+
+    def analyze_tiers(
+        self,
+        *,
+        include_cycles: bool | None = None,
+        scoring_feed: Callable[[tuple[str, ...], str, str], None] | None = None,
+    ) -> ChainAnalysis:
         """Run full chain analysis and return all dangerous chains found.
 
         Steps:
@@ -151,7 +192,7 @@ class ToolChainAnalyzer:
             6. De-duplicate, score, and sort by risk.
 
         Returns:
-            Sorted list of :class:`DangerousChain` objects (highest risk first).
+            Both lists of chains in descending risk order, with coverage warnings.
         """
         co_resident = self.graph.has_co_resident_tools()
         if include_cycles is None:
@@ -183,34 +224,30 @@ class ToolChainAnalyzer:
         chains.extend(self._find_unrestricted_execution(tool_nodes))
         if blocked:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
-        if self._typed:
-            chains.extend(self._find_typed_chains(tool_nodes, chains))
         tool_ids = [tid for tid, _ in tool_nodes]
+        scopes = self._resolve_scopes(tool_ids)
+
+        # A flat graph can reuse the same frozen operation fact in thousands of pairs.
+        # Keep the cache local so tool names do not outlive this analysis.
+        @cache
+        def catalogue_fact(tool: str, role: str) -> ChainFact:
+            return role_fact(tool, proof(role, "catalogue"))
+
+        code_tool = cache(partial(is_code, self.graph))
+        chains = [c for c in chains if self._pattern_facts(c, scopes, catalogue_fact, code_tool)]
+        if self._typed:
+            chains.extend(self._find_typed_chains(scopes, chains))
         chains.extend(
-            find_trifectas(self.graph, tool_ids, self.graph.trifecta_roles, typed=self._typed)
+            trifecta_tiers(self.graph, tool_ids, self.graph.trifecta_roles, typed=self._typed)
         )
+        if scoring_feed:
+            for chain in best_witnesses(chains):
+                scoring_feed(tuple(chain.tools), chain.vulnerability_type, chain.tier)
+        chains.extend(self._inventory_chains(scopes, scoring_feed))
+        unique = best_witnesses(chains)
+        for chain in unique:
+            chain.risk_score = self._calculate_risk_score(chain, centrality)
 
-        # Deduplicate by (tools tuple, vulnerability_type, agent): two agents with one
-        # trifecta keep a finding each
-        seen: set[tuple[tuple[str, ...], str, Any]] = set()
-        unique: list[DangerousChain] = []
-        for chain in chains:
-            if guards:
-                path = set(chain.graph_path) | set(chain.tools)
-                applicable = [
-                    g.model_dump(mode="json", exclude_none=True)
-                    for g in guards
-                    if any(guard_matches(g, n) for n in path)
-                ]
-                if applicable:
-                    chain.evidence["guards"] = applicable
-            key = (tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
-            if key not in seen:
-                seen.add(key)
-                chain.risk_score = self._calculate_risk_score(chain, centrality)
-                unique.append(chain)
-
-        # Sort by risk score descending, then by risk_level severity
         risk_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
         unique.sort(key=lambda c: (-c.risk_score, risk_order.get(c.risk_level, 4)))
 
@@ -229,7 +266,48 @@ class ToolChainAnalyzer:
         )
         _chain_span.end()
 
-        return unique
+        evidenced, possible = split_tiers(unique)
+        return ChainAnalysis(
+            evidenced,
+            possible,
+            [*self.graph.warnings]
+            if self.graph.tool_inventories
+            else [*self.graph.warnings, "Tool inventory coverage unavailable"],
+        )
+
+    def _pattern_facts(
+        self,
+        c: DangerousChain,
+        scopes: dict[str | None, dict[str, Proofs]],
+        catalogue_fact: Callable[[str, str], ChainFact],
+        code_tool: Callable[[str], bool],
+    ) -> bool:
+        src, tgt = c.evidence.pop("_operations", (c.tools[0], c.tools[-1]))
+        # A shared tool can have different network witnesses in different owners.
+        owners = [group for group in scopes.values() if tgt in group]
+        common = [group for group in owners if src in group]
+        candidates = [group[tgt] for group in common or owners]
+        roles = candidates[0]
+        exfil = re.search("exfil|leak", c.vulnerability_type)
+        sink = (
+            "egress"
+            if exfil or ("egress" in roles and "exec" not in roles)
+            else "exec"
+            if "exec" in roles or c.vulnerability_type.endswith("_rce")
+            else "high_impact"
+        )
+        if exfil and code_tool(tgt):
+            proofs = [role_fact(tgt, r["egress"][0]) for r in candidates if "egress" in r]
+            if not proofs:
+                return False
+            _, [strongest] = reduce_facts([proofs])
+            required = [(tgt, strongest)]
+        else:
+            required = [(tgt, catalogue_fact(tgt, sink))]
+        if src != tgt:
+            required.insert(0, (src, catalogue_fact(src, "source")))
+        apply_facts(self.graph, c, required)
+        return True
 
     # ── Direct chains ──────────────────────────────────────────────
 
@@ -245,20 +323,19 @@ class ToolChainAnalyzer:
         tool_lower = {tid: canonical_tool_name(tid).lower() for tid in tool_ids}
         tool_kw = {tid: self._to_keywords(canonical_tool_name(tid)) for tid in tool_ids}
 
+        # Several catalogue entries use the same operation on either side.
+        @cache
+        def matches(pattern: str) -> list[str]:
+            return [
+                tid
+                for tid in tool_ids
+                if self._pattern_matches(pattern, tool_lower[tid], tool_kw[tid])
+            ]
+
         candidate_pairs: dict[tuple[str, str], ChainPatternInfo] = {}
         for (pat_src, pat_tgt), info in self._patterns.items():
-            src_matches = [
-                tid
-                for tid in tool_ids
-                if self._pattern_matches(pat_src, tool_lower[tid], tool_kw[tid])
-            ]
-            tgt_matches = [
-                tid
-                for tid in tool_ids
-                if self._pattern_matches(pat_tgt, tool_lower[tid], tool_kw[tid])
-            ]
-            for s in src_matches:
-                for t in tgt_matches:
+            for s in matches(pat_src):
+                for t in matches(pat_tgt):
                     if s != t and (s, t) not in candidate_pairs:
                         candidate_pairs[(s, t)] = info
         return candidate_pairs
@@ -420,6 +497,7 @@ class ToolChainAnalyzer:
                             chain_type="cycle",
                             evidence={
                                 "cycle": cycle,
+                                "_operations": (src, tgt),
                                 "cycle_length": len(cycle),
                             },
                         )
@@ -440,8 +518,8 @@ class ToolChainAnalyzer:
                 risk_level="high",
                 vulnerability_type="unrestricted_execution",
                 exploit_description=(
-                    "Unscoped shell access: the agent can read any file, reach the "
-                    "network and run arbitrary code with a single tool"
+                    "Unscoped shell access: the agent can read any file, run arbitrary code and can "
+                    "reach the network unless its runtime blocks it"
                 ),
                 remediation=(
                     "Scope Bash with permission rules such as Bash(npm test:*) or deny it; "
@@ -456,82 +534,78 @@ class ToolChainAnalyzer:
 
     # ── Typed chains (spec 066) ────────────────────────────────────
 
+    def _resolve_scopes(self, tool_ids: list[str]) -> dict[str | None, dict[str, Proofs]]:
+        scopes: dict[str | None, dict[str, Proofs]] = {}
+        for owner, tools in tool_scopes(self.graph, tool_ids):
+            names = {
+                t: summary.name
+                if (summary := self.graph.tool_summary(t))
+                else t.removeprefix("tool_")
+                for t in tools
+            }
+            scopes[owner] = {
+                t: resolve_roles(
+                    self.graph, owner, t, overrides=self._role_overrides, network_names=names
+                )
+                for t in tools
+            }
+        return scopes
+
     def _find_typed_chains(
         self,
-        tool_nodes: list[tuple[str, dict[str, Any]]],
+        scopes: dict[str | None, dict[str, Proofs]],
         found: list[DangerousChain],
     ) -> list[DangerousChain]:
-        """One chain per sink role for each (source, sink) pair the table does not report."""
         table = {tuple(c.tools) for c in found if c.chain_type != "cycle"}
-        roles: dict[str, frozenset[str]] = {}
-        origin: dict[str, str] = {}
-        evidence: dict[str, list[dict[str, Any]]] = {}
-        fingerprints: dict[str, str] = {}
-        risk: dict[str, str] = {}
+        sends = {
+            tuple(c.tools)
+            for c in found
+            if c.chain_type != "cycle" and re.search("exfil|leak", c.vulnerability_type)
+        }
         chains: list[DangerousChain] = []
-        for _, scoped in tool_scopes(self.graph, [tid for tid, _ in tool_nodes]):
-            network = has_network_tool(scoped)
-            for tid in scoped:
-                override = self._role_overrides.get(tid)
-                summary = self.graph.tool_summary(tid)
-                roles[tid] = (
-                    chain_roles(tid, network=network, summary=summary)
-                    if override is None
-                    else override | (summary.metadata_roles if summary else frozenset())
-                )
-                origin[tid] = (
-                    "override"
-                    if override is not None
-                    else "table"
-                    if canonical_tool_name(tid) != tid
-                    else "name_rule"
-                )
-                if summary is None:
-                    continue
-                fingerprints[tid] = summary.fingerprint
-                risk[tid] = classify_tool(summary).risk
-                records = [
-                    item
-                    for item in summary.evidence
-                    if item.role in roles[tid]
-                    and (override is None or item.source in {"schema", "description", "annotation"})
+        for scoped in scopes.values():
+            roles = {t: frozenset(r) for t, r in scoped.items()}
+            origin = {
+                t: "override"
+                if t in self._role_overrides
+                else "table"
+                if canonical_tool_name(t) != t
+                else "name_rule"
+                for t in scoped
+            }
+            evidence = {
+                t: [
+                    item.model_dump(exclude={"supported_by"}) | {"detail": mask(item.detail)}
+                    for records in proofs.values()
+                    for item in records
                 ]
-                declared = {item.role for item in records}
-                alias = CLIENT_ALIASES.get(tid)
-                alias_roles = keyword_roles(alias) if alias else frozenset()
-                for role in sorted(roles[tid] - declared):
-                    source: EvidenceSource = "name_verb"
-                    if override is not None:
-                        source = "override"
-                    elif shell_command(tid) is not None or tid == "WebSearch":
-                        source = "scope"
-                    elif role in alias_roles:
-                        source = "alias_table"
-                    records.append(
-                        RoleEvidence(role=role, source=source, detail="", confidence=1.0)
-                    )
-                evidence[tid] = [
-                    item.model_dump() | {"detail": mask(item.detail)} for item in records
-                ]
+                for t, proofs in scoped.items()
+            }
+            summaries = {t: s for t in scoped if (s := self.graph.tool_summary(t))}
+            fingerprints = {t: s.fingerprint for t, s in summaries.items()}
+            risk = {t: classify_tool(s).risk for t, s in summaries.items()}
             sinks = {tid: sorted(roles[tid] & SINKS) for tid in scoped if roles[tid] & SINKS}
             for a in scoped:
                 if "source" not in roles[a]:
                     continue
                 for b, sink_roles in sinks.items():
                     pair = (a, b)
-                    if a == b or pair in table:
+                    if a == b:
                         continue
                     details: dict[str, Any] = {
                         "roles": {t: sorted(roles[t]) for t in pair},
                         "role_source": {t: origin[t] for t in pair},
                     }
-                    if a in evidence or b in evidence:
-                        details["role_evidence"] = {t: evidence[t] for t in pair if t in evidence}
-                        details["tool_fingerprints"] = {
-                            t: fingerprints[t] for t in pair if t in fingerprints
-                        }
-                        details["tool_risk"] = {t: risk[t] for t in pair if t in risk}
+                    details["role_evidence"] = {t: evidence[t] for t in pair}
+                    details["tool_fingerprints"] = {
+                        t: fingerprints[t] for t in pair if t in fingerprints
+                    }
+                    details["tool_risk"] = {t: risk[t] for t in pair if t in risk}
                     for role in sink_roles:
+                        if pair in table and not (
+                            role == "egress" and is_code(self.graph, b) and pair not in sends
+                        ):
+                            continue
                         chains.append(
                             DangerousChain(
                                 tools=[a, b],
@@ -548,8 +622,16 @@ class ToolChainAnalyzer:
                                 graph_path=[a, b],
                                 chain_type="direct",
                                 typed=True,
-                                evidence=details,
+                                evidence=details.copy(),
                             )
+                        )
+                        apply_facts(
+                            self.graph,
+                            chains[-1],
+                            [
+                                (a, role_fact(a, scoped[a]["source"][0])),
+                                (b, role_fact(b, scoped[b][role][0])),
+                            ],
                         )
         return chains
 
@@ -668,3 +750,95 @@ class ToolChainAnalyzer:
 
         # a pattern word inside a tool word; never a tool word inside a pattern word (spec 099)
         return all(any(pk in tk for tk in tool_kw) for pk in pat_kw)
+
+    def _inventory_chains(
+        self,
+        scopes: dict[str | None, dict[str, Proofs]],
+        scoring_feed: Callable[[tuple[str, ...], str, str], None] | None,
+    ) -> list[DangerousChain]:
+        results = []
+        for inv in self.graph.tool_inventories:
+            if (
+                inv.completeness == "complete" and inv.reason_code != "refresh_changed"
+            ) or inv.reason_code == "trace":
+                continue
+            owner = (
+                inv.agent
+                if inv.agent in scopes
+                else next(
+                    (
+                        a
+                        for a in scopes
+                        if a is not None and self.graph.graph.nodes[a].get("name") == inv.agent
+                    ),
+                    None,
+                )
+            )
+            tools = scopes[owner]
+            agent = safe_id(inv.agent)
+            code = inv.reason_code or "unresolved"
+            gap = f"unknown:{agent}:{code}"
+            participant = {
+                role: proof(role, "unknown", code) for role in ["source", *sorted(SINKS)]
+            }
+            sinks = {
+                TYPED_VULNERABILITY_TYPES[r]: sorted(
+                    safe_id(t) for t, roles in tools.items() if r in roles
+                )
+                for r in participant
+                if r in SINKS
+            }
+            sources = sorted(
+                safe_id(t)
+                for t, roles in tools.items()
+                if "source" in roles and "egress" in participant
+            )
+            inventory_fact = ChainFact(
+                kind="inventory",
+                subject=agent,
+                claim=inv.completeness,
+                source="inventory",
+                authority="host",
+                detail=code,
+            )
+            if scoring_feed:
+                for vt, targets in sinks.items():
+                    for target in targets:
+                        scoring_feed((gap, target), vt, inventory_fact.strength)
+                for source in sources:
+                    scoring_feed(
+                        (source, gap), TYPED_VULNERABILITY_TYPES["egress"], inventory_fact.strength
+                    )
+            members = {**sinks, "sources": sources}
+            if not any(members.values()):
+                continue
+            canonical = json.dumps(
+                {"sinks": sinks, "sources": sources}, sort_keys=True, separators=(",", ":")
+            )
+            chain = DangerousChain(
+                tools=[gap],
+                graph_path=[gap],
+                vulnerability_type="incomplete_inventory",
+                risk_level="medium",
+                exploit_description=(
+                    "The tool inventory of this agent is incomplete: an unlisted tool could feed the listed "
+                    "sinks or send out what the listed sources read"
+                ),
+                remediation="List the agent's tools (see evidence.promote_by)",
+                evidence=dict(
+                    agent=agent,
+                    completeness=inv.completeness,
+                    reason_code=code,
+                    possible_sources=sources[:MAX_LISTED],
+                    possible_sinks={k: v[:MAX_LISTED] for k, v in sinks.items()},
+                    counts=dict(
+                        possible_sources=len(sources), possible_sinks=sum(map(len, sinks.values()))
+                    ),
+                    members_truncated=any(len(v) > MAX_LISTED for v in members.values()),
+                    member_digest="sha256:" + hashlib.sha256(canonical.encode()).hexdigest(),
+                ),
+            )
+            chain._members = members
+            apply_facts(self.graph, chain, [(gap, inventory_fact)])
+            results.append(chain)
+        return results

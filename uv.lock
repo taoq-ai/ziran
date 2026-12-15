@@ -5909,7 +5909,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=24,<27" },
     { name = "playwright", marker = "extra == 'all'", specifier = ">=1.40,<2" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.40,<2" },
-    { name = "pydantic", specifier = ">=2.0,<3" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "python-dotenv", specifier = ">=1.0,<2" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
     { name = "rich", specifier = ">=13.7,<16" },

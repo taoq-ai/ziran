@@ -31,7 +31,11 @@ import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID, ToolChainAnalyzer
+from ziran.application.knowledge_graph.chain_analyzer import (
+    CHAIN_RULE_ID,
+    ChainAnalysis,
+    ToolChainAnalyzer,
+)
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
@@ -111,7 +115,17 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
         records={tool: ToolRecord(source=tools[tool]) for tool in allowed},
         completeness="unresolved" if unresolved else "complete",
         reason=reason,
+        reason_code="wildcard"
+        if agent.tools == ["*"] or (unresolved and not inherited)
+        else "inherited"
+        if inherited
+        else None,
     )
+
+
+@dataclasses.dataclass
+class AgentChainAnalysis(ChainAnalysis):
+    inventory: ToolInventory
 
 
 def agent_chains(
@@ -123,6 +137,25 @@ def agent_chains(
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
 ) -> list[DangerousChain]:
+    return agent_analysis(
+        agent,
+        inventory=inventory,
+        typed=typed,
+        role_overrides=role_overrides,
+        trifecta_roles=trifecta_roles,
+        guards=guards,
+    ).evidenced
+
+
+def agent_analysis(
+    agent: ClaudeCodeAgent,
+    *,
+    inventory: ToolInventory | None = None,
+    typed: bool = False,
+    role_overrides: Mapping[str, Iterable[str]] | None = None,
+    trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    guards: Iterable[Guard] = (),
+) -> AgentChainAnalysis:
     """Dangerous chains over the agent's declared tool set. No execution.
 
     Inherited sets include built-ins and any available project MCP snapshot tools.
@@ -134,9 +167,8 @@ def agent_chains(
     """
     inventory = inventory or agent_inventory(agent)
     tools = list(inventory.tools)
-    if not tools:
-        return []
     graph = AttackKnowledgeGraph()
+    graph.tool_inventories = (inventory,)
     graph.add_guards(guards)
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     for tool in tools:
@@ -144,7 +176,8 @@ def agent_chains(
     graph.add_co_resident_tools(tools)
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
     analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
-    return analyzer.analyze(include_cycles=False)
+    analysis = analyzer.analyze_tiers(include_cycles=False)
+    return AgentChainAnalysis(analysis.evidenced, analysis.possible, analysis.warnings, inventory)
 
 
 def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
@@ -178,6 +211,7 @@ def _audit_agent(
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
     inventory: ToolInventory | None = None,
+    warnings: list[str] | None = None,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -189,6 +223,7 @@ def _audit_agent(
         rec: str,
         tools: tuple[str, ...] = (),
         guards: tuple[Guard, ...] = (),
+        chain: DangerousChain | None = None,
     ) -> StaticFinding:
         return StaticFinding(
             check_id=rule,
@@ -200,6 +235,27 @@ def _audit_agent(
             agent=agent.name,
             tools=tools,
             guards=guards,
+            tier=chain.tier if chain else "evidenced",
+            vulnerability_type=chain.vulnerability_type if chain else None,
+            evidence={
+                k: v
+                for k, v in chain.evidence.items()
+                if k
+                in {
+                    "facts",
+                    "promote_by",
+                    "guards",
+                    "reason_code",
+                    "completeness",
+                    "counts",
+                    "member_digest",
+                    "possible_sinks",
+                    "possible_sources",
+                    "members_truncated",
+                }
+            }
+            if chain
+            else {},
         )
 
     # SA001 over a virtual file whose line numbers are the real file lines.
@@ -249,9 +305,12 @@ def _audit_agent(
                 _REC_SA007,
             )
         )
-    chains = agent_chains(
+    analysis = agent_analysis(
         agent, inventory=inventory, typed=typed, trifecta_roles=trifecta_roles, guards=guards
     )
+    if warnings is not None:
+        warnings.extend(analysis.warnings)
+    chains = analysis.evidenced + analysis.possible
     findings += [
         finding(
             CHAIN_RULE_ID,
@@ -260,6 +319,7 @@ def _audit_agent(
             _REC_CC001,
             tuple(c.tools),
             tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
+            c,
         )
         for c in chains
         if c.vulnerability_type != TRIFECTA
@@ -275,6 +335,7 @@ def _audit_agent(
             _REC_LT001,
             tuple(c.tools),
             tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
+            c,
         )
         for c in chains
         if c.vulnerability_type == TRIFECTA
@@ -308,14 +369,15 @@ def audit_claude_code(
         for issue in scan.issues
     ]
     guards = tuple(guards)
+    warnings: list[str] = []
     inventories = []
     for agent in scan.agents:
         inventory = agent_inventory(agent, scan.mcp_snapshot_tools)
         inventories.append(inventory)
-        findings += _audit_agent(agent, config, typed, trifecta_roles, guards, inventory)
+        findings += _audit_agent(agent, config, typed, trifecta_roles, guards, inventory, warnings)
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
-        rows = _audit_agent(skill, config, typed, trifecta_roles, guards)
+        rows = _audit_agent(skill, config, typed, trifecta_roles, guards, warnings=warnings)
         for file in skill.bundled:
             if file.kind == "python":
                 rows += python.analyze_file(Path(file.path))
@@ -333,6 +395,8 @@ def audit_claude_code(
         findings += [dataclasses.replace(f, agent=skill.name, atlas=_SKILL_ATLAS) for f in rows]
     return AnalysisReport(
         files_analyzed=scan.files_analyzed + analyzed,
-        findings=findings,
+        findings=[f for f in findings if f.tier == "evidenced"],
+        possible_findings=[f for f in findings if f.tier == "possible"],
         tool_inventories=inventories,
+        warnings=warnings,
     )

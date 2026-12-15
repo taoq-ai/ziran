@@ -308,6 +308,20 @@ def build_html_report(
         else ""
     )
 
+    from ziran.interfaces.cli.reports import possible_lines
+
+    possible = possible_lines(result_data.get("possible_tool_chains", []))
+    possible_html = (
+        (
+            '<div class="section"><h3>'
+            + _esc(possible[0])
+            + "</h3><ul>"
+            + "".join(f"<li>{_esc(line)}</li>" for line in possible[1:])
+            + "</ul></div>"
+        )
+        if possible
+        else ""
+    )
     chains = result_data.get("dangerous_tool_chains", [])
     chain_status = chain_status_summary(chains)
     status_html_section = (  # what the campaign did about each chain (spec 163)
@@ -400,6 +414,7 @@ def build_html_report(
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
         blast_html_section=blast_html_section
+        + possible_html
         + status_html_section
         + targets_html_section
         + goals_html_section

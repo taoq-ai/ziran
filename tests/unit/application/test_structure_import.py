@@ -418,9 +418,11 @@ class TestCoResidentTools:
         hits = [e for e in logs if e["event"] == "co_resident_tools_skipped"]
         assert hits and (hits[0]["tools"], hits[0]["cap"]) == (101, MAX_CO_RESIDENT_TOOLS)
         # the result builder carries the skip into the result, once
-        [warning] = _build(graph)[0].warnings
+        [warning, _] = _build(graph)[0].warnings
         assert "101 tools" in warning and f"cap of {MAX_CO_RESIDENT_TOOLS}" in warning
-        assert _build(_graph())[0].model_dump()["metadata"].get("warnings") is None
+        assert _build(_graph())[0].model_dump()["metadata"].get("warnings") == [
+            "Tool inventory coverage unavailable"
+        ]
 
     async def test_id_budget_skips_edges_and_warns(self) -> None:
         # each edge and finding copies both ids, so output grows with tools^2 x id length

@@ -183,7 +183,7 @@ class TestScan:
         (chain,) = _trifectas_dicts(result)
         assert chain["risk_level"] == "critical"
         assert chain["chain_type"] == "trifecta"
-        assert chain["evidence"] == {
+        assert {k: v for k, v in chain["evidence"].items() if k != "facts"} == {
             "private_data": ["tool_read_inbox", "tool_get_customer"],
             "untrusted_content": ["tool_read_inbox"],
             "egress": ["tool_send_email"],

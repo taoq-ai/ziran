@@ -189,3 +189,27 @@ claim leaves every name-derived role intact.
 Use `ziran analyze-traces --typed-chains --predeploy-result <scan-report.json>`
 to apply the scan's tool declarations to observed calls in a trace. Without a
 scan report, typed trace findings use tool names.
+
+## Reading chain tiers
+
+A chain is **evidenced** when one witness supports every required fact.
+Alternative proofs can establish the same fact. A fallback or missing proof,
+or a guard restricting a required operation, makes that witness **possible**.
+The analyzer keeps the strongest witness. The tier describes static support
+and cannot establish that an operation succeeded.
+
+Inspect `evidence.facts` for the source, authority and affected operation.
+For a possible row, `evidence.promote_by` lists what would settle each weak
+fact. An action marked unavailable has no implementation in this release.
+
+An incomplete inventory can add one medium `incomplete_inventory` row per
+agent, even without `--typed-chains`. Its `unknown:<agent>:<reason>` identifier
+represents missing tools. It cannot be called. Lists show up to ten members
+each. Counts and a membership digest cover all members. A gap without a known
+partner remains in the inventory alone. Trace inventories omit this finding.
+
+Use `--tier all` on `audit`, `ci` or `analyze-traces` to include possible rows
+in thresholds, exit decisions and trace alerts. On `scan` this changes the
+summary only. Both tiers are saved in JSON. Only evidenced chains contribute
+to steering, critical paths, and the campaign verdict.
+See the [migration guide](../migration/chain-tiers.md) before updating gates.

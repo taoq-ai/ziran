@@ -129,3 +129,14 @@ def test_snapshot_names_and_local_settings(tmp_path: Path) -> None:
         "mcp__a/b__lookup",
         "mcp__a_b__search",
     }
+
+
+@pytest.mark.unit
+def test_inherited_gap():
+    from tests.unit.test_claude_code_baseline import _agent
+    from ziran.application.static_analysis.claude_code_audit import agent_analysis
+
+    agent = _agent("helper", None)
+    a = agent_analysis(agent)
+    assert a.possible == agent_analysis(agent).possible
+    assert a.possible[0].tools == ["unknown:helper:inherited"]

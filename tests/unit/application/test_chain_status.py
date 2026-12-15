@@ -107,7 +107,11 @@ def _build(
 ) -> CampaignResult:
     builder = ResultBuilder(_graph(*chains), "Agent")
     with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as analyzer:
-        analyzer.return_value.analyze.return_value = [_chain(c) for c in chains]
+        from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+        analyzer.return_value.analyze_tiers.return_value = ChainAnalysis(
+            [_chain(c) for c in chains], [], []
+        )
         result, _ = builder.build(
             campaign_id="c1",
             phase_results=[],

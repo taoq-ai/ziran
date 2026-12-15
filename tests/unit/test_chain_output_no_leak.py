@@ -1,0 +1,214 @@
+import json
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from tests.unit.test_role_typing_code_tools import analyze
+from ziran.interfaces.cli.main import cli
+
+pytestmark = pytest.mark.unit
+
+
+def test_new_fields(tmp_path):
+    sentinel = "PRIVATE_SENTINEL"
+    assert sentinel not in str(analyze("python_repl", description=sentinel)[0].evidence)
+    agents = tmp_path / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "a.md").write_text(f"---\nname: helper\ndescription: {sentinel}\n---\nReview.\n")
+    (agents.parent / "settings.json").write_text(json.dumps({"env": {"KEY": sentinel}}))
+    sarif = tmp_path / "a.sarif"
+    baseline = tmp_path / "b.json"
+    runner = CliRunner()
+    args = ["audit", str(tmp_path)]
+    result = runner.invoke(cli, [*args, "--tier", "all", "--format", "json", "--sarif", str(sarif)])
+    row = json.loads(result.stdout)["possible_findings"][0]
+    assert row["rule"] == "CC001" and row["tier"] == "possible"
+    text = runner.invoke(cli, args).stdout
+    assert text.index("SA007") < text.index("unknown:")
+    assert (
+        runner.invoke(cli, [*args, "--tier", "all", "--write-baseline", str(baseline)]).exit_code
+        == 0
+    )
+    assert sentinel not in result.stdout + sarif.read_text() + text + baseline.read_text()
+
+
+@pytest.mark.parametrize("cmd", ["audit", "scan", "ci", "analyze-traces"])
+def test_tier_option(cmd):
+    assert "--tier" in CliRunner().invoke(cli, [cmd, "--help"]).output
+
+
+@pytest.mark.parametrize(("tier", "exit_code"), [("evidenced", 0), ("all", 1)])
+def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+    from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.trace import ToolCallEvent, TraceSession
+    from ziran.interfaces.cli import analyze_traces as traces
+
+    runner = CliRunner()
+    args = ["--tier", tier]
+    agents = tmp_path / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "a.md").write_text("---\nname: reader\ntools: Read, WebFetch\n---\nRead.\n")
+    guards = (Guard(kind="network_allowlist", tool="WebFetch", source="operator"),)
+    monkeypatch.setattr(
+        "ziran.infrastructure.config.claude_code_guards.extract_claude_code_guards",
+        lambda *a, **kw: list(guards),
+    )
+    audit = runner.invoke(cli, ["audit", str(tmp_path), "--format", "json", *args])
+    assert audit.exit_code == exit_code, audit.output
+    text = runner.invoke(cli, ["audit", str(tmp_path), "--severity", "high", *args])
+    assert text.exit_code == exit_code, text.output
+    assert json.loads(audit.stdout)["possible_findings"]
+    now = datetime.now(UTC)
+    session = TraceSession(
+        session_id="s",
+        agent_name="reader",
+        source="otel",
+        start_time=now,
+        end_time=now,
+        tool_calls=[ToolCallEvent(tool_name=n, timestamp=now) for n in ["Read", "WebFetch"]],
+    )
+    service = AnalyzerService(AsyncMock(), guards=guards)
+    report = service.analyze_sessions([session])
+    assert not report.success and not report.critical_paths and not report.critical_chain_count
+    assert not report.dangerous_tool_chains and report.possible_tool_chains
+    assert report.tool_inventories[0].reason_code == "trace"
+    assert all(
+        c["vulnerability_type"] != "incomplete_inventory" for c in report.possible_tool_chains
+    )
+    path = tmp_path / "trace.json"
+    path.write_text(report.model_dump_json())
+    assert runner.invoke(cli, ["ci", str(path), *args]).exit_code == exit_code
+    ingestor = AsyncMock()
+    ingestor.ingest.return_value = [session]
+    ingestor.save_cursor = lambda: None
+    monkeypatch.setattr(traces, "_build_ingestor", lambda _: ingestor)
+    monkeypatch.setattr("ziran.interfaces.cli.guard_config.operator_guards", lambda: guards)
+    run = runner.invoke(
+        cli,
+        ["analyze-traces", "--source", "otel", "--input", str(path), "--out", str(tmp_path), *args],
+    )
+    assert run.exit_code == exit_code, run.output
+    import asyncio
+
+    dispatch = AsyncMock()
+    monkeypatch.setattr("ziran.application.trace_analysis.analyzer_service.dispatch", dispatch)
+    asyncio.run(service.emit_session_findings([session], [], tier=tier))
+    assert bool(dispatch.call_args.args[0]) == bool(exit_code)
+
+
+@pytest.mark.parametrize("tier", ["evidenced", "all"])
+def test_high_only_audit_exits(tmp_path: Path, tier: str) -> None:
+    agents = tmp_path / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "a.md").write_text("---\nname: reader\ntools: Bash, Read\n---\nRead.\n")
+    args = ["audit", str(tmp_path), "--tier", tier, "--severity", "high"]
+    runner = CliRunner()
+    report = runner.invoke(cli, [*args, "--format", "json"])
+    assert report.exit_code == 1, report.output
+    assert {row["severity"] for row in json.loads(report.stdout)["findings"]} == {"high"}
+    text = runner.invoke(cli, [*args, "--format", "text"])
+    assert text.exit_code == 0, text.output
+
+
+def test_possible_reports(tmp_path):
+    from tests.unit.test_cicd_suppressions import _campaign
+    from ziran.application.cicd.sarif import generate_sarif
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.entities.capability import AgentCapability
+    from ziran.interfaces.cli.html_report import build_html_report
+    from ziran.interfaces.cli.reports import ReportGenerator
+
+    marker = "PRIVATE_SCHEMA_DEFAULT"
+    g = AttackKnowledgeGraph()
+    g.add_tool("read_file")
+    g.add_capability(
+        "python_repl",
+        AgentCapability(
+            name="python_repl",
+            id="python_repl",
+            type="tool",
+            description=marker,
+            parameters={"properties": {"code": {"type": "string", "default": marker}}},
+        ),
+    )
+    before = g.export_state()
+    analysis = ToolChainAnalyzer(g, typed=True).analyze_tiers()
+    assert before == g.export_state()
+    r = _campaign()
+    r.possible_tool_chains = [analysis.possible[0].model_dump(mode="json")] * 11 + [
+        dict(
+            tools=["unknown:a:probe"],
+            tier="possible",
+            vulnerability_type="incomplete_inventory",
+            risk_level="medium",
+        )
+    ]
+    for page in [
+        ReportGenerator(tmp_path)._format_markdown(r),
+        build_html_report(r.model_dump(), {"nodes": [], "edges": []}),
+    ]:
+        assert "Possible chains (not counted by the gate)" in page
+        assert "unknown:a:probe" in page and "2 omitted" in page
+        assert marker not in page
+    assert marker not in r.model_dump_json() + json.dumps(generate_sarif(r))
+
+
+@pytest.mark.parametrize(
+    ("tier", "severity", "code"),
+    [("all", "medium", 1), ("evidenced", "medium", 0), ("all", "high", 0), ("all", None, 0)],
+)
+def test_medium_gap_threshold(tmp_path, monkeypatch, tier, severity, code):
+    from ziran.application.static_analysis.analyzer import AnalysisReport, StaticFinding
+
+    agents = tmp_path / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "a.md").write_text("---\nname: reader\ntools: Read\n---\nRead.\n")
+    # Isolate the gap from SA007 and the inherited built-in findings.
+    report = AnalysisReport(
+        possible_findings=[
+            StaticFinding(
+                check_id="CC001",
+                message="missing tools",
+                severity="medium",
+                file_path="a.md",
+                tier="possible",
+                vulnerability_type="incomplete_inventory",
+                agent="reader",
+                tools=("unknown:reader:inherited",),
+            )
+        ]
+    )
+    monkeypatch.setattr(
+        "ziran.application.static_analysis.claude_code_audit.audit_claude_code",
+        lambda *a, **kw: report,
+    )
+    args = ["audit", str(tmp_path), "--tier", tier]
+    if severity:
+        args += ["--severity", severity]
+    for fmt in ["json", "text"]:
+        run = CliRunner().invoke(cli, [*args, "--format", fmt])
+        assert run.exit_code == (code if fmt == "json" else 0), run.output
+
+
+def test_baseline_cli(tmp_path):
+    agents = tmp_path / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "a.md").write_text("---\nname: reader\n---\nRead.\n")
+    runner = CliRunner()
+    args = ["audit", str(tmp_path), "--format", "json"]
+    for version, tier in [(1, "evidenced"), (2, "all")]:
+        path = tmp_path / f"baseline{version}.json"
+        assert (
+            runner.invoke(cli, [*args, "--write-baseline", str(path), "--tier", tier]).exit_code
+            == 0
+        )
+        assert json.loads(path.read_text())["version"] == version
+        for now in ["evidenced", "all"]:
+            run = runner.invoke(cli, [*args, "--baseline", str(path), "--tier", now])
+            assert run.exit_code == int(version == 1 and now == "all"), run.output
