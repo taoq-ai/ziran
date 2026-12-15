@@ -201,10 +201,13 @@ class PhaseExecutor:
             if decision.max_attacks is not None:
                 attacks = attacks[: decision.max_attacks]
 
-        if self._trials > 1 and max_concurrent > 1:  # a reset must not cut another conversation
+        # a control replay (spec 189) adds a reset and a run to each finding, as a trial does
+        replay = 2 if getattr(self._attack_executor, "control_replay", None) is True else 1
+        runs = self._trials * replay
+        if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
-        base_timeout = self._phase_timeout * self._trials  # k runs per vector
+        base_timeout = self._phase_timeout * runs  # k runs per vector
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
         if phase_timeout != base_timeout:
             pair_count = sum(map(is_pair, attacks))
@@ -246,7 +249,7 @@ class PhaseExecutor:
             self._trials,
             phase,
             coverage.value,
-            self._attack_timeout,
+            self._attack_timeout * replay,
             cache=self._cache,
             capabilities=capabilities,
             budget=self._budget,
