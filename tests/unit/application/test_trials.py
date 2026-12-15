@@ -712,6 +712,20 @@ async def test_cancellation_after_one_request_writes_a_record() -> None:
     assert (record.queries, record.stages.submission) == (1, "error")
 
 
+async def test_cancellation_under_k_trials_keeps_every_started_record() -> None:
+    class HangsLater(_Staged):
+        async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+            self.hang = bool(self.calls)  # the first trial returns, the second hangs
+            return await super().execute(attack, **kwargs)
+
+    runner = _runner(HangsLater([SIX[5][1]]), 3)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(runner.run(_vector()), 0.05)
+    records = runner.unmeasured["vec@reconnaissance"]
+    assert [(r.trial, r.stages.submission) for r in records] == [(0, "submitted"), (1, "error")]
+    assert runner._failed == []
+
+
 async def test_budget_break_leaves_unstarted_trials_uncounted() -> None:
     budget = CampaignBudget(UsageLedger(), UsageBudget(max_tokens=3))
     runner = _runner(_Staged([SIX[5][1]]), 5, budget=budget)

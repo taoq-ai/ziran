@@ -114,6 +114,9 @@ class TrialRunner:
                 results.append(None)
                 records.append(self._failed.pop())
                 failure = exc
+            except BaseException:  # a cancellation: keep every started trial's record
+                self.unmeasured[self._key(attack)] = [*records, self._failed.pop()]
+                raise
         if failure is not None and all(r is None for r in results):
             self.unmeasured[self._key(attack)] = records
             raise failure  # no trial came back: dropped like a failed single run
