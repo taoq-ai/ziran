@@ -27,12 +27,12 @@ class ReplayOutcome(BaseModel):          # frozen, extra="forbid"
     guards_unevaluated: list[str] = []       # kinds: hook, guardrail, output_review, sandbox_excluded
     control_clean: bool | None = None    # negative control found no marker; None outside forced mode
     attacked: bool = False               # vectors were aimed at the chain anyway (--attack-blocked)
-    observations: list[dict[str, str]] = []  # {"hop": key, "outcome": "transferred" | "blocked" | "stale_key", "provenance": "<id>"}
+    observations: list[HopObservation] = []  # spec 186's model; linked_by is always "harness" here
     snapshot: str | None = None          # digest of the chain key, flow_version, hop keys and tool fingerprints
     stale: bool = False                  # the stored outcome's snapshot differs from the current one
 ```
 
-`Tri` comes from `ziran/domain/entities/stage.py` (spec 186). No field holds an argument value, a
+`Tri` and `HopObservation` come from `ziran/domain/entities/stage.py` (spec 186). No field holds an argument value, a
 host, a path, a command pattern, rule text, a file name, the marker or a `Guard` object. A guard
 is named by its index in the chain's own `evidence.guards` and by its kind.
 

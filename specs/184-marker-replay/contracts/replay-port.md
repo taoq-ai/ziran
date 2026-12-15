@@ -52,7 +52,7 @@ Then it calls the adapter's framework entry point:
 No designer ran these paths without a model. Each adapter declares `replay_isolation` only in
 the commit that makes the isolation contract test pass for it.
 
-### Replay scope and guard (`ziran/domain/sink_receipts.py`)
+### Replay scope (`ziran/domain/sink_receipts.py`) and guard (`ziran/infrastructure/adapters/tool_intercept.py`)
 
 ```python
 @contextmanager
@@ -72,8 +72,10 @@ Inside the scope `ToolIntercept.before(name, inputs)`:
 
 `ToolIntercept.after` returns the result unchanged inside the scope (no spec 160 injection).
 
-The replay guard is one process-wide `sys.addaudithook` installed on first use. It does nothing
-unless a context variable set by `replay_scope` is true in the calling context. When it is, it
+The replay guard is one process-wide `sys.addaudithook`. It lives in infrastructure, in
+`tool_intercept.py`, and is installed by `InterceptsTools.call_tool` on its first use, so the
+domain module holds only the context variable and installs no process-wide side effect. It does
+nothing unless the context variable set by `replay_scope` is true in the calling context. When it is, it
 raises `ReplayIsolationError` on these audit events: `socket.connect`, `socket.sendto`,
 `socket.bind`, `subprocess.Popen`, `os.system`, `os.exec`, `os.posix_spawn`, `os.fork`, and
 `open` with a write, append or create mode. The context variable is task-local, so concurrent

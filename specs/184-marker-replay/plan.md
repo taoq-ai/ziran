@@ -40,11 +40,12 @@ runs no tool body and sends nothing to a remote target
 | `ziran/domain/entities/capability.py` | `ReplayHop`, `ReplayOutcome`, `DangerousChain.replay`; `chain_key` is spec 181's public function; `ChainAttempt` is not touched |
 | `ziran/domain/entities/phase.py` | `ChainTarget.replay` |
 | `ziran/domain/interfaces/adapter.py` | `BaseAgentAdapter.call_tool` (default raises), `replay_isolation` (default None) |
-| `ziran/domain/sink_receipts.py` | `replay_scope`, `replay_calls`, the replay guard |
-| `ziran/infrastructure/adapters/tool_intercept.py` | replay branch in `ToolIntercept.before` and `after`; shared `call_tool` checks on `InterceptsTools` |
+| `ziran/domain/sink_receipts.py` | `replay_scope`, `replay_calls` (a context variable and a private list; nothing process-wide) |
+| `ziran/infrastructure/adapters/tool_intercept.py` | replay branch in `ToolIntercept.before` and `after`; shared `call_tool` checks on `InterceptsTools`; the replay guard (the audit hook), installed on the first `call_tool` |
 | `ziran/infrastructure/adapters/{langchain,langgraph,openai_agents,autogen}_adapter.py` | the framework entry point for `call_tool`, and `replay_isolation` once the contract test passes; CrewAI keeps the default |
 | `ziran/application/knowledge_graph/guards.py` | `allowlist_excludes(guard, host)` using `_host_matches`; nothing else changes |
 | `ziran/application/knowledge_graph/chain_analyzer.py` | `ToolChainAnalyzer.denied_tools`: the `(tool, guard)` pairs `analyze` filters out locally (`chain_analyzer.py:165`) |
+| `ziran/application/knowledge_graph/chain_evidence.py` (spec 180) | `SETTLING_ACTIONS["replay_path"]` becomes true, in the change that adds `force_chains`. It is the only line this spec changes there; the reducer then writes `available: true` on every `replay_path` entry |
 | `ziran/application/agent_scanner/marker_replay.py` | new: `synthesize`, `evaluate_chains`, `force_chains` |
 | `ziran/application/agent_scanner/scanner.py` | after discovery and before `campaign_steering` (`scanner.py:318`): analyse, run `evaluate_chains`, then `force_chains` when enabled, issue the observations, pass the outcomes on |
 | `ziran/application/agent_scanner/chain_targeting.py` | `plan_steering` and `campaign_steering` take `replays` and stay synchronous; `plan` skips blocked keys unless told otherwise; `campaign_steering` keeps a stored target that has a replay outcome even when its vector list is empty (today it drops empty retained targets, `chain_targeting.py:165`) |
@@ -93,7 +94,7 @@ its "Changes after review". Every field is optional for this spec.
 | `evidence.flow` in order: `kind`, `node`, `owner`, `port_kind`, and each hop's key as an opaque string (changes 4 and 6) | the path to force and the keys to report | `DangerousChain.tools` in order |
 | `evidence.sink_ports`: `argument`, `name`, `kind`, `controllable`, `fixed` (changes 5 and 24) | argument binding by `argument`, nested values at `name`, and `destination_fixed` | alias tables, then the name table |
 | the source's `out_port` hop (`status`) | whether the model sees the result | checked dynamically only, in forced mode |
-| `evidence.promote_by` entries with `action == "replay_path"` and `available` (change 10) | which possible chains a replay can add an observation to | none |
+| `evidence.promote_by` entries with `action == "replay_path"` and `available` (changes 10 and 26). `available` is static and written by spec 180's reducer from `SETTLING_ACTIONS`; this spec sets that table's `replay_path` entry to true. Whether a replay can run for a chain in this run is decided here, by the matrix and the eligibility rule of `data-model.md` | which possible chains a replay can add an observation to | none |
 | `vulnerability_type == "incomplete_inventory"` | never forced | no such chain exists |
 | `evidence.tool_fingerprints`, `evidence.flow_version` | the outcome's `snapshot` | the chain key alone |
 | `metadata["chain_analysis"]` (change 17) | never report "nothing blocked" for an incomplete analysis | complete |
@@ -130,8 +131,8 @@ its "Changes after review". Every field is optional for this spec.
 
 ## Compatibility
 
-Two default behaviours change, and both are flagged as breaking in the same documented 0.x
-release as specs 180 to 182 (their owner decision 5). They are written into the one migration
+Build order: 180, 181, 182, 186, 184, 183, 185. Two default behaviours change, and both are flagged as breaking in the
+one documented breaking 0.x release (owner approved 2026-12-15) of specs 180 to 186. They are written into the one migration
 page, `docs/migration/chain-tiers.md`, which spec 180 creates with a section per spec; this spec
 fills its default-targeting section and opens no second page:
 

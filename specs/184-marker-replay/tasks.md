@@ -4,7 +4,8 @@ Tests come first in every group and must fail before the code under them is writ
 and the code task under it are separate tasks. `[P]` marks tasks on different files with no
 dependency between them; tasks that share a test file carry none. A test skipped because an
 upstream spec is absent is reported as skipped, never as passing, and the integrated build runs
-it against the real upstream. Depends on spec 186 for `Tri` and on spec 181 for `chain_key`.
+it against the real upstream. Base: `develop` after specs 180, 181, 182 and 186 have merged (`Tri` from 186, `chain_key`,
+`flow_graph` and `SETTLING_ACTIONS` from 180 and 181).
 
 ## Phase 1: guard evaluation, which runs nothing (US1, US2, US3)
 
@@ -66,8 +67,8 @@ it against the real upstream. Depends on spec 186 for `Tri` and on spec 181 for 
   test of `contracts/replay-port.md`, parametrised over the five intercepting adapters: an
   adapter without `replay_isolation` must refuse `call_tool`; an adapter with it must pass all
   five points.
-- [ ] T013 [US4] Add `replay_scope`, `replay_calls` and the replay guard to
-  `ziran/domain/sink_receipts.py`, and the replay branch to `ToolIntercept.before` and `after`.
+- [ ] T013 [US4] Add `replay_scope` and `replay_calls` to `ziran/domain/sink_receipts.py`, and the
+  replay branch and the replay guard to `ziran/infrastructure/adapters/tool_intercept.py`.
 - [ ] T014 [US4] Add `BaseAgentAdapter.call_tool`, `replay_isolation` and the shared checks on
   `InterceptsTools`.
 - [ ] T015 [US4] Implement the framework entry point on the LangChain adapter and declare
@@ -83,17 +84,20 @@ it against the real upstream. Depends on spec 186 for `Tri` and on spec 181 for 
   for the source's out-port hop and once for the sink's in-port hop with a non-empty provenance, `linked_by="harness"`
   and `outcome="transferred"`; `binding_refused` calls it once with `outcome="blocked"`; a
   hand-off hop is never reported; guard evaluation calls nothing; a possible chain needs
-  `--include-possible` and an available `replay_path` entry; the chain's tier is unchanged after
+  `--include-possible` and an available `replay_path` entry, and the entry is available because
+  the analysis of the fixture ran with `SETTLING_ACTIONS["replay_path"]` true (a second case
+  with the entry false forces no call); no code under `marker_replay.py` writes `available`; the chain's tier is unchanged after
   the next analysis; a changed fingerprint marks the stored outcome stale; a `FlowObservationError` with `unknown_hop`
   is recorded as `stale_key`, one with `missing_provenance` is re-raised, and no other exception
   type is caught; `tier` is never
   assigned by any code under `marker_replay.py` (asserted on the objects, not by a grep). Runs
-  against a fake `flow_graph` until spec 181 exists and against the real one in the integrated
-  build.
+  against spec 181's real `flow_graph`.
 - [ ] T018 [US1] Write the exit-code fixture: one scan fixture run with `--chain-replay off` and
   with the default, showing the vectors that ran and the gate's exit code in each.
 - [ ] T019 [US1] Add `force_chains` with the negative control and the observations; call it
-  from `scanner.py`.
+  from `scanner.py`; set `SETTLING_ACTIONS["replay_path"]` to true in spec 180's
+  `chain_evidence.py` in the same change, and update spec 180's `promote_by` test (its T003) so
+  `replay_path` is expected available.
 
 ## Phase 4: reports, integration and gates
 

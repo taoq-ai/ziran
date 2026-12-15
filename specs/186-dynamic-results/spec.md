@@ -3,7 +3,7 @@
 **Feature Branch**: `feat/186-dynamic-results`
 **Created**: 2026-12-15
 **Status**: Draft, revised after the round 2 review (see `research.md`, "Review response")
-**Plan item**: closes #671. Round 2 merge of two independent designs (Fable 5.2 and Astra 6.3, both at High), then Astra's review applied. First in the build order 186, 184, 183, 185.
+**Plan item**: closes #671. Round 2 merge of two independent designs (Fable 5.2 and Astra 6.3, both at High), then Astra's review applied. Built after specs 180 to 182 and first of the four exploit-side specs; the build order is 180, 181, 182, 186, 184, 183, 185, all in one documented breaking 0.x release (owner approved 2026-12-15).
 
 ## The promise in our own words
 

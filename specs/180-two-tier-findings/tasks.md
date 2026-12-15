@@ -28,7 +28,8 @@ are never parallel with each other.
   witness); a role with no evidence record counts as `unknown`; a node without a summary gets
   `name_evidence`; `RoleEvidence` built with all four fields. Run red.
 - [ ] T003 [P] Tests for `promote_by` in `tests/unit/test_chain_tiers.py`: one weak fact, two weak
-  facts, the action, its availability and its outcomes per fact kind; settling with a confirming
+  facts, the action, its availability (read from `SETTLING_ACTIONS`, with `replay_path` false in
+  this spec and true when the table says so) and its outcomes per fact kind; settling with a confirming
   fact promotes and with a refuting fact removes. Run red.
 - [ ] T004 `Tier` and `DangerousChain.tier` in `ziran/domain/entities/capability.py`;
   `ziran/domain/entities/chain_fact.py`; `name_evidence` in `ziran/domain/tool_summary.py`;

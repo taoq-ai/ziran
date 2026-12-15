@@ -354,9 +354,16 @@ BL003 and the message says to record a version 2 baseline.
 
 ## Settling hints
 
-`evidence.promote_by` is a list of `{fact, action, outcomes}`. The key keeps its name for the
-consumers of specs 183 to 186. `outcomes` is a subset of `promoted`, `removed`, `replaced`:
-settling a fact can confirm the chain, refute it, or replace a grouped finding by concrete ones.
+`evidence.promote_by` is a list of `{fact, action, available, outcomes}`. The key keeps its name
+for the consumers of specs 183 to 186. `outcomes` is a subset of `promoted`, `removed`,
+`replaced`: settling a fact can confirm the chain, refute it, or replace a grouped finding by
+concrete ones.
+
+`available` is static. The reducer sets it from one table, `SETTLING_ACTIONS` in
+`chain_evidence.py`, which maps each action to whether this version of ziran has it ("Exists
+today" below). It says the action exists. It does not say the action can run for this chain in
+this run: for `replay_path` that is decided per run by spec 184 (its flags, the scope, the
+adapter and the argument binding) and is shown in that chain's replay outcome.
 
 | Action | Exists today | Settles | Outcomes |
 |---|---|---|---|
@@ -366,7 +373,8 @@ settling a fact can confirm the chain, refute it, or replace a grouped finding b
 | `add_operator_guard` | yes: `guards:` in `.ziran/detectors.yaml` (a no-network deny, an allow-list) | a code tool's egress | removed, or stays possible |
 | `add_network_tool_evidence` | no: there is no operator key that grants network reach | a code tool's egress | promoted. Marked new work. |
 | `declare_role` | no: role overrides come from the capability job only, and `detectors.yaml` has no role key | a `fallback` or `unknown` role | promoted, removed. Marked new work (#666). |
-| `replay_path` | no: spec 184 (#669) | any fact a marker replay can observe | observed for one snapshot; the static tier does not change (see the chain contract of spec 182) |
+| `replay_path` | no in this spec. Spec 184 (#669) sets its `SETTLING_ACTIONS` entry to yes in the change that adds forced replay, and from then on the reducer writes `available: true` for it | any fact a marker replay can observe | observed for one snapshot; the static tier does not change (see the chain contract of spec 182) |
 
 An action that does not exist yet is still listed, with `"available": false`, so a reader is not
-sent to an option the CLI does not have.
+sent to an option the CLI does not have. No other spec writes `available`; a spec that adds an
+action changes its table entry.

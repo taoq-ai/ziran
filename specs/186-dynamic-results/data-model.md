@@ -79,6 +79,12 @@ class AttemptRecord(BaseModel):     # one per started trial
     conflict: str | None = None         # see "Precedence"
     detector_success: bool | None       # the detector pipeline's verdict, kept apart; None on error
 
+class HopObservation(BaseModel):    # one call to flow_graph.mark_observed and how it ended
+    hop: str                        # the hop key, copied, opaque
+    linked_by: Literal["model", "harness"]
+    outcome: Literal["transferred", "blocked", "stale_key"]
+    provenance: str
+
 class StageRow(BaseModel):          # one stage over a set of attempts
     yes: int
     no: int
@@ -131,7 +137,7 @@ class ChainMeasure(BaseModel):
     oracle_confirmed: bool                  # any aimed attempt confirmed
     any_trial_confirmed: bool               # the same, stated beside the shown row's own outcome
     first_confirmed: dict[str, int] | None  # {"attempt": position by seq, "queries": queries up to it}
-    observations: list[dict[str, str]] = [] # {"hop": key, "linked_by": "model", "outcome": ..., "provenance": attempt_id}
+    observations: list[HopObservation] = [] # linked_by "model", provenance the attempt id
 ```
 
 `success_rate`, `pass_at_k`, `pass_hat_k`, `flaky`, `outcomes` and `goal_outcomes` keep their
@@ -144,8 +150,8 @@ functions in `ziran/domain/entities/capability.py`, defined by spec 181 (chain c
 21). They read only the chain, so they work on a dict loaded from JSON, and the same values are
 in `evidence.chain_key` and `evidence.scope`. The key's string order is total and puts a missing
 agent before any named one. Attempt records, spec 184 replay outcomes, spec 183 priors and spec
-185 arms are keyed by it. This spec therefore needs spec 181's two functions to land first or
-with it.
+185 arms are keyed by it. This spec is therefore built after spec 181 has merged (`plan.md`, "Build
+order").
 
 ## Where a record is written
 
@@ -283,8 +289,14 @@ hops `inferred`. `linked_by="model"` says a model-driven run moved the marker; t
 contract counts it apart from a replay's harness-linked observation in `evidence.observed.by`,
 and reports read that field.
 
-Observations are re-derived from the stored attempt records whenever the result is built, so a
-resume issues them again and nothing depends on the graph having survived. The only exception
+Order: `result_builder` derives the observations from the stored attempt records (each record
+already holds the hop keys in `hop_refs`, copied when the attempt ran), calls `mark_observed`
+for them, and only then runs its final chain analysis. That analysis therefore serialises them,
+and `evidence.observed.by.model` of the same result counts them. `ChainMeasure.observations`
+lists the same calls with their outcomes, including the ones recorded as `stale_key`.
+
+Because they are re-derived whenever the result is built, a resume issues them again and nothing
+depends on the graph having survived. The only exception
 `mark_observed` raises is `FlowObservationError` (a `ValueError`), and this spec catches that one
 type: `reason == "unknown_hop"` is recorded as `outcome = "stale_key"` and is not an error;
 `reason == "missing_provenance"` cannot happen with an attempt id and is re-raised.

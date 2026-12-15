@@ -14,7 +14,8 @@ Markdown, HTML, SARIF, the gate, suppressions and the audit baseline. Reachabili
 in this spec: chains are found on today's co-resident and structure edges, and specs 181 and 182
 replace that.
 
-Build order across the three specs is 180, then 181, then 182. Each is one pull request against
+Build order across the three specs is 180, then 181, then 182; the exploit-side specs follow
+(186, 184, 183, 185), and all seven ship as one documented breaking 0.x release (owner approved 2026-12-15). Each is one pull request against
 `develop`. Spec 181 needs the fact model, the reducer and the unknown-tool participant from here.
 Spec 182 needs the flow view from 181.
 
@@ -61,7 +62,7 @@ lines.
 | `ziran/domain/tool_aliases.py` | The reviewed `CODE_TOOLS` catalogue. `python_repl` and `tool_python_repl` have no alias and no shell command today. |
 | `ziran/domain/tool_roles.py` | Unchanged. `chain_roles` and `has_network_tool` keep their behaviour; role resolution calls `has_network_tool` with capability names. |
 | `ziran/application/knowledge_graph/guards.py` | `GuardEffect`, `GUARD_EFFECT`, `guard_reading(guard, tool, obligation)`. `guard_matches` and `denied` unchanged. |
-| `ziran/application/knowledge_graph/chain_evidence.py` (new) | `resolve_roles` (every route, lifted from `_find_typed_chains` lines 476 to 512, which today skips evidence for a tool without a summary and invents `name_verb` for a role with no record); the code-tool rules; leg proofs; `trifecta_tiers`; the fact list of a witness; the reducer; `promote_by`; `split_tiers(chains)`, the one selection helper. |
+| `ziran/application/knowledge_graph/chain_evidence.py` (new) | `resolve_roles` (every route, lifted from `_find_typed_chains` lines 476 to 512, which today skips evidence for a tool without a summary and invents `name_verb` for a role with no record); the code-tool rules; leg proofs; `trifecta_tiers`; the fact list of a witness; the reducer; `promote_by` with `SETTLING_ACTIONS`, the table that sets each entry's static `available`; `split_tiers(chains)`, the one selection helper. |
 | `ziran/application/knowledge_graph/chain_analyzer.py` | `analyze_tiers()` runs the reducer on every branch before de-duplication, adds the unknown-tool participant per scope from `graph.tool_inventories`, groups its chains into `incomplete_inventory`. `analyze()` returns the evidenced list. De-duplication prefers evidenced. `_find_unrestricted_execution` text: "can reach the network unless its runtime blocks it" in place of the unconditional claim (the text reaches `graph.add_chain_finding` as the node's description). |
 | `ziran/application/knowledge_graph/trifecta.py` | Unchanged. `trifecta_tiers` in `chain_evidence.py` calls `find_trifectas` twice. |
 | `ziran/application/static_analysis/claude_code_audit.py` | `agent_analysis` returns `AgentChainAnalysis` (both tiers and the warnings, also with zero rows) and sets `graph.tool_inventories`; `agent_chains` stays as the evidenced view for existing callers; `agent_inventory` sets `reason_code`; `_audit_agent` passes `tier`, `vulnerability_type` and the safe evidence through `finding()`; the unknown-tool finding nests under SA007. |

@@ -74,10 +74,10 @@ about how specs 180 to 182 build or label a chain.
 
 `evidence.promote_by` is not an input to the score in this round.
 
-## Build order across the four specs
+## Build order
 
-186, 184, 183, 185, after the evidence predicates of spec 186 and the revised chain contract are
-settled. This spec can be built against Beta(1, 1) priors before 183 lands; its simulation case
+180, 181, 182, 186, 184, 183, 185, all in one documented breaking 0.x release (owner approved 2026-12-15), after the evidence predicates of spec 186 and the revised chain contract
+are settled. Spec 186 is built after spec 181, whose `chain_key` every exploit-side spec imports. This spec can be built against Beta(1, 1) priors before 183 lands; its simulation case
 B needs only the planner's `priors` argument. The bound and the calibration gates are validated
 on retained attempt records, with the legacy planner as the comparison throughout.
 
@@ -110,8 +110,8 @@ meaning under every policy; the oracle-basis reading is the new `outcome`.
 Flagged: a result produced under `mean` or `thompson` carries new keys on `ChainAttempt`, which
 forbids extras, so the previous release cannot load it (`phase.py:311`). That is a
 forward-incompatible wire change for opt-in output, named in the changelog and in this spec's
-section of `docs/migration/chain-tiers.md`, the one migration page of the 0.x release that specs
-180 to 182 ship as (spec 180 creates it). Putting the fields in a sibling key would
+section of `docs/migration/chain-tiers.md`, the one migration page of the breaking 0.x release
+of specs 180 to 186 (spec 180 creates it). Putting the fields in a sibling key would
 avoid it and would depart from the issue's wording; it is owner decision 16. The CI gate reads
 unmeasured vectors, chains and successful attacks (`cicd/gate.py:150`, `294`, `347`) and no
 `ChainAttempt` field, so no exit code changes on this spec's fields; T011's fixture shows it.

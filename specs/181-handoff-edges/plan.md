@@ -16,7 +16,8 @@ decision 1). The chain's tier comes from spec 180's reducer over the port and ha
 path. Observations of a hop are stored beside the view and never change a tier.
 
 Build order: spec 180 first (the fact model, the reducer, the unknown-tool participant, `tier` in
-outputs), then this spec, then spec 182.
+outputs), then this spec, then spec 182, then 186, 184, 183 and 185, which import this spec's
+`chain_key` and `flow_graph`. All seven ship as one breaking 0.x release.
 
 ## Technical context
 

@@ -24,7 +24,7 @@ there now.
 | 9 | `evidence.trigger = {"direct_prompt": bool, "injection_sources": [hop keys]}`; an empty list meant a direct prompt. | `evidence.trigger = {"exposures": [{"kind": "injection", "source": <hop key>, "strength": <tier>}], "coverage": "complete" \| "unknown"}`. There is no `direct_prompt`: who may prompt the agent is not a static fact. An empty list means "no modelled injection source" only when coverage is complete, and never "direct only". | 183 (`untrusted_entry`: read `exposures`; `direct_trigger`: unknown), 185 (skip the injection rung only when `exposures` is empty and coverage is complete; never skip user-turn rungs on this field), 186 (`injection_reached` reads `exposures[*].source`) |
 | 10 | `evidence.promote_by` entries `{fact, action}`; actions `replay_path`, `list_mcp_server`, `tag_tool`, `add_network_fact`. | Entries `{fact, action, available, outcomes}`; actions `add_mcp_snapshot`, `add_tools_key`, `rescan`, `add_operator_guard`, `add_network_tool_evidence`, `declare_role`, `replay_path`. `replay_path` yields an observation, not a promotion. | 184, 185 |
 | 11 | The grouped `incomplete_inventory` chain had `typed: true`. | `typed: false`, and `evidence.member_digest` identifies its full membership. | any consumer that filters on `typed` |
-| 12 | An arm is the chain key `(tools, vulnerability_type, agent)`. | The same for a chain inside one default scope. A chain that crosses owners, or whose pair occurs in more than one owner scope, is keyed by `(tools, vulnerability_type, scope)`, with `scope` from `evidence.agents` as spec 181 defines `chain_scope`. | 185, 186 |
+| 12 | An arm is the chain key `(tools, vulnerability_type, agent)`. | The same for a chain inside one default scope. A chain that crosses owners, or whose pair occurs in more than one owner scope, is keyed by `(tools, vulnerability_type, scope)`, with `scope` from `evidence.scope`, which spec 181's `chain_scope(chain)` returns (see change 21; it cannot be recomputed from `evidence.agents`). | 185, 186 |
 | 13 | `evidence.assumptions`: a list of assumption objects with a guard index. | A list of ids into the top-level `chain_assumptions`, whose entries carry their own provenance. | readers of assumptions |
 | 14 | One ladder of four levels: possible, evidenced, observed, demonstrated. | Three separate facts, not one scale: the static `tier`; `evidence.observed` (how many hops of the witness have a valid observation); the attempt's outcome. A partly observed path can still be possible. | 184, 186 (anything that orders the four levels) |
 | 15 | Planning reads `dangerous_tool_chains` by default. | Unchanged in effect, and now enforced: `ToolChainAnalyzer.analyze()` returns evidenced chains only; both tiers come from `analyze_tiers()`. | 184 (`plan_steering` integration) |
@@ -45,6 +45,13 @@ eight were applied.
 | 23 | R6 (180) | Not stated. | Confirmed and now tested: `dangerous_tool_chains` and `possible_tool_chains` are lists of plain dicts, and validation on load reads only `tier` and `attempt`. Any other key on a chain dict (`measure`, `replay`, `exploit_prior`) is kept unchanged through load, dump and the tier split. Not carried: a SARIF round trip keeps only the properties this contract and those specs write, so each of those specs has to add its own key to the SARIF properties if it wants it there. | 183, 184, 186 |
 | 24 | R7 (181) | `evidence.sink_ports[*].name` was a JSON pointer (`/to`, `/mail/body`), which is not always an argument name. | Each entry gains `argument`: the top-level argument name the tool accepts, verbatim from the schema's property key or the observed argument key. `name` stays the pointer, for nested ports. `argument` is null for a port that is not an argument (a schema-less port, a remainder, the parts of a scoped shell rule). | 184 binds by `argument` and sets nested values at `name`; where `argument` is null it keeps its alias and name tables. |
 | 25 | R8 (180) | The migration page listed the delta classes of specs 180 to 182. | `docs/migration/chain-tiers.md` is the one page for every default that changes in this release, and has a section for spec 184's targeting change (with the default `--chain-replay guards`, a chain a declared guard blocks gets no aimed vector; `--chain-replay off` restores today's targeting). Spec 180 creates the page with that section's heading; spec 184 fills it. | 184 writes its section into that page and does not open a second one. |
+
+Change 26 closes a gap the architecture gate found on the pull request: nothing set `available`
+to true for `replay_path`.
+
+| # | Request | Was | Now | Who has to follow |
+|---|---|---|---|---|
+| 26 | arch gate (180, 184) | `promote_by[*].available` had no stated writer, and the reducer always wrote false for `replay_path`. | `available` is static and has one writer: spec 180's reducer reads it from `SETTLING_ACTIONS` in `chain_evidence.py`, and it means "this version of ziran has the action". Spec 184 sets the `replay_path` entry to true in the change that adds forced replay. Whether a replay can run for one chain in one run is spec 184's per-run decision and is shown in the chain's `replay` outcome, not in `promote_by`. | 180 (the table and the reducer), 184 (flips the entry; never writes `available` itself) |
 
 ## Where chains are
 
@@ -90,8 +97,9 @@ eight were applied.
 ## Rules a consumer can rely on
 
 1. `tier` is static. It is a pure function of the static facts and is recomputed on every analysis.
-   A replay or campaign outcome is written to the consumer's own fields (`attempt`,
-   `evidence.replay`, a prior, an effective tier) or recorded as an observation, and never changes
+   A replay or campaign outcome is written to the consumer's own fields (`attempt`, and the
+   sibling keys `replay`, `measure` and `exploit_prior` on the chain dict) or recorded as an
+   observation, and never changes
    `tier`.
 2. A missing field means not evaluated. It never means safe, trusted or public. Public is the
    explicit value `scope: "anyone"` on a label's readers; "anyone" on a destination is an explicit

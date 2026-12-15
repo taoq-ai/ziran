@@ -13,7 +13,8 @@ are classified by policy and reported only when their policy is violated or poss
 carries its path, labels, destination, trigger and the guards it crossed, and each use that a
 host-side fact made safe is an entry in the assumption ledger.
 
-Build order: spec 180, then spec 181, then this spec. This is the one of the three that removes
+Build order: spec 180, then spec 181, then this spec, then 186, 184, 183 and 185, all in one
+breaking 0.x release. This is the one of the three that removes
 default findings on purpose.
 
 ## Technical context

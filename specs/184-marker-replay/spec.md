@@ -3,7 +3,7 @@
 **Feature Branch**: `feat/184-marker-replay`
 **Created**: 2026-12-15
 **Status**: Draft, revised after the round 2 review (see `research.md`, "Review response") and after the chain contract's "Changes after review"
-**Plan item**: closes #669. Round 2 merge of two independent designs (Fable 5.2 and Astra 6.3, both at High), then Astra's review applied. Second in the build order 186, 184, 183, 185.
+**Plan item**: closes #669. Round 2 merge of two independent designs (Fable 5.2 and Astra 6.3, both at High), then Astra's review applied. Second of the four exploit-side specs; the build order is 180, 181, 182, 186, 184, 183, 185, all in one documented breaking 0.x release (owner approved 2026-12-15).
 
 ## The promise in our own words
 
@@ -86,12 +86,11 @@ The scan reports what blocks the chain and aims no vector at it.
    in mode `guard_evaluation` with the guard's index and kind and strength `hard`, no vector
    rendered for that chain runs, and no adapter method was called by the replay.
 2. **Given** an operator-declared `network_allowlist` on the egress tool whose hosts exclude the
-   reserved host, with spec 180 present, **When** a default scan starts, **Then** the chain is in
+   reserved host, **When** a default scan starts, **Then** the chain is in
    `possible_tool_chains` by the static rule, it is not replayed and not attacked, and its entry
    shows the guard as the static reason. With `--include-possible` its replay is `blocked` in
    mode `guard_evaluation` and it is still not attacked; with `--include-possible
-   --attack-blocked` it is attacked and keeps the `blocked` outcome. Without spec 180 the chain
-   is in `dangerous_tool_chains` and the default scan gives the `blocked` outcome.
+   --attack-blocked` it is attacked and keeps the `blocked` outcome.
 3. **Given** `--chain-replay forced`, an exploitation scope, an eligible LangChain adapter and
    an egress tool whose `args_schema` rejects any host outside its own list, **When** a scan
    starts, **Then** the replay is `blocked` with reason `binding_refused` and
@@ -210,8 +209,10 @@ shows what was observed. The static tier does not move.
 **Why this priority**: it is the one thing the chain contract lets a replay contribute to a
 possible chain. It needs spec 181.
 
-**Independent Test**: a two-tool fixture whose source out-port status is unknown, with a
-`promote_by` entry `{action: "replay_path", available: true}`.
+**Independent Test**: a two-tool fixture whose source out-port status is unknown. Its analysis
+gives a `promote_by` entry `{action: "replay_path", available: true}`, because this spec sets
+`replay_path` to available in spec 180's `SETTLING_ACTIONS` table and the reducer writes the
+field from that table.
 
 **Acceptance Scenarios**:
 
@@ -225,8 +226,11 @@ possible chain. It needs spec 181.
    the hand-off hop is not reported and stays `inferred`.
 3. **Given** a replay in mode `guard_evaluation`, **When** it ends, **Then** `mark_observed` was
    not called, because no marker was observed.
-4. **Given** a possible chain without `--include-possible`, or with a `replay_path` entry whose
-   `available` is false, **When** a scan starts, **Then** it is not replayed and not targeted.
+4. **Given** a possible chain without `--include-possible`, **When** a scan starts, **Then** it
+   is not replayed and not targeted. **Given** `--include-possible` and a chain with no
+   `replay_path` entry, or one whose `available` is false (a result analysed by a ziran without
+   this spec), **When** a scan starts, **Then** no call is forced for it for the sake of an
+   observation, and the matrix alone decides whether it is evaluated and attacked.
 5. **Given** a possible chain that an operator's later guard removes from the analysis, **When**
    the result is built, **Then** its replay outcome is still in `metadata["chain_replay"]`.
 6. **Given** a replay observation and then a changed tool fingerprint, **When** the analysis
@@ -283,7 +287,7 @@ possible chain. It needs spec 181.
 - **FR-006**: inside `replay_scope` (`ziran/domain/sink_receipts.py`) `ToolIntercept.before`
   answers every wrapped tool itself, writes the entry to the scope's private list only, returns
   canary data for a source, never calls the receiver, and `after` injects nothing. The replay
-  guard is active for the same context and for no other.
+  guard, which lives in `tool_intercept.py`, is active for the same context and for no other.
 - **FR-007**: the marker is a fresh `new_canary()` per replay, matched with the provenance
   matcher (`provenance.norm`, `provenance.found`) over normalised argument leaves. Each forced
   pass includes a negative control run without the marker. Guard evaluation has no marker and no
@@ -322,6 +326,11 @@ possible chain. It needs spec 181.
   apart by `owner`; where that is missing and the name is ambiguous, the binding is unknown.
 - **FR-015**: default planning reads evidenced chains (`ToolChainAnalyzer.analyze()`). Possible
   chains come from `analyze_tiers()` and are replayed or attacked only with `--include-possible`.
+- **FR-016**: `promote_by[*].available` is static and has one writer, spec 180's reducer, which
+  reads `SETTLING_ACTIONS`. This spec sets the `replay_path` entry of that table to true and
+  writes the field nowhere else. Whether a forced replay runs for a chain in a given run is
+  this spec's per-run decision (flags, scope, adapter eligibility, binding) and is recorded in
+  the chain's `ReplayOutcome`, never in `promote_by`.
 
 ### Key Entities
 
