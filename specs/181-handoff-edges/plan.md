@@ -121,6 +121,24 @@ implementation (task T002), as spec 174 did. They are prerequisites, not confirm
 
 A version outside the recorded list reads as "attribute absent", which gives the loop default.
 
+Read at implementation (T002) from the packages installed by `uv sync --frozen --extra all`:
+
+| SDK | Version | Attribute | Found |
+|---|---|---|---|
+| langchain-core | 1.4.8 | `BaseTool.response_format` | `Literal["content", "content_and_artifact"]`, default `"content"` |
+| langchain-core | 1.4.8 | `BaseTool.return_direct` | `bool`, default False |
+| langchain-core | 1.4.8 | injected arguments | the properties of `args_schema` that `tool_call_schema` drops (`InjectedToolArg`, `InjectedToolCallId`); `BaseTool.args` already hides them |
+| langgraph | 1.2.14 | `langgraph.prebuilt.ToolNode` | present; its tools are LangChain `BaseTool`s, read as above |
+| openai-agents | 0.20.0 | `Agent.tool_use_behavior` | `"run_llm_again"` (default), `"stop_on_first_tool"`, `StopAtTools` (a dict with `stop_at_tool_names`) or a callable |
+| openai-agents | 0.20.0 | `Handoff.input_filter`, `Handoff.tool_name` | both present |
+| crewai | 1.15.33 | `Task.agent`, `Task.context`, `Task.tools` | present |
+| crewai | 1.15.33 | `BaseTool.result_as_answer` | `bool`, default False: the tool's result is the agent's final answer |
+| mcp | 1.30.0 | `Tool.outputSchema`, `CallToolResult.structuredContent` and `content` | present: a result may carry unstructured content beside structured content |
+
+Not confirmed, so no rule: a LangGraph tool node that routes a result away from the model (a
+`ToolNode` always returns `ToolMessage`s to the state), and a CrewAI agent-level stop behaviour
+other than `result_as_answer`.
+
 ## Data model: the derived flow view
 
 Full definitions are in `data-model.md`. In short:

@@ -195,6 +195,11 @@ class AgentEdge(_Scored):
         default_factory=list,
         description="Types of data shared across this edge (e.g., 'user_input', 'tool_results')",
     )
+    via_tool: str | None = Field(
+        default=None,
+        description="The hand-off tool's name, when the framework has one",
+        exclude_if=lambda x: x is None,
+    )
     metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Protocol-specific edge metadata",

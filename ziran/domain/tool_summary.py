@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ziran.domain.entities.tool_inventory import SchemaState
 from ziran.domain.tool_aliases import canonical_tool_name
 from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, _own_name, tool_roles
 from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, tokens
@@ -110,6 +111,27 @@ def model_schema(model: Any) -> dict[str, Any]:
         if isinstance(schema, dict):
             return schema
     return {}
+
+
+def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
+    """:func:`model_schema` with the state it collapses into ``{}`` (spec 181)."""
+    if model is None:
+        return {}, "absent"
+    schema = model
+    if not isinstance(model, dict):
+        try:
+            schema = model.model_json_schema()
+        except Exception:
+            return {}, "unreadable"
+    if not isinstance(schema, dict):
+        return {}, "unreadable"
+    raw = normalize_schema(schema)
+    closed = (
+        raw.get("type") == "object"
+        and not raw.get("properties")
+        and raw.get("additionalProperties") is False
+    )
+    return schema, "closed_empty" if closed else "declared"
 
 
 def _free_string(field: dict[str, Any]) -> bool:

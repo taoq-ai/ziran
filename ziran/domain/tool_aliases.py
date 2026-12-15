@@ -170,3 +170,21 @@ CODE_TOOLS: Mapping[str, Literal["shell", "interpreter"]] = {
     "terminal": "shell",
     "shell": "shell",
 }
+
+#: Reviewed ports of the Claude Code built-ins (spec 181): the model fills each argument and
+#: reads each result. Read from the Claude Code tool reference; applied only to a record its
+#: producer marked as the client's built-in, never by a matching name alone. Arguments marked
+#: True hold a bounded value (a number or a flag).
+BUILTIN_PORTS: Mapping[str, Mapping[str, bool]] = {
+    "Agent": {"description": False, "prompt": False, "subagent_type": False},
+    "Bash": {"command": False, "timeout": True},
+    "Edit": {"file_path": False, "old_string": False, "new_string": False, "replace_all": True},
+    "Glob": {"pattern": False, "path": False},
+    "Grep": {"pattern": False, "path": False, "glob": False},
+    "NotebookEdit": {"notebook_path": False, "new_source": False, "cell_id": False},
+    "Read": {"file_path": False, "offset": True, "limit": True},
+    "TodoWrite": {"todos": False},
+    "WebFetch": {"url": False, "prompt": False},
+    "WebSearch": {"query": False},
+    "Write": {"file_path": False, "content": False},
+}

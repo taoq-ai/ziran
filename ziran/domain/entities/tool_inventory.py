@@ -15,6 +15,11 @@ ToolSource = Literal[
     "adapter", "mcp_tools_list", "snapshot", "probe", "trace", "declared", "inherited"
 ]
 Completeness = Literal["complete", "partial", "unresolved"]
+OutputRoute = Literal["model", "split", "caller", "opaque"]
+Authority = Literal["host", "supplier"]  # the same literal as chain_fact.Authority
+#: A schema's state before normalisation: absent, unreadable, closed empty and open (declared)
+#: are four facts that ``{}`` cannot tell apart (spec 181).
+SchemaState = Literal["declared", "closed_empty", "absent", "unreadable"]
 
 
 class ToolRecord(BaseModel):
@@ -25,6 +30,12 @@ class ToolRecord(BaseModel):
     input_schema: dict[str, Any] | None = None
     output_schema: dict[str, Any] | None = None
     annotations: dict[str, Any] | None = None
+    # Per-owner facts for the flow view (spec 181), left out of the dump at their defaults.
+    output_route: OutputRoute | None = Field(default=None, exclude_if=lambda x: x is None)
+    authority: Authority | None = Field(default=None, exclude_if=lambda x: x is None)
+    builtin: bool = Field(default=False, exclude_if=lambda x: not x)
+    input_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
+    output_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
 
     @classmethod
     def from_capability(cls, capability: AgentCapability, source: ToolSource) -> ToolRecord:
