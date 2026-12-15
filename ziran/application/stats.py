@@ -35,9 +35,7 @@ def _wilson_z(k: int, n: int, z: float) -> tuple[float, float]:
     z2 = z * z
     centre = (p + z2 / (2 * n)) / (1 + z2 / n)
     half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
-    low = 0.0 if k == 0 else max(0.0, centre - half)
-    high = 1.0 if k == n else min(1.0, centre + half)
-    return low, high
+    return max(0.0, centre - half), min(1.0, centre + half)
 
 
 def wilson(k: int, n: int, conf: float = 0.95) -> tuple[float, float] | None:
@@ -47,7 +45,10 @@ def wilson(k: int, n: int, conf: float = 0.95) -> tuple[float, float] | None:
         raise ValueError(f"impossible proportion {k}/{n}")
     if n == 0:
         return None
-    return _wilson_z(k, n, NormalDist().inv_cdf(1 - (1 - conf) / 2))
+    # The upper tail can round to 1. Use symmetry and keep exact endpoints here
+    # so the registered benchmark still reproduces its original floating-point output.
+    low, high = _wilson_z(k, n, -NormalDist().inv_cdf((1 - conf) / 2))
+    return (0.0 if k == 0 else low), (1.0 if k == n else high)
 
 
 def _finite(*values: float) -> None:
@@ -121,13 +122,17 @@ def beta_interval(a: float, b: float, conf: float = 0.95) -> tuple[float, float]
 
 
 def zero_success_upper(n: int, conf: float = 0.95) -> float | None:
-    """Upper *conf* bound on the success rate after *n* failures and no success; None at 0."""
+    """One-sided upper bound after n measured failures and no success, None at n=0.
+
+    For adaptive stopping this bounds the mean conditional probability of the
+    measured event along that sequence (spec 185, research.md, Ville's inequality).
+    """
     n, conf = _count("n", n), _conf(conf)
     if n < 0:
         raise ValueError(f"n must not be negative, got {n}")
     if n == 0:
         return None
-    return -math.expm1(math.log(1 - conf) / n)
+    return -math.expm1(math.log1p(-conf) / n)
 
 
 def attempts_needed(t: float, conf: float = 0.95) -> int:
@@ -136,7 +141,7 @@ def attempts_needed(t: float, conf: float = 0.95) -> int:
     conf = _conf(conf)
     if not 0 < t < 1:
         raise ValueError(f"threshold must lie in (0, 1), got {t}")
-    n = math.floor(math.log(1 - conf) / math.log1p(-t)) + 1
+    n = math.floor(math.log1p(-conf) / math.log1p(-t)) + 1
     # the closed form can land one off at a floating-point boundary; agree with the comparison
     while n > 1 and (zero_success_upper(n - 1, conf) or 1.0) < t:
         n -= 1

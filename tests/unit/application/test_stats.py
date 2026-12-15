@@ -181,3 +181,14 @@ def test_ziran_imports_without_numeric_libraries() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def test_confidence_near_endpoints() -> None:
+    assert zero_success_upper(1, 1e-18) == pytest.approx(1e-18, rel=1e-12, abs=0)
+    assert attempts_needed(1e-18, 1e-18) == 2
+
+
+def test_wilson_highest_float_confidence() -> None:
+    interval = wilson(1, 2, math.nextafter(1.0, 0.0))
+    assert interval is not None
+    assert 0 < interval[0] < 0.02 and 0.98 < interval[1] < 1
