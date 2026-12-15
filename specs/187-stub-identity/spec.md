@@ -10,8 +10,8 @@ The exploitation docs promise only what the binders deliver, the reports keep a 
 name inside its table cell, and the unit suite runs without `uv` or network.
 
 - The LangChain fail-closed guard (`_StubGuard`) lets a call through only when the tool carries
-  the per-intercept tag that `LangChainIntercept.wrap` adds to the tool object and has a name the
-  wrapper wrapped. LangChain passes a tool's own tags to `on_tool_start` and does not pass them
+  the per-intercept, per-tool tag (`<marker>:<name>`) that `LangChainIntercept.wrap` adds to the tool
+  object for its own name. LangChain passes a tool's own tags to `on_tool_start` and does not pass them
   to child runs. A same-named, unwrapped object, or a renamed copy of a wrapped tool, is refused
   with `ToolRefusedError` before its body runs.
 - CrewAI, OpenAI Agents and AutoGen already decide by hook or object, not by name. CrewAI hooks
