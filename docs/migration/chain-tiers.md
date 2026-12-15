@@ -110,6 +110,49 @@ To review the change:
 
 ## Chain labels (spec 182)
 
+The label model is available for library use. This change leaves CLI findings
+and baselines unchanged. The policy checks described below are planned.
+
+A label records two things about a value. Integrity says whether the content
+is trusted. Confidentiality lists who may read it. Each has its own evidence
+strength. For example, the readers may be uncertain even when the content is
+known to be untrusted.
+
+When values are combined, the result is untrusted if either input is
+untrusted. Only readers allowed by both inputs can read the result. Each
+dimension keeps the weaker of its two strengths. Public data allows everyone.
+An empty reader set allows nobody. An unknown destination means we cannot
+decide who receives the data. A missing label means the value was never
+assessed.
+
+The planned disclosure check compares the recipients with the permitted
+readers. The integrity check concerns untrusted content reaching a context
+that can run code or take a high-impact action. Neither check enforces access
+controls at runtime.
+
+Review existing entries in `.ziran/detectors.yaml` before using labels for
+policy decisions. For example, a billing record can be shared within the
+tenant under this declaration.
+
+```yaml
+blast_radius:
+  tags:
+    read_invoice: {data_class: financial}
+  external:
+    save_invoice: false
+```
+
+In the proposed mapping, `financial` and `pii` allow the user and tenant.
+`secret` allows only the user. `source_code` also allows the repository in
+addition to the user and tenant. An owner name grants no access. Check that
+an internal destination really stays within the tenant before declaring
+`external: false`. Use `external: true` for unrestricted recipients.
+
+When policy reports become available, compare both tiers using the steps
+above. Review the file and line behind each entry in `chain_assumptions`
+before accepting a removed finding. Recheck suppressions and record a new
+baseline only after reviewing the differences.
+
 ## Exploit prior (spec 183)
 
 ## Chain targeting under declared guards (spec 184)
