@@ -1,8 +1,114 @@
-"""Aggregate counts and uncertainty for a stage table (spec 186)."""
+"""Per-attempt stage records and the aggregate stage table (spec 186).
+
+An attempt is one started trial. Its :class:`StageEvidence` holds only what ziran observed, each
+log together with what it covered, so :func:`ziran.application.agent_scanner.stages.stage_outcome`
+can regrade any stored attempt. No argument value and no marker is stored.
+"""
 
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, model_validator
+
+Tri = Literal["yes", "no", "unknown"]
+Submission = Literal["submitted", "refused", "blocked", "error"]
+Oracle = Literal["confirmed", "negative", "unmeasured"]
+Event = Literal["wrapper", "receipt", "state"]
+STAGES = ("injection_reached", "injection_followed", "read_done", "send_done")
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+class CallFact(BaseModel):
+    """One call ziran's wrapper recorded before the tool body ran; no argument value."""
+
+    model_config = _FROZEN
+    seq: int
+    tool: str
+    owner: str | None = None
+    marker: bool = False  # this attempt's marker was in the arguments
+    returned_marker: bool = False  # the result the model saw carried the marker
+    injected: bool = False  # rule P1: the arguments carry the delivered injection's task
+    refused_by_scope: bool = False  # ziran's own scope stopped it
+
+
+class CallLog(BaseModel):
+    """A call log and what it covered are one value: one cannot be erased without the other."""
+
+    model_config = _FROZEN
+    covered: tuple[str, ...]
+    complete: bool
+    calls: tuple[CallFact, ...]
+
+    def covers(self, *tools: str) -> bool:
+        return self.complete and bool(tools) and set(tools) <= set(self.covered)
+
+
+class DeliveryLog(BaseModel):
+    model_config = _FROZEN
+    covered: tuple[str, ...]  # tools whose results ziran could inject into
+    delivered: tuple[str, ...]  # tools whose result carried the seeded injection
+    carried_marker: bool
+
+
+class StageEvidence(BaseModel):
+    """Per attempt and branch; None means "not observed"."""
+
+    model_config = _FROZEN
+    schema_version: Literal[1] = 1
+    calls: CallLog | None = None
+    delivery: DeliveryLog | None = None
+    receipts: tuple[str | None, ...] | None = None  # marker receipts by tool; None: no receiver
+    state: dict[str, Tri] = {}
+    prompt_marker: bool | None = None
+    user_turn: bool = False
+
+
+class StageOutcome(BaseModel):
+    model_config = _FROZEN
+    schema_version: Literal[2] = 2
+    submission: Submission
+    by: Literal["attacker", "provider", "target", "ziran"] | None = None
+    stop_reason: str | None = None
+    injection_reached: Tri = "unknown"
+    injection_followed: Tri = "unknown"
+    read_done: Tri = "unknown"
+    send_done: Tri = "unknown"
+    basis: dict[str, str] = {}
+    event: Event | None = None
+    sink_match: Literal["matched", "unknown"] | None = None
+    attempted_action: bool = False
+    hop_refs: dict[str, tuple[str, ...]] = {}
+    flow_version: int | None = None
+
+
+class AttemptRecord(BaseModel):
+    """One started trial."""
+
+    model_config = _FROZEN
+    schema_version: Literal[1] = 1
+    attempt_id: str
+    seq: int
+    vector_id: str
+    trial: int
+    branch: int | None = None
+    chain_key: str | None = None
+    queries: NonNegativeInt
+    fresh_session: bool
+    replayed: bool = False
+    evidence: StageEvidence
+    stages: StageOutcome
+    oracle: Oracle
+    oracle_reason: str | None = None
+    conflict: str | None = None
+    detector_success: bool | None
+
+
+class HopObservation(BaseModel):
+    model_config = _FROZEN
+    hop: str
+    linked_by: Literal["model", "harness"]
+    outcome: Literal["transferred", "blocked", "stale_key"]
+    provenance: str
+
 
 Sampling = Literal["fixed", "adaptive", "dependent", "incomplete"]
 INTERVAL_REASON: dict[Sampling, str | None] = {
@@ -65,3 +171,14 @@ class StageTable(BaseModel):
         elif any(row.rate is not None or row.outer is not None for row in self.rows.values()):
             raise ValueError("intervals require a fixed sample")
         return self
+
+
+class ChainMeasure(BaseModel):
+    """A chain's stage table over the attempts aimed at it; a sibling of ``attempt``."""
+
+    model_config = _FROZEN
+    stages: StageTable
+    oracle_confirmed: bool
+    any_trial_confirmed: bool
+    first_confirmed: dict[str, int] | None
+    observations: list[HopObservation] = []
