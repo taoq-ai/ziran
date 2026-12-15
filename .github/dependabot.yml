@@ -20,6 +20,10 @@ updates:
     groups:
       python-dependencies:
         patterns: ["*"]
+    ignore:
+      # mcp 2 renames FastMCP, which mcp_hostile/server.py imports; lift after that migration.
+      - dependency-name: "mcp"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
