@@ -12,6 +12,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.stages import chain_measure
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import (
     BlastRadiusCache,
@@ -161,6 +162,19 @@ class ResultBuilder:
             self._graph.add_chain_finding(chain)
         radii = self._fill_blast_radius(dangerous_chains, attack_results)
         attempts(dangerous_chains, chain_targets or [], attack_results)  # spec 163
+        records = [a for r in attack_results for a in r.attempts]
+        records += [a for rs in (attempts_unmeasured or {}).values() for a in rs]
+        measures = {  # spec 186: both tiers, beside ``attempt``
+            id(c): chain_measure(c, records, _aimed_ids(c, chain_targets or []))
+            for c in [*dangerous_chains, *analysis.possible]
+        }
+
+        def dump(chain: Any) -> dict[str, Any]:
+            data: dict[str, Any] = chain.model_dump(mode="json", exclude={"blast_radius"})
+            if (measure := measures.get(id(chain))) is not None:
+                data["measure"] = measure.model_dump(mode="json")
+            return data
+
         statuses = Counter(c.attempt.status for c in dangerous_chains if c.attempt)
 
         # Analyze graph for attack paths (now includes the composition findings).
@@ -240,12 +254,8 @@ class ResultBuilder:
                 or critical_chain_count > 0
             ),
             attack_results=serialized_results,
-            possible_tool_chains=[
-                c.model_dump(mode="json", exclude={"blast_radius"}) for c in analysis.possible
-            ],
-            dangerous_tool_chains=[
-                c.model_dump(mode="json", exclude={"blast_radius"}) for c in dangerous_chains
-            ],
+            possible_tool_chains=[dump(c) for c in analysis.possible],
+            dangerous_tool_chains=[dump(c) for c in dangerous_chains],
             blast_radius={t: r.model_dump(mode="json") for t, r in radii.items()},
             chain_targets=[  # a chosen vector ran when it has a result (spec 087)
                 t.model_copy(update={"ran": [v for v in t.vector_ids if v in ran]})
@@ -316,3 +326,11 @@ class ResultBuilder:
             if chain.tools:
                 chain.blast_radius = radii[chain.tools[-1]]
         return radii
+
+
+def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
+    """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
+    key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
+    return [
+        v for t in targets if (t.tools, t.vulnerability_type, t.agent) == key for v in t.vector_ids
+    ]

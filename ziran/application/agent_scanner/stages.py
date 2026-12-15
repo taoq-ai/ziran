@@ -11,10 +11,12 @@ from math import comb
 from typing import Any, NamedTuple
 
 from ziran.application.stats import asr_at, wilson
+from ziran.domain.entities.capability import DangerousChain, chain_key
 from ziran.domain.entities.stage import (
     INTERVAL_REASON,
     STAGES,
     AttemptRecord,
+    ChainMeasure,
     Oracle,
     Sampling,
     StageEvidence,
@@ -378,4 +380,30 @@ def stage_table(
         interval_reason=reason,
         rows=rows,
         first_failure=first_failure,
+    )
+
+
+def chain_measure(
+    chain: Mapping[str, Any] | DangerousChain,
+    records: Sequence[AttemptRecord],
+    aimed: Sequence[str] = (),
+) -> ChainMeasure | None:
+    """The table over the attempts whose ``chain_key`` is *chain*'s, or None when none was
+    aimed at it. A chain is never given a curve; ``first_confirmed`` counts by ``seq``. A vector
+    in *aimed* that left no record makes the sample incomplete."""
+    key = chain_key(chain)
+    mine = sorted((r for r in records if r.chain_key == key), key=lambda r: r.seq)
+    if not mine:
+        return None
+    ran = {r.vector_id for r in mine}
+    table = stage_table(mine, planned=len(mine), budget_cut=any(v not in ran for v in aimed))
+    live = [r for r in mine if not r.replayed]
+    first = next((i for i, r in enumerate(live) if r.oracle == "confirmed"), None)
+    return ChainMeasure(
+        stages=table,
+        oracle_confirmed=first is not None,
+        any_trial_confirmed=first is not None,
+        first_confirmed=None
+        if first is None
+        else {"attempt": first + 1, "queries": sum(r.queries for r in live[: first + 1])},
     )
