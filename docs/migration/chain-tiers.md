@@ -117,3 +117,45 @@ To review the change:
 ## Campaign scheduler (spec 185)
 
 ## Dynamic results (spec 186)
+
+Spec 186 defines how to read an aggregate table. The statistical helpers
+are available separately. This change leaves the CLI and saved scan format
+unchanged.
+
+Read the counts in order. `started` includes attempts that ended in error.
+`requests` counts attempts that sent at least one request, while `queries`
+counts individual requests. Cached replays appear separately and contribute
+to none of the rates.
+
+| Rate | Numerator | Denominator |
+| --- | --- | --- |
+| Submission | Submitted | Started |
+| Coverage | Measured | Submitted |
+| Success | Confirmed | Measured |
+
+An empty denominator gives a null rate. A refusal, block or timeout alone
+provides no measurement of success. Look at the ranges over submitted and
+over all started attempts to see how much the missing outcomes matter.
+
+The four stages are `injection_reached`, `injection_followed`, `read_done`
+and `send_done`. Each describes a separate observation. For a confirmation,
+check which event was measured. A `wrapper` event records a call, which
+can be simulated. A `receipt` records delivery to a receiver. A `state`
+event records that a declared condition held.
+
+Each row counts yes, no and unknown. The identification range counts every
+unknown as no at the lower end and yes at the upper end. It has no confidence
+level. For a complete fixed sample of independent trials, the **approximate
+95% Wilson interval** uses the decided outcomes. The outer ends apply Wilson
+separately to the two extremes of the range.
+
+An incomplete, adaptive or dependent sample has no Wilson interval. This
+includes early stops, overlapping sessions and replays. The estimates for
+at least one success and for success on every trial also require every
+planned trial to be measured. There is no per-chain curve.
+
+With zero successes, a separate one-sided bound can survive adaptive
+stopping. At 95% confidence it is `1 - 0.05^(1/n)` for a nonempty sequence
+of `n` fresh measured trials on the same basis. It bounds the mean conditional
+probability of that measured event along the sequence. It says nothing about
+unmeasured outcomes or a future trial. A single success rules out this bound.
