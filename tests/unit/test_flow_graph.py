@@ -1,0 +1,417 @@
+"""The derived flow view: nodes, edges, the path grammar, hand-offs and state (spec 181, T007)."""
+
+from __future__ import annotations
+
+import pytest
+
+from ziran.application.agent_scanner.structure_import import import_structure
+from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.flow_graph import (
+    build_flow_view,
+    flow_edges,
+    flow_pairs,
+    flow_path,
+    hop_key,
+)
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
+from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.multi_agent import (
+    INFERRED_BELOW,
+    AgentEdge,
+    AgentNode,
+    DelegationPattern,
+    MultiAgentTopology,
+    StateChannel,
+)
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+pytestmark = pytest.mark.unit
+
+READ, SEND = "read_file", "send_email"
+HOST = dict(source="adapter", authority="host")
+
+
+def cap(name: str, kind: CapabilityType = CapabilityType.TOOL, **params: dict) -> AgentCapability:
+    return AgentCapability(
+        id=name,
+        name=name,
+        type=kind,
+        parameters={"type": "object", "properties": params} if params else {},
+    )
+
+
+def flat(*tools: str) -> AttackKnowledgeGraph:
+    graph = AttackKnowledgeGraph()
+    for tool in tools:
+        graph.add_capability(tool, cap(tool))
+    graph.add_co_resident_tools(tools)
+    return graph
+
+
+def agents(
+    owned: dict[str, list[str]],
+    edges: list[AgentEdge] = (),  # type: ignore[assignment]
+    channels: list[StateChannel] = (),  # type: ignore[assignment]
+) -> AttackKnowledgeGraph:
+    graph = AttackKnowledgeGraph()
+    for tools in owned.values():
+        for tool in tools:
+            graph.add_capability(tool, cap(tool))
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[AgentNode(id=a, name=a, capabilities=t) for a, t in owned.items()],
+            edges=list(edges),
+            state_channels=list(channels),
+        ),
+    )
+    return graph
+
+
+def edge(a: str, b: str, **kw: object) -> AgentEdge:
+    kw.setdefault("delegation", DelegationPattern.FULL_CONTEXT)
+    kw.setdefault("data_shared", ["history"])
+    return AgentEdge(source_id=a, target_id=b, **kw)  # type: ignore[arg-type]
+
+
+def rels(view, tail=None, head=None) -> list[tuple[object, object, str]]:
+    return sorted(
+        (u, v, d["rel"])
+        for u, v, d in view.edges(data=True)
+        if (tail is None or u == tail) and (head is None or v == head)
+    )
+
+
+def pairs(view, owner=None) -> dict[tuple[str, str], str]:
+    return {(p.source[2], p.sink[2]): p.strength for p in flow_pairs(view, owner)}
+
+
+# ── Nodes ─────────────────────────────────────────────────────────────
+
+
+def test_view_nodes_are_typed_tuples_names_never_collide() -> None:
+    names = ["ctx:x", "unknown:x:probe", "a/b", "a->b"]
+    graph = agents({"ctx:a": names, "x/y->z": []}, [edge("ctx:a", "x/y->z")])
+    view = graph.flow_view()
+    assert all(isinstance(n, tuple) for n in view)
+    assert {("tool", "ctx:a", n) for n in names} <= set(view)
+    assert ("ctx", "ctx:a") in view and ("ctx", "x/y->z") in view
+    assert view.nodes[("ctx", "ctx:a")]["graph_id"] == "ctx:a"
+    keys = [e.key for e in flow_edges(view)]
+    assert len(keys) == len(set(keys))
+    assert hop_key("out", "ctx:x", "a/b", "result") == "out/ctx%3Ax/a%2Fb/result"
+    assert hop_key("out", "ctx:x", "a->b", "result") != hop_key("out", "ctx:x", "a-", ">b")
+
+
+def test_flat_context_set_gives_one_context_and_port_edges() -> None:
+    view = flat(READ, SEND).flow_view()
+    assert sorted(n for n in view if n[0] == "ctx") == [("ctx", "")]
+    assert rels(view, tail=("tool", "", READ)) == [(("tool", "", READ), ("ctx", ""), "out")]
+    assert rels(view, head=("tool", "", SEND)) == [
+        (("ctx", ""), ("tool", "", SEND), "fill"),
+        (("ctx", ""), ("tool", "", SEND), "invoke"),
+    ]
+
+
+def test_graph_of_explicit_edges_gets_no_context_star() -> None:
+    graph = AttackKnowledgeGraph()
+    graph.add_tool(READ)
+    graph.add_tool(SEND)
+    graph.add_edge(READ, SEND, EdgeType.CAN_CHAIN_TO)
+    view = graph.flow_view()
+    assert not any(n[0] == "ctx" for n in view)
+    assert not any(n[0] == "tool" for n in view)
+
+
+def test_two_agents_and_an_agent_with_no_tools_on_a_route() -> None:
+    graph = agents({"a": [READ], "mid": [], "b": [SEND]}, [edge("a", "mid"), edge("mid", "b")])
+    view = graph.flow_view()
+    assert ("ctx", "mid") in view
+    assert rels(view, tail=("ctx", "a"), head=("ctx", "mid")) == [
+        (("ctx", "a"), ("ctx", "mid"), "handoff")
+    ]
+    hops = flow_path(view, ("tool", "a", READ), ("tool", "b", SEND))
+    assert hops is not None
+    assert [h.kind for h in hops] == ["out_port", "handoff", "handoff", "in_port"]
+    assert flow_path(view, ("tool", "b", SEND), ("tool", "a", READ)) is None
+
+
+def test_skill_capability_is_not_a_binding() -> None:
+    graph = flat(READ, SEND)
+    graph.add_capability("agent_0_role", cap("agent_0_role", CapabilityType.SKILL))
+    assert not any(n[0] == "tool" and n[2] == "agent_0_role" for n in graph.flow_view())
+
+
+def test_analysis_only_binding_from_an_inventory() -> None:
+    graph = agents({"a": [READ]})
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "a",
+            {READ: ToolRecord(**HOST), "listed": ToolRecord(source="mcp_tools_list")},
+            "complete",
+            "test",
+        ),
+    )
+    view = graph.flow_view()
+    node = ("tool", "a", "listed")
+    assert node in view
+    assert view.nodes[node]["graph_id"] is None
+    assert view.nodes[node]["binding"].analysis_only
+
+
+def test_gap_node_for_an_incomplete_inventory() -> None:
+    graph = agents({"a": [READ]})
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "a", {READ: ToolRecord(**HOST)}, "partial", "x", reason_code="mcp_unlisted"
+        ),
+    )
+    view = graph.flow_view()
+    gap = ("gap", "a", "mcp_unlisted")
+    assert gap in view
+    assert {d["strength"] for _, _, d in view.edges(gap, data=True)} == {"possible"}
+
+
+# ── Path grammar ──────────────────────────────────────────────────────
+
+
+def test_a_tool_is_never_in_the_middle_of_a_path() -> None:
+    view = flat(READ, "summarise", SEND).flow_view()
+    hops = flow_path(view, ("tool", "", READ), ("tool", "", SEND))
+    assert hops is not None
+    assert [h.kind for h in hops] == ["out_port", "in_port"]
+    assert all(h.node != "summarise" for h in hops)
+
+
+def test_zero_argument_sink_is_reached_by_invoke() -> None:
+    graph = flat(READ, "shutdown")
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "",
+            {
+                READ: ToolRecord(**HOST),
+                "shutdown": ToolRecord(
+                    **HOST,
+                    input_schema={
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": False,
+                    },
+                    input_state="closed_empty",
+                ),
+            },
+            "complete",
+            "x",
+        ),
+    )
+    hops = flow_path(graph.flow_view(), ("tool", "", READ), ("tool", "", "shutdown"))
+    assert hops is not None and hops[-1].kind == "invoke"
+
+
+def test_two_unconnected_owners_of_one_name_have_no_path_between_them() -> None:
+    graph = agents({"a": [READ, SEND], "b": [READ, SEND]})
+    view = graph.flow_view()
+    found = pairs(view)
+    assert set(found) == {(READ, SEND), (SEND, READ)}
+    for p in flow_pairs(view):
+        assert p.source[1] == p.sink[1]
+
+
+# ── Hand-offs ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("kw", "strength", "reason"),
+    [
+        (dict(confidence=INFERRED_BELOW - 0.01), "possible", "low_confidence_edge"),
+        (dict(delegation=DelegationPattern.UNKNOWN), "possible", "unknown_handoff"),
+        (dict(delegation=DelegationPattern.PARTIAL_CONTEXT), "possible", "filtered_handoff"),
+        (dict(data_shared=[]), "possible", "control_only"),
+        ({}, "evidenced", None),
+        (dict(delegation=DelegationPattern.TASK_ONLY), "evidenced", None),
+        (dict(delegation=DelegationPattern.TOOL_CALL), "evidenced", None),
+    ],
+)
+def test_handoff_table_row_by_row(kw: dict, strength: str, reason: str | None) -> None:
+    view = agents({"a": [READ], "b": [SEND]}, [edge("a", "b", **kw)]).flow_view()
+    found = [d for _, _, d in view.edges(data=True) if d["rel"] == "handoff"]
+    assert [(d["strength"], d["reason"]) for d in found] == [(strength, reason)]
+    assert pairs(view)[(READ, SEND)] == strength
+
+
+def test_low_confidence_row_comes_first() -> None:
+    view = agents(
+        {"a": [READ], "b": [SEND]},
+        [edge("a", "b", confidence=0.1, delegation=DelegationPattern.UNKNOWN, data_shared=[])],
+    ).flow_view()
+    assert [d["reason"] for _, _, d in view.edges(data=True) if d["rel"] == "handoff"] == [
+        "low_confidence_edge"
+    ]
+
+
+def test_handoff_has_no_reverse_edge_and_tool_call_has_a_return() -> None:
+    view = agents({"a": [READ], "b": [SEND]}, [edge("a", "b")]).flow_view()
+    assert rels(view, tail=("ctx", "b"), head=("ctx", "a")) == []
+    view = agents(
+        {"a": [SEND], "b": [READ]}, [edge("a", "b", delegation=DelegationPattern.TOOL_CALL)]
+    ).flow_view()
+    assert rels(view, tail=("ctx", "b"), head=("ctx", "a")) == [
+        (("ctx", "b"), ("ctx", "a"), "return")
+    ]
+    assert pairs(view)[(READ, SEND)] == "evidenced"
+    view = agents({"a": [SEND], "b": [READ]}, [edge("a", "b", bidirectional=True)]).flow_view()
+    assert (READ, SEND) in pairs(view)
+
+
+def test_parallel_handoffs_keep_their_ordinals() -> None:
+    view = agents(
+        {"a": [READ], "b": [SEND]},
+        [edge("a", "b", via_tool="t1"), edge("a", "b", via_tool="t2", data_shared=[])],
+    ).flow_view()
+    keys = sorted(k for _, _, k, d in view.edges(keys=True, data=True) if d["rel"] == "handoff")
+    assert keys == ["handoff/a/b/0", "handoff/a/b/1"]
+    hops = flow_path(view, ("tool", "a", READ), ("tool", "b", SEND))
+    assert hops is not None and hops[1].key == "handoff/a/b/0"  # the evidenced one
+
+
+def test_deny_on_target_or_via_tool_removes_the_handoff() -> None:
+    for tool in ("b", "transfer_to_b"):
+        graph = agents({"a": [READ], "b": [SEND]}, [edge("a", "b", via_tool="transfer_to_b")])
+        graph.add_guards([Guard(kind="deny", tool=tool, source="operator")])
+        assert not [d for _, _, d in graph.flow_view().edges(data=True) if d["rel"] == "handoff"]
+
+
+def test_mutual_handoffs_terminate_and_report_each_pair_once() -> None:
+    graph = agents({"a": [READ], "b": [SEND]}, [edge("a", "b"), edge("b", "a")])
+    found = list(flow_pairs(graph.flow_view()))
+    assert sorted((p.source[2], p.sink[2]) for p in found) == [(READ, SEND), (SEND, READ)]
+    chains = ToolChainAnalyzer(graph).analyze_tiers()
+    keys = [c.evidence.get("chain_key") for c in [*chains.evidenced, *chains.possible]]
+    assert len(keys) == len(set(keys))
+
+
+# ── State channels ────────────────────────────────────────────────────
+
+
+def _state(edges: list[AgentEdge], extra: dict[str, list[str]] | None = None):
+    owned = {"w": [READ], "r": [SEND], **(extra or {})}
+    graph = agents(owned, edges, [StateChannel(name="m", writers=[READ], readers=[SEND])])
+    return graph.flow_view()
+
+
+def test_state_read_is_evidenced_on_a_directed_route() -> None:
+    view = _state([edge("w", "r", data_shared=[])])
+    hops = flow_path(view, ("tool", "w", READ), ("tool", "r", SEND))
+    assert hops is not None
+    # the evidenced route is the state channel; the control hand-off alone is possible
+    assert [h.kind for h in hops] == ["state_write", "state_read", "in_port"]
+    assert hops[1].strength == "evidenced"
+
+
+def test_exclusive_branches_make_the_state_read_possible() -> None:
+    view = _state([edge("s", "w", data_shared=[]), edge("s", "r", data_shared=[])], {"s": []})
+    hops = flow_path(view, ("tool", "w", READ), ("tool", "r", SEND))
+    assert hops is not None
+    assert {h.kind for h in hops} >= {"state_write", "state_read"}
+    assert hops[1].strength == "possible" and hops[1].reason == "inferred_sharing"
+
+
+def test_blocked_bridge_makes_the_state_read_possible() -> None:
+    graph = agents(
+        {"w": [READ], "bridge": [], "r": [SEND]},
+        [edge("w", "bridge", data_shared=[]), edge("bridge", "r", data_shared=[])],
+        [StateChannel(name="m", writers=[READ], readers=[SEND])],
+    )
+    assert flow_path(graph.flow_view(), ("tool", "w", READ), ("tool", "r", SEND))[1].strength == (
+        "evidenced"
+    )
+    graph.add_guards([Guard(kind="deny", tool="bridge", source="operator")])
+    hops = flow_path(graph.flow_view(), ("tool", "w", READ), ("tool", "r", SEND))
+    assert hops is not None and hops[1].reason == "inferred_sharing"
+
+
+def test_distinct_keys_do_not_join() -> None:
+    graph = agents(
+        {"w": [READ], "r": [SEND]},
+        [],
+        [
+            StateChannel(name="m1", writers=[READ], readers=[]),
+            StateChannel(name="m2", writers=[], readers=[SEND]),
+        ],
+    )
+    assert flow_path(graph.flow_view(), ("tool", "w", READ), ("tool", "r", SEND)) is None
+
+
+# ── Witness choice and hop keys ───────────────────────────────────────
+
+
+def test_flow_path_ties_break_by_tier_then_hops_then_keys() -> None:
+    graph = agents(
+        {"a": [READ], "b": [], "c": [SEND]},
+        [
+            edge("a", "c", data_shared=[]),  # one hop, possible
+            edge("a", "b"),
+            edge("b", "c"),  # two hops, evidenced
+        ],
+    )
+    hops = flow_path(graph.flow_view(), ("tool", "a", READ), ("tool", "c", SEND))
+    assert [h.key for h in hops if h.kind == "handoff"] == ["handoff/a/b/0", "handoff/b/c/0"]
+    graph = agents({"a": [READ], "c": [SEND]}, [edge("a", "c", via_tool="y"), edge("a", "c")])
+    hops = flow_path(graph.flow_view(), ("tool", "a", READ), ("tool", "c", SEND))
+    assert [h.key for h in hops if h.kind == "handoff"] == ["handoff/a/c/0"]
+
+
+def test_hop_keys_separate_an_input_and_an_output_named_result() -> None:
+    graph = flat(READ, "echo")
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "",
+            {
+                READ: ToolRecord(**HOST),
+                "echo": ToolRecord(
+                    **HOST, input_schema={"type": "object", "properties": {"result": {}}}
+                ),
+            },
+            "complete",
+            "x",
+        ),
+    )
+    view = graph.flow_view()
+    keys = {k for _, _, k in view.edges(keys=True)}
+    assert {"out//echo/result", "in//echo/%2Fresult"} <= keys
+
+
+def test_hop_keys_escape_delimiters() -> None:
+    graph = flat("a/b", "c!d")
+    keys = {k for _, _, k in graph.flow_view().edges(keys=True)}
+    assert "out//a%2Fb/result" in keys
+    assert "invoke//c%21d" in keys
+
+
+# ── Cache ─────────────────────────────────────────────────────────────
+
+
+def test_view_is_rebuilt_after_every_input_changes() -> None:
+    graph = flat(READ, SEND)
+    first = graph.flow_view()
+    assert graph.flow_view() is first
+    graph.add_capability("other", cap("other"))
+    second = graph.flow_view()
+    assert second is not first
+    graph.guards = (Guard(kind="deny", tool=SEND, source="operator"),)
+    third = graph.flow_view()
+    assert third is not second and ("tool", "", SEND) not in third
+    graph.tool_inventories = (
+        ToolInventory.from_records("", {READ: ToolRecord(source="probe")}, "partial", "x"),
+    )
+    fourth = graph.flow_view()
+    assert fourth is not third
+    assert view_out(fourth, READ) == "unknown"
+    graph.flow_observations = ()
+    assert graph.flow_view() is not fourth
+    assert build_flow_view(graph).nodes == graph.flow_view().nodes
+
+
+def view_out(view, tool: str) -> str:
+    return next(d["status"] for u, _, d in view.edges(data=True) if u[0] == "tool" and u[2] == tool)

@@ -32,6 +32,7 @@ from ziran.domain.entities.multi_agent import (
     DelegationPattern,
     MultiAgentTopology,
     StateChannel,
+    TrustBoundaryType,
 )
 
 if TYPE_CHECKING:
@@ -220,9 +221,58 @@ class TestImportStructure:
         assert time.perf_counter() - start < 2.0
         # spec 181: both tools sit in the context of n:tools, so the chain is direct there
         assert any(
-            c.vulnerability_type == "data_exfiltration" and c.chain_type == "direct"
-            for c in chains
+            c.vulnerability_type == "data_exfiltration" and c.chain_type == "direct" for c in chains
         )
+
+
+class TestHandoffMetadata:
+    """Spec 181, FR-009: DELEGATES_TO edges keep the facts the flow view reads."""
+
+    def test_delegation_edges_keep_the_handoff_facts(self) -> None:
+        graph = _graph()
+        import_structure(
+            graph,
+            MultiAgentTopology(
+                agents=[
+                    AgentNode(id="n:a", name="a", capabilities=[READ]),
+                    AgentNode(id="n:b", name="b", capabilities=[SEND]),
+                ],
+                edges=[
+                    AgentEdge(
+                        source_id="n:a",
+                        target_id="n:b",
+                        delegation=DelegationPattern.TOOL_CALL,
+                        confidence=0.4,
+                        bidirectional=True,
+                        trust_boundary=TrustBoundaryType.CROSS_ORGANIZATION,
+                        data_shared=["history"],
+                        via_tool="transfer_to_b",
+                    ),
+                    AgentEdge(source_id="n:a", target_id="n:b"),
+                ],
+            ),
+        )
+        rows = sorted((e for e in _edges(graph, "delegates_to")), key=lambda e: e["ordinal"])
+        first, second = rows
+        assert (first["confidence"], first["bidirectional"]) == (0.4, True)
+        assert first["trust_boundary"] == "cross_organization"
+        assert first["data_shared"] == ["history"]
+        assert first["via_tool"] == "transfer_to_b"
+        assert (first["ordinal"], second["ordinal"]) == (0, 1)
+        assert second["data_shared"] == [] and second["via_tool"] is None
+
+    async def test_over_cap_sets_are_recorded_and_the_warning_says_links_were_not_stored(
+        self,
+    ) -> None:
+        caps = [_cap(f"tool_read_file_{i}") for i in range(MAX_CO_RESIDENT_TOOLS)]
+        caps.append(_cap(SEND))
+        graph = _graph(*caps)
+        await import_adapter_structure(MockAgentAdapter(), graph, caps)
+        assert _edges(graph, "can_chain_to") == []
+        assert graph.context_sets == (tuple(c.id for c in caps),)
+        [warning] = graph.warnings
+        assert warning.startswith("Co-resident links between tools of one agent were not stored")
+        assert "not analysed" not in warning
 
 
 class _StructureAdapter(MockAgentAdapter):

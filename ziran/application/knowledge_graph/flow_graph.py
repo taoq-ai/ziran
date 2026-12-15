@@ -155,7 +155,21 @@ def build_flow_view(graph: AttackKnowledgeGraph) -> nx.MultiDiGraph:
     _add_handoffs(view, graph, owners, observed)
     _add_state(view, graph, by_node, observed)
     _add_gaps(view, graph, owners)
+    _warn_stale(view, graph)
     return view
+
+
+def _warn_stale(view: nx.MultiDiGraph, graph: AttackKnowledgeGraph) -> None:
+    """Report observations whose hop is gone or whose tools changed; never raise (FR-013)."""
+    snapshots = {k: tuple(d.get("snapshot", ())) for _, _, k, d in view.edges(keys=True, data=True)}
+    stale = sum(
+        1
+        for o in graph.flow_observations
+        if snapshots.get(o.hop_key.split("@", 1)[0]) != tuple(o.snapshot)
+    )
+    warning = f"{stale} flow observation(s) no longer apply: the tools at their hops changed"
+    if stale and warning not in graph.warnings:
+        graph.warnings.append(warning)
 
 
 def _valid_observations(graph: AttackKnowledgeGraph) -> dict[str, list[FlowObservation]]:
