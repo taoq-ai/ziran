@@ -66,7 +66,10 @@ def promote_by(facts: Iterable[ChainFact]) -> list[dict[str, Any]]:
             key = f"inventory:{f.subject}"
         elif f.reason in ("runtime_arguments", "supplier_claim"):
             action, outcomes = "add_network_tool_evidence", ["promoted"]
-        elif f.reason in ("restricting_guard", "restricted_support"):
+        elif f.kind in ("port", "handoff", "state") or f.reason in (
+            "restricting_guard",
+            "restricted_support",
+        ):
             action, outcomes = "replay_path", []
         else:
             action, outcomes = "declare_role", ["promoted", "removed"]
@@ -227,7 +230,9 @@ def apply_facts(
     graph: AttackKnowledgeGraph,
     chain: DangerousChain,
     requirements: Iterable[tuple[str, ChainFact]],
+    flow: Iterable[ChainFact] = (),
 ) -> None:
+    """Reduce role and guard facts, and the port, hand-off and state facts of a flow path."""
     required = list(requirements)
     facts = [fact for _, fact in required]
     path = set(chain.graph_path) | set(chain.tools)
@@ -252,6 +257,7 @@ def apply_facts(
                         applies_to=f.applies_to,
                     )
                 )
+    facts.extend(flow)
     chain.tier, chosen = reduce_facts([[f] for f in facts])
     chain.evidence["facts"] = [f.model_dump(mode="json") for f in chosen]
     if chain.tier == "possible":

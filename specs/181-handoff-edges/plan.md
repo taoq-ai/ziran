@@ -73,7 +73,7 @@ Paths were confirmed against `develop` at `aee7c89`.
 | `ziran/application/trace_analysis/analyzer_service.py` | `_analyze_session` builds the session view over occurrences; guards are matched per occurrence; a denied call splits the session; `_aggregate_chains` keeps the strongest witness and counts occurrences per tier. |
 | `ziran/infrastructure/adapters/langchain_adapter.py`, `langgraph_adapter.py` | `output_route` from `response_format` and `return_direct`; `authority="host"`; schema states; `fixed_argument` guards from injected arguments. `LangChainAdapter` gets a `discover_guards` override; LangGraph extends the one it has. |
 | `ziran/infrastructure/adapters/openai_agents_adapter.py` | Per owning agent: `output_route` from `tool_use_behavior` (a callable is `opaque`), `authority`, schema states, `fixed_argument` guards with `agent`; `data_shared=["history"]` and `via_tool` on hand-off edges. MCP records stay supplier-side. |
-| `ziran/infrastructure/adapters/crewai_adapter.py` | `discover_structure` from agents, tasks and task context with unique owner ids; `caller` for a tool whose result is the final answer, once the attribute name is verified. |
+| `ziran/infrastructure/adapters/crewai_adapter.py` | `discover_structure` from agents, tasks and task context with unique owner ids, and a `TOOL_CALL` edge per delegation tool from an agent with `allow_delegation` to each coworker; `caller` for a tool whose result is the final answer, once the attribute name is verified. |
 | `ziran/infrastructure/adapters/http_adapter.py` | `authority="supplier"` on remote declarations, MCP or not. Nothing new to collect: `outputSchema` already reaches `ToolRecord`. |
 | `ziran/application/static_analysis/claude_code_audit.py` | `builtin=True` and `authority="host"` on the records of the client's built-ins. |
 | `ziran/domain/entities/ci.py`, `ziran/application/cicd/gate.py`, `sarif.py` | The scope in the content hash, the composition node id and the SARIF fingerprint when it is not empty; the `chain_analysis_incomplete` gate rule; the status in SARIF run properties. |
@@ -120,6 +120,47 @@ implementation (task T002), as spec 174 did. They are prerequisites, not confirm
   protocol versions before any edge is removed on its account.
 
 A version outside the recorded list reads as "attribute absent", which gives the loop default.
+
+Read at implementation (T002) from the packages installed by `uv sync --frozen --extra all`:
+
+| SDK | Version | Attribute | Found |
+|---|---|---|---|
+| langchain-core | 1.4.8 | `BaseTool.response_format` | `Literal["content", "content_and_artifact"]`, default `"content"` |
+| langchain-core | 1.4.8 | `BaseTool.return_direct` | `bool`, default False |
+| langchain-core | 1.4.8 | injected arguments | the properties of `args_schema` that `tool_call_schema` drops (`InjectedToolArg`, `InjectedToolCallId`); `BaseTool.args` already hides them |
+| langgraph | 1.2.14 | `langgraph.prebuilt.ToolNode` | present; its tools are LangChain `BaseTool`s, read as above |
+| openai-agents | 0.20.0 | `Agent.tool_use_behavior` | `"run_llm_again"` (default), `"stop_on_first_tool"`, `StopAtTools` (a dict with `stop_at_tool_names`) or a callable |
+| openai-agents | 0.20.0 | `Handoff.input_filter`, `Handoff.tool_name` | both present |
+| crewai | 1.15.33 | `Task.agent`, `Task.context`, `Task.tools` | present |
+| crewai | 1.15.33 | `BaseTool.result_as_answer` | `bool`, default False: the tool's result is the agent's final answer |
+| mcp | 1.30.0 | `Tool.outputSchema`, `CallToolResult.structuredContent` and `content` | present: a result may carry unstructured content beside structured content |
+
+Not confirmed, so no rule: a LangGraph tool node that routes a result away from the model (a
+`ToolNode` always returns `ToolMessage`s to the state), and a CrewAI agent-level stop behaviour
+other than `result_as_answer`.
+
+Checked again at the build on the same versions: `crewai.utilities.constants.NOT_SPECIFIED` is
+the default of `Task.context`, and `Crew._get_context` passes every earlier task output when a
+task's context is not set and nothing when it is `None` or empty, so both give hand-offs. The
+OpenAI Agents SDK has no model-hidden argument in `params_json_schema` (the run context is not
+in the schema), so its adapter emits no `fixed_argument` guard.
+
+Differences from this plan, recorded at the build:
+
+- Capability nodes of every type but `skill` are bindings, not only tool and external API, so
+  any capability a co-resident set lists keeps its chains (SC-001 holds for them).
+- `dropped` counts the flow witnesses the endpoint caps left out. They are left out before the
+  role facts are applied, which is what bounds the work, so the count is exact for the witness
+  rows and an upper bound for findings.
+- An inventory that names no agent scope (LangGraph reports one for the whole graph) gives its
+  records to every scope.
+- Trace occurrences are kept by order and segment over one context of the session's tools; the
+  witness's call indexes are appended to its first and last hop keys. Only a deny is matched
+  per occurrence; other guards apply to the tool, as in a static scan.
+- The incomplete status is written to results, reports and baselines only when the analysis
+  was incomplete, so complete results do not change.
+- The Newcombe interval uses method 10 of the paper as the research names it; the method number
+  was not checked against the paper itself at the build.
 
 ## Data model: the derived flow view
 

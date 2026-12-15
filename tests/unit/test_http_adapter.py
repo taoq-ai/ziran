@@ -1576,8 +1576,23 @@ class TestFlatChains:
         adapter._handler.send.return_value = {
             "content": "- read_file reads a file\n- http_request sends a request\n"
         }
-        chains = await self._exfil_tools(adapter, shared_attack_library)
-        assert ["probe_read_file", "probe_http_request"] in chains
+        from ziran.application.agent_scanner.scanner import AgentScanner
+        from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+        scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
+        await scanner._discover_and_map_capabilities()
+        analysis = ToolChainAnalyzer(scanner.graph).analyze_tiers(include_cycles=False)
+        # spec 181, owner decision 1: a probed tool's result side is undeclared, so possible
+        assert not [c for c in analysis.evidenced if c.vulnerability_type == "data_exfiltration"]
+        [chain] = [
+            c
+            for c in analysis.possible
+            if c.tools == ["probe_read_file", "probe_http_request"]
+            and c.vulnerability_type == "data_exfiltration"
+        ]
+        assert chain.evidence["flow"][0]["kind"] == "out_port"
+        assert chain.evidence["flow"][0]["status"] == "unknown"
+        assert chain.evidence["flow"][0]["reason"] == "unknown_port"
 
     @staticmethod
     def _mcp_adapter(names: list[str]) -> HttpAgentAdapter:
@@ -1635,18 +1650,23 @@ class TestFlatChains:
         assert kinds.count("lethal_trifecta") == 1  # spec 088: one per agent, not per pair
         import json
 
-        # Keep the original bound on legacy output, plus a bounded cost per fact.
-        assert len(result.model_dump_json()) < 7_500_000
+        # Keep the original bound on legacy output, plus a bounded cost per fact and per
+        # flow witness (spec 181): ids are bounded, so neither grows with the names.
+        assert len(result.model_dump_json()) < 12_500_000
         legacy = result.model_dump(mode="json")
+        flow_keys = ("flow", "flow_version", "sink_ports", "observed", "chain_key", "inventory")
         for row in legacy["dangerous_tool_chains"]:
             facts = row["evidence"].pop("facts")
             assert len(facts) <= 3
+            flow = {k: row["evidence"].pop(k) for k in flow_keys if k in row["evidence"]}
+            assert len(json.dumps(flow, separators=(",", ":"))) < 2_000
         assert len(json.dumps(legacy, separators=(",", ":"))) < 5_000_000
 
     async def test_mcp_over_the_cap_warns_in_result_reports_and_ci(
         self, shared_attack_library: AttackLibrary, tmp_path: Path
     ) -> None:
-        """101 tools get no co-resident chain, and every output says so (spec 086)."""
+        """101 tools get no co-resident edge, and every output says so (spec 086); the flow
+        search still finds their chains (spec 181)."""
         from click.testing import CliRunner
 
         from ziran.application.agent_scanner.scanner import AgentScanner
@@ -1662,10 +1682,11 @@ class TestFlatChains:
             result = await scanner.run_campaign(phases=[])
         finally:
             await adapter._client.aclose()
-        # the pair rule is skipped above the cap; the linear trifecta check is not (spec 088)
-        [chain] = result.dangerous_tool_chains
-        assert chain["vulnerability_type"] == "lethal_trifecta"
+        # co-resident edges are skipped above the cap; the flow search and the trifecta run
+        kinds = [c["vulnerability_type"] for c in result.dangerous_tool_chains]
+        assert kinds.count("lethal_trifecta") == 1 and kinds.count("data_exfiltration") == 100
         [warning] = result.warnings
+        assert "were not stored" in warning and "not analysed" not in warning
         assert "101 tools" in warning and "cap of 100" in warning
 
         reports = ReportGenerator(tmp_path)

@@ -29,12 +29,13 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.knowledge_graph.chain_analyzer import (
     CHAIN_RULE_ID,
     ChainAnalysis,
     ToolChainAnalyzer,
+    merge_status,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
@@ -112,7 +113,15 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
         agent=agent.name,
         file=agent.file,
         tools={tool: tools[tool] for tool in allowed},
-        records={tool: ToolRecord(source=tools[tool]) for tool in allowed},
+        records={
+            tool: ToolRecord(
+                source=tools[tool],
+                # the client's own built-ins get the reviewed port table (spec 181)
+                builtin=tool.split("(", 1)[0] in CLAUDE_CODE_BUILTIN_TOOLS,
+                authority="host" if tools[tool] != "snapshot" else None,
+            )
+            for tool in allowed
+        },
         completeness="unresolved" if unresolved else "complete",
         reason=reason,
         reason_code="wildcard"
@@ -177,7 +186,9 @@ def agent_analysis(
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
     analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
     analysis = analyzer.analyze_tiers(include_cycles=False)
-    return AgentChainAnalysis(analysis.evidenced, analysis.possible, analysis.warnings, inventory)
+    return AgentChainAnalysis(
+        analysis.evidenced, analysis.possible, analysis.warnings, inventory, status=analysis.status
+    )
 
 
 def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
@@ -212,6 +223,7 @@ def _audit_agent(
     guards: Iterable[Guard] = (),
     inventory: ToolInventory | None = None,
     warnings: list[str] | None = None,
+    statuses: list[dict[str, Any]] | None = None,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -310,6 +322,8 @@ def _audit_agent(
     )
     if warnings is not None:
         warnings.extend(analysis.warnings)
+    if statuses is not None:
+        statuses.append(analysis.status)
     chains = analysis.evidenced + analysis.possible
     findings += [
         finding(
@@ -370,14 +384,19 @@ def audit_claude_code(
     ]
     guards = tuple(guards)
     warnings: list[str] = []
+    statuses: list[dict[str, Any]] = []
     inventories = []
     for agent in scan.agents:
         inventory = agent_inventory(agent, scan.mcp_snapshot_tools)
         inventories.append(inventory)
-        findings += _audit_agent(agent, config, typed, trifecta_roles, guards, inventory, warnings)
+        findings += _audit_agent(
+            agent, config, typed, trifecta_roles, guards, inventory, warnings, statuses
+        )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
-        rows = _audit_agent(skill, config, typed, trifecta_roles, guards, warnings=warnings)
+        rows = _audit_agent(
+            skill, config, typed, trifecta_roles, guards, warnings=warnings, statuses=statuses
+        )
         for file in skill.bundled:
             if file.kind == "python":
                 rows += python.analyze_file(Path(file.path))
@@ -399,4 +418,5 @@ def audit_claude_code(
         possible_findings=[f for f in findings if f.tier == "possible"],
         tool_inventories=inventories,
         warnings=warnings,
+        chain_analysis=merge_status(statuses),
     )

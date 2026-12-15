@@ -283,7 +283,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     dangerous=is_dangerous(name),
                 )
                 capabilities.setdefault(capability.id, capability)
-                records[capability.name] = ToolRecord.from_capability(capability, "adapter")
+                records[capability.name] = ToolRecord.from_capability(capability, "adapter", "host")
             inventories.append(
                 ToolInventory.from_records(
                     agent.name, records, "complete", "Framework tool definitions"

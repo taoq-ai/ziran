@@ -216,7 +216,8 @@ def test_trace_reports_typed_chain_with_discovered_inventory() -> None:
     result = service.analyze_sessions([session])
     assert any(
         chain["vulnerability_type"] == "typed_data_exfiltration"
-        for chain in result.dangerous_tool_chains
+        # spec 181: read_file is known only from the trace, so the chain is possible
+        for chain in [*result.dangerous_tool_chains, *result.possible_tool_chains]
     )
 
 
@@ -491,7 +492,8 @@ def test_trace_requires_order_and_unambiguous_inventory(
     assert (
         any(
             c["vulnerability_type"] == "typed_data_exfiltration"
-            for c in result.dangerous_tool_chains
+            # spec 181: read_file is known only from the trace, so the chain is possible
+            for c in [*result.dangerous_tool_chains, *result.possible_tool_chains]
         )
         is flagged
     )
@@ -552,7 +554,8 @@ def test_analyze_traces_cli_loads_typed_predeploy_inventory(
     report = json.loads((tmp_path / "trace_analysis.json").read_text())
     assert any(
         c["vulnerability_type"] == "typed_data_exfiltration"
-        for c in report["dangerous_tool_chains"]
+        # spec 181: read_file is known only from the trace, so the chain is possible
+        for c in [*report["dangerous_tool_chains"], *report["possible_tool_chains"]]
     )
 
 

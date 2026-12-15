@@ -67,6 +67,9 @@ def _wire_github(created: list[dict[str, Any]]) -> None:
     respx.post(CREATE).mock(side_effect=create_handler)
 
 
+TIER = "all"  # spec 181: tools known only from traces give possible chains
+
+
 def _github_sinks() -> list[Any]:
     config = AlertConfig(alerts=[AlertSinkConfig(kind="github_issue", repo=REPO, token="tok")])
     return build_sinks(config)
@@ -78,12 +81,12 @@ async def test_dangerous_chain_files_one_issue_then_dedups() -> None:
     _wire_github(created)
     service = AnalyzerService(_Ingestor([_session("sess-1", ["read_file", "http_request"])]))
 
-    outcome = await service.emit_findings(Path("dummy"), _github_sinks())
+    outcome = await service.emit_findings(Path("dummy"), _github_sinks(), tier=TIER)
     assert outcome.sent == 1
     assert len(created) == 1
 
     # Re-run on the same trace → dedup, zero new issues.
-    outcome2 = await service.emit_findings(Path("dummy"), _github_sinks())
+    outcome2 = await service.emit_findings(Path("dummy"), _github_sinks(), tier=TIER)
     # http_request is untrusted content and egress in one call, so the trace order rule (spec
     # 088 slice 2) raises no lethal trifecta: only the pair chain dedups
     assert outcome2.deduped == 1
@@ -103,7 +106,7 @@ async def test_digest_mode_files_single_issue_for_multiple_sessions() -> None:
         )
     )
 
-    outcome = await service.emit_findings(Path("dummy"), _github_sinks(), digest=True)
+    outcome = await service.emit_findings(Path("dummy"), _github_sinks(), digest=True, tier=TIER)
 
     assert outcome.sent == 1  # one aggregated digest issue
     assert len(created) == 1
@@ -116,7 +119,7 @@ async def test_issue_body_contains_tool_sequence_and_session() -> None:
     route = respx.post(CREATE)
     service = AnalyzerService(_Ingestor([_session("sess-xyz", ["read_file", "http_request"])]))
 
-    await service.emit_findings(Path("dummy"), _github_sinks())
+    await service.emit_findings(Path("dummy"), _github_sinks(), tier=TIER)
 
     body = json.loads(route.calls.last.request.read().decode())["body"]
     assert "read_file → http_request" in body

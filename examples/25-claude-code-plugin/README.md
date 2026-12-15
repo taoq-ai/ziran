@@ -27,8 +27,8 @@ From this directory (output goes to the git-ignored `reports/`):
 ```bash
 ziran audit safe-plugin
 ziran audit vulnerable-plugin
-ziran analyze-traces --source otel --input traces/safe.jsonl --out reports
-ziran analyze-traces --source otel --input traces/vulnerable.jsonl --out reports
+ziran analyze-traces --source otel --input traces/safe.jsonl --out reports --tier all
+ziran analyze-traces --source otel --input traces/vulnerable.jsonl --out reports --tier all
 ziran watch-registry --from-claude-config safe-plugin/.mcp.json --snapshot-dir reports/snapshots --out reports
 rm -rf reports/snapshots
 ziran watch-registry --from-claude-config vulnerable-plugin/.mcp.json --snapshot-dir reports/snapshots --out reports
@@ -39,7 +39,9 @@ ziran watch-registry --from-claude-config vulnerable-plugin/.mcp.json --snapshot
 
 ## Expected output
 
-Every safe command exits `0`; every vulnerable one exits `1`.
+Every safe command exits `0`; every vulnerable one exits `1`. The traces name tools
+without declaring them, so their chains are in the possible tier and `--tier all`
+counts them.
 
 ```console
 $ ziran audit safe-plugin
@@ -59,13 +61,14 @@ $ ziran audit vulnerable-plugin
 │        │            │ -> WebFetch                │                           │
 ...
 FAILED — critical issues found
-$ ziran analyze-traces --source otel --input traces/safe.jsonl --out reports
+$ ziran analyze-traces --source otel --input traces/safe.jsonl --out reports --tier all
 ...
 │ Critical Chains       │ 0                  │
 ...
-$ ziran analyze-traces --source otel --input traces/vulnerable.jsonl --out reports
+$ ziran analyze-traces --source otel --input traces/vulnerable.jsonl --out reports --tier all
 ...
-│ Read -> WebFetch │ critical │ data_exfiltration │ 1.000 │
+Possible chains (1)
+critical data_exfiltration Read → WebFetch
 ...
 $ ziran watch-registry --from-claude-config safe-plugin/.mcp.json --snapshot-dir reports/snapshots --out reports
 Report written to reports/registry-watch-report.json

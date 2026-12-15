@@ -119,7 +119,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, mock: MockLangfuse) -> None:
 
 
 def _invoke(*extra: str) -> Any:
-    args = ["analyze-traces", "--source", "langfuse", "--out", "out", *extra]
+    # spec 181: tools known only from traces give possible chains; --tier all counts them
+    args = ["analyze-traces", "--source", "langfuse", "--out", "out", "--tier", "all", *extra]
     return CliRunner().invoke(cli, args)
 
 
@@ -155,7 +156,7 @@ class TestLivePull:
         assert timedelta(hours=23) < _now() - since < timedelta(hours=25)
         report = _report(env)
         assert report["metadata"]["sessions_analyzed"] == 3
-        chain = report["dangerous_tool_chains"][0]
+        chain = report["possible_tool_chains"][0]  # spec 181: trace-only tools
         assert chain["tools"] == ["read_file", "http_request"]
         sessions = sorted(s["session_id"] for s in chain["evidence"]["sessions"])
         assert sessions == ["s1", "s1", "s2"]
@@ -191,7 +192,8 @@ class TestLivePull:
         assert sent == datetime.fromisoformat(newest.replace("Z", "+00:00"))
         report = _report(env)
         assert report["metadata"]["sessions_analyzed"] == 1
-        assert report["dangerous_tool_chains"][0]["evidence"]["sessions"][0]["session_id"] == "s3"
+        possible = report["possible_tool_chains"]  # spec 181: trace-only tools
+        assert possible[0]["evidence"]["sessions"][0]["session_id"] == "s3"
         cache_files = list((env / ".ziran" / "trace_cache").glob("langfuse-*.json"))
         assert len(cache_files) == 1
         assert len(cache_files[0].stem) == len("langfuse-") + 12

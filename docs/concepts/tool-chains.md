@@ -190,6 +190,54 @@ Use `ziran analyze-traces --typed-chains --predeploy-result <scan-report.json>`
 to apply the scan's tool declarations to observed calls in a trace. Without a
 scan report, typed trace findings use tool names.
 
+## Ports, contexts and hand-offs
+
+Data passes between two tools of one agent only through the model's context.
+The chain search therefore runs on a derived flow view. Each use of a tool by
+an agent has out-ports (can the model read this result?) and in-ports (can the
+model fill this argument?). Each agent has one context node. A chain exists
+where a path runs from an observable out-port, through contexts, to an in-port
+the model fills, or to the call itself when the tool takes no argument. A
+tool is never in the middle of a path.
+
+Where a port's facts come from, in order:
+
+1. A `fixed_argument` guard: an injected or bound argument, or an operator
+   rule in `.ziran/detectors.yaml`. The port is not controllable.
+2. The framework: LangChain `return_direct`, an OpenAI Agents stop behaviour
+   and CrewAI `result_as_answer` send the result to the caller, so no chain
+   starts there. LangChain `content_and_artifact` shows the model only the
+   `content` half, which gives a possible chain. A callable behaviour is
+   recorded as opaque and never called.
+3. The tool's schema. A host-defined `enum` is not controllable; an `enum` in
+   a third-party schema is possible. A supplier's schema never removes the
+   last free-text argument. A string with a length limit still carries text.
+4. The loop default. A framework tool's result returns to the model and its
+   string arguments are model-filled. A tool known only from a probe, a remote
+   declaration or a trace has an unknown result side, so its chains are
+   possible.
+
+Hand-offs join contexts. They come from the topology an adapter reports:
+OpenAI Agents hand-offs, CrewAI task context, LangGraph edges and AutoGen
+teams. A hand-off counts as evidence only when the adapter states what
+crosses it (`data_shared`); a filtered, unknown, low-confidence or control-only
+edge makes the chain possible, with its reason in `evidence.flow`. A LangGraph
+state channel joins the tool that writes it to the agent that reads it, and
+is evidenced only when a directed route runs from the writer to the reader.
+
+`evidence.flow` lists the witness's hops in order. Every hop from a static
+scan or a trace has `basis` `inferred`; `observed` comes only from an
+observation with linked provenance, and never changes the tier.
+`evidence.sink_ports` lists every argument of the sink with its kind
+(`destination`, `payload`, `code`, `path`, `other`) and whether it is fixed.
+A graph with no inventory records, such as a hand-built graph or an old
+checkpoint, keeps the earlier reading and warns that port provenance was not
+available.
+
+Expect few removed chains on plain tool-calling agents: nearly every result
+returns to the model there. The view matters most for routed results,
+injected arguments and chains that cross agents.
+
 ## Reading chain tiers
 
 A chain is **evidenced** when one witness supports every required fact.

@@ -207,6 +207,8 @@ class ResultBuilder:
         )
         if warnings:  # analysis the scan skipped (spec 086); absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
+        if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete
+            metadata["chain_analysis"] = analysis.status
 
         if baseline_score is not None and post_score is not None:
             metadata["utility"] = _compute_utility(

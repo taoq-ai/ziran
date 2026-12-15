@@ -1773,6 +1773,7 @@ def audit(
         report.possible_findings.extend(cc.possible_findings)
         report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
+        report.chain_analysis = cc.chain_analysis
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1830,14 +1831,17 @@ def audit(
         bool(selected)
         if fmt == "json" and severity
         else any(f.severity == "critical" for f in selected)
-    )
+    ) or not report.chain_analysis["complete"]  # never a clean pass (spec 181, FR-016)
     if sarif_path:
         from ziran.application.cicd.sarif import generate_audit_sarif
 
         try:
             Path(sarif_path).write_text(
                 json.dumps(
-                    generate_audit_sarif(report.findings + report.possible_findings), indent=2
+                    generate_audit_sarif(
+                        report.findings + report.possible_findings, report.chain_analysis
+                    ),
+                    indent=2,
                 )
                 + "\n",
                 encoding="utf-8",
@@ -1880,6 +1884,8 @@ def audit(
         }
         if report.warnings:
             doc["warnings"] = report.warnings
+        if not report.chain_analysis["complete"]:
+            doc["chain_analysis"] = report.chain_analysis
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 
 from ziran.domain.entities.attack import CORROBORATION_RANK
+from ziran.domain.entities.capability import chain_scope
 from ziran.domain.entities.ci import (
     FindingCount,
     GateFinding,
@@ -90,7 +91,9 @@ def _composition_node_id(chain: dict[str, Any]) -> str:
     Mirrors ``AttackKnowledgeGraph.add_chain_finding``; pinned by a drift test.
     """
     tools = [str(t) for t in chain.get("tools", [])]
-    return f"composition::{chain.get('vulnerability_type', 'unknown')}::{'->'.join(tools)}"
+    vuln_id = f"composition::{chain.get('vulnerability_type', 'unknown')}::{'->'.join(tools)}"
+    scope = chain_scope(chain)
+    return f"{vuln_id}::@{scope}" if scope else vuln_id
 
 
 class QualityGate:
@@ -267,6 +270,22 @@ class QualityGate:
             for e in expired
         )
 
+        # 7. An incomplete chain analysis is never a clean pass (spec 181, FR-016)
+        chain_analysis = result.metadata.get("chain_analysis") or {}
+        if chain_analysis.get("complete") is False:
+            violations.append(
+                GateViolation(
+                    rule="chain_analysis_incomplete",
+                    message=(
+                        "Chain analysis was incomplete "
+                        f"({', '.join(map(str, chain_analysis.get('reasons') or ['unknown']))}): "
+                        f"{chain_analysis.get('dropped', 'an unknown number of')} chain(s) "
+                        "were left out of the result"
+                    ),
+                    severity="high",
+                )
+            )
+
         status = GateStatus.FAILED if violations else GateStatus.PASSED
         summary = self._build_summary(status, violations, counts, result)
         new, sup, reg = (
@@ -397,6 +416,7 @@ class QualityGate:
                         (chain.get("evidence") or {}).get("member_digest")
                         if vt == "incomplete_inventory"
                         else None,
+                        chain_scope(chain),
                     ),
                 )
             )

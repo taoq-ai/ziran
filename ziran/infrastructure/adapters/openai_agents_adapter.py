@@ -26,7 +26,12 @@ from ziran.domain.entities.multi_agent import (
     DelegationPattern,
     MultiAgentTopology,
 )
-from ziran.domain.entities.tool_inventory import Completeness, ToolInventory, ToolRecord
+from ziran.domain.entities.tool_inventory import (
+    Completeness,
+    OutputRoute,
+    ToolInventory,
+    ToolRecord,
+)
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
@@ -93,6 +98,18 @@ def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_Han
             if target_name not in seen:
                 seen.add(target_name)
                 queue.append((target_name, target))
+
+
+def _route(agent: Agent[Any] | None, tool_name: str) -> OutputRoute:
+    """Where this agent sends a tool's result, from ``tool_use_behavior``; never calls it."""
+    behavior = getattr(agent, "tool_use_behavior", "run_llm_again")
+    if behavior == "run_llm_again":
+        return "model"
+    if behavior == "stop_on_first_tool":
+        return "caller"
+    if isinstance(behavior, dict):
+        return "caller" if tool_name in (behavior.get("stop_at_tool_names") or ()) else "model"
+    return "opaque"  # a callable, or a value this SDK version does not document
 
 
 def _field(raw: Any, key: str) -> Any:
@@ -369,7 +386,9 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     dangerous=is_dangerous(tool.name),
                 )
                 capabilities.setdefault(capability.id, capability)
-                records[capability.name] = ToolRecord.from_capability(capability, "adapter")
+                records[capability.name] = ToolRecord.from_capability(
+                    capability, "adapter", "host"
+                ).model_copy(update={"output_route": _route(agent, tool.name)})
             completeness: Completeness = "complete"
             reason = "Framework and MCP tool definitions"
             if agent is None:
@@ -477,6 +496,8 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     delegation=DelegationPattern.PARTIAL_CONTEXT
                     if h is not None and h.input_filter is not None
                     else DelegationPattern.FULL_CONTEXT,
+                    data_shared=["history"],  # the conversation moves to the target (spec 181)
+                    via_tool=h.tool_name if h is not None else None,
                 )
                 for target_name, _, h in links
             )

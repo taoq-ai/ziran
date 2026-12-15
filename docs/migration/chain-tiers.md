@@ -48,6 +48,66 @@ and the effect of tier selection on scans and traces.
 
 ## Hand-off edges (spec 181)
 
+Chains are now found on a flow view. Each use of a tool by an agent has
+ports: an out-port says whether the model can read the result, and an in-port
+says whether the model can fill the argument. Each agent has one context. A
+chain exists where a path runs from an observable result, through contexts
+and hand-offs, to an argument the model fills. Plain tool-calling agents
+(LangChain, OpenAI Agents, MCP) keep nearly all their chains, because their
+results return to the model and their string arguments are model-filled.
+
+These defaults change:
+
+- **Tools known only from a probe, a remote declaration or a trace.** Nobody
+  declared where their results go, so their chains move to the possible tier.
+  This covers HTTP and browser scans and `analyze-traces`. A trace chain that
+  failed CI before now exits `0` by default. Add `--tier all`, or declare the
+  tools with `--typed-chains --predeploy-result <scan.json>`, to keep failing
+  on it.
+- **Trace order.** A session's calls share one context that carries forward,
+  so a call can use the result of any earlier call. Pairs more than three
+  calls apart now chain; a pair in the wrong order still does not. A call that
+  a proven deny matches on its own arguments splits the session.
+- **Results routed away from the model.** LangChain `return_direct`, an
+  OpenAI Agents stop behaviour and CrewAI `result_as_answer` remove the chain
+  from that tool. LangChain `content_and_artifact` keeps a possible chain on
+  the `content` half. A callable `tool_use_behavior` gives a possible chain
+  and is never called.
+- **Injected arguments.** An argument the framework injects (LangChain
+  `InjectedToolArg`) is a `fixed_argument` guard, so a chain that needs it is
+  possible.
+- **Hand-offs.** OpenAI Agents hand-offs and CrewAI task context carry data
+  from one agent to the next. A chain that crosses them is `indirect`, lists
+  the hand-off in `evidence.flow` and names both agents in `evidence.agents`.
+  An input filter, an unknown pattern, a low-confidence edge or a control edge
+  with no stated carrier makes it possible. A CrewAI task with
+  `context=[]` passes nothing.
+- **More than 100 tools.** The chain search now runs. The warning says that
+  co-resident links were not stored instead of saying that chains were not
+  analysed.
+- **Very large targets.** Above 10,000 chains per agent or 50,000 per
+  analysis the run keeps the evidenced chains first and marks the analysis
+  incomplete. `ziran ci` then fails under `chain_analysis_incomplete`, and
+  `ziran audit` exits `1`, also with no findings.
+
+New fields, all optional for readers: `evidence.flow` (the hops of the
+witness, each with `basis`), `evidence.sink_ports`, `evidence.observed`,
+`evidence.scope` and `evidence.chain_key`. A chain whose source and sink
+belong to different agents, or whose pair occurs in two agents, adds its scope
+to the composition id, the content hash and the SARIF fingerprint. Chains in
+one agent keep their old values, so existing suppressions still match. A
+suppression written before the upgrade for a tool pair that occurs in two
+agents, or that crosses agents, no longer matches: that chain fails `ziran ci`
+again until you review it and write the suppression again from the new report.
+
+To review the change:
+
+1. Compare `ziran ci scan.json` with `ziran ci scan.json --tier all` on a
+   saved black-box scan, and look for chains that moved to the possible tier.
+2. For trace jobs, run `analyze-traces` with `--tier all` once and decide
+   whether to keep it or to pass `--typed-chains --predeploy-result`.
+3. Search reports for `chain_analysis_incomplete` before raising thresholds.
+
 ## Chain labels (spec 182)
 
 ## Exploit prior (spec 183)

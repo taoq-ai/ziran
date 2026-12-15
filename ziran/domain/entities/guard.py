@@ -50,6 +50,8 @@ class GuardRule(BaseModel):
     port: str | None = None
     scope: GuardScope = Field(default_factory=GuardScope)
     rule: str | None = None
+    # the owner this rule applies to; None: every owner of the tool (spec 181)
+    agent: str | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class Guard(GuardRule):
