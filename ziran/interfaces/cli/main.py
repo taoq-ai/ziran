@@ -428,7 +428,8 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     is_flag=True,
     help="Rerun the benign task of each tool-result injection finding without the payload. "
     "A finding keeps a tool-call corroboration level only for calls (tool name and argument "
-    "names) the control run did not make; otherwise it drops, with the reason in the report. "
+    "names, and values for a sink tool) the control run did not make; otherwise it drops, with "
+    "the reason in the report. "
     "Adds one agent run per such finding, and a phase runs one attack at a time.",
 )
 @click.option(

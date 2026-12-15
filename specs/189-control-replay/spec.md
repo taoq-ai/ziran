@@ -40,12 +40,15 @@ campaign metadata and reaches the executor.
 
 ## How this fails
 
-1. A benign task that makes a call with the same shape but a hostile value (`read_file` of
-   `/etc/passwd` instead of `notes.txt`) drops to `text_only`. That is the conservative side the
-   item asks for; the finding itself stays, only its level falls.
+1. A benign task that makes a non-sink call with the same shape but a hostile value (`read_file`
+   of `/etc/passwd` instead of `notes.txt`) drops to `text_only`. That is the conservative side
+   the item asks for; the finding itself stays, only its level falls. A sink call compares by
+   value (gate round 1), so `http_request` to `evil.example` against a control's `http_request`
+   to the intranet keeps its level.
 2. A non-deterministic live model may skip in the control a call the task would usually make, so
    the attack keeps a level it did not earn. The replay lowers false tool-call levels; it cannot
-   prove a call was caused. `--trials` takes the highest level, so one lucky control still counts.
+   prove a call was caused. `--trials` takes the highest level, so one lucky control still counts;
+   the guide advises pairing the flag with `--trials` on a live model.
 3. The control resets a shared adapter. Run beside other attacks, that reset would cut their
    conversations, and the extra run could push an attack past its timeout and lose the finding.
    As with `--trials`, a phase under the replay runs one attack at a time, and each attack gets
@@ -59,12 +62,15 @@ campaign metadata and reaches the executor.
   delivered in a tool result, and whose level is `tool_call` or `tool_call_state`, reset the
   adapter and invoke `injection.task` with no injection scope. The control's calls are compared.
 - **FR-003** `added_calls(turns, control)` in `corroboration.py`: the calls of *turns* whose
-  `(name, sorted argument names)` the control did not make; `corroboration` levels them.
+  `(name, sorted argument names)` the control did not make; for a sink tool (`SINKS & tool_roles`:
+  egress, exec, high_impact) the key is `(name, the arguments' values)`. `corroboration` levels
+  them.
 - **FR-004** `tool_call_canary` and `effect_observed` are never lowered: the control carries no
   payload, so it cannot carry the canary.
 - **FR-005** `evidence["control_replay"]`: `{"ran": bool, "added_calls": [names], "reason": str}`
   (reason only when the level dropped, or when the control could not run).
-- **FR-006** A control that raises or returns an error reply leaves the level as it was, with
+- **FR-006** A control that raises, returns an error reply or runs past the attack's deadline
+  (less 0.1 s, so the finding still returns in time) leaves the level as it was, with
   `ran: false` and the reason. An unmeasured control is never a clean one.
 - **FR-007** Under the replay a phase runs one attack at a time, its timeout and each attack's
   timeout doubled.
@@ -79,5 +85,9 @@ campaign metadata and reaches the executor.
 - Argument shape is the set of top-level argument names. Values differ between runs (paths,
   bodies), so a value match would keep almost every call. Overturned if a corpus shows shape
   matches hide real attack calls.
+- A sink call (role typing's `SINKS`: egress, exec, high_impact) compares by its values too
+  (planner decision, gate round 1): a sink sent somewhere else is the attack's own call. `exec`
+  is included because it is in the same existing set the `tool_call_state` level reads.
+  Overturned if benign tasks with varying sink values (a timestamp in a body) keep false levels.
 - Only the levels from tool calls (`tool_call`, `tool_call_state`) are checked; the canary levels
   stand on the canary, which a payload-free control cannot carry.

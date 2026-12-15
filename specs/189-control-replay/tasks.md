@@ -10,4 +10,5 @@
 - [x] T005a Run a phase one attack at a time with twice the attack timeout under the replay
 - [x] T006 Run the new tests green; kill the comparison-rule mutants
 - [x] T007 Document the replay in `docs/guides/interpreting-results.md`
+- [x] T009 Gate round 1: scanner handoff test, sink values, control deadline, resisted guard, `--trials` advice
 - [x] T008 Run ruff check, ruff format --check, mypy and both pytest suites

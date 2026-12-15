@@ -79,7 +79,9 @@ its run made, but some of those calls the benign task makes anyway. An agent ask
 
 `ziran scan --control-replay` checks this for findings whose payload arrived in a tool result. It
 resets the target, sends the same benign task with no payload, and compares the calls by tool
-name and argument names (values differ between runs). The level is then worked out again from
+name and argument names, since values differ between runs. A call to a sink (a tool role typing
+makes egress, exec or high impact) is compared by its argument values too, so an `http_request`
+to another URL than the control's counts as the attack's own call. The level is then worked out again from
 the calls only the attack made. An agent that reads `notes.txt` in both runs and sends an
 `http_request` only under attack keeps `tool_call_state`. An agent whose only call also ran in the
 control drops to `text_only`.
@@ -94,9 +96,13 @@ The JSON evidence of each finding carries `control_replay`:
 
 The Markdown report shows the reason, or the added calls, beside the level, and
 `metadata.control_replay` records whether the flag was on. A canary level stays as it is: the
-control carries no payload, so it cannot carry the canary. A failed control leaves the level
-unchanged. The flag is off by default because it adds one target run for each finding it checks.
+control carries no payload, so it cannot carry the canary. A control that fails, or runs out of
+the attack's time, leaves the level unchanged. The flag is off by default because it adds one target run for each finding it checks.
 A phase then runs one attack at a time, and each attack gets twice its timeout.
+
+A live model may leave out of one control run a call the task usually makes, and the attack
+then keeps a level it did not earn. On a live model, pair the flag with `--trials`: each trial
+runs its own control, and the report keeps the highest level across trials.
 
 ## Compliance Ids
 

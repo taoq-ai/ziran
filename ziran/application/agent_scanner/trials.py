@@ -104,7 +104,9 @@ class TrialRunner:
             if is_pair(attack):  # deadline taken here, after the acquire
                 result = await run_in_phase(execute, attack, self.phase_deadline)
             else:
-                async with asyncio.timeout(self.attack_timeout):
+                async with asyncio.timeout(self.attack_timeout) as scope:
+                    if getattr(self.executor, "control_replay", None) is True:  # spec 189
+                        execute = functools.partial(execute, deadline=scope.when())
                     result = await execute(attack)
         finally:
             metrics.attack_finished(phase)

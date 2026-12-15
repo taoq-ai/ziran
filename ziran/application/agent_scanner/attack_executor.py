@@ -132,7 +132,8 @@ class AttackExecutor:
         trial: int = 0,
         tools: frozenset[str] | None = None,
     ) -> AttackResult:
-        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081). Its goal is judged
+        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081) and the control
+        replay's (spec 189). Its goal is judged
         on each reply's tool calls (spec 116) and the discovered *tools* (spec 134), its probe
         markers recorded (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
         turns: Turns = {}
@@ -156,7 +157,8 @@ class AttackExecutor:
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
         if self.control_replay and result.corroboration is not None:
             injection = self._injection(attack)
-            replay = replay_control(self._adapter, injection, result, turns, self.canary)
+            args = (self._adapter, injection, result, turns, self.canary, deadline)
+            replay = replay_control(*args)
             result.evidence["control_replay"] = await replay
         return result
 

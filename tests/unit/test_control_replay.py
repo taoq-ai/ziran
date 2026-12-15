@@ -368,7 +368,7 @@ class TestPhase:
             control_replay = replay
             running = peak = 0
 
-            async def execute(self, attack: AttackVector) -> Any:
+            async def execute(self, attack: AttackVector, **_: Any) -> Any:
                 Executor.running += 1
                 Executor.peak = max(Executor.peak, Executor.running)
                 await asyncio.sleep(delay or 0.01)
