@@ -271,6 +271,13 @@ class ToolChainAnalyzer:
             include_cycles = not co_resident
         self.graph.chain_analysis = {**COMPLETE, "reasons": []}
         self.graph.chain_assumptions = []
+        if not self.graph.operator_config_valid:
+            self.graph.chain_analysis = {
+                **COMPLETE,
+                "complete": False,
+                "reasons": ["operator_config_invalid"],
+                "dropped": 0,
+            }
         self._completeness: dict[str, str] | None = None  # per analysis, not per witness
         chains: list[DangerousChain] = []
         _chain_span = _tracer.start_span("ziran.chain_analysis")

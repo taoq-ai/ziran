@@ -33,12 +33,12 @@ from ziran.application.trace_analysis.alerting import (
     chain_to_alertable,
     match_predeploy,
 )
-from ziran.domain.entities.capability import CapabilityType
+from ziran.domain.entities.capability import BlastRadiusConfig, CapabilityType
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
     from ziran.application.alerting.dispatch import SinkBinding
@@ -136,9 +136,16 @@ class AnalyzerService:
         typed_chains: bool = False,
         guards: tuple[Guard, ...] = (),
         tool_capabilities: Iterable[AgentCapability] = (),
+        trifecta_roles: Mapping[str, frozenset[str]] | None = None,
+        blast_radius: BlastRadiusConfig | None = None,
+        config_valid: bool = True,
     ) -> None:
         self._ingestor = ingestor
         self._guards = guards
+        # the operator's snapshot (spec 182): labels and external marks for every session
+        self._trifecta_roles = dict(trifecta_roles or {})
+        self._blast_radius = blast_radius or BlastRadiusConfig()
+        self._config_valid = config_valid
         self._typed_chains = typed_chains
         by_name: dict[str, dict[str, AgentCapability]] = {}
         for cap in tool_capabilities:
@@ -286,6 +293,9 @@ class AnalyzerService:
 
         graph = AttackKnowledgeGraph()
         graph.add_guards(self._guards)
+        graph.trifecta_roles = dict(self._trifecta_roles)
+        graph.blast_radius_config = self._blast_radius
+        graph.operator_config_valid = self._config_valid
 
         # Spec 181, FR-014: each call's result enters the session context at its position and
         # the context carries forward, so a call can use the result of any earlier call. A

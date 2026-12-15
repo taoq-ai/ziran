@@ -419,11 +419,11 @@ def disclosure(label: FlowLabel, ports: Iterable[InPort], use: Use, capacity: st
     if not carriers:
         return Judgment("safe", fact="no_recipient" if use.fact else "")
     port = min(carriers, key=lambda p: (p.kind != "destination", p.controllable != "yes", p.name))
+    if use.conflict:  # an internal mark against a destination the model fills: never safe
+        return Judgment("possible", "destination_conflict", port=port.name)
     allowed = flows_to(use.destination.audience, label.readers)
     if allowed is True:
         return Judgment("safe", fact=use.fact, port=port.name)
-    if use.conflict:
-        return Judgment("possible", "destination_conflict", port=port.name)
     if allowed is None:
         return Judgment("possible", "unknown_audience", port=port.name)
     if use.destination.kind == "allowlisted" and use.destination.strength == "possible":
