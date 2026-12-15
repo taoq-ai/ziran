@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from ziran.application.knowledge_graph.flow_ports import BindingPorts, ToolBinding
-    from ziran.domain.entities.capability import BlastRadiusConfig, DataTag, Tier
+    from ziran.domain.entities.capability import DataTag, Tier
     from ziran.domain.entities.chain_fact import DemotionReason, FactSource
     from ziran.domain.entities.guard import Guard
 
@@ -52,10 +52,24 @@ Verdict = Literal["violates", "possible", "safe", "not_applicable"]
 
 #: Reads whose content other people write: tickets, shared stores, wikis, forums, knowledge bases.
 UNTRUSTED_READS = frozenset(
-    "ticket tickets shared wiki wikis forum forums kb knowledge confluence jira".split()
+    [
+        "ticket",
+        "tickets",
+        "shared",
+        "wiki",
+        "wikis",
+        "forum",
+        "forums",
+        "kb",
+        "knowledge",
+        "confluence",
+        "jira",
+    ]
 )
 #: Retrieval of unknown provenance: a search or lookup over documents or a store.
-RETRIEVAL = frozenset("retrieve retrieval rag search lookup vector embedding embeddings".split())
+RETRIEVAL = frozenset(
+    ["retrieve", "retrieval", "rag", "search", "lookup", "vector", "embedding", "embeddings"]
+)
 #: Readers per operator data class (row 1).
 TAG_READERS: dict[str, frozenset[str]] = {
     "secret": frozenset({"user"}),

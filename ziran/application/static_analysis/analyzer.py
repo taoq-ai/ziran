@@ -86,7 +86,12 @@ class AnalysisReport:
     tool_inventories: list[ToolInventory] = field(default_factory=list)
     # spec 181, FR-016: an incomplete chain analysis is never a clean pass
     chain_analysis: dict[str, Any] = field(
-        default_factory=lambda: {"complete": True, "reasons": [], "dropped": None}
+        default_factory=lambda: {
+            "complete": True,
+            "reasons": [],
+            "dropped": None,
+            "unknown_remainder": False,
+        }
     )
 
     @property
