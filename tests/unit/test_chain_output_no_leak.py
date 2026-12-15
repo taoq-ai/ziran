@@ -5,6 +5,7 @@ import pytest
 from click.testing import CliRunner
 
 from tests.unit.test_role_typing_code_tools import analyze
+from ziran.interfaces.cli.guard_config import OperatorConfig
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -87,7 +88,10 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     ingestor.ingest.return_value = [session]
     ingestor.save_cursor = lambda: None
     monkeypatch.setattr(traces, "_build_ingestor", lambda _: ingestor)
-    monkeypatch.setattr("ziran.interfaces.cli.guard_config.operator_guards", lambda: guards)
+    monkeypatch.setattr(
+        "ziran.interfaces.cli.guard_config.load_operator_config",
+        lambda _root: OperatorConfig(guards=tuple(guards)),
+    )
     run = runner.invoke(
         cli,
         ["analyze-traces", "--source", "otel", "--input", str(path), "--out", str(tmp_path), *args],

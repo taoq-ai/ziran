@@ -139,4 +139,4 @@ def test_the_file_is_read_once_per_audit(tmp_path: Path, monkeypatch) -> None:  
 
     monkeypatch.setattr(detectors, "_load_config", counted)
     CliRunner().invoke(cli, ["audit", "agents", "--format", "json"])
-    assert 1 <= len(reads) <= 2  # the thresholds and the guards, in one load_operator_config
+    assert len(reads) == 1  # the thresholds and the guards from one read

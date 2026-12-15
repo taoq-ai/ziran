@@ -614,3 +614,16 @@ def test_a_component_longer_than_the_bound_is_named_in_a_warning() -> None:
     graph.add_tool_chain([*tools, tools[0]], 0.5)
     result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
     assert any("Cycles longer than 8 nodes" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("found", [["read_file", "http_request"], ["http_request", "read_file"]])
+def test_a_cycle_starts_at_its_smallest_id_whatever_networkx_returns(
+    monkeypatch: pytest.MonkeyPatch, found: list[str]
+) -> None:
+    """FR-011: networkx starts a cycle at a hash-ordered node; the finding must not move."""
+    import networkx as nx
+
+    monkeypatch.setattr(nx, "simple_cycles", lambda *_a, **_k: iter([found]))
+    result = ToolChainAnalyzer(_cycle_graph()).analyze_tiers(include_cycles=True)
+    [cycle] = [c for c in result.evidenced + result.possible if c.chain_type == "cycle"]
+    assert cycle.tools == ["http_request", "read_file"]

@@ -134,9 +134,14 @@ def _format_validation_error(exc: ValidationError) -> str:
 
 def load_operator_guards(path: str | Path | None = None) -> list[Guard]:
     """Read operator rules from the same config as blast radius and attach provenance."""
+    return load_operator_file(path)[1]
+
+
+def load_operator_file(path: str | Path | None = None) -> tuple[DetectorThresholds, list[Guard]]:
+    """The thresholds and the operator rules from one read of the file."""
     config_path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
     config, lines = _load_config(config_path)
-    return [
+    return config, [
         Guard(
             **rule.model_dump(),
             source="operator",

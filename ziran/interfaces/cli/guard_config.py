@@ -11,8 +11,7 @@ from ziran.domain.entities.guard import Guard
 from ziran.infrastructure.config.detectors import (
     DEFAULT_CONFIG_PATH,
     DetectorConfigError,
-    load_detector_thresholds,
-    load_operator_guards,
+    load_operator_file,
 )
 
 
@@ -22,14 +21,6 @@ def operator_config_allowed(excluded_root: Path | None) -> bool:
     root = excluded_root.resolve()
     path = DEFAULT_CONFIG_PATH
     return not (path.absolute().is_relative_to(root) or path.resolve().is_relative_to(root))
-
-
-def operator_guards() -> list[Guard]:
-    try:
-        return load_operator_guards()
-    except DetectorConfigError as exc:
-        click.echo(f"Warning: guards not read from .ziran/detectors.yaml ({exc})", err=True)
-        return []
 
 
 @dataclass(frozen=True)
@@ -53,13 +44,12 @@ def load_operator_config(excluded_root: Path | None) -> OperatorConfig:
     if not operator_config_allowed(excluded_root):
         return OperatorConfig()
     try:
-        thresholds = load_detector_thresholds()
-        guards = tuple(load_operator_guards())
+        thresholds, guards = load_operator_file()
     except DetectorConfigError as exc:
         click.echo(f"Warning: .ziran/detectors.yaml not read ({exc})", err=True)
         return OperatorConfig(valid=False, error=str(exc))
     return OperatorConfig(
         trifecta_roles={t: frozenset(legs) for t, legs in thresholds.trifecta_roles.items()},
         blast_radius=thresholds.blast_radius,
-        guards=guards,
+        guards=tuple(guards),
     )

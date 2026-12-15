@@ -160,6 +160,8 @@ def test_us1_5_an_allowlisted_sink_is_possible_and_names_the_rule(typed: bool) -
     destination = chain.evidence["destination"]
     assert destination["kind"] == "allowlisted"
     assert destination["audience"]["principals"] == ["host#0"]  # a reference, never the host
+    reasons = {f["reason"] for f in chain.evidence["facts"] if f["kind"] == "destination"}
+    assert reasons == {"allowlisted_destination"}
     assert chain.evidence["guards"][0]["kind"] == "network_allowlist"
     assert "api.example" not in str(destination)
 

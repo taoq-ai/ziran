@@ -606,13 +606,14 @@ def test_claude_host_deny_requires_matching_call_host(tmp_path: Path) -> None:
 def test_operator_guard_warning_includes_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ziran.interfaces.cli.guard_config import operator_guards
+    from ziran.interfaces.cli.guard_config import load_operator_config
 
     monkeypatch.chdir(tmp_path)
     config = tmp_path / ".ziran"
     config.mkdir()
     (config / "detectors.yaml").write_text("<<: {guards: []}\n")
-    assert operator_guards() == []
+    snapshot = load_operator_config(None)
+    assert snapshot.guards == () and not snapshot.valid
     assert "guards must be declared at the top level" in capsys.readouterr().err
 
 
