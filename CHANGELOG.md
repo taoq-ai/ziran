@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Breaking change to gate results
+
+Chain findings gain `tier`, `evidence.facts` and settling hints. JSON adds
+`possible_tool_chains` on campaigns and `possible_findings` on audits.
+Only evidenced chains count by default. Use `--tier all` to include possible
+chains in thresholds. The audit can write a version 2 baseline. See the
+[migration guide](docs/migration/chain-tiers.md).
+
+- The operator allow-list fixtures in `test_guard_facts.py` move restricted
+  egress to possible. Fixed destinations and commands can also demote chains.
+  Bare shell wording now accounts for runtime restrictions.
+- Typed projections change for code tools and fallback-only roles in
+  `safe_agentcore_devops`, `safe_code_assistant`, `safe_data_analyst`,
+  `safe_helpdesk`, `safe_mcp_research`, `safe_multi_agent`,
+  `vulnerable_agentcore_devops`, `vulnerable_claude_code`,
+  `vulnerable_code_assistant`, `vulnerable_data_analyst`, `vulnerable_devops`,
+  `vulnerable_mcp_research`, `vulnerable_multi_agent`, `aibom_plugin`,
+  `vulnerable_plugin` and study pattern indices 20, 24, 60, 79, 82, 83, 96,
+  101, 107, 108 and 113.
+- Per-tier accuracy remains unmeasured pending the frozen labels in #658.
+
 ## [0.45.0](https://github.com/taoq-ai/ziran/compare/v0.44.0...v0.45.0) (2026-11-24)
 
 

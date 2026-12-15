@@ -149,11 +149,11 @@ are never parallel with each other.
 
 ## Phase 8: User Story 5, the benchmark harness (P3)
 
-- [ ] T028 [P] [US5] Unit test for `benchmarks/chain_flows.py` on synthetic labels: metrics for
+- [x] T028 [P] [US5] Unit test for `benchmarks/chain_flows.py` on synthetic labels: metrics for
   evidenced, possible and the union with denominators; a zero denominator shows undefined; the
   scoring feed is chain rows before grouping and before any cap; a truncated run is refused; the
   output path passes `git check-ignore`. Run red.
-- [ ] T029 [US5] `benchmarks/chain_flows.py`. T028 green.
+- [x] T029 [US5] `benchmarks/chain_flows.py`. T028 green.
 
 ## Phase 9: release, conditional on the labels of #658
 
@@ -166,7 +166,7 @@ are never parallel with each other.
 
 ## Phase 10: polish
 
-- [ ] T031 Docs: the tier rule, the unknown-tool finding, `--tier`; `docs/migration/chain-tiers.md`
+- [x] T031 Docs: the tier rule, the unknown-tool finding, `--tier`; `docs/migration/chain-tiers.md`
   with the delta classes, a comparison command and re-baselining steps. The page is the single
   migration page of the release: it has one section per spec from 180 to 186, each listing the
   defaults that spec changes, and this task adds the headings, including "Chain targeting under
@@ -174,7 +174,7 @@ are never parallel with each other.
   exists.
 - [ ] T032 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
   85%, on Python 3.11 to 3.13.
-- [ ] T033 Changelog entry, marked breaking for gate results: new fields, the new list, `--tier`,
+- [x] T033 Changelog entry, marked breaking for gate results: new fields, the new list, `--tier`,
   the delta classes and the fixtures named in T027.
 
 ## Dependencies

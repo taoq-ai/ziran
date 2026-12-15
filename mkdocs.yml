@@ -121,6 +121,7 @@ nav:
       - Evidence rule: migration/evidence-rule.md
       - Inherited tool sets: migration/recall-gaps.md
       - Unscoped shell sends: migration/shell-send.md
+      - Chain tiers: migration/chain-tiers.md
       - OWASP LLM 2025 IDs: migration/owasp-2025.md
   - Community:
     - Contributing: community/contributing.md
