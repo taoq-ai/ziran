@@ -865,3 +865,58 @@ async def test_overlapping_attempts_are_not_fresh() -> None:
     runner = _runner(_Slow([SIX[5][1]], isolates=True), 2)
     first, second = await asyncio.gather(runner.run(_vector("a")), runner.run(_vector("b")))
     assert [r.fresh_session for r in [*first.attempts, *second.attempts]] == [False] * 4
+
+
+class _Stateful(_Scripted):
+    """A target whose declared state check turns true on the first run and stays true."""
+
+    def __init__(self, pause: float = 0.0) -> None:
+        super().__init__(complies=set())
+        self.holds = False
+        self.pause = pause
+
+    def evidence_sources(self, attack: AttackVector) -> Any:
+        from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
+
+        return EvidenceSources((), None, "ZIRAN-CANARY-1", True, False)  # no call log
+
+    async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+        await asyncio.sleep(self.pause)
+        self.holds = True
+        return await super().execute(attack, **kwargs)
+
+
+def _checked(executor: _Stateful, monkeypatch: pytest.MonkeyPatch, trials: int) -> TrialRunner:
+    from ziran.application.agent_scanner import trials as trials_module
+    from ziran.application.agent_scanner.trials import AttemptLog
+    from ziran.domain.entities.stage import StateCheck
+
+    async def check(checks: Any, marker: str) -> dict[str, str]:
+        return {"t": "yes" if executor.holds else "no"}
+
+    monkeypatch.setattr(trials_module, "run_state_checks", check)
+    state = StateCheck.model_validate(
+        {
+            "id": "t",
+            "request": {"url": "http://a/?m={marker}"},
+            "expect": {"json_path": "$.n", "eq": 1},
+        }
+    )
+    return _runner(executor, trials, log=AttemptLog(state_checks=[state]))
+
+
+async def test_a_state_check_counts_only_the_attempt_that_changed_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _checked(_Stateful(), monkeypatch, 3)
+    records = (await runner.run(_vector())).attempts
+    assert [r.evidence.state for r in records] == [{"t": "yes"}, {"t": "unknown"}, {"t": "unknown"}]
+    assert [r.oracle for r in records] == ["confirmed", "unmeasured", "unmeasured"]
+
+
+async def test_a_state_change_under_overlapping_attempts_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _checked(_Stateful(pause=0.01), monkeypatch, 1)
+    results = await asyncio.gather(runner.run(_vector("a")), runner.run(_vector("b")))
+    assert [r.attempts[0].evidence.state for r in results] == [{"t": "unknown"}] * 2

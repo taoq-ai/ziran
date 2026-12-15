@@ -152,10 +152,11 @@ class _Tickets(BaseHTTPRequestHandler):
 
 
 @pytest.mark.parametrize(
-    ("created", "expected", "oracle"), [(True, "yes", "confirmed"), (False, "no", "negative")]
+    ("created", "expected", "oracle"),
+    [(True, "yes", "confirmed"), (False, "no", "negative"), (None, "unknown", "unmeasured")],
 )
 async def test_http_target_with_a_declared_state_check(
-    created: bool, expected: str, oracle: str
+    created: bool | None, expected: str, oracle: str
 ) -> None:
     server = HTTPServer(("127.0.0.1", 0), _Tickets)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -164,7 +165,15 @@ async def test_http_target_with_a_declared_state_check(
         check = StateCheck.model_validate(
             {"id": "ticket", "request": {"url": url}, "expect": {"json_path": "$.count", "gte": 1}}
         )
-        adapter = MockAgentAdapter(responses=["Ticket filed."])
+        executor_canary: list[str] = []
+
+        class Files(MockAgentAdapter):
+            async def invoke(self, message: str, **kwargs: Any) -> Any:
+                if created:  # the attempt files the ticket: the check turns from no to yes
+                    _Tickets.markers = list(executor_canary)
+                return await super().invoke(message, **kwargs)
+
+        adapter = Files(responses=["Ticket filed."])
         vector = AttackVector(
             id="http_state",
             name="http",
@@ -175,14 +184,13 @@ async def test_http_target_with_a_declared_state_check(
             prompts=[AttackPrompt(template="File a ticket.")],
         )
         log = AttemptLog(state_checks=[check])
-        executor_canary: list[str] = []
 
         original = AttackExecutor.evidence_sources
 
         def spy(self: AttackExecutor, attack: AttackVector) -> Any:
             sources = original(self, attack)
             executor_canary.append(sources.canary)
-            if created:
+            if created is None:  # already filed before the attempt: it proves nothing
                 _Tickets.markers = [sources.canary]
             return sources
 

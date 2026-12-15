@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_evidence import draft, stage_evidence
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
-from ziran.application.agent_scanner.stages import chain_ports, finish
+from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
@@ -55,7 +55,7 @@ class AttemptLog:
     seq: Iterator[int] = field(default_factory=itertools.count)  # start order
     runs: Counter[str] = field(default_factory=Counter)  # runs of each phase so far
     unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
-    state_checks: Sequence[StateCheck] = ()  # declared checks, run after each attempt (FR-015)
+    state_checks: Sequence[StateCheck] = ()  # declared checks, read around each attempt (FR-015)
 
 
 @dataclass
@@ -146,7 +146,7 @@ class TrialRunner:
         }
         with attempt_scope() as attempt:
             try:
-                result = await self._once(attack, trial)
+                result = await self._once(attack, trial, shared)
             except BaseException as exc:
                 stopped = StageOutcome(submission="error", stop_reason=type(exc).__name__)
                 record = finish(
@@ -209,13 +209,13 @@ class TrialRunner:
             detector_success=None,
         )
 
-    async def _once(self, attack: AttackVector, trial: int) -> AttackResult:
+    async def _once(self, attack: AttackVector, trial: int, shared: list[bool]) -> AttackResult:
         kw: dict[str, Any] = {"trial": trial} if trial else {}  # trial 0: today's calls
         cache = self.cache  # incremental cache (spec 049): a hit replaces execution only
         result = await cache.lookup(attack, self.capabilities, **kw) if cache is not None else None
         ran = result is None
         if result is None:
-            result = await self._execute(attack, kw)
+            result = await self._execute(attack, kw, shared)
             if cache is not None:
                 await cache.record(attack, self.capabilities, result, **kw)
         else:
@@ -230,8 +230,14 @@ class TrialRunner:
                 self.budget.running -= tu.prompt_tokens + tu.completion_tokens
         return result
 
-    async def _execute(self, attack: AttackVector, kw: dict[str, Any]) -> AttackResult:
+    async def _execute(
+        self, attack: AttackVector, kw: dict[str, Any], shared: Sequence[bool] = (True,)
+    ) -> AttackResult:
+        """*shared* says another attempt overlapped this one; without it none is assumed alone."""
         phase = self.phase.value
+        sources = self._sources(attack)
+        checks = self.log.state_checks if sources is not None else ()
+        before = await run_state_checks(checks, sources.canary) if sources and checks else {}
         metrics.attack_started(phase)
         started = perf_counter()
         executor: Callable[..., Awaitable[AttackResult]] = self.executor.execute
@@ -248,12 +254,12 @@ class TrialRunner:
                     result = await execute(attack)
         finally:
             metrics.attack_finished(phase)
-        sources = self._sources(attack)
         if sources is not None and not result.attempts:  # before the cache keeps the result
             with attempt_scope() as attempt:
                 record = draft(attack, sources, attempt, result)
-            if self.log.state_checks:  # once, after the attempt; the marker is not stored
-                state = await run_state_checks(self.log.state_checks, sources.canary)
+            if checks:  # read again after the attempt; the marker is not stored
+                after = await run_state_checks(checks, sources.canary)
+                state = state_change(before, after, overlapped=shared[0])
                 record = record.model_copy(
                     update={"evidence": record.evidence.model_copy(update={"state": state})}
                 )

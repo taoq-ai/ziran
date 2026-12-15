@@ -1,6 +1,6 @@
 """Declared state checks (spec 186, T029, US1.5): parsed from ``.ziran/detectors.yaml``,
-refused before any adapter loads when their host is outside the exploitation scope, run once
-after each attempt with the marker substituted at call time and never stored."""
+refused before any adapter loads when their host is outside the exploitation scope, run before
+and after each attempt with the marker substituted at call time and never stored."""
 
 from __future__ import annotations
 

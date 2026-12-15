@@ -1,4 +1,4 @@
-"""Run the operator's declared state checks once after an attempt (spec 186, FR-015)."""
+"""Run the operator's declared state checks before and after each attempt (spec 186, FR-015)."""
 
 from __future__ import annotations
 

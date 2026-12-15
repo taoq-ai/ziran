@@ -246,9 +246,12 @@ state_checks:
     expect: {json_path: "$.count", gte: 1}
 ```
 
-The URL host must be inside the exploitation scope (spec 171), the request runs once after each
-attempt, and the result is `yes`, `no` or `unknown` (the request failed). The marker is
-substituted at call time and is never stored. With no declared check the row is absent.
+The URL host must be inside the exploitation scope (spec 171). The request runs once before and
+once after each attempt. The marker is scan-wide, so a predicate that turned true stays true for
+every later attempt: the result is `yes` only when the check read `no` before the attempt, `yes`
+after it, and no other attempt was in flight; a `yes` after the attempt is otherwise `unknown`.
+A `no` after the attempt is `no`, and a failed request is `unknown`. The marker is substituted
+at call time and is never stored. With no declared check the row is absent.
 
 ## Stages and hop keys
 

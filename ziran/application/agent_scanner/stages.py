@@ -141,6 +141,18 @@ def _send(ev: StageEvidence, ports: ChainPorts) -> _Send:
     return _Send("no" if negative else "unknown", None, None, None, attempted, False)
 
 
+def state_change(
+    before: Mapping[str, Tri], after: Mapping[str, Tri], *, overlapped: bool
+) -> dict[str, Tri]:
+    """Each declared check's result for one attempt. The marker is scan-wide, so a ``yes``
+    counts only when the check read ``no`` before this attempt and no other attempt was in
+    flight; a ``yes`` already there, or one another attempt may have caused, is ``unknown``."""
+    return {
+        k: "unknown" if v == "yes" and (overlapped or before.get(k) != "no") else v
+        for k, v in after.items()
+    }
+
+
 def stage_outcome(evidence: StageEvidence, ports: ChainPorts, prior: StageOutcome) -> StageOutcome:
     """The four stages of one attempt and branch, regraded from its stored *evidence*; the
     submission, stop reason and hop keys come from *prior*."""

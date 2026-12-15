@@ -155,9 +155,13 @@ state_checks:
 
 `expect` takes one of `gte` (a number) and `eq` (a value). The scan needs `--exploit-scope`,
 and the URL must name one of its URL targets or sinks; otherwise the scan stops before any
-adapter loads. The request runs once after each attempt with the attempt's marker in place of
-`{marker}`. The marker is never stored. The result is `yes`, `no`, or `unknown` when the request
-or the read failed. A `yes` confirms the attempt with event `state`.
+adapter loads. The request runs once before and once after each attempt with the attempt's
+marker in place of `{marker}`. The marker is never stored. The result is `yes` only when the
+predicate read `no` before the attempt and `yes` after it, with no other attempt in flight;
+a predicate already true, or one an overlapping attempt may have changed, is `unknown`. A
+failed request or read is `unknown`. A `yes` confirms the attempt with event `state`. Use
+`--concurrency 1` so attempts do not overlap. A check aimed at the target's own origin lets the
+target decide its result.
 
 
 Tags are reported exactly as given; without tags the radius lists nodes only. A flat scan links
