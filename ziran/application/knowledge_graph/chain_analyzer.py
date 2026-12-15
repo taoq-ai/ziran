@@ -16,6 +16,7 @@ import hashlib
 import itertools
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any
@@ -593,7 +594,8 @@ class ToolChainAnalyzer:
             for a in placed.get(source, ()):
                 for b in placed.get(sink, ()):
                     policy = info.get("policy")
-                    if policy and not self._public(a):
+                    # a disclosure row whose source is public is judged on transport alone
+                    if policy and not (policy == "disclosure" and self._public(a)):
                         ep = flow.endpoint(policy, a, b)
                         if ep is None:
                             continue  # judged safe, or no seed or use: removed by policy
@@ -817,7 +819,7 @@ class ToolChainAnalyzer:
             for n, info in labels.items()
             if info.seeds and all(s.label.readers.scope == "anyone" for s in info.seeds)
         }
-        self._exposures: dict[Node, tuple[list[dict[str, Any]], set[tuple[str, str]]]] = {}
+        self._exposures: dict[Node, tuple[list[dict[str, Any]], Counter[tuple[str, str]]]] = {}
         self._source_memo: dict[
             tuple[Node, int, int, str], tuple[dict[str, Any], dict[str, Any], list[ChainFact]]
         ] = {}
@@ -920,10 +922,12 @@ class ToolChainAnalyzer:
                 (e.model_dump(mode="json") for e in flow.result.exposures.get(ctx, ())),
                 key=lambda e: (e["source"], e["strength"]),
             )
-            self._exposures[ctx] = (rows, {(e["node"], e["owner"]) for e in rows})
+            self._exposures[ctx] = (rows, Counter((e["node"], e["owner"]) for e in rows))
         rows, holders = self._exposures[ctx]
-        own = (steps[-1].data["node"], ctx[1])
-        listed = [e for e in rows[: MAX_EXPOSURES + 1] if (e["node"], e["owner"]) != own]
+        # another tool's untrusted text: neither the sink (its response cannot affect its own
+        # request) nor the finding's own source
+        skip = {(steps[-1].data["node"], ctx[1]), (steps[0].data["node"], ep.source[1])}
+        listed = [e for e in rows[: MAX_EXPOSURES + 2] if (e["node"], e["owner"]) not in skip]
         completeness = self._inventory_completeness()
         owners = {("ctx", ep.source[1]), *(s.head for s in steps if s.head[0] == "ctx")}
         complete = all(
@@ -933,7 +937,7 @@ class ToolChainAnalyzer:
         # findings stay small; a consumer that needs every port reads the flow view
         ev["trigger"] = {
             "exposures": listed[:MAX_EXPOSURES],
-            "count": len(rows) - (own in holders),
+            "count": len(rows) - sum(holders[k] for k in skip),
             "coverage": "complete" if complete else "unknown",
         }
 
@@ -1227,7 +1231,7 @@ class ToolChainAnalyzer:
             return False
         policy = info.get("policy")
         pairs = [(a, b) for a in placed[src] for b in placed[tgt]]
-        if policy is None or any(self._public(a) for a, _ in pairs):
+        if policy is None or (policy == "disclosure" and any(self._public(a) for a, _ in pairs)):
             return False
         return not any(flow.endpoint(policy, a, b) for a, b in pairs)
 
