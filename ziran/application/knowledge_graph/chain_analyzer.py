@@ -562,6 +562,9 @@ class ToolChainAnalyzer:
             )
             for _, source, sink, info, a, b, steps in kept
         ]
+        for chain in chains:
+            if chain.chain_type == "direct":  # as the co-resident pair search wrote it
+                chain.evidence["edge_exists"] = True
         return _scope_chains(chains)
 
     def _flow_witness(

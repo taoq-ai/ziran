@@ -193,7 +193,8 @@ def test_scoped_trace_deny_keeps_allowed_calls() -> None:
             source="otel",
         )
         result = AnalyzerService(None, guards=(guard,)).analyze_sessions([session])
-        assert bool(result.dangerous_tool_chains) == survives
+        # spec 181: tools known only from a trace give possible chains
+        assert bool(result.possible_tool_chains) == survives
 
 
 @pytest.mark.parametrize("named_tool", [True, False])
@@ -470,10 +471,15 @@ def test_analyze_traces_records_operator_guards(
     config.mkdir()
     (config / "detectors.yaml").write_text("guards: [{kind: ask, tool: http_request}]\n")
     result = CliRunner().invoke(
-        cli, ["analyze-traces", "--source", "otel", "--input", str(fixture), "--out", str(tmp_path)]
+        cli,
+        [
+            "analyze-traces",
+            *("--source", "otel", "--input", str(fixture), "--out", str(tmp_path)),
+            *("--tier", "all"),  # spec 181: trace-only tools give possible chains
+        ],
     )
     assert result.exit_code == 1, result.output
-    chains = json.loads((tmp_path / "trace_analysis.json").read_text())["dangerous_tool_chains"]
+    chains = json.loads((tmp_path / "trace_analysis.json").read_text())["possible_tool_chains"]
     guarded = [c for c in chains if "http_request" in c["tools"]]
     assert guarded
     assert all(c["evidence"]["guards"][0]["kind"] == "ask" for c in guarded)

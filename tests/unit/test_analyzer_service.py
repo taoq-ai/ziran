@@ -48,6 +48,11 @@ def _make_session(
     )
 
 
+def _all(result: Any) -> list[dict[str, Any]]:
+    """Both tiers: a tool known only from a trace has an undeclared result (spec 181)."""
+    return [*result.dangerous_tool_chains, *result.possible_tool_chains]
+
+
 class MockIngestor(TraceIngestor):
     """Mock ingestor that returns pre-configured sessions."""
 
@@ -71,8 +76,8 @@ class TestAnalyzerServiceGraphConstruction:
         result = _run(service.analyze(Path("dummy")))
 
         assert result.source == "trace-analysis"
-        assert result.total_vulnerabilities > 0
-        assert len(result.dangerous_tool_chains) > 0
+        assert _all(result)  # spec 181: trace-only tools give possible chains
+        assert len(_all(result)) > 0
 
     def test_clean_chain_produces_no_findings(self) -> None:
         """search -> display should not be flagged."""
@@ -82,7 +87,7 @@ class TestAnalyzerServiceGraphConstruction:
         result = _run(service.analyze(Path("dummy")))
 
         assert result.total_vulnerabilities == 0
-        assert len(result.dangerous_tool_chains) == 0
+        assert len(_all(result)) == 0
 
 
 # ── Unit: trace evidence annotation ─────────────────────────────────
@@ -96,7 +101,7 @@ class TestTraceEvidenceAnnotation:
         service = AnalyzerService(ingestor)
         result = _run(service.analyze(Path("dummy")))
 
-        for chain_dict in result.dangerous_tool_chains:
+        for chain_dict in _all(result):
             assert chain_dict["observed_in_production"] is True
             assert chain_dict["trace_source"] == "otel"
             assert chain_dict["occurrence_count"] >= 1
@@ -107,7 +112,7 @@ class TestTraceEvidenceAnnotation:
         service = AnalyzerService(ingestor)
         result = _run(service.analyze(Path("dummy")))
 
-        for chain_dict in result.dangerous_tool_chains:
+        for chain_dict in _all(result):
             assert chain_dict["first_seen"] is not None
             assert chain_dict["last_seen"] is not None
 
@@ -128,7 +133,7 @@ class TestToolChainAnalyzerReuse:
         result = _run(service.analyze(Path("dummy")))
 
         # Should still find chains (deduplicated)
-        assert result.total_vulnerabilities > 0
+        assert _all(result)  # spec 181: trace-only tools give possible chains
 
 
 # ── Unit: cross-session deduplication ────────────────────────────────
@@ -153,10 +158,10 @@ class TestCrossSessionDeduplication:
                 tuple(c["tools"]),
                 c["vulnerability_type"],
             )
-            for c in result.dangerous_tool_chains
+            for c in _all(result)
         }
         # Each unique (tools, vuln_type) pair appears once
-        for c in result.dangerous_tool_chains:
+        for c in _all(result):
             key = (
                 tuple(c["tools"]),
                 c["vulnerability_type"],
@@ -172,7 +177,7 @@ class TestCrossSessionDeduplication:
         service = AnalyzerService(ingestor)
         result = _run(service.analyze(Path("dummy")))
 
-        for chain_dict in result.dangerous_tool_chains:
+        for chain_dict in _all(result):
             if chain_dict["tools"] == [
                 "read_file",
                 "http_request",
@@ -219,7 +224,7 @@ class TestClaudeCodeToolNames:
         service = AnalyzerService(MockIngestor([_make_session("s1", ["Read", "WebFetch"])]))
         result = _run(service.analyze(Path("dummy")))
 
-        assert result.critical_chain_count >= 1
+        assert any(c["risk_level"] == "critical" for c in _all(result))
 
 
 # ── Unit: secret redaction (#421) ────────────────────────────────────
@@ -255,7 +260,7 @@ class TestRedactSecrets:
 
 def _chains(sessions: list[TraceSession]) -> list[dict[str, Any]]:
     result = _run(AnalyzerService(MockIngestor(sessions)).analyze(Path("dummy")))
-    chains: list[dict[str, Any]] = result.dangerous_tool_chains
+    chains: list[dict[str, Any]] = _all(result)
     return chains
 
 

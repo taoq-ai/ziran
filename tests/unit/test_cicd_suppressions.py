@@ -337,11 +337,16 @@ class TestGateSuppressions:
                 Path(__file__).parents[1] / "fixtures" / "sample_otel_traces.jsonl"
             )
         )
-        assert r.dangerous_tool_chains
-        assert not _eval(r, None).passed
-        g = _eval(r, _entries_for(r))
+        # spec 181: tools known only from traces give possible chains, gated with tier all
+        assert r.possible_tool_chains and not r.dangerous_tool_chains
+        gate = QualityGate()
+        assert not gate.evaluate(r, None, today=TODAY, tier="all").passed
+        entries = SuppressionFile(
+            version=1, entries=[_entry(f) for f in QualityGate._findings(r, "all")]
+        )
+        g = gate.evaluate(r, entries, today=TODAY, tier="all")
         assert g.passed, g.violations
-        assert g.suppressed_findings == len(r.dangerous_tool_chains)
+        assert g.suppressed_findings == len(r.possible_tool_chains)
 
     def test_unbacked_data_source_path_fails(self) -> None:
         r = _campaign(

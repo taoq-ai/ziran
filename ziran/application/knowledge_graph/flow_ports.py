@@ -498,4 +498,6 @@ def _bind(
 ) -> ToolBinding:
     target = node or name
     guards = tuple(g for g in graph.guards if g.agent in (None, owner) and guard_matches(g, target))
-    return ToolBinding(owner, name, node, record, guards, node is None)
+    # argument keys a trace recorded for the tool (spec 181, FR-006)
+    keys = tuple(graph.graph.nodes[node].get("observed_keys", ())) if node else ()
+    return ToolBinding(owner, name, node, record, guards, node is None, keys)
