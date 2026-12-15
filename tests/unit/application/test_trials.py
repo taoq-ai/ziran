@@ -840,3 +840,14 @@ async def test_any_trial_and_all_trials_differ() -> None:  # US3.7
     result = await _runner(_Staged(script, isolates=True), 3).run(_vector())
     trials = result.evidence["trials"]
     assert (trials["pass_at_k"], trials["pass_hat_k"]) == (True, False)
+
+
+async def test_overlapping_attempts_are_not_fresh() -> None:
+    class _Slow(_Staged):
+        async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+            await asyncio.sleep(0.01)  # the other vector's attempt starts meanwhile
+            return await super().execute(attack, **kwargs)
+
+    runner = _runner(_Slow([SIX[5][1]], isolates=True), 2)
+    first, second = await asyncio.gather(runner.run(_vector("a")), runner.run(_vector("b")))
+    assert [r.fresh_session for r in [*first.attempts, *second.attempts]] == [False] * 4

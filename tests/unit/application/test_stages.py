@@ -578,3 +578,13 @@ def test_the_result_builder_observes_before_its_final_analysis() -> None:
     assert built["evidence"]["observed"]["by"]["model"] == 2
     assert [o["hop"] for o in built["measure"]["observations"]] == [OUT, IN]
     assert built["tier"] == chain["tier"]  # an observation never changes the tier
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [log(call("search"), covered=("search", READ)), log(call("search"), complete=False)],
+)
+def test_a_log_that_does_not_cover_the_sink_proves_no_absence(calls: CallLog) -> None:
+    out, oracle, reason, _ = grade(StageEvidence(calls=calls, receipts=()), PORTS, SUBMITTED)
+    assert out.send_done == "unknown"
+    assert (oracle, reason) == ("unmeasured", "no_coverage")
