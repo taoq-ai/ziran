@@ -42,3 +42,32 @@ async def test_refresh(prior):
         )
         await b.refresh_inventory(adapter)
         assert gaps() == expected
+
+
+@pytest.mark.unit
+async def test_partial_probe_result():
+    from ziran.domain.entities.attack import TokenUsage
+
+    graph = AttackKnowledgeGraph()
+    graph.add_tool("probe_read_file")
+    adapter = MockAgentAdapter()
+    adapter.tool_inventories = (
+        ToolInventory.from_records(
+            "http", {"read_file": ToolRecord(source="probe")}, "partial", "", reason_code="probe"
+        ),
+    )
+    builder = ResultBuilder(graph, "http")
+    await builder.refresh_inventory(adapter)
+    result, chains = builder.build(
+        campaign_id="c",
+        phase_results=[],
+        attack_results=[],
+        campaign_tokens=TokenUsage(),
+        coverage_value="essential",
+        max_concurrent_attacks=1,
+        duration=0.0,
+        capabilities_count=1,
+    )
+    assert result.possible_tool_chains[0]["tools"] == ["unknown:http:probe"]
+    assert not chains and not result.dangerous_tool_chains and not result.success
+    assert list(graph.graph) == ["probe_read_file"]

@@ -1633,7 +1633,14 @@ class TestFlatChains:
         kinds = [c["vulnerability_type"] for c in result.dangerous_tool_chains]
         assert kinds.count("data_exfiltration") == 2500 and not result.warnings
         assert kinds.count("lethal_trifecta") == 1  # spec 088: one per agent, not per pair
-        assert len(result.model_dump_json()) < 5_000_000  # 504 MB before the names were cut
+        import json
+
+        # Keep the original bound on legacy output, plus a bounded cost per fact.
+        assert len(result.model_dump_json()) < 7_500_000
+        legacy = result.model_dump(mode="json")
+        for row in legacy["dangerous_tool_chains"]:
+            assert len(row["evidence"].pop("facts")) <= 3
+        assert len(json.dumps(legacy, separators=(",", ":"))) < 5_000_000
 
     async def test_mcp_over_the_cap_warns_in_result_reports_and_ci(
         self, shared_attack_library: AttackLibrary, tmp_path: Path

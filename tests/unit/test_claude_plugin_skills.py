@@ -243,6 +243,7 @@ def test_atlas_table_covers_every_chain_type() -> None:
     types = {p["type"] for p in yaml.safe_load(patterns)["patterns"]}
     types |= set(re.findall(r'vulnerability_type="([a-z_]+)"', analyzer))  # single-tool types
     assert "unrestricted_execution" in types
+    types.remove("incomplete_inventory")  # Coverage gap, no concrete operation to map.
     table = _table_chain_types()
     assert sorted(types - table) == [], "chain types with no ATLAS row"
     assert sorted(table - types) == [], "ATLAS rows for chain types that do not exist"

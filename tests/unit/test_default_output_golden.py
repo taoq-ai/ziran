@@ -26,7 +26,15 @@ GOLD = ROOT / "chains/tier_projection.json"
 
 
 def project(case, typed):
-    if case in PROJECTS:
+    if case == "sample_campaign_result":
+        from ziran.domain.entities.phase import CampaignResult
+
+        result = CampaignResult.model_validate_json(
+            (ROOT / "sample_campaign_result.json").read_bytes()
+        )
+        assert not result.dangerous_tool_chains
+        code, chains, doc = 0, [], generate_sarif(result)
+    elif case in PROJECTS:
         scan = load_claude_code(ROOT / "claude_code" / case)
         report = audit_claude_code(scan, typed=typed)
         chains = [c for a in [*scan.agents, *scan.skills] for c in agent_chains(a, typed=typed)]
@@ -60,7 +68,7 @@ def project(case, typed):
     return [code, sorted(rows), sorted(sarif, key=str)]
 
 
-@pytest.mark.parametrize("case", [*CASES, *PROJECTS])
+@pytest.mark.parametrize("case", [*CASES, *PROJECTS, "sample_campaign_result"])
 @pytest.mark.parametrize("typed", [False, True])
 def test_projection(case, typed):
     key = f"{case}-{typed}"

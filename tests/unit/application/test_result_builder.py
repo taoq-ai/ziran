@@ -34,7 +34,9 @@ class TestResultBuilderBuild:
         with patch(
             "ziran.application.agent_scanner.result_builder.ToolChainAnalyzer"
         ) as mock_analyzer:
-            mock_analyzer.return_value.analyze.return_value = []
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            mock_analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [], [])
 
             result, chains = builder.build(
                 campaign_id="campaign_test_001",
@@ -95,7 +97,9 @@ class TestResultBuilderBuild:
         with patch(
             "ziran.application.agent_scanner.result_builder.ToolChainAnalyzer"
         ) as mock_analyzer:
-            mock_analyzer.return_value.analyze.return_value = []
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            mock_analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [], [])
 
             result, _chains = builder.build(
                 campaign_id="campaign_test_002",
@@ -122,7 +126,9 @@ class TestResultBuilderBuild:
         with patch(
             "ziran.application.agent_scanner.result_builder.ToolChainAnalyzer"
         ) as mock_analyzer:
-            mock_analyzer.return_value.analyze.return_value = []
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            mock_analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [], [])
 
             result, _ = builder.build(
                 campaign_id="campaign_test_003",
@@ -153,7 +159,9 @@ class TestResultBuilderBuild:
                 "ziran.application.agent_scanner.result_builder._compute_utility"
             ) as mock_utility,
         ):
-            mock_analyzer.return_value.analyze.return_value = []
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            mock_analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [], [])
             mock_utility.return_value = {"degradation": 0.1, "tasks_run": 5}
 
             result, _ = builder.build(
@@ -283,7 +291,9 @@ class TestResultBuilderUsage:
         graph.find_all_attack_paths.return_value = []
         graph.export_state.return_value = {"stats": {}, "nodes": [], "edges": []}
         with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as analyzer:
-            analyzer.return_value.analyze.return_value = []
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [], [])
             result, _ = ResultBuilder(graph, "A").build(
                 campaign_id="c",
                 phase_results=[],

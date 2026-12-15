@@ -39,3 +39,20 @@ def test_hash():
         )
         == 3
     )
+
+
+@pytest.mark.parametrize("tier", ["evidenced", "all"])
+@pytest.mark.parametrize("suppress", [False, True])
+def test_weak_policy(tier, suppress):
+    from tests.unit.test_cicd_suppressions import _attack
+    from ziran.domain.entities.ci import QualityGateConfig
+
+    attack = _attack() | {"corroboration": "text_only"}
+    result = _campaign(attacks=[attack], success=True, phase_vulns=[attack["vector_id"]])
+    result.possible_tool_chains = [_chain() | {"tier": "possible"}]
+    gate = QualityGate(QualityGateConfig(min_corroboration="tool_call"))
+    outcome = gate.evaluate(
+        result, SuppressionFile(version=1, entries=[]) if suppress else None, tier=tier
+    )
+    assert not any(v.rule == "policy_violation" for v in outcome.violations)
+    assert outcome.finding_counts.critical == int(tier == "all")

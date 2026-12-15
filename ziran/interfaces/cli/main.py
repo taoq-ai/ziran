@@ -1759,6 +1759,7 @@ def audit(
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
         report.possible_findings.extend(cc.possible_findings)
+        report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
 
     narrowed: list[BaselineNarrowing] | None = None
@@ -1861,6 +1862,8 @@ def audit(
             "findings": rows,
             "possible_findings": possible_rows,
         }
+        if report.warnings:
+            doc["warnings"] = report.warnings
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -1883,6 +1886,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
 
+    for warning in report.warnings:
+        console.print(term(warning))
     if not report.findings and not report.possible_findings:
         console.print(
             Panel(

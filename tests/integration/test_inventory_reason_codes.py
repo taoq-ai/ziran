@@ -44,3 +44,24 @@ async def test_codes():
         http._handler.inventory_issues = issues
         http._publish_inventory({"x": ToolRecord(source="probe")})
         assert http.tool_inventories[0].reason_code == code
+
+
+async def test_openai_and_audit(monkeypatch):
+    from types import SimpleNamespace
+
+    from tests.unit.test_claude_code_baseline import _agent
+    from ziran.application.static_analysis.claude_code_audit import agent_inventory
+    from ziran.infrastructure.adapters import openai_agents_adapter as sdk
+
+    agent = SimpleNamespace(name="a", tools=[], mcp_servers=[object()])
+    adapter = sdk.OpenAIAgentsAdapter.__new__(sdk.OpenAIAgentsAdapter)
+    adapter.agent = agent
+    monkeypatch.setattr(sdk, "_walk", lambda _: iter([("a", agent, []), ("b", None, [])]))
+    monkeypatch.setattr(sdk, "_mcp_records", AsyncMock(return_value=None))
+    await adapter.discover_capabilities()
+    assert [i.reason_code for i in adapter.tool_inventories] == [
+        "mcp_unlisted",
+        "handoff_unavailable",
+    ]
+    assert agent_inventory(_agent("a", None)).reason_code == "inherited"
+    assert agent_inventory(_agent("b", "Read, mcp__chat")).reason_code == "wildcard"

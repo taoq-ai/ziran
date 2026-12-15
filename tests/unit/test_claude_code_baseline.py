@@ -254,3 +254,27 @@ def test_tier_baseline():
     gap.members["sources"][0] = "replacement"
     assert _rules(apply_baseline([], scan, two, tier="all")[0], "BL003")
     assert not _rules(apply_baseline([], scan, two)[0], "BL003")
+
+
+@pytest.mark.unit
+def test_membership_bounds_and_removal(monkeypatch):
+    from ziran.application.static_analysis import claude_code_baseline as baseline
+
+    scan = _scan(_agent("a", None))
+    one = build_baseline(scan)
+    raw = one.model_dump_json(indent=2)
+    assert baseline.read_baseline(raw.encode()).model_dump_json(indent=2) == raw
+    added, _ = apply_baseline([], scan, one, tier="all")
+    assert any("version 2" in row.message for row in added)
+    two = build_baseline(scan, tier="all")
+    gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    gap.members["sources"].append("obsolete")
+    rows, changes = apply_baseline([], scan, two, tier="all")
+    assert not rows and [n.change for n in changes] == ["member_removed"]
+    monkeypatch.setattr(baseline, "MAX_BASELINE_MEMBERS", 1)
+    large = build_baseline(scan, tier="all")
+    gap = next(c for c in large.agents["a"].chains if c.member_digest)
+    assert gap.members is None and not gap.members_complete
+    assert not apply_baseline([], scan, large, tier="all")[0]
+    gap.member_digest = "changed"
+    assert "not comparable" in apply_baseline([], scan, large, tier="all")[0][0].message

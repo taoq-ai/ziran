@@ -185,3 +185,34 @@ def test_best_witness():
     )
     good = c.model_copy(update={"tier": "evidenced", "graph_path": ["a", "m", "b"]})
     assert best_witnesses([c, good]) == best_witnesses([good, c]) == [good]
+
+
+def test_missing_record(monkeypatch):
+    from ziran.application.knowledge_graph import chain_evidence
+
+    g = AttackKnowledgeGraph()
+    g.add_tool("read_file")
+    monkeypatch.setattr(chain_evidence, "name_evidence", lambda _: [])
+    p = resolve_roles(g, None, "read_file", overrides={}, network_names={})["source"][0]
+    assert p.source == "unknown" and p.confidence == 0
+
+
+def test_two_weak_obligations():
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    g = AttackKnowledgeGraph()
+    for t in ["read_file", "python_repl"]:
+        g.add_tool(t)
+    g.add_guards([Guard(tool="python_repl", source="operator", kind="network_allowlist")])
+
+    def hints():
+        c = next(
+            c
+            for c in ToolChainAnalyzer(g, typed=True).analyze_tiers().possible
+            if c.vulnerability_type == "typed_data_exfiltration"
+        )
+        return c.evidence["promote_by"]
+
+    assert len(hints()) == 2
+    g.add_tool("WebFetch")
+    assert len(hints()) == 1

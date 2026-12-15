@@ -75,7 +75,8 @@ def test_without_attacker_model_the_vector_is_not_run(env: dict[str, Any]) -> No
     assert report["attack_results"] == []
     assert env["target"].prompts == []
     assert env["made"] == []
-    [warning] = report["metadata"]["warnings"]
+    [warning, coverage] = report["metadata"]["warnings"]
+    assert "inventory coverage unavailable" in coverage
     assert "not run" in warning
     assert "pair_wired" in warning
     assert "--attacker-model" in warning

@@ -79,7 +79,10 @@ def test_operator_guards_on_http_tool_chain(tmp_path: Path) -> None:
     assert chains[0].evidence["guards"][0]["scope"]["hosts"] == ["internal.example"]
 
 
-def test_scan_http_guard_in_json_and_sarif(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("tier", ["evidenced", "all"])
+def test_scan_http_guard_in_json_and_sarif(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tier: str
+) -> None:
     import httpx
 
     from ziran.application.cicd.sarif import campaign_from_sarif, generate_sarif
@@ -116,6 +119,8 @@ def test_scan_http_guard_in_json_and_sarif(tmp_path: Path, monkeypatch: pytest.M
         cli,
         [
             "scan",
+            "--tier",
+            tier,
             "--target",
             "target.yaml",
             "--phases",

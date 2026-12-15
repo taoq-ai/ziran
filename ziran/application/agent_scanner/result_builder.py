@@ -196,7 +196,11 @@ class ResultBuilder:
         ]
         if unmeasured:  # no reply measured these vectors (spec 082); absent when none
             metadata[UNMEASURED_METADATA_KEY] = unmeasured
-        warnings = [*self._graph.warnings, *analysis.warnings, *self._unreached_tags_warning(radii)]
+        warnings = list(
+            dict.fromkeys(
+                [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+            )
+        )
         if warnings:  # analysis the scan skipped (spec 086); absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
 

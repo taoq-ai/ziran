@@ -381,7 +381,11 @@ class TestAuditCommand:
         src.write_text("x = 1\n")
         result = runner.invoke(cli, ["audit", str(src), "--format", "json"])
         assert result.exit_code == 0
-        assert json.loads(result.stdout) == {"files_analyzed": 1, "findings": []}
+        assert json.loads(result.stdout) == {
+            "files_analyzed": 1,
+            "findings": [],
+            "possible_findings": [],
+        }
 
     # ── Claude Code plugins (spec 038) ──
 
@@ -394,7 +398,7 @@ class TestAuditCommand:
         assert code == 1
         assert data["files_analyzed"] == 5
         rows = data["findings"]
-        assert all(set(r) - {"evidence"} == CC_KEYS for r in rows)
+        assert all(set(r) - {"evidence", "tier", "vulnerability_type"} == CC_KEYS for r in rows)
         [chain] = [
             r
             for r in rows

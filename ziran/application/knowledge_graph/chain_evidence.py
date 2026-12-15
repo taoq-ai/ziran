@@ -225,6 +225,8 @@ def apply_facts(
     required = list(requirements)
     facts = [fact for _, fact in required]
     path = set(chain.graph_path) | set(chain.tools)
+    if chain.vulnerability_type == "incomplete_inventory":
+        path.clear()  # A display id can coincide with a real tool.
     path.update(f.supported_by for f in facts if f.supported_by)
     guards = [g for g in graph.guards if any(guard_matches(g, t) for t in path)]
     if guards:
@@ -259,7 +261,17 @@ def trifecta_tiers(
 ) -> list[DangerousChain]:
     from ziran.application.knowledge_graph.trifecta import LEGS, find_trifectas, tool_legs
 
-    tools = tool_ids
+    # Preserve the legacy first holder on unrestricted graphs. For restricted
+    # covers use deterministic tie breaking even if discovery order changes.
+    tools = (
+        sorted(tool_ids)
+        if any(
+            g.kind in ("network_allowlist", "fixed_argument")
+            and any(guard_reading(g, t, "egress") == "restricts" for t in tool_ids)
+            for g in graph.guards
+        )
+        else tool_ids
+    )
     found = find_trifectas(graph, tools, overrides, typed=typed)
     if not found:
         return []
@@ -293,8 +305,6 @@ def trifecta_tiers(
             for _, f in requirements
         ):
             clean.append(t)
-    if len(clean) != len(tools):
-        clean.sort()
     covers = {
         c.evidence.get("agent"): c for c in find_trifectas(graph, clean, overrides, typed=typed)
     }

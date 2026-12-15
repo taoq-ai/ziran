@@ -106,3 +106,32 @@ def test_precedence(typed):
 def test_schema():
     for field in ["command", "script", "code", "query", "sql"]:
         assert bool(analyze("widget", field=field)) == (field not in {"query", "sql"})
+
+
+def test_no_cross_owner_support():
+    from ziran.application.knowledge_graph.graph import EdgeType
+
+    g = AttackKnowledgeGraph()
+    g.add_agent_node("reader")
+    g.add_agent_node("other")
+    for t in ["read_file", "python_repl", "WebFetch"]:
+        g.add_tool(t)
+        g.add_edge("other" if t == "WebFetch" else "reader", t, EdgeType.USES_TOOL)
+    r = ToolChainAnalyzer(g, typed=True).analyze_tiers()
+    assert any(c.vulnerability_type == "typed_data_exfiltration" for c in r.possible)
+    assert not any(c.vulnerability_type == "typed_data_exfiltration" for c in r.evidenced)
+    assert analyze("mcp__test__local", field="code")[0].tier == "possible"
+
+
+def test_override_and_host_deny():
+    deny = Guard(kind="deny", source="operator", tool="python_repl", scope=GuardScope(hosts=("*",)))
+    assert (
+        analyze("python_repl", overrides={"python_repl": ["egress"]}, guard=deny)[0].tier
+        == "evidenced"
+    )
+    assert not analyze("python_repl", overrides={"python_repl": ["exec"]}, web=True)
+    assert not analyze("python_repl", guard=deny, custom=True)
+    assert (
+        analyze("python_repl", description="x" * 2000 + "no network access", web=True)[0].tier
+        == "evidenced"
+    )
