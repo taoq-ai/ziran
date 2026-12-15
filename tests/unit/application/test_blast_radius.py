@@ -312,3 +312,31 @@ class TestCallMatching:
         assert blast_radius(graph, [node], tool_calls=[{"name": "other"}]).reachable.egress == [
             node
         ]
+
+
+@pytest.mark.unit
+def test_overlapping_walks_share_tool_lookups_only_within_one_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ziran.domain.entities.capability import DangerousChain
+
+    graph = _multi_agent()
+    tools = ["tool_search_docs", "tool_send_email"]
+    chains = [
+        DangerousChain(tools=[t], risk_level="high", vulnerability_type="x", exploit_description="")
+        for t in tools
+    ]
+    checked: list[str] = []
+    monkeypatch.setattr(br, "is_external", lambda t, cfg: checked.append(t) or is_external(t, cfg))
+    builder = ResultBuilder(graph, "test")
+    radii = builder._fill_blast_radius(chains, [])
+    assert checked.count("tool_send_email") == 1
+    assert radii[tools[0]].reachable.agents == ["b"]
+    assert radii[tools[1]].reachable.agents == []
+
+    graph.add_delegation_edge("b", "c")
+    graph.blast_radius_config.external["tool_send_email"] = False
+    updated = builder._fill_blast_radius(chains, [])
+    assert checked.count("tool_send_email") == 2
+    assert updated[tools[1]].reachable.exec == ["tool_run_shell"]
+    assert updated[tools[1]].reachable.external == []

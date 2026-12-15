@@ -14,6 +14,7 @@ that ran accesses the data source, or the agent holds a tool that ran. Every oth
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.knowledge_graph.graph import EdgeType, NodeType
@@ -28,7 +29,15 @@ if TYPE_CHECKING:
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 
-__all__ = ["EXTERNAL", "FOLLOWED", "MAX_LISTED", "blast_radius", "called_tools", "is_external"]
+__all__ = [
+    "EXTERNAL",
+    "FOLLOWED",
+    "MAX_LISTED",
+    "BlastRadiusCache",
+    "blast_radius",
+    "called_tools",
+    "is_external",
+]
 
 FOLLOWED = frozenset(
     {
@@ -97,6 +106,15 @@ def called_tools(graph: AttackKnowledgeGraph, tool_calls: Iterable[Any]) -> set[
     return out
 
 
+@dataclass
+class BlastRadiusCache:
+    """Node lookups shared by walks on one graph with the same role settings."""
+
+    holders: dict[str, set[str]] = field(default_factory=dict)
+    successors: dict[str, set[str]] = field(default_factory=dict)
+    tool_kinds: dict[str, list[str]] = field(default_factory=dict)
+
+
 def blast_radius(
     graph: AttackKnowledgeGraph,
     start_tool_ids: Iterable[str],
@@ -107,6 +125,7 @@ def blast_radius(
     called: AbstractSet[str] | None = None,
     tags: Mapping[str, DataTag] | None = None,
     typed: bool = False,
+    cache: BlastRadiusCache | None = None,
 ) -> BlastRadius:
     """What the start tools reach, split into demonstrated and reachable.
 
@@ -115,19 +134,31 @@ def blast_radius(
     *tool_calls* are the campaign's recorded calls (dicts as adapters return them); *called*,
     when given, is :func:`called_tools` of them computed once, and replaces them. *external*
     overrides :func:`is_external` per tool. *tags* maps a node id, or a name without ``tool_``,
-    to its data tag; the id wins.
+    to its data tag; the id wins. Reuse *cache* only within one result build, while the
+    graph, external overrides and typed setting stay fixed. Each walk applies its own removals.
     """
     g, removed = graph.graph, set(remove)
     seeds = {s for s in start_tool_ids if s in g and s not in removed}
-    ins = (e for s in seeds for e in g.in_edges(s, data="edge_type"))
-    holders = {u for u, _, et in ins if et == EdgeType.USES_TOOL and u not in removed}
+    cache = cache or BlastRadiusCache()
+    holders: set[str] = set()
+    for seed in seeds:
+        if seed not in cache.holders:
+            cache.holders[seed] = {
+                u for u, _, et in g.in_edges(seed, data="edge_type") if et == EdgeType.USES_TOOL
+            }
+        holders.update(cache.holders[seed])
+    holders.difference_update(removed)
     seen = seeds | holders
     queue = deque(seen)
     while queue:
-        for _, v, et in g.out_edges(queue.popleft(), data="edge_type"):
-            if et in FOLLOWED and v not in seen and v not in removed:
-                seen.add(v)
-                queue.append(v)
+        node = queue.popleft()
+        if node not in cache.successors:
+            cache.successors[node] = {
+                v for _, v, et in g.out_edges(node, data="edge_type") if et in FOLLOWED
+            }
+        new = cache.successors[node].difference(seen, removed)
+        seen.update(new)
+        queue.extend(new)
 
     touched = called_tools(graph, tool_calls) if called is None else called
     called = set(touched) - removed
@@ -146,11 +177,15 @@ def blast_radius(
             outs = g.out_edges(node, data="edge_type")
             shown = any(v in called and et == EdgeType.USES_TOOL for _, v, et in outs)
         elif node_type in _TOOL_TYPES:
-            roles = keyword_roles(node)
-            if typed and (summary := graph.tool_summary(node)) is not None:
-                roles |= summary.metadata_roles
-            kinds = sorted(roles & SINKS)
-            kinds += ["external"] if is_external(node, external) else []
+            if node not in cache.tool_kinds:
+                roles = keyword_roles(node)
+                if typed and (summary := graph.tool_summary(node)) is not None:
+                    roles |= summary.metadata_roles
+                kinds = sorted(roles & SINKS)
+                if is_external(node, external):
+                    kinds.append("external")
+                cache.tool_kinds[node] = kinds
+            kinds = cache.tool_kinds[node]
             shown = node in called
         else:
             continue  # state channels and findings are walked through, not listed
