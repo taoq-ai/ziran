@@ -17,6 +17,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.runnables import RunnableConfig  # noqa: TC002 - LangChain reads the annotation
 from langchain_core.tools import BaseTool, StructuredTool, Tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -685,8 +686,33 @@ class TestStubGuardMarker:
         intercept = LangChainIntercept("stub", [])
         intercept.wrap(bare)
         intercept.wrap(tagged)
-        assert bare.tags == [intercept.marker]
-        assert tagged.tags == ["mine", intercept.marker]
+        assert bare.tags == [f"{intercept.marker}:delete_user"]
+        assert tagged.tags == ["mine", f"{intercept.marker}:delete_user"]
+
+    def test_a_child_tool_does_not_inherit_the_wrapped_tools_tag(self) -> None:
+        """The guard relies on langchain-core passing a tool's own tags to on_tool_start and not
+        to child runs. An unwrapped child sharing its caller's name, called with the caller's
+        config, would pass the guard if the tag were inherited."""
+        spy: list[str] = []
+
+        def lookup(query: str) -> str:
+            """Unwrapped: a child with the wrapped caller's name."""
+            spy.append(query)
+            return query
+
+        child = StructuredTool.from_function(lookup)
+
+        def parent(query: str, config: RunnableConfig) -> str:
+            """Look something up."""
+            return str(child.invoke({"query": query}, config))
+
+        wrapped = StructuredTool.from_function(parent, name="lookup")
+        intercept = LangChainIntercept("stub", [])
+        intercept.wrap(wrapped)
+        assert not intercept.stubs("lookup")  # the wrapped body runs, so the child is called
+        with pytest.raises(ToolRefusedError, match="lookup"):
+            wrapped.invoke({"query": "q"}, {"callbacks": intercept.callbacks})
+        assert spy == []
 
     def test_the_newest_intercept_marker_is_checked(self) -> None:
         spy: list[str] = []

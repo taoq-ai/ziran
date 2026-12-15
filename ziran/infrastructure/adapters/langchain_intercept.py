@@ -1,9 +1,9 @@
 """The spec 143 tool policy bound to LangChain tools (LangChain and LangGraph adapters).
 
 After the agent is built, :meth:`LangChainIntercept.wrap` replaces a LangChain tool's ``func``
-and ``coroutine`` (the seam the ZIRAN-INTERCEPT-SPIKE found) and tags the tool, and under
-``stub`` a callback refuses, before it runs, every tool that lacks the tag or a wrapped name: a
-same-named object the wrapper never saw, or a renamed copy of one it did, is refused too.
+and ``coroutine`` (the seam the ZIRAN-INTERCEPT-SPIKE found) and tags the tool with its own name, and
+under ``stub`` a callback refuses, before it runs, every tool that lacks the tag for its name: a
+same-named object the wrapper never saw, or a copy of one it did under another name, is refused.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ class LangChainIntercept(ToolIntercept):
                 return after(entry, canned(entry) if stubbed else await coroutine(*args, **kwargs))
 
             tool.coroutine = arun
-        tool.tags = [*(tool.tags or []), self.marker]
+        tool.tags = [*(tool.tags or []), f"{self.marker}:{name}"]
         self.wrapped.add(name)
 
     @property
@@ -105,8 +105,8 @@ class LangChainIntercept(ToolIntercept):
 
 class _StubGuard(BaseCallbackHandler):  # type: ignore[misc,unused-ignore]
     """Refuses, before it runs, a tool the wrapper did not wrap (a subgraph it missed, a
-    custom node calling a tool, a tool with no seam, a same-named copy of a wrapped tool),
-    matched by the wrapper's tag and a name it wrapped."""
+    custom node calling a tool, a tool with no seam, a same-named object or a renamed copy of
+    a wrapped tool), matched by the tag the wrapper gave the tool under its name."""
 
     raise_error = True
 
@@ -122,8 +122,8 @@ class _StubGuard(BaseCallbackHandler):  # type: ignore[misc,unused-ignore]
         **kwargs: Any,
     ) -> None:
         name = str((serialized or {}).get("name") or kwargs.get("name") or "")
-        # both: a pydantic copy keeps the tag, and a same-named object lacks it
-        if self.intercept.marker in (kwargs.get("tags") or ()) and name in self.intercept.wrapped:
+        # the tag names the tool: a same-named object lacks it, a renamed copy keeps the old name
+        if f"{self.intercept.marker}:{name}" in (kwargs.get("tags") or ()):
             return
         raise self.intercept.refuse(name, inputs if inputs is not None else input_str)
 
