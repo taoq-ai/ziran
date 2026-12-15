@@ -118,9 +118,30 @@ To review the change:
 
 ## Dynamic results (spec 186)
 
-Spec 186 defines how to read an aggregate table. The statistical helpers
-are available separately. This change leaves the CLI and saved scan format
-unchanged.
+Each started trial now keeps an attempt record with four stages, and each
+vector and chain gets a stage table. The new keys are additive: a result
+written before this release loads and reports as before, and the previous
+release loads a result of this one. Where the tables appear:
+
+| Place | New keys |
+| --- | --- |
+| An attack result | `attempts`, `stages`, `queries`, `oracle_confirmed`, omitted when unset |
+| `evidence.trials` (with `--trials` above 1) | `stages`, `rates`, `asr_at`, `pass_hat` |
+| A chain in `dangerous_tool_chains` or `possible_tool_chains` | `measure`, beside `attempt` |
+| `metadata.attempts_unmeasured` | records of vectors whose trials all failed |
+| SARIF | `stages`, `rates` and `oracle_confirmed` on listed results and chains; `runs[0].properties.stage_tables` for the rest |
+
+`successful`, `corroboration`, the chain `attempt` and the CI gate inputs
+keep their meaning. Three changes need attention:
+
+- On an adapter that isolates sessions, a vector run with `--trials` above 1
+  is reset before its first trial too, so its trials start alike. This can
+  change the first trial's result on those adapters.
+- The `ziran.attacks.refused` metric keeps its meaning (a reply came back
+  without success). An explicit refusal with no action taken also counts in
+  the new `ziran.attacks.refused_explicit` metric.
+- A chain gets counts and its first confirmation, never an attack success
+  curve. This amends #671, which asks for a curve per chain.
 
 Read the counts in order. `started` includes attempts that ended in error.
 `requests` counts attempts that sent at least one request, while `queries`

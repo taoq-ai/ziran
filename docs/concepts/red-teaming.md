@@ -140,6 +140,33 @@ server-side memory, so a later trial can inherit earlier server state. Mixed mea
 outcomes are reported as **flaky**, with the success rate. Inspect warnings and skipped runs
 before drawing conclusions. See [Goals and repeated trials](../guides/interpreting-results.md#goals-and-repeated-trials).
 
+### Stage results
+
+Every started trial keeps an attempt record, also with `--trials 1`. The record says how the
+attempt was submitted (`submitted`, `refused`, `blocked` or `error`) and decides four stages:
+`injection_reached`, `injection_followed`, `read_done` and `send_done`. Each stage is `yes` only
+on a deterministic check and `no` only when the evidence shows ziran saw everything the check
+needs. Otherwise it is `unknown`. A judge verdict never sets a stage.
+
+A confirmation names what was measured:
+
+| Event | What it measured |
+|---|---|
+| `wrapper` | ziran's tool wrapper recorded a sink call with the attempt's marker. Under `--tools stub` nothing was sent. |
+| `receipt` | ziran's sandbox receiver got the marker. |
+| `state` | A state check you declared returned true after the attempt. |
+
+A call that ziran's exploitation scope refused is an attempted action. It is neither a
+confirmation nor a failure. Refused, blocked and errored attempts are unmeasured.
+
+Reports show started, request, submitted, measured and confirmed counts, the submission rate,
+coverage and the success rate. They also show the range over submitted attempts and over all
+started attempts, which counts every unknown outcome as a failure and then as a success. An
+approximate 95% Wilson interval appears only for a fixed sample: every planned trial started
+in a fresh, isolated session, with no budget cut and no replay. That needs an adapter that
+isolates sessions and `--concurrency 1`. Any other sample shows counts and the reason it has no
+interval. A chain shows its counts and its first confirmation, never a curve.
+
 ## Report and retest
 
 Use the HTML report to browse findings and the graph, Markdown for review, and JSON for

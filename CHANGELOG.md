@@ -23,6 +23,25 @@ chains in thresholds. The audit can write a version 2 baseline. See the
   101, 107, 108 and 113.
 - Per-tier accuracy remains unmeasured pending the frozen labels in #658.
 
+### Dynamic results by stage (spec 186)
+
+Every started trial keeps an attempt record with its submission and four
+stages, each decided by a deterministic check. Reports show counts, ranges
+and, for a complete fixed sample only, an approximate Wilson interval. A
+refused, blocked or errored attempt is unmeasured, never a failed attack.
+See the [migration guide](docs/migration/chain-tiers.md#dynamic-results-spec-186).
+
+- On an adapter that isolates sessions, `--trials` above 1 now resets the
+  target before the first trial too.
+- New metric `ziran.attacks.refused_explicit`; `ziran.attacks.refused` keeps
+  its meaning.
+- A chain shows counts and its first confirmation, with no curve (an
+  amendment to #671).
+- `state_checks:` in `.ziran/detectors.yaml` declares predicates for targets
+  ziran cannot see into.
+- The LangChain adapter turns a provider `content_filter` error into the
+  typed `AgentResponse.blocked` signal, with no provider text kept.
+
 ### Breaking change: chains on ports and hand-offs (spec 181)
 
 The chain search runs on a flow view of tool ports, agent contexts and
