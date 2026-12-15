@@ -242,6 +242,9 @@ def test_tier_baseline():
     one = build_baseline(scan)
     two = build_baseline(scan, tier="all", guards=guards)
     assert two.version == 2 and one.version == 1
+    assert [c.severity for c in two.agents["a"].chains] == [
+        c.severity for c in one.agents["a"].chains
+    ]
     assert _rules(apply_baseline([], scan, two)[0], "BL003")
     assert any(
         n.change == "chain_demoted"
@@ -250,6 +253,7 @@ def test_tier_baseline():
     scan = _scan(_agent("a", None))
     two = build_baseline(scan, tier="all")
     gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    assert gap.severity == "medium"
     assert gap.members
     gap.members["sources"][0] = "replacement"
     assert _rules(apply_baseline([], scan, two, tier="all")[0], "BL003")
@@ -278,3 +282,10 @@ def test_membership_bounds_and_removal(monkeypatch):
     assert not apply_baseline([], scan, large, tier="all")[0]
     gap.member_digest = "changed"
     assert "not comparable" in apply_baseline([], scan, large, tier="all")[0][0].message
+
+
+@pytest.mark.unit
+def test_explicit_wildcard_reason() -> None:
+    from ziran.application.static_analysis.claude_code_audit import agent_inventory
+
+    assert agent_inventory(_agent("a", "*")).reason_code == "wildcard"

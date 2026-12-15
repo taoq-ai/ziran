@@ -141,10 +141,10 @@ class TestTypedChains:
             exploit_description="",
             chain_type="cycle",
         )
-        nodes = analyzer._get_tool_nodes()
-        assert [c.tools for c in analyzer._find_typed_chains(nodes, [cycle])] == [[READ, OUT]]
+        scopes = analyzer._resolve_scopes([READ, OUT])
+        assert [c.tools for c in analyzer._find_typed_chains(scopes, [cycle])] == [[READ, OUT]]
         direct = cycle.model_copy(update={"chain_type": "direct"})
-        assert analyzer._find_typed_chains(nodes, [direct]) == []
+        assert analyzer._find_typed_chains(scopes, [direct]) == []
 
     def test_a_none_override_is_the_name_rules(self) -> None:
         (chain,) = _typed([READ, OUT], role_overrides={OUT: None})

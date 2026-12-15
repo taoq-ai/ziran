@@ -227,3 +227,23 @@ def test_missing_egress_record(monkeypatch):
         graph.add_tool(tool)
         roles = resolve_roles(graph, None, tool, overrides={}, network_names={})
         assert roles["egress"][0].source == source
+
+
+def test_allowlist_does_not_restrict_execution() -> None:
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    graph = AttackKnowledgeGraph()
+    tools = ["read_file", "execute_code"]
+    for tool in tools:
+        graph.add_tool(tool)
+    graph.add_co_resident_tools(tools)
+    graph.add_guards([Guard(kind="network_allowlist", tool="execute_code", source="operator")])
+    result = ToolChainAnalyzer(graph).analyze_tiers()
+    assert any(c.vulnerability_type == "file_to_rce" and c.tools == tools for c in result.evidenced)
+
+
+def test_split_refuses_invalid_tier() -> None:
+    from ziran.application.knowledge_graph.chain_evidence import split_tiers
+
+    with pytest.raises(ValueError, match="tier"):
+        split_tiers([{"tier": "all"}])

@@ -135,3 +135,17 @@ def test_override_and_host_deny():
         analyze("python_repl", description="x" * 2000 + "no network access", web=True)[0].tier
         == "evidenced"
     )
+
+
+@pytest.mark.parametrize("support", [("http_request", "WebFetch"), ("WebFetch", "http_request")])
+def test_unrestricted_network_support_wins(support: tuple[str, str]) -> None:
+    graph = AttackKnowledgeGraph()
+    pair = ["read_file", "python_repl"]
+    for tool in [*pair, *support]:
+        graph.add_tool(tool)
+    graph.add_guards([Guard(kind="network_allowlist", tool="http_request", source="operator")])
+    rows = ToolChainAnalyzer(graph, typed=True).analyze_tiers().evidenced
+    (chain,) = [
+        c for c in rows if c.tools == pair and c.vulnerability_type == "typed_data_exfiltration"
+    ]
+    assert chain.evidence["facts"][1]["supported_by"] == "WebFetch"

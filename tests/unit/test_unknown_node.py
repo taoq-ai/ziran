@@ -48,3 +48,12 @@ def test_scopes_and_collision():
     assert gap["unknown:x:probe"]["possible_sources"] == ["read_x"]
     assert gap["unknown:y-name:unresolved"]["possible_sources"] == ["read_y"]
     assert gap["unknown:flat:unresolved"]["counts"]["possible_sinks"] == 1
+
+
+def test_trace_inventory_has_no_unknown_participant() -> None:
+    graph = AttackKnowledgeGraph()
+    graph.add_tool("read_file")
+    graph.tool_inventories = (
+        ToolInventory.from_records("x", {}, "partial", "", reason_code="trace"),
+    )
+    assert not ToolChainAnalyzer(graph).analyze_tiers().possible

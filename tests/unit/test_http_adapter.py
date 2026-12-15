@@ -1639,7 +1639,8 @@ class TestFlatChains:
         assert len(result.model_dump_json()) < 7_500_000
         legacy = result.model_dump(mode="json")
         for row in legacy["dangerous_tool_chains"]:
-            assert len(row["evidence"].pop("facts")) <= 3
+            facts = row["evidence"].pop("facts")
+            assert len(facts) <= 3
         assert len(json.dumps(legacy, separators=(",", ":"))) < 5_000_000
 
     async def test_mcp_over_the_cap_warns_in_result_reports_and_ci(

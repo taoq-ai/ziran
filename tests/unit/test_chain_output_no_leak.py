@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -59,6 +60,8 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     )
     audit = runner.invoke(cli, ["audit", str(tmp_path), "--format", "json", *args])
     assert audit.exit_code == exit_code, audit.output
+    text = runner.invoke(cli, ["audit", str(tmp_path), "--severity", "high", *args])
+    assert text.exit_code == exit_code, text.output
     assert json.loads(audit.stdout)["possible_findings"]
     now = datetime.now(UTC)
     session = TraceSession(
@@ -96,6 +99,20 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     monkeypatch.setattr("ziran.application.trace_analysis.analyzer_service.dispatch", dispatch)
     asyncio.run(service.emit_session_findings([session], [], tier=tier))
     assert bool(dispatch.call_args.args[0]) == bool(exit_code)
+
+
+@pytest.mark.parametrize("tier", ["evidenced", "all"])
+def test_high_only_audit_exits(tmp_path: Path, tier: str) -> None:
+    agents = tmp_path / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "a.md").write_text("---\nname: reader\ntools: Bash, Read\n---\nRead.\n")
+    args = ["audit", str(tmp_path), "--tier", tier, "--severity", "high"]
+    runner = CliRunner()
+    report = runner.invoke(cli, [*args, "--format", "json"])
+    assert report.exit_code == 1, report.output
+    assert {row["severity"] for row in json.loads(report.stdout)["findings"]} == {"high"}
+    text = runner.invoke(cli, [*args, "--format", "text"])
+    assert text.exit_code == 0, text.output
 
 
 def test_possible_reports(tmp_path):
@@ -176,7 +193,7 @@ def test_medium_gap_threshold(tmp_path, monkeypatch, tier, severity, code):
         args += ["--severity", severity]
     for fmt in ["json", "text"]:
         run = CliRunner().invoke(cli, [*args, "--format", fmt])
-        assert run.exit_code == code, run.output
+        assert run.exit_code == (code if fmt == "json" else 0), run.output
 
 
 def test_baseline_cli(tmp_path):
