@@ -1194,6 +1194,11 @@ class ToolChainAnalyzer:
         if len(cycles) > MAX_CYCLES:
             cycles = cycles[:MAX_CYCLES]
             self._mark_incomplete("cycle_cap")
+        # networkx starts a cycle at a hash-ordered node: rotate each to its smallest id, so a
+        # cycle's tools and its finding do not change between runs (FR-011)
+        cycles = sorted(
+            c[c.index(min(c, key=str)) :] + c[: c.index(min(c, key=str))] for c in cycles
+        )
 
         for cycle in cycles:
             # Only consider cycles that include tool nodes

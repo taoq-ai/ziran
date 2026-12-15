@@ -221,8 +221,9 @@ class TestConfig:
         detectors.write_text("blast_radius:\n  tags:\n    read_file: {data_class: medical}\n")
         result = CliRunner().invoke(cli, args)
         assert result.exit_code == 0, result.output
-        assert "blast_radius not read" in result.stderr
+        assert ".ziran/detectors.yaml not read" in result.stderr
         assert scanner_cls.return_value.graph.blast_radius_config == BlastRadiusConfig()
+        assert scanner_cls.return_value.graph.operator_config_valid is False  # spec 182
 
 
 HOSTILE = "tool_x`|<script>alert(1)</script>*_[a](b)\n#"

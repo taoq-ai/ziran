@@ -149,17 +149,17 @@ def test_audit_types_chains_only_when_the_flag_turns_them_on(args: list[str], ty
 @pytest.mark.unit
 @pytest.mark.parametrize("yaml_text", ["hit: !env UNSET_ZIRAN_067_VAR\n", "typed_chains: true\n"])
 def test_audit_survives_a_broken_detector_config(yaml_text: str) -> None:
-    """Audit reads only ``trifecta_roles`` (spec 088): a broken file warns on stderr and the
-    audit runs as without it."""
+    """A broken file warns on stderr and the audit runs as without it; since spec 182 the chain
+    analysis is marked incomplete, so the audit exits 1 (operator_config_invalid)."""
     runner = CliRunner()
     with runner.isolated_filesystem() as here:
         _agent_dir(Path(here))
         Path(".ziran").mkdir()
         Path(".ziran/detectors.yaml").write_text(yaml_text)
         result = runner.invoke(cli, ["audit", ".", "--format", "json"])
-    assert "trifecta_roles not read" in result.stderr
-    assert "detectors.yaml" not in result.stdout
-    assert result.exit_code == 0 and '"files_analyzed": 1' in result.stdout
+    assert ".ziran/detectors.yaml not read" in result.stderr
+    assert result.exit_code == 1 and '"files_analyzed": 1' in result.stdout
+    assert '"operator_config_invalid"' in result.stdout
 
 
 @pytest.mark.unit
