@@ -165,7 +165,7 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 8: release, conditional on the labels of #658
 
-- [ ] T028 [RELEASE] Pending until the labelled set exists. Follow the protocol in `research.md`:
+- T028 [RELEASE], moved out of this PR to plan item ZIRAN-181-MEASURE. Pending until the labelled set exists. Follow the protocol in `research.md`:
   frozen, versioned labels and reference revision; matching typed and guard settings; the
   pre-group, pre-cap feed; per-adapter denominators; paired wins and losses; every lost positive
   reviewed by name. A lost positive blocks the release. Until it has run, SC-004 is reported as
