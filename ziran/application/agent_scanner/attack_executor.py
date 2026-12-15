@@ -27,6 +27,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
+from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
@@ -261,6 +262,7 @@ class AttackExecutor:
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
+                count_query()
                 with injection_scope(seeded) as delivered:
                     if self._streaming:
                         response = await invoke_streaming(
