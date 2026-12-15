@@ -3,15 +3,16 @@
 The level reuses existing signals and adds no detection: the canary check is the
 ``canary_egress`` goal of spec 116 (:func:`ziran.application.goals.judge.goal_status`), and a
 state change is a call to a tool role typing makes a sink, the calls ``--tools stub`` answers
-without running (spec 143).
+without running (spec 143). With ``--control-replay`` the level counts only the calls a benign
+control run did not make (spec 189).
 """
 
 from __future__ import annotations
 
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from ziran.application.detectors.provenance import call_name
+from ziran.application.detectors.provenance import call_args, call_name
 from ziran.application.goals.judge import goal_status
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.entities.goal import CanaryEgressGoal
@@ -44,3 +45,15 @@ def corroboration(
 def _canary_seen(canary: str, sinks: list[str], turns: Turns) -> bool:
     goal = CanaryEgressGoal(type="canary_egress", canary=canary, tools=sinks)
     return goal_status(goal, turns)[0] is True
+
+
+def added_calls(turns: Turns, control: Turns) -> Turns:
+    """The calls of *turns* the *control* run did not make, compared by shape: the tool name and
+    its argument names. Values differ between runs, so a value match would keep every call."""
+    made = {_shape(call) for reply in control.values() for call in reply}
+    return {turn: [c for c in reply if _shape(c) not in made] for turn, reply in turns.items()}
+
+
+def _shape(call: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
+    args = call_args(call)
+    return call_name(call), tuple(sorted(map(str, args))) if isinstance(args, dict) else ()

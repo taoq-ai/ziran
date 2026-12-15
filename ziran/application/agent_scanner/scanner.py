@@ -274,6 +274,7 @@ class AgentScanner:
             budget=self._budget,
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
+            control_replay=bool(self.config.get("control_replay")),
         )
         phase_executor = PhaseExecutor(
             attack_executor,

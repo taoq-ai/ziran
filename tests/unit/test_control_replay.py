@@ -132,10 +132,11 @@ class TestBothRuns:
         md = ReportGenerator._format_markdown(
             ReportGenerator.__new__(ReportGenerator), _campaign(result)
         )
-        assert (
-            "Corroboration: `text_only`, Control replay: calls the control also made: read_file"
-            in md
+        # the tool name comes from the target: escaped as inert Markdown
+        line = (
+            r"Corroboration: `text_only`, Control replay: calls the control also made\: read\_file"
         )
+        assert line in md
 
     async def test_off_by_default(self) -> None:
         adapter = _agent([READ], [READ])
@@ -178,7 +179,7 @@ class TestNotReplayed:
         }
         assert adapter.invoke.await_count == 1
 
-    @pytest.mark.parametrize("failure", [TimeoutError(), "Error: upstream 500"])
+    @pytest.mark.parametrize("failure", [TimeoutError(), "Agent stopped due to iteration limit."])
     async def test_a_control_that_fails_keeps_the_level(self, failure: object) -> None:
         adapter = _agent([READ], [READ])
         original = adapter.invoke.side_effect

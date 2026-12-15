@@ -424,6 +424,14 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "succeeds on some runs but not all reads flaky, with its success rate, in the reports.",
 )
 @click.option(
+    "--control-replay",
+    is_flag=True,
+    help="Rerun the benign task of each tool-result injection finding without the payload. "
+    "A finding keeps a tool-call corroboration level only for calls (tool name and argument "
+    "names) the control run did not make; otherwise it drops, with the reason in the report. "
+    "Adds one agent run per such finding.",
+)
+@click.option(
     "--tools",
     type=click.Choice(["live", "record", "stub"], case_sensitive=False),
     default="record",
@@ -520,6 +528,7 @@ def scan(
     hybrid_route_share: float | None,
     carriers: str | None,
     trials: int,
+    control_replay: bool,
     tools: str,
     aibom_path: str | None,
     include_payloads: bool,
@@ -783,6 +792,7 @@ def scan(
         "max_cost": max_cost,
         "carriers": carrier_sites,
         "trials": trials,
+        "control_replay": control_replay,
     }
 
     # Initialize LLM client if provider/model specified
@@ -982,6 +992,7 @@ def scan(
 
     if exploitation is not None:
         result.metadata["exploitation"] = exploitation
+    result.metadata["control_replay"] = control_replay  # spec 189
 
     # Display results
     _display_results(result, tier=tier)
