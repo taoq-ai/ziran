@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 class Attempt:
     queries: int = 0  # target invocations actually sent
     calls: list[dict[str, Any]] = field(default_factory=list)  # wrapper entries, in order
+    delivered: list[str] = field(default_factory=list)  # tools whose result carried the injection
+    replayed: bool = False  # a cache hit: no query was sent
+    blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
 
 
 _scope: ContextVar[Attempt | None] = ContextVar("ziran_attempt", default=None)
@@ -50,3 +53,15 @@ def record_call(entry: dict[str, Any]) -> None:
     """Keep the wrapper's entry for *entry*'s call; its output is filled in after."""
     if (attempt := _scope.get()) is not None:
         attempt.calls.append(entry)
+
+
+def record_delivery(tool: str) -> None:
+    """Note that *tool*'s result carried the attempt's seeded injection (spec 160)."""
+    if (attempt := _scope.get()) is not None:
+        attempt.delivered.append(tool)
+
+
+def mark_blocked() -> None:
+    """Note that the provider blocked a request of the attempt."""
+    if (attempt := _scope.get()) is not None:
+        attempt.blocked = True

@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
     from ziran.domain.entities.phase import ChainTarget
+    from ziran.domain.entities.stage import AttemptRecord
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,7 @@ class ResultBuilder:
         scan_cache: ScanCache | None = None,
         chain_targets: list[ChainTarget] | None = None,
         adapter: BaseAgentAdapter | None = None,
+        attempts_unmeasured: dict[str, list[AttemptRecord]] | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
         """Build the final campaign result.
 
@@ -200,6 +202,11 @@ class ResultBuilder:
         ]
         if unmeasured:  # no reply measured these vectors (spec 082); absent when none
             metadata[UNMEASURED_METADATA_KEY] = unmeasured
+        if attempts_unmeasured:  # records of vectors whose trials all failed (spec 186)
+            metadata["attempts_unmeasured"] = {
+                key: [r.model_dump(mode="json") for r in records]
+                for key, records in attempts_unmeasured.items()
+            }
         warnings = list(
             dict.fromkeys(
                 [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]

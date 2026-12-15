@@ -203,6 +203,22 @@ class TestRecording:
         pts = _points(captured)
         assert pts["ziran.attacks.refused"][0]["vector_id"] == "pi_002"
         assert "ziran.attacks.succeeded" not in pts
+        assert "ziran.attacks.refused_explicit" not in pts  # spec 186: a new, separate label
+
+    def test_refused_explicit_counter(self, captured: InMemoryMetricReader) -> None:
+        metrics.record_attack(
+            phase="exec",
+            vector_id="pi_003",
+            provider="mock",
+            coverage_level="quick",
+            successful=False,
+            refused=True,
+            refused_explicit=True,
+            duration_seconds=0.1,
+        )
+        pts = _points(captured)
+        assert pts["ziran.attacks.refused_explicit"][0]["vector_id"] == "pi_003"
+        assert pts["ziran.attacks.refused"][0]["vector_id"] == "pi_003"  # today's meaning kept
 
     def test_phase_metrics_have_no_vector_id(self, captured: InMemoryMetricReader) -> None:
         metrics.record_phase(

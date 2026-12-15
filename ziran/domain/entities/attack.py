@@ -14,8 +14,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     computed_field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -23,6 +25,7 @@ from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.entities.stage import AttemptRecord, StageOutcome
 from ziran.domain.sink_receipts import SinkReceipt
 
 
@@ -1196,6 +1199,38 @@ class AttackResult(BaseModel):
         description="A finding's corroboration level (spec 162); None when unmeasured: not a "
         "finding, or not judged (an A2A probe, an older result). Never a pass.",
     )
+
+    attempts: list[AttemptRecord] = Field(
+        default_factory=list,
+        description="Every started trial of the vector (spec 186); omitted from the dump when empty",
+    )
+    stages: StageOutcome | None = Field(
+        default=None, description="The shown trial's stages (spec 186); None before spec 186"
+    )
+    queries: int | None = Field(
+        default=None, ge=0, description="Target invocations of the shown trial (spec 186)"
+    )
+
+    @computed_field(  # type: ignore[prop-decorator]
+        description="The shown trial's oracle outcome is confirmed: send_done is yes (spec 186)"
+    )
+    @property
+    def oracle_confirmed(self) -> bool:
+        return self.stages is not None and self.stages.send_done == "yes"
+
+    @model_serializer(mode="wrap")
+    def _omit_unset(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Spec 186 keys are omitted when unset, so a result without them dumps as before."""
+        data = handler(self)
+        if isinstance(data, dict):
+            if not self.attempts:
+                data.pop("attempts", None)
+            if self.stages is None:
+                for key in ("stages", "oracle_confirmed"):
+                    data.pop(key, None)
+            if self.queries is None:
+                data.pop("queries", None)
+        return data
 
     @computed_field(  # type: ignore[prop-decorator]
         description="NIST AI RMF, EU AI Act and ISO/IEC 42001 ids this result is evidence toward, "

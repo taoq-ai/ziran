@@ -4,6 +4,7 @@ adapter received, on a normal run and on a run whose target fails after the firs
 from __future__ import annotations
 
 import ast
+import contextlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -53,11 +54,9 @@ def _static(tactic: str = "single") -> AttackVector:
 
 
 async def _metered(run: Callable[[], Awaitable[Any]]) -> int:
-    with attempt_scope() as attempt:
-        try:
-            await run()
-        except Exception:  # the count must survive an exception
-            pass
+    # the count must survive an exception
+    with attempt_scope() as attempt, contextlib.suppress(Exception):
+        await run()
     return attempt.queries
 
 

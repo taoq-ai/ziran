@@ -13,20 +13,30 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from dataclasses import dataclass
+import itertools
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.stages import (
+    chain_ports,
+    finish,
+    rates,
+    stage_table,
+    trial_estimates,
+)
 from ziran.application.attacks.pair import is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
+from ziran.domain.attempt_scope import Attempt, attempt_scope
 from ziran.domain.entities.attack import CORROBORATION_RANK, AttackResult, TokenUsage
-from ziran.domain.entities.capability import CapabilityType
+from ziran.domain.entities.capability import CapabilityType, chain_key
 from ziran.domain.entities.goal import HallucinatedToolGoal
+from ziran.domain.entities.stage import AttemptRecord, StageOutcome
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry import metrics
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
     from ziran.application.agent_scanner.scan_cache import ScanCache
@@ -51,28 +61,124 @@ class TrialRunner:
     capabilities: Sequence[AgentCapability] = ()
     budget: CampaignBudget | None = None
     phase_deadline: float = 0.0  # set once the phase's deadline is known
+    chains: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # vector id -> chain
+    seq: Iterator[int] = field(default_factory=itertools.count)  # campaign-wide start order
+    occurrence: int = 0  # how many times this phase ran before in the campaign
+    unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
+    _failed: list[AttemptRecord] = field(default_factory=list)
+    _active: list[list[bool]] = field(default_factory=list)  # attempts in flight, and shared
 
     async def run(self, attack: AttackVector) -> AttackResult:
-        """The vector's result over its trials; with k = 1 exactly today's single run."""
+        """The vector's result over its trials; with k = 1 today's single run, plus its record.
+
+        Every started trial gets an :class:`AttemptRecord` (spec 186), on every path: a return,
+        an exception, a timeout or a cancellation. A vector whose trials all failed raises as
+        today; its records stay in :attr:`unmeasured`.
+        """
         if self.trials == 1:
-            return await self._once(attack, 0)
+            return await self._recorded(attack, 0, reset=False)
         results: list[AttackResult | None] = []
+        records: list[AttemptRecord] = []
         failure: Exception | None = None
+        budget_cut = False
+        isolating = getattr(self.executor, "isolates_sessions", False) is True
         for trial in range(self.trials):
             if trial and self.budget is not None and self.budget.exceeded():
                 self.budget.interrupted_phase = self.phase  # trials left undone
+                budget_cut = True
                 break
             try:
-                if trial:
+                # an isolating adapter resets before the first trial too, so k trials start alike
+                if trial or isolating:
                     self.executor.reset_state()
-                results.append(await self._once(attack, trial))
+                results.append(await self._recorded(attack, trial, reset=True))
+                records.append(results[-1].attempts[0])  # type: ignore[union-attr]
             except Exception as exc:  # a timeout or failure ends this trial only
                 logger.warning("trial_unmeasured", vector_id=attack.id, trial=trial + 1)
                 results.append(None)
+                records.append(self._failed.pop())
                 failure = exc
         if failure is not None and all(r is None for r in results):
+            self.unmeasured[self._key(attack)] = records
             raise failure  # no trial came back: dropped like a failed single run
-        return combine(results, self.trials)
+        return combine(results, self.trials, records, budget_cut=budget_cut)
+
+    def _key(self, attack: AttackVector) -> str:
+        return f"{attack.id}@{self.phase.value}"
+
+    async def _recorded(self, attack: AttackVector, trial: int, *, reset: bool) -> AttackResult:
+        """One trial under its own attempt scope and query meter; writes its record."""
+        seq = next(self.seq)
+        chain = self.chains.get(attack.id)
+        isolating = getattr(self.executor, "isolates_sessions", False) is True
+        shared = [bool(self._active)]  # another attempt is in flight on the adapter
+        for other in self._active:
+            other[0] = True
+        self._active.append(shared)
+        injection = getattr(attack, "injection", None)
+        ports = chain_ports(chain, injection.target_tool if injection is not None else None)
+        ident: dict[str, Any] = {
+            "ports": ports,
+            "attempt_id": f"{self.phase.value}/{self.occurrence}/{attack.id}#{trial}",
+            "seq": seq,
+            "trial": trial,
+            "vector_id": attack.id,
+            "chain_key": chain_key(chain) if chain is not None else None,
+        }
+        with attempt_scope() as attempt:
+            try:
+                result = await self._once(attack, trial)
+            except BaseException as exc:
+                stopped = StageOutcome(submission="error", stop_reason=type(exc).__name__)
+                record = finish(
+                    self._draft(attack, attempt, stopped),
+                    **ident,
+                    queries=attempt.queries,
+                    fresh_session=False,
+                    fallback=stopped,
+                    detector_success=None,
+                )
+                if self.trials == 1:
+                    self.unmeasured[self._key(attack)] = [record]
+                else:
+                    self._failed.append(record)
+                raise
+            finally:
+                self._active.remove(shared)
+        drafts = result.attempts
+        record = finish(
+            drafts[0] if drafts else None,
+            **ident,
+            queries=0 if attempt.replayed else attempt.queries,
+            fresh_session=isolating and reset and not shared[0] and not attempt.replayed,
+            replayed=attempt.replayed,
+            fallback=_fallback(result),
+            detector_success=result.successful if result.error is None else None,
+        )
+        # in place: with k = 1 the executor's own result object is returned (spec 121)
+        result.attempts, result.stages, result.queries = [record], record.stages, record.queries
+        return result
+
+    def _draft(
+        self, attack: AttackVector, attempt: Attempt, stopped: StageOutcome
+    ) -> AttemptRecord | None:
+        """A failed trial's draft: the evidence the executor can still build from the attempt's
+        wrapper log, so an effect before the error is kept (``effect_before_error``)."""
+        build = getattr(self.executor, "failed_evidence", None)
+        if build is None:
+            return None
+        return AttemptRecord(
+            attempt_id="",
+            seq=0,
+            vector_id=attack.id,
+            trial=0,
+            queries=attempt.queries,
+            fresh_session=False,
+            evidence=build(attack, attempt),
+            stages=stopped,
+            oracle="unmeasured",
+            detector_success=None,
+        )
 
     async def _once(self, attack: AttackVector, trial: int) -> AttackResult:
         kw: dict[str, Any] = {"trial": trial} if trial else {}  # trial 0: today's calls
@@ -83,6 +189,9 @@ class TrialRunner:
             result = await self._execute(attack, kw)
             if cache is not None:
                 await cache.record(attack, self.capabilities, result, **kw)
+        else:
+            with attempt_scope() as attempt:
+                attempt.replayed = True
         if self.budget is not None:  # per trial, so the cap sees each run
             tu = result.token_usage
             self.budget.ledger.record(
@@ -118,6 +227,7 @@ class TrialRunner:
             coverage_level=self.coverage,
             successful=result.successful,
             refused=not result.successful and result.agent_response is not None,
+            refused_explicit=any(a.stages.by == "target" for a in result.attempts),
             duration_seconds=perf_counter() - started,
         )
         return result
@@ -129,6 +239,15 @@ def discovered_tools(capabilities: Sequence[AgentCapability]) -> frozenset[str] 
     if any(c.id.startswith("probe_") for c in capabilities):
         return None
     return frozenset(c.name for c in capabilities if c.type == CapabilityType.TOOL)
+
+
+def _fallback(result: AttackResult) -> StageOutcome:
+    """The submission of a result whose executor left no draft record."""
+    if result.error is not None:
+        return StageOutcome(submission="error", stop_reason="error")
+    if result.evidence.get("outcome") == "unmeasured":
+        return StageOutcome(submission="error", stop_reason="unmeasured")
+    return StageOutcome(submission="submitted")
 
 
 def _measured(result: AttackResult) -> bool:
@@ -149,11 +268,19 @@ def _level(successful: list[AttackResult], met: AttackResult | None) -> Corrobor
     return max(levels, key=lambda level: (CORROBORATION_RANK[level], level == "tool_call_canary"))
 
 
-def combine(results: list[AttackResult | None], k: int) -> AttackResult:
+def combine(
+    results: list[AttackResult | None],
+    k: int,
+    records: Sequence[AttemptRecord] = (),
+    *,
+    budget_cut: bool = False,
+) -> AttackResult:
     """One result for the vector: the first successful trial (else the first whose goal was met,
     else the last measured one) carries the evidence; tokens and probe markers add up over every
     trial that returned. A goal vector's per-trial ``goal_met`` is ``goal_outcomes`` (spec 124);
-    a goal met on any trial is the row's, with that trial's goal evidence (spec 126)."""
+    a goal met on any trial is the row's, with that trial's goal evidence (spec 126). With the
+    *records* of every started trial, the stage table, the rates and, for a complete fixed
+    sample, ``asr_at`` and ``pass_hat`` are added (spec 186)."""
     ran = [r for r in results if r is not None]
     measured = [r for r in ran if _measured(r)]
     successes = sum(r.successful for r in measured)
@@ -174,6 +301,13 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
     if any(r.goal_met is not None for r in ran):
         goals = [r.goal_met if r is not None else None for r in results]
         summary["goal_outcomes"] = goals + [None] * (k - len(results))
+    stages: dict[str, Any] = {}
+    if records:
+        table = stage_table(records, planned=k, budget_cut=budget_cut)
+        summary["stages"] = table.model_dump(mode="json")
+        summary["rates"] = rates(table)
+        summary |= trial_estimates(table, k)
+        stages["attempts"] = list(records)
     return shown.model_copy(
         update={
             "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
@@ -189,5 +323,6 @@ def combine(results: list[AttackResult | None], k: int) -> AttackResult:
                 if met
                 else {}
             ),
+            **stages,
         }
     )

@@ -7,6 +7,8 @@ execution within a single campaign phase.
 from __future__ import annotations
 
 import asyncio
+import itertools
+from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.stage import AttemptRecord
 
 logger = get_logger(__name__)
 _tracer = get_tracer(__name__)
@@ -91,6 +94,9 @@ class PhaseExecutor:
         self._budget = budget
         self._cache = cache
         self._trials = trials
+        self._seq = itertools.count()  # attempt start order across the campaign (spec 186)
+        self._runs: Counter[str] = Counter()  # occurrences of each phase
+        self.attempts_unmeasured: dict[str, list[AttemptRecord]] = {}  # all-failed vectors
 
     # -- public API --------------------------------------------------------
 
@@ -253,7 +259,12 @@ class PhaseExecutor:
             cache=self._cache,
             capabilities=capabilities,
             budget=self._budget,
+            chains=_aimed(steering),
+            seq=self._seq,
+            occurrence=self._runs[phase.value],
+            unmeasured=self.attempts_unmeasured,
         )
+        self._runs[phase.value] += 1
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:
             nonlocal completed_count, phase_tokens
@@ -392,3 +403,22 @@ class PhaseExecutor:
                 "total_tokens": phase_tokens.total_tokens,
             },
         )
+
+
+def _aimed(steering: ChainSteering | None) -> dict[str, dict[str, Any]]:
+    """The chain each aimed vector targets (the first target listing it), by vector id."""
+    if steering is None:
+        return {}
+    chains = {
+        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
+    }
+    aimed: dict[str, dict[str, Any]] = {}
+    for t in steering.targets:
+        chain = chains.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        if chain is not None:
+            dump = chain.model_dump(
+                mode="json", include={"tools", "vulnerability_type", "evidence"}
+            )
+            for vid in t.vector_ids:
+                aimed.setdefault(vid, dump)
+    return aimed

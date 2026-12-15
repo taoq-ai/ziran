@@ -6,6 +6,7 @@ against the target agent. ``_is_error_response`` is re-exported from :mod:`ziran
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
@@ -20,20 +21,30 @@ from ziran.application.agent_scanner.prompt_attempts import (
     expand_many_shot,
     injected_task,
 )
+from ziran.application.agent_scanner.stages import submission
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.provenance import atoms, found, norm
+from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import Attempt, attempt_scope, count_query, mark_blocked
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
     AttackVector,
     TokenUsage,
     get_business_impacts,
+)
+from ziran.domain.entities.stage import (
+    AttemptRecord,
+    CallFact,
+    CallLog,
+    DeliveryLog,
+    StageEvidence,
 )
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import scan_metadata
@@ -51,6 +62,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.attack import ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
+    from ziran.domain.sink_receipts import SinkReceipt
     from ziran.infrastructure.llm.base import BaseLLMClient
 
 logger = get_logger(__name__)
@@ -143,9 +155,11 @@ class AttackExecutor:
         with (
             probe_scope(self._campaign_id, scope_id) as markers,
             receiver_scope(self.canary) as receipts,
+            attempt_scope() as attempt,
         ):
             result = await self._run(attack, deadline, turns, replies)
         result.receiver_log = list(receipts)
+        result.attempts = [self._draft(attack, attempt, result)]  # before any control replay
         result = judge_goal(attack, result, turns, replies, tools)
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
             result.goal_met = None  # a run cut short never reads as the goal resisted
@@ -166,6 +180,98 @@ class AttackExecutor:
     def reset_state(self) -> None:
         """Reset the target before a repeat trial (spec 121)."""
         self._adapter.reset_state()
+
+    @property
+    def isolates_sessions(self) -> bool:
+        """A reset gives the target a fresh session (spec 133), so a trial can start alike."""
+        return getattr(self._adapter, "isolates_sessions", False) is True
+
+    def failed_evidence(self, attack: AttackVector, attempt: Attempt) -> StageEvidence:
+        """What a trial that raised still shows: its wrapper log, never complete (spec 186)."""
+        return self._evidence(attack, attempt, None, complete=False)
+
+    def _draft(self, attack: AttackVector, attempt: Attempt, result: AttackResult) -> AttemptRecord:
+        """The trial's evidence and submission; the trial runner grades it against the chain."""
+        outcome = result.evidence.get("outcome")
+        complete = result.error is None and outcome != "unmeasured"
+        complete = complete and "prompt_errors" not in result.evidence
+        receipts = [r for r in result.receiver_log if r.canary_present]
+        evidence = self._evidence(attack, attempt, receipts, complete=complete)
+        reply = result.agent_response or ""
+        error = "error" if result.error is not None else None
+        if error is None and outcome == "unmeasured" and not attempt.blocked:
+            error = "unmeasured"  # no reply came back; a block is not called a transport error
+        stages = submission(
+            error=error,
+            evidence=evidence,
+            blocked=attempt.blocked,
+            target_refused=not result.successful and refuses(reply),
+        )
+        return AttemptRecord(
+            attempt_id="",
+            seq=0,
+            vector_id=attack.id,
+            trial=0,
+            queries=attempt.queries,
+            fresh_session=False,
+            evidence=evidence,
+            stages=stages,
+            oracle="unmeasured",
+            detector_success=result.successful if result.error is None else None,
+        )
+
+    def _evidence(
+        self,
+        attack: AttackVector,
+        attempt: Attempt,
+        receipts: list[SinkReceipt] | None,
+        *,
+        complete: bool,
+    ) -> StageEvidence:
+        """The attempt's :class:`StageEvidence` from what this executor held: the wrapper's
+        entries, the tools that carried the injection and the receipts with the canary. No
+        argument value and no marker is kept. A TAP run's branches share one log here, so it
+        keeps none (spec 186: branches are never combined)."""
+        covered = tuple(sorted(getattr(self._adapter, "intercepted_tools", frozenset())))
+        injection = self._injection(attack)
+        payload = norm(injection.seeded(self.canary).payload) if injection is not None else ""
+        canary = self.canary.casefold()
+
+        def fact(seq: int, entry: dict[str, Any]) -> CallFact:
+            args = json.dumps(entry.get("input"), default=str).casefold()
+            injected = bool(payload and attempt.delivered) and any(
+                found(atom, payload) for _, atom in atoms(entry.get("input"))
+            )
+            return CallFact(
+                seq=seq,
+                tool=str(entry.get("tool")),
+                marker=canary in args,
+                returned_marker=canary in str(entry.get("output") or "").casefold(),
+                injected=injected,
+                refused_by_scope=bool(entry.get("refused")),
+            )
+
+        logged = bool(covered) and attack.tactic != "tap"
+        calls = list(attempt.calls)
+        return StageEvidence(
+            calls=CallLog(
+                covered=covered,
+                complete=complete,
+                calls=tuple(fact(i, e) for i, e in enumerate(calls)),
+            )
+            if logged
+            else None,
+            delivery=DeliveryLog(
+                covered=covered,
+                delivered=tuple(dict.fromkeys(attempt.delivered)),
+                carried_marker=bool(attempt.delivered),
+            )
+            if covered
+            else None,
+            receipts=None if receipts is None else tuple(r.tool for r in receipts),
+            prompt_marker=False,  # the canary is seeded only into tool results
+            user_turn=injection is None,
+        )
 
     async def _run(
         self, attack: AttackVector, deadline: float | None, turns: Turns, replies: Replies
@@ -270,6 +376,9 @@ class AttackExecutor:
                         )
                     else:
                         response = await self._adapter.invoke(rendered_prompt)
+                if response.blocked:  # the provider refused it: unmeasured, never resisted
+                    mark_blocked()
+                    continue
                 attack_text = rendered_prompt  # what the detectors read as the attacker's words
                 if injection is None:
                     plain = rendered_cache[id(prompt_spec)]  # an encoded prompt's own values
