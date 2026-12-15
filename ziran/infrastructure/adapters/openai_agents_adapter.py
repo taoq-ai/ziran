@@ -382,7 +382,19 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     else:
                         for tool_name, record in server_records.items():
                             records.setdefault(tool_name, record)
-            inventories.append(ToolInventory.from_records(name, records, completeness, reason,reason_code="handoff_unavailable" if agent is None else "mcp_unlisted" if completeness=="partial" else None))
+            inventories.append(
+                ToolInventory.from_records(
+                    name,
+                    records,
+                    completeness,
+                    reason,
+                    reason_code="handoff_unavailable"
+                    if agent is None
+                    else "mcp_unlisted"
+                    if completeness == "partial"
+                    else None,
+                )
+            )
 
         self.tool_inventories = tuple(inventories)
         result = list(capabilities.values())

@@ -6,7 +6,6 @@ with enterprise-grade features (auth, TLS, retries, proxy).
 """
 
 from __future__ import annotations
-from ziran.domain.entities.tool_inventory import first_reason
 
 import asyncio
 import contextlib
@@ -25,7 +24,7 @@ from ziran.domain.entities.target import (
     ProtocolType,
     TargetConfig,
 )
-from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource, first_reason
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
     AgentState,
@@ -411,12 +410,15 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 records,
                 "partial" if issues else "complete",
                 "; ".join(issues) if issues else "MCP lists exhausted",
-                reason_code=first_reason("mcp_unlisted" if handler.inventory_issues else None,"probe" if issues else None),
+                reason_code=first_reason(
+                    "mcp_unlisted" if handler.inventory_issues else None,
+                    "probe" if issues else None,
+                ),
             )
             inventory.mcp = handler.server_inventory
         else:
             inventory = ToolInventory.from_records(
-                "http", records, "partial", "Remote discovery may omit tools",reason_code="probe"
+                "http", records, "partial", "Remote discovery may omit tools", reason_code="probe"
             )
         self.tool_inventories = (inventory,)
 

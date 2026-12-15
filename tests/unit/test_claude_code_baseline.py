@@ -231,3 +231,26 @@ class TestApplyBaseline:
         findings, narrowed = _apply(scan, baseline)
         assert [f.tools for f in _rules(findings, "BL001")] == [("Bash(npm test:*)",)]
         assert _narrow("builder", "tool_removed", ["Bash"]) in narrowed
+
+
+@pytest.mark.unit
+def test_tier_baseline():
+    from ziran.domain.entities.guard import Guard
+
+    scan = _scan(_agent("a", "Read, WebFetch"))
+    guards = (Guard(kind="network_allowlist", tool="WebFetch", source="operator"),)
+    one = build_baseline(scan)
+    two = build_baseline(scan, tier="all", guards=guards)
+    assert two.version == 2 and one.version == 1
+    assert _rules(apply_baseline([], scan, two)[0], "BL003")
+    assert any(
+        n.change == "chain_demoted"
+        for n in apply_baseline([], scan, one, tier="all", guards=guards)[1]
+    )
+    scan = _scan(_agent("a", None))
+    two = build_baseline(scan, tier="all")
+    gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    assert gap.members
+    gap.members["sources"][0] = "replacement"
+    assert _rules(apply_baseline([], scan, two, tier="all")[0], "BL003")
+    assert not _rules(apply_baseline([], scan, two)[0], "BL003")

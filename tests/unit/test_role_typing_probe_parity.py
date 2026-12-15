@@ -200,7 +200,8 @@ def test_typed_pairs_are_every_source_and_sink_pair_on_seeded_agents() -> None:
             if "source" in chain_roles(a) and chain_roles(b) & module.SINKS  # spec 139
         } - table
         from ziran.application.knowledge_graph.chain_evidence import is_code
+
         assert want <= got, tools
-        assert all(is_code(graph,a) or is_code(graph,b) for a,b in got-want)
+        assert all(is_code(graph, a) or is_code(graph, b) for a, b in got - want)
         checked += bool(want)
     assert checked > 20

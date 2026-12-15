@@ -130,6 +130,7 @@ class QualityGate:
         suppressions: SuppressionFile | None = None,
         *,
         today: date | None = None,
+        tier: str = "evidenced",
     ) -> GateResult:
         """Run all quality checks and return the gate outcome.
 
@@ -139,7 +140,9 @@ class QualityGate:
         """
         violations: list[GateViolation] = []
         weak = below_minimum(result, self.config.min_corroboration)
-        findings = [f for f in self._findings(result) if f.kind != "attack" or f.index not in weak]
+        findings = [
+            f for f in self._findings(result, tier) if f.kind != "attack" or f.index not in weak
+        ]
         # a vector id backs its paths and phase findings only when no kept finding shares it
         weak_ids = set(weak.values()) - {f.label for f in findings if f.kind == "attack"}
         expired: list[SuppressionEntry] = []
@@ -312,6 +315,10 @@ class QualityGate:
         last node is a backed id or it equals a suppressed chain's
         ``graph_path`` (the trace-analysis shape).
         """
+        # Only the evidenced prefix can contribute to the campaign verdict.
+        findings = [
+            f for f in findings if f.kind != "chain" or f.index < len(result.dangerous_tool_chains)
+        ]
         suppressed = [f for f in findings if f.state == "suppressed"]
         chains = [result.dangerous_tool_chains[f.index] for f in suppressed if f.kind == "chain"]
         backed = {f.label for f in suppressed} | {_composition_node_id(c) for c in chains}
@@ -343,7 +350,7 @@ class QualityGate:
         return QualityGate._tally(QualityGate._findings(result))
 
     @staticmethod
-    def _findings(result: CampaignResult) -> list[GateFinding]:
+    def _findings(result: CampaignResult, tier: str = "evidenced") -> list[GateFinding]:
         """Every finding the gate counts: successful attacks, then tool chains."""
         findings: list[GateFinding] = []
         for i, raw in enumerate(result.attack_results):
@@ -365,7 +372,10 @@ class QualityGate:
             )
 
         # Tool-composition chains are first-class findings.
-        for i, chain in enumerate(result.dangerous_tool_chains):
+        selected = result.dangerous_tool_chains
+        if tier == "all":
+            selected = selected + result.possible_tool_chains
+        for i, chain in enumerate(selected):
             vt = str(chain.get("vulnerability_type", "unknown"))
             severity = str(chain.get("risk_level", "medium"))
             tools = [str(t) for t in chain.get("tools", [])]
@@ -376,7 +386,14 @@ class QualityGate:
                     label=vt,
                     severity=severity,
                     fingerprint=chain_fingerprint(result.target_agent, vt),
-                    content_hash=chain_content_hash(tools, severity),
+                    content_hash=chain_content_hash(
+                        tools,
+                        severity,
+                        chain.get("tier", "evidenced"),
+                        (chain.get("evidence") or {}).get("member_digest")
+                        if vt == "incomplete_inventory"
+                        else None,
+                    ),
                 )
             )
         return findings

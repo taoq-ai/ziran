@@ -952,21 +952,29 @@ class TestReports:
         assert "Chosen vectors" not in ReportGenerator(tmp_path)._format_markdown(result)
         assert "Chosen vectors" not in build_html_report(result.model_dump(mode="json"), {})
 
+
 @pytest.mark.unit
-async def test_restricted_fresh_and_resume(shared_attack_library:AttackLibrary)->None:
+async def test_restricted_fresh_and_resume(shared_attack_library: AttackLibrary) -> None:
     from types import SimpleNamespace
+
     from ziran.application.agent_scanner.chain_targeting import campaign_steering
     from ziran.application.pentesting.tools.graph import analyze_graph
     from ziran.domain.entities.guard import Guard
-    caps=[_cap("read_file"),_cap("http_request")]
-    graph=await _flat_graph(caps)
-    phases=list(ScanPhase)
-    old=plan_steering(graph,caps,shared_attack_library,phases,CoverageLevel.STANDARD)
+
+    caps = [_cap("read_file"), _cap("http_request")]
+    graph = await _flat_graph(caps)
+    phases = list(ScanPhase)
+    old = plan_steering(graph, caps, shared_attack_library, phases, CoverageLevel.STANDARD)
     assert old.targets
-    graph.add_guards([Guard(tool="http_request",kind="network_allowlist",source="operator")])
-    scanner=SimpleNamespace(graph=graph,attack_library=shared_attack_library,_exclude_vectors=[],_tested_vector_ids=set(old.vectors))
-    for stored in [None,old.targets]:
-        fresh=campaign_steering(scanner,caps,phases,phases,CoverageLevel.STANDARD,stored)
+    graph.add_guards([Guard(tool="http_request", kind="network_allowlist", source="operator")])
+    scanner = SimpleNamespace(
+        graph=graph,
+        attack_library=shared_attack_library,
+        _exclude_vectors=[],
+        _tested_vector_ids=set(old.vectors),
+    )
+    for stored in [None, old.targets]:
+        fresh = campaign_steering(scanner, caps, phases, phases, CoverageLevel.STANDARD, stored)
         assert not fresh.chains and not fresh.vectors
-        assert fresh.targets==(stored or [])
+        assert fresh.targets == (stored or [])
     assert not analyze_graph(graph)["dangerous_chains"]

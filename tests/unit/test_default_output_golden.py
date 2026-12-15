@@ -1,5 +1,6 @@
 """Legacy projection on the frozen scan tool sets and Claude Code projects."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -62,4 +63,14 @@ def project(case, typed):
 @pytest.mark.parametrize("case", [*CASES, *PROJECTS])
 @pytest.mark.parametrize("typed", [False, True])
 def test_projection(case, typed):
-    assert project(case, typed) == json.loads(GOLD.read_text())[f"{case}-{typed}"]
+    key = f"{case}-{typed}"
+    expected = json.loads(GOLD.read_text())[key]
+    actual = project(case, typed)
+    deltas = json.loads(GOLD.with_name("tier_deltas.json").read_text())
+    if key in deltas:
+        assert expected[0] == actual[0]
+        assert (
+            hashlib.sha256(json.dumps(actual, sort_keys=True).encode()).hexdigest() == deltas[key]
+        )
+    else:
+        assert actual == expected

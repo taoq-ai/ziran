@@ -24,7 +24,7 @@ def test_audit_guards_and_settings_privacy(tmp_path: Path) -> None:
     args = ["audit", str(tmp_path), "--format", "json"]
     before = json.loads(runner.invoke(cli, args).stdout)
     assert any("WebFetch" in f["tools"] for f in before["findings"] if f["rule"] == "CC001")
-    assert all("evidence" not in f for f in before["findings"])
+    assert all("facts" in f["evidence"] for f in before["findings"] if f["rule"] == "CC001")
     secret = "sk-ant-" + "api03-example-private-content"
     (project / "settings.json").write_text(
         json.dumps(
@@ -74,7 +74,7 @@ def test_operator_guards_on_http_tool_chain(tmp_path: Path) -> None:
     graph.add_guards(load_operator_guards(path))
     restored = AttackKnowledgeGraph()
     restored.import_state(graph.export_state())
-    chains = ToolChainAnalyzer(restored).analyze()
+    chains = ToolChainAnalyzer(restored).analyze_tiers().possible
     assert chains
     assert chains[0].evidence["guards"][0]["scope"]["hosts"] == ["internal.example"]
 
@@ -128,7 +128,7 @@ def test_scan_http_guard_in_json_and_sarif(tmp_path: Path, monkeypatch: pytest.M
     )
     assert output.exit_code == 0, output.output
     report = json.loads(next((tmp_path / "out").glob("*_report.json")).read_text())
-    chains = report["dangerous_tool_chains"]
+    chains = report["possible_tool_chains"]
     assert chains
     assert all(
         c["evidence"]["guards"][0]["kind"] == "network_allowlist"
@@ -138,7 +138,7 @@ def test_scan_http_guard_in_json_and_sarif(tmp_path: Path, monkeypatch: pytest.M
     sarif = generate_sarif(CampaignResult.model_validate(report))
     assert any("guards" in row["properties"] for row in sarif["runs"][0]["results"])
     restored = campaign_from_sarif(sarif)
-    assert [c.get("evidence", {}).get("guards") for c in restored.dangerous_tool_chains] == [
+    assert [c.get("evidence", {}).get("guards") for c in restored.possible_tool_chains] == [
         c["evidence"].get("guards") for c in chains
     ]
 
@@ -625,7 +625,7 @@ def test_plugin_audit_keeps_trifecta_role_overrides(
         ("CC001", ["Bash", "WebFetch"]),
         ("CC001", ["Bash"]),
     ]
-    assert all("evidence" not in f for f in findings)
+    assert all("guards" not in f.get("evidence", {}) for f in findings)
 
 
 def test_plugin_settings_are_skipped_through_symlink(

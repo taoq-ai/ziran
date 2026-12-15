@@ -37,7 +37,7 @@ Example::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from ziran.application.static_analysis.config import (
     CheckDefinition,
@@ -47,9 +47,10 @@ from ziran.application.static_analysis.config import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from ziran.domain.entities.capability import Tier
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -68,6 +69,9 @@ class StaticFinding:
     agent: str | None = None  # Claude Code agent name; None for Python findings and CC000
     tools: tuple[str, ...] = ()  # verbatim Claude Code tool strings (chain order for CC001)
     guards: tuple[Guard, ...] = ()
+    tier: Tier = "evidenced"
+    vulnerability_type: str | None = None
+    evidence: Mapping[str, Any] = field(default_factory=dict)
     atlas: tuple[str, ...] = ()  # MITRE ATLAS technique ids (Agent Skills rows, spec 125)
 
 
@@ -77,6 +81,8 @@ class AnalysisReport:
 
     files_analyzed: int = 0
     findings: list[StaticFinding] = field(default_factory=list)
+    possible_findings: list[StaticFinding] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     tool_inventories: list[ToolInventory] = field(default_factory=list)
 
     @property

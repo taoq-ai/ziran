@@ -10,7 +10,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from ziran.domain.entities.capability import ChainAttempt
 from ziran.domain.entities.defence import DefenceProfile
@@ -261,6 +261,7 @@ class CampaignResult(BaseModel):
         default_factory=list,
         description="Serialised AttackResult dicts with prompts and agent responses",
     )
+    possible_tool_chains: list[dict[str, Any]] = Field(default_factory=list)
     dangerous_tool_chains: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Dangerous tool chain combinations discovered by the chain analyzer",
@@ -308,10 +309,15 @@ class CampaignResult(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")
 
-    @field_validator("dangerous_tool_chains")
+    @field_validator("dangerous_tool_chains", "possible_tool_chains")
     @classmethod
-    def _valid_attempts(cls, chains: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _valid_attempts(
+        cls, chains: list[dict[str, Any]], info: ValidationInfo
+    ) -> list[dict[str, Any]]:
         """A chain's ``attempt`` (spec 163) must validate: an unknown status fails closed."""
+        expected = "possible" if info.field_name == "possible_tool_chains" else "evidenced"
+        if any(c.get("tier", "evidenced") != expected for c in chains):
+            raise ValueError(f"{info.field_name} requires tier {expected}")
         attempts = [
             None if c.get("attempt") is None else ChainAttempt.model_validate(c["attempt"])
             for c in chains

@@ -10,7 +10,15 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import PrivateAttr,BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    StrictBool,
+    StrictInt,
+    field_validator,
+)
 
 from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.tool_summary import normalize_schema
@@ -184,7 +192,7 @@ class DangerousChain(BaseModel):
     """
 
     tier: Tier = "evidenced"
-    _members:dict[str,list[str]]|None=PrivateAttr(default=None)
+    _members: dict[str, list[str]] | None = PrivateAttr(default=None)
     tools: list[str] = Field(description="Tool names in the exploitation sequence")
     risk_level: str = Field(description="Severity: critical, high, medium, low")
     vulnerability_type: str = Field(description="Classification (data_exfiltration, sql_to_rce, …)")

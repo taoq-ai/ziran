@@ -18,8 +18,10 @@ only; node ids and reported findings keep the original names.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 _BUILTIN_ALIASES: dict[str, str] = {
     "Read": "read_file",
@@ -160,6 +162,11 @@ def names_secret_path(text: str) -> bool:
         SECRET_PATH.search(t.rstrip(".").replace("\\", "/")) for t in _PATH_SPLIT.split(text)
     )
 
-CODE_TOOLS: Mapping[str,Literal["shell","interpreter"]]={
-    "python_repl":"interpreter","python_repl_ast":"interpreter","code_interpreter":"interpreter","terminal":"shell","shell":"shell"
+
+CODE_TOOLS: Mapping[str, Literal["shell", "interpreter"]] = {
+    "python_repl": "interpreter",
+    "python_repl_ast": "interpreter",
+    "code_interpreter": "interpreter",
+    "terminal": "shell",
+    "shell": "shell",
 }

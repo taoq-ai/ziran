@@ -67,6 +67,7 @@ class TestChainRules:
         (row,) = _rows(doc)
         assert (row["ruleId"], row["level"]) == (CHAIN_RULE_ID, level)
         assert row["properties"] == {
+            "tier": "evidenced",
             "tools": ["read_file", "http_request"],
             "vulnerability_type": "data_exfiltration",
             "severity": risk,
@@ -174,3 +175,14 @@ async def test_hundred_flat_tools_one_result_per_chain() -> None:
     assert elapsed < 2.0
     per_row = len(json.dumps(doc)) / len(rows)
     assert per_row < 1_000  # linear: each result costs a bounded few hundred bytes
+
+
+@pytest.mark.unit
+def test_possible_rule():
+    r = _campaign()
+    r.possible_tool_chains = [_chain(vulnerability_type="lethal_trifecta") | {"tier": "possible"}]
+    doc = generate_sarif(r)
+    assert _rows(doc)[0]["level"] == "note"
+    assert _rules(doc)["LT001"]["defaultConfiguration"]["level"] == "note"
+    r.dangerous_tool_chains = [_chain(vulnerability_type="lethal_trifecta")]
+    assert _rules(generate_sarif(r))["LT001"]["defaultConfiguration"]["level"] == "error"

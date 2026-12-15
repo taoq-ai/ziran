@@ -202,6 +202,35 @@ def compliance_tables(
     return tables, notes
 
 
+def possible_lines(
+    rows: list[dict[str, Any]], *, tier: str = "evidenced", limit: int = 10
+) -> list[str]:
+    """Shared display order and bound, with escaping left to each renderer."""
+    from ziran.application.knowledge_graph.chain_evidence import safe_id
+
+    if not rows:
+        return []
+    title = "Possible chains" if tier == "all" else "Possible chains (not counted by the gate)"
+    lines = [f"{title} ({len(rows)})"]
+    for row in sorted(rows, key=lambda c: c.get("vulnerability_type") != "incomplete_inventory")[
+        :limit
+    ]:
+        names = " → ".join(safe_id(t) for t in row.get("tools", []))
+        lines.append(f"{row.get('risk_level', '')} {row.get('vulnerability_type', '')} {names}")
+    if len(rows) > limit:
+        lines.append(f"{len(rows) - limit} omitted")
+    return lines
+
+
+def possible_markdown(rows: list[dict[str, Any]]) -> list[str]:
+    lines = possible_lines(rows)
+    return (
+        ["", f"## {lines[0]}", "", *("- " + _md_code(line) for line in lines[1:]), ""]
+        if lines
+        else []
+    )
+
+
 def chain_status_summary(chains: list[dict[str, Any]]) -> str:
     """``"1 demonstrated, 0 attempted_failed, 2 not_attempted"`` (spec 163); "" when no chain
     carries an attempt (an older result)."""
@@ -758,6 +787,7 @@ class ReportGenerator:
             lines.append("")
 
         # Dangerous Tool Chains
+        lines.extend(possible_markdown(result.possible_tool_chains))
         if result.dangerous_tool_chains:
             lines.append("## ⛓️ Dangerous Tool Chains")
             lines.append("")

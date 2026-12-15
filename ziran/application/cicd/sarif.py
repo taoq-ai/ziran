@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran import __version__
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
+from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT002
 from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
@@ -134,7 +135,7 @@ def generate_sarif(
 
     suppressed_chains = gate.suppressed_chains() if gate else {}
     chain_rules: dict[str, dict[str, Any]] = {}
-    for i, chain in enumerate(result.dangerous_tool_chains):
+    for i, chain in enumerate(result.dangerous_tool_chains + result.possible_tool_chains):
         tools = chain.get("tools") or []
         radius = result.blast_radius.get(str(tools[-1])) if tools else None
         chain_result = _chain_result(chain, chain_rules, radius)
@@ -208,6 +209,20 @@ def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, An
     }
 
 
+CHAIN_KEYS = (
+    "agent",
+    "agents",
+    "guards",
+    "reason_code",
+    "completeness",
+    "counts",
+    "member_digest",
+    "possible_sources",
+    "possible_sinks",
+    "members_truncated",
+)
+
+
 def _chain_result(
     chain: dict[str, Any], rules: dict[str, dict[str, Any]], radius: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -228,15 +243,19 @@ def _chain_result(
     if rule_id == CHAIN_RULE_ID:
         text = f"{vt}: {' -> '.join(tools)}"
         rule = rules.setdefault(rule_id, _chain_rule())
-        if float(_SECURITY_SEVERITY[risk]) > float(rule["properties"]["security-severity"]):
-            rule["defaultConfiguration"]["level"] = _SEVERITY_TO_SARIF[risk]
-            rule["properties"]["security-severity"] = _SECURITY_SEVERITY[risk]
     else:
         text = f"{vt}: " + "; ".join(
             f"{leg} from {', '.join(map(str, evidence.get(leg, [])))}" for leg in LEGS
         )
-        rules.setdefault(rule_id, _trifecta_rule(rule_id, vt))
+        rule = rules.setdefault(rule_id, _trifecta_rule(rule_id, vt))
+    tier = chain.get("tier", "evidenced")
+    if tier == "possible":
+        risk = "low"
+    if float(_SECURITY_SEVERITY[risk]) > float(rule["properties"]["security-severity"]):
+        rule["defaultConfiguration"]["level"] = _SEVERITY_TO_SARIF[risk]
+        rule["properties"]["security-severity"] = _SECURITY_SEVERITY[risk]
     properties: dict[str, Any] = {
+        "tier": tier,
         "tools": tools,
         "vulnerability_type": vt,
         "severity": chain.get("risk_level", "medium"),
@@ -245,7 +264,7 @@ def _chain_result(
         properties["attacker_budgets"] = budgets
     if chain.get("graph_path"):
         properties["graph_path"] = chain["graph_path"]
-    for key in ("agent", "agents", "guards"):
+    for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
     if radius is not None:
@@ -306,8 +325,8 @@ def _trifecta_rule(rule_id: str = LT001, name: str = TRIFECTA) -> dict[str, Any]
         "shortDescription": {"text": name},
         "fullDescription": {"text": text},
         "help": {"text": "Remove or restrict one leg of the trifecta."},
-        "defaultConfiguration": {"level": "error"},
-        "properties": {"tags": ["tool_composition"], "security-severity": "9.0"},
+        "defaultConfiguration": {"level": "note"},
+        "properties": {"tags": ["tool_composition"], "security-severity": "3.0"},
     }
 
 
@@ -329,8 +348,9 @@ def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
         )
         if f.recommendation and "help" not in rule:
             rule["help"] = {"text": f.recommendation}
-        if _SEVERITY_RANK[f.severity] >= _SEVERITY_RANK[top.get(f.check_id, "low")]:
-            top[f.check_id] = f.severity
+        risk = "low" if f.tier == "possible" else f.severity
+        if _SEVERITY_RANK[risk] >= _SEVERITY_RANK[top.get(f.check_id, "low")]:
+            top[f.check_id] = risk
 
         p = Path(f.file_path)
         if p.is_absolute() and p.is_relative_to(cwd):
@@ -345,12 +365,19 @@ def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
             physical["region"] = {"startLine": f.line_number}
         result: dict[str, Any] = {
             "ruleId": f.check_id,
-            "level": _SEVERITY_TO_SARIF[f.severity],
+            "level": _SEVERITY_TO_SARIF[risk],
             "message": {"text": f.message},
             "locations": [{"physicalLocation": physical}],
         }
         if f.agent is not None:
             result["properties"] = {"agent": f.agent, "tools": list(f.tools)}
+        if f.vulnerability_type:
+            result.setdefault("properties", {}).update(
+                f.evidence,
+                tier=f.tier,
+                vulnerability_type=f.vulnerability_type,
+                severity=f.severity,
+            )
         if f.guards:
             result.setdefault("properties", {})["guards"] = [
                 g.model_dump(mode="json", exclude_none=True) for g in f.guards
@@ -501,11 +528,14 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "vulnerability_type": props["vulnerability_type"],
                 "tools": _array(props.get("tools", []), f"results[{i}].properties.tools"),
                 "risk_level": severity,
+                "tier": props.get("tier", "evidenced"),
             }
             if "graph_path" in props:
                 chain["graph_path"] = _array(props["graph_path"], f"results[{i}] graph_path")
             if "guards" in props:
                 chain["evidence"] = {"guards": _array(props["guards"], f"results[{i}] guards")}
+            if evidence := {k: props[k] for k in CHAIN_KEYS if k in props}:
+                chain["evidence"] = evidence
             chains.append(chain)
             continue
         if props.get("needs_review") is True:  # a note: listed, counted in no gate
@@ -551,6 +581,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
     attacks += [{"successful": False}] * (count - len(attacks))
 
     phase_vulns = _mapping(gate_inputs.get("phase_vulnerabilities", {}), "phase_vulnerabilities")
+    evidenced, possible = split_tiers(chains)
     return CampaignResult.model_validate(
         {
             "campaign_id": gate_inputs.get("campaign_id", "sarif"),
@@ -570,7 +601,9 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             "final_trust_score": gate_inputs["final_trust_score"],
             "success": gate_inputs["success"],
             "attack_results": attacks,
-            "dangerous_tool_chains": chains,
+            "dangerous_tool_chains": evidenced,
+            "possible_tool_chains": possible,
+            "critical_chain_count": sum(c.get("risk_level") == "critical" for c in evidenced),
             "metadata": {
                 **gate_inputs.get("metadata", {}),
                 GOALS_METADATA_KEY: "goals" in gate_inputs,

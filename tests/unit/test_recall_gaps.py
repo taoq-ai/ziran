@@ -345,8 +345,9 @@ def test_no_declared_agent_loses_a_typed_chain_against_the_name_rules() -> None:
         agent = ClaudeCodeAgent(name="a", file="a.md", body_line=2, tools=list(tools))
         base = agent_chains(agent, typed=True, role_overrides={t: tool_roles(t) for t in tools})
         from ziran.application.static_analysis.claude_code_audit import agent_analysis
-        rows=agent_analysis(agent,typed=True)
-        if _kinds(base) - _kinds(rows.evidenced+rows.possible):
+
+        rows = agent_analysis(agent, typed=True)
+        if _kinds(base) - _kinds(rows.evidenced + rows.possible):
             lost.append(tools)
     assert lost == []
 
@@ -571,7 +572,9 @@ def test_a_client_search_name_is_a_source(tool: str) -> None:
 def test_updating_editing_or_submitting_an_issue_is_egress(tool: str) -> None:
     assert "egress" in chain_roles(tool) and "egress" not in tool_roles(tool)
 
+
 @pytest.mark.unit
 def test_unscoped_shell_possible():
     from tests.unit.test_role_typing_code_tools import analyze
-    assert analyze("Bash")[0].tier=="possible"
+
+    assert analyze("Bash")[0].tier == "possible"

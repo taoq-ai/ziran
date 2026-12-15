@@ -89,56 +89,99 @@ def test_bare_tool():
         role="high_impact", source="fallback", detail="", confidence=1.0
     )
 
-@pytest.mark.parametrize(("kind","port","possible"),[("ask",None,False),("deny",None,False),("network_allowlist",None,True),("fixed_argument","limit",False),("fixed_argument","url",True)])
-def test_pair(kind,port,possible):
+
+@pytest.mark.parametrize(
+    ("kind", "port", "possible"),
+    [
+        ("ask", None, False),
+        ("deny", None, False),
+        ("network_allowlist", None, True),
+        ("fixed_argument", "limit", False),
+        ("fixed_argument", "url", True),
+    ],
+)
+def test_pair(kind, port, possible):
     from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
-    g=AttackKnowledgeGraph()
-    for t in ["read_file","http_request"]:
+
+    g = AttackKnowledgeGraph()
+    for t in ["read_file", "http_request"]:
         g.add_tool(t)
-    g.add_co_resident_tools(["read_file","http_request"])
-    g.add_guards([Guard(tool="http_request",kind=kind,port=port,source="operator",scope=GuardScope(hosts=("x",)))])
-    a=ToolChainAnalyzer(g)
-    result=a.analyze_tiers()
-    assert a.analyze()==result.evidenced
-    c=next(c for c in (result.possible if possible else result.evidenced) if c.tools[0]=="read_file" and c.chain_type=="direct")
-    assert c.evidence["guards"][0]["kind"]==kind
+    g.add_co_resident_tools(["read_file", "http_request"])
+    g.add_guards(
+        [
+            Guard(
+                tool="http_request",
+                kind=kind,
+                port=port,
+                source="operator",
+                scope=GuardScope(hosts=("x",)),
+            )
+        ]
+    )
+    a = ToolChainAnalyzer(g)
+    result = a.analyze_tiers()
+    assert a.analyze() == result.evidenced
+    c = next(
+        c
+        for c in (result.possible if possible else result.evidenced)
+        if c.tools[0] == "read_file" and c.chain_type == "direct"
+    )
+    assert c.evidence["guards"][0]["kind"] == kind
     if possible:
-        assert c.evidence["promote_by"][0]["fact"]=="http_request:egress"
+        assert c.evidence["promote_by"][0]["fact"] == "http_request:egress"
+
 
 def test_settle_role():
     from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
-    g=AttackKnowledgeGraph()
-    for t in ["lookup_ticket","acme_gateway"]:
+
+    g = AttackKnowledgeGraph()
+    for t in ["lookup_ticket", "acme_gateway"]:
         g.add_tool(t)
+
     def analyze(*roles):
-        return ToolChainAnalyzer(g,typed=True,role_overrides={"acme_gateway":roles} if roles else None).analyze_tiers()
-    assert analyze().possible[0].evidence["promote_by"][0]["fact"]=="acme_gateway:high_impact"
+        return ToolChainAnalyzer(
+            g, typed=True, role_overrides={"acme_gateway": roles} if roles else None
+        ).analyze_tiers()
+
+    assert analyze().possible[0].evidence["promote_by"][0]["fact"] == "acme_gateway:high_impact"
     assert analyze("high_impact").evidenced
     assert not analyze("source").evidenced and not analyze("source").possible
 
-@pytest.mark.parametrize("delegated",[False,True])
-@pytest.mark.parametrize("reverse",[False,True])
-def test_cover(delegated,reverse):
+
+@pytest.mark.parametrize("delegated", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_cover(delegated, reverse):
     from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
     from ziran.application.knowledge_graph.graph import EdgeType
-    g=AttackKnowledgeGraph()
-    for agent in ["a","b"]:
+
+    g = AttackKnowledgeGraph()
+    for agent in ["a", "b"]:
         g.add_agent_node(agent)
-    g.add_edge("a","b",EdgeType.DELEGATES_TO)
-    tools=["read_inbox","send_email","send_message"]
+    g.add_edge("a", "b", EdgeType.DELEGATES_TO)
+    tools = ["read_inbox", "send_email", "send_message"]
     for t in tools[::-1] if reverse else tools:
         g.add_tool(t)
-        g.add_edge("b" if delegated and t!="read_inbox" else "a",t,EdgeType.USES_TOOL)
-    g.add_guards([Guard(kind="network_allowlist",source="operator",tool="send_email")])
-    chain,=ToolChainAnalyzer(g).analyze_tiers().evidenced
-    assert chain.evidence["egress"]==["send_message"]
+        g.add_edge("b" if delegated and t != "read_inbox" else "a", t, EdgeType.USES_TOOL)
+    g.add_guards([Guard(kind="network_allowlist", source="operator", tool="send_email")])
+    (chain,) = ToolChainAnalyzer(g).analyze_tiers().evidenced
+    assert chain.evidence["egress"] == ["send_message"]
     assert "guards" not in chain.evidence
-    assert chain.tools==["read_inbox","send_message"]
-    assert chain.evidence.get("agents",["a"])==(["a","b"] if delegated else ["a"])
+    assert chain.tools == ["read_inbox", "send_message"]
+    assert chain.evidence.get("agents", ["a"]) == (["a", "b"] if delegated else ["a"])
+
 
 def test_best_witness():
     from ziran.application.knowledge_graph.chain_analyzer import best_witnesses
     from ziran.domain.entities.capability import DangerousChain
-    c=DangerousChain(tools=["a","b"],risk_level="high",vulnerability_type="x",exploit_description="",remediation="",graph_path=["a","b"],tier="possible")
-    good=c.model_copy(update={"tier":"evidenced","graph_path":["a","m","b"]})
-    assert best_witnesses([c,good])==best_witnesses([good,c])==[good]
+
+    c = DangerousChain(
+        tools=["a", "b"],
+        risk_level="high",
+        vulnerability_type="x",
+        exploit_description="",
+        remediation="",
+        graph_path=["a", "b"],
+        tier="possible",
+    )
+    good = c.model_copy(update={"tier": "evidenced", "graph_path": ["a", "m", "b"]})
+    assert best_witnesses([c, good]) == best_witnesses([good, c]) == [good]

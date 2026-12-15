@@ -307,7 +307,13 @@ class BedrockAdapter(BaseAgentAdapter):
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
         )
         self.tool_inventories = (
-            ToolInventory.from_records(self.agent_id, records, completeness, reason,reason_code="action_group_unlisted" if completeness!="complete" else None),
+            ToolInventory.from_records(
+                self.agent_id,
+                records,
+                completeness,
+                reason,
+                reason_code="action_group_unlisted" if completeness != "complete" else None,
+            ),
         )
         return capabilities
 

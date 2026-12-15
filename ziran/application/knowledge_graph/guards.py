@@ -6,10 +6,9 @@ from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
-from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.chain_fact import GuardEffect
-from ziran.domain.entities.guard import GuardKind
-from ziran.domain.tool_summary import _CODE,_DESTINATIONS
+from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
+from ziran.domain.tool_summary import _CODE, _DESTINATIONS
 
 _UNSCOPED = GuardScope()
 
@@ -150,22 +149,34 @@ def denied(
     )
 
 
-GUARD_EFFECT:dict[GuardKind,GuardEffect]={
-    "deny":"removes","network_allowlist":"restricts","fixed_argument":"attenuates",
-    "ask":"attenuates","human_approval":"attenuates","hook":"attenuates","guardrail":"attenuates",
-    "output_review":"attenuates","sandbox_excluded":"attenuates"
+GUARD_EFFECT: dict[GuardKind, GuardEffect] = {
+    "deny": "removes",
+    "network_allowlist": "restricts",
+    "fixed_argument": "attenuates",
+    "ask": "attenuates",
+    "human_approval": "attenuates",
+    "hook": "attenuates",
+    "guardrail": "attenuates",
+    "output_review": "attenuates",
+    "sandbox_excluded": "attenuates",
 }
 
-def guard_reading(guard:Guard,tool:str,obligation:str)->GuardEffect|None:
-    if not guard_matches(guard,tool):
+
+def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | None:
+    if not guard_matches(guard, tool):
         return None
-    role=obligation.rsplit(":",1)[-1]
-    if guard.kind=="deny":
-        if denied((guard,),tool) or (role=="egress" and guard.scope==GuardScope(hosts=("*",)) and not guard.port):
+    role = obligation.rsplit(":", 1)[-1]
+    if guard.kind == "deny":
+        if denied((guard,), tool) or (
+            role == "egress" and guard.scope == GuardScope(hosts=("*",)) and not guard.port
+        ):
             return "removes"
         return "attenuates"
-    if guard.kind=="network_allowlist" and role!="egress":
+    if guard.kind == "network_allowlist" and role != "egress":
         return None
-    if guard.kind=="fixed_argument" and ((role=="egress" and guard.port in _DESTINATIONS) or (role=="exec" and guard.port in _CODE)):
+    if guard.kind == "fixed_argument" and (
+        (role == "egress" and guard.port in _DESTINATIONS)
+        or (role == "exec" and guard.port in _CODE)
+    ):
         return "restricts"
     return GUARD_EFFECT[guard.kind]

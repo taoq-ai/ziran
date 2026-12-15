@@ -102,7 +102,7 @@ are never parallel with each other.
 
 ## Phase 6: User Story 4, the tier in every output (P2)
 
-- [ ] T018 [P] [US4] Tests: `tests/unit/test_chain_sarif.py` (level, `properties.tier`,
+- [x] T018 [P] [US4] Tests: `tests/unit/test_chain_sarif.py` (level, `properties.tier`,
   fingerprint unchanged, a possible-only LT rule gets `note`, mixed order of results, round-trip of
   the grouped finding's membership); `tests/unit/test_ci_sarif_gate.py` (JSON to SARIF and back
   with both tiers, a missing tier, an invalid tier, a tier in the wrong list, gate equality between
@@ -117,32 +117,32 @@ are never parallel with each other.
   `--tier all`, version 2 with the default tier, promotion, demotion, removals, same-count
   replacement, membership above the bound; a version 1 file is byte-identical when rewritten).
   Run red.
-- [ ] T019 [P] [US4] Sentinel test `tests/unit/test_chain_output_no_leak.py`: a marker planted in
+- [x] T019 [P] [US4] Sentinel test `tests/unit/test_chain_output_no_leak.py`: a marker planted in
   a description, a schema default and a settings `env` value appears in no new field of any format
   (JSON, text, Markdown, HTML, SARIF, baseline, graph export); fields that exist on `develop` are
   compared with the golden projection instead. Run red.
-- [ ] T020 [P] [US4] CLI tests: the exit matrix of `contracts/chain-tier-output.md` for `audit`
+- [x] T020 [P] [US4] CLI tests: the exit matrix of `contracts/chain-tier-output.md` for `audit`
   (with a severity that includes the medium grouped finding), `scan`, `ci` and `analyze-traces`;
   the audit JSON keeps `rule` and gains `tier`, `vulnerability_type` and `possible_findings`, also
   when there are no rows; the unknown-tool finding is printed under SA007; trace alerts follow the
   selected tier; `--tier` never changes steering, attempts, composition nodes, critical paths or
   `success`. Run red.
-- [ ] T021 [US4] `CampaignResult.possible_tool_chains` and the validators in
+- [x] T021 [US4] `CampaignResult.possible_tool_chains` and the validators in
   `ziran/domain/entities/phase.py`; `ResultBuilder.build` split and evidenced-only chain inputs;
   the trace split before phase synthesis.
-- [ ] T022 [P] [US4] `StaticFinding` fields, `AnalysisReport.possible_findings`,
+- [x] T022 [P] [US4] `StaticFinding` fields, `AnalysisReport.possible_findings`,
   `AgentChainAnalysis` and the audit pass-through.
-- [ ] T023 [P] [US4] `sarif.py`: `_chain_result`, the rule initialiser, `generate_audit_sarif`,
+- [x] T023 [P] [US4] `sarif.py`: `_chain_result`, the rule initialiser, `generate_audit_sarif`,
   `campaign_from_sarif`.
-- [ ] T024 [P] [US4] `chain_content_hash` in `ci.py`; the selected chain list in `gate.py`.
-- [ ] T025 [P] [US4] `claude_code_baseline.py` version 2.
-- [ ] T026 [US4] `--tier` on `audit`, `scan`, `ci` (`main.py`) and `analyze-traces`
+- [x] T024 [P] [US4] `chain_content_hash` in `ci.py`; the selected chain list in `gate.py`.
+- [x] T025 [P] [US4] `claude_code_baseline.py` version 2.
+- [x] T026 [US4] `--tier` on `audit`, `scan`, `ci` (`main.py`) and `analyze-traces`
   (`analyze_traces.py`); the "Possible chains" block in `reports.py`, `html_report.py` and the
   terminal output. T018, T019 and T020 green.
 
 ## Phase 7: golden comparison (after the output split)
 
-- [ ] T027 Run T001 in both parameter sets. List every fixture whose legacy projection changed,
+- [x] T027 Run T001 in both parameter sets. List every fixture whose legacy projection changed,
   with its delta class, in the pull request. Deltas in the classes of `plan.md` wait for the
   owner's sign-off (owner decision 3); typed-mode deltas must name a code-execution tool; any
   other delta is a bug.
