@@ -225,10 +225,16 @@ class ToolChainAnalyzer:
         self._role_overrides = {
             t: tool_roles(t, r) for t, r in (role_overrides or {}).items() if r is not None
         }  # None is no override: the name rules stand and are labelled so
+        self._custom_warning: str | None = None
         if custom_patterns_path is not None:
             custom = ChainPatternRegistry.from_yaml(custom_patterns_path)
             merged = ChainPatternRegistry.default().merge(custom)
             self._patterns = merged.to_dangerous_patterns()
+            if any(p.policy is None for p in custom.patterns):
+                self._custom_warning = (
+                    f"Chain patterns in {custom_patterns_path.name} with no policy are judged "
+                    "on transport alone (spec 182): set policy to disclosure or integrity"
+                )
         else:
             self._patterns = DANGEROUS_PATTERNS
 
@@ -366,6 +372,8 @@ class ToolChainAnalyzer:
 
         evidenced, possible = split_tiers(unique)
         warnings = [*self.graph.warnings]
+        if self._custom_warning:
+            warnings.append(self._custom_warning)
         if not self.graph.tool_inventories:
             warnings.append("Tool inventory coverage unavailable")
         if view.graph.get("provenance_unavailable") and self.graph.tool_inventories:
@@ -1163,10 +1171,11 @@ class ToolChainAnalyzer:
         for tid in tool_ids:
             scope |= nx.descendants(g, tid)
         sub = g.subgraph(scope)
-        if any(len(c) > MAX_CYCLE_LENGTH for c in nx.strongly_connected_components(sub)):
-            self.graph.warnings.append(
-                f"Cycles longer than {MAX_CYCLE_LENGTH} nodes are not enumerated"
-            )
+        warning = f"Cycles longer than {MAX_CYCLE_LENGTH} nodes are not enumerated"
+        if warning not in self.graph.warnings and any(
+            len(c) > MAX_CYCLE_LENGTH for c in nx.strongly_connected_components(sub)
+        ):
+            self.graph.warnings.append(warning)
         try:
             cycles = list(
                 itertools.islice(

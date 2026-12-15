@@ -24,6 +24,11 @@
 #   crypto_wallet        — cryptocurrency and key material chains
 #   claude_code          — Claude Code built-in / MCP tool names (via tool_aliases)
 
+# policy (spec 182): disclosure for the exfiltration class (exfil, leak in the type); integrity
+# when the source reads outside content and the target executes code or acts; absent, the row
+# is judged on transport alone. A finding of a row with a policy is kept only where that policy
+# is violated or possible on the matched tools.
+
 patterns:
   # ── Claude Code ────────────────────────────────────────────────────
   # Keywords come from tool_aliases.canonical_tool_name. Keep this section
