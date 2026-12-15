@@ -452,3 +452,24 @@ def test_tier_roundtrip():
     doc["runs"][0]["results"][-1]["properties"]["tier"] = "invalid"
     with pytest.raises(ValueError):
         campaign_from_sarif(doc)
+
+
+@pytest.mark.unit
+def test_legacy_and_possible_only_lt():
+    chain = _chain(("read", "send"), "critical", "lethal_trifecta")
+    result = _campaign(chains=[chain])
+    legacy = generate_sarif(result)
+    del legacy["runs"][0]["results"][0]["properties"]["tier"]
+    imported = campaign_from_sarif(legacy)
+    assert imported.dangerous_tool_chains == [chain | {"tier": "evidenced"}]
+    assert not imported.possible_tool_chains
+
+    result.dangerous_tool_chains = []
+    result.possible_tool_chains = [chain | {"tier": "possible"}]
+    restored = _round_trip(result)
+    assert restored.possible_tool_chains == result.possible_tool_chains
+    assert not restored.dangerous_tool_chains
+    for tier in ["all", "evidenced"]:
+        assert _comparable(QualityGate().evaluate(result, tier=tier)) == _comparable(
+            QualityGate().evaluate(restored, tier=tier)
+        )
