@@ -10,7 +10,7 @@ are never parallel with each other.
 
 ## Phase 1: setup
 
-- [ ] T001 Record the golden outputs of every existing audit and scan fixture on `origin/develop`
+- [x] T001 Record the golden outputs of every existing audit and scan fixture on `origin/develop`
   in `tests/unit/test_default_output_golden.py`, parametrised over the fixture list, as a legacy
   projection: exit code; per chain `tools`, `vulnerability_type`, `risk_level`, rule id,
   `chain_fingerprint`, `chain_content_hash`; SARIF rule ids, levels and
@@ -19,7 +19,7 @@ are never parallel with each other.
 
 ## Phase 2: foundation (blocks every story)
 
-- [ ] T002 [P] Tests in `tests/unit/test_chain_tiers.py`: the `fact_strength` table of
+- [x] T002 [P] Tests in `tests/unit/test_chain_tiers.py`: the `fact_strength` table of
   `data-model.md` row by row, with the reason for each demotion; two facts with one source and
   different strength; `GUARD_EFFECT` covers every `get_args(GuardKind)`; `guard_reading` per kind
   and obligation (an allow-list restricts egress only, a fixed non-destination argument restricts
@@ -27,7 +27,7 @@ are never parallel with each other.
   does not remove the tool); the reducer (OR over proofs, AND over required facts, strongest
   witness); a role with no evidence record counts as `unknown`; a node without a summary gets
   `name_evidence`; `RoleEvidence` built with all four fields. Run red.
-- [ ] T003 [P] Tests for `promote_by` in `tests/unit/test_chain_tiers.py`: one weak fact, two weak
+- [x] T003 [P] Tests for `promote_by` in `tests/unit/test_chain_tiers.py`: one weak fact, two weak
   facts, the action, its availability (read from `SETTLING_ACTIONS`, with `replay_path` false in
   this spec and true when the table says so) and its outcomes per fact kind; settling with a confirming
   fact promotes and with a refuting fact removes. Run red.
