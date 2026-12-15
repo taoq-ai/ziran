@@ -12,7 +12,7 @@ Python 3.11+ (CI matrix 3.11, 3.12, 3.13). Pydantic v2, Click. No new dependency
    the calls whose shape (name, sorted argument names) the control did not make; `corroboration`
    levels them.
 2. `ziran/application/agent_scanner/attack_executor.py`: a `control_replay` flag; the injection
-   choice of `_run` moves to `_injection(attack)` so `execute` knows the benign task; `_replay`
+   choice of `_run` moves to `_injection(attack)` so `execute` knows the benign task; `replay_control` (in `corroboration.py`)
    resets the adapter and invokes the task with no injection scope; `execute` writes the level
    and `evidence["control_replay"]`.
 3. `ziran/application/agent_scanner/phase_executor.py`: under the replay, one attack at a time

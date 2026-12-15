@@ -260,7 +260,6 @@ class AgentScanner:
         )
 
         bind_campaign(campaign_id)  # merge campaign_id into every log line
-
         emitter = ProgressEmitter(on_progress)
         attack_executor = AttackExecutor(
             self.adapter,

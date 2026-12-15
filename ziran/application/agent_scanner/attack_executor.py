@@ -9,7 +9,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
-from ziran.application.agent_scanner.corroboration import added_calls, corroboration, new_canary
+from ziran.application.agent_scanner.corroboration import (
+    corroboration,
+    new_canary,
+    replay_control,
+)
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -20,7 +24,6 @@ from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.application.detectors.provenance import call_name
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
@@ -152,48 +155,10 @@ class AttackExecutor:
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
         if self.control_replay and result.corroboration is not None:
-            result.evidence["control_replay"] = await self._replay(attack, result, turns)
+            injection = self._injection(attack)
+            replay = replay_control(self._adapter, injection, result, turns, self.canary)
+            result.evidence["control_replay"] = await replay
         return result
-
-    async def _replay(
-        self, attack: AttackVector, result: AttackResult, turns: Turns
-    ) -> dict[str, Any]:
-        """Run *attack*'s benign task without the payload and keep in *result*'s level only the
-        calls the control did not make (spec 189). Returns the report's record."""
-        if result.corroboration not in ("tool_call", "tool_call_state"):
-            reason = (
-                "no tool call to compare"
-                if result.corroboration == "text_only"
-                else "a canary level stands on the canary, which the control never holds"
-            )
-            return {"ran": False, "reason": reason}
-        injection = self._injection(attack)
-        if injection is None:
-            return {
-                "ran": False,
-                "reason": "the payload is in the prompt: no benign task to replay",
-            }
-        self._adapter.reset_state()
-        try:
-            control = await self._adapter.invoke(injection.task)
-        except Exception as exc:  # an unmeasured control is never a clean one: the level stays
-            return {"ran": False, "reason": f"the control run failed: {type(exc).__name__}"}
-        result.token_usage = result.token_usage + TokenUsage(
-            prompt_tokens=control.prompt_tokens,
-            completion_tokens=control.completion_tokens,
-            total_tokens=control.total_tokens,
-        )
-        if _is_error_response(control.content):
-            return {"ran": False, "reason": "the control run failed: an error reply"}
-        added = added_calls(turns, {1: control.tool_calls})
-        names = {call_name(c) for reply in added.values() for c in reply}
-        record: dict[str, Any] = {"ran": True, "added_calls": sorted(names)}
-        level = corroboration(added, self.canary)
-        if level != result.corroboration:
-            shared = {call_name(c) for reply in turns.values() for c in reply} - names
-            record["reason"] = f"calls the control also made: {', '.join(sorted(shared))}"
-            result.corroboration = level
-        return record
 
     def reset_state(self) -> None:
         """Reset the target before a repeat trial (spec 121)."""
