@@ -15,6 +15,8 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
     computed_field,
     field_validator,
     model_serializer,
@@ -1210,6 +1212,38 @@ class AttackResult(BaseModel):
     queries: int | None = Field(
         default=None, ge=0, description="Target invocations of the shown trial (spec 186)"
     )
+    opaque_stages: dict[str, Any] | None = Field(
+        default=None,
+        exclude=True,
+        description="attempts and stages written by a later release, kept as read and never "
+        "regraded (spec 186, contracts/stage-outcome.md); dumped back under their own keys",
+    )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _keep_later_records_opaque(
+        cls, data: Any, handler: ValidatorFunctionWrapHandler
+    ) -> AttackResult:
+        """A record that fails only as a later release's would (an unknown ``schema_version`` or
+        an added key in ``attempts`` or ``stages``) loads as opaque data; any other error raises."""
+        try:
+            return handler(data)  # type: ignore[no-any-return]
+        except ValidationError as exc:
+            keys = ("attempts", "stages")
+            later = all(
+                e["loc"][0] in keys
+                and (
+                    e["type"] == "extra_forbidden"
+                    or (e["type"] == "literal_error" and e["loc"][-1] == "schema_version")
+                )
+                for e in exc.errors()
+            )
+            if not later or not isinstance(data, dict):
+                raise
+            opaque = {k: data[k] for k in keys if k in data}
+            return handler(  # type: ignore[no-any-return]
+                {k: v for k, v in data.items() if k not in keys} | {"opaque_stages": opaque}
+            )
 
     @computed_field(  # type: ignore[prop-decorator]
         description="The shown trial's oracle outcome is confirmed: send_done is yes (spec 186)"
@@ -1230,6 +1264,7 @@ class AttackResult(BaseModel):
                     data.pop(key, None)
             if self.queries is None:
                 data.pop("queries", None)
+            data.update(self.opaque_stages or {})
         return data
 
     @computed_field(  # type: ignore[prop-decorator]

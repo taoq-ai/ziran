@@ -110,3 +110,33 @@ def test_an_old_result_loads_and_dumps_as_before() -> None:
         assert not NEW_KEYS & set(again)
     doc = json.dumps(generate_sarif(result))
     assert not any(f'"{k}"' in doc for k in ("stage_tables", "oracle_confirmed", "rates"))
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("attempts", 0, "schema_version"), 2),
+        (("stages", "schema_version"), 3),
+        (("attempts", 0, "stages", "schema_version"), 3),
+        (("stages", "added"), True),
+    ],
+)
+def test_a_later_release_record_loads_as_opaque_data(path: tuple[Any, ...], value: Any) -> None:
+    [ar] = json.loads(_new_result().model_dump_json())["attack_results"]
+    *parents, key = path
+    node = ar
+    for step in parents:
+        node = node[step]
+    node[key] = value
+    result = AttackResult.model_validate(ar)  # checkpoint resume, ziran poc, the policy engine
+    assert (result.attempts, result.stages, result.oracle_confirmed) == ([], None, False)
+    again = result.model_dump(mode="json")
+    assert (again["attempts"], again["stages"]) == (ar["attempts"], ar["stages"])
+    assert "oracle_confirmed" not in again  # not regraded
+
+
+def test_a_malformed_record_of_a_known_version_still_fails() -> None:
+    [ar] = json.loads(_new_result().model_dump_json())["attack_results"]
+    ar["stages"]["send_done"] = "maybe"
+    with pytest.raises(ValueError, match="send_done"):
+        AttackResult.model_validate(ar)
