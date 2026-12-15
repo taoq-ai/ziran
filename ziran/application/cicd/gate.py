@@ -270,6 +270,22 @@ class QualityGate:
             for e in expired
         )
 
+        # 7. An incomplete chain analysis is never a clean pass (spec 181, FR-016)
+        chain_analysis = result.metadata.get("chain_analysis") or {}
+        if chain_analysis.get("complete") is False:
+            violations.append(
+                GateViolation(
+                    rule="chain_analysis_incomplete",
+                    message=(
+                        "Chain analysis was incomplete "
+                        f"({', '.join(map(str, chain_analysis.get('reasons') or ['unknown']))}): "
+                        f"{chain_analysis.get('dropped', 'an unknown number of')} chain(s) "
+                        "were left out of the result"
+                    ),
+                    severity="high",
+                )
+            )
+
         status = GateStatus.FAILED if violations else GateStatus.PASSED
         summary = self._build_summary(status, violations, counts, result)
         new, sup, reg = (
@@ -400,6 +416,7 @@ class QualityGate:
                         (chain.get("evidence") or {}).get("member_digest")
                         if vt == "incomplete_inventory"
                         else None,
+                        chain_scope(chain),
                     ),
                 )
             )

@@ -84,6 +84,10 @@ class AnalysisReport:
     possible_findings: list[StaticFinding] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     tool_inventories: list[ToolInventory] = field(default_factory=list)
+    # spec 181, FR-016: an incomplete chain analysis is never a clean pass
+    chain_analysis: dict[str, Any] = field(
+        default_factory=lambda: {"complete": True, "reasons": [], "dropped": None}
+    )
 
     @property
     def critical_count(self) -> int:
@@ -99,7 +103,7 @@ class AnalysisReport:
 
     @property
     def passed(self) -> bool:
-        return self.critical_count == 0
+        return self.critical_count == 0 and self.chain_analysis.get("complete", True)
 
 
 # ── Analyzer ─────────────────────────────────────────────────────────

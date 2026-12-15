@@ -289,3 +289,29 @@ def test_explicit_wildcard_reason() -> None:
     from ziran.application.static_analysis.claude_code_audit import agent_inventory
 
     assert agent_inventory(_agent("a", "*")).reason_code == "wildcard"
+
+
+@pytest.mark.unit
+def test_incomplete_chain_analysis_in_the_audit_report_and_v2_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 181, FR-016: the status is in the report, fails it and is kept in the baseline."""
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    scan = _scan(_agent("builder", BUILDER_TOOLS), _agent("researcher", RESEARCHER_TOOLS))
+    report = audit_claude_code(scan)
+    assert report.chain_analysis == {"complete": True, "reasons": [], "dropped": None}
+    assert (
+        "chain_analysis"
+        not in build_baseline(scan, tier="all").model_dump(exclude_none=True)["agents"]["builder"]
+    )
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 1)
+    report = audit_claude_code(scan)
+    assert report.chain_analysis["complete"] is False
+    assert report.chain_analysis["reasons"] == ["endpoint_cap"]
+    assert report.chain_analysis["dropped"] >= 2
+    assert not report.passed
+    assert any(w.startswith("Chain analysis incomplete") for w in report.warnings)
+    baseline = build_baseline(scan, tier="all")
+    assert baseline.agents["builder"].chain_analysis["complete"] is False
+    assert type(baseline).model_validate_json(baseline.model_dump_json()) == baseline

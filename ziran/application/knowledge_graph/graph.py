@@ -100,7 +100,7 @@ class AttackKnowledgeGraph:
         self._flow_observations: tuple[FlowObservation, ...] = ()
         self._context_sets: tuple[tuple[str, ...], ...] = ()
         # Set by the chain analyzer at the start of each analysis (spec 181, FR-016).
-        self.chain_analysis: dict[str, Any] = {"complete": True, "reasons": []}
+        self.chain_analysis: dict[str, Any] = {"complete": True, "reasons": [], "dropped": None}
         self.warnings: list[str] = []  # analysis a scan skipped; the result and reports show it
         # tool id -> lethal trifecta legs, from .ziran/detectors.yaml (spec 088)
         self.trifecta_roles: dict[str, frozenset[str]] = {}

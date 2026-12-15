@@ -55,10 +55,20 @@ def attack_content_hash(severity: str, category: str) -> str:
 
 
 def chain_content_hash(
-    tools: Sequence[str], risk_level: str, tier: str = "evidenced", member_digest: str | None = None
+    tools: Sequence[str],
+    risk_level: str,
+    tier: str = "evidenced",
+    member_digest: str | None = None,
+    scope: str = "",
 ) -> str:
-    """Material content of a chain finding: tools in recorded order and risk level."""
+    """Material content of a chain finding: tools in recorded order and risk level.
+
+    A chain with an owner scope (spec 181) adds it, so a chain in the default scope keeps
+    today's hash and suppressions written before the scope existed still match.
+    """
     payload: dict[str, object] = {"risk_level": risk_level, "tools": list(tools)}
+    if scope:
+        payload["scope"] = scope
     if tier == "possible":
         payload["tier"] = tier
         if member_digest is not None:

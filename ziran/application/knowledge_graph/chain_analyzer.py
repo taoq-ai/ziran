@@ -15,7 +15,7 @@ import contextlib
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any
 
@@ -107,11 +107,29 @@ _CHAIN_TYPE_MULTIPLIERS: dict[str, float] = {
 }
 
 
+COMPLETE: dict[str, Any] = {"complete": True, "reasons": [], "dropped": None}
+
+
+def merge_status(statuses: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """One status for several analyses: incomplete if any is, reasons united, drops summed."""
+    rows = [s for s in statuses if not s.get("complete", True)]
+    if not rows:
+        return {**COMPLETE, "reasons": []}
+    drops = [r.get("dropped") for r in rows]
+    return {
+        "complete": False,
+        "reasons": sorted({str(x) for r in rows for x in r.get("reasons") or ()}),
+        "dropped": None if None in drops else sum(drops),
+    }
+
+
 @dataclass
 class ChainAnalysis:
     evidenced: list[DangerousChain]
     possible: list[DangerousChain]
     warnings: list[str]
+    # FR-016 of spec 181: whether the search saw every endpoint, as graph.chain_analysis
+    status: dict[str, Any] = field(default_factory=lambda: dict(COMPLETE), kw_only=True)
 
 
 def best_witnesses(chains: list[DangerousChain]) -> list[DangerousChain]:
@@ -210,7 +228,7 @@ class ToolChainAnalyzer:
         co_resident = self.graph.has_co_resident_tools()
         if include_cycles is None:
             include_cycles = not co_resident
-        self.graph.chain_analysis = {"complete": True, "reasons": [], "dropped": None}
+        self.graph.chain_analysis = {**COMPLETE, "reasons": []}
         chains: list[DangerousChain] = []
         _chain_span = _tracer.start_span("ziran.chain_analysis")
 
@@ -317,7 +335,7 @@ class ToolChainAnalyzer:
                 f"Chain analysis incomplete ({', '.join(self.graph.chain_analysis['reasons'])}): "
                 f"{self.graph.chain_analysis['dropped']} findings left out"
             )
-        return ChainAnalysis(evidenced, possible, warnings)
+        return ChainAnalysis(evidenced, possible, warnings, status=dict(self.graph.chain_analysis))
 
     def _pattern_facts(
         self,

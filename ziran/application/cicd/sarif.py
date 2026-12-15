@@ -31,7 +31,7 @@ from ziran.domain.entities.attack import (
     OWASP_LLM_DESCRIPTIONS,
     OwaspLlmCategory,
 )
-from ziran.domain.entities.capability import BlastRadius
+from ziran.domain.entities.capability import BlastRadius, chain_scope
 from ziran.domain.entities.compliance import checked_ids
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, overrides
 from ziran.domain.entities.goal import goal_rows
@@ -42,7 +42,7 @@ from ziran.domain.entities.phase import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from ziran.application.static_analysis.analyzer import StaticFinding
     from ziran.domain.entities.ci import GateResult
@@ -194,7 +194,7 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY)
+    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY, "chain_analysis")  # spec 181
     return {
         "schema": _GATE_SCHEMA,
         "attack_count": len(result.attack_results),
@@ -220,6 +220,7 @@ CHAIN_KEYS = (
     "possible_sources",
     "possible_sinks",
     "members_truncated",
+    "scope",
 )
 
 
@@ -278,7 +279,10 @@ def _chain_result(
         }
     # code scanning merges results of one rule at one location unless their fingerprints differ;
     # tools keep their order: a chain is a path, so a -> b and b -> a are two chains
-    key = json.dumps([vt, evidence.get("agent"), tools], default=str)
+    material: list[Any] = [vt, evidence.get("agent"), tools]
+    if scope := chain_scope(chain):  # spec 181: only a scoped chain changes its fingerprint
+        material.append(scope)
+    key = json.dumps(material, default=str)
     return {
         "ruleId": rule_id,
         "level": _SEVERITY_TO_SARIF[risk],
@@ -330,12 +334,15 @@ def _trifecta_rule(rule_id: str = LT001, name: str = TRIFECTA) -> dict[str, Any]
     }
 
 
-def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
+def generate_audit_sarif(
+    findings: Sequence[StaticFinding], chain_analysis: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document for ``ziran audit`` rows.
 
     One result per finding in report order; one rule per distinct
     ``check_id`` (first-seen order) carrying the highest severity seen.
-    ``StaticFinding.context`` is never read.
+    ``StaticFinding.context`` is never read. An incomplete *chain_analysis* (spec 181) is
+    written to the run properties.
     """
     rules: dict[str, dict[str, Any]] = {}
     top: dict[str, str] = {}
@@ -389,6 +396,10 @@ def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
     for check_id, rule in rules.items():
         rule["defaultConfiguration"] = {"level": _SEVERITY_TO_SARIF[top[check_id]]}
         rule["properties"] = {"security-severity": _SECURITY_SEVERITY[top[check_id]]}
+    if chain_analysis is not None and not chain_analysis.get("complete", True):
+        return _sarif_document(
+            list(rules.values()), results, {"chain_analysis": dict(chain_analysis)}
+        )
     return _sarif_document(list(rules.values()), results)
 
 

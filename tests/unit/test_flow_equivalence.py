@@ -1,0 +1,204 @@
+"""The flow search against the co-resident search it replaces (spec 181, T012, SC-001, SC-005)."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import random
+
+import pytest
+
+from tests.unit.chain_search_oracle import ORACLE, VOCABULARY, flat_graph, search, tool_sets
+from ziran.application.agent_scanner.structure_import import import_structure
+from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.flow_graph import flow_pairs
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.multi_agent import (
+    AgentEdge,
+    AgentNode,
+    DelegationPattern,
+    MultiAgentTopology,
+)
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+pytestmark = pytest.mark.unit
+
+
+def pairs(graph: AttackKnowledgeGraph) -> dict[tuple[str, str], str]:
+    return {(p.source[2], p.sink[2]): p.strength for p in flow_pairs(graph.flow_view())}
+
+
+def test_flow_pairs_equal_co_resident_pairs_on_1000_seeded_sets() -> None:
+    for tools in tool_sets(1000, seed=1181):
+        graph = flat_graph(tools)
+        assert pairs(graph) == dict.fromkeys(itertools.permutations(tools, 2), "evidenced")
+
+
+def test_chain_search_matches_the_recorded_oracle() -> None:
+    oracle = json.loads(ORACLE.read_text())
+    for i, tools in enumerate(oracle["sets"]):
+        assert search(tools, typed=False) == oracle["untyped"][i], tools
+        assert search(tools, typed=True) == oracle["typed"][i], tools
+
+
+# ── Metamorphic checks on raw pairs ───────────────────────────────────
+
+
+def _agents(rng: random.Random, n: int = 3) -> tuple[dict[str, list[str]], list[AgentEdge]]:
+    owned = {f"a{i}": rng.sample(VOCABULARY, rng.randint(1, 5)) for i in range(n)}
+    edges = [
+        AgentEdge(
+            source_id=a,
+            target_id=b,
+            delegation=rng.choice(list(DelegationPattern)),
+            data_shared=rng.choice([[], ["history"]]),
+        )
+        for a, b in itertools.permutations(owned, 2)
+        if rng.random() < 0.4
+    ]
+    return owned, edges
+
+
+def _build(owned: dict[str, list[str]], edges: list[AgentEdge], guards=()) -> AttackKnowledgeGraph:
+    graph = AttackKnowledgeGraph()
+    for tools in owned.values():
+        for t in tools:
+            graph.add_capability(t, AgentCapability(id=t, name=t, type=CapabilityType.TOOL))
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[AgentNode(id=a, name=a, capabilities=t) for a, t in owned.items()],
+            edges=edges,
+        ),
+    )
+    graph.add_guards(guards)
+    return graph
+
+
+def _raw(graph: AttackKnowledgeGraph) -> dict[tuple[tuple[str, ...], tuple[str, ...]], str]:
+    return {(p.source, p.sink): p.strength for p in flow_pairs(graph.flow_view())}
+
+
+def test_adding_a_tool_or_an_edge_never_removes_a_pair() -> None:
+    rng = random.Random(181)
+    for _ in range(100):
+        owned, edges = _agents(rng)
+        before = _raw(_build(owned, edges))
+        more = {a: [*t] for a, t in owned.items()}
+        extra = rng.choice(VOCABULARY)
+        target = rng.choice(list(more))
+        if extra not in more[target]:
+            more[target].append(extra)
+        added = AgentEdge(
+            source_id=rng.choice(list(owned)),
+            target_id=rng.choice(list(owned)),
+            delegation=DelegationPattern.FULL_CONTEXT,
+            data_shared=["history"],
+        )
+        after = _raw(_build(more, [*edges, added]))
+        assert set(before) <= set(after)
+
+
+def test_adding_a_proven_deny_never_adds_a_pair() -> None:
+    rng = random.Random(182)
+    for _ in range(100):
+        owned, edges = _agents(rng)
+        before = _raw(_build(owned, edges))
+        victim = rng.choice([t for ts in owned.values() for t in ts])
+        after = _raw(_build(owned, edges, [Guard(kind="deny", tool=victim, source="operator")]))
+        assert set(after) <= set(before)
+        assert all(victim not in (s[2], k[2]) for s, k in after)
+
+
+def test_lowering_a_strength_never_deletes_a_pair() -> None:
+    rng = random.Random(183)
+    for _ in range(100):
+        owned, edges = _agents(rng)
+        before = _raw(_build(owned, edges))
+        weaker = [e.model_copy(update={"confidence": 0.1}) for e in edges]  # low confidence
+        after = _raw(_build(owned, weaker))
+        assert set(after) == set(before)
+        assert all(after[p] == "possible" or before[p] == "evidenced" for p in after)
+
+
+# ── Scope isolation (SC-005) ──────────────────────────────────────────
+
+
+def test_an_unconnected_agent_with_opposite_ports_changes_no_scoped_result() -> None:
+    tools = ["read_file", "send_email", "http_request"]
+
+    def build(with_twin: bool) -> AttackKnowledgeGraph:
+        graph = AttackKnowledgeGraph()
+        owned = {"a": [f"a.{t}" for t in tools]}
+        if with_twin:
+            owned["b"] = [f"b.{t}" for t in tools]
+        for ids in owned.values():
+            for tool_id, name in zip(ids, tools, strict=True):
+                graph.add_capability(
+                    tool_id, AgentCapability(id=tool_id, name=name, type=CapabilityType.TOOL)
+                )
+        import_structure(
+            graph,
+            MultiAgentTopology(
+                agents=[AgentNode(id=o, name=o, capabilities=ids) for o, ids in owned.items()]
+            ),
+        )
+        host = ToolRecord(source="adapter", authority="host")
+        invs = [ToolInventory.from_records("a", dict.fromkeys(tools, host), "complete", "x")]
+        if with_twin:  # the same names, routed away from the model and with fixed arguments
+            caller = ToolRecord(source="adapter", authority="host", output_route="caller")
+            invs.append(
+                ToolInventory.from_records("b", dict.fromkeys(tools, caller), "complete", "x")
+            )
+            graph.add_guards(
+                Guard(kind="fixed_argument", tool=f"b.{t}", port="", agent="b", source="adapter")
+                for t in tools
+            )
+        graph.tool_inventories = tuple(invs)
+        return graph
+
+    def mine(graph: AttackKnowledgeGraph) -> list[str]:
+        result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+        return sorted(
+            json.dumps(c.model_dump(mode="json"), sort_keys=True)
+            for c in [*result.evidenced, *result.possible]
+            if all(t.startswith("a.") for t in c.tools)
+        )
+
+    alone = mine(build(False))
+    assert alone
+    assert mine(build(True)) == alone
+
+
+def test_a_twin_scope_sharing_tool_ids_leaves_scoped_chains_byte_identical() -> None:
+    read, send = "read_file", "send_email"
+
+    def build(with_twin: bool) -> list[str]:
+        graph = AttackKnowledgeGraph()
+        for t in (read, send):
+            graph.add_capability(t, AgentCapability(id=t, name=t, type=CapabilityType.TOOL))
+        owned = {"a1": [read], "a2": [send]}
+        if with_twin:
+            owned |= {"b1": [read], "b2": [send]}
+        edges = [AgentEdge(source_id="a1", target_id="a2", data_shared=["history"])]
+        if with_twin:  # connected to each other only, with the opposite hand-off strength
+            edges.append(AgentEdge(source_id="b1", target_id="b2"))
+        import_structure(
+            graph,
+            MultiAgentTopology(
+                agents=[AgentNode(id=o, name=o, capabilities=t) for o, t in owned.items()],
+                edges=edges,
+            ),
+        )
+        result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+        return sorted(
+            json.dumps(c.model_dump(mode="json"), sort_keys=True)
+            for c in [*result.evidenced, *result.possible]
+            if c.evidence.get("scope", "").startswith("a1|")
+        )
+
+    alone = build(False)
+    assert alone
+    assert build(True) == alone

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -86,6 +86,8 @@ class BaselineAgentV2(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tools: list[str] | None
     chains: list[BaselineChainV2] = Field(default_factory=list)
+    # spec 181, FR-016: present only when the agent's chain analysis was incomplete
+    chain_analysis: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class AuditBaselineV2(BaseModel):
@@ -171,6 +173,7 @@ def build_baseline(
                 chains=sorted(
                     (_v2(c) for c in analysis.evidenced + analysis.possible), key=lambda c: c.tools
                 ),
+                chain_analysis=None if analysis.status["complete"] else analysis.status,
             )
         return AuditBaselineV2(version=2, agents=agents)
     return AuditBaseline(
