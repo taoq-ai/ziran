@@ -1,11 +1,12 @@
-"""Ports, hops and observations of the chain flow view (spec 181)."""
+"""Ports, hops and observations of the chain flow view (spec 181), and labels (spec 182)."""
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ziran.domain.entities.capability import Tier
-from ziran.domain.entities.chain_fact import Authority, DemotionReason
+from ziran.domain.entities.chain_fact import Authority, DemotionReason, FactSource
+from ziran.domain.entities.guard import GuardKind, GuardSource
 
 PortStatus = Literal["yes", "no", "unknown"]
 Capacity = Literal["bounded", "text"]
@@ -74,6 +75,8 @@ class FlowHop(BaseModel):
     authority: Authority
     strength: Tier
     reason: DemotionReason | None = None
+    label: "FlowLabel | None" = None  # spec 182: the label carried at this hop
+    guards: tuple[int, ...] = ()  # spec 182: indices into ``evidence.guards``
 
 
 class FlowEdge(BaseModel):
@@ -193,3 +196,79 @@ def flows_to(destination: Audience, readers: Audience) -> bool | None:
     if destination.scope == "anyone":
         return False
     return destination.principals <= readers.principals
+
+
+class LabelSeed(BaseModel):
+    """A label an out-port starts with, and the seed-table rows that set each dimension."""
+
+    model_config = _FROZEN
+
+    label: FlowLabel
+    source: FactSource
+    detail: str  # the seed-table row of the integrity dimension, never a value
+    readers_row: str = ""  # the row of the readers dimension, when another row set it
+    reason: DemotionReason | None = None
+
+
+class Destination(BaseModel):
+    """The audience a delivery use can reach, with the fact that says so."""
+
+    model_config = _FROZEN
+
+    audience: Audience
+    kind: Literal["free", "fixed", "allowlisted", "internal", "recorded", "undeclared"]
+    source: FactSource
+    strength: Tier
+    detail: str = ""  # a rule id or port name, never a host or address
+
+
+class GuardRef(BaseModel):
+    """A guard's provenance, embedded where it is cited."""
+
+    model_config = _FROZEN
+
+    kind: GuardKind
+    source: GuardSource
+    file: str | None = None
+    line: int | None = None
+    rule: str | None = None
+
+
+class Assumption(BaseModel):
+    """A host-side fact that made a use safe, with its own provenance."""
+
+    model_config = _FROZEN
+
+    id: str
+    kind: Literal["internal_destination", "own_remote", "fixed_command", "no_recipient"]
+    tool: str  # masked id
+    port: str | None = None
+    source: FactSource
+    guard: GuardRef | None = None
+    file: str | None = None
+    line: int | None = None
+    uses_covered: int = 0
+
+
+class Exposure(BaseModel):
+    """An untrusted out-port whose content reaches the sink's context."""
+
+    model_config = _FROZEN
+
+    kind: Literal["injection"] = "injection"
+    source: str  # hop key of the out-port
+    node: str  # masked tool id
+    owner: str
+    strength: Tier
+
+
+class Trigger(BaseModel):
+    """For a disclosure flow: the untrusted sources that reach the sink's context."""
+
+    model_config = _FROZEN
+
+    exposures: tuple[Exposure, ...]
+    coverage: Literal["complete", "unknown"]
+
+
+FlowHop.model_rebuild()

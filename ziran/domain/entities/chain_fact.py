@@ -24,7 +24,9 @@ FactSource = Literal[
     "loop_default",
     "observed_call",
 ]
-FactKind = Literal["role", "leg", "guard", "inventory", "port", "handoff", "state"]
+FactKind = Literal[
+    "role", "leg", "guard", "inventory", "port", "handoff", "state", "label", "destination"
+]
 Authority = Literal["host", "supplier"]
 DemotionReason = Literal[
     "fallback_role",
@@ -43,9 +45,18 @@ DemotionReason = Literal[
     "unknown_handoff",
     "low_confidence_edge",
     "inferred_sharing",
+    "unknown_provenance",
+    "workspace_may_hold_untrusted",
+    "store_may_hold_untrusted",
+    "unknown_audience",
+    "allowlisted_destination",
+    "destination_conflict",
+    "bounded_channel",
+    "fixed_prefix_residual",
 ]
-#: Port, hand-off and state facts carry their reason: the builder that read the fact knows it.
-_FLOW_KINDS = frozenset({"port", "handoff", "state"})
+#: Port, hand-off, state, label and destination facts carry their reason: the builder that read
+#: the fact knows it.
+_FLOW_KINDS = frozenset({"port", "handoff", "state", "label", "destination"})
 
 
 class ChainFact(BaseModel):

@@ -603,7 +603,9 @@ class ToolChainAnalyzer:
         )
         chain.evidence = {
             "flow_version": 1,
-            "flow": [to_hop(step).model_dump(mode="json") for step in steps],
+            "flow": [
+                to_hop(step).model_dump(mode="json", exclude={"label", "guards"}) for step in steps
+            ],
             "sink_ports": [_sink_port(p) for p in view.nodes[sink]["ports"].inputs],
             "observed": observed_summary(steps),
             "_owners": (source[1], sink[1]),

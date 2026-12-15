@@ -95,3 +95,48 @@ def test_strength_per_dimension() -> None:
 )
 def test_flows_to(destination: Audience, readers: Audience, expected: bool | None) -> None:
     assert flows_to(destination, readers) is expected
+
+
+def test_a_hop_carries_an_optional_label_and_guard_indices() -> None:
+    from ziran.domain.entities.chain_flow import Destination, FlowHop, LabelSeed, Trigger
+
+    hop = FlowHop(
+        key="out/a/t/result",
+        kind="out_port",
+        node="t",
+        owner="a",
+        status="yes",
+        capacity="text",
+        source="schema",
+        authority="host",
+        strength="evidenced",
+        label=FlowLabel(integrity="untrusted", readers=USER),
+        guards=(0,),
+    )
+    dumped = hop.model_dump(mode="json")
+    assert dumped["label"]["readers"] == {"scope": "principals", "principals": ["user"]}
+    assert dumped["guards"] == [0]
+    seed = LabelSeed(label=NEUTRAL, source="alias_table", detail="workspace")
+    assert seed.readers_row == ""
+    assert Destination(audience=ANYONE, kind="free", source="schema", strength="evidenced")
+    assert Trigger(exposures=(), coverage="unknown").exposures == ()
+
+
+def test_label_and_destination_facts_keep_their_reason() -> None:
+    from ziran.domain.entities.chain_fact import ChainFact
+
+    fact = ChainFact(
+        kind="destination",
+        subject="t",
+        claim="allowlisted",
+        source="guard",
+        authority="host",
+        reason="allowlisted_destination",
+    )
+    assert (fact.strength, fact.reason) == ("possible", "allowlisted_destination")
+    assert (
+        ChainFact(
+            kind="label", subject="t", claim="x", source="override", authority="host"
+        ).strength
+        == "evidenced"
+    )
