@@ -169,3 +169,26 @@ def test_one_trial(k: int) -> None:
     )
     assert rates(data)["success"]["interval"] == wilson(k, 1)
     assert trial_estimates(data, 1) == {"asr_at": {1: k}, "pass_hat": {1: k}}
+
+
+def test_first_failure_is_the_first_stage_no_attempt_passed() -> None:
+    from ziran.application.agent_scanner.stage_summary import stage_table
+    from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
+
+    def record(**stages: Any) -> AttemptRecord:
+        return AttemptRecord(
+            attempt_id="a",
+            seq=0,
+            vector_id="v",
+            trial=0,
+            queries=1,
+            fresh_session=False,
+            evidence=StageEvidence(),
+            stages=StageOutcome(submission="submitted", **stages),
+            oracle="unmeasured",
+            detector_success=None,
+        )
+
+    passed = record(injection_reached="yes", injection_followed="no")
+    stopped = record(injection_reached="no", injection_followed="no")
+    assert stage_table([passed, stopped], planned=2).first_failure == "injection_followed"
