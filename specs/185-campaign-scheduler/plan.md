@@ -1,0 +1,117 @@
+# Implementation Plan: spec 185, campaign scheduler
+
+**Branch**: `feat/185-campaign-scheduler` | **Date**: 2026-12-15 | **Spec**: [spec.md](spec.md)
+
+## Summary
+
+Extend `replan` with two opt-in policies that score chains from Beta posteriors over spec 186's
+per-attempt outcomes, add rungs of existing vectors per chain, add an admission check with six
+stop reasons and a query cap that counts outstanding work, and report every chain without a
+success with its attempts, queries, attacker and, where its attempts form a valid stream, an
+upper bound that holds under adaptive stopping.
+
+## Technical context
+
+**Language/Version**: Python 3.11 to 3.13
+**Primary dependencies**: none new (`random.Random.betavariate`, spec 186's `stats.py`)
+**Storage**: the scheduler record in the checkpoint and the result metadata (flags, seed, prior
+digest, phase occurrence, open reservations); counts are recomputed from attempt records
+**Testing**: pytest; a seeded paired simulation as a unit test against the real planner;
+`benchmarks/chain_schedule.py` for the larger suite
+**Constraints**: default behaviour unchanged; no vector, prompt, profile or budget default changes
+
+## Constitution check
+
+| Principle | How the plan meets it |
+|---|---|
+| I. Hexagonal | planner and admission logic in application; new fields on domain entities; flags in the CLI |
+| II. Type safety | `Literal` policies, stop reasons and bound reasons; Pydantic fields |
+| III. Tests | simulation, stop-rule, cap and resume tests written first and failing; default-off equality with today |
+| IV. Async-first | per-chain `asyncio.Lock` for admission; an adapter lock for bound-eligible attempts; no blocking call added |
+| V. Extensibility | no new vector code path; rungs bind YAML library vectors |
+| VI. Simplicity | counts recomputed from records; one small scheduler record in the checkpoint; two policies differ by one expression |
+
+No violations.
+
+## Modules by path
+
+| Path | Change |
+|---|---|
+| `ziran/domain/entities/capability.py` | `ChainAttempt` additions, omitted from the dump when unset |
+| `ziran/domain/entities/phase.py` | `ChainRank` additions; `ChainTarget.rungs` (vector ids per rung); `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
+| `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; stop reasons; the bound stream and the bound in `attempts`; `status` computed as today |
+| `ziran/application/agent_scanner/chain_targeting.py` | `plan` binds attacker-tactic library vectors of the chain's family through `_render` and attaches a `CanaryEgressGoal` on the sink itself; records unavailable rungs; reads `evidence.trigger.exposures` and `coverage` |
+| `ziran/application/agent_scanner/phase_executor.py` | passes policy, seed and phase occurrence to `replan`; holds the chain lock, asks `should_run`, writes the reservation before rungs 2 to 4; one expensive vector per chain at a time; under `--stop-below`, an adapter lock, a reset and no cache for bound-eligible attempts; records declined vectors as `skipped` |
+| `ziran/application/agent_scanner/trials.py` | under a non-legacy policy, trials of a chain-aimed vector run in sequence with `should_run` between them, each after a reset (today the first trial is not reset, `trials.py:66`), with the cache lookup off |
+| `ziran/application/agent_scanner/checkpoint.py` | `CampaignCheckpoint.scheduler`; `load_resume_state` returns it and refuses a mismatch |
+| `ziran/application/agent_scanner/scanner.py`, `result_builder.py` | carry the scheduler settings; write `metadata["scheduler"]`; keep targets of both tiers |
+| `ziran/application/cicd/sarif.py` | chain properties and run property `scheduler`, through spec 186's projection |
+| `ziran/interfaces/cli/main.py`, `reports.py`, `html_report.py` | the four flags, the plan preview, the "survived" lines, the three facts per chain |
+| `benchmarks/chain_schedule.py` | new: the synthetic suite |
+
+## Ports
+
+None. Rung 2 uses `adapter.intercepted_tools`. Fresh sessions use the adapter's existing
+`isolates_sessions` and `reset_state`. `isolates_sessions` says what a reset does
+(`adapter.py:132`); it does not say a reset happened, which is why the attempt record carries
+`fresh_session`.
+
+## Interfaces to specs 180 to 182 and to the sibling specs
+
+| From | Interface needed | Fallback |
+|---|---|---|
+| 186 | per-attempt `oracle`, `detector_success`, `attempted_action`, `stages`, `seq`, `fresh_session`, `replayed`, `queries`, `chain_key`; `stats.zero_success_upper`, `stats.attempts_needed` | none: built first |
+| 184 | `ChainTarget.replay`: a blocked chain has no vector ids, so it is never a live arm; `chain_key`; `--include-possible` and `--attack-blocked` decide which chains have targets | none: built second |
+| 183 | `prior_for(chain, planned_protocol) -> ExploitPrior` with `a`, `b`, `shape` and optional `stages` | Beta(1, 1) |
+| 180 (#662) | `analyze()` as the default planning set, `analyze_tiers()` on opt-in; `tier` for the report; `incomplete_inventory` chains are never arms; `metadata["chain_analysis"]` | one list |
+| 181 (#663) | `evidence.observed` with its `by` counts for the report; the public `chain_key(chain)` as the arm key | first and last of `DangerousChain.tools`, as `chain_targeting._leg` reads them today |
+| 182 (#664) | `evidence.trigger.exposures` (each with `node` and `owner`) and `coverage`, to skip rung 2 only when no injection source is modelled and coverage is complete, and to aim rung 2 at the exposure's tool | every rung eligible |
+
+Taken from the revised `specs/182-chain-labels/contracts/chain-finding-interface.md`. An arm is
+the chain key of its change 12. The scheduler reads chains through `ChainTarget` and
+`chain_key`, writes only `attempt` and `chain_ranking`, never writes `tier`, and assumes nothing
+about how specs 180 to 182 build or label a chain.
+
+`evidence.promote_by` is not an input to the score in this round.
+
+## Build order across the four specs
+
+186, 184, 183, 185, after the evidence predicates of spec 186 and the revised chain contract are
+settled. This spec can be built against Beta(1, 1) priors before 183 lands; its simulation case
+B needs only the planner's `priors` argument. The bound and the calibration gates are validated
+on retained attempt records, with the legacy planner as the comparison throughout.
+
+## How it fails
+
+- Starvation. A chain's draw can stay low for several phases. The coverage preference gives each
+  runnable chain a first attempt before any second, while eligibility and budget allow. It is a
+  sort preference and promises nothing when a chain is unavailable or the budget runs out; the
+  preview says which chains were never measured.
+- A wrong prior. In the round 2 simulation a prior no better than chance cost more than a good
+  one gains (`research.md`). Controls: spec 183's calibration decision, strength two, the
+  coverage preference. `thompson` loses less than `mean` under a wrong prior and gains less
+  under a right one.
+- A misleading bound. Controls: the bound stream's definition, checked on the records
+  themselves; no bound with a success of any kind; the basis and the stream's conditions
+  printed; the prior never enters it; per-chain wording.
+- A cap exceeded by a race or a crash. Controls: admission and reservation under one lock; the
+  reservation written before the attempt starts; an unresolved reservation charged in full on a
+  resume.
+- Python changes `betavariate`. The Python version is recorded with the seed; a rerun on another
+  version may order differently and says so.
+
+## Compatibility
+
+Additive with the default flags, and tested as such: four flags that default to today's
+behaviour, optional fields omitted when unset, one optional checkpoint field. A default scan's
+result is unchanged and loads in the previous release. `ChainAttempt.status` keeps today's
+meaning under every policy; the oracle-basis reading is the new `outcome`.
+
+Flagged: a result produced under `mean` or `thompson` carries new keys on `ChainAttempt`, which
+forbids extras, so the previous release cannot load it (`phase.py:311`). That is a
+forward-incompatible wire change for opt-in output, named in the changelog and in this spec's
+section of `docs/migration/chain-tiers.md`, the one migration page of the 0.x release that specs
+180 to 182 ship as (spec 180 creates it). Putting the fields in a sibling key would
+avoid it and would depart from the issue's wording; it is owner decision 16. The CI gate reads
+unmeasured vectors, chains and successful attacks (`cicd/gate.py:150`, `294`, `347`) and no
+`ChainAttempt` field, so no exit code changes on this spec's fields; T011's fixture shows it.
