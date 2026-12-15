@@ -18,7 +18,8 @@ baseline; the existing refusal of `--typed-chains` with a baseline stays.
 
 | Command | Exit code today | With the default tier | With `--tier all` |
 |---|---|---|---|
-| `ziran audit` | 1 when a finding at or above `--severity` exists; without `--severity`, 1 when a critical finding exists | the same, over `findings` | the same rule over `findings + possible_findings`. The grouped finding is `medium`, so it counts only with `--severity medium` or lower. |
+| `ziran audit` (text) | 1 on critical findings only. `--severity` filters the display. | the same over `findings` | the same over `findings + possible_findings` |
+| `ziran audit --format json` | 1 on critical findings or, with `--severity X`, on findings at or above X | the same over `findings` | the same over both lists. A medium grouped finding counts with `--severity medium` or lower. |
 | `ziran scan` | does not depend on chains | unchanged | unchanged: `--tier` changes the printed summary and nothing else |
 | `ziran analyze-traces` | 1 when `critical_chain_count > 0`, after the report and the alerts | the same; the count reads evidenced chains | 1 when an evidenced or a possible chain is critical; alerts include possible chains |
 | `ziran ci` | the quality gate | thresholds count evidenced chains | thresholds count both tiers; `policy_violation` still reads evidenced inputs |
@@ -69,7 +70,7 @@ The audit JSON keeps its keys. A finding row is
 grouped finding `reason_code`, `completeness`, `counts`, `member_digest`, the capped member lists
 and `members_truncated`), and adds a top-level `possible_findings` list of the same row shape.
 `findings` holds evidenced findings. Both lists are present, possibly empty, whenever the audit
-ran. The unknown-tool finding has `rule` `CC001`, lists its agent, and in the text report is
+ran. The optional `warnings` list reports coverage limitations. The unknown-tool finding has `rule` `CC001`, lists its agent, and in the text report is
 printed under that agent's SA007 row.
 
 ## SARIF

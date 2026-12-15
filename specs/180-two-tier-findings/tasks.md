@@ -122,7 +122,8 @@ are never parallel with each other.
   (JSON, text, Markdown, HTML, SARIF, baseline, graph export); fields that exist on `develop` are
   compared with the golden projection instead. Run red.
 - [x] T020 [P] [US4] CLI tests: the exit matrix of `contracts/chain-tier-output.md` for `audit`
-  (with a severity that includes the medium grouped finding), `scan`, `ci` and `analyze-traces`;
+  (text fails on critical only, JSON also tests high-only and medium grouped findings with
+  `--severity`), `scan`, `ci` and `analyze-traces`;
   the audit JSON keeps `rule` and gains `tier`, `vulnerability_type` and `possible_findings`, also
   when there are no rows; the unknown-tool finding is printed under SA007; trace alerts follow the
   selected tier; `--tier` never changes steering, attempts, composition nodes, critical paths or
@@ -135,7 +136,7 @@ are never parallel with each other.
 - [x] T023 [P] [US4] `sarif.py`: `_chain_result`, the rule initialiser, `generate_audit_sarif`,
   `campaign_from_sarif`.
 - [x] T024 [P] [US4] `chain_content_hash` in `ci.py`; the selected chain list in `gate.py`.
-- [x] T025 [P] [US4] `claude_code_baseline.py` version 2.
+- [x] T025 [P] [US4] `claude_code_baseline.py` version 2, retaining version 1 severity.
 - [x] T026 [US4] `--tier` on `audit`, `scan`, `ci` (`main.py`) and `analyze-traces`
   (`analyze_traces.py`); the "Possible chains" block in `reports.py`, `html_report.py` and the
   terminal output. T018, T019 and T020 green.

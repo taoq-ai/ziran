@@ -130,7 +130,7 @@ tool (below): the egress leg by `network_allowlist` or a fixed destination argum
 
 ```python
 # ziran/application/knowledge_graph/guards.py
-GuardEffect = Literal["removes", "restricts", "attenuates"]
+from ziran.domain.entities.chain_fact import GuardEffect
 GUARD_EFFECT: dict[GuardKind, GuardEffect]        # the default per kind, complete over GuardKind
 def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | None   # None: does not apply
 ```
@@ -147,9 +147,9 @@ def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | Non
 | `sandbox_excluded` | cancels a no-network fact for the commands it names | attenuates | unchanged; listed |
 | `ask`, `human_approval`, `hook`, `guardrail`, `output_review` | the tool | attenuates | unchanged; listed in `evidence.guards` |
 
-The kind of a port, before spec 181 builds ports, comes from the word lists of
-`ziran/domain/tool_summary.py` applied to `guard.port`: `_DESTINATIONS` is a destination port,
-`_CODE` a command or code port.
+Before spec 181 builds ports, guard readings use the word lists in
+`ziran/domain/tool_summary.py`. A `guard.port` in `DESTINATION_FIELDS` names a destination.
+A port in `CODE_FIELDS` names a command or code field.
 
 ## Inventory reason code
 
@@ -285,8 +285,8 @@ def trifecta_tiers(graph, tool_ids, overrides, *, typed) -> list[DangerousChain]
 4. A chain of `covers` with no counterpart in `found` is dropped.
 
 When no leg tool is weak or restricted both runs pick the same first tools, so existing findings
-keep their tools, fingerprint and content hash. Ties are broken by the order of `tool_ids`, which
-the analyzer sorts.
+keep their tools, fingerprint and content hash. The analyzer uses discovery order for unrestricted
+graphs and sorts `tool_ids` when a guard restricts egress.
 
 ## Result containers
 
@@ -324,9 +324,7 @@ The safe projection of a chain's evidence for the audit holds `facts`, `promote_
 ## Baseline version 2
 
 ```python
-class BaselineChainV2(BaseModel):          # extra="forbid"
-    tools: list[str]
-    vulnerability_type: str
+class BaselineChainV2(BaselineChain):      # inherits tools, vulnerability_type, severity and extra="forbid"
     tier: Tier
     member_digest: str | None = None       # grouped finding only
     members: dict[str, list[str]] | None = None   # full sorted sets, up to MAX_BASELINE_MEMBERS (1,000) ids

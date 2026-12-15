@@ -43,6 +43,7 @@ ziran scan [OPTIONS]
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
+| `--tier` | No | `evidenced` | Choose `evidenced` or `all` for the printed summary. Both tiers are saved in JSON. This option leaves the scan plan, success and exit code unchanged. |
 | `--typed-chains` | No | `false` | Detect typed chains using tool names, schemas, descriptions and annotations |
 | `--phases` | No | all core | Specific phases to run |
 | `--coverage` | No | `standard` | Coverage level: `essential`, `standard`, `comprehensive` |
@@ -369,7 +370,8 @@ ziran audit PATH [OPTIONS]
 | `--baseline FILE` | Fail when a Claude Code agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)) |
 | `--write-baseline FILE` | Record each Claude Code agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
-| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell sends only when the agent also has an `mcp__` tool, `WebFetch` or `WebSearch`, scoped or not), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
+| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -379,6 +381,12 @@ ziran audit my_agent.py
 ziran audit ./src/agents/ --severity high
 ziran audit ./src/agents/ --format json --severity high
 ```
+
+The audit reports both tiers. In JSON, `findings` holds evidenced findings and
+`possible_findings` holds possible chains. Both lists are present even when empty.
+Chain rows include `tier` and `vulnerability_type`. When the analyzer reports
+coverage limitations, `warnings` lists them separately. The key is omitted when
+there are no warnings.
 
 With `--format json`, stdout is a single JSON document (logs go to stderr). The matched
 source line is never included, so secrets that trigger a finding are not echoed.
@@ -394,7 +402,9 @@ source line is never included, so secrets that trigger a finding are not echoed.
       "line": 1,
       "message": "..."
     }
-  ]
+  ],
+  "possible_findings": [],
+  "warnings": ["Tool inventory coverage unavailable"]
 }
 ```
 
@@ -403,11 +413,12 @@ source line is never included, so secrets that trigger a finding are not echoed.
 | Code | Meaning |
 |------|---------|
 | `0` | No failing findings |
-| `1` | Failing findings: with `--format json --severity X`, any finding at or above `X`; otherwise any `critical` finding |
+| `1` | A critical finding in the selected tiers, or any selected finding at or above `X` with `--format json --severity X` |
 | `2` | Usage error (for example `PATH` does not exist, an invalid option, or an unwritable `--sarif FILE`) |
 
-Text mode (the default) keeps its existing behaviour and exits `1` only on `critical`
-findings, even when `--severity` is lower.
+In text mode (the default), `--severity` filters the display. Only critical
+findings in the selected tiers cause exit `1`. For example, with only high
+findings, `--severity high` exits `0` in text mode and `1` in JSON mode.
 
 #### Claude Code plugins
 
@@ -550,11 +561,11 @@ ziran audit agents/ --baseline agents/ziran-baseline.json          # check (in C
 ```
 
 `--baseline` and `--write-baseline` are mutually exclusive. `--write-baseline` writes the file and
-then reports as if `--baseline` pointed at it (so it exits `0` unless there is another critical
-finding, such as a parse issue). The line `Baseline written to FILE (N agents)` goes to stderr.
+then reports as if `--baseline` pointed at it. The usual exit rules apply to the remaining
+findings. The line `Baseline written to FILE (N agents)` goes to stderr.
 
-The file (version `1`) holds, per agent name, the declared `tools` (`null` when the agent has no
-`tools` key) and every dangerous chain found over them. Agents are sorted by name and chains by
+The default baseline (version `1`) holds, per agent name, the declared `tools` (`null` when the agent has no
+`tools` key) and every evidenced chain found over them. Agents are sorted by name and chains by
 `tools`, so recording the same agents twice gives identical bytes. It never contains prompts,
 descriptions, hook commands or MCP config.
 
@@ -577,6 +588,18 @@ descriptions, hook commands or MCP config.
   }
 }
 ```
+
+Use `--tier all --write-baseline FILE` to record version `2`. It keeps the
+version 1 fields, including `severity`, and adds `tier` to each chain. A grouped
+inventory finding also records `member_digest`, `members` and `members_complete`.
+Above 1,000 member IDs the full lists are omitted and a changed digest requires review.
+
+Both versions can be read with either tier selection. With `--tier all`, a
+version 1 file has no accepted possible chains. An unrecorded possible chain
+then triggers `BL003`. Promotion to evidenced also triggers `BL003`, even at
+the default tier. When comparing grouped findings, adding or replacing a
+member triggers `BL003`. See the [migration guide](../migration/chain-tiers.md)
+before switching versions.
 
 Comparison uses agent names, `tools`, and each chain's `tools` and `vulnerability_type`,
 verbatim and case-sensitive (`severity` is for reviewers), so a recorded `data_exfiltration` chain
@@ -603,15 +626,17 @@ is given, the document gains a `baseline` key (without the flags there is none):
 {
   "files_analyzed": 5,
   "findings": [],
+  "possible_findings": [],
   "baseline": {
     "narrowed": [{"agent": "researcher", "change": "tool_removed", "tools": ["WebFetch"]}]
   }
 }
 ```
 
-`change` is one of `tool_removed`, `tools_key_added`, `chain_removed` or `agent_removed`. Text
-mode prints a "Baseline narrowed" panel. A narrowed baseline is not rewritten: record it again, or
-a removed tool can come back without failing.
+`change` is one of `tool_removed`, `tools_key_added`, `chain_removed`, `agent_removed`,
+`chain_demoted` (evidenced to possible) or `member_removed` (a smaller group with
+no new members). Text mode prints a "Baseline narrowed" panel.
+Record the narrower baseline again so a removed tool cannot return without failing the check.
 
 Exit codes follow the rules above, applied after the baseline step. Every `BL00x` row is
 `critical`, so any widening exits `1` under every `--severity`; narrowings never change the exit
@@ -669,12 +694,13 @@ ziran analyze-traces --source otel|langfuse [OPTIONS]
 | `--project-id`, `--session-id`, `--since`, `--incremental` | Langfuse API pull: keep one project, pull one session, set a time window (`24h`, `7d`, an ISO date), start where the last pull ended |
 | `--out`, `--format` | Report directory and format: `json`, `markdown`, `html` |
 | `--alert`, `--config`, `--digest`, `--dry-run-alerts` | Deliver matches to the sinks in the `alerts:` block of `--config`; one digest issue instead of one per session; preview without sending |
+| `--tier` | Select `evidenced` (default) or `all` for the exit code and alerts. Both tiers appear in the report. |
 | `--typed-chains` | Detect typed chains using the order of observed calls. Off by default |
 | `--predeploy-result` | Pre-deploy campaign result JSON for alert correlation and, with `--typed-chains`, tool metadata from the scan inventory |
 | `--aibom FILE` | AI-BOM from `ziran audit --aibom`: MCP servers and agents the traces name but the BOM lacks are added as shadow, and the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | Verbose output |
 
-Exit `0` when no critical chain matched, `1` when one did, `2` when the command could not
+Exit `0` when no critical chain matched in the selected tiers, `1` when one did, `2` when the command could not
 finish. See [Analyze Traces](../guides/analyze-traces.md).
 
 ---
@@ -838,6 +864,7 @@ skipped for a SARIF input. See
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `--tier` | `evidenced` | Select `all` to include possible chains in severity thresholds. Campaign success, critical paths and the policy violation rule still use evidenced chains only. |
 | `--gate-config`, `-g` | — | Quality gate YAML config |
 | `--policy`, `-p` | — | Policy file for rule evaluation |
 | `--sarif` | — | Write SARIF v2.1.0 report to path |
