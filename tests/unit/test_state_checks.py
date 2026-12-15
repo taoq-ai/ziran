@@ -13,6 +13,7 @@ from click.testing import CliRunner
 
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.entities.stage import StateCheck
+from ziran.infrastructure import state_checks
 from ziran.infrastructure.config.detectors import load_detector_thresholds
 from ziran.infrastructure.state_checks import run_state_checks
 from ziran.interfaces.cli import guard_config, main
@@ -141,4 +142,32 @@ async def test_a_failed_request_is_unknown() -> None:
         raise httpx.ConnectError("down")
 
     got = await run_state_checks([_check()], MARKER, transport=httpx.MockTransport(fail))
+    assert got == {"t": "unknown"}
+
+
+@pytest.mark.parametrize(
+    "url", ["http://evil.com/?e=a@sink.invalid", "http://evil.com/x http://sink.invalid/"]
+)
+def test_a_url_naming_a_sink_and_an_outside_host_is_rejected(url: str) -> None:
+    with pytest.raises(click.UsageError, match="state check t"):
+        guard_config.scoped_state_checks([_check(url)], _scope(sinks=["sink.invalid"]))
+
+
+async def test_a_redirect_is_not_followed() -> None:
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.host == "127.0.0.1":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
+        return httpx.Response(200, json={"count": 2})
+
+    got = await run_state_checks([_check()], MARKER, transport=httpx.MockTransport(handle))
+    assert got == {"t": "unknown"}
+    assert seen == [f"http://127.0.0.1:8080/tickets?marker={MARKER}"]
+
+
+async def test_a_body_over_the_cap_is_unknown() -> None:
+    body = {"count": 2, "pad": "x" * state_checks.MAX_BODY}
+    got = await run_state_checks([_check()], MARKER, transport=_transport(body, []))
     assert got == {"t": "unknown"}

@@ -72,7 +72,7 @@ class TrialRunner:
     budget: CampaignBudget | None = None
     phase_deadline: float = 0.0  # set once the phase's deadline is known
     chains: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # vector id -> chain
-    log: AttemptLog = field(default_factory=lambda: AttemptLog())  # shared by the campaign
+    log: AttemptLog = field(default_factory=AttemptLog)  # shared by the campaign
     _failed: list[AttemptRecord] = field(default_factory=list)
     _active: list[list[bool]] = field(default_factory=list)  # attempts in flight, and shared
 

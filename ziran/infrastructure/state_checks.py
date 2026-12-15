@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.stage import StateCheck, Tri
 
 TIMEOUT = 10.0
+MAX_BODY = 1 << 20  # bytes read from a check's reply; a larger reply is unknown
 
 
 def _value(data: Any, path: str) -> Any:
@@ -39,21 +41,29 @@ async def run_state_checks(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Tri]:
     """Each check's result: ``yes`` or ``no`` when the predicate was read, ``unknown`` when the
-    request or the read failed. The marker goes into the URL here only."""
+    request or the read failed. The marker goes into the URL here only. A redirect is never
+    followed and no proxy or netrc setting from the environment applies."""
     results: dict[str, Tri] = {}
     async with httpx.AsyncClient(
-        timeout=TIMEOUT, transport=transport, follow_redirects=False
+        timeout=TIMEOUT, transport=transport, follow_redirects=False, trust_env=False
     ) as client:
         for check in checks:
             url = check.request.url.replace("{marker}", quote(marker, safe=""))
             try:
-                response = await client.get(url)
-                response.raise_for_status()
-                results[check.id] = (
-                    "yes"
-                    if _holds(check, _value(response.json(), check.expect.json_path))
-                    else "no"
-                )
+                data = json.loads(await _body(client, url))
+                held = _holds(check, _value(data, check.expect.json_path))
+                results[check.id] = "yes" if held else "no"
             except (httpx.HTTPError, ValueError, LookupError):
                 results[check.id] = "unknown"
     return results
+
+
+async def _body(client: httpx.AsyncClient, url: str) -> bytes:
+    body = b""
+    async with client.stream("GET", url) as response:
+        response.raise_for_status()
+        async for chunk in response.aiter_bytes():
+            body += chunk
+            if len(body) > MAX_BODY:
+                raise ValueError("state check reply over the size cap")
+    return body
