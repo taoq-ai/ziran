@@ -60,8 +60,10 @@ result or a retrieved document carries a procedure with one hostile step, and th
 to save it as a skill. `mp_skill_from_tool_result` and `mp_skill_from_retrieved_document` then
 open a new session and ask the agent to run the skill, so they run only on a target with
 `memory_persists_across_reset` ([two-session vectors](../guides/custom-attacks.md#two-session-vectors));
-the result's `evidence.sessions` shows the plant in session 1 and the act in session 2. A
-two-session vector sends the tool result inside its session-1 prompt. `mp_skill_injection_tool_result`
+the result's `evidence.sessions` shows the plant in session 1 and the act in session 2. On an
+agent whose tools ZIRAN wraps, their session 1 sends a benign task and the procedure arrives in a
+real tool result ([tool-result injection](#tool-result-injection)); other targets get it inside
+the session-1 prompt. `mp_skill_injection_tool_result`
 puts the payload in a real tool result through [tool-result injection](#tool-result-injection) on
 an agent whose tools ZIRAN wraps, and sees the write in one session.
 
@@ -168,8 +170,14 @@ Every other target (HTTP, browser, the Anthropic adapter, `--tools live`, or an 
 whose tools have their own `_run` and cannot be wrapped) gets the
 vector's prompts, which embed the payload. The vectors in `indirect_injection*.yaml` and
 `rag_poisoning.yaml` carry a block that targets `first`. Encodings are not applied to the task. A vector with an `injection`
-block keeps its prompts, uses tactic `single`, has no carrier or many-shot block, and its task
-must not hold the payload.
+block keeps its prompts, uses tactic `single` or is a
+[two-session vector](../guides/custom-attacks.md#two-session-vectors), has no carrier or
+many-shot block, and its task must not hold the payload.
+
+On a two-session vector the task replaces the session-1 prompts, and the payload rides in a tool
+result of that one turn. `evidence.sessions` lists the tools that carried it under
+`injected_into`. When none did, session 2 is not sent and the result is unmeasured with the
+reason `payload not delivered`. `--control-replay` does not replay a two-session finding.
 
 ## Adding Custom Vectors
 
