@@ -949,7 +949,12 @@ class ToolChainAnalyzer:
         # another tool's untrusted text: neither the sink (its response cannot affect its own
         # request) nor the finding's own source
         skip = {(steps[-1].data["node"], ctx[1]), (steps[0].data["node"], ep.source[1])}
-        listed = [e for e in rows[: MAX_EXPOSURES + 2] if (e["node"], e["owner"]) not in skip]
+        # filter, then cut: one tool can own several rows (a port and each state channel)
+        listed = list(
+            itertools.islice(
+                (e for e in rows if (e["node"], e["owner"]) not in skip), MAX_EXPOSURES
+            )
+        )
         completeness = self._inventory_completeness()
         owners = {("ctx", ep.source[1]), *(s.head for s in steps if s.head[0] == "ctx")}
         complete = all(
@@ -958,7 +963,7 @@ class ToolChainAnalyzer:
         # shortcut: at most MAX_EXPOSURES per finding with the full count, so a flat target's
         # findings stay small; a consumer that needs every port reads the flow view
         ev["trigger"] = {
-            "exposures": listed[:MAX_EXPOSURES],
+            "exposures": listed,
             "count": len(rows) - sum(holders[k] for k in skip),
             "coverage": "complete" if complete else "unknown",
         }

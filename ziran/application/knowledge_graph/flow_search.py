@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.flow_graph import (
     Node,
     _edges,
@@ -212,6 +213,8 @@ class PolicySearch:
             if not untrusted:
                 continue
             strength = untrusted[0].label.integrity_strength
+            binding = binding_of(self.view, source)
+            tool = mask(binding.node_id or binding.name)  # a state write's own node is the state
             for start in _starts(self.view, source):
                 if _capacity(start) != "text":
                     continue
@@ -223,7 +226,7 @@ class PolicySearch:
                     self.result.exposures.setdefault(ctx, []).append(
                         Exposure(
                             source=start[0].key,
-                            node=start[0].data["node"],
+                            node=tool,
                             owner=source[1],
                             strength=_weaker(strength, first, tier),
                         )

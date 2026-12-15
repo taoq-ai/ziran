@@ -263,6 +263,45 @@ def test_us4_3_trigger_lists_another_tools_untrusted_text() -> None:
     assert trigger["count"] == 1
 
 
+def test_us4_3_the_sinks_own_rows_never_crowd_out_another_tools_exposure(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The sink owns three exposure rows (its port and two state channels) that sort before
+    the other agent's channel, the only exposure from another tool."""
+    from ziran.application.agent_scanner.structure_import import import_structure
+    from ziran.application.knowledge_graph import chain_analyzer
+    from ziran.domain.entities.multi_agent import AgentNode, MultiAgentTopology, StateChannel
+
+    monkeypatch.setattr(chain_analyzer, "MAX_EXPOSURES", 1)
+    graph = AttackKnowledgeGraph()
+    for t in ("read_file", "http_request", "zz_browse_url"):
+        graph.add_capability(t, AgentCapability(id=t, name=t, type=CapabilityType.TOOL))
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[
+                AgentNode(id="w", name="w", capabilities=["read_file", "http_request"]),
+                AgentNode(id="z", name="z", capabilities=["zz_browse_url"]),
+            ],
+            state_channels=[
+                StateChannel(name=m, writers=[writer], readers=["read_file"])
+                for m, writer in (
+                    ("m1", "http_request"),
+                    ("m2", "http_request"),
+                    ("m3", "zz_browse_url"),
+                )
+            ],
+        ),
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [chain] = [
+        c
+        for c in rows(result)
+        if c.vulnerability_type == "data_exfiltration" and c.tools == ["read_file", "http_request"]
+    ]
+    trigger = chain.evidence["trigger"]
+    assert trigger["count"] >= 1
+    assert [e["node"] for e in trigger["exposures"]] == ["zz_browse_url"]
+
+
 def test_us4_3_no_exposure_and_complete_coverage_is_an_empty_list() -> None:
     found = audit(["Read", "Bash(curl:*)"], True)
     [chain] = [c for c in rows(found) if c.vulnerability_type == "typed_data_exfiltration"]
