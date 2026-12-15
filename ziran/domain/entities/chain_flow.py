@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ziran.domain.entities.capability import Tier
 from ziran.domain.entities.chain_fact import Authority, DemotionReason
@@ -119,3 +119,77 @@ class FlowObservationError(ValueError):
     def __init__(self, reason: Literal["unknown_hop", "missing_provenance"]) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+# ── Labels (spec 182) ────────────────────────────────────────────────
+
+
+class Audience(BaseModel):
+    """Who may read data, or who a delivery reaches: anyone, a set of principals, or unknown."""
+
+    model_config = _FROZEN
+
+    scope: Literal["anyone", "principals", "unknown"]
+    principals: frozenset[str] = frozenset()  # used only when scope == "principals"
+
+
+ANYONE = Audience(scope="anyone")
+UNKNOWN_AUDIENCE = Audience(scope="unknown")
+
+
+def principals(*names: str) -> Audience:
+    """A set of principals; with no names, nobody."""
+    return Audience(scope="principals", principals=frozenset(names))
+
+
+def _weaker(a: Tier, b: Tier) -> Tier:
+    return "possible" if "possible" in (a, b) else "evidenced"
+
+
+class FlowLabel(BaseModel):
+    """Integrity and readers of the data on a port, each with a strength."""
+
+    model_config = _FROZEN
+
+    integrity: Literal["trusted", "untrusted"]
+    readers: Audience  # "anyone" is public; "principals" with an empty set is nobody
+    integrity_strength: Tier = "evidenced"
+    readers_strength: Tier = "evidenced"
+
+    @model_validator(mode="after")
+    def _known_readers(self) -> "FlowLabel":
+        if self.readers.scope == "unknown":
+            raise ValueError("a label's readers are never unknown")
+        return self
+
+
+NEUTRAL = FlowLabel(integrity="trusted", readers=ANYONE)
+
+
+def _intersect(a: Audience, b: Audience) -> Audience:
+    if a.scope == "anyone":
+        return b
+    if b.scope == "anyone":
+        return a
+    return Audience(scope="principals", principals=a.principals & b.principals)
+
+
+def join(a: FlowLabel, b: FlowLabel) -> FlowLabel:
+    """Untrusted if either is; readers intersected; each strength the weaker of the two."""
+    return FlowLabel(
+        integrity="untrusted" if "untrusted" in (a.integrity, b.integrity) else "trusted",
+        readers=_intersect(a.readers, b.readers),
+        integrity_strength=_weaker(a.integrity_strength, b.integrity_strength),
+        readers_strength=_weaker(a.readers_strength, b.readers_strength),
+    )
+
+
+def flows_to(destination: Audience, readers: Audience) -> bool | None:
+    """True: every recipient may read. False: some may not. None: the audience is unknown."""
+    if readers.scope == "anyone":
+        return True
+    if destination.scope == "unknown":
+        return None
+    if destination.scope == "anyone":
+        return False
+    return destination.principals <= readers.principals
