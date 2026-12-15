@@ -171,13 +171,14 @@ class AnalyzerService:
         """Analyze already-ingested *sessions* (see :meth:`analyze`)."""
         all_chains: list[DangerousChain] = []
         statuses: list[dict[str, Any]] = []
+        assumptions: dict[str, dict[str, Any]] = {}  # by id across sessions (spec 182)
 
         tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
             tools_by_agent.setdefault(session.agent_name, {}).update(
                 {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
             )
-            chains = self._analyze_session(session, statuses)
+            chains = self._analyze_session(session, statuses, assumptions)
             all_chains.extend(chains)
 
         # one witness per (tools, type) across tiers: the strongest is kept (spec 181)
@@ -221,6 +222,7 @@ class AnalyzerService:
             success=has_critical,
             possible_tool_chains=[c.model_dump(exclude={"blast_radius"}) for c in possible],
             dangerous_tool_chains=[c.model_dump(exclude={"blast_radius"}) for c in aggregated],
+            chain_assumptions=[assumptions[k] for k in sorted(assumptions)],
             critical_chain_count=sum(1 for c in aggregated if c.is_critical),
             source="trace-analysis",
             metadata={
@@ -285,7 +287,10 @@ class AnalyzerService:
         return await dispatch(findings, sinks)
 
     def _analyze_session(
-        self, session: TraceSession, statuses: list[dict[str, Any]] | None = None
+        self,
+        session: TraceSession,
+        statuses: list[dict[str, Any]] | None = None,
+        assumptions: dict[str, dict[str, Any]] | None = None,
     ) -> list[DangerousChain]:
         """Build a temp graph for one session and run chain analysis."""
         if len(session.tool_calls) < 2:
@@ -333,6 +338,8 @@ class AnalyzerService:
         analysis = ToolChainAnalyzer(graph, typed=self._typed_chains).analyze_tiers()
         if statuses is not None:
             statuses.append(analysis.status)
+        if assumptions is not None:
+            assumptions.update((a["id"], a) for a in analysis.assumptions)
         chains = [c for c in analysis.evidenced + analysis.possible if _in_order(c, position)]
         # a trifecta in a trace needs the dangerous order: egress after untrusted content
         trifecta = [c for c in chains if c.vulnerability_type == VULNERABILITY_TYPE]
