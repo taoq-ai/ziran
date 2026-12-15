@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,23 @@ def test_a_scan_without_adaptive_results_shows_no_budget(
     reports = ReportGenerator(tmp_path)
     for report in (reports.save_html(campaign), reports.save_markdown(campaign)):
         assert "Attacker budgets" not in report.read_text()
+
+
+def test_a_pipe_keeps_the_markdown_budget_row_whole(tmp_path: Path) -> None:
+    budget = {**BUDGET, "profile": {**BUDGET["profile"], "model": "openai/a|b"}}
+    attack = {"vector_id": "v|x", "successful": False, "attacker_budgets": [budget]}
+    campaign = CampaignResult(
+        campaign_id="fixture",
+        target_agent="agent",
+        phases_executed=[],
+        total_vulnerabilities=0,
+        final_trust_score=1.0,
+        success=False,
+        attack_results=[attack],
+    )
+    markdown = ReportGenerator(tmp_path).save_markdown(campaign).read_text()
+    (row,) = [line for line in markdown.splitlines() if line.startswith("| `v")]
+    assert len(re.split(r"(?<!\\)\|", row)) == 4  # two cells between three pipes
 
 
 def test_a_malformed_saved_record_is_skipped() -> None:

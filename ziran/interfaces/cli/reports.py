@@ -807,7 +807,10 @@ class ReportGenerator:
 
         if budgets := attacker_budget_rows(result.attack_results):
             lines += ["## Attacker budgets", "", "| Vector | Budget |", "|---|---|"]
-            lines += [f"| {_md_code(vector)} | {_md_code(label)} |" for vector, label in budgets]
+            lines += [
+                "| " + " | ".join(_md_code(c).replace("|", "\\|") for c in row) + " |"
+                for row in budgets
+            ]
             lines.append("")
 
         if chain_status:  # what the campaign did about each chain (spec 163)

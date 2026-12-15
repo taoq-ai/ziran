@@ -677,6 +677,31 @@ def _custom_node(spy: list[str]) -> LangGraphAdapter:
     return LangGraphAdapter(_agent_graph(run_tools))
 
 
+class TestStubGuardMarker:
+    def test_wrap_tags_the_tool_and_keeps_its_own_tags(self) -> None:
+        bare, tagged = _delete_tool([]), _delete_tool([])
+        tagged.tags = ["mine"]
+        assert bare.tags is None
+        intercept = LangChainIntercept("stub", [])
+        intercept.wrap(bare)
+        intercept.wrap(tagged)
+        assert bare.tags == [intercept.marker]
+        assert tagged.tags == ["mine", intercept.marker]
+
+    def test_the_newest_intercept_marker_is_checked(self) -> None:
+        spy: list[str] = []
+        first, second = LangChainIntercept("stub", []), LangChainIntercept("stub", [])
+        tool, stale = _delete_tool(spy), _delete_tool(spy)
+        first.wrap(tool)
+        second.wrap(tool)  # a second intercept_tools call wraps it again
+        first.wrap(stale)  # wrapped by the old intercept only
+        config: Any = {"callbacks": second.callbacks}
+        assert tool.invoke({"user_id": "1"}, config) == STUB_RESULT
+        with pytest.raises(ToolRefusedError, match="delete_user"):
+            stale.invoke({"user_id": "2"}, config)
+        assert spy == []
+
+
 class TestLangGraphReach:
     async def test_subgraph_tools_are_stubbed(self) -> None:
         spy: list[str] = []

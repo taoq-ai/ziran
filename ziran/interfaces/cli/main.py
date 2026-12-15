@@ -444,7 +444,10 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
 )
 @click.option(
-    "--include-payloads", is_flag=True, help="Include recorded payloads and replies in HTML."
+    "--include-payloads",
+    is_flag=True,
+    help="Include recorded payloads and replies in HTML. The JSON result and the PoC files "
+    "under pocs/ always keep them.",
 )
 @click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 @click.option(
@@ -454,7 +457,8 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Exploitation mode (spec 171): a YAML scope file naming the operator, the targets "
     "(endpoint URLs, or agent files relative to the scope file) and the sinks (loopback or "
     ".invalid hosts). The scan stops before it starts outside the scope; in-process tools need "
-    "--tools stub, under which no tool runs and sources return canary data.",
+    "--tools stub, under which no tool ZIRAN wraps runs and sources return canary data (see "
+    "the adapters guide for the tools it misses).",
 )
 @click.option(
     "--attest-authorized",

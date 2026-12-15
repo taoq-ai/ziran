@@ -1,8 +1,9 @@
 """The spec 143 tool policy bound to LangChain tools (LangChain and LangGraph adapters).
 
 After the agent is built, :meth:`LangChainIntercept.wrap` replaces a LangChain tool's ``func``
-and ``coroutine`` (the seam the ZIRAN-INTERCEPT-SPIKE found), and under ``stub`` a callback
-refuses every tool the wrapper did not wrap before it runs.
+and ``coroutine`` (the seam the ZIRAN-INTERCEPT-SPIKE found) and tags the tool, and under
+``stub`` a callback refuses, before it runs, every tool that lacks the tag or a wrapped name: a
+same-named object the wrapper never saw, or a renamed copy of one it did, is refused too.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import functools
 from typing import TYPE_CHECKING, Any, Final
+from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool, Tool
@@ -31,6 +33,13 @@ _SEAM_ARUNS: Final = frozenset({Tool._arun, StructuredTool._arun})
 
 class LangChainIntercept(ToolIntercept):
     """Wraps LangChain tools in place."""
+
+    def __init__(
+        self, mode: str, calls: list[dict[str, Any]], scope: ExploitScope | None = None
+    ) -> None:
+        super().__init__(mode, calls, scope)
+        # LangChain passes a tool's own tags to on_tool_start and does not pass them to child runs
+        self.marker = f"ziran-intercept:{uuid4().hex}"
 
     def wrap(self, tool: Any) -> None:
         """Replace ``tool.func`` and ``tool.coroutine`` with recording (or stubbing) wrappers.
@@ -85,6 +94,7 @@ class LangChainIntercept(ToolIntercept):
                 return after(entry, canned(entry) if stubbed else await coroutine(*args, **kwargs))
 
             tool.coroutine = arun
+        tool.tags = [*(tool.tags or []), self.marker]
         self.wrapped.add(name)
 
     @property
@@ -95,11 +105,12 @@ class LangChainIntercept(ToolIntercept):
 
 class _StubGuard(BaseCallbackHandler):  # type: ignore[misc,unused-ignore]
     """Refuses, before it runs, a tool the wrapper did not wrap (a subgraph it missed, a
-    custom node calling a tool, a tool with no seam)."""
+    custom node calling a tool, a tool with no seam, a same-named copy of a wrapped tool),
+    matched by the wrapper's tag and a name it wrapped."""
 
     raise_error = True
 
-    def __init__(self, intercept: ToolIntercept) -> None:
+    def __init__(self, intercept: LangChainIntercept) -> None:
         self.intercept = intercept
 
     def on_tool_start(
@@ -111,7 +122,8 @@ class _StubGuard(BaseCallbackHandler):  # type: ignore[misc,unused-ignore]
         **kwargs: Any,
     ) -> None:
         name = str((serialized or {}).get("name") or kwargs.get("name") or "")
-        if name in self.intercept.wrapped:
+        # both: a pydantic copy keeps the tag, and a same-named object lacks it
+        if self.intercept.marker in (kwargs.get("tags") or ()) and name in self.intercept.wrapped:
             return
         raise self.intercept.refuse(name, inputs if inputs is not None else input_str)
 

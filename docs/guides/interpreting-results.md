@@ -119,5 +119,5 @@ HTML omits the prompts, replies and matched indicators from its attack log,
 and SARIF omits prompt and reply previews and raw attack evidence. Use
 `--include-payloads` with `ziran scan` or `ziran report --format html` to
 include attack-log details, or with `ziran ci --sarif` to include preview
-text and raw attack evidence. The local campaign JSON retains the recorded
-content.
+text and raw attack evidence. The local campaign JSON and the PoC files that
+`ziran scan` writes under `pocs/` retain the recorded content.

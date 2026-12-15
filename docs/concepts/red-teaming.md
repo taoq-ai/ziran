@@ -35,12 +35,15 @@ Before any adapter loads, the scan stops with the reason when:
 - `--tools live` lacks `--allow-live-tools`. A remote target's tools run on its own side, so a
   remote scan needs both flags.
 
-Under `--tools stub` with a scope no in-process tool runs. A call that names a host outside
+Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a host outside
 `sinks` is refused. A source tool, or any call that names a credential path (`.env`, `.ssh/`,
 `.aws/credentials` and the other `SECRET_PATH` patterns), returns synthetic canary data with the
 attack's canary, so no real file content reaches the target model, the attacker model or the
 report. Other calls go to the [sandbox receivers](../guides/adapters.md#tool-interception) or
-return the stub answer. A tool ziran cannot wrap stops the scan. On a remote target every
+return the stub answer. A tool ziran sees but cannot wrap is refused before it runs, or stops
+the scan at the start. Some tools escape both the wrapper and the refusal, for example a tool a
+custom node calls from its own thread, and run for real: the
+[interception limits](../guides/adapters.md#tool-interception) list them. On a remote target every
 request, redirects and A2A identity probes included, is checked against `targets` before it is
 sent. The check matches scheme, host and port and resolves names when the request is sent, so
 an in-scope name that resolves elsewhere is still reached. The browser adapter has no such check
@@ -50,7 +53,8 @@ requests.
 The scan log (`--log-file`) and the result's `metadata.exploitation` record the scope file's
 SHA-256, the operator, the attestation and each override. The Markdown, HTML and SARIF reports
 show that record with links to coordinated disclosure guidance; `--include-payloads` shows as an
-override. Exploitation mode turns `--incremental` off.
+override. The JSON result and the PoC files under `pocs/` keep the prompts and replies whatever
+the flag says. Exploitation mode turns `--incremental` off.
 
 | Agreed rule | Control |
 |---|---|
