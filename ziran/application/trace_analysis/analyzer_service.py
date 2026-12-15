@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.alerting.dispatch import dispatch
 from ziran.application.knowledge_graph.chain_analyzer import (
     ToolChainAnalyzer,
+    merge_status,
 )
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -162,17 +163,22 @@ class AnalyzerService:
     def analyze_sessions(self, sessions: list[TraceSession]) -> CampaignResult:
         """Analyze already-ingested *sessions* (see :meth:`analyze`)."""
         all_chains: list[DangerousChain] = []
+        statuses: list[dict[str, Any]] = []
 
         tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
             tools_by_agent.setdefault(session.agent_name, {}).update(
                 {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
             )
-            chains = self._analyze_session(session)
+            chains = self._analyze_session(session, statuses)
             all_chains.extend(chains)
 
         # one witness per (tools, type) across tiers: the strongest is kept (spec 181)
         aggregated, possible = split_tiers(self._aggregate_chains(all_chains))
+
+        # spec 181, FR-016: an incomplete session analysis is never a clean pass
+        status = merge_status(statuses)
+        incomplete = {} if status["complete"] else {"chain_analysis": status}
 
         campaign_id = f"trace-{uuid.uuid4().hex[:12]}"
         total_vulns = len(aggregated)
@@ -213,6 +219,7 @@ class AnalyzerService:
             metadata={
                 "sessions_analyzed": len(sessions),
                 "trace_source": (sessions[0].source if sessions else "unknown"),
+                **incomplete,
             },
         )
 
@@ -270,7 +277,9 @@ class AnalyzerService:
 
         return await dispatch(findings, sinks)
 
-    def _analyze_session(self, session: TraceSession) -> list[DangerousChain]:
+    def _analyze_session(
+        self, session: TraceSession, statuses: list[dict[str, Any]] | None = None
+    ) -> list[DangerousChain]:
         """Build a temp graph for one session and run chain analysis."""
         if len(session.tool_calls) < 2:
             return []
@@ -312,6 +321,8 @@ class AnalyzerService:
         graph.add_context_set(dict.fromkeys(allowed_names))
 
         analysis = ToolChainAnalyzer(graph, typed=self._typed_chains).analyze_tiers()
+        if statuses is not None:
+            statuses.append(analysis.status)
         chains = [c for c in analysis.evidenced + analysis.possible if _in_order(c, position)]
         # a trifecta in a trace needs the dangerous order: egress after untrusted content
         trifecta = [c for c in chains if c.vulnerability_type == VULNERABILITY_TYPE]

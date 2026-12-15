@@ -267,10 +267,15 @@ def analyze_traces(
             console.print_exception()
         raise SystemExit(2) from exc
 
-    # Exit 1 on a critical match, after the report is written and alerts are sent.
-    if result.critical_chain_count or (
-        tier == "all"
-        and any(c.get("risk_level") == "critical" for c in result.possible_tool_chains)
+    # Exit 1 on a critical match, or an incomplete chain analysis (spec 181, FR-016), after
+    # the report is written and alerts are sent.
+    if (
+        result.critical_chain_count
+        or "chain_analysis" in result.metadata
+        or (
+            tier == "all"
+            and any(c.get("risk_level") == "critical" for c in result.possible_tool_chains)
+        )
     ):
         raise SystemExit(1)
 

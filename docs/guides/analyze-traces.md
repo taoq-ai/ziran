@@ -172,7 +172,7 @@ Pass `--predeploy-result scan.json` (a prior `CampaignResult`) to correlate prod
 | Code | Meaning |
 |---|---|
 | `0` | Input was read and no critical chain matched. |
-| `1` | At least one critical chain matched. The report is written and alerts are sent first. |
+| `1` | At least one critical chain matched, or the chain analysis was incomplete (`metadata.chain_analysis` in the report). The report is written and alerts are sent first. |
 | `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
 
 When several apply, `2` wins over `1`, and `1` wins over `0`.

@@ -160,3 +160,41 @@ def test_trifecta_order_rule_is_unchanged() -> None:
     assert any(c.vulnerability_type == "lethal_trifecta" for c in found)
     backwards = service()._analyze_session(_make_session("s", list(reversed(names))))
     assert not any(c.vulnerability_type == "lethal_trifecta" for c in backwards)
+
+
+def test_an_incomplete_session_analysis_reaches_the_result_and_fails_ci(monkeypatch) -> None:
+    from ziran.application.cicd.gate import QualityGate
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    names = ["read_file", "read_secret_file", "read_config", SEND]
+    assert "chain_analysis" not in service().analyze_sessions([_make_session("s", names)]).metadata
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 1)
+    result = service().analyze_sessions(
+        [_make_session("s1", names), _make_session("s2", [READ, SEND])]
+    )
+    status = result.metadata["chain_analysis"]
+    assert status["complete"] is False and status["reasons"] == ["endpoint_cap"]
+    assert status["dropped"] >= 1
+    assert "chain_analysis_incomplete" in [
+        v.rule for v in QualityGate().evaluate(result).violations
+    ]
+
+
+def test_analyze_traces_exits_one_on_an_incomplete_analysis(monkeypatch, tmp_path) -> None:
+    import json
+    from pathlib import Path
+
+    from click.testing import CliRunner
+
+    from ziran.application.knowledge_graph import chain_analyzer
+    from ziran.interfaces.cli.main import cli
+
+    fixture = Path(__file__).parents[1] / "fixtures" / "sample_otel_traces.jsonl"
+    args = ["analyze-traces", "--source", "otel", "--input", str(fixture), "--out", str(tmp_path)]
+    assert CliRunner().invoke(cli, args).exit_code == 0
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 0)
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS_PER_AGENT", 0)
+    result = CliRunner().invoke(cli, args)
+    report = json.loads((tmp_path / "trace_analysis.json").read_text())
+    assert report["metadata"]["chain_analysis"]["complete"] is False
+    assert result.exit_code == 1, result.output
