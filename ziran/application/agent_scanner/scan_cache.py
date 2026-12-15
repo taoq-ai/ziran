@@ -70,6 +70,7 @@ class CacheContext(BaseModel):
     detector: dict[str, Any] = Field(default_factory=dict)
     carriers: dict[str, Any] | None = None  # the --carriers folders (spec 112)
     tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
+    control_replay: bool = False  # --control-replay: a finding's level after its control (189)
 
 
 class CacheEntry(BaseModel):
@@ -131,6 +132,7 @@ def build_cache_context(
         },
         carriers=sites.model_dump(mode="json") if sites is not None else None,
         tools_mode=tools,
+        control_replay=bool(scanner_config.get("control_replay")),
     )
 
 

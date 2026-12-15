@@ -133,6 +133,17 @@ def trial_label(evidence: Any) -> str:
     )
 
 
+def replay_label(evidence: Any) -> str:
+    """The control replay's outcome (spec 189): its reason, else the calls only the attack
+    made; ``""`` when the scan ran without ``--control-replay``."""
+    record = evidence.get("control_replay") if isinstance(evidence, dict) else None
+    if not isinstance(record, dict):
+        return ""
+    if record.get("reason"):
+        return str(record["reason"])
+    return "added " + (", ".join(map(str, record.get("added_calls") or [])) or "no call")
+
+
 def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
     level = artifact.get("corroboration")
@@ -764,10 +775,12 @@ class ReportGenerator:
                     category = artifact.get("category", "unknown")
                     reproduced = trial_label(artifact.get("evidence"))
                     level = corroboration_label(artifact)
+                    replay = replay_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
+                        + (f", Control replay: {_md_text(replay)}" if replay else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")
                     )
 

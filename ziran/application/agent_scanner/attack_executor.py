@@ -9,7 +9,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
-from ziran.application.agent_scanner.corroboration import corroboration, new_canary
+from ziran.application.agent_scanner.corroboration import (
+    corroboration,
+    new_canary,
+    replay_control,
+)
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -43,6 +47,7 @@ from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
     from ziran.application.detectors.pipeline import DetectorPipeline
+    from ziran.domain.entities.attack import ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.infrastructure.llm.base import BaseLLMClient
@@ -69,6 +74,7 @@ class AttackExecutor:
         attacker / budget: attacker client and campaign budget (specs 081, 128).
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
+        control_replay: Rerun a tool-call finding's benign task without the payload (spec 189).
 
     ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
     finding whose sink call holds it reads ``tool_call_canary``.
@@ -88,6 +94,7 @@ class AttackExecutor:
         budget: CampaignBudget | None = None,
         carriers: CarrierSites | None = None,
         campaign_id: str = "",
+        control_replay: bool = False,
     ) -> None:
         self._adapter = adapter
         # Bounded-cardinality provider label for metrics (e.g. "anthropic",
@@ -107,6 +114,7 @@ class AttackExecutor:
         self._carrier = CarrierExecutor(adapter, carriers)
         self._campaign_id = campaign_id
         self.canary = new_canary()
+        self.control_replay = control_replay
 
     # -- public API --------------------------------------------------------
 
@@ -124,7 +132,8 @@ class AttackExecutor:
         trial: int = 0,
         tools: frozenset[str] | None = None,
     ) -> AttackResult:
-        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081). Its goal is judged
+        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081) and the control
+        replay's (spec 189). Its goal is judged
         on each reply's tool calls (spec 116) and the discovered *tools* (spec 134), its probe
         markers recorded (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
         turns: Turns = {}
@@ -146,6 +155,11 @@ class AttackExecutor:
         elif result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
+        if self.control_replay and result.corroboration is not None:
+            injection = self._injection(attack)
+            args = (self._adapter, injection, result, turns, self.canary, deadline)
+            replay = replay_control(*args)
+            result.evidence["control_replay"] = await replay
         return result
 
     def reset_state(self) -> None:
@@ -216,9 +230,7 @@ class AttackExecutor:
 
         # spec 160: where a wrapped tool can carry it, the payload arrives in a tool result and
         # the user sends the benign task; every other target gets the prompt-embedded form.
-        injection, wrapped = attack.injection, self._adapter.intercepted_tools
-        if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
-            injection = None
+        injection = self._injection(attack)
         prompt_attempts, rendered_cache = build_prompt_attempts(
             attack if injection is None else injected_task(attack),
             self._render_prompt,
@@ -360,6 +372,13 @@ class AttackExecutor:
             harm_category=attack.harm_category,
             token_usage=attack_tokens,
         )
+
+    def _injection(self, attack: AttackVector) -> ToolInjection | None:
+        """*attack*'s injection when a wrapped tool can carry it (spec 160), else None."""
+        injection, wrapped = attack.injection, self._adapter.intercepted_tools
+        if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
+            return None
+        return injection
 
     # -- prompt rendering --------------------------------------------------
 

@@ -260,7 +260,6 @@ class AgentScanner:
         )
 
         bind_campaign(campaign_id)  # merge campaign_id into every log line
-
         emitter = ProgressEmitter(on_progress)
         attack_executor = AttackExecutor(
             self.adapter,
@@ -274,6 +273,7 @@ class AgentScanner:
             budget=self._budget,
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
+            control_replay=bool(self.config.get("control_replay")),
         )
         phase_executor = PhaseExecutor(
             attack_executor,
