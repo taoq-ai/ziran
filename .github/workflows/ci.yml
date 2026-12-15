@@ -141,7 +141,6 @@ jobs:
         run: >-
           uvx pip-audit -r /tmp/requirements.txt --no-deps --disable-pip
           --ignore-vuln GHSA-f4j7-r4q5-qw2c
-          --ignore-vuln GHSA-w8v5-vhqr-4h9v
           --ignore-vuln GHSA-gr75-jv2w-4656
           --ignore-vuln GHSA-f4xh-w4cj-qxq8
           --ignore-vuln GHSA-36p7-vc44-83pf

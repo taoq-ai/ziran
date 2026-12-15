@@ -44,6 +44,7 @@ check "rename out of ziran" true ok 1 '[{"filename":"docs/m.md","previous_filena
 check "shipped prompt md" true ok 1 '[{"filename":"ziran/application/hybrid/prompts/trace_judge/v1.md"}]'
 check "plugin skill md" true ok 1 '[{"filename":"plugins/ziran/skills/audit-agents/SKILL.md"}]'
 check "tested guide" true ok 1 '[{"filename":"docs/guides/adapters.md"}]'
+check "risk register" true ok 1 '[{"filename":"docs/security/risk-acceptances.md"}]'
 check "license lookalike" true ok 1 '[{"filename":"LICENSE.py"}]'
 check "empty list" true ok 0 '[]'
 check "empty list, one changed" true ok 1 '[]'
