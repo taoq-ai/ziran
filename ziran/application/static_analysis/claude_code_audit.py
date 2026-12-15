@@ -31,7 +31,7 @@ import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID, ToolChainAnalyzer
+from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID, ToolChainAnalyzer,ChainAnalysis as AgentChainAnalysis
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
@@ -110,7 +110,7 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
         tools={tool: tools[tool] for tool in allowed},
         records={tool: ToolRecord(source=tools[tool]) for tool in allowed},
         completeness="unresolved" if unresolved else "complete",
-        reason=reason,
+        reason=reason,reason_code="wildcard" if agent.tools==["*"] else "inherited" if inherited else "wildcard" if unresolved else None,
     )
 
 
@@ -123,6 +123,17 @@ def agent_chains(
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
 ) -> list[DangerousChain]:
+    return agent_analysis(agent,inventory=inventory,typed=typed,role_overrides=role_overrides,trifecta_roles=trifecta_roles,guards=guards).evidenced
+
+def agent_analysis(
+    agent: ClaudeCodeAgent,
+    *,
+    inventory: ToolInventory | None = None,
+    typed: bool = False,
+    role_overrides: Mapping[str, Iterable[str]] | None = None,
+    trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    guards: Iterable[Guard] = (),
+) -> AgentChainAnalysis:
     """Dangerous chains over the agent's declared tool set. No execution.
 
     Inherited sets include built-ins and any available project MCP snapshot tools.
@@ -134,9 +145,8 @@ def agent_chains(
     """
     inventory = inventory or agent_inventory(agent)
     tools = list(inventory.tools)
-    if not tools:
-        return []
     graph = AttackKnowledgeGraph()
+    graph.tool_inventories=(inventory,)
     graph.add_guards(guards)
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     for tool in tools:
@@ -144,7 +154,7 @@ def agent_chains(
     graph.add_co_resident_tools(tools)
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
     analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
-    return analyzer.analyze(include_cycles=False)
+    return analyzer.analyze_tiers(include_cycles=False)
 
 
 def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:

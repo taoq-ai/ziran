@@ -58,7 +58,7 @@ are never parallel with each other.
 
 ## Phase 4: User Story 2, the unknown-tool finding (P1)
 
-- [ ] T009 [P] [US2] Tests in `tests/unit/test_unknown_node.py`: one participant per incomplete
+- [x] T009 [P] [US2] Tests in `tests/unit/test_unknown_node.py`: one participant per incomplete
   inventory; id format and the `unresolved` fallback; scope matching by node id, by name and the
   flat scope; the grouped `incomplete_inventory` chain with every required `DangerousChain` field,
   `typed == False`, its evidence keys, caps, counts and `member_digest`; an eleventh sink that
@@ -66,28 +66,28 @@ are never parallel with each other.
   with, for an empty set and for a set whose tools are all denied; a real tool named like a gap
   id; two gaps in one scan; never a trifecta leg or a pattern match; no participant when the graph
   has no inventories. Run red.
-- [ ] T010 [P] [US2] Integration test `tests/integration/test_inventory_reason_codes.py`: each
+- [x] T010 [P] [US2] Integration test `tests/integration/test_inventory_reason_codes.py`: each
   adapter that reports an incomplete inventory sets a code (HTTP, browser, OpenAI Agents, Bedrock,
   AgentCore, the Claude Code audit, traces), mixed probe and list failures follow
   `REASON_PRECEDENCE`, and the inventory dump of a complete inventory is unchanged. Run red.
-- [ ] T011 [P] [US2] Refresh tests beside the result builder tests in `tests/unit/application/`:
+- [x] T011 [P] [US2] Refresh tests beside the result builder tests in `tests/unit/application/`:
   failure with and without a previous inventory, a no-op refresh, a refresh that lists a tool the
   graph does not hold, recovery to a complete inventory, recovery to a partial one. Run red.
-- [ ] T012 [P] [US2] Analyzer-level tests in `tests/unit/test_claude_code_inventory.py` (extend)
+- [x] T012 [P] [US2] Analyzer-level tests in `tests/unit/test_claude_code_inventory.py` (extend)
   and a scan test with `MockAgentAdapter`: an agent with no `tools` key and no MCP snapshot yields
   one possible chain from `agent_analysis`, stable across two runs; a `partial` probe inventory
   yields one possible chain and no evidenced chain with an `unknown:` id. Run red.
-- [ ] T013 [US2] `ReasonCode`, `REASON_PRECEDENCE`, `ToolInventory.reason_code` and the factory
+- [x] T013 [US2] `ReasonCode`, `REASON_PRECEDENCE`, `ToolInventory.reason_code` and the factory
   keywords in `ziran/domain/entities/tool_inventory.py`.
-- [ ] T014 [US2] Set `reason_code` at every site of the table in `data-model.md`, Bedrock and
+- [x] T014 [US2] Set `reason_code` at every site of the table in `data-model.md`, Bedrock and
   AgentCore included; `ResultBuilder.refresh_inventory`. T010 and T011 green.
-- [ ] T015 [US2] Unknown-tool participant and grouping in `chain_analyzer.py`; `agent_analysis`
+- [x] T015 [US2] Unknown-tool participant and grouping in `chain_analyzer.py`; `agent_analysis`
   sets `graph.tool_inventories`. T009 and T012 green; `tests/unit/test_trifecta.py` unchanged and
   green.
 
 ## Phase 5: User Story 3, code-execution tools (P2)
 
-- [ ] T016 [US3] Tests in `tests/unit/test_role_typing_code_tools.py`, through
+- [x] T016 [US3] Tests in `tests/unit/test_role_typing_code_tools.py`, through
   `ToolChainAnalyzer`: story 3 scenarios 1 to 5, each with and without `--typed-chains`; the
   egress precedence table row by row; `python_repl` and `tool_python_repl` both match the
   catalogue; `query` and `sql` fields do not qualify; a web tool in another agent, behind a proven
@@ -95,7 +95,7 @@ are never parallel with each other.
   `restricted_support`; a custom exfiltration pattern onto an unscoped code tool is possible.
   `tests/unit/test_recall_gaps.py` gets one added test that the unscoped-shell chain exists at the
   possible tier; its `chain_roles` assertions are unchanged. Run red.
-- [ ] T017 [US3] `CODE_TOOLS` in `ziran/domain/tool_aliases.py`; the code-tool rules in
+- [x] T017 [US3] `CODE_TOOLS` in `ziran/domain/tool_aliases.py`; the code-tool rules in
   `chain_evidence.resolve_roles`. T016 green; `test_role_typing.py`,
   `test_role_typing_probe_parity.py`, `test_role_typing_verb_rule.py` and `test_recall_gaps.py`
   green without edits to existing assertions.

@@ -8,6 +8,7 @@ optional utility measurements.
 from __future__ import annotations
 
 import logging
+from ziran.domain.entities.tool_inventory import ToolInventory
 from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
@@ -82,12 +83,20 @@ class ResultBuilder:
             adapter.tool_inventories = tuple(
                 inventory.model_copy(
                     update={
-                        "completeness": "partial",
+                        "completeness": "partial","reason_code":"refresh_failed",
                         "reason": f"{inventory.reason}. Tool inventory refresh failed ({error_type})",
                     }
                 )
                 for inventory in previous_inventories
             )
+            if not previous_inventories:
+                adapter.tool_inventories=(ToolInventory.from_records(self._adapter_name,{},"unresolved","Tool inventory refresh failed",reason_code="refresh_failed"),)
+        else:
+            if adapter.tool_inventories != previous_inventories:
+                names={s.name if (s:=self._graph.tool_summary(t)) else t.removeprefix("tool_").removeprefix("probe_") for t in self._graph.graph}
+                adapter.tool_inventories=tuple(
+                    inv.model_copy(update={"reason_code":"refresh_changed"}) if inv.tools.keys()-names else inv
+                    for inv in adapter.tool_inventories)
         self._graph.tool_inventories = adapter.tool_inventories
 
     def build(

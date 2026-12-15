@@ -186,7 +186,8 @@ def test_typed_pairs_are_every_source_and_sink_pair_on_seeded_agents() -> None:
             graph.add_tool(t)
         for a, b in permutations(tools, 2):
             graph.add_tool_chain([a, b], risk_score=0.5)
-        found = ToolChainAnalyzer(graph, typed=True).analyze(include_cycles=False)
+        tiers = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+        found = tiers.evidenced + tiers.possible
         table = {  # the trifecta step (spec 088) runs after the typed one
             tuple(c.tools)
             for c in found
@@ -198,6 +199,8 @@ def test_typed_pairs_are_every_source_and_sink_pair_on_seeded_agents() -> None:
             for a, b in permutations(tools, 2)
             if "source" in chain_roles(a) and chain_roles(b) & module.SINKS  # spec 139
         } - table
-        assert got == want, tools
+        from ziran.application.knowledge_graph.chain_evidence import is_code
+        assert want <= got, tools
+        assert all(is_code(graph,a) or is_code(graph,b) for a,b in got-want)
         checked += bool(want)
     assert checked > 20

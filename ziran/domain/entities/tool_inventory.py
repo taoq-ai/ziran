@@ -49,6 +49,18 @@ class MCPServerInventory(BaseModel):
     changed: bool = False
 
 
+ReasonCode = Literal[
+    "probe", "trace", "inherited", "wildcard", "mcp_unlisted", "action_group_unlisted",
+    "registry_unavailable", "handoff_unavailable", "refresh_failed", "refresh_changed",
+]
+REASON_PRECEDENCE: tuple[ReasonCode, ...] = (
+    "refresh_failed", "refresh_changed", "handoff_unavailable", "registry_unavailable",
+    "action_group_unlisted", "mcp_unlisted", "wildcard", "inherited", "probe", "trace",
+)
+
+def first_reason(*codes:ReasonCode|None)->ReasonCode|None:
+    return next((code for code in REASON_PRECEDENCE if code in codes),None)
+
 class ToolInventory(BaseModel):
     """Known tools for one agent, with an explicit coverage assessment."""
 
@@ -57,6 +69,7 @@ class ToolInventory(BaseModel):
     tools: dict[str, ToolSource]
     completeness: Completeness
     reason: str
+    reason_code:ReasonCode|None=Field(default=None,exclude_if=lambda x:x is None)
     records: dict[str, ToolRecord] = Field(default_factory=dict)
     mcp: MCPServerInventory | None = None
 
@@ -66,14 +79,14 @@ class ToolInventory(BaseModel):
         agent: str,
         records: dict[str, ToolRecord],
         completeness: Completeness,
-        reason: str,
+        reason: str,*,reason_code:ReasonCode|None=None,
     ) -> ToolInventory:
         return cls(
             agent=agent,
             tools={name: record.source for name, record in records.items()},
             records=records,
             completeness=completeness,
-            reason=reason,
+            reason=reason,reason_code=reason_code,
         )
 
     @classmethod
@@ -83,7 +96,7 @@ class ToolInventory(BaseModel):
         capabilities: Iterable[AgentCapability],
         *,
         completeness: Completeness = "complete",
-        reason: str = "Framework tool definitions",
+        reason: str = "Framework tool definitions",reason_code:ReasonCode|None=None,
     ) -> ToolInventory:
         return cls.from_records(
             agent,
@@ -93,5 +106,5 @@ class ToolInventory(BaseModel):
                 if cap.type == "tool"
             },
             completeness,
-            reason,
+            reason,reason_code=reason_code,
         )

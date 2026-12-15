@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import contextlib
 import re
+import hashlib,json
+from ziran.application.knowledge_graph.blast_radius import MAX_LISTED
+from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.domain.entities.chain_fact import ChainFact
 from dataclasses import dataclass
-from ziran.application.knowledge_graph.chain_evidence import (Proofs,apply_facts,proof,resolve_roles,role_fact,split_tiers,trifecta_tiers)
+from ziran.application.knowledge_graph.chain_evidence import (is_code,Proofs,apply_facts,proof,resolve_roles,role_fact,split_tiers,trifecta_tiers)
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
@@ -213,6 +217,7 @@ class ToolChainAnalyzer:
         if self._typed:
             chains.extend(self._find_typed_chains(scopes,chains))
         chains.extend(trifecta_tiers(self.graph,tool_ids,self.graph.trifecta_roles,typed=self._typed))
+        chains.extend(self._inventory_chains(scopes))
         unique=best_witnesses(chains)
         for chain in unique:
             chain.risk_score=self._calculate_risk_score(chain,centrality)
@@ -244,6 +249,10 @@ class ToolChainAnalyzer:
         exfil=re.search("exfil|leak",c.vulnerability_type)
         sink="egress" if exfil else "exec" if "exec" in roles or c.vulnerability_type.endswith("_rce") else "high_impact"
         required=[(tgt,role_fact(tgt,proof(sink,"catalogue")))]
+        if exfil and is_code(self.graph,tgt):
+            if "egress" not in roles:
+                return False
+            required=[(tgt,role_fact(tgt,roles["egress"][0]))]
         if src!=tgt:
             required.insert(0,(src,role_fact(src,proof("source","catalogue"))))
         apply_facts(self.graph,c,required)
@@ -503,7 +512,7 @@ class ToolChainAnalyzer:
                     continue
                 for b, sink_roles in sinks.items():
                     pair = (a, b)
-                    if a == b or pair in table:
+                    if a == b:
                         continue
                     details: dict[str, Any] = {
                         "roles": {t: sorted(roles[t]) for t in pair},
@@ -516,6 +525,8 @@ class ToolChainAnalyzer:
                         }
                         details["tool_risk"] = {t: risk[t] for t in pair if t in risk}
                     for role in sink_roles:
+                        if pair in table and not (role=="egress" and is_code(self.graph,b) and not any(tuple(c.tools)==pair and re.search("exfil|leak",c.vulnerability_type) for c in found)):
+                            continue
                         chains.append(
                             DangerousChain(
                                 tools=[a, b],
@@ -653,3 +664,33 @@ class ToolChainAnalyzer:
 
         # a pattern word inside a tool word; never a tool word inside a pattern word (spec 099)
         return all(any(pk in tk for tk in tool_kw) for pk in pat_kw)
+
+    def _inventory_chains(self,scopes:dict[str|None,dict[str,Proofs]])->list[DangerousChain]:
+        results=[]
+        for inv in self.graph.tool_inventories:
+            if inv.completeness=="complete" and inv.reason_code!="refresh_changed" or inv.reason_code=="trace":
+                continue
+            owner=inv.agent if inv.agent in scopes else next((a for a in scopes if a is not None and self.graph.graph.nodes[a].get("name")==inv.agent),None)
+            tools=scopes[owner]
+            agent=safe_id(inv.agent)
+            code=inv.reason_code or "unresolved"
+            gap=f"unknown:{agent}:{code}"
+            participant={role:proof(role,"unknown",code) for role in ["source",*sorted(SINKS)]}
+            sinks={TYPED_VULNERABILITY_TYPES[r]:sorted(safe_id(t) for t,roles in tools.items() if r in roles) for r in sorted(SINKS) if "source" in participant}
+            sources=sorted(safe_id(t) for t,roles in tools.items() if "source" in roles and "egress" in participant)
+            members={**sinks,"sources":sources}
+            if not any(members.values()):
+                continue
+            canonical=json.dumps({"sinks":sinks,"sources":sources},sort_keys=True,separators=(",",":"))
+            chain=DangerousChain(tools=[gap],graph_path=[gap],vulnerability_type="incomplete_inventory",risk_level="medium",
+                exploit_description="The tool inventory of this agent is incomplete: an unlisted tool could feed the listed sinks or send out what the listed sources read",
+                remediation="List the agent's tools (see evidence.promote_by)",
+                evidence=dict(agent=agent,completeness=inv.completeness,reason_code=code,
+                    possible_sources=sources[:MAX_LISTED],possible_sinks={k:v[:MAX_LISTED] for k,v in sinks.items()},
+                    counts=dict(possible_sources=len(sources),possible_sinks=sum(map(len,sinks.values()))),
+                    members_truncated=any(len(v)>MAX_LISTED for v in members.values()),
+                    member_digest="sha256:"+hashlib.sha256(canonical.encode()).hexdigest()))
+            chain._members=members
+            apply_facts(self.graph,chain,[(gap,ChainFact(kind="inventory",subject=agent,claim=inv.completeness,source="inventory",authority="host",detail=code))])
+            results.append(chain)
+        return results

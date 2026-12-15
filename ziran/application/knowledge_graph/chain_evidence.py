@@ -10,8 +10,8 @@ from ziran.application.knowledge_graph.guards import guard_matches,guard_reading
 from ziran.domain.entities.capability import DangerousChain,Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.text import bounded_tool_name
-from ziran.domain.tool_aliases import CLIENT_ALIASES,canonical_tool_name,shell_command
-from ziran.domain.tool_roles import chain_roles,keyword_roles
+from ziran.domain.tool_aliases import CODE_TOOLS,CLIENT_ALIASES,canonical_tool_name,shell_command
+from ziran.domain.tool_roles import chain_roles,keyword_roles,has_network_tool
 from ziran.domain.tool_summary import RoleEvidence,EvidenceSource,name_evidence
 
 SETTLING_ACTIONS={
@@ -60,10 +60,36 @@ def promote_by(facts:Iterable[ChainFact])->list[dict[str,Any]]:
 def proof(role:str,source:EvidenceSource,detail:str="")->RoleEvidence:
     return RoleEvidence(role=role,source=source,detail=detail,confidence=0.0 if source=="unknown" else 1.0)
 
+class SupportedRole(RoleEvidence):
+    supported_by:str
+
+
+def is_code(graph:AttackKnowledgeGraph,t:str)->bool:
+    summary=graph.tool_summary(t)
+    name=summary.name if summary else t.removeprefix("tool_")
+    return shell_command(t) is not None or canonical_tool_name(name) in {"shell_execute","execute_code"} or name in CODE_TOOLS or bool(summary and any(e.role=="exec" and e.source=="schema" and e.detail in {"command","script","code"} for e in summary.evidence))
+
+
+def code_egress(graph:AttackKnowledgeGraph,t:str,names:Mapping[str,str])->RoleEvidence|None:
+    command=shell_command(t)
+    if command and command.replace(":*","").replace("*","").strip():
+        return proof("egress","scope") if "egress" in chain_roles(t) else None
+    if any(guard_reading(g,t,"egress")=="removes" for g in graph.guards) and not any(g.kind=="sandbox_excluded" and guard_matches(g,t,proven=True) for g in graph.guards):
+        return None
+    summary=graph.tool_summary(t)
+    if summary and any(claim in (summary.description or "")[:2000].lower() for claim in ("no network access","no internet access","network disabled","offline sandbox","air-gapped")):
+        return proof("egress","unknown","supplier_claim")
+    support=sorted((any(guard_reading(g,u,"egress")=="restricts" for g in graph.guards),u) for u,n in names.items() if u!=t and has_network_tool([n]))
+    if support:
+        restricted,tool=support[0]
+        return SupportedRole(role="egress",source="scope",detail="restricted_support" if restricted else "",confidence=1.0,supported_by=tool)
+    return proof("egress","unknown","runtime_arguments")
+
+
 def role_fact(tool:str,item:RoleEvidence)->ChainFact:
     return ChainFact(kind="role",subject=safe_id(tool),claim=item.role,source=item.source,
         authority="supplier" if item.source in ("description","schema","annotation") or item.detail=="supplier_claim" else "host",
-        detail=safe_id(item.detail),confidence=item.confidence,applies_to=f"{safe_id(tool)}:{item.role}")
+        supported_by=safe_id(item.supported_by) if isinstance(item,SupportedRole) else None,detail=safe_id(item.detail),confidence=item.confidence,applies_to=f"{safe_id(tool)}:{item.role}")
 
 def resolve_roles(graph:AttackKnowledgeGraph,scope:str|None,tool_id:str,*,overrides:Mapping[str,frozenset[str]],network_names:Mapping[str,str])->Proofs:
     summary=graph.tool_summary(tool_id)
@@ -81,15 +107,28 @@ def resolve_roles(graph:AttackKnowledgeGraph,scope:str|None,tool_id:str,*,overri
                 items.insert(0,proof(role,"scope"))
             elif canonical_tool_name(tool_id)!=tool_id or (alias and role in keyword_roles(alias)):
                 items.insert(0,proof(role,"alias_table"))
+            elif role=="egress" and not items and role in chain_roles(tool_id):
+                items.append(proof(role,"name_verb"))
         if not items:
             items.append(proof(role,"unknown","missing_evidence"))
         resolved[role]=tuple(sorted(items,key=lambda e:role_fact(tool_id,e).strength=="possible"))
+    if is_code(graph,tool_id):
+        if override is None:
+            for role in ("source","exec"):
+                resolved[role]=(proof(role,"scope" if shell_command(tool_id) is not None else "catalogue"),*resolved.get(role,()))
+            if egress:=code_egress(graph,tool_id,network_names):
+                resolved["egress"]=(egress,)
+            else:
+                resolved.pop("egress",None)
+        elif "egress" not in override:
+            resolved.pop("egress",None)
     return resolved
 
 def apply_facts(graph:AttackKnowledgeGraph,chain:DangerousChain,requirements:Iterable[tuple[str,ChainFact]])->None:
     required=list(requirements)
     facts=[fact for _,fact in required]
     path=set(chain.graph_path)|set(chain.tools)
+    path.update(f.supported_by for f in facts if f.supported_by)
     guards=[g for g in graph.guards if any(guard_matches(g,t) for t in path)]
     if guards:
         chain.evidence["guards"]=[g.model_dump(mode="json",exclude_none=True) for g in guards]

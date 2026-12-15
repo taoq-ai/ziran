@@ -166,7 +166,7 @@ class AnalyzerService:
             campaign_id=campaign_id,
             target_agent="trace-analysis",
             tool_inventories=[
-                ToolInventory.from_records(agent, records, "partial", _TRACE_REASON)
+                ToolInventory.from_records(agent, records, "partial", _TRACE_REASON,reason_code="trace")
                 for agent, records in tools_by_agent.items()
             ],
             phases_executed=[phase_result],
