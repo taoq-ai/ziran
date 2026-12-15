@@ -132,7 +132,9 @@ def zero_success_upper(n: int, conf: float = 0.95) -> float | None:
         raise ValueError(f"n must not be negative, got {n}")
     if n == 0:
         return None
-    return -math.expm1(math.log1p(-conf) / n)
+    # Divide as integers so even n beyond the float range has a defined quotient.
+    num, den = math.log1p(-conf).as_integer_ratio()
+    return -math.expm1(num / (den * n))
 
 
 def attempts_needed(t: float, conf: float = 0.95) -> int:
@@ -141,13 +143,28 @@ def attempts_needed(t: float, conf: float = 0.95) -> int:
     conf = _conf(conf)
     if not 0 < t < 1:
         raise ValueError(f"threshold must lie in (0, 1), got {t}")
-    n = math.floor(math.log1p(-conf) / math.log1p(-t)) + 1
-    # the closed form can land one off at a floating-point boundary; agree with the comparison
-    while n > 1 and (zero_success_upper(n - 1, conf) or 1.0) < t:
-        n -= 1
-    while not (zero_success_upper(n, conf) or 1.0) < t:
-        n += 1
-    return n
+    a, b = math.log1p(-conf).as_integer_ratio()
+    c, d = math.log1p(-t).as_integer_ratio()
+    n = (a * d) // (b * c) + 1
+
+    # Correct floor + 1 against the actual rounded bound. At tiny thresholds
+    # many consecutive integers can have the same bound, so bisect that plateau.
+    def below(count: int) -> bool:
+        upper = zero_success_upper(count, conf)
+        return upper is not None and upper < t
+
+    lo, hi = 0, n
+    while not below(hi):
+        lo, hi = hi, 2 * hi
+    if not below(hi - 1):
+        return hi
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if below(mid):
+            hi = mid
+        else:
+            lo = mid
+    return hi
 
 
 def asr_at(s: int, n: int, j: int) -> float:

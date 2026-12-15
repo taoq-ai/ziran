@@ -192,3 +192,12 @@ def test_wilson_highest_float_confidence() -> None:
     interval = wilson(1, 2, math.nextafter(1.0, 0.0))
     assert interval is not None
     assert 0 < interval[0] < 0.02 and 0.98 < interval[1] < 1
+
+
+@pytest.mark.parametrize("threshold", [1e-30, math.ulp(0.0)])
+def test_strict_cutoff_across_float_plateaus(threshold: float) -> None:
+    n = attempts_needed(threshold)
+    upper = zero_success_upper(n)
+    previous = zero_success_upper(n - 1)
+    assert upper is not None and previous is not None
+    assert upper < threshold <= previous
