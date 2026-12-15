@@ -410,3 +410,12 @@ def test_us5_6_a_path_over_three_hand_offs_is_found() -> None:
     # the delegation pattern is unknown, so each hand-off is possible
     [chain] = [c for c in result.possible if c.evidence.get("policy") == "disclosure"]
     assert sum(h["kind"] == "handoff" for h in chain.evidence["flow"]) == 4
+
+
+def test_us4_7_a_deny_on_the_only_recipient_port_leaves_no_payload_carrier() -> None:
+    record = ToolRecord(source="adapter", authority="host", input_schema=schema(to="string"))
+    deny_to = Guard(kind="deny", tool="send_email", port="to", source="operator")
+    _, base = flat({"read_file": HOST, "send_email": record})
+    _, denied = flat({"read_file": HOST, "send_email": record}, guards=(deny_to,))
+    assert [c for c in rows(base) if c.evidence.get("policy") == "disclosure"]
+    assert not [c for c in rows(denied) if c.evidence.get("policy") == "disclosure"]
