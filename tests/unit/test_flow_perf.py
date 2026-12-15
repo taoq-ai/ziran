@@ -121,3 +121,31 @@ def test_status_is_reset_between_two_runs_on_one_graph(monkeypatch: pytest.Monke
     analysis = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
     assert graph.chain_analysis == {"complete": True, "reasons": [], "dropped": None}
     assert not any("incomplete" in w for w in analysis.warnings)
+
+
+def test_attack_paths_are_the_same_as_over_the_whole_target_set() -> None:
+    import random
+
+    import networkx as nx
+
+    rng = random.Random(181)
+    found = 0
+    for _ in range(30):
+        graph = AttackKnowledgeGraph()
+        tools = [f"t{i}" for i in range(12)]
+        vulns = [f"v{i}" for i in range(8)]
+        for t in tools:
+            graph.add_tool(t)
+        for v in vulns:
+            graph.add_vulnerability(v, severity="high")
+        nodes = tools + vulns
+        for _ in range(40):
+            a, b = rng.sample(nodes, 2)
+            graph.add_edge(a, b, "exploits" if b in vulns else "can_chain_to")
+        view = graph.structure_view()
+        expected = [
+            path for t in tools for path in nx.all_simple_paths(view, t, frozenset(vulns), cutoff=5)
+        ][:10_000]
+        assert graph.find_all_attack_paths() == expected
+        found += len(expected)
+    assert found > 100

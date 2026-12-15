@@ -229,6 +229,7 @@ class ToolChainAnalyzer:
         if include_cycles is None:
             include_cycles = not co_resident
         self.graph.chain_analysis = {**COMPLETE, "reasons": []}
+        self._completeness: dict[str, str] | None = None  # per analysis, not per witness
         chains: list[DangerousChain] = []
         _chain_span = _tracer.start_span("ziran.chain_analysis")
 
@@ -620,13 +621,18 @@ class ToolChainAnalyzer:
         return chain
 
     def _inventory_completeness(self) -> dict[str, str]:
-        owners = {
-            n for n, d in self.graph.graph.nodes(data=True) if d.get("node_type") == NodeType.AGENT
-        }
-        return {
-            owner_of_inventory(self.graph, inv.agent, owners): inv.completeness
-            for inv in self.graph.tool_inventories
-        }
+        found = getattr(self, "_completeness", None)
+        if found is None:
+            owners = {
+                n
+                for n, d in self.graph.graph.nodes(data=True)
+                if d.get("node_type") == NodeType.AGENT
+            }
+            found = self._completeness = {
+                owner_of_inventory(self.graph, inv.agent, owners): inv.completeness
+                for inv in self.graph.tool_inventories
+            }
+        return found
 
     # ── Cycle detection ────────────────────────────────────────────
 

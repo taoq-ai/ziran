@@ -486,11 +486,18 @@ class AttackKnowledgeGraph:
         for source in sources:
             if source not in self.graph:
                 continue
+            # Only the targets this source reaches within the cutoff: networkx subtracts the
+            # target set at every step, and a simple path reaches no other target, so the
+            # paths and their order are the same.
             try:
+                reach = nx.single_source_shortest_path_length(graph, source, cutoff=max_path_length)
+                targets = target_set.intersection(reach)
+                if not targets:
+                    continue
                 for path in nx.all_simple_paths(
                     graph,
                     source,
-                    target_set,
+                    targets,
                     cutoff=max_path_length,
                 ):
                     all_paths.append(path)
