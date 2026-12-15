@@ -47,6 +47,10 @@ except ImportError as e:
     ) from e
 
 
+# CrewAI's delegation tools, as sanitize_tool_name spells them (crewai 1.15)
+_DELEGATE, _ASK = "delegate_work_to_coworker", "ask_question_to_coworker"
+
+
 class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for CrewAI crews.
 
@@ -238,7 +242,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         return [r if roles.count(r) == 1 else f"{r}#{i}" for i, r in enumerate(roles)]
 
     async def discover_structure(self) -> MultiAgentTopology | None:
-        """Agents, and a task hand-off wherever one agent's task output is another's context.
+        """Agents, a task hand-off wherever one agent's task output is another's context, and
+        a two-way delegation edge from an agent with ``allow_delegation`` to each coworker.
 
         A sequential crew passes a task the outputs named in its ``context``, or every earlier
         output when ``context`` is not set (spec 181, FR-010). A crew that is not sequential,
@@ -257,7 +262,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             logger.info("crewai_structure_unavailable", tasks=len(tasks), agents=len(agents))
             return None
         ids = self._owner_ids()
-        edges: dict[tuple[int, int], AgentEdge] = {}
+        edges: dict[tuple[int, int, str], AgentEdge] = {}
         for n, task in enumerate(tasks):
             context = getattr(task, "context", None)
             sources = tasks[:n] if context is NOT_SPECIFIED else list(context or [])
@@ -266,7 +271,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                 origin = index.get(id(getattr(src, "agent", None)))
                 if origin is not None and origin != target:
                     edges.setdefault(
-                        (origin, target),
+                        (origin, target, ""),
                         AgentEdge(
                             source_id=ids[origin],
                             target_id=ids[target],
@@ -274,6 +279,21 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                             data_shared=["task"],  # the earlier task's output (spec 181)
                         ),
                     )
+        # A delegating agent gets one delegate and one ask tool over every coworker; the
+        # coworker's answer returns as the tool's result, so the edge runs both ways.
+        for delegator in dict.fromkeys(index[id(t.agent)] for t in tasks):
+            if getattr(agents[delegator], "allow_delegation", False) is not True:
+                continue
+            for coworker in range(len(agents)):
+                for via in (_DELEGATE, _ASK):
+                    if coworker != delegator:
+                        edges[(delegator, coworker, via)] = AgentEdge(
+                            source_id=ids[delegator],
+                            target_id=ids[coworker],
+                            delegation=DelegationPattern.TOOL_CALL,
+                            data_shared=["task", "result"],
+                            via_tool=via,
+                        )
         entry = index[id(tasks[0].agent)] if tasks else None
         return MultiAgentTopology(
             topology_type=TopologyType.PIPELINE,

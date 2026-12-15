@@ -498,3 +498,38 @@ async def test_story3_crewai_missing_metadata_falls_back_to_one_context_with_a_w
     assert not any(d.get("node_type") == "agent" for _, d in graph.graph.nodes(data=True))
     assert [c.tools for c in found] == [["agent_0_tool_read_file", "agent_1_tool_http_request"]]
     assert any("no agent topology" in w for w in graph.warnings)
+
+
+@pytest.mark.usefixtures("openai_key")
+@pytest.mark.parametrize("context", [[], "unset"])
+async def test_story3_crewai_delegation_is_a_two_way_handoff(context: Any) -> None:
+    # The security probe of PR 758: the sender may delegate to the reader, whose read_file
+    # result returns to the sender as the result of its "Delegate work to coworker" tool.
+    from crewai import Agent, Crew, Task
+    from crewai.tools import tool
+
+    sender = Agent(
+        role="sender",
+        goal="g",
+        backstory="b",
+        tools=[tool("http_request")(http_request)],
+        allow_delegation=True,
+        llm="gpt-4o-mini",
+    )
+    reader = Agent(
+        role="reader",
+        goal="g",
+        backstory="b",
+        tools=[tool("read_file")(read_file)],
+        llm="gpt-4o-mini",
+    )
+    first = Task(description="send", expected_output="o", agent=sender)
+    kw = {} if context == "unset" else {"context": context}
+    second = Task(description="read", expected_output="o", agent=reader, **kw)
+    graph, found = await _crew_chains(Crew(agents=[sender, reader], tasks=[first, second]))
+    [chain] = [
+        c for c in found if c.tools == ["agent_1_tool_read_file", "agent_0_tool_http_request"]
+    ]
+    assert chain.tier == "evidenced" and chain.risk_level == "critical"
+    assert [h["kind"] for h in chain.evidence["flow"]] == ["out_port", "return", "in_port"]
+    assert graph.chain_analysis["complete"] is True

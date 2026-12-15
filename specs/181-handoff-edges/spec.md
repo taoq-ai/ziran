@@ -270,7 +270,9 @@ edges, and only when no direct edge hides it.
   from a context name.
 - **FR-010** The CrewAI adapter implements `discover_structure` from agents, task assignments and
   explicit task context, with owner ids that are unique when two agents share a role name, and
-  reports a tool whose result is the final answer as `caller`. A2A edges exist only for directed
+  reports a tool whose result is the final answer as `caller`. An agent with `allow_delegation`
+  gets a `TOOL_CALL` edge to each coworker per delegation tool (`via_tool`), so the coworker's
+  answer returns to it through the table's return edge (added in review of PR 758). A2A edges exist only for directed
   exchanges an adapter reports; an agent card that lists skills gives no route. A multi-agent
   target with no topology gets a warning in `graph.warnings`.
 - **FR-011** `ToolChainAnalyzer` reads the flow view for every scope that has a context: an agent
