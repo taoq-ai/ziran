@@ -42,7 +42,7 @@ async def import_adapter_structure(
 
     When the import linked no two of the tool *capabilities*, tools that share a context are
     linked as co-resident (spec 086): all of them when no agents were reported (a flat agent,
-    or a CrewAI crew, whose agents share task context), else each agent's own tools, plus one
+    or a crew whose topology is unknown, with a warning), else each agent's own tools, plus one
     set for the tools no agent lists. Over the tool cap or the id-length cap no set is linked
     and ``graph.warnings`` says so.
     """
@@ -58,6 +58,13 @@ async def import_adapter_structure(
         logger.exception("guard_discovery_failed")
 
     topology = await _discover_and_import(adapter, graph)
+    if topology is None and len(adapter.tool_inventories) > 1:
+        warning = (
+            "The target reported several agents but no agent topology: their tools are "
+            "analysed as one context"
+        )
+        if warning not in graph.warnings:
+            graph.warnings.append(warning)
     tools = [c.id for c in capabilities if c.type == CapabilityType.TOOL and c.id in graph.graph]
     tool_set = set(tools)
     # An earlier discovery on this graph (the pentest agent runs a campaign per step) linked them.

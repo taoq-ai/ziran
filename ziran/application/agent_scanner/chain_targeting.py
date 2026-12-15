@@ -132,7 +132,12 @@ def plan_steering(
         if v.id not in skip
     ]
     # cycles default off on a co-resident graph (spec 086); ResultBuilder analyses again at the end
-    return plan(ToolChainAnalyzer(graph).analyze(), capabilities, candidates)
+    chains = ToolChainAnalyzer(graph).analyze()
+    # a tool only an inventory lists has no node and is never a campaign target (spec 181)
+    steering = plan(
+        [c for c in chains if all(t in graph.graph for t in c.tools)], capabilities, candidates
+    )
+    return ChainSteering(chains, steering.vectors, steering.targets)
 
 
 def campaign_steering(

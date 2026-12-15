@@ -326,3 +326,21 @@ def test_new_fields_are_left_out_of_dumps_at_their_defaults():
     edge = AgentEdge(source_id="a", target_id="b")
     assert "via_tool" not in edge.model_dump()
     assert ToolRecord(source="adapter", builtin=True, authority="host").model_dump()["builtin"]
+
+
+def test_an_inventory_naming_no_agent_scope_covers_every_scope():
+    # LangGraph reports one inventory for the whole graph and one agent per node
+    graph = AttackKnowledgeGraph()
+    graph.add_agent_node("langgraph:tools", metadata={"name": "tools"})
+    graph.add_capability(
+        "tool_send", AgentCapability(id="tool_send", name="send", type=CapabilityType.TOOL)
+    )
+    graph.add_edge("langgraph:tools", "tool_send", "uses_tool")
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "langgraph", {"send": ToolRecord(**HOST, input_schema=obj(to=S))}, "complete", ""
+        ),
+    )
+    [binding] = bindings(graph)
+    assert binding.owner == "langgraph:tools" and binding.record is not None
+    assert [p.name for p in binding_ports(binding).inputs] == ["/to"]

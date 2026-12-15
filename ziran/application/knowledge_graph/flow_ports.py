@@ -475,6 +475,7 @@ def bindings(graph: AttackKnowledgeGraph, tool_ids: list[str] | None = None) -> 
         for name, rec in inv.records.items():
             records.setdefault(owner, {}).setdefault(name, rec)
     known = {_tool_name(graph, t) for t in tool_ids} | set(tool_ids)
+    shared = records.get("", {})  # an inventory that names no agent scope covers them all
     result = []
     for owner in sorted(scopes):
         own = records.get(owner, {})
@@ -482,6 +483,8 @@ def bindings(graph: AttackKnowledgeGraph, tool_ids: list[str] | None = None) -> 
         for node in scopes[owner]:
             name = _tool_name(graph, node)
             record: ToolRecord | None = own.get(name, own.get(node))
+            if record is None:
+                record = shared.get(name, shared.get(node))
             seen.update((name, node))
             result.append(_bind(graph, owner, name, node, record))
         for name, listed in sorted(own.items()):

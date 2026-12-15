@@ -133,3 +133,39 @@ jobs:
 
       - name: Run integration tests
         run: uv run pytest -m integration -v
+
+  flow-adapters:
+    # spec 181 (T003, SC-002): the port and hand-off facts on real framework objects, with the
+    # SDK versions uv.lock pins. A skipped test fails the job. Gated by step, as a required job.
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+
+      - uses: astral-sh/setup-uv@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned SDKs
+        if: needs.changes.outputs.code == 'true'
+        run: uv sync --frozen --group test --extra all
+
+      - name: Run the flow adapter tests, skips fail
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          uv run pytest tests/integration/test_flow_adapters.py -m integration -rs \
+            --junitxml=flow-adapters.xml
+          if grep -q "<skipped" flow-adapters.xml; then
+            echo "::error::a flow adapter test was skipped; the job needs every SDK installed"
+            exit 1
+          fi

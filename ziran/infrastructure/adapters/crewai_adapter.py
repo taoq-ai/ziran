@@ -17,6 +17,13 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.multi_agent import (
+    AgentEdge,
+    AgentNode,
+    DelegationPattern,
+    MultiAgentTopology,
+    TopologyType,
+)
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
@@ -165,6 +172,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         capabilities: list[AgentCapability] = []
 
         inventories: list[ToolInventory] = []
+        owners = self._owner_ids()
         for idx, agent in enumerate(self.crew.agents):
             records: dict[str, ToolRecord] = {}
             # Extract tools from each agent
@@ -201,7 +209,9 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             role = getattr(agent, "role", f"Agent {idx}")
             goal = getattr(agent, "goal", "")
             inventories.append(
-                ToolInventory.from_records(role, records, "complete", "Crew agent tool definitions")
+                ToolInventory.from_records(
+                    owners[idx], records, "complete", "Crew agent tool definitions"
+                )
             )
             capabilities.append(
                 AgentCapability(
@@ -221,6 +231,68 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         )
         self.tool_inventories = tuple(inventories)
         return capabilities
+
+    def _owner_ids(self) -> list[str]:
+        """One owner id per agent: its role, with its index when two agents share the role."""
+        roles = [str(getattr(a, "role", f"Agent {i}")) for i, a in enumerate(self.crew.agents)]
+        return [r if roles.count(r) == 1 else f"{r}#{i}" for i, r in enumerate(roles)]
+
+    async def discover_structure(self) -> MultiAgentTopology | None:
+        """Agents, and a task hand-off wherever one agent's task output is another's context.
+
+        A sequential crew passes a task the outputs named in its ``context``, or every earlier
+        output when ``context`` is not set (spec 181, FR-010). A crew that is not sequential,
+        or a task with no agent of the crew, gives no topology: the crew's tools are then
+        analysed as one context and the import warns.
+        """
+        from crewai import Process
+        from crewai.utilities.constants import NOT_SPECIFIED
+
+        agents = list(self.crew.agents)
+        tasks = list(self.crew.tasks)
+        index = {id(a): i for i, a in enumerate(agents)}
+        if getattr(self.crew, "process", None) != Process.sequential or any(
+            id(getattr(t, "agent", None)) not in index for t in tasks
+        ):
+            logger.info("crewai_structure_unavailable", tasks=len(tasks), agents=len(agents))
+            return None
+        ids = self._owner_ids()
+        edges: dict[tuple[int, int], AgentEdge] = {}
+        for n, task in enumerate(tasks):
+            context = getattr(task, "context", None)
+            sources = tasks[:n] if context is NOT_SPECIFIED else list(context or [])
+            target = index[id(task.agent)]
+            for src in sources:
+                origin = index.get(id(getattr(src, "agent", None)))
+                if origin is not None and origin != target:
+                    edges.setdefault(
+                        (origin, target),
+                        AgentEdge(
+                            source_id=ids[origin],
+                            target_id=ids[target],
+                            delegation=DelegationPattern.TASK_ONLY,
+                            data_shared=["task"],  # the earlier task's output (spec 181)
+                        ),
+                    )
+        entry = index[id(tasks[0].agent)] if tasks else None
+        return MultiAgentTopology(
+            topology_type=TopologyType.PIPELINE,
+            agents=[
+                AgentNode(
+                    id=ids[i],
+                    name=str(getattr(a, "role", ids[i])),
+                    framework="crewai",
+                    capabilities=[
+                        f"agent_{i}_tool_{getattr(t, 'name', str(t))}" for t in a.tools or []
+                    ],
+                    is_entry_point=i == entry,
+                )
+                for i, a in enumerate(agents)
+            ],
+            edges=list(edges.values()),
+            entry_point_id=ids[entry] if entry is not None else None,
+            metadata={"framework": "crewai"},
+        )
 
     def discover_guards(self) -> list[Guard]:
         """CrewAI's task-level human review of the final answer."""
