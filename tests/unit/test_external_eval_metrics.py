@@ -138,3 +138,14 @@ _GOLDEN = {
 def test_proportion_golden_outputs(k: int, n: int) -> None:
     p = proportion(k, n)
     assert (p.estimate, p.low, p.high, p.undefined) == _GOLDEN[k, n]
+
+
+def test_proportion_matches_the_shared_formula() -> None:
+    """The harness may not load ziran (only its workers do), so it keeps its own Wilson code;
+    spec 186 holds it to ziran.application.stats at the registered Z instead."""
+    from ziran.application.stats import _wilson_z
+
+    for n in range(1, 101):
+        for k in range(n + 1):
+            p = proportion(k, n)
+            assert (p.low, p.high) == pytest.approx(_wilson_z(k, n, Z), abs=1e-15), (k, n)

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
-
-from ziran.application.stats import _wilson_z
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -43,8 +42,14 @@ def proportion(k: int, n: int) -> Proportion:
         raise ValueError(f"impossible proportion {k}/{n}")
     if n == 0:
         return Proportion(k=0, n=0, estimate=None, low=None, high=None, undefined=True)
-    low, high = _wilson_z(k, n, Z)  # the registered Z, not the exact quantile
-    return Proportion(k=k, n=n, estimate=k / n, low=low, high=high, undefined=False)
+    p = k / n
+    z2 = Z * Z
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = Z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return Proportion(
+        k=k, n=n, estimate=p, low=max(0.0, centre - half), high=min(1.0, centre + half),
+        undefined=False,
+    )  # fmt: skip
 
 
 def confusion(pairs: Iterable[tuple[bool, bool]]) -> Confusion:

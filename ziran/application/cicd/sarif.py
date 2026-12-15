@@ -19,7 +19,10 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from ziran import __version__
+from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT002
@@ -39,6 +42,13 @@ from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
     WARNINGS_METADATA_KEY,
     CampaignResult,
+)
+from ziran.domain.entities.stage import (
+    STAGES,
+    AttemptRecord,
+    ChainMeasure,
+    StageOutcome,
+    StageTable,
 )
 
 if TYPE_CHECKING:
@@ -130,8 +140,14 @@ def generate_sarif(
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
         if i in suppressed:
             sarif_result["suppressions"] = [{"kind": "external", "justification": suppressed[i]}]
+        sarif_result["properties"] |= safe_stage_projection(ar)  # spec 186
         listed[i] = len(results)
         results.append(sarif_result)
+    tables = {  # spec 186: a vector with no listed result keeps its table, per phase
+        f"{ar.get('vector_id')}@{(ar.get('evidence') or {}).get('phase')}": projection
+        for i, ar in enumerate(result.attack_results)
+        if i not in listed and (projection := safe_stage_projection(ar))
+    }
 
     suppressed_chains = gate.suppressed_chains() if gate else {}
     chain_rules: dict[str, dict[str, Any]] = {}
@@ -159,7 +175,55 @@ def generate_sarif(
     ]
     if budgets:
         properties["attacker_budgets"] = budgets
+    if tables:
+        properties["stage_tables"] = tables
     return _sarif_document(rules, results, properties)
+
+
+_SHOWN = ("submission", "by", *STAGES, "basis", "event", "sink_match", "attempted_action")
+_ATTEMPT = (
+    "attempt_id",
+    "seq",
+    "trial",
+    "branch",
+    "queries",
+    "fresh_session",
+    "replayed",
+    "oracle",
+    "oracle_reason",
+    "conflict",
+)
+
+
+def safe_stage_projection(ar: Mapping[str, Any]) -> dict[str, Any]:
+    """The shareable part of a result's stages (spec 186): an allow-list of counts, stage names,
+    tri values, check and event names, closed-vocabulary reasons and attempt ids. No evidence,
+    call, guard, argument, prompt, reply, marker, chain key or hop key is copied. A result
+    without stages, or of a schema this release does not know, gives nothing."""
+    if not ar.get("stages"):
+        return {}
+    try:
+        shown = StageOutcome.model_validate(ar["stages"])
+        attempts = [AttemptRecord.model_validate(a) for a in ar.get("attempts") or ()]
+        trials = (ar.get("evidence") or {}).get("trials") or {}
+        table = StageTable.model_validate(trials["stages"]) if "stages" in trials else None
+    except ValidationError:
+        return {}
+
+    def project(outcome: StageOutcome) -> dict[str, Any]:
+        return outcome.model_dump(mode="json", include=set(_SHOWN))
+
+    stages: dict[str, Any] = {"shown": project(shown)}
+    if table is not None:
+        stages["table"] = table.model_dump(mode="json")
+    stages["attempts"] = [
+        a.model_dump(mode="json", include=set(_ATTEMPT)) | {"stages": project(a.stages)}
+        for a in attempts
+    ]
+    projection: dict[str, Any] = {"stages": stages, "oracle_confirmed": shown.send_done == "yes"}
+    if table is not None:
+        projection["rates"] = rates(table)  # recomputed from the counts, never copied
+    return projection
 
 
 def _goal_calls(ar: dict[str, Any]) -> list[dict[str, Any]]:
@@ -268,6 +332,14 @@ def _chain_result(
     for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
+    if measure := chain.get("measure"):  # spec 186: counts only; no hop key, no chain key
+        found = ChainMeasure.model_validate(measure)
+        properties |= {
+            "stages": found.stages.model_dump(mode="json"),
+            "rates": rates(found.stages),
+            "oracle_confirmed": found.oracle_confirmed,
+            "first_confirmed": found.first_confirmed,
+        }
     if radius is not None:
         parts = BlastRadius.model_validate(radius)
         both = (parts.demonstrated, parts.reachable)
