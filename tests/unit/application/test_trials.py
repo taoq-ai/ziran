@@ -212,7 +212,13 @@ async def test_one_trial_is_todays_output(kwargs: dict[str, Any]) -> None:
     assert "trials" not in result.evidence
     campaign = _campaign(phase, [result])
     [sarif_result] = generate_sarif(campaign)["runs"][0]["results"]
-    assert set(sarif_result["properties"]) == {"severity", "compliance"}
+    # spec 186 adds the trial's projection and nothing else
+    assert set(sarif_result["properties"]) == {
+        "severity",
+        "compliance",
+        "stages",
+        "oracle_confirmed",
+    }
     markdown = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), campaign)
     assert "Reproduced" not in markdown
 

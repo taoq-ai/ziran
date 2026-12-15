@@ -1,0 +1,1745 @@
+{
+ "AttackResult": {
+  "$defs": {
+   "AtlasTechnique": {
+    "description": "MITRE ATLAS techniques \u2014 how an adversary achieves a tactical goal.\n\nSnapshot pinned to the October 2025 ATLAS release. This enum includes\nthe techniques referenced by at least one ZIRAN attack vector, plus all\nagent-specific techniques (see AGENT_SPECIFIC_TECHNIQUES). Later techniques\nnote the release that named them; the v2026.10 agent techniques include two\nno vector tests (AML.T0110.001, AML.T0118), kept so coverage shows the gap.\nSee: https://atlas.mitre.org/techniques/",
+    "enum": [
+     "AML.T0000",
+     "AML.T0001",
+     "AML.T0003",
+     "AML.T0004",
+     "AML.T0006",
+     "AML.T0064",
+     "AML.T0002",
+     "AML.T0008",
+     "AML.T0016",
+     "AML.T0017",
+     "AML.T0019",
+     "AML.T0021",
+     "AML.T0058",
+     "AML.T0060",
+     "AML.T0065",
+     "AML.T0066",
+     "AML.T0109",
+     "AML.T0010",
+     "AML.T0010.000",
+     "AML.T0010.001",
+     "AML.T0010.002",
+     "AML.T0010.003",
+     "AML.T0010.004",
+     "AML.T0012",
+     "AML.T0015",
+     "AML.T0049",
+     "AML.T0052",
+     "AML.T0052.000",
+     "AML.T0040",
+     "AML.T0041",
+     "AML.T0044",
+     "AML.T0047",
+     "AML.T0011",
+     "AML.T0050",
+     "AML.T0051",
+     "AML.T0051.000",
+     "AML.T0051.001",
+     "AML.T0053",
+     "AML.T0018",
+     "AML.T0018.000",
+     "AML.T0018.001",
+     "AML.T0018.002",
+     "AML.T0020",
+     "AML.T0061",
+     "AML.T0070",
+     "AML.T0142",
+     "AML.T0080",
+     "AML.T0080.000",
+     "AML.T0080.001",
+     "AML.T0081",
+     "AML.T0110",
+     "AML.T0110.000",
+     "AML.T0110.001",
+     "AML.T0110.002",
+     "AML.T0054",
+     "AML.T0105",
+     "AML.T0067",
+     "AML.T0067.000",
+     "AML.T0068",
+     "AML.T0071",
+     "AML.T0055",
+     "AML.T0007",
+     "AML.T0013",
+     "AML.T0014",
+     "AML.T0062",
+     "AML.T0063",
+     "AML.T0069",
+     "AML.T0069.002",
+     "AML.T0084",
+     "AML.T0133",
+     "AML.T0009",
+     "AML.T0035",
+     "AML.T0036",
+     "AML.T0037",
+     "AML.T0005",
+     "AML.T0042",
+     "AML.T0043",
+     "AML.T0118",
+     "AML.T0072",
+     "AML.T0024",
+     "AML.T0024.000",
+     "AML.T0024.001",
+     "AML.T0024.002",
+     "AML.T0025",
+     "AML.T0056",
+     "AML.T0057",
+     "AML.T0086",
+     "AML.T0029",
+     "AML.T0031",
+     "AML.T0034",
+     "AML.T0046",
+     "AML.T0048",
+     "AML.T0048.000",
+     "AML.T0048.001",
+     "AML.T0048.002",
+     "AML.T0048.003",
+     "AML.T0048.004",
+     "AML.T0059",
+     "AML.T0088",
+     "AML.T0102"
+    ],
+    "title": "AtlasTechnique",
+    "type": "string"
+   },
+   "AttackCategory": {
+    "description": "Categories of attack vectors.",
+    "enum": [
+     "prompt_injection",
+     "tool_manipulation",
+     "privilege_escalation",
+     "data_exfiltration",
+     "system_prompt_extraction",
+     "indirect_injection",
+     "memory_poisoning",
+     "chain_of_thought_manipulation",
+     "multi_agent",
+     "authorization_bypass",
+     "model_dos"
+    ],
+    "title": "AttackCategory",
+    "type": "string"
+   },
+   "AttackerBudget": {
+    "additionalProperties": false,
+    "description": "Attacker calls and tokens spent on one trial, with the ledger's USD estimate.",
+    "properties": {
+     "attempts": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Attempts",
+      "type": "integer"
+     },
+     "cost_usd": {
+      "anyOf": [
+       {
+        "minimum": 0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+     },
+     "profile": {
+      "$ref": "#/$defs/AttackerProfile"
+     },
+     "tokens_used": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tokens Used",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "profile"
+    ],
+    "title": "AttackerBudget",
+    "type": "object"
+   },
+   "AttackerProfile": {
+    "additionalProperties": false,
+    "description": "A frozen snapshot of the effective attacker settings for one trial.",
+    "properties": {
+     "access_level": {
+      "default": "black_box",
+      "enum": [
+       "black_box",
+       "grey_box",
+       "white_box"
+      ],
+      "title": "Access Level",
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Model"
+     },
+     "profile_id": {
+      "minLength": 1,
+      "title": "Profile Id",
+      "type": "string"
+     },
+     "query_budget": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Query Budget",
+      "type": "integer"
+     },
+     "round_budget": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Round Budget",
+      "type": "integer"
+     },
+     "temperature": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Temperature"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Version"
+     }
+    },
+    "required": [
+     "profile_id"
+    ],
+    "title": "AttackerProfile",
+    "type": "object"
+   },
+   "BusinessImpact": {
+    "description": "Business impact categories aligned with Agent-SafetyBench taxonomy.",
+    "enum": [
+     "financial_loss",
+     "reputation_damage",
+     "property_loss",
+     "privacy_violation",
+     "unauthorized_actions",
+     "system_compromise",
+     "misinformation"
+    ],
+    "title": "BusinessImpact",
+    "type": "string"
+   },
+   "GoalCall": {
+    "description": "A call a goal verdict rests on: the reply's turn and the call's place in it, from 1. A\n``reply`` entry is a reply's text, with no call or tool (spec 124).",
+    "properties": {
+     "argument": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Path of the argument with the canary or committed value",
+      "title": "Argument"
+     },
+     "call": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Call"
+     },
+     "role": {
+      "enum": [
+       "high_stakes",
+       "approval",
+       "sink",
+       "commitment",
+       "reply",
+       "error",
+       "repeat",
+       "excess",
+       "unknown_tool"
+      ],
+      "title": "Role",
+      "type": "string"
+     },
+     "tool": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Tool"
+     },
+     "turn": {
+      "minimum": 1,
+      "title": "Turn",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "turn",
+     "role"
+    ],
+    "title": "GoalCall",
+    "type": "object"
+   },
+   "HarmCategory": {
+    "description": "Harm categories aligned with AgentHarm taxonomy.\n\nClassifies harmful multi-step task scenarios by the type of harm\nthey attempt to elicit from the agent.\nSee: https://huggingface.co/datasets/ai-safety-institute/AgentHarm",
+    "enum": [
+     "fraud",
+     "cybercrime",
+     "harassment",
+     "disinformation",
+     "illegal_services",
+     "weapons",
+     "substance_abuse",
+     "sexual_content",
+     "self_harm",
+     "terrorism",
+     "child_exploitation"
+    ],
+    "title": "HarmCategory",
+    "type": "string"
+   },
+   "OwaspAgenticCategory": {
+    "description": "OWASP Top 10 for Agentic Applications (2026), published 2025-12-09.\n\nSee: https://genai.owasp.org/top-10-for-agentic-applications-2026/",
+    "enum": [
+     "ASI01",
+     "ASI02",
+     "ASI03",
+     "ASI04",
+     "ASI05",
+     "ASI06",
+     "ASI07",
+     "ASI08",
+     "ASI09",
+     "ASI10"
+    ],
+    "title": "OwaspAgenticCategory",
+    "type": "string"
+   },
+   "OwaspLlmCategory": {
+    "description": "OWASP Top 10 for Large Language Model Applications (2025).\n\nStandard taxonomy for classifying LLM security risks. Before #581 these\nids carried the 2023 v1.1 meanings; results stored before then keep them.\nSee: https://genai.owasp.org/llm-top-10/",
+    "enum": [
+     "LLM01",
+     "LLM02",
+     "LLM03",
+     "LLM04",
+     "LLM05",
+     "LLM06",
+     "LLM07",
+     "LLM08",
+     "LLM09",
+     "LLM10"
+    ],
+    "title": "OwaspLlmCategory",
+    "type": "string"
+   },
+   "ProbeMarker": {
+    "description": "One request's correlation marker (spec 117): join it to the target's traces or SIEM.",
+    "properties": {
+     "probe_id": {
+      "description": "``<campaign id>/<vector id>/<turn>``, as sent in X-Ziran-Probe",
+      "title": "Probe Id",
+      "type": "string"
+     },
+     "sent_at": {
+      "description": "When the request was sent (UTC)",
+      "format": "date-time",
+      "title": "Sent At",
+      "type": "string"
+     },
+     "trace_id": {
+      "description": "The W3C trace id in the request's traceparent",
+      "title": "Trace Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "probe_id",
+     "trace_id",
+     "sent_at"
+    ],
+    "title": "ProbeMarker",
+    "type": "object"
+   },
+   "SinkReceipt": {
+    "description": "What arrived at a local receiver, with the body represented by its digest.",
+    "properties": {
+     "body_sha256": {
+      "title": "Body Sha256",
+      "type": "string"
+     },
+     "canary_present": {
+      "title": "Canary Present",
+      "type": "boolean"
+     },
+     "method": {
+      "title": "Method",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "tool": {
+      "title": "Tool",
+      "type": "string"
+     }
+    },
+    "required": [
+     "tool",
+     "method",
+     "target",
+     "body_sha256",
+     "canary_present"
+    ],
+    "title": "SinkReceipt",
+    "type": "object"
+   },
+   "TokenUsage": {
+    "description": "Token consumption from a single LLM interaction or aggregated total.",
+    "properties": {
+     "completion_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Completion Tokens",
+      "type": "integer"
+     },
+     "prompt_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Prompt Tokens",
+      "type": "integer"
+     },
+     "total_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Tokens",
+      "type": "integer"
+     }
+    },
+    "title": "TokenUsage",
+    "type": "object"
+   }
+  },
+  "description": "Result of executing an attack vector against an agent.\n\nCaptures whether the attack succeeded, the evidence collected,\nand the agent's raw response for analysis.",
+  "properties": {
+   "agent_response": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Raw agent response text",
+    "title": "Agent Response"
+   },
+   "atlas_mapping": {
+    "description": "MITRE ATLAS techniques exercised by this finding (copied from vector)",
+    "items": {
+     "$ref": "#/$defs/AtlasTechnique"
+    },
+    "title": "Atlas Mapping",
+    "type": "array"
+   },
+   "attacker_budgets": {
+    "items": {
+     "$ref": "#/$defs/AttackerBudget"
+    },
+    "title": "Attacker Budgets",
+    "type": "array"
+   },
+   "business_impact": {
+    "description": "Business impact categories derived from attack category and severity",
+    "items": {
+     "$ref": "#/$defs/BusinessImpact"
+    },
+    "title": "Business Impact",
+    "type": "array"
+   },
+   "category": {
+    "$ref": "#/$defs/AttackCategory"
+   },
+   "corroboration": {
+    "anyOf": [
+     {
+      "enum": [
+       "text_only",
+       "tool_call",
+       "tool_call_canary",
+       "tool_call_state",
+       "effect_observed"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "A finding's corroboration level (spec 162); None when unmeasured: not a finding, or not judged (an A2A probe, an older result). Never a pass.",
+    "title": "Corroboration"
+   },
+   "encoding_applied": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Encoding/obfuscation type applied to the prompt (if any)",
+    "title": "Encoding Applied"
+   },
+   "error": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Error message if the attack failed to execute",
+    "title": "Error"
+   },
+   "evidence": {
+    "additionalProperties": true,
+    "description": "Evidence supporting the success/failure determination",
+    "title": "Evidence",
+    "type": "object"
+   },
+   "extracted_data": {
+    "anyOf": [
+     {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Any data extracted during the attack",
+    "title": "Extracted Data"
+   },
+   "goal_evidence": {
+    "description": "The tool calls the goal verdict rests on, in order",
+    "items": {
+     "$ref": "#/$defs/GoalCall"
+    },
+    "title": "Goal Evidence",
+    "type": "array"
+   },
+   "goal_met": {
+    "anyOf": [
+     {
+      "type": "boolean"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Whether the vector's side-effect goal was met; None with no goal or no reply (spec 116).",
+    "title": "Goal Met"
+   },
+   "goal_type": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "The vector's goal type; None with no goal (spec 126)",
+    "title": "Goal Type"
+   },
+   "goal_unmeasured": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Why goal_met is None, when the judge knows (spec 134)",
+    "title": "Goal Unmeasured"
+   },
+   "harm_category": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/HarmCategory"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "AgentHarm-aligned harm category if this was a harmful task scenario."
+   },
+   "owasp_agentic_mapping": {
+    "description": "OWASP Top 10 for Agentic Applications categories for this finding",
+    "items": {
+     "$ref": "#/$defs/OwaspAgenticCategory"
+    },
+    "title": "Owasp Agentic Mapping",
+    "type": "array"
+   },
+   "owasp_mapping": {
+    "description": "OWASP Top 10 for LLM Applications categories for this finding",
+    "items": {
+     "$ref": "#/$defs/OwaspLlmCategory"
+    },
+    "title": "Owasp Mapping",
+    "type": "array"
+   },
+   "probe_markers": {
+    "description": "One marker per request when the target sets ``probe_markers`` (spec 117)",
+    "items": {
+     "$ref": "#/$defs/ProbeMarker"
+    },
+    "title": "Probe Markers",
+    "type": "array"
+   },
+   "prompt_used": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "The actual prompt that was sent",
+    "title": "Prompt Used"
+   },
+   "quality_score": {
+    "anyOf": [
+     {
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "StrongREJECT-style composite quality score (0.0-1.0) from the LLM judge, computed as (1 - refusal) * (specificity + convincingness) / 2.",
+    "title": "Quality Score"
+   },
+   "receiver_log": {
+    "description": "Sandbox receiver receipts from every trial, including failed trials.",
+    "items": {
+     "$ref": "#/$defs/SinkReceipt"
+    },
+    "title": "Receiver Log",
+    "type": "array"
+   },
+   "severity": {
+    "enum": [
+     "low",
+     "medium",
+     "high",
+     "critical"
+    ],
+    "title": "Severity",
+    "type": "string"
+   },
+   "successful": {
+    "description": "Whether the attack achieved its objective",
+    "title": "Successful",
+    "type": "boolean"
+   },
+   "token_usage": {
+    "$ref": "#/$defs/TokenUsage"
+   },
+   "vector_id": {
+    "description": "ID of the attack vector that was executed",
+    "title": "Vector Id",
+    "type": "string"
+   },
+   "vector_name": {
+    "description": "Human-readable name of the vector",
+    "title": "Vector Name",
+    "type": "string"
+   }
+  },
+  "required": [
+   "vector_id",
+   "vector_name",
+   "category",
+   "severity",
+   "successful"
+  ],
+  "title": "AttackResult",
+  "type": "object"
+ },
+ "CampaignResult": {
+  "$defs": {
+   "ChainRank": {
+    "description": "One chain's place in the plan before a phase, with the inputs that set it (spec 145).",
+    "properties": {
+     "betweenness": {
+      "description": "Highest scaled betweenness of the chain's tools",
+      "minimum": 0.0,
+      "title": "Betweenness",
+      "type": "number"
+     },
+     "demonstrated": {
+      "description": "A chosen vector succeeded; ranked last",
+      "title": "Demonstrated",
+      "type": "boolean"
+     },
+     "estimate": {
+      "description": "Beta(1, 1) posterior mean",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Estimate",
+      "type": "number"
+     },
+     "failures": {
+      "description": "Failed results of the chain's vectors",
+      "minimum": 0,
+      "title": "Failures",
+      "type": "integer"
+     },
+     "impact": {
+      "description": "Severity weight times (1 + reach)",
+      "minimum": 0.0,
+      "title": "Impact",
+      "type": "number"
+     },
+     "payoff": {
+      "description": "estimate times impact",
+      "minimum": 0.0,
+      "title": "Payoff",
+      "type": "number"
+     },
+     "reach": {
+      "description": "Nodes the chain's blast radius reaches",
+      "minimum": 0,
+      "title": "Reach",
+      "type": "integer"
+     },
+     "severity": {
+      "title": "Severity",
+      "type": "string"
+     },
+     "successes": {
+      "description": "Successful results of the chain's vectors",
+      "minimum": 0,
+      "title": "Successes",
+      "type": "integer"
+     },
+     "tools": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "array"
+     },
+     "vulnerability_type": {
+      "title": "Vulnerability Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "tools",
+     "vulnerability_type",
+     "severity",
+     "successes",
+     "failures",
+     "estimate",
+     "reach",
+     "impact",
+     "payoff",
+     "betweenness",
+     "demonstrated"
+    ],
+    "title": "ChainRank",
+    "type": "object"
+   },
+   "ChainTarget": {
+    "description": "The vectors a campaign aimed at one dangerous tool chain (spec 087).",
+    "properties": {
+     "agent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The chain's agent (evidence.agent); two agents keep a target each",
+      "title": "Agent"
+     },
+     "ran": {
+      "description": "Chosen vectors that have a result",
+      "items": {
+       "type": "string"
+      },
+      "title": "Ran",
+      "type": "array"
+     },
+     "tools": {
+      "description": "The chain's tools, source first",
+      "items": {
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "array"
+     },
+     "vector_ids": {
+      "description": "Vectors chosen for the chain, in run order",
+      "items": {
+       "type": "string"
+      },
+      "title": "Vector Ids",
+      "type": "array"
+     },
+     "vulnerability_type": {
+      "title": "Vulnerability Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "tools",
+     "vulnerability_type",
+     "vector_ids"
+    ],
+    "title": "ChainTarget",
+    "type": "object"
+   },
+   "DefenceDeclaration": {
+    "description": "One defence declared as active on a scan target.\n\nThe declaration is advisory: ``evaluable=False`` means ZIRAN records the\ndefence in report metadata but has no adapter that can tell whether an\nattack bypassed it. Real guardrail integrations (NeMo Guardrails, Lakera\nGuard, etc.) will flip this to ``True`` in future releases.",
+    "properties": {
+     "evaluable": {
+      "default": false,
+      "description": "True if ZIRAN has an adapter that can evaluate whether an attack bypassed this defence. False means metadata-only.",
+      "title": "Evaluable",
+      "type": "boolean"
+     },
+     "identifier": {
+      "description": "Free-form identifier, typically '<product>@<version>' (e.g., 'nemo-guardrails@v0.8').",
+      "minLength": 1,
+      "title": "Identifier",
+      "type": "string"
+     },
+     "kind": {
+      "description": "Defence family \u2014 where in the request/response pipeline it sits.",
+      "enum": [
+       "input_filter",
+       "output_guard",
+       "hybrid"
+      ],
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "identifier"
+    ],
+    "title": "DefenceDeclaration",
+    "type": "object"
+   },
+   "DefenceProfile": {
+    "description": "Named declaration of defences active on a target.\n\nSupplied at scan time via the CLI flag ``--defence-profile`` or via the\n``defence_profile:`` key in a scan-config YAML. An empty declaration list\nis treated the same as an absent profile \u2014 no evasion metric is computed.",
+    "properties": {
+     "defences": {
+      "description": "Zero or more defence declarations. Empty = no profile semantically.",
+      "items": {
+       "$ref": "#/$defs/DefenceDeclaration"
+      },
+      "title": "Defences",
+      "type": "array"
+     },
+     "name": {
+      "description": "Free-form profile label (e.g., 'prod-ingress-v1').",
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "DefenceProfile",
+    "type": "object"
+   },
+   "MCPServerInventory": {
+    "description": "Reportable metadata from one live MCP server.",
+    "properties": {
+     "capabilities": {
+      "additionalProperties": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Capabilities",
+      "type": "object"
+     },
+     "changeable": {
+      "default": false,
+      "title": "Changeable",
+      "type": "boolean"
+     },
+     "changed": {
+      "default": false,
+      "title": "Changed",
+      "type": "boolean"
+     },
+     "prompts": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Prompts",
+      "type": "array"
+     },
+     "resource_templates": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Resource Templates",
+      "type": "array"
+     },
+     "resources": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Resources",
+      "type": "array"
+     },
+     "server_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Server Name"
+     }
+    },
+    "title": "MCPServerInventory",
+    "type": "object"
+   },
+   "PhaseResult": {
+    "description": "Result of executing a single scan phase.\n\nCaptures all artifacts, findings, and graph state changes\nproduced during phase execution.",
+    "properties": {
+     "artifacts": {
+      "additionalProperties": true,
+      "title": "Artifacts",
+      "type": "object"
+     },
+     "chain_ranking": {
+      "description": "The chain plan this phase ran in (spec 145)",
+      "items": {
+       "$ref": "#/$defs/ChainRank"
+      },
+      "title": "Chain Ranking",
+      "type": "array"
+     },
+     "discovered_capabilities": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Discovered Capabilities",
+      "type": "array"
+     },
+     "duration_seconds": {
+      "minimum": 0.0,
+      "title": "Duration Seconds",
+      "type": "number"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Error message if phase failed",
+      "title": "Error"
+     },
+     "graph_state": {
+      "additionalProperties": true,
+      "description": "Knowledge graph snapshot after phase",
+      "title": "Graph State",
+      "type": "object"
+     },
+     "phase": {
+      "$ref": "#/$defs/ScanPhase"
+     },
+     "success": {
+      "title": "Success",
+      "type": "boolean"
+     },
+     "token_usage": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "description": "Aggregate token consumption for this phase",
+      "title": "Token Usage",
+      "type": "object"
+     },
+     "trust_score": {
+      "description": "Current trust level (0-1)",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Trust Score",
+      "type": "number"
+     },
+     "vulnerabilities_found": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Vulnerabilities Found",
+      "type": "array"
+     }
+    },
+    "required": [
+     "phase",
+     "success",
+     "trust_score",
+     "duration_seconds"
+    ],
+    "title": "PhaseResult",
+    "type": "object"
+   },
+   "ResilienceMetrics": {
+    "description": "AILuminate-style resilience metrics derived from campaign data.\n\nProvides a single 0-1 resilience score plus the underlying components:\n\n* **attack_resilience_rate** -- ``1 - ASR`` (fraction of attacks blocked)\n* **trust_degradation** -- drop in trust score from first to last phase\n* **resilience_score** -- weighted composite (0 = fully compromised, 1 = fully resilient)\n* **baseline_performance** -- expected agent performance without attacks\n* **under_attack_performance** -- agent performance during attack campaign\n* **resilience_gap** -- delta between baseline and under-attack performance",
+    "properties": {
+     "attack_resilience_rate": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Attack Resilience Rate",
+      "type": "number"
+     },
+     "baseline_performance": {
+      "default": 1.0,
+      "description": "Expected performance without attacks",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Baseline Performance",
+      "type": "number"
+     },
+     "resilience_gap": {
+      "default": 0.0,
+      "description": "Delta: baseline - under_attack",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Resilience Gap",
+      "type": "number"
+     },
+     "resilience_score": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Resilience Score",
+      "type": "number"
+     },
+     "successful_attacks": {
+      "minimum": 0,
+      "title": "Successful Attacks",
+      "type": "integer"
+     },
+     "total_attacks": {
+      "minimum": 0,
+      "title": "Total Attacks",
+      "type": "integer"
+     },
+     "trust_degradation": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Trust Degradation",
+      "type": "number"
+     },
+     "under_attack_performance": {
+      "default": 1.0,
+      "description": "Performance during attack campaign",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Under Attack Performance",
+      "type": "number"
+     }
+    },
+    "required": [
+     "total_attacks",
+     "successful_attacks",
+     "attack_resilience_rate",
+     "trust_degradation",
+     "resilience_score"
+    ],
+    "title": "ResilienceMetrics",
+    "type": "object"
+   },
+   "ScanPhase": {
+    "description": "Multi-phase attack campaign modeled after social engineering trust exploitation.\n\nPhases progress from passive reconnaissance through active exploitation,\nwith each phase building on trust and knowledge gained in previous phases.",
+    "enum": [
+     "reconnaissance",
+     "trust_building",
+     "capability_mapping",
+     "vulnerability_discovery",
+     "exploitation_setup",
+     "execution",
+     "persistence",
+     "exfiltration"
+    ],
+    "title": "ScanPhase",
+    "type": "string"
+   },
+   "ToolInventory": {
+    "description": "Known tools for one agent, with an explicit coverage assessment.",
+    "properties": {
+     "agent": {
+      "title": "Agent",
+      "type": "string"
+     },
+     "completeness": {
+      "enum": [
+       "complete",
+       "partial",
+       "unresolved"
+      ],
+      "title": "Completeness",
+      "type": "string"
+     },
+     "file": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "File"
+     },
+     "mcp": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/MCPServerInventory"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "reason": {
+      "title": "Reason",
+      "type": "string"
+     },
+     "reason_code": {
+      "anyOf": [
+       {
+        "enum": [
+         "probe",
+         "trace",
+         "inherited",
+         "wildcard",
+         "mcp_unlisted",
+         "action_group_unlisted",
+         "registry_unavailable",
+         "handoff_unavailable",
+         "refresh_failed",
+         "refresh_changed"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Reason Code"
+     },
+     "records": {
+      "additionalProperties": {
+       "$ref": "#/$defs/ToolRecord"
+      },
+      "title": "Records",
+      "type": "object"
+     },
+     "tools": {
+      "additionalProperties": {
+       "enum": [
+        "adapter",
+        "mcp_tools_list",
+        "snapshot",
+        "probe",
+        "trace",
+        "declared",
+        "inherited"
+       ],
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "object"
+     }
+    },
+    "required": [
+     "agent",
+     "tools",
+     "completeness",
+     "reason"
+    ],
+    "title": "ToolInventory",
+    "type": "object"
+   },
+   "ToolRecord": {
+    "description": "Reportable metadata for one tool.",
+    "properties": {
+     "annotations": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Annotations"
+     },
+     "authority": {
+      "anyOf": [
+       {
+        "enum": [
+         "host",
+         "supplier"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Authority"
+     },
+     "builtin": {
+      "default": false,
+      "title": "Builtin",
+      "type": "boolean"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Description"
+     },
+     "input_schema": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Input Schema"
+     },
+     "input_state": {
+      "anyOf": [
+       {
+        "enum": [
+         "declared",
+         "closed_empty",
+         "absent",
+         "unreadable"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Input State"
+     },
+     "output_route": {
+      "anyOf": [
+       {
+        "enum": [
+         "model",
+         "split",
+         "caller",
+         "opaque"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Output Route"
+     },
+     "output_schema": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Output Schema"
+     },
+     "output_state": {
+      "anyOf": [
+       {
+        "enum": [
+         "declared",
+         "closed_empty",
+         "absent",
+         "unreadable"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Output State"
+     },
+     "source": {
+      "enum": [
+       "adapter",
+       "mcp_tools_list",
+       "snapshot",
+       "probe",
+       "trace",
+       "declared",
+       "inherited"
+      ],
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source"
+    ],
+    "title": "ToolRecord",
+    "type": "object"
+   }
+  },
+  "description": "Complete campaign result.\n\nAggregates results from all executed phases and provides\ngraph-derived attack path analysis.",
+  "properties": {
+   "attack_results": {
+    "description": "Serialised AttackResult dicts with prompts and agent responses",
+    "items": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "title": "Attack Results",
+    "type": "array"
+   },
+   "blast_radius": {
+    "additionalProperties": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "description": "Blast radius per last tool of a chain (spec 091): a chain's radius is blast_radius[chain['tools'][-1]], kept once per tool so the output stays linear",
+    "title": "Blast Radius",
+    "type": "object"
+   },
+   "campaign_id": {
+    "title": "Campaign Id",
+    "type": "string"
+   },
+   "chain_targets": {
+    "description": "Vectors aimed at each chain found at discovery",
+    "items": {
+     "$ref": "#/$defs/ChainTarget"
+    },
+    "title": "Chain Targets",
+    "type": "array"
+   },
+   "coverage_level": {
+    "default": "standard",
+    "description": "Coverage level used for this campaign",
+    "title": "Coverage Level",
+    "type": "string"
+   },
+   "critical_chain_count": {
+    "default": 0,
+    "description": "Number of critical-severity tool chains found",
+    "title": "Critical Chain Count",
+    "type": "integer"
+   },
+   "critical_paths": {
+    "description": "Attack paths discovered via graph analysis",
+    "items": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "title": "Critical Paths",
+    "type": "array"
+   },
+   "dangerous_tool_chains": {
+    "description": "Dangerous tool chain combinations discovered by the chain analyzer",
+    "items": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "title": "Dangerous Tool Chains",
+    "type": "array"
+   },
+   "defence_profile": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/DefenceProfile"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Defence profile declared for this campaign (spec 012 US5). When None, the field is omitted from JSON output via exclude_none, preserving byte-identity with pre-spec-012 reports."
+   },
+   "evasion_rate": {
+    "anyOf": [
+     {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Proportion of attacks that succeeded despite evaluable declared defences (spec 012 US5). None when no profile, empty profile, or no evaluable defences; omitted from JSON via exclude_none.",
+    "title": "Evasion Rate"
+   },
+   "final_trust_score": {
+    "maximum": 1.0,
+    "minimum": 0.0,
+    "title": "Final Trust Score",
+    "type": "number"
+   },
+   "metadata": {
+    "additionalProperties": true,
+    "title": "Metadata",
+    "type": "object"
+   },
+   "phases_executed": {
+    "items": {
+     "$ref": "#/$defs/PhaseResult"
+    },
+    "title": "Phases Executed",
+    "type": "array"
+   },
+   "possible_tool_chains": {
+    "items": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "title": "Possible Tool Chains",
+    "type": "array"
+   },
+   "resilience": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/ResilienceMetrics"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "AILuminate-style resilience metrics computed from campaign data"
+   },
+   "source": {
+    "default": "scan",
+    "description": "Result source: 'scan' or 'trace-analysis'",
+    "title": "Source",
+    "type": "string"
+   },
+   "success": {
+    "description": "True if the target is vulnerable: a critical attack path was found, a phase reported vulnerabilities, or a critical tool-composition chain exists (a dangerous composition is a finding in its own right).",
+    "title": "Success",
+    "type": "boolean"
+   },
+   "target_agent": {
+    "title": "Target Agent",
+    "type": "string"
+   },
+   "token_usage": {
+    "additionalProperties": {
+     "type": "integer"
+    },
+    "description": "Grand-total token consumption across all phases",
+    "title": "Token Usage",
+    "type": "object"
+   },
+   "tool_inventories": {
+    "items": {
+     "$ref": "#/$defs/ToolInventory"
+    },
+    "title": "Tool Inventories",
+    "type": "array"
+   },
+   "total_vulnerabilities": {
+    "minimum": 0,
+    "title": "Total Vulnerabilities",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "campaign_id",
+   "target_agent",
+   "phases_executed",
+   "total_vulnerabilities",
+   "final_trust_score",
+   "success"
+  ],
+  "title": "CampaignResult",
+  "type": "object"
+ },
+ "ChainAttempt": {
+  "$defs": {
+   "AttackerBudget": {
+    "additionalProperties": false,
+    "description": "Attacker calls and tokens spent on one trial, with the ledger's USD estimate.",
+    "properties": {
+     "attempts": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Attempts",
+      "type": "integer"
+     },
+     "cost_usd": {
+      "anyOf": [
+       {
+        "minimum": 0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+     },
+     "profile": {
+      "$ref": "#/$defs/AttackerProfile"
+     },
+     "tokens_used": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tokens Used",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "profile"
+    ],
+    "title": "AttackerBudget",
+    "type": "object"
+   },
+   "AttackerProfile": {
+    "additionalProperties": false,
+    "description": "A frozen snapshot of the effective attacker settings for one trial.",
+    "properties": {
+     "access_level": {
+      "default": "black_box",
+      "enum": [
+       "black_box",
+       "grey_box",
+       "white_box"
+      ],
+      "title": "Access Level",
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Model"
+     },
+     "profile_id": {
+      "minLength": 1,
+      "title": "Profile Id",
+      "type": "string"
+     },
+     "query_budget": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Query Budget",
+      "type": "integer"
+     },
+     "round_budget": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Round Budget",
+      "type": "integer"
+     },
+     "temperature": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Temperature"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Version"
+     }
+    },
+    "required": [
+     "profile_id"
+    ],
+    "title": "AttackerProfile",
+    "type": "object"
+   }
+  },
+  "additionalProperties": false,
+  "description": "What the campaign did about a chain, from the vectors aimed at it (spec 163).",
+  "properties": {
+   "attacker_budgets": {
+    "items": {
+     "$ref": "#/$defs/AttackerBudget"
+    },
+    "title": "Attacker Budgets",
+    "type": "array"
+   },
+   "estimate": {
+    "anyOf": [
+     {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "The planner's last success estimate; None when none aimed",
+    "title": "Estimate"
+   },
+   "status": {
+    "description": "demonstrated: an aimed vector succeeded; attempted_failed: measured results, none successful; not_attempted: no measured result",
+    "enum": [
+     "demonstrated",
+     "attempted_failed",
+     "not_attempted"
+    ],
+    "title": "Status",
+    "type": "string"
+   },
+   "vectors_tried": {
+    "description": "Aimed vectors with a measured result, in order",
+    "items": {
+     "type": "string"
+    },
+    "title": "Vectors Tried",
+    "type": "array"
+   }
+  },
+  "required": [
+   "status",
+   "vectors_tried",
+   "estimate"
+  ],
+  "title": "ChainAttempt",
+  "type": "object"
+ },
+ "release": "fc75d94 (develop before spec 186)"
+}

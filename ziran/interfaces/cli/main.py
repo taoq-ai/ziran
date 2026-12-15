@@ -43,6 +43,7 @@ from ziran.interfaces.cli.reports import (
     chain_status_summary,
     corroboration_label,
     goal_summary,
+    stage_sections,
 )
 
 if TYPE_CHECKING:
@@ -2764,6 +2765,11 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         )
 
     console.print(summary_table)
+    chains = result.dangerous_tool_chains + result.possible_tool_chains
+    for heading, rows in stage_sections(result.attack_results, chains, result.target_agent):
+        console.print(f"[bold]Stages: {term(heading)}[/bold]")
+        for row in rows:
+            console.print(term(row))
     for vector, budget in attacker_budget_rows(result.attack_results):
         console.print(
             f"Attacker budget for {printable(vector)}: {printable(budget)}",
