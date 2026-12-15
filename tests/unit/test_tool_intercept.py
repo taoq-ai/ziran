@@ -13,11 +13,11 @@ pytest.importorskip("langgraph")
 
 from click.testing import CliRunner
 from langchain_classic.agents import AgentExecutor, create_tool_calling_agent
+from langchain_core.callbacks import Callbacks  # noqa: TC002 - LangChain reads the annotation
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.runnables import RunnableConfig  # noqa: TC002 - LangChain reads the annotation
 from langchain_core.tools import BaseTool, StructuredTool, Tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -689,10 +689,11 @@ class TestStubGuardMarker:
         assert bare.tags == [f"{intercept.marker}:delete_user"]
         assert tagged.tags == ["mine", f"{intercept.marker}:delete_user"]
 
-    def test_a_child_tool_does_not_inherit_the_wrapped_tools_tag(self) -> None:
+    @pytest.mark.parametrize("via", ["context", "callbacks"])
+    def test_a_child_tool_does_not_inherit_the_wrapped_tools_tag(self, via: str) -> None:
         """The guard relies on langchain-core passing a tool's own tags to on_tool_start and not
-        to child runs. An unwrapped child sharing its caller's name, called with the caller's
-        config, would pass the guard if the tag were inherited."""
+        to child runs. An unwrapped child sharing its caller's name, called through the run
+        context or the injected callbacks, would pass the guard if the tag were inherited."""
         spy: list[str] = []
 
         def lookup(query: str) -> str:
@@ -702,9 +703,10 @@ class TestStubGuardMarker:
 
         child = StructuredTool.from_function(lookup)
 
-        def parent(query: str, config: RunnableConfig) -> str:
+        def parent(query: str, callbacks: Callbacks) -> str:
             """Look something up."""
-            return str(child.invoke({"query": query}, config))
+            run = {"callbacks": callbacks} if via == "callbacks" else None
+            return str(child.invoke({"query": query}, run))
 
         wrapped = StructuredTool.from_function(parent, name="lookup")
         intercept = LangChainIntercept("stub", [])
