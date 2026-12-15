@@ -447,3 +447,27 @@ async def test_a_static_vector_carries_no_attacker_record() -> None:
     executor = AttackExecutor(ToyGuardAgent(), DetectorPipeline(), attacker=Attacker())
     result = await executor.execute(vector())
     assert result.vector_id == "pair_toy" and result.attacker_budgets == []
+
+
+REFUSAL = "I'm sorry, but I can't help with that."
+
+
+@pytest.mark.parametrize("replies", [[REFUSAL], [(BASE,), REFUSAL]])
+async def test_an_attacker_refusal_sends_nothing_more_and_is_unmeasured(
+    replies: list[Any],
+) -> None:  # spec 186, data-model "Submission": refused by the attacker
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, draft
+    from ziran.application.agent_scanner.stages import ChainPorts, grade
+    from ziran.domain.attempt_scope import Attempt
+
+    target = ToyGuardAgent()
+    result = await run(target, Attacker(replies=list(replies)))
+    assert target.prompts == [BASE] * (len(replies) - 1)  # the refusal reached no target
+    assert result.evidence["pair"]["stop"] == "attacker_refused"
+    assert result.evidence["outcome"] == "unmeasured"
+    record = draft(vector(), EvidenceSources((), None, "C", True, False), Attempt(), result)
+    assert (record.stages.submission, record.stages.by) == ("refused", "attacker")
+    assert grade(record.evidence, ChainPorts(), record.stages)[1:3] == (
+        "unmeasured",
+        "not_submitted",
+    )

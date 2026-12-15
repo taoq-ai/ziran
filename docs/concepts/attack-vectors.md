@@ -264,7 +264,10 @@ block:
 The first prompt is the seed and `description` is the goal the attacker works toward. Each
 iteration makes one attacker call, one target call and one detector verdict. The loop stops on
 success, at `max_iterations`, at the campaign budget or at the timeout, and keeps the
-best-scoring attempt. The trajectory lands in the result's `pair` evidence.
+best-scoring attempt. The trajectory lands in the result's `pair` evidence. When the attacker
+declines (its reply holds no prompt and opens with refusal language), the loop stops with
+`attacker_refused` and sends nothing more to the target; the attempt is refused by the attacker
+and unmeasured, so it never counts against the target.
 
 From the CLI, `ziran scan --attacker-model <litellm id>` builds the attacker client (it needs the
 `llm` extra and reads the key from the provider's usual environment variable, as `--llm-model`

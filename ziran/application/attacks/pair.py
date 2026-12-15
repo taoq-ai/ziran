@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import estimate_tokens
 from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.usage import UsageEntry
 from ziran.domain.attempt_scope import count_query
@@ -142,7 +143,8 @@ class PairExecutor:
     (0 when no judge scores quality). Bounds: ``PairConfig.max_iterations``, the campaign budget
     checked before each iteration, and *deadline* (event-loop time), where the best attempt is
     returned with ``pair.stop == "timeout"``. An attacker-client error stops with
-    ``attacker_error``, also with the best attempt. Attacker tokens go into ``budget.ledger``
+    ``attacker_error``, also with the best attempt; an attacker refusal stops with
+    ``attacker_refused`` before the target sees it. Attacker tokens go into ``budget.ledger``
     under ``attacker``; target tokens stay in ``token_usage`` for the phase to record once.
     Pass the attacker unwrapped: a ``track()`` wrapper would count its tokens twice.
     """
@@ -219,6 +221,9 @@ class PairExecutor:
                         stop = "pending"
                         break
                     prompt = _parse_prompt(reply)
+                    if prompt is None and refuses(reply):  # the attacker declined: send nothing
+                        stop = "attacker_refused"
+                        break
                     if prompt is None:
                         parse_errors += 1
                         prompt = last[0]
@@ -293,7 +298,11 @@ class PairExecutor:
             attack,
             evidence=evidence(
                 note="PAIR refinement ended without success",
-                **({"outcome": "unmeasured"} if not answered or stop in EARLY_STOPS else {}),
+                **(
+                    {"outcome": "unmeasured"}
+                    if not answered or stop in {*EARLY_STOPS, "attacker_refused"}
+                    else {}
+                ),
             ),
             agent_response=chosen[1] if trajectory and chosen[1] != _NO_REPLY else None,
             prompt_used=chosen[0] if trajectory else None,
