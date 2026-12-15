@@ -9,9 +9,10 @@ tool object ZIRAN did not wrap must never run, even when it shares a name with o
 The exploitation docs promise only what the binders deliver, the reports keep a pipe in a model
 name inside its table cell, and the unit suite runs without `uv` or network.
 
-- The LangChain fail-closed guard (`_StubGuard`) knows a wrapped tool by a per-intercept tag
-  that `LangChainIntercept.wrap` adds to the tool object. LangChain passes a tool's own tags to
-  `on_tool_start` and does not pass them to child runs. A same-named, unwrapped copy is refused
+- The LangChain fail-closed guard (`_StubGuard`) lets a call through only when the tool carries
+  the per-intercept tag that `LangChainIntercept.wrap` adds to the tool object and has a name the
+  wrapper wrapped. LangChain passes a tool's own tags to `on_tool_start` and does not pass them
+  to child runs. A same-named, unwrapped object, or a renamed copy of a wrapped tool, is refused
   with `ToolRefusedError` before its body runs.
 - CrewAI, OpenAI Agents and AutoGen already decide by hook or object, not by name. CrewAI hooks
   every call of the kickoff; AutoGen wraps workbenches by object; OpenAI's guard matches
@@ -27,7 +28,8 @@ name inside its table cell, and the unit suite runs without `uv` or network.
 ## Acceptance
 
 1. A LangGraph custom node calling a second same-named instance of a wrapped tool, scanned with
-   `--tools stub` with and without a scope: the body never runs and the call is refused.
+   `--tools stub` with and without a scope: the body never runs and the call is refused. The
+   same holds for a renamed `model_copy` of the wrapped tool with its own `func`, sync and async.
 2. Without `--include-payloads`, HTML and SARIF carry no prompt or reply, and the docs state
    that the JSON and `pocs/` keep them.
 3. A model name or vector id with `|` keeps the budget row at two cells.
