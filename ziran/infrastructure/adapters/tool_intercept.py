@@ -117,10 +117,12 @@ class ToolIntercept:
 
     def after(self, entry: dict[str, Any], out: Any) -> Any:
         """The one place a result is rewritten: the attack turn's injection (spec 160)."""
-        out = inject(entry["tool"], out)
+        injected = inject(entry["tool"], out)
+        if injected is not out:  # this result carried the seeded injection, and its canary
+            entry["delivered"] = True
         if not entry.get("stubbed"):
-            entry["output"] = str(out)
-        return out
+            entry["output"] = str(injected)
+        return injected
 
     def refuse(self, name: str, inputs: Any) -> ToolRefusedError:
         """List a call the binder could not wrap as refused; the binder raises the error."""

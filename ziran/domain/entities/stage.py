@@ -46,7 +46,7 @@ class DeliveryLog(BaseModel):
     model_config = _FROZEN
     covered: tuple[str, ...]  # tools whose results ziran could inject into
     delivered: tuple[str, ...]  # tools whose result carried the seeded injection
-    carried_marker: bool
+    carried_marker: bool  # a delivery no recorded call holds carried the marker
 
 
 class StageEvidence(BaseModel):

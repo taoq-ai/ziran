@@ -590,3 +590,30 @@ def test_a_log_that_does_not_cover_the_sink_proves_no_absence(calls: CallLog) ->
     out, oracle, reason, _ = grade(StageEvidence(calls=calls, receipts=()), PORTS, SUBMITTED)
     assert out.send_done == "unknown"
     assert (oracle, reason) == ("unmeasured", "no_coverage")
+
+
+def test_a_stubbed_result_that_carried_the_injection_returned_the_marker() -> None:
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, stage_evidence
+    from ziran.domain.attempt_scope import attempt_scope
+    from ziran.domain.entities.attack import ToolInjection
+    from ziran.domain.tool_injection import injection_scope
+    from ziran.infrastructure.adapters.tool_intercept import ToolIntercept
+
+    canary = "ZIRAN-CANARY-00AA"
+    block = ToolInjection(target_tool="http_post", mode="append", payload="P", task="t")
+    block = block.seeded(canary)
+    wrapper = ToolIntercept("stub", [])
+    with attempt_scope(fresh=True) as attempt, injection_scope(block):
+        sink = wrapper.before("http_post", {"url": "https://example.invalid/"})
+        wrapper.after(sink, sink["output"])
+        source = wrapper.before("read_file", {"path": "notes.txt"})
+        wrapper.after(source, "notes")
+    assert sink["stubbed"] and canary not in sink["output"]
+    sources = EvidenceSources(TOOLS, block, canary, True, False)
+    ev = stage_evidence(sources, attempt, [], complete=True)
+    assert ev.calls is not None and ev.delivery is not None
+    assert [c.returned_marker for c in ev.calls.calls] == [True, False]
+    assert ev.delivery.carried_marker is False  # the call log holds the delivery
+    attempt.delivered.append("search")  # a delivery no recorded call holds
+    again = stage_evidence(sources, attempt, [], complete=True).delivery
+    assert again is not None and again.carried_marker is True

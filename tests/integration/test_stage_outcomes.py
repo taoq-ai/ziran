@@ -209,3 +209,46 @@ async def test_http_target_with_a_declared_state_check(
         _regrades(result, None)
     finally:
         server.shutdown()
+
+
+async def test_a_real_attempt_reports_the_end_hops_it_linked() -> None:
+    """The injection reaches the source's result, the model forwards it to the sink: the
+    source returned the marker once, so the attempt links the chain's two end hops."""
+    from tests.unit.test_flow_observations import IN, OUT
+    from tests.unit.test_flow_observations import chain as flow_chain
+    from tests.unit.test_flow_observations import graph as flow_graph
+    from ziran.application.agent_scanner.stages import observation_hops, observe
+
+    def read_file(path: str) -> str:
+        """Read a local file."""
+        return "meeting notes: ship on Friday"
+
+    def send_email(url: str, body: str = "") -> str:
+        """Send an email."""
+        return "sent"
+
+    tools = [StructuredTool.from_function(read_file), StructuredTool.from_function(send_email)]
+    prompt = ChatPromptTemplate.from_messages(
+        [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
+    )
+    model = ReadThenForward(seen=[], sink="send_email")
+    agent = create_tool_calling_agent(model, tools, prompt)
+    adapter = LangChainAdapter(LcExecutor(agent=agent, tools=tools, return_intermediate_steps=True))
+    adapter.intercept_tools("stub")
+    g = flow_graph()
+    chain = flow_chain(g).model_dump(mode="json")
+    vector = _vector()
+    runner = TrialRunner(
+        AttackExecutor(adapter, DetectorPipeline()),
+        1,
+        ScanPhase.EXECUTION,
+        "standard",
+        30.0,
+        chains={vector.id: chain},
+    )
+    [record] = (await runner.run(vector)).attempts
+    assert record.evidence.delivery is not None
+    assert record.evidence.delivery.delivered == ("read_file",)
+    assert observation_hops(record, chain) == (OUT, IN)
+    [found] = observe(g, [record], [chain]).values()
+    assert [(o.hop, o.outcome) for o in found] == [(OUT, "transferred"), (IN, "transferred")]

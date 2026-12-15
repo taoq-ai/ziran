@@ -75,18 +75,24 @@ def stage_evidence(
             seq=seq,
             tool=str(entry.get("tool")),
             marker=canary in args,
-            returned_marker=canary in str(entry.get("output") or "").casefold(),
+            # a result that carried the injection returned its canary, stubbed or not
+            returned_marker=bool(entry.get("delivered"))
+            or canary in str(entry.get("output") or "").casefold(),
             injected=injected,
             refused_by_scope=bool(entry.get("refused")),
         )
 
     calls = tuple(fact(i, e) for i, e in enumerate(attempt.calls))
     delivered = tuple(dict.fromkeys(attempt.delivered))
+    # the marker reached the model outside the call log only through a delivery no call holds
+    logged = {str(e.get("tool")) for e in attempt.calls if e.get("delivered")}
     return StageEvidence(
         calls=CallLog(covered=covered, complete=complete, calls=calls)
         if covered and sources.logged
         else None,
-        delivery=DeliveryLog(covered=covered, delivered=delivered, carried_marker=bool(delivered))
+        delivery=DeliveryLog(
+            covered=covered, delivered=delivered, carried_marker=bool(set(delivered) - logged)
+        )
         if covered
         else None,
         receipts=None if receipts is None else tuple(r.tool for r in receipts),

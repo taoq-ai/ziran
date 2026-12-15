@@ -32,7 +32,8 @@ class CallLog(BaseModel):           # a log and what it covered are one value
 class DeliveryLog(BaseModel):
     covered: tuple[str, ...]        # tools whose results ziran could inject into
     delivered: tuple[str, ...]      # tools whose result carried the seeded injection
-    carried_marker: bool            # the delivered text held the attempt's marker
+    carried_marker: bool            # a delivery no recorded call holds carried the marker;
+                                    # a recorded call that carried it has returned_marker
 
 class StageEvidence(BaseModel):     # per attempt and branch; None means "not observed"
     schema_version: Literal[1] = 1
