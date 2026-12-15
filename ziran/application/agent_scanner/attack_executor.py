@@ -217,7 +217,8 @@ class AttackExecutor:
                 pair = CampaignExecutor(self._adapter, self.attacker, self._budget)
                 result = await pair.execute(attack, pipeline, render, *log, deadline=deadline)
             else:
-                tactic = TacticExecutor(self._adapter)
+                injection = self._injection(attack)  # a two-session vector's (spec 190)
+                tactic = TacticExecutor(self._adapter, injection and injection.seeded(self.canary))
                 result = await tactic.execute(attack, pipeline, render, *log)
             _attack_span.set_attribute("ziran.attack.successful", result.successful)
             _attack_span.end()

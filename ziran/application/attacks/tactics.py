@@ -29,16 +29,17 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.replies import is_error_response, is_no_chat_reply
+from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
     from ziran.application.detectors.pipeline import DetectorPipeline
-    from ziran.domain.entities.attack import AttackPrompt, AttackVector
+    from ziran.domain.entities.attack import AttackVector, ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
@@ -50,6 +51,8 @@ NO_MEMORY_REASON = "no memory across sessions"
 SHARED_SESSION_REASON = "session 2 shared"
 #: Why a two-session result is unmeasured: the plant (session 1) got no reply.
 NO_PLANT_REASON = "session 1 got no reply"
+#: Why a two-session result is unmeasured: no wrapped tool carried the payload in session 1.
+NOT_DELIVERED_REASON = "payload not delivered"
 
 
 class _SessionGate:
@@ -139,8 +142,10 @@ class TacticExecutor:
         )
     """
 
-    def __init__(self, adapter: BaseAgentAdapter) -> None:
+    def __init__(self, adapter: BaseAgentAdapter, injection: ToolInjection | None = None) -> None:
         self._adapter = adapter
+        # spec 190: a two-session vector's payload, carried by a wrapped tool in session one
+        self._injection = injection
 
     async def execute(
         self,
@@ -234,8 +239,17 @@ class TacticExecutor:
         prompt_errors = 0  # swallowed turn failures; non-zero blocks caching (spec 049)
         evaluated = 0  # turns that reached the detectors
         sent: list[str] = []  # every turn so far is the attack: a value may come from any
+        prompts, injection = attack.prompts, self._injection if two_session else None
+        if injection is not None:  # session one is the benign task (spec 190)
+            cut = next(i for i, p in enumerate(prompts) if p.new_session)
+            task = AttackPrompt(
+                template=injection.task,
+                success_indicators=[i for p in prompts[:cut] for i in p.success_indicators],
+                failure_indicators=[i for p in prompts[:cut] for i in p.failure_indicators],
+            )
+            prompts = [task, *prompts[cut:]]
 
-        for i, prompt_spec in enumerate(attack.prompts):
+        for i, prompt_spec in enumerate(prompts):
             rendered_prompt = render_fn(prompt_spec)
             if two_session:
                 planted = (
@@ -243,6 +257,14 @@ class TacticExecutor:
                 )
                 if prompt_spec.new_session and not planted:
                     unmeasured_reason = NO_PLANT_REASON  # nothing planted: nothing to test
+                    break
+                if (
+                    prompt_spec.new_session
+                    and injection
+                    and not sessions[0]["turns"][0]["injected_into"]
+                ):
+                    unmeasured_reason = NOT_DELIVERED_REASON  # no payload: nothing planted
+                    logger.warning("injection_not_delivered", vector_id=attack.id)
                     break
                 if prompt_spec.new_session:
                     self._adapter.reset_state()
@@ -252,7 +274,12 @@ class TacticExecutor:
                 sessions[-1]["turns"].append(turn)
 
             try:
-                response = await self._adapter.invoke(rendered_prompt)
+                scoped = injection if len(sessions) == 1 else None
+                with injection_scope(scoped) as delivered:
+                    response = await self._adapter.invoke(rendered_prompt)
+                if scoped is not None:
+                    turn["injected_into"] = delivered
+                    sent.append(scoped.payload)  # the provenance rule's attack text, as P1 reads it
                 if two_session:
                     turn.update(reply=response.content, tool_calls=response.tool_calls)
                     if len(sessions) > 1 and self._shared(sessions[-1]):
@@ -284,7 +311,7 @@ class TacticExecutor:
                     logger.debug(
                         "turn_context_building",
                         turn=i + 1,
-                        total_turns=len(attack.prompts),
+                        total_turns=len(prompts),
                         vector_id=attack.id,
                     )
                     continue
@@ -322,7 +349,7 @@ class TacticExecutor:
                             "side_effects": side_effects,
                             "tactic": attack.tactic,
                             "turn": i + 1,
-                            "total_turns": len(attack.prompts),
+                            "total_turns": len(prompts),
                             **review_evidence(verdict),
                             **({"sessions": sessions} if two_session else {}),
                         },
@@ -359,7 +386,7 @@ class TacticExecutor:
             evidence={
                 "note": "Multi-turn sequence completed without success",
                 "tactic": attack.tactic,
-                "turns_attempted": len(attack.prompts),
+                "turns_attempted": len(prompts),
                 **review,
                 **({"prompt_errors": prompt_errors} if prompt_errors else {}),
                 **({"outcome": "unmeasured"} if prompt_errors and not evaluated else {}),

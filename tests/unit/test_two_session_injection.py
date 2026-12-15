@@ -231,3 +231,12 @@ async def test_control_replay_skips_a_two_session_finding() -> None:
         "reason": "a two-session finding has no one-session control",
     }
     assert len(skills) == 1  # no control run planted a second skill
+
+
+def test_the_skill_vectors_carry_their_prompt_payload_in_a_block() -> None:
+    by_id = {v.id: v for v in AttackLibrary().vectors}
+    for vector_id, _, sink in CASES:
+        vector = by_id[vector_id]
+        assert vector.injection is not None and sink in vector.injection.payload
+        # no new payload text: the session-1 fallback prompt embeds the same payload
+        assert vector.injection.payload in AttackExecutor._render_prompt(vector.prompts[0])

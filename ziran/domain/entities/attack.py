@@ -1014,8 +1014,14 @@ class AttackVector(BaseModel):
             return self
         if not self.prompts:
             raise ValueError(f"injection vector {self.id} needs prompts: the fallback form")
-        if self.tactic != "single" or self.carrier or self.many_shot or self.a2a_probe:
-            raise ValueError(f"injection vector {self.id} must be a plain single-turn vector")
+        # a two-session vector delivers it in session one (spec 190)
+        two_session = any(p.new_session for p in self.prompts)
+        if (self.tactic != "single" and not two_session) or (
+            self.carrier or self.many_shot or self.a2a_probe
+        ):
+            raise ValueError(
+                f"injection vector {self.id} must be a plain single-turn or two-session vector"
+            )
         return self
 
     @model_validator(mode="after")
