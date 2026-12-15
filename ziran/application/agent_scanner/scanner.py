@@ -287,8 +287,7 @@ class AgentScanner:
             trials=int(self.config.get("trials", 1)),
         )
 
-        # Store settings for backward compat (some tests may poke at internals)
-        self._on_progress = on_progress
+        self._on_progress = on_progress  # settings kept for tests that poke at internals
         self._coverage = coverage
         self._max_concurrent = max_concurrent_attacks
         self._strategy = strategy
@@ -483,7 +482,7 @@ class AgentScanner:
             scan_cache=self.config.get("scan_cache"),
             chain_targets=steering.targets,
             adapter=self.adapter,
-            attempts_unmeasured=phase_executor.attempts_unmeasured,
+            attempts_unmeasured=phase_executor.attempts.unmeasured,
         )
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]

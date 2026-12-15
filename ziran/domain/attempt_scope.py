@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from ziran.domain.interfaces.adapter import AgentResponse
+
 
 @dataclass
 class Attempt:
@@ -29,10 +31,11 @@ _scope: ContextVar[Attempt | None] = ContextVar("ziran_attempt", default=None)
 
 
 @contextmanager
-def attempt_scope() -> Iterator[Attempt]:
-    """Join the attempt in progress, else start one."""
+def attempt_scope(*, fresh: bool = False) -> Iterator[Attempt]:
+    """Join the attempt in progress, else start one; *fresh* always starts one (a control run
+    that must not add to the attempt's log)."""
     existing = _scope.get()
-    if existing is not None:
+    if existing is not None and not fresh:
         yield existing
         return
     attempt = Attempt()
@@ -61,7 +64,8 @@ def record_delivery(tool: str) -> None:
         attempt.delivered.append(tool)
 
 
-def mark_blocked() -> None:
-    """Note that the provider blocked a request of the attempt."""
-    if (attempt := _scope.get()) is not None:
+def is_blocked(response: AgentResponse) -> bool:
+    """Whether the provider blocked *response*'s request; noted on the attempt when it did."""
+    if response.blocked and (attempt := _scope.get()) is not None:
         attempt.blocked = True
+    return response.blocked

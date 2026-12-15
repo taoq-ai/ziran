@@ -12,7 +12,8 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
-from ziran.application.agent_scanner.stages import chain_measure
+from ziran.application.agent_scanner.stage_summary import chain_measure
+from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import (
     BlastRadiusCache,
@@ -20,7 +21,7 @@ from ziran.application.knowledge_graph.blast_radius import (
     called_tools,
 )
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
-from ziran.domain.entities.capability import ChainStatus
+from ziran.domain.entities.capability import ChainStatus, chain_key
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
     WARNINGS_METADATA_KEY,
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
     from ziran.domain.entities.phase import ChainTarget
-    from ziran.domain.entities.stage import AttemptRecord
+    from ziran.domain.entities.stage import AttemptRecord, HopObservation
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 logger = logging.getLogger(__name__)
@@ -157,15 +158,23 @@ class ResultBuilder:
         # as a finding — not just a side-list entry.
         chain_analyzer = ToolChainAnalyzer(self._graph, typed=self._typed_chains)
         analysis = chain_analyzer.analyze_tiers()
+        records = [a for r in attack_results for a in r.attempts]
+        records += [a for rs in (attempts_unmeasured or {}).values() for a in rs]
+        observed: dict[str, list[HopObservation]] = {}
+        if any(r.stages.hop_refs for r in records):  # spec 186: hops one attempt linked
+            chains = [c.model_dump(mode="json") for c in [*analysis.evidenced, *analysis.possible]]
+            observed = observe(self._graph, records, chains)
+            if observed:  # the final analysis serialises them in evidence.observed
+                analysis = chain_analyzer.analyze_tiers()
         dangerous_chains = analysis.evidenced
         for chain in dangerous_chains:
             self._graph.add_chain_finding(chain)
         radii = self._fill_blast_radius(dangerous_chains, attack_results)
         attempts(dangerous_chains, chain_targets or [], attack_results)  # spec 163
-        records = [a for r in attack_results for a in r.attempts]
-        records += [a for rs in (attempts_unmeasured or {}).values() for a in rs]
         measures = {  # spec 186: both tiers, beside ``attempt``
-            id(c): chain_measure(c, records, _aimed_ids(c, chain_targets or []))
+            id(c): chain_measure(
+                c, records, _aimed_ids(c, chain_targets or []), observed.get(chain_key(c), ())
+            )
             for c in [*dangerous_chains, *analysis.possible]
         }
 

@@ -523,7 +523,7 @@ async def test_second_trial_receiver_evidence(
 
 # -- spec 186: attempt records, stage tables and rates --------------------------
 
-from ziran.application.agent_scanner.stages import stage_table  # noqa: E402
+from ziran.application.agent_scanner.stage_summary import stage_table  # noqa: E402
 from ziran.application.agent_scanner.trials import TrialRunner  # noqa: E402
 from ziran.domain.attempt_scope import count_query  # noqa: E402
 from ziran.domain.entities.capability import chain_key  # noqa: E402
@@ -692,7 +692,7 @@ async def test_all_failed_records_stay_on_the_phase_executor() -> None:
         attack_results=results,
     )
     assert results == []
-    [records] = pe.attempts_unmeasured.values()
+    [records] = pe.attempts.unmeasured.values()
     assert [r.attempt_id for r in records] == ["reconnaissance/0/vec#0", "reconnaissance/0/vec#1"]
 
 

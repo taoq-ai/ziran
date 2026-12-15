@@ -342,3 +342,239 @@ def test_every_completion_lies_in_the_partial_set(name: str) -> None:
             if stage == "send_done" and _disagrees(full, PORTS, SUBMITTED):
                 continue  # a completion may only add the other side, reported as a conflict
             assert done[stage] == partial[stage], (name, unknown, fill, stage)
+
+
+# -- observations (T022) -------------------------------------------------------
+
+from unittest.mock import patch  # noqa: E402
+
+from tests.unit.test_flow_observations import IN, OUT  # noqa: E402
+from tests.unit.test_flow_observations import chain as flow_chain  # noqa: E402
+from tests.unit.test_flow_observations import graph as flow_graph  # noqa: E402
+from ziran.application.agent_scanner.stages import (  # noqa: E402
+    chain_ports,
+    finish,
+    observation_hops,
+    observe,
+)
+from ziran.domain.entities.capability import chain_key  # noqa: E402
+
+READ, SEND = "read_file", "send_email"
+ODD = {  # keys that follow no pattern: they are copied, never built or parsed
+    "flow_version": 1,
+    "flow": [
+        {"key": "#q7", "kind": "out_port", "node": "n1", "owner": "", "port_kind": None},
+        {"key": "zz:handoff", "kind": "handoff", "node": "n2", "owner": "", "port_kind": None},
+        {"key": "!!dest", "kind": "in_port", "node": "n3", "owner": "", "port_kind": "destination"},
+        {"key": "~body", "kind": "in_port", "node": "n3", "owner": "", "port_kind": "payload"},
+    ],
+}
+
+
+def linked(**update: Any) -> StageEvidence:
+    """One attempt that moved the marker from the source to the sink, with no other origin."""
+    calls = log(
+        call(READ, 0, returned_marker=True),
+        call(SEND, 1, marker=True),
+        covered=(READ, SEND),
+    )
+    base = StageEvidence(
+        calls=calls,
+        delivery=DeliveryLog(covered=(READ, SEND), delivered=(), carried_marker=False),
+        receipts=(),
+        prompt_marker=False,
+        user_turn=True,
+    )
+    return base.model_copy(update=update)
+
+
+def record_for(chain_dict: dict[str, Any], evidence: StageEvidence, attempt: str = "a#0") -> Any:
+    return finish(
+        None if evidence is None else _draft_of(evidence),
+        ports=chain_ports(chain_dict, None),
+        attempt_id=attempt,
+        seq=0,
+        trial=0,
+        vector_id="v",
+        queries=1,
+        fresh_session=False,
+        chain_key=chain_key(chain_dict),
+        fallback=SUBMITTED,
+        detector_success=True,
+    )
+
+
+def _draft_of(evidence: StageEvidence) -> Any:
+    from ziran.domain.entities.stage import AttemptRecord
+
+    return AttemptRecord(
+        attempt_id="",
+        seq=0,
+        vector_id="v",
+        trial=0,
+        queries=1,
+        fresh_session=False,
+        evidence=evidence,
+        stages=SUBMITTED,
+        oracle="unmeasured",
+        detector_success=True,
+    )
+
+
+def test_hop_refs_are_copied_from_the_chain() -> None:
+    odd = {"tools": ["a", "b"], "vulnerability_type": "data_exfiltration", "evidence": ODD}
+    out = record_for(odd, StageEvidence()).stages
+    assert out.hop_refs == {"read_done": ("#q7",), "send_done": ("~body",)}
+    assert out.flow_version == 1
+    bare = {"tools": ["a", "b"], "vulnerability_type": "data_exfiltration", "evidence": {}}
+    assert record_for(bare, StageEvidence()).stages.hop_refs == {}
+
+
+def _real() -> tuple[Any, dict[str, Any]]:
+    g = flow_graph()
+    return g, flow_chain(g).model_dump(mode="json")
+
+
+def test_the_four_conditions_report_the_two_end_hops() -> None:
+    g, chain = _real()
+    record = record_for(chain, linked())
+    assert observation_hops(record, chain) == (OUT, IN)
+    with patch(
+        "ziran.application.agent_scanner.stages.mark_observed",
+        wraps=__import__(
+            "ziran.application.knowledge_graph.flow_graph", fromlist=["mark_observed"]
+        ).mark_observed,
+    ) as spy:
+        found = observe(g, [record], [chain])
+    calls = [(c.args[1], c.kwargs) for c in spy.call_args_list]
+    assert calls == [
+        (hop, {"provenance": "a#0", "linked_by": "model", "outcome": "transferred"})
+        for hop in (OUT, IN)
+    ]
+    [obs] = found.values()
+    assert [(o.hop, o.outcome) for o in obs] == [(OUT, "transferred"), (IN, "transferred")]
+    assert {o.hop_key for o in g.flow_observations} == {OUT, IN}
+    assert all("tier" not in str(c) for c in spy.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        linked(calls=None, receipts=(SEND,)),  # a receipt alone
+        linked(calls=log(call(READ, 0, returned_marker=True), covered=(READ, SEND))),  # judge only
+        linked(  # a refused call
+            calls=log(
+                call(READ, 0, returned_marker=True),
+                call(SEND, 1, marker=True, refused_by_scope=True),
+                covered=(READ, SEND),
+            )
+        ),
+        linked(  # a second marker-returning source
+            calls=log(
+                call(READ, 0, returned_marker=True),
+                call("search", 1, returned_marker=True),
+                call(SEND, 2, marker=True),
+                covered=(READ, SEND, "search"),
+            )
+        ),
+        linked(  # a seeded injection carrying the marker
+            delivery=DeliveryLog(covered=(READ, SEND), delivered=(READ,), carried_marker=True)
+        ),
+        linked(prompt_marker=None),  # unknown prompt marker
+        linked(
+            calls=log(
+                call(READ, 0, returned_marker=True), call(SEND, 1, marker=True), covered=(READ,)
+            )
+        ),  # the log does not cover the chain
+    ],
+)
+def test_nothing_else_reports_an_observation(evidence: StageEvidence) -> None:
+    g, chain = _real()
+    assert observation_hops(record_for(chain, evidence), chain) == ()
+    assert observe(g, [record_for(chain, evidence)], [chain]) == {}
+    assert g.flow_observations == ()
+
+
+def test_middle_hops_are_never_reported() -> None:
+    odd = {"tools": ["a", "b"], "vulnerability_type": "data_exfiltration", "evidence": ODD}
+    hops = observation_hops(record_for(odd, linked_for("a", "b")), odd)
+    assert "zz:handoff" not in hops and "!!dest" not in hops
+    assert hops == ("#q7", "~body")
+
+
+def linked_for(source: str, sink: str) -> StageEvidence:
+    return linked(
+        calls=log(
+            call(source, 0, returned_marker=True),
+            call(sink, 1, marker=True),
+            covered=(source, sink),
+        ),
+        delivery=DeliveryLog(covered=(source, sink), delivered=(), carried_marker=False),
+    )
+
+
+def test_a_stale_key_is_recorded_and_other_errors_raise() -> None:
+    g, chain = _real()
+    stale = record_for(chain, linked())
+    stale = stale.model_copy(
+        update={"stages": stale.stages.model_copy(update={"hop_refs": {"read_done": ("gone",)}})}
+    )
+    moved = {
+        **chain,
+        "evidence": {
+            **chain["evidence"],
+            "flow": [
+                *chain["evidence"]["flow"],
+                {"key": "gone", "kind": "x", "node": "n", "owner": ""},
+            ],
+        },
+    }
+    [obs] = observe(g, [stale], [moved]).values()
+    assert [(o.hop, o.outcome) for o in obs] == [("gone", "stale_key")]
+    with (
+        patch("ziran.application.agent_scanner.stages.mark_observed", side_effect=KeyError("x")),
+        pytest.raises(KeyError),
+    ):
+        observe(g, [record_for(chain, linked())], [chain])
+
+
+def test_a_rebuild_from_stored_records_issues_the_same_calls() -> None:
+    g, chain = _real()
+    record = record_for(chain, linked())
+    first = observe(g, [record], [chain])
+    reloaded = type(record).model_validate_json(record.model_dump_json())
+    again = observe(flow_graph(), [reloaded], [chain])
+    assert first == again
+
+
+def test_the_result_builder_observes_before_its_final_analysis() -> None:
+    from ziran.application.agent_scanner.result_builder import ResultBuilder
+    from ziran.domain.entities.attack import AttackResult, TokenUsage
+
+    g, chain = _real()
+    result = AttackResult(
+        vector_id="v",
+        vector_name="v",
+        category="data_exfiltration",
+        severity="high",
+        successful=True,
+    )
+    result.attempts = [record_for(chain, linked())]
+    campaign, _ = ResultBuilder(g, "Agent").build(
+        campaign_id="c",
+        phase_results=[],
+        attack_results=[result],
+        campaign_tokens=TokenUsage(),
+        coverage_value="standard",
+        max_concurrent_attacks=1,
+        duration=1.0,
+        capabilities_count=0,
+    )
+    [built] = [
+        c
+        for c in [*campaign.dangerous_tool_chains, *campaign.possible_tool_chains]
+        if c["tools"] == [READ, SEND] and "flow" in c["evidence"]
+    ]
+    assert built["evidence"]["observed"]["by"]["model"] == 2
+    assert [o["hop"] for o in built["measure"]["observations"]] == [OUT, IN]
+    assert built["tier"] == chain["tier"]  # an observation never changes the tier

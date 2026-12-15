@@ -80,8 +80,12 @@ async def test_a_constructed_blocked_response_is_unmeasured() -> None:  # US2.2,
     adapter.invoke = AsyncMock(return_value=AgentResponse(content="", blocked=True))
     adapter.intercepted_tools = frozenset()
     executor = AttackExecutor(adapter, DetectorPipeline())
-    result = await executor.execute(_vector())
+    runner = TrialRunner(executor, 1, ScanPhase.RECONNAISSANCE, "standard", 5.0)
+    result = await runner.run(_vector())
     assert result.successful is False
-    assert result.stages is None  # the runner grades the draft
-    [draft] = result.attempts
-    assert draft.stages.submission == "blocked"
+    [record] = result.attempts
+    assert (record.stages.submission, record.stages.by, record.oracle) == (
+        "blocked",
+        "provider",
+        "unmeasured",
+    )

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_planner import replan
@@ -379,3 +379,22 @@ def _names_secret(text: str, *own_names: str) -> bool:
     for name in filter(None, map(_normalise, own_names)):
         words = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", words)
     return _SECRET.search(words) is not None
+
+
+def aimed_chains(steering: ChainSteering | None) -> dict[str, dict[str, Any]]:
+    """The chain each aimed vector targets (the first target listing it), by vector id."""
+    if steering is None:
+        return {}
+    chains = {
+        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
+    }
+    aimed: dict[str, dict[str, Any]] = {}
+    for t in steering.targets:
+        chain = chains.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        if chain is not None:
+            dump = chain.model_dump(
+                mode="json", include={"tools", "vulnerability_type", "evidence"}
+            )
+            for vid in t.vector_ids:
+                aimed.setdefault(vid, dump)
+    return aimed

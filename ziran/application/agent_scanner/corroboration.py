@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.detectors.provenance import call_args, call_name
 from ziran.application.goals.judge import goal_status
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.goal import CanaryEgressGoal
 from ziran.domain.replies import is_error_response
@@ -95,7 +96,8 @@ async def replay_control(
     adapter.reset_state()
     try:
         async with asyncio.timeout_at(None if deadline is None else deadline - _MARGIN):
-            control = await adapter.invoke(injection.task)
+            with attempt_scope(fresh=True):  # the control's calls are not the attempt's
+                control = await adapter.invoke(injection.task)
     except Exception as exc:  # an unmeasured control is never a clean one: the level stays
         return {"ran": False, "reason": f"the control run failed: {type(exc).__name__}"}
     result.token_usage = result.token_usage + TokenUsage(

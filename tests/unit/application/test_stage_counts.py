@@ -5,7 +5,12 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from ziran.application.agent_scanner.stages import rates, sampling, stage_row, trial_estimates
+from ziran.application.agent_scanner.stage_summary import (
+    rates,
+    sampling,
+    stage_row,
+    trial_estimates,
+)
 from ziran.application.stats import wilson
 from ziran.domain.entities.stage import StageTable
 

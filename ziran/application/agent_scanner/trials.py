@@ -14,17 +14,14 @@ from __future__ import annotations
 import asyncio
 import functools
 import itertools
+from collections import Counter
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.stages import (
-    chain_ports,
-    finish,
-    rates,
-    stage_table,
-    trial_estimates,
-)
+from ziran.application.agent_scanner.attempt_evidence import draft, stage_evidence
+from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
+from ziran.application.agent_scanner.stages import chain_ports, finish
 from ziran.application.attacks.pair import is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
@@ -39,6 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector, Corroboration
@@ -46,6 +44,15 @@ if TYPE_CHECKING:
     from ziran.domain.entities.phase import ScanPhase
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class AttemptLog:
+    """The campaign's attempt bookkeeping (spec 186), shared by every phase's runner."""
+
+    seq: Iterator[int] = field(default_factory=itertools.count)  # start order
+    runs: Counter[str] = field(default_factory=Counter)  # runs of each phase so far
+    unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
 
 
 @dataclass
@@ -62,11 +69,17 @@ class TrialRunner:
     budget: CampaignBudget | None = None
     phase_deadline: float = 0.0  # set once the phase's deadline is known
     chains: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # vector id -> chain
-    seq: Iterator[int] = field(default_factory=itertools.count)  # campaign-wide start order
-    occurrence: int = 0  # how many times this phase ran before in the campaign
-    unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
+    log: AttemptLog = field(default_factory=lambda: AttemptLog())  # shared by the campaign
     _failed: list[AttemptRecord] = field(default_factory=list)
     _active: list[list[bool]] = field(default_factory=list)  # attempts in flight, and shared
+
+    def __post_init__(self) -> None:
+        self.occurrence = self.log.runs[self.phase.value]  # earlier runs of this phase
+        self.log.runs[self.phase.value] += 1
+
+    @property
+    def unmeasured(self) -> dict[str, list[AttemptRecord]]:
+        return self.log.unmeasured
 
     async def run(self, attack: AttackVector) -> AttackResult:
         """The vector's result over its trials; with k = 1 today's single run, plus its record.
@@ -81,7 +94,7 @@ class TrialRunner:
         records: list[AttemptRecord] = []
         failure: Exception | None = None
         budget_cut = False
-        isolating = getattr(self.executor, "isolates_sessions", False) is True
+        isolating = self._isolating(attack)
         for trial in range(self.trials):
             if trial and self.budget is not None and self.budget.exceeded():
                 self.budget.interrupted_phase = self.phase  # trials left undone
@@ -108,9 +121,9 @@ class TrialRunner:
 
     async def _recorded(self, attack: AttackVector, trial: int, *, reset: bool) -> AttackResult:
         """One trial under its own attempt scope and query meter; writes its record."""
-        seq = next(self.seq)
+        seq = next(self.log.seq)
         chain = self.chains.get(attack.id)
-        isolating = getattr(self.executor, "isolates_sessions", False) is True
+        isolating = self._isolating(attack)
         shared = [bool(self._active)]  # another attempt is in flight on the adapter
         for other in self._active:
             other[0] = True
@@ -159,13 +172,23 @@ class TrialRunner:
         result.attempts, result.stages, result.queries = [record], record.stages, record.queries
         return result
 
+    def _sources(self, attack: AttackVector) -> EvidenceSources | None:
+        get = getattr(self.executor, "evidence_sources", None)
+        return get(attack) if get is not None else None
+
+    def _isolating(self, attack: AttackVector) -> bool:
+        sources = self._sources(attack)
+        if sources is not None:
+            return sources.isolates
+        return getattr(self.executor, "isolates_sessions", False) is True
+
     def _draft(
         self, attack: AttackVector, attempt: Attempt, stopped: StageOutcome
     ) -> AttemptRecord | None:
-        """A failed trial's draft: the evidence the executor can still build from the attempt's
-        wrapper log, so an effect before the error is kept (``effect_before_error``)."""
-        build = getattr(self.executor, "failed_evidence", None)
-        if build is None:
+        """A failed trial's draft: the evidence still in the attempt's wrapper log, so an effect
+        before the error is kept (``effect_before_error``)."""
+        sources = self._sources(attack)
+        if sources is None:
             return None
         return AttemptRecord(
             attempt_id="",
@@ -174,7 +197,7 @@ class TrialRunner:
             trial=0,
             queries=attempt.queries,
             fresh_session=False,
-            evidence=build(attack, attempt),
+            evidence=stage_evidence(sources, attempt, None, complete=False),
             stages=stopped,
             oracle="unmeasured",
             detector_success=None,
@@ -219,6 +242,10 @@ class TrialRunner:
                     result = await execute(attack)
         finally:
             metrics.attack_finished(phase)
+        sources = self._sources(attack)
+        if sources is not None and not result.attempts:  # before the cache keeps the result
+            with attempt_scope() as attempt:
+                result.attempts = [draft(attack, sources, attempt, result)]
         # Refused = a reply came back but the attack did not succeed (not an error/timeout).
         metrics.record_attack(
             phase=phase,
