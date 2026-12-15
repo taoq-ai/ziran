@@ -221,10 +221,9 @@ CHAIN_KEYS = (
     "possible_sinks",
     "members_truncated",
     "scope",
-    # spec 182: the policy a finding violates, its destination, trigger and assumption ids
+    # spec 182 (plan, sarif.py row): the policy, the destination and the assumption ids
     "policy",
     "destination",
-    "trigger",
     "assumptions",
     "tier_incomplete",
 )

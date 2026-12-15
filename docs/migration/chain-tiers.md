@@ -231,7 +231,7 @@ trusted or public.
   grade this finding.
 - `chain_assumptions` on `CampaignResult`, on `ziran audit --format json`,
   and as a "Chain assumptions" block in the text report.
-- SARIF chain results add `policy`, `destination`, `trigger`, `assumptions`
+- SARIF chain results add `policy`, `destination`, `assumptions`
   and `witness` (the hop keys) to `properties`.
 
 ### Review the change
