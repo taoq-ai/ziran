@@ -1,4 +1,5 @@
-"""Exercise Hatch's version selection with competing Git tags."""
+"""Exercise Hatch's version selection with competing Git tags (runs `uv build`, which fetches
+the build backend from the package index)."""
 
 import os
 import shutil
@@ -9,7 +10,8 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.unit
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs the uv binary")
 def test_build_uses_release_tag_when_non_version_tag_is_closer(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[2]
     for name in ("pyproject.toml", "README.md", "LICENSE", "NOTICE"):
