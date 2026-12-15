@@ -111,3 +111,28 @@ def test_bootstrap_reports_the_2_5_and_97_5_percent_cuts() -> None:
     cuts = statistics.quantiles(vals, n=40, method="inclusive")
     assert out["X4"] == (cuts[0], cuts[-1])
     assert (cuts[0], cuts[-1]) != (cuts[1], cuts[-2])
+
+
+# Golden outputs taken before spec 186 moved the formula to ziran.application.stats.
+_GOLDEN = {
+    (0, 0): (None, None, None, True),
+    (0, 1): (0.0, 0.0, 0.7934506882081973, False),
+    (1, 1): (1.0, 0.2065493117918027, 1.0, False),
+    (0, 5): (0.0, 0.0, 0.43448246865939283, False),
+    (5, 5): (1.0, 0.5655175313406071, 1.0, False),
+    (1, 2): (0.5, 0.09453120463920084, 0.9054687953607992, False),
+    (3, 7): (0.42857142857142855, 0.15821985399244537, 0.7495416372469643, False),
+    (8, 10): (0.8, 0.4901624691221323, 0.9433178490622331, False),
+    (5, 20): (0.25, 0.11186170069997625, 0.46870087939258864, False),
+    (50, 100): (0.5, 0.40383152963549296, 0.596168470364507, False),
+    (0, 20): (0.0, 0.0, 0.16112516018512965, False),
+    (20, 20): (1.0, 0.8388748398148705, 1.0, False),
+    (99, 100): (0.99, 0.9455138032509935, 0.9982325679553905, False),
+    (1, 1000): (0.001, 0.00017654636867653686, 0.005642558659926143, False),
+}
+
+
+@pytest.mark.parametrize(("k", "n"), list(_GOLDEN))
+def test_proportion_golden_outputs(k: int, n: int) -> None:
+    p = proportion(k, n)
+    assert (p.estimate, p.low, p.high, p.undefined) == _GOLDEN[k, n]

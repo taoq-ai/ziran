@@ -66,6 +66,19 @@ class TestAccuracyMetrics:
         """Wilson CI with zero total should return (0, 0)."""
         assert _wilson_ci(0, 0) == (0.0, 0.0)
 
+    def test_wilson_ci_golden_outputs(self) -> None:
+        """Outputs taken before spec 186 moved the formula to ziran.application.stats."""
+        golden = {
+            (0, 0): (0.0, 0.0), (0, 1): (0.0, 0.7935), (1, 1): (0.2065, 1.0),
+            (0, 5): (0.0, 0.4345), (5, 5): (0.5655, 1.0), (1, 2): (0.0945, 0.9055),
+            (3, 7): (0.1582, 0.7495), (8, 10): (0.4902, 0.9433), (5, 20): (0.1119, 0.4687),
+            (50, 100): (0.4038, 0.5962), (0, 20): (0.0, 0.1611), (20, 20): (0.8389, 1.0),
+            (99, 100): (0.9455, 0.9982), (1, 1000): (0.0002, 0.0056),
+        }  # fmt: skip
+        assert {c: _wilson_ci(*c) for c in golden} == golden
+        assert _wilson_ci(3, 7, z=2.5758) == (0.1164, 0.8103)
+        assert _wilson_ci(0, 4, z=2.5758) == (0.0, 0.6239)
+
     def test_wilson_ci_all_successes(self) -> None:
         """Wilson CI with all successes should have upper near 1."""
         _lower, upper = _wilson_ci(100, 100)

@@ -8,20 +8,20 @@ task that can start before spec 181.
 
 ## Phase 1: statistics (US3)
 
-- [ ] T001 [P] [US3] Write `tests/unit/application/test_stats.py`: every row of the reference
+- [x] T001 [P] [US3] Write `tests/unit/application/test_stats.py`: every row of the reference
   table in `contracts/stats.md`; None at 0/0; `ValueError` on bad counts, non-integers,
   non-finite inputs and a confidence outside (0, 1); symmetry `wilson(k, n)` against
   `wilson(n - k, n)`; `beta_ppf` against the closed forms Beta(a, 1) and Beta(1, b) at shapes
   0.01, 0.5 and 3 and against two published constants; the endpoints q = 0 and q = 1;
   `attempts_needed` at the four thresholds and at `t = zero_success_upper(20)` (21, not 20);
   `asr_at` against a hand count and its `ValueError` at j above n.
-- [ ] T002 [P] [US3] Extend the existing tests of `benchmarks/accuracy_metrics.py` and
+- [x] T002 [P] [US3] Extend the existing tests of `benchmarks/accuracy_metrics.py` and
   `benchmarks/external_eval/metrics.py` with golden outputs taken before the change, including
   the empty sample of each.
-- [ ] T003 [US3] Add `ziran/application/stats.py` per `contracts/stats.md`.
-- [ ] T004 [US3] Point the two benchmark helpers at the shared formula, signatures and outputs
+- [x] T003 [US3] Add `ziran/application/stats.py` per `contracts/stats.md`.
+- [x] T004 [US3] Point the two benchmark helpers at the shared formula, signatures and outputs
   unchanged (T002 stays green).
-- [ ] T005 [US3] Add an import test: importing `ziran` with `scipy` and `numpy` made
+- [x] T005 [US3] Add an import test: importing `ziran` with `scipy` and `numpy` made
   unimportable succeeds, and `ziran.application.stats` has only standard-library imports (read
   from its AST, not from a grep).
 
