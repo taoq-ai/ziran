@@ -235,3 +235,47 @@ def test_a_pair_in_two_owner_scopes_is_scoped_in_both() -> None:
         )
         == 2
     )
+
+
+def test_a_stronger_twin_never_lends_its_witness_to_a_weaker_scope() -> None:
+    # typed pairs are searched per owner scope; a twin whose ports are stronger must not
+    # supply the witness of the weaker owner (the owner filter of _scoped_path)
+    read, send = "read_file", "relay"  # relay is egress only by its free-string url argument
+    url = {"type": "object", "properties": {"url": {"type": "string"}}}
+    graph = AttackKnowledgeGraph()
+    for t in (read, send):
+        graph.add_capability(
+            t,
+            AgentCapability(
+                id=t, name=t, type=CapabilityType.TOOL, parameters=url if t == send else {}
+            ),
+        )
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[
+                AgentNode(id="weak", name="weak", capabilities=[read, send]),
+                AgentNode(id="weak2", name="weak2", capabilities=[read, send]),
+                AgentNode(id="strong", name="strong", capabilities=[read, send]),
+            ]
+        ),
+    )
+    remote = ToolRecord(source="adapter")  # a remote declaration: unknown result side
+    host = ToolRecord(source="adapter", authority="host")
+    graph.tool_inventories = (
+        ToolInventory.from_records("weak", dict.fromkeys((read, send), remote), "complete", "x"),
+        ToolInventory.from_records("weak2", dict.fromkeys((read, send), remote), "complete", "x"),
+        ToolInventory.from_records("strong", dict.fromkeys((read, send), host), "complete", "x"),
+    )
+    result = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    typed = {
+        c.evidence["scope"]: c.tier
+        for c in [*result.evidenced, *result.possible]
+        if c.vulnerability_type == "typed_data_exfiltration"
+    }
+    # three owners, so a filter that searched the other scopes could not swap results back
+    assert typed == {
+        "strong|strong": "evidenced",
+        "weak|weak": "possible",
+        "weak2|weak2": "possible",
+    }

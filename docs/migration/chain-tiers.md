@@ -95,7 +95,10 @@ witness, each with `basis`), `evidence.sink_ports`, `evidence.observed`,
 `evidence.scope` and `evidence.chain_key`. A chain whose source and sink
 belong to different agents, or whose pair occurs in two agents, adds its scope
 to the composition id, the content hash and the SARIF fingerprint. Chains in
-one agent keep their old values, so existing suppressions still match.
+one agent keep their old values, so existing suppressions still match. A
+suppression written before the upgrade for a tool pair that occurs in two
+agents, or that crosses agents, no longer matches: that chain fails `ziran ci`
+again until you review it and write the suppression again from the new report.
 
 To review the change:
 
