@@ -171,6 +171,9 @@ class ChainAttempt(BaseModel):
     )
 
 
+Tier = Literal["evidenced", "possible"]
+
+
 class DangerousChain(BaseModel):
     """A dangerous tool combination found in an agent.
 
@@ -180,6 +183,7 @@ class DangerousChain(BaseModel):
     :class:`ToolChainAnalyzer` during post-campaign analysis.
     """
 
+    tier: Tier = "evidenced"
     tools: list[str] = Field(description="Tool names in the exploitation sequence")
     risk_level: str = Field(description="Severity: critical, high, medium, low")
     vulnerability_type: str = Field(description="Classification (data_exfiltration, sql_to_rce, …)")

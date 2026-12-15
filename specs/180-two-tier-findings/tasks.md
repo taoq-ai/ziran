@@ -31,27 +31,27 @@ are never parallel with each other.
   facts, the action, its availability (read from `SETTLING_ACTIONS`, with `replay_path` false in
   this spec and true when the table says so) and its outcomes per fact kind; settling with a confirming
   fact promotes and with a refuting fact removes. Run red.
-- [ ] T004 `Tier` and `DangerousChain.tier` in `ziran/domain/entities/capability.py`;
+- [x] T004 `Tier` and `DangerousChain.tier` in `ziran/domain/entities/capability.py`;
   `ziran/domain/entities/chain_fact.py`; `name_evidence` in `ziran/domain/tool_summary.py`;
   `GuardEffect`, `GUARD_EFFECT` and `guard_reading` in
   `ziran/application/knowledge_graph/guards.py`.
-- [ ] T005 `ziran/application/knowledge_graph/chain_evidence.py`: `resolve_roles` on every route
+- [x] T005 `ziran/application/knowledge_graph/chain_evidence.py`: `resolve_roles` on every route
   (moved out of `_find_typed_chains`), the fact list, the reducer, `promote_by`, `split_tiers`.
   T002 and T003 green; `tests/unit/test_chain_analyzer.py` and `test_role_typing*.py` unchanged
   and green.
 
 ## Phase 3: User Story 1, one tier rule and a default that moves only in named classes (P1)
 
-- [ ] T006 [US1] Tests in `tests/unit/test_chain_tiers.py`: scenarios 2, 3, 4 and 6 of story 1;
+- [x] T006 [US1] Tests in `tests/unit/test_chain_tiers.py`: scenarios 2, 3, 4 and 6 of story 1;
   the trifecta cover for LT001 and for LT002, each with a restricted first holder and a clean
   later holder, in the given and in a shuffled tool order, with the reported tools, holders and
   guards matching the cover; a delegated finding is not added for an agent that has the plain one;
   `analyze()` returns evidenced chains only and `analyze_tiers()` both. Run red.
-- [ ] T007 [US1] `ToolChainAnalyzer` in `chain_analyzer.py`: `analyze_tiers()`, the reducer on
+- [x] T007 [US1] `ToolChainAnalyzer` in `chain_analyzer.py`: `analyze_tiers()`, the reducer on
   every branch before de-duplication, de-duplication that prefers evidenced then shortest then
   lexicographic, `trifecta_tiers`, the `unrestricted_execution` wording. T006 green;
   `tests/unit/test_trifecta.py` unchanged and green.
-- [ ] T008 [US1] Steering tests in `tests/unit/application/`: a chain demoted by a guard is not in
+- [x] T008 [US1] Steering tests in `tests/unit/application/`: a chain demoted by a guard is not in
   `plan_steering(...).chains` and is not planned, on a first run and for fresh work on a resume;
   stored attempts are kept; the pentest graph tool lists evidenced chains only. Green with T007 (no
   code change is expected in `chain_targeting.py`).

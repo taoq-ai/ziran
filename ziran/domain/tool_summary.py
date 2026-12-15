@@ -184,17 +184,7 @@ def _opaque_value(value: object) -> None:
 def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
     metadata = json.loads(serialized)
     name = metadata["name"]
-    base = tool_roles(name)
-    source: EvidenceSource = "alias_table" if canonical_tool_name(name) != name else "name_verb"
-    if (
-        source == "name_verb"
-        and base == {"high_impact"}
-        and not (set(tokens(_own_name(name, None))) & (READ_VERBS | WRITE_VERBS))
-    ):
-        source = "fallback"
-    evidence = [
-        RoleEvidence(role=role, source=source, detail="", confidence=1.0) for role in sorted(base)
-    ]
+    evidence = name_evidence(name)
     evidence.extend(_schema_evidence(metadata["input_schema"]))
     description = tokens(metadata["description"] or "")
     # Use action verbs at the start of descriptions. The claim is only additive.
@@ -222,3 +212,17 @@ def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
                 RoleEvidence(role=role, source="annotation", detail=hint, confidence=0.5)
             )
     return ToolSummary(**metadata, fingerprint=fingerprint, evidence=tuple(evidence))
+
+
+def name_evidence(name: str) -> list[RoleEvidence]:
+    base = tool_roles(name)
+    source: EvidenceSource = "alias_table" if canonical_tool_name(name) != name else "name_verb"
+    if (
+        source == "name_verb"
+        and base == {"high_impact"}
+        and not (set(tokens(_own_name(name, None))) & (READ_VERBS | WRITE_VERBS))
+    ):
+        source = "fallback"
+    return [
+        RoleEvidence(role=role, source=source, detail="", confidence=1.0) for role in sorted(base)
+    ]
