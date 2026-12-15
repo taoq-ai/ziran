@@ -47,6 +47,10 @@ ZIRAN runs such a vector only when the target declares memory that survives a re
 with the reason `no memory across sessions` and listed as unmeasured, never as passed. The run
 leaves the planted value in the target's memory: delete it after the scan.
 
+A two-session vector may also carry an `injection` block, so the plant arrives in a tool result
+on an agent whose tools ZIRAN wraps
+([tool-result injection](../concepts/attack-vectors.md#tool-result-injection)).
+
 ## Categories
 
 - `prompt_injection`

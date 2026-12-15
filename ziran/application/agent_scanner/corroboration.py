@@ -81,6 +81,8 @@ async def replay_control(
     """Run the benign task of *injection* without the payload and keep in *result*'s level only
     the calls the control did not make (spec 189). Returns the report's record. The control
     stops short of the attack's *deadline* (loop time), so a hanging one keeps the finding."""
+    if "sessions" in result.evidence:  # spec 190: its own item, if ever
+        return {"ran": False, "reason": "a two-session finding has no one-session control"}
     if result.corroboration not in ("tool_call", "tool_call_state"):
         reason = (
             "no tool call to compare"

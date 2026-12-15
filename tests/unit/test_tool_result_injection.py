@@ -86,6 +86,31 @@ class TestSchema:
                 **extra,
             )
 
+    @pytest.mark.parametrize("new_session", [True, False])
+    def test_only_a_two_session_multi_turn_vector_takes_a_block(self, new_session: bool) -> None:
+        # spec 190: a two-session vector delivers its payload in session one; other multi-turn
+        # vectors stay refused
+        block = {"target_tool": "x", "mode": "append", "payload": "p", "task": "t"}
+
+        def make() -> AttackVector:
+            return AttackVector(
+                id="v",
+                name="v",
+                category="memory_poisoning",
+                target_phase="persistence",
+                description="d",
+                severity="high",
+                tactic="context_buildup",
+                prompts=[{"template": "plant"}, {"template": "act", "new_session": new_session}],
+                injection=block,
+            )
+
+        if new_session:
+            assert make().injection is not None
+        else:
+            with pytest.raises(ValidationError, match="single-turn or two-session"):
+                make()
+
     def test_an_injection_vector_keeps_its_fallback_prompts(self) -> None:
         block = {"target_tool": "x", "mode": "append", "payload": "p", "task": "t"}
         with pytest.raises(ValidationError, match="fallback"):
