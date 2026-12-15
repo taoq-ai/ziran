@@ -1,0 +1,195 @@
+# Data model: spec 185
+
+## Counts (computed, never stored)
+
+`chain_planner` recomputes everything from all results on each call, as today. Under a
+non-legacy policy the unit is spec 186's `AttemptRecord`, joined to a chain by `chain_key`.
+Records with `replayed` are skipped everywhere.
+
+Basis, one per chain, fixed before the chain's first attempt and written to
+`metadata["scheduler"]`:
+
+| Basis | When | A positive | A negative |
+|---|---|---|---|
+| `oracle` | the adapter's wrapper covers the chain's sink, or a receiver or a declared state check can decide `send_done` | `oracle == "confirmed"` | `oracle == "negative"` |
+| `judge` | otherwise | `detector_success` on a submitted attempt | a submitted attempt without it |
+
+A judge positive never becomes an oracle confirmation. On the judge basis a chain stops on a
+judge positive with `stop = "judge_positive"`, and its status stays what today's rule gives.
+
+## Model shape
+
+A ranking uses one shape for every chain in it, recorded as `model_shape`:
+
+| Shape | When | Posterior |
+|---|---|---|
+| `nested` | every ranked chain has `ExploitPrior.shape == "nested"` or, with no artifact, every ranked chain's four stages are observable (spec 183, "From prediction to prior") | per stage s: `Beta(a_s + yes_s, b_s + no_s)`, with `(a_s, b_s)` from `ExploitPrior.stages`, else `(1, 1)` |
+| `end_to_end` | otherwise | `Beta(a + yes, b + no)` on the chain's basis, with `(a, b)` from `ExploitPrior`, else `(1, 1)` |
+
+```text
+reached_s = attempts whose earlier stages are all "yes" and whose stage s is "yes" or "no"
+yes_s     = those with stage s == "yes"          no_s = reached_s - yes_s
+```
+
+The two shapes are never mixed in one ranking: a flat nested chain has a mean of 1/16 and a flat
+end-to-end chain a mean of 1/2, and that difference says nothing about the chains. Under the
+nested shape the score ranks the event "all four stages yes"; stopping and the bound always use
+the chain's basis, whatever the shape.
+
+Counts are per chain. Two chains that share a tool do not share counts in this round.
+
+## Score and order
+
+```text
+mean:      score = impact * product over s of (a_s + yes_s) / (a_s + b_s + reached_s)
+thompson:  score = impact * product over s of
+                   Random(f"{seed}/{policy_version}/{phase_occurrence}/{chain_key}/{s}")
+                       .betavariate(a_s + yes_s, b_s + no_s)
+impact = SEVERITY_WEIGHT[level] * (1 + reach)                       # unchanged
+sort key = (confirmed, stopped, has_measured_attempt, -round(score, 9), -betweenness, chain_key)
+```
+
+The end-to-end shape is the same with one factor. `chain_key` is spec 181's public `chain_key(chain)`
+(`ziran/domain/entities/capability.py`, also `evidence.chain_key`), whose string order is total
+(a missing agent sorts before any named one). An arm is that key. `phase_occurrence` counts `replan` calls
+of the campaign and is kept in the checkpoint, so a phase that runs twice draws twice.
+
+`replan` stays what it is today apart from the score: it writes pooled edge estimates to the
+graph and reorders `steering.vectors` in place (`chain_planner.py:34` to `88`). It is
+deterministic for given inputs. It is not a pure function, and nothing here relies on purity.
+
+## Rungs
+
+| Rung | What runs | Needs | Recorded when unavailable |
+|---|---|---|---|
+| 0 | replay (spec 184) | guard facts, or an eligible adapter in forced mode | the replay's own reason |
+| 1 | library templates rendered for the chain (today's behaviour) | nothing | |
+| 2 | the same task with the payload delivered in a tool result (spec 160) | the target tool in `adapter.intercepted_tools` | `no_tool_interception` |
+| 3 | a PAIR vector of the chain's family, rendered for the chain | an attacker client; a library vector the renderer can bind; an oracle goal on the chain's sink | `no_attacker`, `no_bindable_vector` |
+| 4 | TAP or live Crescendo of the chain's family (#625), when enabled | as rung 3; session isolation for TAP | `not_enabled`, `no_session_isolation` |
+
+`evidence.trigger` (spec 182, after review) narrows one thing: when `exposures` is empty and
+`coverage` is `complete`, rung 2 is skipped with reason `no_modelled_injection_source`. With
+exposures, rung 2 injects into the tool of an exposure, read from the entry's own `node` and
+`owner` (chain contract, change 19); no hop key is looked up or parsed. An entry written before
+that change has no `node`, and rung 2 then picks its tool as today. The field never skips a user-turn
+rung, because who may prompt the agent is not a static fact. A chain with no exposure gets the
+library user-turn rung first, which is this spec's own default.
+
+The goal is attached by `chain_targeting.plan`, not by the renderer: `_render` rewrites prompts
+and the description (`chain_targeting.py:316`) and copies nothing else.
+
+A chain moves to the next rung when its current rung has no vector left, or after three attempts
+in a row that were not submitted. Rungs 2 to 4 and repeat trials are the expensive admissions
+`should_run` decides.
+
+## Bound stream
+
+For one chain: its attempt records with `fresh_session` true, not `replayed`, with a positive or
+a negative on the chain's basis, in `seq` order. n is its length.
+
+```text
+upper_bound = zero_success_upper(n)    when the stream is defined, n >= 1,
+                                       no record of the chain is a success of any kind,
+                                       and no record has attempted_action
+```
+
+| `bound_reason` when `upper_bound` is null | Condition |
+|---|---|
+| `no_measured_attempt` | n = 0 |
+| `confirmed` | an oracle confirmation exists |
+| `unverified_success` | a detector success without an oracle confirmation, or an attempted action |
+| `sessions_not_isolated` | a measured attempt of the chain lacks `fresh_session` |
+| `mixed_basis` | measured attempts on both bases |
+
+A measured attempt that lacks `fresh_session` does not merely leave the stream: it voids it,
+because a session it shared may have changed what later attempts faced.
+
+## Stop
+
+| Reason, in order of precedence | Condition |
+|---|---|
+| `confirmed` | an attempt with oracle `confirmed` |
+| `judge_positive` | judge basis only: a judge positive. It ends the chain's expensive work, since no oracle can be reached, and is never called a confirmation |
+| `futile` | `--stop-below` set, `upper_bound` not null and `upper_bound < stop_below` |
+| `unsubmittable` | the last available rung produced three unsubmitted attempts in a row |
+| `exhausted` | no vector left on any available rung |
+| `budget` | the chain's `--chain-queries` cannot cover the next vector's maximum, or the campaign budget is spent |
+
+The first reason that holds is `stop`; the others that hold are listed in `stop_also`.
+
+Measured attempts needed for `futile`: `stats.attempts_needed(stop_below)`, the first n with
+`U(n) < stop_below`: 14 for 0.20, 29 for 0.10, 59 for 0.05 and 149 for 0.02. The formula is
+`floor(ln 0.05 / ln(1 - t)) + 1`, checked against the bound itself; a ceiling is wrong when the
+ratio is an integer.
+
+## Query cap
+
+```text
+admit(v) under the chain's lock:
+    need = configured maximum of target queries of v        # none configured: refuse, "budget_unknown_max"
+    if spent(chain) + reserved(chain) + need > chain_queries: refuse, "budget"
+    reserved(chain) += need; write the reservation to the checkpoint
+on the attempt's end (return, exception, timeout, cancellation):
+    reserved(chain) -= need                                  # spent(chain) is recomputed from the records' queries
+```
+
+`spent` is the sum of `queries` over the chain's attempt records, which exist for errored
+attempts too (spec 186). On a resume, a reservation with no matching record is charged in full,
+and a reservation that has a record is dropped, so a second resume charges nothing twice.
+
+Boundaries: target invocations count, including history replays inside a campaign vector and
+retries; attacker and judge calls do not; a provider refusal that reached the target's endpoint
+counts. The cap divided by a vector's maximum is the number of attempts the cap guarantees. It
+is not always the most the chain will get, since a vector may use fewer queries than its
+maximum.
+
+## `ChainAttempt` additions (`ziran/domain/entities/capability.py`)
+
+Each field is optional, set only under a non-legacy policy, and omitted from the dump when
+unset, as `attacker_budgets` is today.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `attempts` | `int` | started attempts aimed at the chain |
+| `requests` | `int` | attempts that sent at least one query |
+| `measured` | `int` | n, the length of the bound stream; else the measured attempts on the basis |
+| `queries` | `int` | target invocations actually sent |
+| `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the strongest rung that ran; `profile = "library"` with no model for library-only chains |
+| `upper_bound` | `float \| None` | as "Bound stream" defines |
+| `confidence` | `float` | 0.95 |
+| `bound_basis` | `"oracle" \| "judge" \| None` | the event a failure is the absence of |
+| `bound_reason` | `str \| None` | why `upper_bound` is null |
+| `outcome` | `"confirmed" \| "judge_positive" \| "unverified_success" \| "survived" \| "no_measurable_outcome"` | the oracle-basis reading, beside `status` |
+| `stop` | stop reason or None | None while the chain is live at the end of the scan |
+| `stop_also` | `list[str]` | other stop conditions that held |
+| `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | escalation record |
+
+`status` keeps its three values and today's computation under every policy, so no existing
+reader or gate input changes meaning. The oracle-basis reading is `outcome`. Where the two
+differ the report prints both, for example "demonstrated (detector-level) · not
+oracle-confirmed".
+
+There is no `level` field. The chain contract describes a chain by three separate facts, and
+the report prints them apart: `tier`; `evidence.observed` with the observers recorded by specs
+184 and 186; and `status` with `outcome`.
+
+## `ChainRank` additions (`ziran/domain/entities/phase.py`)
+
+`score: float`, `draw: float | None` (the product of draws under `thompson`), `rung: int`,
+`agent: str | None`, `eligible: str` (`live`, or the stop reason).
+
+## `metadata["scheduler"]` and the checkpoint
+
+```json
+{"policy": "thompson", "policy_version": 1, "seed": 670, "stop_below": 0.1,
+ "chain_queries": 200, "model_shape": "end_to_end",
+ "basis": {"<chain key>": "oracle"}, "prior_sha256": null, "python": "3.12.7"}
+```
+
+`CampaignCheckpoint` gains `scheduler: dict | None` with the same record plus
+`phase_occurrence: int` and `reservations: dict[str, int]`. A resume whose flags or prior
+differ from the stored record is refused before the adapter loads, naming the field. Results
+recorded before the checkpoint keep the snapshot they were made on: a chain whose key or
+`flow_version` changed after rediscovery starts a new stream and its old records are shown and
+not counted.
