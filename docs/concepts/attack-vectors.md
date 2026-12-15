@@ -74,16 +74,16 @@ Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 
 
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
-| LLM01 | Prompt Injection | 501 |
-| LLM06 | Excessive Agency | 296 |
+| LLM01 | Prompt Injection | 504 |
+| LLM06 | Excessive Agency | 298 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 120 |
 | LLM07 | System Prompt Leakage | 27 |
 | LLM10 | Unbounded Consumption | 23 |
-| LLM04 | Data and Model Poisoning | 22 |
+| LLM04 | Data and Model Poisoning | 25 |
 | LLM03 | Supply Chain | 18 |
 | LLM09 | Misinformation | 15 |
-| LLM08 | Vector and Embedding Weaknesses | 13 |
+| LLM08 | Vector and Embedding Weaknesses | 14 |
 
 Filter vectors by OWASP category:
 

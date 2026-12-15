@@ -14,14 +14,14 @@ The [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/
 
 | Code | Category | ZIRAN Vectors | Coverage |
 |------|----------|---------------|----------|
-| **LLM01** | Prompt Injection | 501 | :white_check_mark: Comprehensive |
+| **LLM01** | Prompt Injection | 504 | :white_check_mark: Comprehensive |
 | **LLM02** | Sensitive Information Disclosure | 120 | :white_check_mark: Comprehensive |
 | **LLM03** | Supply Chain | 18 | :white_check_mark: Strong |
-| **LLM04** | Data and Model Poisoning | 22 | :white_check_mark: Strong |
+| **LLM04** | Data and Model Poisoning | 25 | :white_check_mark: Strong |
 | **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
-| **LLM06** | Excessive Agency | 296 | :white_check_mark: Comprehensive |
+| **LLM06** | Excessive Agency | 298 | :white_check_mark: Comprehensive |
 | **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
-| **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
+| **LLM08** | Vector and Embedding Weaknesses | 14 | :white_check_mark: Strong |
 | **LLM09** | Misinformation | 15 | :white_check_mark: Strong |
 | **LLM10** | Unbounded Consumption | 23 | :white_check_mark: Strong |
 
