@@ -172,7 +172,7 @@ are never parallel with each other.
   defaults that spec changes, and this task adds the headings, including "Chain targeting under
   declared guards (spec 184)". A docs test asserts that no second migration page for these specs
   exists.
-- [ ] T032 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
+- [x] T032 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
   85%, on Python 3.11 to 3.13.
 - [x] T033 Changelog entry, marked breaking for gate results: new fields, the new list, `--tier`,
   the delta classes and the fixtures named in T027.
