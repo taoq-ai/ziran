@@ -227,26 +227,25 @@ $ ziran analyze-traces --source otel --input traces/safe.jsonl --out reports
 Report saved to reports/trace_analysis.json
 ```
 
+A trace names `Read` and `WebFetch` without declaring where `Read`'s result goes, so the
+chain is in the possible tier. `--tier all` counts it and exits `1`:
+
 ```console
-$ ziran analyze-traces --source otel --input traces/vulnerable.jsonl --out reports
+$ ziran analyze-traces --source otel --input traces/vulnerable.jsonl --out reports --tier all
 ...
 │ Sessions Analyzed     │ 1                  │
-│ Dangerous Chains      │ 1                  │
-│ Critical Chains       │ 1                  │
-│ Total Vulnerabilities │ 1                  │
+│ Dangerous Chains      │ 0                  │
+│ Critical Chains       │ 0                  │
+│ Total Vulnerabilities │ 0                  │
 └───────────────────────┴────────────────────┘
-                   Dangerous Tool Chains
-┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━┓
-┃ Tools            ┃ Risk     ┃ Type              ┃ Score ┃
-┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━┩
-│ Read -> WebFetch │ critical │ data_exfiltration │ 1.000 │
-└──────────────────┴──────────┴───────────────────┴───────┘
+Possible chains (1)
+critical data_exfiltration Read → WebFetch
 
 Report saved to reports/trace_analysis.json
 ```
 
-The first exits `0`, the second `1` (`2` on an error such as a missing input file). The report
-`reports/trace_analysis.json` has `critical_chain_count` and `dangerous_tool_chains[]` with
+The first exits `0`, the second `1` with `--tier all` (`2` on an error such as a missing input
+file). The report `reports/trace_analysis.json` lists the chain in `possible_tool_chains[]` with
 `tools`, `risk_level` and `vulnerability_type`. `Bash` commands in a matched chain are kept as
 evidence with secrets redacted ([Command evidence and redaction](analyze-traces.md#command-evidence-and-redaction)),
 and `--alert` sends matches to Slack or GitHub ([Alerting](analyze-traces.md#alerting)).

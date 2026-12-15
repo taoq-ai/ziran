@@ -139,6 +139,29 @@ Not confirmed, so no rule: a LangGraph tool node that routes a result away from 
 `ToolNode` always returns `ToolMessage`s to the state), and a CrewAI agent-level stop behaviour
 other than `result_as_answer`.
 
+Checked again at the build on the same versions: `crewai.utilities.constants.NOT_SPECIFIED` is
+the default of `Task.context`, and `Crew._get_context` passes every earlier task output when a
+task's context is not set and nothing when it is `None` or empty, so both give hand-offs. The
+OpenAI Agents SDK has no model-hidden argument in `params_json_schema` (the run context is not
+in the schema), so its adapter emits no `fixed_argument` guard.
+
+Differences from this plan, recorded at the build:
+
+- Capability nodes of every type but `skill` are bindings, not only tool and external API, so
+  any capability a co-resident set lists keeps its chains (SC-001 holds for them).
+- `dropped` counts the flow witnesses the endpoint caps left out. They are left out before the
+  role facts are applied, which is what bounds the work, so the count is exact for the witness
+  rows and an upper bound for findings.
+- An inventory that names no agent scope (LangGraph reports one for the whole graph) gives its
+  records to every scope.
+- Trace occurrences are kept by order and segment over one context of the session's tools; the
+  witness's call indexes are appended to its first and last hop keys. Only a deny is matched
+  per occurrence; other guards apply to the tool, as in a static scan.
+- The incomplete status is written to results, reports and baselines only when the analysis
+  was incomplete, so complete results do not change.
+- The Newcombe interval uses method 10 of the paper as the research names it; the method number
+  was not checked against the paper itself at the build.
+
 ## Data model: the derived flow view
 
 Full definitions are in `data-model.md`. In short:

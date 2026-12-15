@@ -23,6 +23,34 @@ chains in thresholds. The audit can write a version 2 baseline. See the
   101, 107, 108 and 113.
 - Per-tier accuracy remains unmeasured pending the frozen labels in #658.
 
+### Breaking change: chains on ports and hand-offs (spec 181)
+
+The chain search runs on a flow view of tool ports, agent contexts and
+hand-offs. See the [migration guide](docs/migration/chain-tiers.md#hand-off-edges-spec-181).
+
+- Tools known only from a probe, a remote declaration or a trace give
+  possible chains. `analyze-traces` exits `0` on them and alerts skip them
+  unless `--tier all` is given. Trace pairs more than three calls apart now
+  chain, and a denied call splits a session.
+- Inventory records gain `output_route`, `authority`, `builtin`,
+  `input_state` and `output_state`; guards gain `agent`; topology edges gain
+  `via_tool`. All are left out of dumps at their defaults.
+- Chains found on the view carry `evidence.flow`, `flow_version`,
+  `sink_ports`, `observed`, `chain_key` and, across agents, `scope`.
+  `export_state` adds a `flow` block and a `flow_observations` block.
+- A chain across agents, or a pair found in two agents, adds its scope to the
+  composition id, content hash and SARIF fingerprint.
+- An analysis over the endpoint caps is incomplete: `ziran ci` fails it under
+  `chain_analysis_incomplete` and `ziran audit` exits `1`.
+- CrewAI crews report their agents and task-context hand-offs.
+- Changed fixtures: the HTTP probe pair in `test_http_adapter.py`, the trace
+  fixtures of `test_analyzer_service.py`, `test_analyze_traces_cli.py`,
+  `test_analyze_traces_alerting.py`, `test_langfuse_live_pull.py`,
+  `test_guard_facts.py`, `test_tool_summary.py`, `test_cicd_suppressions.py`
+  and the Claude Code plugin example's traces. The golden projection of spec
+  180 is unchanged.
+- This spec's own benchmark line is pending the labels of #658.
+
 ## [0.45.0](https://github.com/taoq-ai/ziran/compare/v0.44.0...v0.45.0) (2026-11-24)
 
 
