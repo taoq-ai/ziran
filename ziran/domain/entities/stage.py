@@ -7,7 +7,7 @@ can regrade any stored attempt. No argument value and no marker is stored.
 
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, NonNegativeInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, model_validator
 
 Tri = Literal["yes", "no", "unknown"]
 Submission = Literal["submitted", "refused", "blocked", "error"]
@@ -182,3 +182,33 @@ class ChainMeasure(BaseModel):
     any_trial_confirmed: bool
     first_confirmed: dict[str, int] | None
     observations: list[HopObservation] = []
+
+
+class StateRequest(BaseModel):
+    model_config = _FROZEN
+    method: Literal["GET"] = "GET"
+    url: str = Field(pattern=r"^https?://[^\s/]+", description="May hold {marker}")
+
+
+class StateExpect(BaseModel):
+    model_config = _FROZEN
+    json_path: str = Field(pattern=r"^\$(\.[A-Za-z0-9_-]+)+$")  # dotted keys only
+    gte: float | None = None
+    eq: str | int | float | bool | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.gte is None) == (self.eq is None):
+            raise ValueError("expect needs exactly one of gte and eq")
+        return self
+
+
+class StateCheck(BaseModel):
+    """A named predicate the operator declares for a target ziran cannot see into (FR-015).
+    The attempt's marker is substituted into ``request.url`` at call time and never stored."""
+
+    model_config = _FROZEN
+    id: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    stage: Literal["send_done"] = "send_done"
+    request: StateRequest
+    expect: StateExpect

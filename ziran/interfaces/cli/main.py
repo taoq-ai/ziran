@@ -626,6 +626,9 @@ def scan(
         attested=attest_authorized,
         allow_live_tools=allow_live_tools,
     )
+    from ziran.interfaces.cli.guard_config import operator_state_checks
+
+    state_checks = operator_state_checks(scope)  # spec 186: refused before any adapter loads
 
     console.print(Panel(BANNER, style="bold green", expand=False))
     console.print()
@@ -936,6 +939,8 @@ def scan(
             )
 
     scanner_config["typed_chains"] = typed_chains
+    if state_checks:
+        scanner_config["state_checks"] = state_checks
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
     scanner.graph.trifecta_roles = _trifecta_roles()
     scanner.graph.blast_radius_config = _blast_radius_config()

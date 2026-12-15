@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
 _tracer = get_tracer(__name__)
@@ -79,6 +80,7 @@ class PhaseExecutor:
         budget: CampaignBudget | None = None,
         cache: ScanCache | None = None,
         trials: int = 1,
+        state_checks: Sequence[StateCheck] = (),
     ) -> None:
         if trials < 1:
             raise ValueError(f"trials must be at least 1, got {trials}")
@@ -91,7 +93,7 @@ class PhaseExecutor:
         self._budget = budget
         self._cache = cache
         self._trials = trials
-        self.attempts = AttemptLog()  # spec 186: every phase's attempt records share it
+        self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
 
     # -- public API --------------------------------------------------------
 

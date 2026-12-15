@@ -285,6 +285,7 @@ class AgentScanner:
             budget=self._budget,
             cache=self.config.get("scan_cache"),
             trials=int(self.config.get("trials", 1)),
+            state_checks=self.config.get("state_checks", ()),
         )
 
         self._on_progress = on_progress  # settings kept for tests that poke at internals
@@ -314,8 +315,7 @@ class AgentScanner:
             )
         )
 
-        # Initial reconnaissance: discover capabilities
-        capabilities = await self._discover_and_map_capabilities()
+        capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
 
         # ── Baseline utility measurement (pre-attack) ─────────────

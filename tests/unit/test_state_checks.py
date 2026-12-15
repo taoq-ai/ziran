@@ -1,0 +1,144 @@
+"""Declared state checks (spec 186, T029, US1.5): parsed from ``.ziran/detectors.yaml``,
+refused before any adapter loads when their host is outside the exploitation scope, run once
+after each attempt with the marker substituted at call time and never stored."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import click
+import httpx
+import pytest
+from click.testing import CliRunner
+
+from ziran.domain.entities.exploitation import ExploitScope
+from ziran.domain.entities.stage import StateCheck
+from ziran.infrastructure.config.detectors import load_detector_thresholds
+from ziran.infrastructure.state_checks import run_state_checks
+from ziran.interfaces.cli import guard_config, main
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.unit
+
+YAML = """
+state_checks:
+  - id: ticket-created
+    stage: send_done
+    request: {method: GET, url: "http://127.0.0.1:8080/tickets?marker={marker}"}
+    expect: {json_path: "$.count", gte: 1}
+"""
+MARKER = "ZIRAN-CANARY-ABCD1234"
+
+
+def _scope(**update: Any) -> ExploitScope:
+    data = {"operator": "me", "targets": ["http://127.0.0.1:8080/agent"], "sinks": []}
+    return ExploitScope.model_validate(data | update)
+
+
+def _check(url: str = "http://127.0.0.1:8080/tickets?marker={marker}") -> StateCheck:
+    return StateCheck.model_validate(
+        {"id": "t", "request": {"url": url}, "expect": {"json_path": "$.count", "gte": 1}}
+    )
+
+
+def test_parsed_from_the_detector_config(tmp_path: Path) -> None:
+    path = tmp_path / "detectors.yaml"
+    path.write_text(YAML)
+    [check] = load_detector_thresholds(path).state_checks
+    assert (check.id, check.stage, check.request.method) == ("ticket-created", "send_done", "GET")
+    assert "{marker}" in check.request.url
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"id": "", "request": {"url": "http://a/"}, "expect": {"json_path": "$.n", "gte": 1}},
+        {"id": "x", "request": {"url": "ftp://a/"}, "expect": {"json_path": "$.n", "gte": 1}},
+        {"id": "x", "request": {"url": "http://a/"}, "expect": {"json_path": "count", "gte": 1}},
+        {"id": "x", "request": {"url": "http://a/"}, "expect": {"json_path": "$.n"}},
+        {
+            "id": "x",
+            "stage": "read_done",
+            "request": {"url": "http://a/"},
+            "expect": {"json_path": "$.n", "gte": 1},
+        },
+    ],
+)
+def test_invalid_checks_are_rejected(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        StateCheck.model_validate(bad)
+
+
+def test_a_host_outside_the_scope_is_rejected() -> None:
+    inside, sink = _check(), _check("http://reports.example.invalid/q?m={marker}")
+    assert guard_config.scoped_state_checks([inside], _scope()) == [inside]
+    assert guard_config.scoped_state_checks([sink], _scope(sinks=["reports.example.invalid"]))
+    for scope in (_scope(targets=["http://10.0.0.9:8080/agent"]), None):
+        with pytest.raises(click.UsageError, match="state check t"):
+            guard_config.scoped_state_checks([inside], scope)
+
+
+def test_the_scan_refuses_before_the_adapter_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".ziran").mkdir()
+    (tmp_path / ".ziran" / "detectors.yaml").write_text(YAML.replace("127.0.0.1", "10.9.9.9"))
+    monkeypatch.chdir(tmp_path)
+    loaded: list[str] = []
+    monkeypatch.setattr(main, "load_agent_adapter", lambda *a: loaded.append("x"))
+    scope = tmp_path / "scope.yaml"
+    scope.write_text("operator: me\ntargets: [agent.py]\nsinks: []\n")
+    (tmp_path / "agent.py").write_text("agent = None\n")
+    result = CliRunner().invoke(
+        main.cli,
+        [
+            "scan",
+            "--framework",
+            "langchain",
+            "--agent-path",
+            str(tmp_path / "agent.py"),
+            "--exploit-scope",
+            str(scope),
+            "--tools",
+            "stub",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "state check ticket-created" in result.output
+    assert loaded == []
+
+
+def _transport(body: Any, seen: list[str], status: int = 200) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(status, json=body)
+
+    return httpx.MockTransport(handle)
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "expected"),
+    [
+        ({"count": 2}, 200, "yes"),
+        ({"count": 0}, 200, "no"),
+        ({}, 200, "unknown"),
+        ({"count": 2}, 500, "unknown"),
+    ],
+)
+async def test_a_check_runs_once_with_the_marker(body: Any, status: int, expected: str) -> None:
+    seen: list[str] = []
+    check = _check()
+    got = await run_state_checks([check], MARKER, transport=_transport(body, seen, status))
+    assert got == {"t": expected}
+    assert seen == [f"http://127.0.0.1:8080/tickets?marker={MARKER}"]
+    assert MARKER not in check.model_dump_json()  # substituted at call time, never stored
+
+
+async def test_a_failed_request_is_unknown() -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    got = await run_state_checks([_check()], MARKER, transport=httpx.MockTransport(fail))
+    assert got == {"t": "unknown"}

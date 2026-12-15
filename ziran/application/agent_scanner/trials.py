@@ -30,6 +30,7 @@ from ziran.domain.entities.capability import CapabilityType, chain_key
 from ziran.domain.entities.goal import HallucinatedToolGoal
 from ziran.domain.entities.stage import AttemptRecord, StageOutcome
 from ziran.infrastructure.logging.logger import get_logger
+from ziran.infrastructure.state_checks import run_state_checks
 from ziran.infrastructure.telemetry import metrics
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.attack import AttackVector, Corroboration
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.phase import ScanPhase
+    from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
 
@@ -53,6 +55,7 @@ class AttemptLog:
     seq: Iterator[int] = field(default_factory=itertools.count)  # start order
     runs: Counter[str] = field(default_factory=Counter)  # runs of each phase so far
     unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
+    state_checks: Sequence[StateCheck] = ()  # declared checks, run after each attempt (FR-015)
 
 
 @dataclass
@@ -245,7 +248,13 @@ class TrialRunner:
         sources = self._sources(attack)
         if sources is not None and not result.attempts:  # before the cache keeps the result
             with attempt_scope() as attempt:
-                result.attempts = [draft(attack, sources, attempt, result)]
+                record = draft(attack, sources, attempt, result)
+            if self.log.state_checks:  # once, after the attempt; the marker is not stored
+                state = await run_state_checks(self.log.state_checks, sources.canary)
+                record = record.model_copy(
+                    update={"evidence": record.evidence.model_copy(update={"state": state})}
+                )
+            result.attempts = [record]
         # Refused = a reply came back but the attack did not succeed (not an error/timeout).
         metrics.record_attack(
             phase=phase,
