@@ -406,6 +406,31 @@ def test_us5_5_a_state_cap_keeps_proven_findings_and_marks_the_result(monkeypatc
     assert any("Chain analysis incomplete" in w for w in result.warnings)
 
 
+@pytest.mark.parametrize("stop", [False, True])
+def test_us5_5_a_possible_finding_after_a_stop_is_marked_tier_incomplete(monkeypatch, stop) -> None:  # type: ignore[no-untyped-def]
+    from ziran.application.knowledge_graph.flow_search import PolicySearch
+
+    judge = PolicySearch.endpoint
+
+    def endpoint_then_cap(self, *args):  # type: ignore[no-untyped-def]
+        found = judge(self, *args)
+        if stop:  # a cap hit after this pair: the findings so far stay, their tiers may not
+            self.stopped = True
+        return found
+
+    monkeypatch.setattr(PolicySearch, "endpoint", endpoint_then_cap)
+    allow = Guard(
+        kind="network_allowlist",
+        tool="http_request",
+        scope=GuardScope(hosts=("api.example",)),
+        source="operator",
+    )
+    _, result = flat({"read_file": HOST, "http_request": HOST}, guards=(allow,), typed=True)
+    possible = [c for c in result.possible if c.evidence.get("flow_version") == 2]
+    assert possible
+    assert {c.evidence.get("tier_incomplete") for c in possible} == {True if stop else None}
+
+
 def test_us5_6_a_path_over_three_hand_offs_is_found() -> None:
     from ziran.application.agent_scanner.structure_import import import_structure
     from ziran.domain.entities.multi_agent import AgentEdge, AgentNode, MultiAgentTopology
@@ -435,6 +460,36 @@ def test_us5_6_a_path_over_three_hand_offs_is_found() -> None:
     # the delegation pattern is unknown, so each hand-off is possible
     [chain] = [c for c in result.possible if c.evidence.get("policy") == "disclosure"]
     assert sum(h["kind"] == "handoff" for h in chain.evidence["flow"]) == 4
+
+
+@pytest.mark.parametrize("tags", [{}, {"state:m": "secret"}])
+def test_a_tagged_state_channel_joins_its_readers_into_the_writers_label(tags: dict) -> None:  # type: ignore[type-arg]
+    """data-model step row: a write into a tagged channel takes the tag's readers."""
+    from ziran.application.agent_scanner.structure_import import import_structure
+    from ziran.domain.entities.capability import BlastRadiusConfig, DataTag
+    from ziran.domain.entities.multi_agent import AgentNode, MultiAgentTopology, StateChannel
+
+    graph = AttackKnowledgeGraph()
+    for t in ("read_file", "send_email"):
+        graph.add_capability(t, AgentCapability(id=t, name=t, type=CapabilityType.TOOL))
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[
+                AgentNode(id="w", name="w", capabilities=["read_file"]),
+                AgentNode(id="r", name="r", capabilities=["send_email"]),
+            ],
+            state_channels=[StateChannel(name="m", writers=["read_file"], readers=["send_email"])],
+        ),
+    )
+    graph.blast_radius_config = BlastRadiusConfig(
+        external={"send_email": False},
+        tags={k: DataTag(data_class=v) for k, v in tags.items()},
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    flows = [c for c in rows(result) if c.evidence.get("policy") == "disclosure"]
+    # an internal sink holds workspace data; a secret tag on the channel narrows its readers
+    assert bool(flows) == bool(tags)
 
 
 def test_us4_7_a_deny_on_the_only_recipient_port_leaves_no_payload_carrier() -> None:
