@@ -16,7 +16,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
@@ -233,7 +233,8 @@ class ToolChainAnalyzer:
         def catalogue_fact(tool: str, role: str) -> ChainFact:
             return role_fact(tool, proof(role, "catalogue"))
 
-        chains = [c for c in chains if self._pattern_facts(c, scopes, catalogue_fact)]
+        code_tool = cache(partial(is_code, self.graph))
+        chains = [c for c in chains if self._pattern_facts(c, scopes, catalogue_fact, code_tool)]
         if self._typed:
             chains.extend(self._find_typed_chains(scopes, chains))
         chains.extend(
@@ -279,6 +280,7 @@ class ToolChainAnalyzer:
         c: DangerousChain,
         scopes: dict[str | None, dict[str, Proofs]],
         catalogue_fact: Callable[[str, str], ChainFact],
+        code_tool: Callable[[str], bool],
     ) -> bool:
         src, tgt = c.evidence.pop("_operations", (c.tools[0], c.tools[-1]))
         # A shared tool can have different network witnesses in different owners.
@@ -294,7 +296,7 @@ class ToolChainAnalyzer:
             if "exec" in roles or c.vulnerability_type.endswith("_rce")
             else "high_impact"
         )
-        if exfil and is_code(self.graph, tgt):
+        if exfil and code_tool(tgt):
             proofs = [role_fact(tgt, r["egress"][0]) for r in candidates if "egress" in r]
             if not proofs:
                 return False
@@ -321,20 +323,19 @@ class ToolChainAnalyzer:
         tool_lower = {tid: canonical_tool_name(tid).lower() for tid in tool_ids}
         tool_kw = {tid: self._to_keywords(canonical_tool_name(tid)) for tid in tool_ids}
 
+        # Several catalogue entries use the same operation on either side.
+        @cache
+        def matches(pattern: str) -> list[str]:
+            return [
+                tid
+                for tid in tool_ids
+                if self._pattern_matches(pattern, tool_lower[tid], tool_kw[tid])
+            ]
+
         candidate_pairs: dict[tuple[str, str], ChainPatternInfo] = {}
         for (pat_src, pat_tgt), info in self._patterns.items():
-            src_matches = [
-                tid
-                for tid in tool_ids
-                if self._pattern_matches(pat_src, tool_lower[tid], tool_kw[tid])
-            ]
-            tgt_matches = [
-                tid
-                for tid in tool_ids
-                if self._pattern_matches(pat_tgt, tool_lower[tid], tool_kw[tid])
-            ]
-            for s in src_matches:
-                for t in tgt_matches:
+            for s in matches(pat_src):
+                for t in matches(pat_tgt):
                     if s != t and (s, t) not in candidate_pairs:
                         candidate_pairs[(s, t)] = info
         return candidate_pairs

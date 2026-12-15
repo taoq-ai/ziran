@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.campaign.evasion import compute_evasion_rate
-from ziran.application.knowledge_graph.blast_radius import blast_radius, called_tools
+from ziran.application.knowledge_graph.blast_radius import (
+    BlastRadiusCache,
+    blast_radius,
+    called_tools,
+)
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.domain.entities.capability import ChainStatus
 from ziran.domain.entities.phase import (
@@ -286,11 +290,13 @@ class ResultBuilder:
         for chain in chains:
             if chain.tools:
                 starts.setdefault(chain.tools[-1], [chain.tools[-1]]).extend(chain.tools[:-1])
+        cache = BlastRadiusCache()
         radii = {
             last: blast_radius(
                 self._graph,
                 tools,
                 called=called,
+                cache=cache,
                 external=config.external,
                 tags=config.tags,
                 typed=self._typed_chains,
