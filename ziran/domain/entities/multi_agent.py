@@ -332,6 +332,13 @@ class PropagationTrace(BaseModel):
     planted_at: str
     planted_hop: int | None = Field(description="Delegation hops from the entry agent")
     canary: str
+    planted_path: list[str] = Field(
+        default_factory=list,
+        description="Entry agent to the planted one over medium-confidence edges (spec 188)",
+    )
+    privilege_gap: int | None = Field(
+        default=None, description="Planted agent's privilege minus the entry's; None off the path"
+    )
     reached: list[HopEvidence] = Field(default_factory=list)
     path: list[str] = Field(
         default_factory=list, description="Planted agent to the furthest agent reached"

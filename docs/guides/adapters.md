@@ -188,9 +188,9 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
 - A tool that is a plain Python function, called without LangChain's tool interface, is invisible
   to ZIRAN in every mode.
 - The refusal rides on the run's LangChain callbacks. It lets a call through only when the tool
-  carries the tag the wrapper adds to each tool object it wraps and has a name it wrapped. A
+  carries the tag the wrapper adds to each tool object it wraps, which names that tool. A
   second, unwrapped tool object with the same name as a wrapped one is refused, and so is a
-  renamed copy of a wrapped tool. It misses:
+  copy of a wrapped tool renamed to any other name, wrapped or not. It misses:
   - a custom node that calls a tool from its own thread or executor, or with its own `callbacks`
     config, since the guard does not reach that call;
   - a tool class that overrides `invoke` or `ainvoke`, which skips the callbacks;

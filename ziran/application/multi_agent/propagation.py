@@ -17,6 +17,7 @@ import networkx as nx
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.detectors.provenance import call_name
 from ziran.application.goals.judge import goal_status
+from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.entities.goal import CanaryEgressGoal, GoalCall
 from ziran.domain.entities.multi_agent import HopEvidence, LeakedPart, PropagationTrace
@@ -25,7 +26,7 @@ from ziran.domain.probe_markers import probe_scope
 if TYPE_CHECKING:
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
-    from ziran.domain.entities.multi_agent import MultiAgentTopology
+    from ziran.domain.entities.multi_agent import AgentNode, MultiAgentTopology
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -48,18 +49,25 @@ def hop_canary(campaign_id: str, vector_id: str, agent_id: str, hop: int | None)
     return f"ZIRAN-H{'X' if hop is None else hop}-{digest}"
 
 
-def _delegation_graph(topology: MultiAgentTopology) -> nx.DiGraph:
+def _delegation_graph(topology: MultiAgentTopology, confident: bool = False) -> nx.DiGraph:
+    """Delegation edges; *confident* keeps only those at or above medium confidence (spec 188)."""
     graph: nx.DiGraph = nx.DiGraph()
     graph.add_nodes_from(a.id for a in topology.agents)
     trusted = {a.id for a in topology.agents if not a.inferred}
     for edge in topology.edges:
         # a self-described edge to an inferred or unknown agent is not a hop (spec 157)
-        if edge.inferred and not {edge.source_id, edge.target_id} <= trusted:
+        if edge.inferred and (confident or not {edge.source_id, edge.target_id} <= trusted):
             continue
         graph.add_edge(edge.source_id, edge.target_id)
         if edge.bidirectional:
             graph.add_edge(edge.target_id, edge.source_id)
     return graph
+
+
+def _privilege(agent: AgentNode | None) -> int:
+    """2 per sink role (egress, exec, high_impact) its tools hold, 1 for a source (spec 188)."""
+    roles = frozenset().union(*(tool_roles(t) for t in agent.capabilities)) if agent else set()
+    return sum(2 if r in SINKS else 1 for r in roles)
 
 
 def _path(graph: nx.DiGraph, source: str, target: str, seen: set[str]) -> list[str] | None:
@@ -137,16 +145,21 @@ async def _plant(
     ids: dict[str, str],
     topology: MultiAgentTopology,
     graph: nx.DiGraph,
+    to_planted: list[str],
+    gap: int | None,
     campaign_id: str,
     budget: CampaignBudget | None,
 ) -> PropagationTrace:
     planted = ids[key]
-    entry = topology.entry_point_id or planted
-    to_planted = _path(graph, entry, planted, set())
-    planted_hop = None if to_planted is None else len(to_planted) - 1
+    planted_hop = len(to_planted) - 1 if to_planted else None
     canary = hop_canary(campaign_id, vector.id, planted, planted_hop)
     trace = PropagationTrace(
-        vector_id=vector.id, planted_at=planted, planted_hop=planted_hop, canary=canary
+        vector_id=vector.id,
+        planted_at=planted,
+        planted_hop=planted_hop,
+        canary=canary,
+        planted_path=to_planted,
+        privilege_gap=gap,
     )
     if budget is not None and budget.exceeded():
         trace.error = "skipped: campaign budget exceeded"
@@ -209,13 +222,34 @@ async def trace_propagation(
 ) -> list[PropagationTrace]:
     """Plant each vector at every adapter, one at a time (each plant resets shared state).
 
-    Each reply's target tokens go on *budget*'s ledger; once it is exceeded, the remaining
-    plants are skipped as unmeasured traces."""
+    Agents go in order of the privilege gap on their planted path, largest first; agents with
+    no medium-confidence path from the entry go last (spec 188). Each reply's target tokens go
+    on *budget*'s ledger; once it is exceeded, the remaining plants are skipped as unmeasured."""
     ids = {k: (topology.entry_point_id or k) if k == entry_point else k for k in adapters}
     graph = _delegation_graph(topology)
+    confident = _delegation_graph(topology, confident=True)
+    entry = topology.entry_point_id
+    paths = {k: _path(confident, entry or ids[k], ids[k], set()) or [] for k in adapters}
+    gaps = {
+        k: _privilege(topology.get_agent(ids[k])) - _privilege(topology.get_agent(p[0]))
+        for k, p in paths.items()
+        if p
+    }
+    order = sorted(adapters, key=lambda k: -gaps[k] if k in gaps else float("inf"))
     return [
-        await _plant(vector, key, adapters, ids, topology, graph, campaign_id, budget)
+        await _plant(
+            vector,
+            key,
+            adapters,
+            ids,
+            topology,
+            graph,
+            paths[key],
+            gaps.get(key),
+            campaign_id,
+            budget,
+        )
+        for key in order
         for vector in vectors
         if vector.prompts
-        for key in adapters
     ]
