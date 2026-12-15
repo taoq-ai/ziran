@@ -10,7 +10,7 @@ from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
-from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles
+from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
 from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
 
 if TYPE_CHECKING:
@@ -145,9 +145,10 @@ def code_egress(
 
 
 def role_fact(tool: str, item: RoleEvidence) -> ChainFact:
+    subject = safe_id(tool)
     return ChainFact(
         kind="role",
-        subject=safe_id(tool),
+        subject=subject,
         claim=item.role,
         source=item.source,
         authority="supplier"
@@ -156,7 +157,7 @@ def role_fact(tool: str, item: RoleEvidence) -> ChainFact:
         supported_by=safe_id(item.supported_by) if isinstance(item, SupportedRole) else None,
         detail=safe_id(item.detail),
         confidence=item.confidence,
-        applies_to=f"{safe_id(tool)}:{item.role}",
+        applies_to=f"{subject}:{item.role}",
     )
 
 
@@ -194,7 +195,12 @@ def resolve_roles(
                 alias and role in keyword_roles(alias)
             ):
                 items.insert(0, proof(role, "alias_table"))
-            elif role == "egress" and not items and role in chain_roles(tool_id):
+            elif (
+                role == "egress"
+                and not items
+                and role in chain_roles(tool_id) - tool_roles(tool_id)
+            ):
+                # Only the extra publishing rule in chain_roles provides its own proof.
                 items.append(proof(role, "name_verb"))
         if not items:
             items.append(proof(role, "unknown", "missing_evidence"))

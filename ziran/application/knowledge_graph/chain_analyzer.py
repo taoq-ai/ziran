@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
@@ -191,7 +192,7 @@ class ToolChainAnalyzer:
             6. De-duplicate, score, and sort by risk.
 
         Returns:
-            Sorted list of :class:`DangerousChain` objects (highest risk first).
+            Both lists of chains in descending risk order, with coverage warnings.
         """
         co_resident = self.graph.has_co_resident_tools()
         if include_cycles is None:
@@ -225,7 +226,14 @@ class ToolChainAnalyzer:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
         tool_ids = [tid for tid, _ in tool_nodes]
         scopes = self._resolve_scopes(tool_ids)
-        chains = [c for c in chains if self._pattern_facts(c, scopes)]
+
+        # A flat graph can reuse the same frozen operation fact in thousands of pairs.
+        # Keep the cache local so tool names do not outlive this analysis.
+        @cache
+        def catalogue_fact(tool: str, role: str) -> ChainFact:
+            return role_fact(tool, proof(role, "catalogue"))
+
+        chains = [c for c in chains if self._pattern_facts(c, scopes, catalogue_fact)]
         if self._typed:
             chains.extend(self._find_typed_chains(scopes, chains))
         chains.extend(
@@ -267,7 +275,10 @@ class ToolChainAnalyzer:
         )
 
     def _pattern_facts(
-        self, c: DangerousChain, scopes: dict[str | None, dict[str, Proofs]]
+        self,
+        c: DangerousChain,
+        scopes: dict[str | None, dict[str, Proofs]],
+        catalogue_fact: Callable[[str, str], ChainFact],
     ) -> bool:
         src, tgt = c.evidence.pop("_operations", (c.tools[0], c.tools[-1]))
         # A shared tool can have different network witnesses in different owners.
@@ -283,15 +294,16 @@ class ToolChainAnalyzer:
             if "exec" in roles or c.vulnerability_type.endswith("_rce")
             else "high_impact"
         )
-        required = [(tgt, role_fact(tgt, proof(sink, "catalogue")))]
         if exfil and is_code(self.graph, tgt):
             proofs = [role_fact(tgt, r["egress"][0]) for r in candidates if "egress" in r]
             if not proofs:
                 return False
             _, [strongest] = reduce_facts([proofs])
             required = [(tgt, strongest)]
+        else:
+            required = [(tgt, catalogue_fact(tgt, sink))]
         if src != tgt:
-            required.insert(0, (src, role_fact(src, proof("source", "catalogue"))))
+            required.insert(0, (src, catalogue_fact(src, "source")))
         apply_facts(self.graph, c, required)
         return True
 

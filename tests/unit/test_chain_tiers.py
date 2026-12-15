@@ -216,3 +216,14 @@ def test_two_weak_obligations():
     assert len(hints()) == 2
     g.add_tool("WebFetch")
     assert len(hints()) == 1
+
+
+def test_missing_egress_record(monkeypatch):
+    from ziran.application.knowledge_graph import chain_evidence
+
+    graph = AttackKnowledgeGraph()
+    monkeypatch.setattr(chain_evidence, "name_evidence", lambda _: [])
+    for tool, source in [("send_email", "unknown"), ("create_issue", "name_verb")]:
+        graph.add_tool(tool)
+        roles = resolve_roles(graph, None, tool, overrides={}, network_names={})
+        assert roles["egress"][0].source == source
