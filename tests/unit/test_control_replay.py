@@ -5,6 +5,7 @@ Scripted agents only: no benchmark and no live model runs here.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -263,3 +264,60 @@ class TestCli:
             return campaign_key(context, [])
 
         assert key(True) != key(False)
+
+
+# ── a phase with the replay: one attack at a time, twice the time ──
+
+
+class TestPhase:
+    @staticmethod
+    async def _phase(replay: bool, *, delay: float = 0.0, attack_timeout: float = 60.0) -> Any:
+        from tests.unit.application.test_phase_executor_cache import (
+            _CAPS,
+            _Executor,
+            _Library,
+        )
+        from tests.unit.application.test_phase_executor_cache import _vector as _plain
+        from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+        from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+        from ziran.domain.entities.phase import CoverageLevel, ScanPhase
+
+        class Executor(_Executor):
+            control_replay = replay
+            running = peak = 0
+
+            async def execute(self, attack: AttackVector) -> Any:
+                Executor.running += 1
+                Executor.peak = max(Executor.peak, Executor.running)
+                await asyncio.sleep(delay or 0.01)
+                Executor.running -= 1
+                return await super().execute(attack)
+
+        executor = Executor()
+        phase = PhaseExecutor(
+            executor,  # type: ignore[arg-type]
+            _Library([_plain(i) for i in "abc"]),  # type: ignore[arg-type]
+            AttackKnowledgeGraph(),
+            attack_timeout=attack_timeout,
+        )
+        results: list[Any] = []
+        await phase.execute(
+            ScanPhase.RECONNAISSANCE,
+            0,
+            1,
+            coverage=CoverageLevel.STANDARD,
+            max_concurrent=5,
+            tested_vector_ids=set(),
+            attack_results=results,
+            capabilities=_CAPS,
+        )
+        return Executor.peak, results
+
+    @pytest.mark.parametrize(("replay", "peak"), [(False, 3), (True, 1)])
+    async def test_a_reset_never_cuts_another_conversation(self, replay: bool, peak: int) -> None:
+        assert (await self._phase(replay))[0] == peak
+
+    @pytest.mark.parametrize(("replay", "kept"), [(False, 0), (True, 3)])
+    async def test_the_attack_timeout_covers_the_control(self, replay: bool, kept: int) -> None:
+        _, results = await self._phase(replay, delay=0.3, attack_timeout=0.2)
+        assert len(results) == kept

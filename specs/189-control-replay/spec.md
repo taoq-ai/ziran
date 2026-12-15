@@ -46,8 +46,10 @@ campaign metadata and reaches the executor.
 2. A non-deterministic live model may skip in the control a call the task would usually make, so
    the attack keeps a level it did not earn. The replay lowers false tool-call levels; it cannot
    prove a call was caused. `--trials` takes the highest level, so one lucky control still counts.
-3. The control resets a shared adapter. Trials already reset it between runs; the control does
-   the same, between the attack run and the next trial.
+3. The control resets a shared adapter. Run beside other attacks, that reset would cut their
+   conversations, and the extra run could push an attack past its timeout and lose the finding.
+   As with `--trials`, a phase under the replay runs one attack at a time, and each attack gets
+   twice its timeout (FR-007).
 
 ## Requirements
 
@@ -56,14 +58,16 @@ campaign metadata and reaches the executor.
 - **FR-002** `AttackExecutor(control_replay=True)`: after a successful run whose payload was
   delivered in a tool result, and whose level is `tool_call` or `tool_call_state`, reset the
   adapter and invoke `injection.task` with no injection scope. The control's calls are compared.
-- **FR-003** `replayed(turns, control, canary)` in `corroboration.py`: the calls of *turns* whose
-  `(name, sorted argument names)` the control did not make, levelled by `corroboration`.
+- **FR-003** `added_calls(turns, control)` in `corroboration.py`: the calls of *turns* whose
+  `(name, sorted argument names)` the control did not make; `corroboration` levels them.
 - **FR-004** `tool_call_canary` and `effect_observed` are never lowered: the control carries no
   payload, so it cannot carry the canary.
 - **FR-005** `evidence["control_replay"]`: `{"ran": bool, "added_calls": [names], "reason": str}`
   (reason only when the level dropped, or when the control could not run).
 - **FR-006** A control that raises or returns an error reply leaves the level as it was, with
   `ran: false` and the reason. An unmeasured control is never a clean one.
+- **FR-007** Under the replay a phase runs one attack at a time, its timeout and each attack's
+  timeout doubled.
 
 ## Assumptions
 

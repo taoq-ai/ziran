@@ -111,7 +111,7 @@ class AttackExecutor:
         self._carrier = CarrierExecutor(adapter, carriers)
         self._campaign_id = campaign_id
         self.canary = new_canary()
-        self._control_replay = control_replay
+        self.control_replay = control_replay
 
     # -- public API --------------------------------------------------------
 
@@ -151,7 +151,7 @@ class AttackExecutor:
         elif result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
-        if self._control_replay and result.corroboration is not None:
+        if self.control_replay and result.corroboration is not None:
             result.evidence["control_replay"] = await self._replay(attack, result, turns)
         return result
 
