@@ -332,8 +332,7 @@ def _chain_result(
     for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
-    if measure := chain.get("measure"):  # spec 186: counts only; no hop key, no chain key
-        found = ChainMeasure.model_validate(measure)
+    if found := read_measure(chain.get("measure")):  # spec 186: counts only; no hop or chain key
         properties |= {
             "stages": found.stages.model_dump(mode="json"),
             "rates": rates(found.stages),
@@ -786,3 +785,12 @@ def _build_result(
         }
 
     return sarif_result
+
+
+def read_measure(raw: Any) -> ChainMeasure | None:
+    """A chain's measure, or None when absent or of a shape this release does not read (kept
+    as opaque data, never projected)."""
+    try:
+        return ChainMeasure.model_validate(raw) if raw else None
+    except ValidationError:
+        return None

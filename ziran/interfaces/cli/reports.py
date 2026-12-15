@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from pydantic import ValidationError
 
 from ziran.application.agent_scanner.stage_summary import rates
-from ziran.application.cicd.sarif import safe_stage_projection
+from ziran.application.cicd.sarif import read_measure, safe_stage_projection
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -47,7 +47,7 @@ from ziran.domain.entities.compliance import (
 )
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import GoalRow, goal_rows
-from ziran.domain.entities.stage import STAGES, StageTable
+from ziran.domain.entities.stage import STAGES
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
@@ -203,15 +203,15 @@ def stage_sections(
         if (lines := stage_report_lines(ar, adapter))
     ]
     for chain in chains:
-        measure = chain.get("measure")
-        if not measure:
+        measure = read_measure(chain.get("measure"))  # an unreadable one stays opaque
+        if measure is None:
             continue
-        table, first = measure["stages"], measure.get("first_confirmed")
+        table, first = measure.stages.model_dump(mode="json"), measure.first_confirmed
         rows = [
             f"{s}  {row['yes']} yes / {row['no']} no / {row['unknown']} unknown"
             for s, row in table["rows"].items()
         ]
-        success = rates(StageTable.model_validate(table))["success"]
+        success = rates(measure.stages)["success"]
         rows[-1] += (
             f"   success {table['confirmed']} of {table['measured']} measured"
             f" ({_interval_text(table, success)})"
