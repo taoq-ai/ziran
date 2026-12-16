@@ -28,7 +28,7 @@ from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
-from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
+from ziran.domain.entities.capability import BlastRadius
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.exploitation import ExploitScope, check_start, load_scope, scope_record
 from ziran.domain.entities.goal import goal_rows
@@ -952,11 +952,13 @@ def scan(
 
     scanner_config["typed_chains"] = typed_chains
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
-    scanner.graph.trifecta_roles = _trifecta_roles()
-    scanner.graph.blast_radius_config = _blast_radius_config()
-    from ziran.interfaces.cli.guard_config import operator_guards
+    from ziran.interfaces.cli.guard_config import load_operator_config
 
-    scanner.graph.add_guards(operator_guards())
+    operator = load_operator_config(None)  # one read per command (spec 182, FR-016)
+    scanner.graph.trifecta_roles = dict(operator.trifecta_roles)
+    scanner.graph.blast_radius_config = operator.blast_radius
+    scanner.graph.operator_config_valid = operator.valid
+    scanner.graph.add_guards(operator.guards)
     coverage_level = CoverageLevel(coverage.lower())
 
     # Build campaign strategy
@@ -1740,7 +1742,7 @@ def audit(
         extract_claude_code_guards,
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
-    from ziran.interfaces.cli.guard_config import operator_config_allowed, operator_guards
+    from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
 
     if baseline_path and write_baseline_path:
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
@@ -1774,15 +1776,22 @@ def audit(
         bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
-    trifecta_roles = _trifecta_roles() if scan.detected else {}
+    # one read of the operator's file per command, after the plugin boundary check (FR-016)
+    operator = (
+        load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
+    )
+    trifecta_roles = operator.trifecta_roles
     guards: tuple[Guard, ...] = ()
     if scan.detected:
-        facts = extract_claude_code_guards(scan, user_settings=user_settings)
-        if operator_config_allowed(claude_code_plugin_root(scan)):
-            facts.extend(operator_guards())
-        guards = tuple(facts)
+        guards = (*extract_claude_code_guards(scan, user_settings=user_settings), *operator.guards)
         cc = audit_claude_code(
-            scan, analyzer.config, typed=typed_chains, trifecta_roles=trifecta_roles, guards=guards
+            scan,
+            analyzer.config,
+            typed=typed_chains,
+            trifecta_roles=trifecta_roles,
+            guards=guards,
+            blast_radius=operator.blast_radius,
+            config_valid=operator.valid,
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
@@ -1790,13 +1799,21 @@ def audit(
         report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
         report.chain_analysis = cc.chain_analysis
+        report.chain_assumptions = cc.chain_assumptions
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
         if not scan.agents_detected:
             raise click.UsageError("no Claude Code agent definitions found under PATH")
         if write_baseline_path:
-            baseline = build_baseline(scan, trifecta_roles, guards=guards, tier=tier)
+            baseline = build_baseline(
+                scan,
+                trifecta_roles,
+                guards=guards,
+                tier=tier,
+                blast_radius=operator.blast_radius,
+                config_valid=operator.valid,
+            )
             try:
                 Path(write_baseline_path).write_text(
                     baseline.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -1824,7 +1841,14 @@ def audit(
                     f"invalid baseline at {loc}: {err['msg']}", param_hint="--baseline"
                 ) from None
         report.findings, narrowed = apply_baseline(
-            report.findings, scan, baseline, trifecta_roles, guards=guards, tier=tier
+            report.findings,
+            scan,
+            baseline,
+            trifecta_roles,
+            guards=guards,
+            tier=tier,
+            blast_radius=operator.blast_radius,
+            config_valid=operator.valid,
         )
 
     # Filter by severity if requested
@@ -1902,6 +1926,8 @@ def audit(
             doc["warnings"] = report.warnings
         if not report.chain_analysis["complete"]:
             doc["chain_analysis"] = report.chain_analysis
+        if report.chain_assumptions:
+            doc["chain_assumptions"] = report.chain_assumptions
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -1920,12 +1946,30 @@ def audit(
         sys.exit(1)
 
 
+def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:
+    """The assumption ledger as one block (spec 182): each host-side fact that made a flow
+    safe, with its own provenance and the count of uses it covers."""
+    if not assumptions:
+        return
+    lines = []
+    for a in assumptions:
+        where = a.get("file") or "unknown file"
+        if a.get("line"):
+            where += f":{a['line']}"
+        port = f" {a['port']}" if a.get("port") else ""
+        lines.append(
+            term(f"{a['kind']}: {a['tool']}{port} ({where}), covers {a['uses_covered']} use(s)")
+        )
+    console.print(Panel("\n".join(lines), title="Chain assumptions", expand=False))
+
+
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
 
     for warning in report.warnings:
         console.print(term(warning))
+    _display_assumptions(getattr(report, "chain_assumptions", []))
     if not report.findings and not report.possible_findings:
         console.print(
             Panel(
@@ -2445,37 +2489,6 @@ def _no_hybrid_client() -> None:
         "hybrid_route_share above 0.0 needs a model client; ziran sends no hybrid call, "
         "so a scan runs at 0.0 (deterministic mode)"
     )
-
-
-def _trifecta_roles() -> dict[str, frozenset[str]]:
-    """``trifecta_roles`` of ``.ziran/detectors.yaml`` (spec 088). An invalid file warns and
-    gives no override, so every trifecta the name rules see is still reported."""
-    from ziran.infrastructure.config.detectors import (
-        DetectorConfigError,
-        load_detector_thresholds,
-    )
-
-    try:
-        roles = load_detector_thresholds().trifecta_roles
-    except DetectorConfigError as exc:
-        click.echo(f"Warning: trifecta_roles not read: {exc}", err=True)
-        return {}
-    return {tool: frozenset(legs) for tool, legs in roles.items()}
-
-
-def _blast_radius_config() -> BlastRadiusConfig:
-    """``blast_radius`` of ``.ziran/detectors.yaml`` (spec 091). An invalid file warns and gives
-    no tags, so the radius lists nodes only."""
-    from ziran.infrastructure.config.detectors import (
-        DetectorConfigError,
-        load_detector_thresholds,
-    )
-
-    try:
-        return load_detector_thresholds().blast_radius
-    except DetectorConfigError as exc:
-        click.echo(f"Warning: blast_radius not read: {exc}", err=True)
-        return BlastRadiusConfig()
 
 
 def _carrier_sites(path: Path) -> CarrierSites:

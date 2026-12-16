@@ -190,6 +190,22 @@ Use `ziran analyze-traces --typed-chains --predeploy-result <scan-report.json>`
 to apply the scan's tool declarations to observed calls in a trace. Without a
 scan report, typed trace findings use tool names.
 
+## Labels and policies
+
+Each tool result has a label: whether its content is trusted, and who may read
+it. Each tool that delivers data has a destination. A pattern row of the
+exfiltration class is kept only where private data reaches a destination
+outside its readers (the disclosure policy); a row whose source reads outside
+content and whose target runs code or acts is kept only where untrusted text
+reaches it (the integrity policy). Other rows are judged on transport alone.
+So `Read` followed by `Bash(git push origin:*)` is no finding (the repository
+may read its own files), and `Read(./.env)` followed by the same push is one.
+Tag data and mark tools external in `.ziran/detectors.yaml`; each use a
+host-side fact made safe is listed in `chain_assumptions` with its file and
+line. See [the migration notes](../migration/chain-tiers.md#chain-labels-spec-182)
+for the label table, the new evidence fields and what changed. A static label
+approximates the run time and enforces nothing.
+
 ## Ports, contexts and hand-offs
 
 Data passes between two tools of one agent only through the model's context.

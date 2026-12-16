@@ -465,7 +465,9 @@ class TestAuditCommand:
         _, typed, _ = self._json(runner, str(tmp_path / "agents"), "--typed-chains")
         messages = [r["message"] for r in typed["findings"]]
         assert not [m for m in messages if "typed_data_exfiltration" in m]
-        assert sorted(m for m in messages if "typed_untrusted_execution" in m) == [
+        # spec 182: workspace files are trusted with a possible doubt, so these are possible
+        possible = [r["message"] for r in typed["possible_findings"]]
+        assert sorted(m for m in possible if "typed_untrusted_execution" in m) == [
             f"Agent 'builder': typed_untrusted_execution via {src} -> Bash"
             for src in ("Glob", "Grep", "Read")
         ]

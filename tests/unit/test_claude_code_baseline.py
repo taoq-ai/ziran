@@ -300,7 +300,12 @@ def test_incomplete_chain_analysis_in_the_audit_report_and_v2_baseline(
 
     scan = _scan(_agent("builder", BUILDER_TOOLS), _agent("researcher", RESEARCHER_TOOLS))
     report = audit_claude_code(scan)
-    assert report.chain_analysis == {"complete": True, "reasons": [], "dropped": None}
+    assert report.chain_analysis == {
+        "complete": True,
+        "reasons": [],
+        "dropped": None,
+        "unknown_remainder": False,
+    }
     assert (
         "chain_analysis"
         not in build_baseline(scan, tier="all").model_dump(exclude_none=True)["agents"]["builder"]

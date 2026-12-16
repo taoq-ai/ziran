@@ -100,8 +100,17 @@ class AttackKnowledgeGraph:
         self._flow_observations: tuple[FlowObservation, ...] = ()
         self._context_sets: tuple[tuple[str, ...], ...] = ()
         # Set by the chain analyzer at the start of each analysis (spec 181, FR-016).
-        self.chain_analysis: dict[str, Any] = {"complete": True, "reasons": [], "dropped": None}
+        self.chain_analysis: dict[str, Any] = {
+            "complete": True,
+            "reasons": [],
+            "dropped": None,
+            "unknown_remainder": False,
+        }
         self.warnings: list[str] = []  # analysis a scan skipped; the result and reports show it
+        # host-side facts that made a use safe, from the last chain analysis (spec 182)
+        self.chain_assumptions: list[dict[str, Any]] = []
+        # False when .ziran/detectors.yaml was invalid: the labels it meant to set were not applied
+        self.operator_config_valid = True
         # tool id -> lethal trifecta legs, from .ziran/detectors.yaml (spec 088)
         self.trifecta_roles: dict[str, frozenset[str]] = {}
         # data tags and external overrides, from .ziran/detectors.yaml (spec 091)

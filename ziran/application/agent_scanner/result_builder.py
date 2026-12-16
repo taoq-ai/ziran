@@ -236,6 +236,7 @@ class ResultBuilder:
             possible_tool_chains=[
                 c.model_dump(mode="json", exclude={"blast_radius"}) for c in analysis.possible
             ],
+            chain_assumptions=analysis.assumptions,
             dangerous_tool_chains=[
                 c.model_dump(mode="json", exclude={"blast_radius"}) for c in dangerous_chains
             ],
