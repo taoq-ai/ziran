@@ -57,9 +57,12 @@ def test_issue(tmp_path: Path) -> None:
     kw.update(pre_look_digest="last", digest="last")
     assert issue(**kw, look=forbidden).flags["cell"].status == "untested"
     assert len(read(ledger)) == 4 and ledger.read_bytes().startswith(prefix)
-    kw.update(data_version="other")
-    with pytest.raises(ValueError):
-        issue(**kw, look=forbidden)
+    # Both the original test component and the reserve stay exposed across versions.
+    for exposed in ("a", "b"):
+        kw.update(data_version="other", components=(exposed,), reserve=("fresh",))
+        with pytest.raises(ValueError, match="component already exposed"):
+            issue(**kw, look=forbidden)
+    assert len(read(ledger)) == 4
 
 
 def test_failed_look(tmp_path: Path) -> None:
