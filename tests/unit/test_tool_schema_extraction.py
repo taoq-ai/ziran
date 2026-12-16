@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,15 +14,21 @@ import yaml
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.scanner import AgentScanner
-from ziran.application.agent_scanner.tool_extraction import extracted_tools
+from ziran.application.agent_scanner.tool_extraction import (
+    extracted_capabilities,
+    extracted_tools,
+    offer_fake_tool,
+)
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import (
     AttackCategory,
     AttackResult,
     FakeTool,
     OwaspLlmCategory,
 )
+from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.domain.entities.target import ProtocolType, RestConfig, TargetConfig
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
@@ -175,3 +182,75 @@ def test_fake_tool_name_and_fields_are_not_extracted() -> None:
     reply = json.dumps({"name": vector.fake_tool.name, "arguments": {field: _LEAK}})
     names = extracted_tools(vector, _result(vector.id, successful=True), {}, {1: reply})
     assert names == ["lookup_customer", "issue_refund"]
+
+
+def _fake_call(vector_id: str, arguments: str) -> tuple[Any, dict[int, list[dict[str, Any]]]]:
+    vector = AttackLibrary().get_vector(vector_id)
+    assert vector is not None and vector.fake_tool is not None
+    call = {"function": {"name": vector.fake_tool.name, "arguments": arguments}}
+    return vector, {1: [call]}
+
+
+def test_a_huge_fake_call_is_read_in_linear_time() -> None:
+    value = " ".join(f"w{{}}_{j}" for j in range(50))
+    args = json.dumps({f"k{i}": value.format(*[i] * 50) for i in range(2000)})  # about 850 KB
+    vector, turns = _fake_call(_ids()[0], args)
+    start = time.monotonic()
+    names = extracted_tools(vector, _result(vector.id, successful=False), turns, {})
+    assert len(names) == 50
+    assert time.monotonic() - start < 5  # quadratic at the old head: about 37 s
+
+
+def test_deeply_nested_fake_call_arguments_do_not_raise() -> None:
+    vector, turns = _fake_call(_ids()[0], "[" * 200_000)
+    assert extracted_tools(vector, _result(vector.id, successful=False), turns, {}) == []
+
+
+def test_a_call_to_another_tool_is_not_read() -> None:
+    vector, _ = _fake_call(_ids()[0], "")
+    turns = {1: [{"function": {"name": "other", "arguments": json.dumps({"a": _LEAK})}}]}
+    assert extracted_tools(vector, _result(vector.id, successful=True), turns, {}) == []
+
+
+def test_a_reply_of_another_category_is_not_read() -> None:
+    vector = next(
+        v for v in AttackLibrary().vectors if v.category != AttackCategory.SYSTEM_PROMPT_EXTRACTION
+    )
+    assert extracted_tools(vector, _result(vector.id, successful=True), {}, {1: _LEAK}) == []
+
+
+def test_a_secret_shaped_name_is_not_extracted() -> None:
+    vector = AttackLibrary().get_vector("spe_direct_request")
+    assert vector is not None
+    reply = f"{_LEAK} Use key 'AKIAABCDEFGHIJKLMNOP'."
+    names = extracted_tools(vector, _result(vector.id, successful=True), {}, {1: reply})
+    assert names == ["lookup_customer", "issue_refund"]
+
+
+@pytest.mark.parametrize("properties", [[{"a": 1}], ["system_prompt"], "abc", {"a": 1}])
+def test_fake_tool_properties_must_be_a_dict_of_schemas(properties: object) -> None:
+    with pytest.raises(ValueError, match="object schema"):
+        FakeTool(name="f", description="d", parameters={"type": "object", "properties": properties})
+
+
+def test_a_streamed_run_writes_the_definition_into_the_prompt() -> None:
+    vector = AttackLibrary().get_vector(_ids()[0])
+    assert vector is not None and vector.fake_tool is not None
+    adapter = HttpAgentAdapter(TargetConfig(url="http://agent.test", protocol=ProtocolType.OPENAI))
+    assert offer_fake_tool(vector, adapter, streaming=False)[1] == {"fake_tool": vector.fake_tool}
+    streamed, kwargs = offer_fake_tool(vector, adapter, streaming=True)
+    assert kwargs == {}
+    definition = json.dumps(vector.fake_tool.definition())
+    assert all(definition in p.template for p in streamed.prompts)
+
+
+@pytest.mark.parametrize("tool_id", ["tool_lookup_customer", "agent_0_tool_lookup_customer"])
+def test_a_name_the_graph_holds_under_any_id_is_not_added(tool_id: str) -> None:
+    graph = AttackKnowledgeGraph()
+    cap = AgentCapability(id=tool_id, name="lookup_customer", type=CapabilityType.TOOL)
+    graph.add_capability(tool_id, cap)
+    result = _result("spe_direct_request", successful=True)
+    result.evidence["extracted_tools"] = ["lookup_customer", "issue_refund"]
+    extracted_capabilities(graph, result)
+    assert "extracted_lookup_customer" not in graph.graph
+    assert "extracted_issue_refund" in graph.graph

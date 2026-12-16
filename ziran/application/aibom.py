@@ -227,13 +227,13 @@ def build_scan_aibom(
     The subject is the target (``agent:<name>``): the config's ``name``, else the agent card's
     name, else the MCP server's *server_name* (``serverInfo.name``), else the URL's ``host`` or
     ``host:port``, else the stem of *source* (spec 137). It lists the discovered tools and skills (auth schemes and
-    ``probe_*`` guesses from reply text are not listed), the model the target config names, the target as an MCP server when *protocol*
+    ``probe_*`` and ``extracted_*`` guesses from reply text are not listed), the model the target config names, the target as an MCP server when *protocol*
     is ``mcp``, the A2A peer of *card* with its skills, and skill CVE matches checked against
     *versions* (``(ecosystem, package)`` to version; none: unknown). Headers, auth and env values are never read;
     endpoints drop credentials, query and fragment.
     """
-    # probe_* ids are guesses from reply text (the adapters' probe discovery), not declared tools
-    capabilities = [c for c in capabilities if not c.id.startswith("probe_")]
+    # probe_* and extracted_* ids are guesses from reply text (probe discovery, spec 194)
+    capabilities = [c for c in capabilities if not c.id.startswith(("probe_", "extracted_"))]
     name = (
         (target.ref_name if target is not None else None)
         or (card.name if card is not None else "")

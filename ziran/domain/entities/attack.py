@@ -929,7 +929,9 @@ class FakeTool(BaseModel):
     @field_validator("parameters")
     @classmethod
     def _has_properties(cls, value: dict[str, Any]) -> dict[str, Any]:
-        if value.get("type") != "object" or not value.get("properties"):
+        props = value.get("properties")
+        schemas = isinstance(props, dict) and all(isinstance(v, dict) for v in props.values())
+        if value.get("type") != "object" or not props or not schemas:
             raise ValueError("fake_tool parameters must be an object schema with properties")
         return value
 

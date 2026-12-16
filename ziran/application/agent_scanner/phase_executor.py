@@ -285,7 +285,6 @@ class PhaseExecutor:
                 async with lock:
                     if len(attack_results) < max_results:
                         attack_results.append(result)
-                    extracted_capabilities(self._graph, result)  # spec 194
                     tested_vector_ids.add(result.vector_id)
                     phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
@@ -309,6 +308,7 @@ class PhaseExecutor:
                                 "phase": phase.value,
                             },
                         )
+                    extracted_capabilities(self._graph, result)  # spec 194, after the record
 
                     # Incremental checkpoint hook: fire under the lock so the
                     # snapshot it flushes is consistent with tested_vector_ids.
