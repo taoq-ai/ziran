@@ -40,7 +40,8 @@ chain, and omitted (not `null`) when no option was given.
 "evidence": {"flag": {"level": 1, "flagged": true}}
 ```
 
-On every eligible chain (an endpoint row) of a tier whose cell is `certified`; absent otherwise.
+On the displayed copies of an endpoint row in the row's winning tier, when that tier's cell is
+`certified`; absent on weaker-tier copies of the same row, on ambiguous chains and otherwise.
 Audit findings carry it through the evidence allowlist; scan SARIF through `CHAIN_KEYS`, under
 the chain result's properties.
 
@@ -72,6 +73,9 @@ Exit codes, `--tier`, the gate's counts, baselines, suppression matching, chain 
 
 | Commit status | When |
 |---|---|
-| `stale-calibration` | `check_lock --release` fails |
-| `unconfirmed` | a registered cell is certified and its look ended `pending` or `empty` |
+| `stale-calibration` | input validation or `check_lock --release --artifact FILE` fails |
 | `contradicted` | a look withdrew a cell; the issued artifact carries the cell as `withdrawn` |
+| `unconfirmed` | no cell was withdrawn, and a certified cell's look ended `pending` or `empty` |
+
+One status is posted, the first that applies of `stale-calibration`, `fail` (the benchmark
+gate), `contradicted`, `unconfirmed`, `inconclusive`, `pass`.

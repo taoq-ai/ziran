@@ -57,14 +57,20 @@ cell is withdrawn.
 ### Eligible rows
 
 - **FR-001** Flags apply to endpoint rows only: chains with a source, a sink and a policy, as
-  spec 198 defines them (its FR-020 to FR-022). One function, `row_identity(chain)`, returns the
-  chain-side identity (owner pair, first tool, last tool, policy) or none; spec 198's
-  `scoring_rows` calls the same function, so sampling, matching, reporting and runtime flags use
-  one identity. Cycles, single-tool findings, trifecta rows, transport-only paths and inventory
+  spec 198 defines them (its FR-020 to FR-022). One function,
+  `row_identity(chain, inventories, owner)`, returns the chain-side identity (owner pair, first
+  tool, last tool, policy), or none for a chain that is not an endpoint row, or `ambiguous`.
+  It resolves owners exactly as spec 198's FR-020 does, with the same inputs: the scope, then
+  `evidence.agent`, then the owner the caller passes (the audit passes the finding's agent,
+  which is not in the evidence), then the one inventory that holds both end tools. Spec 198's
+  `scoring_rows` calls this function, so a run and its replay give the same identity, and
+  sampling, matching, reporting and runtime flags use one. An ambiguous chain gets no flag. Cycles, single-tool findings, trifecta rows, transport-only paths and inventory
   groups get no flag and are named as not covered.
-- **FR-002** Chains that share an identity in one report get one level, that of the
-  representative (the first in the analysis's order). In fitting and confirmation each identity
-  is one row.
+- **FR-002** Chains that share an identity in one report are one row. The row's tier is the
+  strongest among them and its representative is the first chain of that tier in the analysis's
+  order. The row is judged by that tier's cell and ladder. The flag is written on the displayed
+  copies in the winning tier, all with the representative's level; copies in the weaker tier get
+  no flag, because they are not the row. The claim and every count are about distinct rows.
 
 ### The score
 
@@ -98,7 +104,10 @@ cell is withdrawn.
 
 - **FR-009** The independent unit is the component of spec 198. Items with an incomplete
   analysis are excluded from fitting and from confirmation, as incomplete runs get no flag at
-  runtime. Before labels are read each row identity gets a priority `sha256(seed, identity)`.
+  runtime. Before labels are read each row gets a priority `sha256(seed, row id)`, where the
+  row id is spec 198's item-qualified id (item, source binding, sink binding, policy), so two
+  items or components that hold the same tools get unrelated priorities. Calibration and the
+  confirmatory look use two seeds that are registered independently.
   At level j each component with at least one eligible row meeting the level contributes the
   one with the smallest priority. n_j counts those components and e_j the contributed rows that
   are not positive; an unresolved or ambiguous row counts as an error.
@@ -150,13 +159,17 @@ cell is withdrawn.
   `pending` show flags with the sentence "Flags shown. Independent confirmation pending. No
   precision claim." A withdrawn cell shows no flags. Cells are independent: a withdrawal does
   not block other cells or the role part.
-- **FR-019** An identical rerun (same artifact digest and test components) returns the ledger's
-  cached outcome. After any change informed by a look, a new experiment uses unseen test
+- **FR-019** A rerun with the same frozen pre-look artifact digest and the same test components
+  returns the ledger's cached outcome without reading test data; the ledger links that digest
+  to the digest of the artifact issued after the look, since confirmation changes the file. After any change informed by a look, a new experiment uses unseen test
   components, and fresh calibration components when the feedback informed tuning. Without them
   the result is descriptive and no confirmation state changes.
-- **FR-020** The release job runs in the order of spec 198's contract, writes the final lock
-  after the look, and lists the digests of superseded and withdrawn artifacts in the lock, so
-  `check_lock --artifact` rejects a copy issued earlier. Each release experiment has its own
+- **FR-020** The release job runs in the order of spec 198's contract: the issuance step
+  writes the artifact and the lock after the look, lists the digests of superseded and
+  withdrawn artifacts in the lock, and the job then verifies the issued pair, so
+  `check_lock --artifact` rejects a copy issued earlier. In the job's one commit status
+  `contradicted` takes precedence over `unconfirmed`, and both rank below a stale binding and a
+  failed benchmark gate (spec 198, FR-034). Each release experiment has its own
   budget. Nothing is claimed across releases.
 
 ### Output
@@ -194,8 +207,9 @@ cell is withdrawn.
 - **SC-005** Without `--calibration`, output and exit codes are byte-identical to today's.
 - **SC-006** On test components, each cell worded as a claim has a lower bound of at least
   1 − α (the issue's acceptance, kept as written).
-- **SC-007** Levels computed offline from dev rows equal the levels in the scan and audit JSON
-  of the same inputs.
+- **SC-007** Under a test artifact with different multi-level ladders for the two tiers, the
+  row identities, their multiplicities, tiers and flags computed offline from dev rows equal
+  those in the scan and audit JSON of the same inputs.
 
 ## Breaking
 

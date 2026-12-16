@@ -2,7 +2,8 @@
 
 Tests come first in every group and must fail before the code under them is written. `[P]` marks
 tasks on different files with no dependency between them. Base: `develop` with spec 198 phases 1
-to 3 and spec 199 phases 1 and 2 merged. Phases 1 to 4 need no private data.
+to 3 and spec 199 phases 1 to 5 merged (T013 extends 199's `check_lock.py` and `issue.py`,
+T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
 
 ## Phase 1: identity, key and level (US2)
 
@@ -12,17 +13,22 @@ to 3 and spec 199 phases 1 and 2 merged. Phases 1 to 4 need no private data.
   on another status, a level outside the ladder, two cells for one tier, family and mode,
   shares above the budget, non-finite or out-of-range numbers, and `test_seed == seed`.
 - [ ] T002 [P] Write `tests/unit/test_chain_flag.py`:
-  - `row_identity` from a scoped chain, from `evidence.agent`, and with neither; equal for a
-    chain and its JSON round trip; `None` for a chain with no policy, a cycle, a single-tool
+  - `row_identity` from a scoped chain, from `evidence.agent`, from the passed owner (an audit
+    finding's agent, absent from the evidence), from the one inventory holding both tools, and
+    `AMBIGUOUS` with none; a scoped and an unscoped witness of one pair under one owner get the
+    same identity; equal for a chain and its JSON round trip; `None` for a chain with no policy, a cycle, a single-tool
     finding, a trifecta row and an inventory group;
   - `flag_key`: no demoted fact, two demoted facts, a role fact with no confidence (0.0), no
     role fact (0.0), `leg` facts ignored;
   - meets and `flag_level` at each boundary of a three-level ladder, with equality meeting the
     level and the sentinel one past the last;
   - adding an alternative proof that is not chosen leaves the key unchanged;
-  - `apply_flags` writes `flag` only on eligible chains of a certified cell, gives chains that
-    share an identity the representative's level, leaves `chain_key`, `risk_score` and order
-    unchanged, writes nothing for `withdrawn` and returns `incomplete_analysis` for every tier
+  - `apply_flags` writes `flag` only on eligible chains of a certified cell; for a row with an
+    evidenced and a possible copy and different ladders per tier, the evidenced copies get the
+    level of the first evidenced chain under the evidenced ladder and the possible copies get
+    no flag; two audit agents with identical end tools and different facts are two rows with
+    their own levels; an ambiguous chain gets none; it leaves `chain_key`, `risk_score` and
+    order unchanged, writes nothing for `withdrawn` and returns `incomplete_analysis` for every tier
     when `complete` is false.
 - [ ] T003 Extend `ziran/domain/entities/calibration.py` (T001 green).
 - [ ] T004 Add `ziran/application/knowledge_graph/chain_flag.py` (T002 green); change
@@ -42,9 +48,13 @@ to 3 and spec 199 phases 1 and 2 merged. Phases 1 to 4 need no private data.
   `campaign_from_sarif` and `ziran ci`, and `ci` adds none; the gate's result and exit code
   are equal with and without flags on the fixtures of `tests/unit/test_gate_tiers.py`; no
   `flag` key and byte-identical output without `--calibration`.
-- [ ] T007 Write `tests/unit/test_flag_projection.py` (SC-007): for each dev item of spec 198,
-  the level computed offline from its `Row.facts` equals the level in the audit JSON (Claude
-  Code items) and the scan JSON (one mock-adapter item) under a test artifact.
+- [ ] T007 Write `tests/unit/test_flag_projection.py` (SC-007): under a test artifact with a
+  three-level evidenced ladder and a different two-level possible ladder, for each dev item of
+  spec 198 the set of row identities, the number of chains collapsed into each, each row's tier
+  and each row's level and flag computed offline equal those read from the audit JSON (Claude
+  Code items, including one with two agents that share end tools) and the scan JSON (one
+  mock-adapter item); marking one agent's unit incomplete removes every flag of that item both
+  offline and in the audit.
 - [ ] T008 Extend `block()` in `ziran/application/calibration/artifact.py` and the sentences in
   `ziran/interfaces/cli/calibration_report.py` (T005 green).
 - [ ] T009 Call `apply_flags` in `ziran/application/agent_scanner/result_builder.py` (after the
@@ -55,7 +65,10 @@ to 3 and spec 199 phases 1 and 2 merged. Phases 1 to 4 need no private data.
 ## Phase 3: fit and confirmation (US1, US3)
 
 - [ ] T010 Write `tests/unit/test_learn_then_test.py`:
-  - priorities depend on the seed and the row identity only;
+  - priorities depend on the seed and the item-qualified row id only; with 22 components that
+    each hold the same two chain-side keys, one correct and one wrong, the contributed rows are
+    not the same key everywhere, and over 2,000 seeds the share of seeds with zero errors is
+    near 2^-22 and far from 1/2;
   - one row per component per level; unresolved and ambiguous rows count as errors; items with
     an incomplete analysis and ineligible rows are excluded;
   - the walk starts at level 1; a first level with n below the starting count, including 0,
@@ -76,14 +89,19 @@ to 3 and spec 199 phases 1 and 2 merged. Phases 1 to 4 need no private data.
 - [ ] T011 Extend `tests/unit/test_learn_then_test.py` for the look: each row of the table in
   FR-017 at its boundary, with the empty case checked first, c = 0 giving a bound of 0, and the
   contradiction tail from `binom_sf` (not one minus a CDF); the look refuses to run before the
-  artifact is frozen, with the calibration seed, or on components the ledger already lists; an
-  identical rerun returns the cached outcome; a withdrawal changes one cell and leaves the
+  artifact is frozen, with the calibration seed, or on components the ledger already lists; a
+  retry with the same pre-look digest and components returns the cached outcome with the test
+  data path made unreadable, and the ledger links the pre-look digest to the issued digest; a withdrawal changes one cell and leaves the
   other cells and the role part as they were.
 - [ ] T012 Add `benchmarks/static/learn_then_test.py`; the record goes into the artifact's
   private `record` under `ziran_results/calibration/` (T010, T011 green).
-- [ ] T013 Extend `tests/unit/test_check_lock.py` (a changed `flags` plan section fails; an
-  artifact digest in `withdrawn` is rejected), then extend
-  `benchmarks/static/check_lock.py`.
+- [ ] T013 Extend `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: a changed
+  `flags` plan section fails verification; an artifact digest in `withdrawn` is rejected; a
+  first issuance with a flag part and no lock succeeds on constructed data, takes exactly one
+  look and then verifies; a reissue after a code change takes a new look only on unseen
+  components; the job status follows the precedence of the contract when one cell is withdrawn
+  and another is pending. Then extend `benchmarks/static/check_lock.py` and
+  `benchmarks/static/issue.py`.
 
 ## Phase 4: plan, docs, checks
 
@@ -98,7 +116,8 @@ to 3 and spec 199 phases 1 and 2 merged. Phases 1 to 4 need no private data.
   `pytest -m integration` and `mkdocs build --strict`.
 - [ ] T017 Extend `tests/unit/test_calibration_sizes.py`: each new module and test file of this
   spec is at most 400 lines, `result_builder.py` is under 400, `scanner.py` is 750, and the
-  excepted files grew by no more than the lines listed in `plan.md`.
+  excepted files grew by no more than the sum of the lines listed in the `plan.md` of specs 199
+  and 200.
 
 ## Phase 5: data (private release job; not code)
 

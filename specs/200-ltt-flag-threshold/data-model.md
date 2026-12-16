@@ -49,16 +49,18 @@ differs from `seed`.
 
 | Function | Rule |
 |---|---|
-| `row_identity(chain)` | `(source owner, sink owner, tools[0], tools[-1], policy)` for a chain or its JSON; owners from `evidence.scope` decoded as `chain_key` decodes it, else `evidence.agent` twice, else empty strings; `None` when the chain has no `evidence.policy`, has fewer than two tools, is a cycle, or its type is `incomplete_inventory`, a trifecta type or a single-tool finding |
+| `row_identity(chain, inventories, owner=None)` | `(source owner, sink owner, tools[0], tools[-1], policy)` for a chain or its JSON; owners from `evidence.scope` decoded as `chain_key` decodes it, else `evidence.agent` twice, else `owner` twice (the audit passes the finding's agent), else the one owner among `inventories` that holds both end tools; `AMBIGUOUS` when none of these gives one answer; `None` when the chain has no `evidence.policy`, has fewer than two tools, is a cycle, or its type is `incomplete_inventory`, a trifecta type or a single-tool finding |
+| row, tier and representative | chains with one identity are one row; its tier is the strongest among them; the representative is the first chain of that tier |
+| priority (benchmarks) | `sha256(seed, row id)` with spec 198's item-qualified row id; `seed` for calibration, `test_seed` for the look |
 | `flag_key(facts)` | `(-d, c)`: d counts facts with `strength == "possible"`; c is the smallest `confidence` over facts with `kind == "role"`, a missing value read as 0.0; 0.0 when there is no role fact; `leg` facts are ignored |
 | order | tuple order on `(-d, c)`; larger is stronger |
 | meets | `flag_key >= (-level.max_demoted, level.min_confidence)`; equality meets |
 | `flag_level(key, ladder)` | the smallest 1-based level the key meets; `len(ladder) + 1` when it meets none |
 | flagged | `flag_level <= cell.level` |
-| `apply_flags(chains, part, family, typed, complete)` | works on chain evidence dicts; writes `flag` on eligible chains of a certified cell; chains sharing a `row_identity` take the representative's level; returns the per-tier statuses, all `incomplete_analysis` when `complete` is false |
+| `apply_flags(chains, part, family, typed, complete, inventories, owners)` | works on chain evidence dicts of the whole run (for an audit, all agents after the merge, each with its finding's agent); groups by `row_identity`; writes `flag` on the copies in the row's winning tier when that tier's cell is certified, all with the representative's level; writes nothing on weaker-tier copies or ambiguous chains; returns the per-tier statuses, all `incomplete_analysis` when `complete` is false |
 
-`benchmarks/static/rows.py` (spec 198) calls `row_identity` for the chain side and maps tools to
-binding ids. `evidence.flag` is not part of `chain_key`, of a baseline fingerprint or of the
+`benchmarks/static/rows.py` (spec 198) calls `row_identity` with the item's inventories and the
+replay unit's agent, then maps tools to binding ids and prefixes the item id. `evidence.flag` is not part of `chain_key`, of a baseline fingerprint or of the
 gate's inputs.
 
 ## Private record (in the artifact's `record`, never in a report)

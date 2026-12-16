@@ -69,6 +69,17 @@ Partly rejected, with the reason:
   Rejected for this release in favour of its other option, the serialised confidences alone:
   it needs a new evidence key and has no consumer until a profile produces better scores.
 
+## Re-check response (round 3, Astra, at `69fcf689`)
+
+| Item | Outcome |
+|---|---|
+| B5 identity, multiplicity and tier | Closed in the spec: `row_identity` takes the inventories and the caller's owner and resolves as spec 198 does; a row has one tier and the flag goes on the winning tier's copies (FR-001, FR-002, data-model). Build-time tests: T002 and T007, which compare identity, multiplicity, tier and flag under different multi-level ladders. |
+| New blocker 2, repeated priorities | Closed in the spec: priorities hash the item-qualified row id, with separately registered seeds per split (FR-009). Build-time test: T010, the 22-component repeated-key case. |
+| B7 job contract | Closed in the spec: `contradicted` outranks `unconfirmed`, both rank below a stale binding and a failed gate; the look is keyed by the pre-look digest and linked to the issued digest (FR-019, FR-020, `contracts/report.md`). Build-time tests: T011 (retry without rereading test) and T013 (status precedence). |
+| B10 audit owner and run boundary | Closed in the spec: the audit passes each finding's agent and the merged completeness to `apply_flags` (FR-001, FR-022, data-model). Build-time test: T007, two agents with identical end tools, then one marked incomplete. |
+| New blocker 3, issuance order | Closed: the issuance step fits, looks, writes artifact and lock, and the job then verifies (FR-020; spec 199, FR-025). Build-time test: T013. |
+| S5 dependencies and budgets | Closed: the base names spec 199 phases 1 to 5; allowances are cumulative (T017). |
+
 ## The joint statement
 
 Typing (spec 199) and flags are separate claims with separate registered budgets. At the

@@ -36,6 +36,7 @@ wiring only and are listed as exceptions with their added lines.
 | `benchmarks/static/rows.py` | call `row_identity` for the chain side | spec 198's about 150, net change small |
 | `benchmarks/static/learn_then_test.py` | new: priorities, sampling, the walk, the per-level record, the look and its outcomes | about 200 |
 | `benchmarks/static/check_lock.py`, `calibration.lock`, `calibration_plan.json` | the `flags` section hash and the `withdrawn` list | about 90 to about 110 |
+| `benchmarks/static/issue.py` | the flag fit, the pre-look freeze, the look and the ledger link in the issuance step | about 70 (spec 199) to about 130 |
 | `ziran/application/cicd/gate.py` (468), `chain_analyzer.py` (1,655), `scanner.py` (750) | not touched | 0 |
 
 The audit's call sits after the merge because the audit analyses per agent and only the merged
@@ -79,4 +80,7 @@ Confirmation needs the same counts again on test components. A true certificate 
 4. Freeze the ladder on dev and register the `flags` plan section.
 5. In the private release job: fit on `cal_flags`, freeze, the single look, final lock.
 
-Build after spec 199 phases 1 and 2 (family mapping, artifact, block).
+Build after spec 198 phases 1 to 3 and spec 199 phases 1 to 4: this spec extends the entities,
+the artifact loader and the report module of spec 199's phases 1 and 2, and the lock check, the
+issuance step, the plan file and the size test of its phases 4 and 5. Line allowances for the
+excepted files are cumulative over the two specs.
