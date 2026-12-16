@@ -566,3 +566,64 @@ class TestIncludeCycles:
         tools = ["Read", "Grep", "WebFetch", "mcp__slack__send_message"]
         chains = ToolChainAnalyzer(_complete_graph(tools)).analyze()
         assert any(c.chain_type == "cycle" for c in chains)
+
+
+# ── Bounded cycles and the policy search (spec 182, T013) ────────────
+
+
+def _cycle_graph(external: dict[str, bool] | None = None) -> AttackKnowledgeGraph:
+    from ziran.domain.entities.capability import BlastRadiusConfig
+
+    graph = AttackKnowledgeGraph()
+    for tool in ("read_file", "http_request"):
+        graph.add_tool(tool)
+    graph.add_context_set(["read_file", "http_request"])
+    graph.add_tool_chain(["read_file", "http_request", "read_file"], 0.9)
+    graph.blast_radius_config = BlastRadiusConfig(external=external or {})
+    return graph
+
+
+def test_a_cycle_whose_pattern_edge_was_judged_safe_is_not_reported() -> None:
+    def cycles(graph: AttackKnowledgeGraph) -> list:  # type: ignore[type-arg]
+        result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        return [c for c in result.evidenced + result.possible if c.chain_type == "cycle"]
+
+    assert cycles(_cycle_graph())
+    # the tenant may read workspace files, so the operator's internal sink makes the edge safe
+    assert cycles(_cycle_graph({"http_request": False})) == []
+
+
+def test_cycle_enumeration_stops_at_its_bound_and_marks_the_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    monkeypatch.setattr(chain_analyzer, "MAX_CYCLES", 0)
+    graph = _cycle_graph()
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+    assert result.status["complete"] is False
+    assert result.status["reasons"] == ["cycle_cap"]
+    assert result.status["unknown_remainder"] is True
+
+
+def test_a_component_longer_than_the_bound_is_named_in_a_warning() -> None:
+    graph = AttackKnowledgeGraph()
+    tools = [f"tool_{i}" for i in range(10)]
+    for tool in tools:
+        graph.add_tool(tool)
+    graph.add_tool_chain([*tools, tools[0]], 0.5)
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+    assert any("Cycles longer than 8 nodes" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("found", [["read_file", "http_request"], ["http_request", "read_file"]])
+def test_a_cycle_starts_at_its_smallest_id_whatever_networkx_returns(
+    monkeypatch: pytest.MonkeyPatch, found: list[str]
+) -> None:
+    """FR-011: networkx starts a cycle at a hash-ordered node; the finding must not move."""
+    import networkx as nx
+
+    monkeypatch.setattr(nx, "simple_cycles", lambda *_a, **_k: iter([found]))
+    result = ToolChainAnalyzer(_cycle_graph()).analyze_tiers(include_cycles=True)
+    [cycle] = [c for c in result.evidenced + result.possible if c.chain_type == "cycle"]
+    assert cycle.tools == ["http_request", "read_file"]

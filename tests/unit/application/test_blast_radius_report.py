@@ -105,7 +105,10 @@ class TestTags:
 
     async def test_external_override_from_config(self) -> None:
         graph = await _flat("read_file", "http_request")
-        graph.blast_radius_config = BlastRadiusConfig(external={"http_request": False})
+        # a secret is readable by the user only, so the tenant's sink still receives it (182)
+        graph.blast_radius_config = BlastRadiusConfig(
+            external={"http_request": False}, tags={"read_file": DataTag(data_class="secret")}
+        )
         _, chains = _build(graph, [_attack(*CALLS)])
         (chain,) = [c for c in chains if c.vulnerability_type == "data_exfiltration"]
         assert chain.blast_radius.demonstrated.egress == [HTTP]
@@ -218,8 +221,9 @@ class TestConfig:
         detectors.write_text("blast_radius:\n  tags:\n    read_file: {data_class: medical}\n")
         result = CliRunner().invoke(cli, args)
         assert result.exit_code == 0, result.output
-        assert "blast_radius not read" in result.stderr
+        assert ".ziran/detectors.yaml not read" in result.stderr
         assert scanner_cls.return_value.graph.blast_radius_config == BlastRadiusConfig()
+        assert scanner_cls.return_value.graph.operator_config_valid is False  # spec 182
 
 
 HOSTILE = "tool_x`|<script>alert(1)</script>*_[a](b)\n#"

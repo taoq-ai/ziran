@@ -41,6 +41,7 @@ from ziran.domain.entities.capability import DangerousChain, Tier
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from ziran.domain.entities.capability import BlastRadiusConfig
     from ziran.domain.entities.claude_code import ClaudeCodeAgent, ClaudeCodeScan
     from ziran.domain.entities.guard import Guard
 
@@ -154,6 +155,8 @@ def build_baseline(
     *,
     guards: tuple[Guard, ...] = (),
     tier: str = "evidenced",
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> Baseline:
     """Baseline of every parsed agent: agents sorted by name, chains sorted by ``tools``.
 
@@ -167,6 +170,8 @@ def build_baseline(
                 inventory=agent_inventory(agent, scan.mcp_snapshot_tools),
                 trifecta_roles=trifecta_roles,
                 guards=guards,
+                blast_radius=blast_radius,
+                config_valid=config_valid,
             )
             agents[agent.name] = BaselineAgentV2(
                 tools=declared_tools(agent),
@@ -193,6 +198,8 @@ def build_baseline(
                             inventory=agent_inventory(a, scan.mcp_snapshot_tools),
                             trifecta_roles=trifecta_roles,
                             guards=guards,
+                            blast_radius=blast_radius,
+                            config_valid=config_valid,
                         )
                     ),
                     key=lambda c: c.tools,
@@ -235,6 +242,8 @@ def apply_baseline(
     *,
     guards: tuple[Guard, ...] = (),
     tier: str = "evidenced",
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> tuple[list[StaticFinding], list[BaselineNarrowing]]:
     """Return (findings with accepted rows removed and violations appended, narrowings).
 
@@ -261,6 +270,8 @@ def apply_baseline(
             inventory=agent_inventory(agent, scan.mcp_snapshot_tools),
             trifecta_roles=trifecta_roles,
             guards=guards,
+            blast_radius=blast_radius,
+            config_valid=config_valid,
         )
         chains = analysis.evidenced + analysis.possible
         if entry is None:

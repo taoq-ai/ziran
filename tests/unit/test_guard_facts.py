@@ -606,26 +606,30 @@ def test_claude_host_deny_requires_matching_call_host(tmp_path: Path) -> None:
 def test_operator_guard_warning_includes_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ziran.interfaces.cli.guard_config import operator_guards
+    from ziran.interfaces.cli.guard_config import load_operator_config
 
     monkeypatch.chdir(tmp_path)
     config = tmp_path / ".ziran"
     config.mkdir()
     (config / "detectors.yaml").write_text("<<: {guards: []}\n")
-    assert operator_guards() == []
+    snapshot = load_operator_config(None)
+    assert snapshot.guards == () and not snapshot.valid
     assert "guards must be declared at the top level" in capsys.readouterr().err
 
 
 def test_plugin_audit_keeps_trifecta_role_overrides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _write_audit_plugin(tmp_path, "Read, WebFetch, Bash")
+    # the operator's file sits outside the plugin: spec 182 never reads one inside it
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    _write_audit_plugin(plugin, "Read, WebFetch, Bash")
     config = tmp_path / ".ziran"
     config.mkdir()
     (config / "detectors.yaml").write_text("trifecta_roles: {WebFetch: [], Bash: []}\n")
     monkeypatch.chdir(tmp_path)
 
-    result = CliRunner().invoke(cli, ["audit", ".", "--format", "json"])
+    result = CliRunner().invoke(cli, ["audit", "plugin", "--format", "json"])
     assert result.exit_code == 1, result.output
     findings = json.loads(result.stdout)["findings"]
     assert [(f["rule"], f["tools"]) for f in findings] == [
@@ -713,3 +717,18 @@ def test_operator_guard_matches_crewai_tool_name() -> None:
     guards = (Guard(kind="deny", tool="http_request", source="operator"),)
     assert denied(guards, "agent_12_tool_http_request")
     assert not denied(guards, "agent_custom_tool_http_request")
+
+
+def test_trifecta_roles_inside_the_scanned_plugin_are_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 182, FR-016: the audit read trifecta_roles before the plugin boundary check."""
+    _write_audit_plugin(tmp_path, "Read, WebFetch, Bash")
+    config = tmp_path / ".ziran"
+    config.mkdir()
+    (config / "detectors.yaml").write_text("trifecta_roles: {WebFetch: [], Bash: []}\n")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, ["audit", ".", "--format", "json"])
+    assert ("LT001", ["Read", "WebFetch"]) in [
+        (f["rule"], f["tools"]) for f in json.loads(result.stdout)["findings"]
+    ]

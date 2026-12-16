@@ -8,7 +8,7 @@ import random
 
 import pytest
 
-from tests.unit.chain_search_oracle import ORACLE, VOCABULARY, flat_graph, search, tool_sets
+from tests.unit.chain_search_oracle import ORACLE, VOCABULARY, flat_graph, tool_sets
 from ziran.application.agent_scanner.structure_import import import_structure
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.flow_graph import flow_pairs
@@ -36,11 +36,30 @@ def test_flow_pairs_equal_co_resident_pairs_on_1000_seeded_sets() -> None:
         assert pairs(graph) == dict.fromkeys(itertools.permutations(tools, 2), "evidenced")
 
 
-def test_chain_search_matches_the_recorded_oracle() -> None:
+def _forced(tools: list[str], *, typed: bool) -> list:  # type: ignore[type-arg]
+    analyzer = ToolChainAnalyzer(flat_graph(tools), typed=typed)
+    analyzer._forced = True  # every seed private to {user} and untrusted, every use to anyone
+    result = analyzer.analyze_tiers(include_cycles=False)
+    return [*result.evidenced, *result.possible]
+
+
+def test_forced_labels_reproduce_the_recorded_oracle() -> None:
+    """SC-003 of spec 182: with violating seeds and open destinations the policy search gives
+    the pairs of the old search. The only typed additions are pairs a table row of another
+    policy (or of none) used to hide, a named delta class (FR-009)."""
     oracle = json.loads(ORACLE.read_text())
     for i, tools in enumerate(oracle["sets"]):
-        assert search(tools, typed=False) == oracle["untyped"][i], tools
-        assert search(tools, typed=True) == oracle["typed"][i], tools
+        untyped = sorted(
+            [c.tools, c.vulnerability_type, c.chain_type, c.typed, c.tier]
+            for c in _forced(tools, typed=False)
+        )
+        assert untyped == oracle["untyped"][i], tools
+        rows = _forced(tools, typed=True)
+        table = {tuple(c.tools) for c in rows if not c.typed and c.chain_type != "cycle"}
+        got = {(tuple(c.tools), c.vulnerability_type): c.tier for c in rows if c.typed}
+        want = {(tuple(t), v): tier for t, v, _, typed, tier in oracle["typed"][i] if typed}
+        assert {k: got.get(k) for k in want} == want, tools
+        assert {k[0] for k in got.keys() - want.keys()} <= table, tools
 
 
 # ── Metamorphic checks on raw pairs ───────────────────────────────────

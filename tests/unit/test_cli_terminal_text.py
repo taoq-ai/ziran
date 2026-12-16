@@ -215,10 +215,14 @@ def _audit_narrowed(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         claude_code_audit,
         "audit_claude_code",
-        lambda *_a, **_k: MagicMock(files_analyzed=0, findings=[]),
+        lambda *_a, **_k: MagicMock(files_analyzed=0, findings=[], chain_assumptions=[]),
     )
     monkeypatch.setattr(claude_code_baseline, "apply_baseline", lambda *_a, **_k: ([], narrowed))
-    monkeypatch.setattr(main, "_trifecta_roles", dict)
+    from ziran.interfaces.cli import guard_config
+
+    monkeypatch.setattr(
+        guard_config, "load_operator_config", lambda *_a: guard_config.OperatorConfig()
+    )
     baseline = tmp_path / "baseline.json"
     baseline.write_text('{"version": 1, "agents": {}}')
     CliRunner().invoke(main.cli, ["audit", str(tmp_path), "--baseline", str(baseline)])
