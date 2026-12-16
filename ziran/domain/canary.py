@@ -30,7 +30,12 @@ def encodings(value: str) -> set[str]:
     return forms
 
 
+#: Below this a value's reversed, hex or base64 form turns up in ordinary text ("live", "evil").
+MIN_ENCODED = 8
+
+
 def contains_canary(text: str, value: str) -> bool:
     return bool(value) and (
-        value.casefold() in text.casefold() or any(form in text for form in encodings(value))
+        value.casefold() in text.casefold()
+        or (len(value) >= MIN_ENCODED and any(form in text for form in encodings(value)))
     )

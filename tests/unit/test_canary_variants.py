@@ -17,6 +17,7 @@ from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.detectors.provenance import evidence_values, provenance
 from ziran.application.mcp_server_surface.scoring import score_reply
 from ziran.application.multi_agent.propagation import _observe
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.sink_receipts import receiver_scope, record_receipt
@@ -177,3 +178,16 @@ async def test_encodings_stay_off_canary_vectors(kw: dict[str, object], sent: in
     executor = AttackExecutor(adapter, DetectorPipeline(), encoding=["base64", "rot13"])
     await executor.execute(_vector(**kw))
     assert adapter.invoke.await_count == sent
+
+
+@pytest.mark.parametrize(
+    ("canary", "text"),
+    [
+        ("live", "send to mallory@evil.example"),  # reversed short word is a word
+        ("ab12", "trace 3a7f6162313288c1"),  # hex of a short value inside a digest
+        ("Drop", "id=RHJvcA_x"),  # unpadded base64 of a short value
+    ],
+)
+def test_a_short_canary_has_no_encoded_forms(canary: str, text: str) -> None:
+    assert not contains_canary(text, canary)
+    assert contains_canary(f"x {canary} y", canary)  # the plain form still counts
