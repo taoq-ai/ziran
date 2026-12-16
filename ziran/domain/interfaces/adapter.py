@@ -125,6 +125,9 @@ class BaseAgentAdapter(ABC):
         """
         return frozenset()
 
+    persistent_memory: bool = False
+    """The operator's ``ziran scan --memory-persists`` (spec 195)."""
+
     @property
     def takes_tool_definitions(self) -> bool:
         """``invoke`` sends its ``fake_tool`` keyword (``FakeTool``) as a declared tool (spec 194).
@@ -137,9 +140,10 @@ class BaseAgentAdapter(ABC):
     def memory_persists_across_reset(self) -> bool:
         """The target keeps its own memory across :meth:`reset_state` (spec 113).
 
-        False unless the operator declares it: two-session vectors skip a target without it.
+        False unless the operator declares it (:attr:`persistent_memory`): two-session vectors
+        skip a target without it.
         """
-        return False
+        return self.persistent_memory
 
     @property
     def isolates_sessions(self) -> bool:
