@@ -134,7 +134,7 @@ jobs:
 
       - name: Export full dependency set
         run: >-
-          uv export --frozen --no-emit-project --all-extras
+          uv export --frozen --no-emit-project --all-extras --group benchmarks
           --format requirements-txt -o /tmp/requirements.txt
 
       - name: Python audit (pip-audit)

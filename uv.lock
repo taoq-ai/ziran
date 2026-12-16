@@ -5819,6 +5819,9 @@ streaming = [
 ]
 
 [package.dev-dependencies]
+benchmarks = [
+    { name = "numpy" },
+]
 dev = [
     { name = "cedarpy" },
     { name = "fastapi" },
@@ -5920,6 +5923,7 @@ requires-dist = [
 provides-extras = ["a2a", "agentcore", "all", "anthropic", "autogen", "bedrock", "browser", "crewai", "langchain", "langfuse", "llm", "mcp", "openai-agents", "otel", "pentest", "promptfoo", "streaming"]
 
 [package.metadata.requires-dev]
+benchmarks = [{ name = "numpy", specifier = ">=1.26,<3" }]
 dev = [
     { name = "cedarpy", specifier = ">=4.1,<5" },
     { name = "fastapi", specifier = ">=0.115,<1" },

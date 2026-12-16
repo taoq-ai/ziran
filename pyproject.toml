@@ -130,6 +130,10 @@ dev = [
     { include-group = "lint" },
     { include-group = "test" },
 ]
+# benchmarks/exploit_calibration.py only (spec 183); ziran itself imports no numeric library
+benchmarks = [
+    "numpy>=1.26,<3",
+]
 lint = [
     "ruff>=0.4",
     "mypy>=1.10",
