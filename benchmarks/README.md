@@ -209,6 +209,43 @@ uv run python benchmarks/generate_all.py
 uv run python benchmarks/inventory.py --json benchmarks/results/inventory.json
 ```
 
+## Exploit prior calibration (spec 183)
+
+`exploit_calibration.py` fits the exploit prior on logged attempts and checks
+it before anyone uses it. It needs the `benchmarks` dependency group:
+
+```bash
+uv run --group benchmarks python benchmarks/exploit_calibration.py --manifest FILE [--out DIR]
+```
+
+The manifest (YAML) pins every input result by SHA-256 and declares the
+reference protocol, the agent-family splits, the frameworks, the feature
+vocabulary, the fit grid, the bins, `min_families` (20 or more), the bootstrap
+and, for question 2, the contrast design. The script stops, naming the entry,
+when a hash differs, a family is in two splits, a clone or pair member is
+split from its family, an agent is in two families, or the Python, numpy or
+ziran version differs.
+
+It answers two questions separately:
+
+1. Does the prior predict one attempt's oracle confirmation? A regularised
+   logistic model is compared with a constant rate on held-out families. The
+   output gives both Brier scores, the family-level difference with a
+   whole-family bootstrap interval, the families beside the attempts, a
+   reliability table overall and per framework, a family influence table and
+   the decision. Only fixed-sample rows decide; other rows print as a
+   descriptive block. A preflight line gives the rule's false-enablement rate
+   at the declared `min_families` (about 8% at 20 families).
+2. Does a flag separate agents? Only under a blinded design with complete
+   sessions, both groups in every stratum, no repeated agents and a validated
+   scenario count. Otherwise it prints `unidentifiable` with the first failed
+   condition and no number.
+
+The artifact and every result table are written under
+`ziran_results/calibration/`, which git ignores (G-12). Commit synthetic
+fixtures only. Two runs on one manifest in one pinned environment print the
+same bytes.
+
 ## Regenerating
 
 After adding new vectors or closing gaps, regenerate:

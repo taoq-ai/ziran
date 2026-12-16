@@ -342,3 +342,40 @@ class TestReplayInReports:
         assert r"Denied tools\: Bash \(deny \#2\)" in markdown
         html = build_html_report(result.model_dump(mode="json"), {})
         assert "not attacked because of a replay" in html and "Denied tools" in html
+
+
+INFORMED = {
+    "a": 0.31,
+    "b": 1.69,
+    "informed": True,
+    "shape": "end_to_end",
+    "model_version": "2026.12-1",
+    "artifact_sha256": "f" * 64,
+    "protocol": "library-user-turn-v1",
+    "stages": {},
+    "fallback": None,
+}
+
+
+@pytest.mark.unit
+class TestExploitPriorInSarif:
+    """Spec 183, US4: the prior on scan chain findings of both tiers; the rules unchanged."""
+
+    def test_both_tiers_carry_the_prior(self) -> None:
+        r = _campaign(chains=[_chain() | {"exploit_prior": INFORMED}])
+        r.possible_tool_chains = [
+            _chain(vulnerability_type="lethal_trifecta")
+            | {"tier": "possible", "exploit_prior": INFORMED | {"informed": False}}
+        ]
+        r.metadata["prior_snapshots"] = [{"chain_key": "SNAPSHOT-KEY"}]
+        doc = generate_sarif(r)
+        rows = _rows(doc)
+        assert [row["properties"]["exploit_prior"]["a"] for row in rows] == [0.31, 0.31]
+        assert [row["ruleId"] for row in rows] == [CHAIN_RULE_ID, RULE_ID]
+        assert "SNAPSHOT-KEY" not in json.dumps(doc)
+        # the scan SARIF never reads the attempt (spec 163): no confirmation label here
+        assert all("unconfirmed" not in row["properties"] for row in rows)
+
+    def test_an_older_result_without_a_prior_is_unchanged(self) -> None:
+        (row,) = _rows(generate_sarif(_campaign(chains=[_chain()])))
+        assert "exploit_prior" not in row["properties"]

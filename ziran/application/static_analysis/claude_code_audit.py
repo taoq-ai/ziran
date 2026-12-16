@@ -31,6 +31,7 @@ import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.exploit_prior import static_prior
 from ziran.application.agent_scanner.marker_replay import evaluate_chains
 from ziran.application.knowledge_graph.chain_analyzer import (
     CHAIN_RULE_ID,
@@ -63,6 +64,7 @@ from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, Tool
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from ziran.application.agent_scanner.exploit_prior import PriorArtifact
     from ziran.domain.entities.capability import DangerousChain, ReplayOutcome
 
 _REC_CC000 = "Fix the agent file so Claude Code and ZIRAN can parse it."
@@ -252,6 +254,7 @@ def _audit_agent(
     blast_radius: BlastRadiusConfig | None = None,
     config_valid: bool = True,
     denied: list[dict[str, Any]] | None = None,
+    exploit_prior: PriorArtifact | None = None,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -304,6 +307,9 @@ def _audit_agent(
             if chain
             else {},
             replay=replay,
+            # spec 183: a static chain was never attacked; its prior only orders work
+            exploit_prior=static_prior(chain, exploit_prior, replay) if chain else None,
+            unconfirmed=chain is not None,
         )
 
     # SA001 over a virtual file whose line numbers are the real file lines.
@@ -419,6 +425,7 @@ def audit_claude_code(
     guards: Iterable[Guard] = (),
     blast_radius: BlastRadiusConfig | None = None,
     config_valid: bool = True,
+    exploit_prior: PriorArtifact | None = None,
 ) -> AnalysisReport:
     """Static findings for every agent in *scan*; files_analyzed = scan.files_analyzed.
 
@@ -461,6 +468,7 @@ def audit_claude_code(
             blast_radius,
             config_valid,
             denied,
+            exploit_prior,
         )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
@@ -476,6 +484,7 @@ def audit_claude_code(
             blast_radius=blast_radius,
             config_valid=config_valid,
             denied=denied,
+            exploit_prior=exploit_prior,
         )
         for file in skill.bundled:
             if file.kind == "python":

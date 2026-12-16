@@ -169,3 +169,40 @@ jobs:
             echo "::error::a flow adapter test was skipped; the job needs every SDK installed"
             exit 1
           fi
+
+  calibration:
+    # spec 183 (T019): the calibration script's tests with only the benchmarks group, so a
+    # missing numeric dependency shows as a failure here and never as a pass. Gated by step.
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+
+      - uses: astral-sh/setup-uv@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the test and benchmarks groups
+        if: needs.changes.outputs.code == 'true'
+        run: uv sync --frozen --group test --group benchmarks
+
+      - name: Run the calibration tests, skips fail
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          uv run pytest tests/unit/application/test_exploit_calibration.py \
+            tests/integration/test_exploit_calibration_e2e.py -m "unit or integration" -rs \
+            --junitxml=calibration.xml
+          if grep -q "<skipped" calibration.xml; then
+            echo "::error::a calibration test was skipped; the job needs the benchmarks group"
+            exit 1
+          fi

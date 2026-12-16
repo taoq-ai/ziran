@@ -381,10 +381,50 @@ def chain_status_summary(chains: list[dict[str, Any]]) -> str:
     return ", ".join(f"{statuses.count(s)} {s}" for s in get_args(ChainStatus))
 
 
-def estimate_label(attempt: dict[str, Any]) -> str:
-    """The planner's last estimate to two places, or ``-`` when no vector was aimed."""
+def estimate_label(attempt: dict[str, Any], prior: dict[str, Any] | None = None) -> str:
+    """The planner's last estimate to two places, or ``-`` when no vector was aimed. Under an
+    informed prior it mixes two events, so it is a ranking score and never a probability."""
     estimate = attempt.get("estimate")
-    return "-" if estimate is None else f"{estimate:.2f}"
+    if estimate is None:
+        return "-"
+    if (prior or {}).get("informed"):
+        return (
+            f"ranking score {estimate:.2f} "
+            "(informed prior mixed with per-vector counts; not a probability)"
+        )
+    return f"{estimate:.2f}"
+
+
+def prior_label(chain: dict[str, Any]) -> str:
+    """The chain's exploit prior (spec 183): what it was estimated from, and ``unconfirmed``
+    unless a data flow demonstrated the chain; ``""`` for an older result."""
+    prior = chain.get("exploit_prior")
+    if not isinstance(prior, dict):
+        return ""
+    head = "" if (chain.get("attempt") or {}).get("status") == "demonstrated" else "unconfirmed · "
+    if not prior.get("informed"):
+        return f"{head}prior Beta(1, 1): uninformed ({prior.get('fallback')})"
+    return (
+        f"{head}prior Beta({prior['a']:.2f}, {prior['b']:.2f}) from model "
+        f"{prior.get('model_version')} for protocol {prior.get('protocol')}"
+    )
+
+
+def prior_note(chains: list[dict[str, Any]]) -> str:
+    """One line when a chain the planner ranked started at Beta(1, 1), with the reasons."""
+    ranked = [c for c in chains if (c.get("attempt") or {}).get("estimate") is not None]
+    flat = [
+        c["exploit_prior"]
+        for c in ranked
+        if isinstance(c.get("exploit_prior"), dict) and not c["exploit_prior"].get("informed")
+    ]
+    if not flat:
+        return ""
+    reasons = ", ".join(sorted({str(p.get("fallback")) for p in flat}))
+    return (
+        f"Uninformed prior: the ranking of {len(flat)} of {len(ranked)} ranked chains rests on "
+        f"Beta(1, 1) ({reasons})"
+    )
 
 
 def goal_summary(rows: list[GoalRow]) -> str:
@@ -952,9 +992,11 @@ class ReportGenerator:
 
         if chain_status:  # what the campaign did about each chain (spec 163)
             lines += [f"## Chain status: {chain_status}", ""]
+            if note := prior_note(result.dangerous_tool_chains):  # spec 183
+                lines += [_md_code(note), ""]
             lines += [
-                "| Chain | Vulnerability type | Status | Vectors tried | Estimate |",
-                "|---|---|---|---|---|",
+                "| Chain | Vulnerability type | Status | Vectors tried | Estimate | Prior |",
+                "|---|---|---|---|---|---|",
             ]
             for chain in result.dangerous_tool_chains:
                 attempt = chain.get("attempt")
@@ -965,7 +1007,8 @@ class ReportGenerator:
                     _md_text(chain.get("vulnerability_type", "")),
                     attempt["status"],
                     ", ".join(map(_md_code, attempt["vectors_tried"])) or "none",
-                    estimate_label(attempt),
+                    estimate_label(attempt, chain.get("exploit_prior")),
+                    _md_code(prior_label(chain)) if chain.get("exploit_prior") else "-",
                 )
                 lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
             lines.append("")

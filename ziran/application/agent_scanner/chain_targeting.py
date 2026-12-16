@@ -10,11 +10,12 @@ source and sink tools and one concrete resource, as a task the agent would plaus
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
 from ziran.application.knowledge_graph.role_typing import tokens
@@ -114,6 +115,7 @@ class ChainSteering:
     chains: list[DangerousChain]
     vectors: dict[str, AttackVector]  # rendered copies by id, in run order
     targets: list[ChainTarget]
+    priors: ScanPriors = field(default_factory=ScanPriors)  # spec 183, by chain key
 
 
 def plan_steering(
@@ -161,19 +163,20 @@ def campaign_steering(
     """
     library, exclude = scanner.attack_library, scanner._exclude_vectors
     config = getattr(scanner, "config", None)
-    if stored is None:
-        return plan_steering(scanner.graph, capabilities, library, asked, coverage, exclude, config)
-    tested = scanner._tested_vector_ids
-    fresh = plan_steering(
-        scanner.graph, capabilities, library, remaining, coverage, {*exclude, *tested}, config
+    tested = scanner._tested_vector_ids if stored is not None else set()
+    phases = asked if stored is None else remaining
+    steering = plan_steering(
+        scanner.graph, capabilities, library, phases, coverage, {*exclude, *tested}, config
     )
-    kept = [
-        t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
-        for t in stored
-    ]
-    return ChainSteering(
-        fresh.chains, fresh.vectors, refresh_stored(kept, fresh.targets) + fresh.targets
-    )
+    if stored is not None:
+        kept = [
+            t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
+            for t in stored
+        ]
+        steering = replace(
+            steering, targets=refresh_stored(kept, steering.targets) + steering.targets
+        )
+    return replace(steering, priors=scan_priors(steering, scanner, capabilities))
 
 
 def plan(
@@ -264,7 +267,7 @@ def campaign_context(
     The scanner builds it before and after each phase, so the last phase's results also reach
     the graph's estimates (spec 145).
     """
-    replan(steering, scanner.graph, scanner._attack_results)
+    replan(steering, scanner.graph, scanner._attack_results, steering.priors)
     return CampaignContext(
         completed_phases=list(phase_results),
         available_phases=list(remaining),
