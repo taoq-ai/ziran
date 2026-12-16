@@ -547,7 +547,6 @@ class TestCi:
 
 # -- spec 186: the chain's stage table beside ``attempt`` ------------------------
 
-from ziran.domain.entities.capability import chain_key  # noqa: E402
 from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome  # noqa: E402
 
 

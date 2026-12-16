@@ -13,10 +13,10 @@ import itertools
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
-from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.domain.entities.capability import ChainAttempt, ExploitPrior
 from ziran.domain.entities.phase import ChainRank
 
