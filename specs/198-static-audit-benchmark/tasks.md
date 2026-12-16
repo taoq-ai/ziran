@@ -174,18 +174,16 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   workflow does, and asserts the base rows differ from the head rows, so the base ran its own
   code.
 
-## Out of this PR
-
 ### Phase 4: checks
 
-- [ ] T023 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T023
   Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Confirm SC-005 on the golden suites
   `tests/unit/test_chain_output_no_leak.py`, `tests/unit/test_gate_tiers.py` and
   `tests/unit/test_chain_tiers.py` (unchanged and green). Once, for this pull request only, run
   `git diff --numstat $(git merge-base HEAD origin/develop) -- ziran/` and confirm in the pull
   request body that it is empty. This is a review check, not a test.
-- [ ] T024 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T024
   Assert in `tests/unit/test_static_bench_sizes.py` that every file under
   `benchmarks/static/`, `benchmarks/intervals.py` and each new test file is at most 400 lines
   and that `scanner.py` is 750. These are absolute caps and stay true for later pull requests;
@@ -215,7 +213,13 @@ FR numbers, so this table is the index.
 Added in that round because nothing built or tested them: T017a (FR-010), T017b (FR-019) and
 the digest assertions in T008 (FR-018).
 
+## Out of this PR
+
 ### Phase 5: data (US4; not code)
+
+These tasks require the private taoq-ai data repository and the funded human review
+process in ADR 0003. The public dev fixtures do not satisfy SC-004. FR-035's release
+table remains deferred under G-12.
 
 - [ ] T025 (built by plan item ZIRAN-STATIC-BENCH)
   Build the provider frame and the system frame and resolve owners and duplicates;
