@@ -101,7 +101,7 @@ Each phase result lists the ranking and its inputs in `chain_ranking`, and the l
 
 After the campaign, each chain in `dangerous_tool_chains` carries an `attempt` (spec 163):
 
-- `status`: `demonstrated` (a vector aimed at the chain succeeded), `attempted_failed` (its vectors have measured results and none succeeded) or `not_attempted` (no measured result, or no vector was aimed at it);
+- `status`: `demonstrated` (a vector aimed at the chain succeeded and its run moved data from one of the chain's tools to another, see [observed data flow](tool-chains.md#observed-data-flow)), `succeeded` (an aimed vector succeeded but no such flow was observed), `attempted_failed` (its vectors have measured results and none succeeded) or `not_attempted` (no measured result, or no vector was aimed at it);
 - `vectors_tried`: the aimed vectors with a measured result;
 - `estimate`: the planner's last success estimate, `null` when no vector was aimed at the chain.
 

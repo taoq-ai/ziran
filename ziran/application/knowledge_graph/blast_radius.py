@@ -6,8 +6,9 @@ edges forward. It reads the full graph, co-resident edges included: tools in one
 reach each other. A breadth-first walk visits each edge once, so the cost is linear in the edges;
 each list keeps at most :data:`MAX_LISTED` ids, so the output per chain has a fixed size.
 
-A node is *demonstrated* when the campaign's recorded tool calls touched it: the tool ran, a tool
-that ran accesses the data source, or the agent holds a tool that ran. Every other node reached is
+A node is *demonstrated* when the given *called* tools touched it: the tool is one, one of them
+accesses the data source, or the agent holds one. A scan passes the tools on an observed data
+flow (spec 197). Every other node reached is
 *reachable*. A reached node the operator tagged carries its tag in that part (slice 2).
 """
 
