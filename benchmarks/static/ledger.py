@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from ziran.application.calibration.inputs import InputError, decode, read_bytes
+from ziran.application.calibration.inputs import LIMIT, InputError, decode, regular_file
 
 from .linkage import canonical, sha
 from .schema import Model, PanelRecord, Row
@@ -67,8 +67,14 @@ def roles_digest(panels: Iterable[PanelRecord]) -> str:
 def read(path: Path) -> list[Entry]:
     if not path.exists() and not path.is_symlink():
         return []
-    entries = [decode(line, Entry) for line in read_bytes(path).splitlines()]
-    if any(set(e.reserve_read) != {"roles", "flags"} for e in entries):
+    entries = []
+    with regular_file(path) as stream:
+        while line := stream.readline(LIMIT + 1):
+            record = line.removesuffix(b"\n")
+            if len(record) > LIMIT:
+                raise InputError("Ledger record exceeds 1 MiB")
+            entries.append(decode(record, Entry))
+    if not entries or any(set(e.reserve_read) != {"roles", "flags"} for e in entries):
         raise InputError("Invalid reserve history")
     return entries
 
@@ -221,8 +227,22 @@ def issue(
         reserve_read={"flags": fresh, "roles": rfresh},
         error=type(failure).__name__ if failure else None,
     )
-    with path.open("ab") as out:
-        out.write(entry.model_dump_json().encode() + b"\n")
+    record = entry.model_dump_json().encode()
+    if len(record) > LIMIT:
+        # Keep the exposure even when the outcome itself cannot be stored.
+        failure = InputError("Ledger record exceeds 1 MiB")
+        entry = entry.model_copy(
+            update=dict(flags={}, roles={}, issued_digest="", error="InputError")
+        )
+        record = entry.model_dump_json().encode()
+        if len(record) > LIMIT:
+            raise failure  # Leave the lock for manual exposure review.
+    with path.open("a+b") as out:
+        if history:
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":
+                out.write(b"\n")
+        out.write(record + b"\n")
         out.flush()
         os.fsync(out.fileno())
     lock.unlink()

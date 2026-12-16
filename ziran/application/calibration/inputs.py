@@ -3,8 +3,10 @@
 import json
 import os
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, BinaryIO, TypeVar
 
 from pydantic import BaseModel
 
@@ -16,7 +18,8 @@ class InputError(ValueError):
     """Invalid file input, distinct from a well-formed but stale release."""
 
 
-def read_bytes(path: Path) -> bytes:
+@contextmanager
+def regular_file(path: Path) -> Iterator[BinaryIO]:
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             raise InputError("Expected a regular file")
@@ -24,9 +27,14 @@ def read_bytes(path: Path) -> bytes:
         with os.fdopen(os.open(path, flags), "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise InputError("Expected a regular file")
-            data = stream.read(LIMIT + 1)
+            yield stream
     except OSError as exc:
         raise InputError("Cannot read calibration input") from exc
+
+
+def read_bytes(path: Path) -> bytes:
+    with regular_file(path) as stream:
+        data = stream.read(LIMIT + 1)
     if not data or len(data) > LIMIT:
         raise InputError("Expected a nonempty file of at most 1 MiB")
     return data

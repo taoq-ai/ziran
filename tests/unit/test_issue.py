@@ -222,3 +222,41 @@ def test_bad_bands_are_usage_errors(tmp_path, monkeypatch, kind, bands):
     code = issue.main()
     assert code == 2
     assert not (path.parent / "ledger.jsonl").exists()
+
+
+def test_stale_nonempty_ledger_refused_before_reserve(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    ledger = path.parent / "ledger.jsonl"
+    old = ledger.read_bytes()
+    set_seed(data, 200)
+    issue.issue(data, path)
+    ledger.write_bytes(old)
+    set_seed(data, 201)
+    monkeypatch.setattr(issue, "validated", lambda *_: pytest.fail("reopened labels"))
+    with pytest.raises(ValueError, match="Reconcile"):
+        issue.issue(data, path)
+    assert ledger.read_bytes() == old
+
+
+@pytest.mark.parametrize("ending", [b"\n", b""])
+def test_ledger_can_grow_past_one_mib(tmp_path, monkeypatch, ending):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    ledger = path.parent / "ledger.jsonl"
+    original = ledger.read_bytes().rstrip().ljust((1 << 20) - len(ending), b" ") + ending
+    ledger.write_bytes(original)
+    set_seed(data, 200)
+    issue.issue(data, path)
+    assert ledger.stat().st_size > 1 << 20
+    assert ledger.read_bytes().startswith(original)
+    first, second = read(ledger)
+    assert first.components_read and second.reserve_read["roles"]
+    for folder in ("test", "reserve"):
+        shutil.rmtree(data / "panels" / folder)
+    issue.issue(data, path)
+    code = check_lock.main(["--release", "--artifact", str(path)])
+    assert code == 0
+    set_seed(data, 201)
+    issue.issue(data, path)
+    assert read(ledger)[-1].roles["report"].status == "untested"
