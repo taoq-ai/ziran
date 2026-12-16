@@ -1,77 +1,103 @@
 # Research: spec 200 (issue #667)
 
 Round 2 merge of two independent round 1 designs: Fable 5.2 and Astra 6.3 (gpt-6.3-astra), both
-at High. Code facts were read at `ea2d349c` (develop), after the code graph was queried.
-Citation status words are those of `specs/198-static-audit-benchmark/research.md`.
+at High. Astra then reviewed the merge at `a7d0a26f`, and this revision applies that review
+("Review response" below). Code facts were read at `ea2d349c` (develop), after the code graph
+was queried, and re-read for the review. Citation status words are those of
+`specs/198-static-audit-benchmark/research.md`.
 
 ## Code facts that shape the design
 
-1. `analyze_tiers()` is called for reports at two places: `result_builder.py:158` (scan) and
-   `claude_code_audit.py:197` (audit). Both hold the finished `ChainAnalysis` and know the kind
-   of input. The analyzer itself does not.
-2. `ChainFact` carries `strength`, `reason`, `confidence`, `kind` and, for guards, `effect`
-   (`chain_fact.py`). Role facts take their confidence from `RoleEvidence`; other kinds carry
-   none. The score in FR-001 therefore reads confidence from role facts only.
-3. `ChainAnalysis.status` says whether the search saw every endpoint (spec 181, FR-016). It is
-   the input of the `incomplete_analysis` status.
-4. `stats.beta_ppf` gives the exact one-sided bound of FR-014 with no new code. `binom_cdf`
-   comes from spec 199.
-5. `result_builder.py` has 354 lines against a 400 budget; `gate.py` (468) and
-   `chain_analyzer.py` (1,655) are already over and are not touched.
+1. The scan analyses tiers at `result_builder.py:158` and again at `:166` when observations
+   were issued; the second result is the one reported. Flags are applied after it.
+2. The audit analyses per agent (`claude_code_audit.py:197`), copies chain evidence through an
+   allowlist (`:275` to `:298`) and merges the per-agent status at the end. A key that is not in
+   the allowlist never reaches the audit JSON.
+3. Scan SARIF copies the keys in `CHAIN_KEYS` (`sarif.py:276`), and `campaign_from_sarif`
+   rebuilds evidence from them (`sarif.py:630`).
+4. `ChainFact` carries `strength`, `reason`, `confidence`, `kind` and, for guards, `effect`.
+   Only role facts carry a confidence, and it is the proof's own value. No serialised fact
+   states that a guard is known to be absent or that an inventory on the path is complete;
+   `_flow_witness` writes known inventory entries only, and `ChainAnalysis.status` describes the
+   search.
+5. `stats.beta_ppf` gives the exact lower bound and rejects a zero shape, so c = 0 is handled
+   before the call. `binom_cdf` and `binom_sf` come from spec 199.
+6. `result_builder.py` has 354 lines against a 400 budget.
 
 ## Decisions
 
 | # | Question | Decision | Rejected | Why |
 |---|---|---|---|---|
-| D1 | The test statistic | Exact binomial on one seeded chain per component (both designs) | A binomial over chain rows (the issue text) | One wrong role makes every chain through the tool wrong at once, so rows are not independent and the row-level test certifies too often. SC-001 keeps the demonstration. |
-| D2 | What the certified precision is called | Cluster-balanced precision among sources that produce a flagged chain (Astra's name) | "The per-report share of false flags" (Fable) | A component can hold up to three systems, so the sampled quantity is per component, not per report. The name must match the sampling. |
-| D3 | The score | Lexicographic and table-free: demoted facts, weakest role confidence, guard indicator (Astra's shape, with the count of demoted facts from Fable's reason table) | Fitted fact-score and guard-factor tables (Fable); `2 × confidence + guard` with missing confidence as zero for every fact kind (Astra) | No fitted table to store or invalidate. Astra's rule alone gives most chains a zero, because only role facts carry a confidence (code fact 2). |
-| D4 | Error budget | Family-wide δ over the cells registered before calibration; unregistered cells get no test (Astra's family-wide control, restricted to registered cells) | δ per cell with a note (Fable); an equal split over all six tier and family cells (Astra) | Per-cell δ lets the chance of some wrong certificate grow with the number of cells. An equal split over cells that have no data wastes the budget of the one cell that has. |
-| D5 | The test split | Confirmation is required for a claim: exact lower bound at least 1 − α (Astra, and the issue's acceptance). Fable's contradiction test is the withdrawal rule, and `pending` is the state in between | Amending the acceptance so the test split only checks for contradiction (Fable) | The stronger standard for a public claim. Fable's power numbers stay in `plan.md` so the cost is visible: a true certificate can stay pending. |
-| D6 | Where the sequence starts | At the strictest level with enough components to reject, chosen from scores alone (Fable), then no skipping after a failure (Astra) | Starting at level 1 regardless (a literal reading of the issue), which stops at once when level 1 is sparse | The start depends on no label, so the family-wise error is unchanged. |
-| D7 | Gate options | None in this release: no `--flagged-only`, no `--precision-target` grid (Astra's compatibility position) | Both options with a refusal on uncertified cells (Fable) | No confirmed cell exists yet, so both would refuse on every input. A selectable grid also costs data (each target takes a share of δ). Open question 4. |
-| D8 | Operator calibration | Not in this release | `issued_by: operator` artifacts fitted from a wheel install (Fable) | The fit lives in `benchmarks/` (spec 198, D11). Every artifact is a file the operator passes; the digest in each report identifies it. |
-| D9 | Statuses | Astra's names plus `unpinned_model` (Fable) and the confirmation state | Fable's shorter list | `incomplete_analysis` and `unsupported_population` were missing from it. |
-| D10 | Filtered reports | The certificate describes the set before user filters; the block says so (Astra) | Unstated (Fable) | A suppressed or severity-filtered subset has a different precision. |
-| D11 | Where flags are applied | At the two report boundaries (Astra) | At the end of `analyze_tiers()` (Fable) | Code fact 1, and the analyzer's size. |
-| D12 | Measurements in reports | None while the hold stands (Astra) | n, errors, recall and flag rate in the block (Fable) | The brief's G-12 constraint. The level is an ordinal. |
-| D13 | Staleness | The code hash of spec 199 | A separate analysis-semantics hash | One hash already covers `ziran/application/knowledge_graph`. |
-| D14 | Method | Learn-then-Test, not conformal risk control (both) | Reusing spec 199's threshold rule | Precision is not monotone in the threshold. |
-| D15 | Possible tier | Not registered in stage 1 | α = 0.50 for possible chains (Fable) | No data plan supports a second cell yet; it can be registered later without code. |
+| D1 | The test statistic | Exact binomial on one seeded row per component (both designs) | A binomial over chain rows (the issue text) | One wrong role makes every chain through the tool wrong at once. |
+| D2 | The name of what is certified | Component-balanced precision among sources that produce a flagged row (Astra) | "The per-report share of false flags" (Fable) | A component can hold three systems; the name must match the sampling. Open question 1 asks the owner to accept the estimand. |
+| D3 | The score | Demoted-fact count, then the weakest serialised role confidence (review) | Fitted fact and guard tables (Fable); a guard indicator g (Astra's round 1, kept in the first merge); the calibrated role score of spec 199 (the first merge) | Code fact 4: guard and inventory coverage are not serialised, so g would be 0 everywhere or unreconstructable, and the calibrated score of an existing role is not in the report. The key must be recomputable from the report alone. |
+| D4 | Error budget | Family-wide over the cells registered before calibration (Astra, restricted to registered cells) | δ per cell (Fable); an equal split over all six cells (Astra, round 1) | Per-cell δ lets the chance of some wrong certificate grow; an equal split wastes the budget of the one cell with data. |
+| D5 | The test split | One confirmatory look on unseen components is required for a claim; the upper tail is a separate contradiction diagnostic; `untested`, `empty` and `pending` make no claim (Astra, and the issue's acceptance; transitions from the review) | Amending the acceptance to a contradiction check only (Fable) | The stronger standard for a public sentence. The reviewer asked to keep D5. |
+| D6 | Where the walk starts | At level 1, always; insufficient support there ends the walk (review) | Starting at the first level with enough components (Fable, kept in the first merge) | The reviewer's example shows the count-chosen start is invalid: the count reveals the error mix of the later level, and the chance of a false certificate is 0.1021 against a budget of 0.10. I recomputed it in this round. With the fixed start the same example gives 0.018. |
+| D7 | Gate options | None in this release (Astra) | `--flagged-only` and a target grid (Fable) | No confirmed cell exists yet. A default in `plan.md`. |
+| D8 | Which chains | Endpoint rows only, through one `row_identity` shared with spec 198 (review) | Every chain of the tier (the first merge) | Other kinds have no two-endpoint truth to be tested against. |
+| D9 | Statuses | Astra's names, plus `withdrawn` and four confirmation states | Fable's shorter list; `unpinned_model` (dropped with the model profile) | The transitions must be explicit. |
+| D10 | Filtered reports | The certificate describes the set before filters; the block says so (Astra) | Unstated (Fable) | A filtered subset has another precision. |
+| D11 | Where flags are applied | After the last analysis of a scan; after the audit's merge (review) | At the end of `analyze_tiers()` (Fable); after each per-agent analysis (the first merge) | Code facts 1 and 2. |
+| D12 | Measurements in reports | None while the hold stands; a whitelist (Astra) | n, errors and recall in the block (Fable) | The brief's G-12 constraint. |
+| D13 | Withdrawal scope | Per cell; other cells and the role part stand; superseded digests are listed in the lock | Blocking the whole artifact | Cells are separate registered tests. |
+| D14 | Method | Learn-then-Test, not conformal risk control (both) | Reusing spec 199's index | Precision is not monotone in the threshold. |
+| D15 | Possible tier | Not registered in stage 1 | α = 0.50 for possible chains (Fable) | No data plan supports a second cell. |
 
-Not settled between the designs: none. D5 is the choice most likely to be revisited: if the test
-split stays small, most certificates will read `pending`, and the owner may prefer Fable's
-weaker acceptance. The code supports either reading without change, since both tests are
-computed.
+Not settled between the designs: none. D5 remains the choice most likely to be revisited if the
+test split stays small.
+
+## Review response (round 2 review, Astra)
+
+| Finding | Outcome |
+|---|---|
+| B1 start of the walk | Applied: FR-011, FR-012, D6, SC-001, the example in T010. |
+| B3 joint statement (the 200 part) | Applied: the α_source + α_sink sentence is deleted; the 80% joint figure is stated below and in spec 199. |
+| B5 common observation (the 200 part) | Applied: FR-001, FR-002, FR-009, `row_identity`, T002, T004, T007. Incomplete items are excluded from fitting and confirmation. |
+| B6 score reconstruction | Applied: FR-003 to FR-006, D3. The guard indicator is dropped rather than defaulted to 0, since a constant adds nothing. Monotonicity is narrowed to FR-006. |
+| B7 confirmation and withdrawal | Applied: FR-016 to FR-020, the pending sentence, D13, T011. |
+| B10 report boundaries (the 200 part) | Applied: FR-022, the audit allowlist, `CHAIN_KEYS`, `ci` preservation, merged-status suppression, T006, T009. |
+| S3 artifact validity (the 200 part) | Applied: budget, separate population, plan section hash and validators on `FlagCalibration`; the lock is written by the release job, not edited (T014). |
+| S5 task order and budgets | Applied: the record-leak test precedes the report wiring (T005 before T009); exceptions and sizes (T017); private inputs and outputs named (T018, T019). |
+| S6 numerical and simulation acceptance | Applied: exact boundaries and enumeration, `binom_sf` for the tail, a declared tolerance, false certificates over all draws. |
+| N1 sizing | Applied: `plan.md` notes that each tested level needs its own count and that stage 1 may read `insufficient_support`. |
+| N2 owner decisions | Applied: two questions remain (the estimand; what stage 2 is sized for, including the shared-budget option); the rest moved to `plan.md`. |
+
+Partly rejected, with the reason:
+
+- B6 offers serialising a dedicated score input for existing roles on the opted-in path.
+  Rejected for this release in favour of its other option, the serialised confidences alone:
+  it needs a new evidence key and has no consumer until a profile produces better scores.
 
 ## The joint statement
 
-Typing (spec 199) and flags are separate claims with separate registered budgets. Both hold
-together with confidence at least 1 − δ_typing − δ_flags, by the union bound. They are not
-multiplied, role coverage is not chain recall, and chain precision says nothing about chains
-that were not found. A chain whose two end roles are calibrated can be lost to typing with
-probability at most α_source + α_sink, and only for tools inside the typing population.
+Typing (spec 199) and flags are separate claims with separate registered budgets. At the
+defaults (0.10 each) both hold together with confidence at least 80%, by the union bound. They
+are not multiplied. Role coverage is not chain recall, and chain precision says nothing about
+chains that were not found. No statement is made about the roles of the tools at the ends of a
+reported chain: tools selected by appearing in a chain are not a random draw of holders.
 
 ## Left out on purpose
 
-Hoeffding-Bentkus or betting p-values that use every chain of a component (2101.02703,
-2010.09686), a joint test over role thresholds and flag levels on one split (2210.07913),
-false-discovery-rate control per batch (2210.01408, 2405.10301), a bounded cluster-level ratio
-procedure for a pooled guarantee, risk allocation across releases, and the two gate options of
-D7.
+Hoeffding-Bentkus or betting p-values that use every row of a component (2101.02703,
+2010.09686), a joint test over role thresholds and flag levels (2210.07913),
+false-discovery-rate control per batch (2210.01408, 2405.10301), a pooled guarantee by a bounded
+cluster-level ratio, risk allocation across releases, serialised guard coverage, flags for
+cycles and trifecta rows, and the two gate options of D7.
 
 ## Sources
 
 - Angelopoulos, Bates, Candès, Jordan, Lei. Learn then Test: Calibrating Predictive Algorithms
   to Achieve Risk Control. arXiv 2110.01052. Record checked. Fixed-sequence testing is
-  described from memory of the paper by both designers.
+  described from memory of the paper by both designers; the reviewer's point that its proof
+  bounds rejection of a fixed first true null is what D6 now follows.
 - Bates, Angelopoulos, Lei, Malik, Jordan. Distribution-Free, Risk-Controlling Prediction Sets.
   arXiv 2101.02703. Record checked.
 - Angelopoulos, Bates, Fisch, Lei, Schuster. Conformal Risk Control. arXiv 2208.02814. Record
   checked.
 - Aldirawi, Li, Guo. Conformal Risk Control under Non-Monotone Losses: Theory and Finite-Sample
-  Guarantees. arXiv 2604.01502. Record checked in round 2 (title, authors, 2 April 2026); the
-  two round 1 designs gave different titles and Fable's was right. Abstract only for content.
+  Guarantees. arXiv 2604.01502. Record checked in round 2 (title, authors, 2 April 2026).
+  Abstract only for content.
 - Angelopoulos. Conformal Risk Control for Non-Monotonic Losses. arXiv 2602.20151. Record
   checked in round 1; abstract only.
 - Laufer-Goldshtein, Fisch, Barzilay, Jaakkola. Efficiently Controlling Multiple Risks with
@@ -80,20 +106,17 @@ D7.
   2010.09686. Record checked.
 - Jin, Candès. Selection by Prediction with Conformal p-values. arXiv 2210.01408. Gui, Jin,
   Ren. Conformal Alignment. arXiv 2405.10301. Records checked.
-- Fisch, Schuster, Jaakkola, Barzilay. Conformal Prediction Sets with Limited False Positives.
-  arXiv 2202.07650. Record checked.
+- Dwork et al. Generalization in Adaptive Data Analysis and Holdout Reuse. arXiv 1506.02629.
+  Record checked. Why a look is single and logged.
 - Lee, Barber, Willett. Distribution-free inference with hierarchical data. arXiv 2306.06342.
   Record checked; abstract only.
-- Miller. Adding Error Bars to Evals. arXiv 2411.00640. Record checked; the clustered
-  standard-error figure is unverified here (see spec 198).
 - Liu. Evaluating System One Models for Agent Security Decisions. arXiv 2609.33401. Record
   checked. The issue's sentence that 1% limits cannot be tested with few positives is not in
-  the abstract: unverified. The counts in `plan.md` show the same thing by calculation.
+  the abstract: unverified. The counts in `plan.md` show the same by calculation.
 - Bista et al. ConformalGuard. arXiv 2610.14365. Abstract only.
 - Zha, Li, Tian, Wang. SCAN-MCP. arXiv 2611.36552. Reports sampled precision with a bootstrap
-  interval (124 of 150 confirmed), read by Fable in round 1. The statement that no comparable
-  tool states a distribution-free bound rests on abstracts and needs a fuller check before it
-  is used in public: unverified.
+  interval, read by Fable in round 1. That no comparable tool states a distribution-free bound
+  rests on abstracts: unverified, and not to be used in public without a fuller check.
 
-All counts in this spec are calculations. No benchmark was run and no measurement is recorded
-here.
+All counts and probabilities in this spec are calculations. No benchmark was run and no
+measurement is recorded here.

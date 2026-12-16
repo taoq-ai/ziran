@@ -2,35 +2,41 @@
 
 **Feature Branch**: `feat/200-ltt-flag-threshold`
 **Created**: 2026-12-16
-**Status**: Draft
-**Input**: issue #667; design rounds 1 (Fable 5.2 and Astra 6.3, independent) and 2 (this merge).
-Builds on spec 198 (the `cal_flags` and `test` splits) and spec 199 (the artifact and the role
-scores). Decisions and rejected alternatives are in [research.md](research.md).
+**Status**: Draft, revised after the round 2 review
+**Input**: issue #667; design rounds 1 (Fable 5.2 and Astra 6.3, independent) and 2 (the merge),
+then Astra's review of the merge. Builds on spec 198 (the shared rows, `cal_flags`, `test`, the
+look ledger) and spec 199 (the artifact, the input family, `binom_cdf`). Decisions, rejected
+alternatives and the review response are in [research.md](research.md).
 
 ## The item in my words
 
-1. Each chain gets a deterministic flag score from its own evidence. The score orders chains
-   inside a tier; it changes neither the tier nor the chain.
-2. Per registered cell (a tier and an input family), a fixed sequence of exact tests on the
-   `cal_flags` split walks the score levels from strict to loose and keeps the loosest level
-   whose flagged chains are certified to be at least 1 − α precise, with a family-wide chance of
-   a wrong certificate of at most δ.
-3. The precision that is certified is cluster-balanced: pick a source cluster that has a flagged
-   chain, pick one of its flagged chains at random, and it is real with probability at least
-   1 − α. Pooled chain precision is printed beside it as a description.
-4. A certificate becomes a claim only after the untouched test split confirms it. A test split
-   that contradicts it withdraws it.
+1. Each eligible chain gets a deterministic flag score, read only from the facts its report
+   already serialises. The score orders chains inside a tier. It changes neither the tier nor
+   the chain.
+2. Per registered cell (a tier, an input family and a mode), a fixed sequence of exact tests on
+   `cal_flags` walks a ladder of score levels that was frozen on dev, from its first level
+   toward looser ones, and keeps the last level certified before the first failure.
+3. What is certified is component-balanced precision: pick a source component that has a
+   flagged row, pick one of its flagged rows at random, and it is real with probability at
+   least 1 − α. Pooled precision is printed beside it as a description.
+4. A certificate is worded as a claim only after one look at untouched test components confirms
+   it. A look that contradicts it withdraws the cell.
 5. When the data cannot support a certificate the cell says so with a named status, reporting
    stays as today, and nothing reads as a clean result.
-6. A flag is one more field on a chain and one block in the report. No chain is dropped, and
-   no default output or exit code changes.
+6. A flag is one more field on a chain and one part of the calibration block. No chain is
+   dropped, the gate ignores flags, and no default output or exit code changes.
 
 ## What develop already does (the gap)
 
-- Whether a chain is evidenced or possible follows the deterministic evidence rule
-  (`fact_strength`). Inside a tier every chain is reported alike.
-- `DangerousChain.risk_score` ranks by severity and graph position. It says nothing about how
-  likely the chain is real.
+- Inside a tier every chain is reported alike. `risk_score` ranks by severity and graph
+  position and says nothing about how likely a chain is real.
+- Role facts carry a serialised `confidence`. Other fact kinds carry none. No serialised fact
+  says that a guard is known to be absent or that an inventory on the path is complete:
+  `ChainAnalysis.status` describes the search, not guard coverage.
+- The scan analyses tiers at `result_builder.py:158` and may analyse again at `:166` after
+  observations. The audit analyses per agent (`claude_code_audit.py:197`), filters chain
+  evidence through an allowlist (`:275` to `:298`) and merges the status at the end.
+- Scan SARIF copies only the keys in `CHAIN_KEYS` (`sarif.py:276`).
 - ziran states no precision for its chain findings.
 
 ## User stories
@@ -39,163 +45,193 @@ scores). Decisions and rejected alternatives are in [research.md](research.md).
 level or a named reason why there is none, with recall and yield at every level in the private
 record.
 
-**US2, user with an artifact (P2).** My report marks which chains are flagged and states, in
-one sentence with its population, what was certified and whether the test split confirmed it.
+**US2, user with an artifact (P2).** My report marks which eligible chains are flagged and says
+in one sentence what was certified, for which population, and whether it was confirmed.
 
-**US3, release owner (P1).** Each release candidate is re-checked: stale hashes fail, the fixed
-level is re-scored on the test split, and a contradicted certificate is withdrawn.
+**US3, release owner (P1).** Each release candidate is re-checked in one coordinated job: stale
+bindings fail, the frozen level gets its single look at test components, and a contradicted
+cell is withdrawn.
 
 ## Requirements
 
+### Eligible rows
+
+- **FR-001** Flags apply to endpoint rows only: chains with a source, a sink and a policy, as
+  spec 198 defines them (its FR-020 to FR-022). One function, `row_identity(chain)`, returns the
+  chain-side identity (owner pair, first tool, last tool, policy) or none; spec 198's
+  `scoring_rows` calls the same function, so sampling, matching, reporting and runtime flags use
+  one identity. Cycles, single-tool findings, trifecta rows, transport-only paths and inventory
+  groups get no flag and are named as not covered.
+- **FR-002** Chains that share an identity in one report get one level, that of the
+  representative (the first in the analysis's order). In fitting and confirmation each identity
+  is one row.
+
 ### The score
 
-- **FR-001** The flag score of a chain is read from its chosen witness: d, the number of
-  possible-strength facts (0 in the evidenced tier); c, the smallest confidence among its role
-  facts, using the calibrated score of spec 199 where a role calibration applies and 0 for a
-  role fact with no confidence; g, 1 when every inventory on the path is complete and no
-  restricting or attenuating guard fact applies, else 0. Unknown guard information is 0, never
-  a confirmed absence.
-- **FR-002** Chains are ordered inside a tier by fewer d, then larger c, then larger g. Severity
-  and `risk_score` are not part of the score.
-- **FR-003** A ladder of at most eight nested levels is frozen on dev and registered in
-  `benchmarks/static/calibration_plan.json` before `cal_flags` labels are read. Level 1 is the
-  strictest. When the order shows no discrimination on dev the ladder has one level that holds
-  every chain of the tier.
-- **FR-004** The score is a pure function of the chain's serialised evidence. The same chain
-  JSON gives the same level on any machine. A supplier-side fact can raise c and never lowers
-  the level a chain would have without it.
+- **FR-003** The flag key of a row is read from the serialised `evidence.facts` of its
+  representative chain and from nothing else: d, the number of facts with strength `possible`;
+  c, the smallest `confidence` over facts of kind `role`, with a missing confidence read as 0
+  and a chain with no role fact read as 0. Facts of kind `leg` are not read. Severity,
+  `risk_score` and guard or inventory coverage are not part of the key.
+- **FR-004** A level is a pair (max_demoted, min_confidence). A row meets it when d is below
+  max_demoted, or d equals max_demoted and c is at least min_confidence. Equality meets the
+  level. A row that meets no level has the level number one past the last.
+- **FR-005** A ladder is at most eight strictly nested levels per tier, frozen on dev and
+  registered in the `flags` section of the plan before `cal_flags` labels are read. Level 1 is
+  where the walk starts. With no discrimination on dev the ladder is one level that every
+  eligible row meets, which is also the default.
+- **FR-006** The key is a pure function of the serialised facts: the level computed offline
+  from a row equals the level computed in a scan and in an audit of the same input. No
+  monotonicity in supplier evidence is claimed beyond this: the key reads only the chosen
+  witness, so evidence that is not chosen does not move it.
 
 ### Cells and budget
 
-- **FR-005** A cell is a tier (`evidenced`, `possible`) with an input family
-  (`static_definition`, `in_process`, `black_box`) and an analysis mode (default or typed). The
-  plan registers each cell that is to be tested with its α and its share δ_j of the flag budget
-  δ. The shares sum to at most δ. A cell that is not registered gets no test and reads
-  `unsupported_population`. Tiers and families are never pooled to reach a sample size.
-- **FR-006** Defaults: flag budget δ = 0.10 per release experiment. Stage 1 registers one cell:
-  evidenced, `static_definition`, default mode, α = 0.10, δ_j = 0.10. A 0.05 target is
-  registered once that cell holds about 190 flagged calibration clusters (spec 198, `plan.md`).
+- **FR-007** A cell is a tier, an input family (spec 199, FR-019) and a mode. The plan registers
+  each cell to be tested with its α and its share δ_j of the flag budget. The shares sum to at
+  most the budget, which the artifact carries and validates. A cell that is not registered gets
+  no test and reads `unsupported_population`. Tiers, families and modes are never pooled.
+- **FR-008** Stage 1 registers one cell: evidenced, `static_definition`, default mode,
+  α = 0.10, δ_j = 0.10 (the whole default flag budget of 0.10).
 
 ### The test
 
-- **FR-007** The independent unit is the component of spec 198. Before labels are read, each
-  scoped chain row gets a priority `sha256(seed, item id, chain key)`. At level j, each
-  component with at least one chain at or above the level contributes the one with the smallest
-  priority. n_j is the number of such components and e_j the number of contributed chains that
-  are false. An `unresolved` chain counts as false.
-- **FR-008** The p-value for the null "the cluster-balanced error at level j is at least α" is
-  `binom_cdf(e_j, n_j, α)`, exact.
-- **FR-009** The sequence starts at the strictest level whose n_j reaches the smallest count
-  that can reject, `ceil(ln δ_j / ln(1 − α))`. That start depends on scores only. From there
-  the levels are tested in order toward looser ones; a level is certified when its p-value is
-  at most δ_j; the walk stops at the first level that is not, and no later level is tried. The
-  cell's threshold is the last certified level.
-- **FR-010** The flag levels are fitted on `cal_flags` with the role part of the artifact
-  already fixed, and never on a component that is in `cal_roles`.
-- **FR-011** For every level of the ladder the private record holds n_j, e_j, the recall with
-  its Wilson interval and component bootstrap interval, the share of chains flagged and the
-  pooled chain precision with a component bootstrap interval. These are descriptions. No
-  interval picked after the walk is shown as a bound.
+- **FR-009** The independent unit is the component of spec 198. Items with an incomplete
+  analysis are excluded from fitting and from confirmation, as incomplete runs get no flag at
+  runtime. Before labels are read each row identity gets a priority `sha256(seed, identity)`.
+  At level j each component with at least one eligible row meeting the level contributes the
+  one with the smallest priority. n_j counts those components and e_j the contributed rows that
+  are not positive; an unresolved or ambiguous row counts as an error.
+- **FR-010** The p-value for the null "the component-balanced error at level j is at least α"
+  is `binom_cdf(e_j, n_j, α)`.
+- **FR-011** The walk starts at level 1, always. When n_1 is below
+  `ceil(ln δ_j / ln(1 − α))`, including 0, the cell is `insufficient_support` and nothing later
+  is tried. Otherwise levels are tested in ladder order; a level is certified when its p-value
+  is at most δ_j; the walk stops at the first level that is not; no level is skipped on counts
+  or for any other reason. The cell's threshold is the last level certified before the stop.
+- **FR-012** With a fixed order, a valid test at each level and registered shares, the chance
+  that any registered cell certifies a level whose true error is at least α is at most the flag
+  budget, whatever the dependence between levels and cells.
+- **FR-013** For every level the private record holds n_j, e_j, the p-value, recall under the
+  formulas of spec 198 with a component bootstrap interval, the share of eligible rows flagged
+  and pooled precision with a component bootstrap interval. These are descriptions.
 
 ### Statuses
 
-- **FR-012** Each registered cell has exactly one status: `certified`; `insufficient_support`
-  (no level reaches the starting count); `no_threshold_passed` (the first tested level failed);
-  `stale_calibration`; `unpinned_model`; `unsupported_population`; `incomplete_analysis` (this
-  run's chain analysis is incomplete, so the certificate does not describe it); `disabled`. Only
-  `certified` flags chains. Every other status leaves reporting as today and prints its reason.
-- **FR-013** No point estimate stands in for a bound and no bound is borrowed from another cell.
+- **FR-014** Each registered cell has one status: `certified`; `insufficient_support`;
+  `no_threshold_passed` (level 1 had support and failed); `withdrawn` (a look contradicted it);
+  `stale_calibration`; `unsupported_population`; `incomplete_analysis` (this run's merged chain
+  analysis is incomplete, so no chain of the run is flagged); `disabled`. Only `certified` flags
+  chains.
+- **FR-015** No point estimate stands in for a bound, and no bound is borrowed from another
+  cell.
 
-### Confirmation and release check
+### Confirmation and release
 
-- **FR-014** The certified level is applied once to the untouched test split with fresh
-  randomness. With c correct among n contributed chains, the exact lower bound is
-  `beta_ppf(δ_j, c, n − c + 1)`, 0 when c is 0 and null when n is 0. The certificate is
-  `confirmed` when the bound is at least 1 − α. It is `contradicted`, and withdrawn, when
-  P(Bin(n, α) ≥ n − c) is below 0.05. Otherwise it stays `pending`.
-- **FR-015** Only a `confirmed` certificate may be worded as a precision claim. A `pending` one
-  flags chains and says that confirmation is pending. A failed or contradicted test never
-  starts a new threshold search on the same test data (spec 198, FR-017).
-- **FR-016** Per release candidate the release job: fails with `stale-calibration` when the
-  lock's code hash, prompt hash or model differs from the code and no new artifact was issued;
-  refits roles then flags on the calibration splits when the code hash changed; re-scores the
-  fixed level on the test split; and reports `unconfirmed` or `contradicted` when FR-014 says
-  so. Each release experiment has its own δ. Nothing is claimed across releases.
+- **FR-016** Code, role part, ladder, certified level, target, share and sampling seed are
+  frozen and bound in the artifact before any test component is read. Each certified cell then
+  gets one confirmatory look at test components that no earlier experiment has read, with
+  priorities drawn from a seed that was registered before the look and is not the calibration
+  seed. The look is appended to the ledger of spec 198.
+- **FR-017** Outcome of the look, with n contributed rows and c positive, the empty case
+  checked first:
+
+  | Case | Confirmation | Status |
+  |---|---|---|
+  | no look yet | `untested` | `certified` |
+  | n = 0 | `empty` | `certified` |
+  | `beta_ppf(δ_j, c, n − c + 1)` is at least 1 − α (taken as 0 when c = 0) | `confirmed` | `certified` |
+  | else `binom_sf(n − c, n, α)` is below 0.05 | none | `withdrawn` |
+  | else | `pending` | `certified` |
+
+  Failing to contradict is not confirmation. The 0.05 contradiction check is a per-cell
+  diagnostic outside the budget.
+- **FR-018** Only `confirmed` may be worded as a precision claim. `untested`, `empty` and
+  `pending` show flags with the sentence "Flags shown. Independent confirmation pending. No
+  precision claim." A withdrawn cell shows no flags. Cells are independent: a withdrawal does
+  not block other cells or the role part.
+- **FR-019** An identical rerun (same artifact digest and test components) returns the ledger's
+  cached outcome. After any change informed by a look, a new experiment uses unseen test
+  components, and fresh calibration components when the feedback informed tuning. Without them
+  the result is descriptive and no confirmation state changes.
+- **FR-020** The release job runs in the order of spec 198's contract, writes the final lock
+  after the look, and lists the digests of superseded and withdrawn artifacts in the lock, so
+  `check_lock --artifact` rejects a copy issued earlier. Each release experiment has its own
+  budget. Nothing is claimed across releases.
 
 ### Output
 
-- **FR-017** In a `certified` cell every chain of the tier gets
-  `evidence.flag = {"level": n, "flagged": bool}`. In any other status no chain gets the field.
-- **FR-018** The `calibration` block of spec 199 gains `flags`: per tier the family, mode,
-  status, α, δ_j, the certified level and the confirmation state. `ziran audit --format json`
-  and the scan JSON carry it with the artifact digest and data version, which is the
-  calibration version of the issue's acceptance. SARIF run properties carry the block and each
-  chain result its level. The block is written for an empty result too.
-- **FR-019** The block holds no count, rate, interval or bound while the G-12 hold stands. The
-  level is an ordinal.
-- **FR-020** The certificate describes the full set of flagged chains before any user filter.
-  When a severity filter, suppression or baseline removed chains, the block says
-  `scope: before_filters` and the text line says the bound does not transfer to the subset.
-- **FR-021** The text report prints one sentence per registered tier when an artifact is given.
-  Certified and confirmed: the target, the confidence, the population, that precision is
-  cluster-balanced, and that real means reviewer-confirmed reachable and not a demonstrated
-  exploit. Other statuses: the status and its reason. It also prints that a report with no
-  flagged chain says nothing about missed chains.
-- **FR-022** The gate ignores flags. `--tier` and every exit code behave as today.
+- **FR-021** In a `certified` cell each eligible chain of the tier gets
+  `evidence.flag = {"level": n, "flagged": bool}`. No other chain gets the field.
+- **FR-022** Scan: flags are applied once, after the last `analyze_tiers()` of the result
+  builder. Audit: after the per-agent results are merged; `flag` joins the audit's evidence
+  allowlist, and a merged status that is incomplete suppresses flags for the whole run. Scan
+  SARIF: `flag` joins `CHAIN_KEYS`. `ziran ci` preserves flags and the block and adds none.
+- **FR-023** The `calibration` block of spec 199 gains `flags`: its own status and population
+  sentence, the plan section hash, and per tier the family, mode, status, α, δ_j, level and
+  confirmation. With the artifact digest and data version already in the block, this is the
+  calibration version of the issue's acceptance. It is written for an empty result too. It is
+  built from a whitelist and holds no count, rate, interval or bound while the G-12 hold stands.
+- **FR-024** The certificate describes the eligible flagged rows before any user filter. When a
+  severity filter, suppression or baseline removed chains, the block says
+  `scope: before_filters` and the text says the bound does not transfer to the subset.
+- **FR-025** The text report prints one sentence per registered tier when an artifact is given
+  (`contracts/report.md`), and that a report with no flagged chain says nothing about missed
+  chains.
+- **FR-026** The gate ignores flags. `--tier`, baselines, suppression and every exit code
+  behave as today.
 
 ## Success criteria
 
-- **SC-001** In a seeded simulation of 5,000 draws on clustered nulls, the fixed sequence
-  certifies a level whose true error is at least α in at most a δ_j share of draws. On the same
-  data a binomial over chain rows exceeds δ_j, and the test keeps that as the recorded reason
-  for the cluster design.
-- **SC-002** A later level that would pass after an earlier failure is never certified.
-- **SC-003** Audit JSON and scan JSON record the artifact digest and data version.
-- **SC-004** A changed prompt hash without a new artifact fails the release check.
+- **SC-001** On the reviewer's two-level example (38 components, α = δ_j = 0.10, both levels
+  unsafe) the exact chance that the walk of FR-011 certifies anything is at most 0.10, and the
+  variant that picks its start from counts gives 0.1021; the test keeps both numbers.
+- **SC-002** A later level that would pass after an earlier failure is never certified, and an
+  empty or sparse first level ends the walk.
+- **SC-003** Audit JSON and scan JSON record the artifact digest, data version and the flags
+  part of the block.
+- **SC-004** A changed plan, code or artifact fails the release check (spec 199, SC-004).
 - **SC-005** Without `--calibration`, output and exit codes are byte-identical to today's.
-- **SC-006** On the test split, each cell worded as a claim has a lower bound of at least 1 − α
-  (the issue's acceptance, kept as written).
+- **SC-006** On test components, each cell worded as a claim has a lower bound of at least
+  1 − α (the issue's acceptance, kept as written).
+- **SC-007** Levels computed offline from dev rows equal the levels in the scan and audit JSON
+  of the same inputs.
 
 ## Breaking
 
-Nothing by default. With an artifact, chains in a certified cell gain `evidence.flag` and the
-`calibration` block gains `flags`: additive fields in JSON and SARIF. No gate input changes.
-Migration note: `docs/migration/chain-tiers.md` gains a section naming the two fields.
+Nothing by default. With an artifact, eligible chains in a certified cell gain `evidence.flag`
+and the block gains `flags`: additive fields in JSON and SARIF, including the audit's evidence
+allowlist and the scan's SARIF chain keys. No gate input changes. Migration note:
+`docs/migration/chain-tiers.md` gains a section naming the two fields.
 
 ## Assumptions
 
 - The binomial test needs components drawn independently from the stated population with the
-  same selection rule. A curated challenge set does not meet that, and results on one are
-  descriptions.
+  same selection rule. Challenge items do not meet that, and results on them are descriptions.
 - Precision depends on the share of benign systems in the population. The statement holds for
   the calibration population and is not extended to another deployment.
-- Precision is not safety. Recall is measured on the test split and is not guaranteed.
+- Precision is not safety. Recall is measured and is not guaranteed.
+- At stage 1 sizes the first cell is expected to read `insufficient_support` (spec 198,
+  `plan.md`).
 
 ## Open questions for the owner
 
-One-way decisions only.
+Irreversible wording and expensive collection only. Reversible defaults are in `plan.md`.
 
-1. Which precision does ziran state? Cluster-balanced precision among sources that produce a
-   flagged chain (both designs), or pooled chain precision (the issue text). The sampling
-   design and the wording of every later claim follow from it. Recommendation:
-   cluster-balanced as the guarantee, pooled as a description with a cluster interval.
-2. What is the first cell and target? Recommendation: evidenced chains of static definitions in
-   default mode, 90% at 90% confidence, internal only. No 95% target until about 190 flagged
-   calibration clusters exist in that cell, and no possible-tier cell in stage 1.
-3. The error budget, for this spec and spec 199. Recommendation: one registered budget per
-   claim and per release experiment, 0.10 for typing split over the four roles and 0.10 for
-   flags split over the registered cells only, fixed in the plan before calibration labels are
-   read; move both to 0.05 at stage 2. At α = 0.10 a single cell needs at least 22 flagged
-   clusters at 0.10 and 29 at 0.05; six cells sharing 0.05 need 46 each.
-4. May calibration change a default or a gate decision? Recommendation: not in this release. A
-   flag marks; `--flagged-only` and a selectable precision target wait until one cell is
-   confirmed, and arrive with a migration plan because they change what a gate counts.
+1. The estimand. The issue asks for a precision bound over chains. Both designs certify
+   component-balanced precision among sources that produce a flagged row, because chains of one
+   source fail together, and report pooled precision as a description. This changes what the
+   issue's sentence means, it fixes the sampling design before collection, and every later
+   published sentence follows from it. Recommendation: accept the component-balanced estimand
+   explicitly before any private item is collected.
+2. What the stage 2 collection is sized for. Recommendation: one cell (evidenced, static
+   definitions, default mode) at 90% with separate budgets of 0.10 for typing and 0.10 for
+   flags, about 170 components each in `cal_flags` and `test` (spec 198, `plan.md`). Separate
+   budgets give 80% simultaneous confidence for the two claims. If 90% simultaneous confidence
+   is wanted, say so before collection: a shared allocation (0.05 each) raises the starting
+   count of the cell from 22 to 29 flagged components and of each role from 72 to 86 providers.
 
-Settled by the merge and dropped:
-
-- Whether the test split must re-certify (Fable proposed amending the issue's acceptance): it
-  must, for a claim (FR-014, FR-015). The contradiction check is kept as the withdrawal rule.
-  See research.md, D5.
-- Whether δ is per cell or family-wide: family-wide over registered cells (research.md, D4).
-  The number is question 3.
-- Whether the hold covers reported bounds: yes (FR-019).
+Moved to `plan.md` as reversible defaults: the first cell and its target, and that flags stay
+out of gates and defaults (`--flagged-only` and a selectable target are deferred). Settled and
+dropped: whether the test split must confirm (yes, research.md D5); whether δ is per cell or
+family-wide (family-wide over registered cells, D4); whether the hold covers bounds (yes).

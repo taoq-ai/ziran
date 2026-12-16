@@ -1,68 +1,87 @@
 # Data model: spec 200
 
 Extends `ziran/domain/entities/calibration.py` of spec 199. Frozen Pydantic models,
-`extra="forbid"`; new fields are optional and omitted when unset.
+`extra="forbid"`; optional fields are excluded from dumps when absent (`exclude_if`).
 
 ```python
 Tier = Literal["evidenced", "possible"]
-Family = Literal["static_definition", "in_process", "black_box"]
 FlagStatus = Literal[
-    "certified", "insufficient_support", "no_threshold_passed", "stale_calibration",
-    "unpinned_model", "unsupported_population", "incomplete_analysis", "disabled",
+    "certified", "insufficient_support", "no_threshold_passed", "withdrawn",
+    "stale_calibration", "unsupported_population", "incomplete_analysis", "disabled",
 ]
-Confirmation = Literal["pending", "confirmed"]     # a contradicted certificate is never issued
+Confirmation = Literal["untested", "empty", "pending", "confirmed"]
 
-class Level(BaseModel):          # a chain is at or above the level when its key is >= this one
-    max_demoted: int             # d at most
-    min_confidence: float        # then c at least
-    min_guard: Literal[0, 1]     # then g at least
+class Level(BaseModel):
+    max_demoted: int             # >= 0
+    min_confidence: float        # in [0, 1]
 
 class FlagCell(BaseModel):
     tier: Tier
     family: Family
     typed: bool = False
-    alpha: float
-    delta: float                 # this cell's share of the flag budget
+    alpha: float                 # in (0, 1)
+    delta: float                 # in (0, 1); this cell's share
     status: FlagStatus
-    level: int | None = None     # 1 = strictest; None unless certified
-    confirmation: Confirmation | None = None
+    level: int | None = None                 # 1-based; required iff certified
+    confirmation: Confirmation | None = None # required iff certified
 
 class FlagCalibration(BaseModel):
-    ladders: dict[Tier, tuple[Level, ...]]     # at most eight per tier, strict to loose
-    cells: tuple[FlagCell, ...]                # registered cells only
-    seed: int
+    population: str              # the flag population sentence
+    plan_sha256: str             # hash of the plan's flags section
+    budget: float                # registered flag budget
+    seed: int                    # calibration priorities
+    test_seed: int               # confirmation priorities; registered before the look
+    ladders: dict[Tier, tuple[Level, ...]]   # 1 to 8 per tier, strictly nested
+    cells: tuple[FlagCell, ...]  # registered cells only
 
 # CalibrationArtifact gains:   flags: FlagCalibration | None = None
-# CalibrationBlock gains:      flags: dict[Tier, dict[str, Any]] = {}
+# CalibrationBlock gains:      flags: dict[str, Any] | None = None
 #                              scope: Literal["before_filters"] | None = None
 ```
 
-## The key and the level
+Validators: cell shares sum to at most `budget`; one cell per (tier, family, typed); `level` and
+`confirmation` are present exactly when the status is `certified`, and the level indexes the
+tier's ladder; each ladder is strictly nested, meaning every level's pair is strictly below the
+previous one in the order of the next section; all numbers are finite and in range; `test_seed`
+differs from `seed`.
 
-| Value | Rule |
+## Identity, key and level (`ziran/application/knowledge_graph/chain_flag.py`)
+
+| Function | Rule |
 |---|---|
-| `flag_key(chain)` | `(-d, c, g)` from `chain.evidence["facts"]`: d counts facts with `strength == "possible"`; c is the smallest `confidence` over facts of kind `role` or `leg` (0 for a missing one, 1.0 when the chain has no such fact); g is 1 when `chain_analysis` is complete for the owning inventories and no fact of kind `guard` has effect `restricts` or `attenuates` |
-| order | tuple order on `(-d, c, g)`; larger is stronger |
-| `flag_level(key, ladder)` | the smallest level number whose bound the key meets, or `len(ladder) + 1` when it meets none |
+| `row_identity(chain)` | `(source owner, sink owner, tools[0], tools[-1], policy)` for a chain or its JSON; owners from `evidence.scope` decoded as `chain_key` decodes it, else `evidence.agent` twice, else empty strings; `None` when the chain has no `evidence.policy`, has fewer than two tools, is a cycle, or its type is `incomplete_inventory`, a trifecta type or a single-tool finding |
+| `flag_key(facts)` | `(-d, c)`: d counts facts with `strength == "possible"`; c is the smallest `confidence` over facts with `kind == "role"`, a missing value read as 0.0; 0.0 when there is no role fact; `leg` facts are ignored |
+| order | tuple order on `(-d, c)`; larger is stronger |
+| meets | `flag_key >= (-level.max_demoted, level.min_confidence)`; equality meets |
+| `flag_level(key, ladder)` | the smallest 1-based level the key meets; `len(ladder) + 1` when it meets none |
 | flagged | `flag_level <= cell.level` |
+| `apply_flags(chains, part, family, typed, complete)` | works on chain evidence dicts; writes `flag` on eligible chains of a certified cell; chains sharing a `row_identity` take the representative's level; returns the per-tier statuses, all `incomplete_analysis` when `complete` is false |
 
-`chain.evidence.flag` is `{"level": int, "flagged": bool}` and is written only in a certified
-cell. It is not part of `chain_key`, of a baseline fingerprint or of the gate's inputs.
+`benchmarks/static/rows.py` (spec 198) calls `row_identity` for the chain side and maps tools to
+binding ids. `evidence.flag` is not part of `chain_key`, of a baseline fingerprint or of the
+gate's inputs.
 
 ## Private record (in the artifact's `record`, never in a report)
 
-Per cell and level: `n`, `e`, `p_value`, `recall` with Wilson and component bootstrap intervals,
-`flag_share`, `pooled_precision` with a component bootstrap interval. Per cell: the test split's
-`n`, `c`, the lower bound, the contradiction tail and the number of earlier looks at the test
-split.
+Per cell and level: `n`, `e`, `p_value`, the recall figures of spec 198 with a component
+bootstrap interval, `flag_share`, `pooled_precision` with a component bootstrap interval. Per
+cell: the look's `n`, `c`, the lower bound, the contradiction tail, and the ledger entry id.
 
-## Plan file additions (`benchmarks/static/calibration_plan.json`)
+## Plan, `flags` section (`benchmarks/static/calibration_plan.json`)
 
 ```json
-{"flags": {"budget": 0.10, "seed": 200,
+{"flags": {"budget": 0.10, "seed": 200, "test_seed": 201,
+           "population": "endpoint rows of Claude Code definitions in frame systems-1",
            "cells": [{"tier": "evidenced", "family": "static_definition", "typed": false,
                       "alpha": 0.10, "delta": 0.10}],
-           "ladders": {"evidenced": [{"max_demoted": 0, "min_confidence": 1.0, "min_guard": 1}]}}}
+           "ladders": {"evidenced": [{"max_demoted": 0, "min_confidence": 0.0}]}}}
 ```
 
-The ladder shown is a placeholder for the shape. The real one is frozen on dev in task T013.
+The ladder shown is the default single level that every eligible evidenced row meets. A finer
+one is frozen on dev in task T014. The section is hashed on its own, so registering it does not
+change the `typing` section's hash.
+
+## Lock additions (`benchmarks/static/calibration.lock`)
+
+`flags_plan_sha256`, and `withdrawn`: the digests of superseded and withdrawn artifacts
+(FR-020).
