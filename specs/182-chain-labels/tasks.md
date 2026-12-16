@@ -170,13 +170,11 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 8: benchmark
 
-- [ ] T026 [P] Unit test for this spec's benchmark line on synthetic labels: removed, demoted and
+- [x] T026 [P] Unit test for this spec's benchmark line on synthetic labels: removed, demoted and
   added counts; evidenced flows per label row; a legacy pair mapped to a policy through the
   pattern classification; a truncated run refused. Run red.
-  Status: Not done.
-- [ ] T027 Extend `benchmarks/chain_flows.py`; output under `ziran_results/chain_flows/`. T026
+- [x] T027 Extend `benchmarks/chain_flows.py`; output under `ziran_results/chain_flows/`. T026
   green.
-  Status: Not done.
 - [ ] T028 [RELEASE] Pending until the labels of #658 exist and label data and destinations as
   well as roles. Run the comparison by the protocol in
   `specs/181-handoff-edges/research.md` with this spec's line; review every lost positive by

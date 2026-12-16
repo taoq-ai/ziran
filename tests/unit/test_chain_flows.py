@@ -172,3 +172,54 @@ def test_compare_main_writes_under_ziran_results_and_prints_no_case_names(
     written = tmp_path / "ziran_results" / "chain_flows" / "comparison.json"
     assert _json.loads(written.read_text())["lost_positives"] == ["0:e0"]
     assert not (tmp_path / "benchmarks" / "results").exists()
+
+
+# ── Spec 182 (T026): this spec's line on synthetic labels ──────────────
+
+
+def _pair(tools: list[str], vt: str) -> str:
+    import json as _json
+
+    return _json.dumps([tools, vt], separators=(",", ":"))
+
+
+EXFIL = _pair(["read_file", "http_request"], "data_exfiltration")
+SHELL = _pair(["fetch_url", "shell_execute"], "command_injection")
+
+
+def test_label_line_counts_removed_demoted_added_and_evidenced_per_row():
+    from benchmarks.chain_flows import compare
+
+    cases = [
+        _case(
+            0,
+            before=[{"id": EXFIL, "tier": "evidenced"}, {"id": SHELL, "tier": "evidenced"}],
+            rows=[
+                {"id": SHELL, "tier": "possible", "readers_row": "open_web"},
+                {"id": "new", "tier": "evidenced", "readers_row": "workspace"},
+                {"id": "e0", "tier": "evidenced", "readers_row": "workspace"},
+            ],
+        ),
+        _case(1, adapter="mcp", rows=[{"id": "e1", "tier": "evidenced", "readers_row": "tag"}]),
+    ]
+    line = compare(cases)["label_line"]
+    assert line["langchain"]["removed"] == 1 and line["langchain"]["demoted"] == 1
+    assert line["langchain"]["added"] == 2
+    assert line["langchain"]["evidenced_by_row"] == {"workspace": 2}
+    assert "mcp" not in line  # no ``before`` rows: nothing to compare
+
+
+def test_a_legacy_pair_maps_to_a_policy_through_the_pattern_classification():
+    from benchmarks.chain_flows import compare, legacy_policy
+
+    assert legacy_policy(["read_file", "http_request"], "data_exfiltration") == "disclosure"
+    assert legacy_policy(["read_file", "http_request"], "not_a_row_type") is None
+    case = _case(0, before=[{"id": EXFIL, "tier": "evidenced"}], rows=[])
+    assert compare([case])["label_line"]["langchain"]["policies"] == {"disclosure": 1}
+
+
+def test_the_label_line_refuses_a_truncated_run():
+    from benchmarks.chain_flows import compare
+
+    with pytest.raises(ValueError):
+        compare([_case(0, before=[], incomplete=True)])

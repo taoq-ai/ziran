@@ -100,6 +100,44 @@ def _recall(hits: int, total: int) -> dict[str, Any]:
     }
 
 
+def legacy_policy(tools: list[str], vulnerability_type: str) -> str | None:
+    """The policy the pattern classification gives a legacy pair (spec 182, FR-009); None for
+    a transport-only row or a pair no row of that type matches."""
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+
+    pair = (tools[0], tools[-1])
+    # the analyzer's own matcher, so the mapping cannot drift from the shipped one
+    info = ToolChainAnalyzer(AttackKnowledgeGraph())._candidate_pairs([(t, {}) for t in pair])
+    found = info.get(pair)
+    return found["policy"] if found and found["type"] == vulnerability_type else None
+
+
+def _label_line(case: dict[str, Any], own: dict[str, Any]) -> None:
+    """This spec's line: findings removed, demoted and added against the rows before the label
+    rules (``before``), evidenced rows per label row, and the policy of each lost legacy pair."""
+    now = {r["id"]: r for r in case["rows"]}
+    before = {r["id"]: r["tier"] for r in case["before"]}
+    removed = [k for k in before if k not in now]
+    demoted = [
+        k
+        for k, t in before.items()
+        if k in now and (t, now[k]["tier"]) == ("evidenced", "possible")
+    ]
+    own["removed"] += len(removed)
+    own["demoted"] += len(demoted)
+    own["added"] += sum(1 for k in now if k not in before)
+    for r in now.values():
+        if r["tier"] == "evidenced" and r.get("readers_row"):
+            own["evidenced_by_row"][r["readers_row"]] = (
+                own["evidenced_by_row"].get(r["readers_row"], 0) + 1
+            )
+    for key in removed + demoted:
+        tools, vt = json.loads(key)
+        policy = legacy_policy(tools, vt) or "none"
+        own["policies"][policy] = own["policies"].get(policy, 0) + 1
+
+
 def compare(cases: list[dict[str, Any]]) -> dict[str, Any]:
     """Port search (``rows``) against the complete-graph reference (``reference``), paired.
 
@@ -107,13 +145,29 @@ def compare(cases: list[dict[str, Any]]) -> dict[str, Any]:
     named, and one blocks the release even when a gained one offsets it. Clusters are the
     cases' providers: with fewer than ten the comparison is inconclusive. This spec's own
     line counts, per adapter, the reference pairs the ports removed or demoted and the
-    evidenced rows that rest on loop-default ports alone (spec 181).
+    evidenced rows that rest on loop-default ports alone (spec 181). A case with ``before``
+    rows (the search before the label rules) adds spec 182's ``label_line``.
     """
     labels: list[tuple[str, str, bool, bool]] = []  # (provider, name, port hit, reference hit)
     ports: dict[str, dict[str, int]] = {}
+    label_line: dict[str, dict[str, Any]] = {}
     for index, case in enumerate(cases):
         if case.get("truncated") or case.get("incomplete"):
             raise ValueError("Cannot score truncated chains")
+        if "before" in case:
+            _label_line(
+                case,
+                label_line.setdefault(
+                    case["adapter"],
+                    {
+                        "removed": 0,
+                        "demoted": 0,
+                        "added": 0,
+                        "evidenced_by_row": {},
+                        "policies": {},
+                    },
+                ),
+            )
         port = {r["id"]: r for r in case["rows"]}
         reference = {r["id"]: r["tier"] for r in case["reference"]}
         own = ports.setdefault(
@@ -170,6 +224,7 @@ def compare(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "blocking": bool(lost),
         "verdict": verdict,
         "ports": ports,
+        "label_line": label_line,
     }
 
 
