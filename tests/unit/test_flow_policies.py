@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.unit.test_chain_tiers import limited_allowlist
 from ziran.application.knowledge_graph.blast_radius import external_mark
 from ziran.application.knowledge_graph.flow_policies import (
     INTERNAL,
@@ -254,6 +255,18 @@ def test_an_allowlist_sets_the_hosts_at_possible() -> None:
     assert found.destination.strength == "possible"
 
 
+def test_wildcard_does_not_restrict_a_recorded_host() -> None:
+    allow = Guard(
+        kind="network_allowlist",
+        tool="http_request",
+        scope=GuardScope(hosts=("*",)),
+        source="operator",
+    )
+    found = use("http_request", guards=[allow], host="api.example")
+    assert found is not None and found.destination.kind == "recorded"
+    assert hop_guard_reading(allow, "http_request") == ("attenuates", False, "tool")
+
+
 def test_a_recorded_host_inside_and_outside_an_allowlist() -> None:
     allow = Guard(
         kind="network_allowlist",
@@ -395,7 +408,7 @@ def test_hop_guard_reading_for_every_kind() -> None:
     fixed = Guard(kind="fixed_argument", tool="relay", port="unit", source="operator")
     assert hop_guard_reading(fixed, "relay", "/body") is None  # an unrelated fixed argument
     assert hop_guard_reading(fixed, "relay", "/unit") == ("restricts", True, "port")
-    allow = Guard(kind="network_allowlist", tool="relay", source="operator")
+    allow = limited_allowlist("relay")
     assert hop_guard_reading(allow, "relay") == ("restricts", True, "destination")
     for kind in ("ask", "human_approval", "hook", "guardrail", "output_review", "sandbox_excluded"):
         g = Guard(kind=kind, tool="relay", source="operator")  # type: ignore[arg-type]

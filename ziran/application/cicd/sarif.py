@@ -361,8 +361,12 @@ def _chain_result(
     # code scanning merges results of one rule at one location unless their fingerprints differ;
     # tools keep their order: a chain is a path, so a -> b and b -> a are two chains
     material: list[Any] = [vt, evidence.get("agent"), tools]
-    if scope := chain_scope(chain):  # spec 181: only a scoped chain changes its fingerprint
+    if scope := chain_scope(chain):
         material.append(scope)
+    # Keep the original fingerprint for evidenced chains without a membership digest.
+    digest = evidence.get("member_digest")
+    if tier != "evidenced" or digest is not None:
+        material.append([tier, digest])
     key = json.dumps(material, default=str)
     return {
         "ruleId": rule_id,

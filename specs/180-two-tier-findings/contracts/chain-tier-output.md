@@ -80,9 +80,10 @@ printed under that agent's SA007 row.
 | evidenced | `_SEVERITY_TO_SARIF[risk]`, as today | `"evidenced"` | CC001, LT001, LT002 |
 | possible | `"note"` | `"possible"` | same ids |
 
-- Both chain lists are written. `partialFingerprints["ziranChain/v1"]` is computed as today for
-  the scan SARIF. The audit SARIF has its own rule builder and no scan fingerprint; it gets the
-  level and the `tier` property and nothing else is promised for it.
+- The scan SARIF writes both chain lists. `partialFingerprints["ziranChain/v1"]` accounts for
+  tier and member digest. Evidenced chains without a digest keep their original hash input.
+  The audit SARIF has its own rule builder and no scan fingerprint. It gets the level and the
+  `tier` property.
 - A rule's `defaultConfiguration.level` and `security-severity` come from its evidenced results.
   A rule with only possible results (LT001 included, whose default today is 9.0) gets `note` and no
   `security-severity` above the note band. The outcome does not depend on the order of results.
