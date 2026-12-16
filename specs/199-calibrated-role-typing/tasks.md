@@ -156,6 +156,11 @@ data.
   issuance refuses inputs whose manifest or plan hash does not match. Then add
   `benchmarks/static/check_lock.py`, `benchmarks/static/issue.py` and a pull-request step in
   `.github/workflows/static-bench.yml`.
+- [x] T019 [P]
+  Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
+  a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
+  every row has `queue` sampling; stable under the seed), then add `benchmarks/label_queue.py`.
+
 ## Out of this PR
 
 - [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
@@ -180,11 +185,6 @@ data.
   `ziran/domain/entities/chain_fact.py`; add `calibrated_proofs` in
   `ziran/application/knowledge_graph/chain_evidence.py`; read it in
   `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
-
-- [ ] T019 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
-  a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
-  every row has `queue` sampling; stable under the seed), then add `benchmarks/label_queue.py`.
 
 ### Requirement coverage
 

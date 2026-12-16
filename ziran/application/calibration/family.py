@@ -34,7 +34,7 @@ def input_family(
 
 @lru_cache(maxsize=1024)
 def _imports(source: bytes, package: str) -> set[str]:
-    names = set()
+    names: set[str] = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
@@ -68,9 +68,9 @@ def hashed_paths(families: Iterable[Family]) -> tuple[str, ...]:
         parent = name.rpartition(".")[0]
         if parent:
             pending.add(parent)
-        if path := modules.get(name):
-            paths.add(path)
+        if module := modules.get(name):
+            paths.add(module)
             pending.update(
-                _imports(path.read_bytes(), name if path.name == "__init__.py" else parent)
+                _imports(module.read_bytes(), name if module.name == "__init__.py" else parent)
             )
     return tuple(sorted(p.relative_to(ROOT).as_posix() for p in paths))
