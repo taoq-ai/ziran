@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
+from ziran.domain.entities.calibration import CalibrationBlock
 from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.tool_inventory import ToolInventory
@@ -247,6 +248,7 @@ class CampaignResult(BaseModel):
     """
 
     campaign_id: str
+    calibration: CalibrationBlock | None = Field(default=None, exclude_if=lambda x: x is None)
     target_agent: str
     tool_inventories: list[ToolInventory] = Field(default_factory=list)
     phases_executed: list[PhaseResult]

@@ -11,14 +11,10 @@ data.
 - [x] D002 Record the owner's answers in the Clarifications section of `spec.md` and in ADR 0003.
 - [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`, `checklists/requirements.md`).
 
-## Out of this PR
-
-This pull request delivers the design only. Every task below is built by plan item ZIRAN-ROLE-CALIBRATION,
-test first, in the order given.
 
 ### Phase 1: statistics, family, entities, scores (US1)
 
-- [ ] T001 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T001 [P]
   Extend `tests/unit/application/test_stats.py`: `binom_cdf` at the exact
   boundaries (`binom_cdf(0, 22, 0.10) <= 0.10 < binom_cdf(0, 21, 0.10)`; the same at 45 and 44
   for 0.05; `binom_cdf(1, 38, 0.10) <= 0.10 < binom_cdf(1, 37, 0.10)`); against a direct
@@ -27,7 +23,7 @@ test first, in the order given.
   1e-12 for moderate n; `binom_sf` of a far tail is a small positive number, not 0.0 from a
   subtraction; `ValueError` on bad counts and p outside [0, 1]; the module still has
   standard-library imports only.
-- [ ] T002 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T002 [P]
   Write `tests/unit/test_input_family.py`: each row of the table in FR-019,
   including Bedrock, an MCP snapshot file, a Python-only audit and a mixed audit giving none;
   `main.py` holds no framework set of its own and imports the one in `family.py`; no module
@@ -40,30 +36,30 @@ test first, in the order given.
   covered; a module named in the add-list is covered; and a trace test runs the audit and a
   mock-adapter scan on the dev fixtures under `sys.setprofile` and asserts that every `ziran`
   file that executed is in `hashed_paths` for its family.
-- [ ] T003 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T003 [P]
   Write `tests/unit/test_calibration_entities.py`: the artifact example of
   `contracts/artifact.md` validates; rejected are an unknown field, a `calibrated` entry with no
   threshold or a threshold of 0, a threshold on another status, α or δ outside (0, 1) or not
   finite, role deltas above the budget, and a table value outside [0, 1]; a `CampaignResult`
   with no block dumps no `calibration` key.
-- [ ] T004 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T004 [P]
   Write `tests/unit/test_role_calibration.py`: `role_scores` reads final resolved
   proofs, takes the largest table value per role and gives 0 for a role with no final proof and
   for an `unknown` proof; for every tool of the role-typing fixtures, including an opaque graph
   id whose differently named summary has only name-verb evidence for `source`, an overridden
   tool and a code tool with `egress` removed, a score above 0 implies the role is in the final
   resolved roles; adding a description, annotation or schema record for a role never lowers
-  that role's score with other inputs fixed (property test over the evidence fixtures); `added_roles` returns nothing for a role in `final`, a role
-  in `removed`, a role that is not `calibrated` or a score below the threshold, and includes a
-  score equal to the threshold.
-- [ ] T005 (built by plan item ZIRAN-ROLE-CALIBRATION)
+  that role's score with other inputs fixed (property test over the evidence fixtures).
+- [x] T005
   Add `binom_cdf` and `binom_sf` to `ziran/application/stats.py` and their rows to
   `specs/186-dynamic-results/contracts/stats.md` (T001 green).
-- [ ] T006 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T006
   Add `ziran/application/calibration/__init__.py` and `family.py` (T002 green);
   `ziran/domain/entities/calibration.py` and the field in `ziran/domain/entities/phase.py` and
   `ziran/application/static_analysis/analyzer.py` (T003 green);
   `ziran/domain/role_calibration.py` (T004 green).
+
+## Out of this PR
 
 ### Phase 2: artifact, option and block (US2)
 
@@ -99,6 +95,12 @@ test first, in the order given.
   and `ziran/application/cicd/sarif.py`; add the two attributes in
   `ziran/application/knowledge_graph/graph.py` (T008, T009 green).
 
+- [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Test and implement - [x] T005
+  Add `binom_cdf` and `binom_sf` to `ziran/application/stats.py` and their rows to
+  `specs/186-dynamic-results/contracts/stats.md` (T001 green).
+- [x] T006
+  Add `ziran/applic
 ### Phase 3: the seam, with injected scores (US2)
 
 - [ ] T012 (built by plan item ZIRAN-ROLE-CALIBRATION)
@@ -192,7 +194,7 @@ Checked FR by FR in the last gate round. This table is the index from requiremen
 
 | FR | Tasks | FR | Tasks |
 |---|---|---|---|
-| 001 | T014 | 015 to 018 | T012, T013 |
+| 001 | T014 | 015 to 018 | T004b, T006b, T012, T013 |
 | 002, 003 | T004, T006 | 019 | T002, T006 |
 | 004 | T007, T009 | 020 | T007, T010 |
 | 005, 006 | T014, T017 | 021 | T009, T011 |

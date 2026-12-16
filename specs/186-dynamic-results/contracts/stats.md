@@ -6,6 +6,8 @@ benchmarks (#658).
 | Function | Returns | Rules |
 |---|---|---|
 | `wilson(k: int, n: int, conf: float = 0.95) -> tuple[float, float] \| None` | Wilson score interval | z from `statistics.NormalDist().inv_cdf(1 - (1 - conf) / 2)`; ends clamped to [0, 1]; the lower end is exactly 0 at k = 0 and the upper end exactly 1 at k = n; `n == 0` returns None; a non-integer, `k < 0`, `n < 0`, `k > n` or `conf` outside (0, 1) raises `ValueError` |
+| `binom_cdf(k, n, p)` | P(X ≤ k) for X ~ Bin(n,p) | Direct incomplete beta. Requires integer 0 ≤ k ≤ n and 0 ≤ p ≤ 1, else `ValueError`. |
+| `binom_sf(k, n, p)` | P(X ≥ k), inclusive | Direct incomplete beta with the same input rules. |
 | `beta_ppf(q: float, a: float, b: float) -> float` | quantile of Beta(a, b) | regularised incomplete beta by continued fraction with `math.lgamma`, inverted by bisection on a relative tolerance of 1e-12 (an absolute one swamps a tiny quantile); `q == 0` returns 0.0 and `q == 1` returns 1.0; `q` outside [0, 1], `a <= 0`, `b <= 0` or a non-finite input raises `ValueError`; no convergence in 200 steps raises `ArithmeticError` |
 | `beta_interval(a: float, b: float, conf: float = 0.95) -> tuple[float, float]` | equal-tailed interval | from `beta_ppf`; the same input rules |
 | `zero_success_upper(n: int, conf: float = 0.95) -> float \| None` | upper bound on the rate after n failures and no success | `-math.expm1(math.log(1 - conf) / n)`; `n == 0` returns None; a negative or non-integer n raises `ValueError` |

@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.capability import ReplayOutcome, Tier
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.tool_inventory import ToolInventory
@@ -98,6 +99,7 @@ class AnalysisReport:
     chain_assumptions: list[dict[str, Any]] = field(default_factory=list)
     # spec 184: tools a proven deny removed before chains were built, by guard index and kind
     denied_tools: list[dict[str, Any]] = field(default_factory=list)
+    calibration: CalibrationBlock | None = None
 
     @property
     def critical_count(self) -> int:

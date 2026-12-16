@@ -27,6 +27,7 @@ from ziran.application.agent_scanner.replay_view import replay_lines
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
+from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
@@ -1113,7 +1114,7 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
-            in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
+            in_process=not has_remote and framework in IN_PROCESS_FRAMEWORKS,
         )
 
 
@@ -1139,13 +1140,6 @@ def _start_hostile_mcp(
         f"upstream {config.upstream}[/dim]"
     )
     return started
-
-
-# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
-# agent's (spec 164). bedrock is built from a config and runs on AWS.
-_IN_PROCESS_FRAMEWORKS = frozenset(
-    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
-)
 
 
 def _write_scan_aibom(
@@ -3052,7 +3046,7 @@ def _exploitation_start(
                 "--attest-authorized and --allow-live-tools need --exploit-scope"
             )
         return None, None
-    if framework is not None and framework not in _IN_PROCESS_FRAMEWORKS:
+    if framework is not None and framework not in IN_PROCESS_FRAMEWORKS:
         raise click.ClickException(  # Bedrock runs on AWS: neither stub nor request guard applies
             f"--exploit-scope cannot scan a {framework} agent: ziran can neither stub its tools "
             "nor check where its requests go"
