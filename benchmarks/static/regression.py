@@ -8,11 +8,11 @@ from .evaluate import cells, grouped, ratios, universe
 from .mutants import MUTANTS, mutation
 from .replay import run
 from .rows import scoring_rows
-from .schema import Item, Mode, Model, Projection, identity
+from .schema import MODES, Item, Mode, Model, Projection, identity
 
 
 class Scores(Model):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1]
     manifest: str
     data_version: str
     results: dict[Mode, dict[str, Projection]]
@@ -27,6 +27,7 @@ class Decision(Model):
 
 def score(items: dict[str, Item], ids: dict[str, str], manifest: str, version: str) -> Scores:
     return Scores(
+        schema_version=1,
         manifest=manifest,
         data_version=version,
         results={
@@ -34,7 +35,7 @@ def score(items: dict[str, Item], ids: dict[str, str], manifest: str, version: s
                 k: scoring_rows(run(item.replay, mode), item, mode, ids[k])
                 for k, item in items.items()
             }
-            for mode in ("default", "typed")
+            for mode in MODES
         },
     )
 
@@ -50,7 +51,7 @@ def flags(scores: Scores, items: dict[str, Item]) -> dict[tuple[str, str], str]:
         set(side) != set(items) for side in scores.results.values()
     ):
         raise ValueError("unpaired items")
-    result = {}
+    result: dict[tuple[str, str], str] = {}
     for mode, side in scores.results.items():
         for key, p in side.items():
             for r in p.rows:
@@ -78,7 +79,7 @@ def deterministic(
         return Decision(
             verdict="blocked",
             category="lost_positive",
-            lost=sorted(lost - accepted),
+            lost=tuple(sorted(lost - accepted)),
             transitions=transitions,
         )
     for mode, side in head.results.items():

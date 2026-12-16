@@ -22,23 +22,29 @@ def bootstrap(*series: Pairs, seed: int = SEED) -> Iterator[tuple[float, ...]]:
         )
 
 
-def summary(pairs: Pairs, *, proportion: bool = True, seed: int = SEED) -> dict[str, Any]:
+def summary(
+    pairs: Pairs, *, proportion: bool = True, intervals: bool = True, seed: int = SEED
+) -> dict[str, Any]:
     valid = [(a, b) for a, b in pairs if b]
     k = sum(a for a, _ in pairs)
     n = sum(b for _, b in pairs)
     count = len(valid)
-    out = dict(
+    out: dict[str, Any] = dict(
         components=count,
         excluded=len(pairs) - count,
         numerator=k,
         denominator=n,
         pooled=k / n if n else None,
         mean=sum(a / b for a, b in valid) / count if count else None,
-        status="inconclusive" if count < 10 else "counts" if count < 30 else "interval",
+        status="inconclusive"
+        if count < 10
+        else "counts"
+        if count < 30 or not intervals
+        else "interval",
     )
     if not n:
         out["reason"] = "zero denominator"
-    if count >= 30:
+    if intervals and count >= 30:
         if proportion:
             out["descriptive_wilson"] = wilson(k, n)
         values = sorted(x for (x,) in bootstrap(valid, seed=seed))

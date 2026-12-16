@@ -54,3 +54,28 @@ def test_formulas() -> None:
         (1, 1),
         (3, 6),
     ]
+
+
+def test_separate_contexts() -> None:
+    x = sample()
+    x["labels"]["flows"] = []
+    x["replay"][0]["state"] = {"context_sets": [["r"], ["s"]]}
+    assert not universe(Item(**x))
+    x["replay"][0]["state"] = {"context_sets": [["r", "s"]]}
+    assert len(universe(Item(**x))) == 2
+
+
+def test_inventory_line() -> None:
+    from benchmarks.static.evaluate import report
+
+    x = sample()
+    x["labels"]["reference_inventory"] = x["replay"][0]["tool_inventories"]
+    x["labels"]["closed_world"] = False
+    item = Item(**x)
+    group = chain(agent="a")
+    group._members = {"a": ["r"]}
+    projection = scoring_rows([("", ChainAnalysis([group], [], []))], item)
+    table = report(
+        {"x": item}, {mode: {"x": projection} for mode in ("typed", "default")}, {"x": "c"}
+    )
+    assert all(c["inventory"] == {"x": {"a": True}} for c in table.values())

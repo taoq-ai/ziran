@@ -5,9 +5,13 @@ import networkx as nx
 
 from benchmarks.intervals import summary
 
-from .schema import Item, Projection, Resolved, identity, resolve
+from .schema import MODES, Item, Mode, Projection, Resolved, Role, identity, resolve
 
-Cell = tuple[str, str, str, str]
+Cell = tuple[Mode, str, str, str]
+SINKS: dict[str, tuple[Role, ...]] = {
+    "disclosure": ("egress",),
+    "integrity": ("exec", "high_impact"),
+}
 
 
 def universe(item: Item) -> dict[str, Resolved]:
@@ -16,14 +20,24 @@ def universe(item: Item) -> dict[str, Resolved]:
         identity(item.id, f.source, f.sink, f.policy): resolve(f.reachable) for f in labels.flows
     }
     owners = {}
+    contexts: dict[str, set[int]] = {}
     topology = nx.DiGraph()
     for u in item.replay:
+        names = {n["id"]: n.get("name", n["id"]) for n in u.state.get("nodes", ())}
+        flat = u.state.get("context_sets", ())
         for i in u.tool_inventories:
+            if flat and len(u.tool_inventories) == 1:
+                for tool in i.tools:
+                    contexts[f"{item.id}:{i.agent}:{tool}"] = {
+                        j for j, group in enumerate(flat) if tool in group
+                    }
             topology.add_node(i.agent)
             owners.update({f"{item.id}:{i.agent}:{t}": i.agent for t in i.tools})
         for edge in u.state.get("edges", []):
             if edge.get("edge_type") == "delegates_to":
-                topology.add_edge(edge["source"], edge["target"])
+                topology.add_edge(
+                    *(names.get(edge[end], edge[end]) for end in ("source", "target"))
+                )
     for a in labels.tools:
         if a.roles["source"] == "no":
             continue
@@ -31,10 +45,14 @@ def universe(item: Item) -> dict[str, Resolved]:
             x, y = a.binding_id, b.binding_id
             if x == y or not nx.has_path(topology, owners[x], owners[y]):
                 continue
-            for policy, roles in (
-                ("disclosure", ("egress",)),
-                ("integrity", ("exec", "high_impact")),
+            if (
+                owners[x] == owners[y]
+                and contexts.get(x)
+                and contexts.get(y)
+                and contexts[x].isdisjoint(contexts[y])
             ):
+                continue
+            for policy, roles in SINKS.items():
                 if any(b.roles[r] != "no" for r in roles):
                     pairs.setdefault(
                         identity(item.id, x, y, policy),
@@ -80,9 +98,9 @@ def ratios(c: Counter[str]) -> dict[str, tuple[int, int]]:
 
 
 def cells(items: dict[str, Item]) -> dict[Cell, list[str]]:
-    groups = defaultdict(list)
+    groups: dict[Cell, list[str]] = defaultdict(list)
     for key, item in items.items():
-        for mode in ("default", "typed"):
+        for mode in MODES:
             for tier in ("evidenced", "possible", "union"):
                 for stratum in ("", *item.strata):
                     groups[mode, tier, item.family or "unmapped", stratum].append(key)
@@ -96,27 +114,38 @@ def grouped(
     keys: list[str],
     tier: str,
 ) -> dict[str, Counter[str]]:
-    by_component = defaultdict(Counter)
+    by_component: dict[str, Counter[str]] = defaultdict(Counter)
     for key in sorted(keys):
         by_component[ids[key]].update(counts(items[key], results[key], tier))
     return by_component
 
 
 def report(
-    items: dict[str, Item], results: dict[str, dict[str, Projection]], ids: dict[str, str]
+    items: dict[str, Item],
+    results: dict[Mode, dict[str, Projection]],
+    ids: dict[str, str],
+    *,
+    intervals: bool = False,
 ) -> dict[str, Any]:
     table = {}
     for cell, keys in cells(items).items():
         mode, tier, _, _ = cell
         groups = grouped(items, results[mode], ids, keys, tier)
-        total = Counter()
+        total: Counter[str] = Counter()
         for c in groups.values():
             total.update(c)
         table[identity(*cell)] = dict(
             counts=total,
+            inventory={
+                k: results[mode][k].inventory
+                for k in keys
+                if results[mode][k].inventory is not None
+            },
             metrics={
                 name: summary(
-                    [ratios(c)[name] for c in groups.values()], proportion=name != "false_per_100"
+                    [ratios(c)[name] for c in groups.values()],
+                    proportion=name != "false_per_100",
+                    intervals=intervals,
                 )
                 for name in ratios(total)
             },

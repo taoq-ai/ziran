@@ -78,3 +78,57 @@ def test_failed_look(tmp_path: Path) -> None:
             look=lambda keys: 1 / 0,
         )
     assert read(path)[0].components_read == ("a",)
+
+
+def test_replay_without_labels(tmp_path: Path) -> None:
+    import json
+
+    from benchmarks.static.replay import run
+    from benchmarks.static.rows import scoring_rows
+    from benchmarks.static.schema import Inputs
+    from tests.unit.test_static_bench_fixtures import ROOT
+
+    data = json.loads((ROOT / "items/dev/curl.json").read_bytes())
+    inputs = Inputs(id=data["id"], replay=data["replay"])
+    path = tmp_path / "labels"
+    path.write_text(json.dumps(data["labels"]))
+    path.unlink()
+    rows = scoring_rows(run(inputs.replay, "typed"), inputs, "typed").rows
+    assert rows and rows_digest(rows) == rows_digest(reversed(rows))
+
+
+def test_flag_section_breaks_carry(tmp_path: Path) -> None:
+    kw = dict(
+        path=tmp_path / "ledger",
+        data_version="v",
+        code_hash="c",
+        typing_plan_sha256="typing",
+        flags_plan_sha256="flags",
+        components=("a",),
+        reserve=("b",),
+        digest="rows",
+        pre_look_digest="artifact",
+    )
+    first = issue(**kw, look=lambda keys: {"cell": "ok"})
+    kw.update(pre_look_digest="next", flags_plan_sha256="different")
+    assert issue(**kw, look=lambda keys: {"cell": "bad"}).reserve_read["flags"] == ("b",)
+    kw.update(pre_look_digest="third", flags_plan_sha256="flags")
+    assert issue(**kw, look=lambda keys: pytest.fail("unexpected")).flags["cell"].source == first.id
+
+
+def test_retry_key_only_counts_read_components(tmp_path: Path) -> None:
+    kw = dict(
+        path=tmp_path / "ledger",
+        data_version="v",
+        code_hash="c",
+        typing_plan_sha256="typing",
+        flags_plan_sha256="flags",
+        components=("a",),
+        reserve=("b",),
+        digest="rows",
+        pre_look_digest="artifact",
+    )
+    first = issue(**kw, look=lambda keys: {"cell": "ok"})
+    kw.update(reserve=("unused",))
+    assert issue(**kw, look=lambda keys: pytest.fail("unexpected")) == first
+    assert len(read(kw["path"])) == 1

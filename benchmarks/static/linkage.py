@@ -25,7 +25,7 @@ def sha(data: bytes) -> str:
 def components(frame: dict[str, Origin], common: tuple[str, ...] = ()) -> dict[str, str]:
     graph = nx.Graph()
     graph.add_nodes_from(frame)
-    seen = {}
+    seen: dict[tuple[str, str], str] = {}
     tools = {}
     for key, o in frame.items():
         tools[key] = set(o.fingerprints).difference(common)

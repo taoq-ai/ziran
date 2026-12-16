@@ -79,3 +79,14 @@ def test_uncovered() -> None:
     data = sample()
     data["labels"]["reference_inventory"] = data["replay"][0]["tool_inventories"]
     assert scoring_rows(analysis, Item(**data)).inventory is not None
+
+
+def test_graph_ids() -> None:
+    data = sample()
+    data["replay"][0]["state"] = {
+        "nodes": [{"id": "cap-r", "data": {"name": "r"}}, {"id": "agent-id", "name": "a"}]
+    }
+    item = Item(**data)
+    aliased = chain(scope="agent-id|agent-id")
+    aliased.tools[0] = "cap-r"
+    assert row_identity(aliased, item) == row_identity(chain(), item)

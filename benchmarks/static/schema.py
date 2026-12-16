@@ -14,6 +14,7 @@ class Model(BaseModel):
 
 Family = Literal["static_definition", "in_process", "black_box"]
 Mode = Literal["default", "typed"]
+MODES: tuple[Mode, ...] = ("default", "typed")
 
 Judgement = Literal["yes", "no", "unsure"]
 Resolved = Literal["positive", "negative", "unresolved"]
@@ -208,16 +209,29 @@ class Labels(Model):
     reference_inventory: tuple[ToolInventory, ...] | None = None
 
 
-class Item(Model):
-    schema_version: Literal[1] = 1
+class Inputs(Model):
+    """The projection can run on a private replay with no label store mounted."""
+
     id: str = Field(pattern=r"\S")
+    replay: tuple[Replay, ...]
+
+    @model_validator(mode="after")
+    def restorable(self) -> Self:
+        from .replay import restore
+
+        for unit in self.replay:
+            restore(unit)
+        return self
+
+
+class Item(Inputs):
+    schema_version: Literal[1] = 1
     input_kind: InputKind
     family: Family | None = None
     strata: tuple[str, ...]
     links: Links
     provenance: Provenance
     sampling: Sampling
-    replay: tuple[Replay, ...]
     labels: Labels
     canary: str = Field(pattern=r"\S")
 
@@ -252,11 +266,15 @@ class Item(Model):
             raise ValueError("challenge")
 
 
+BandKind = Literal["systems", "providers"]
+Bands = dict[BandKind, dict[Split, tuple[int, int]]]
+
+
 class Manifest(Model):
     data_version: str = Field(pattern=r"\S")
     salt_version: int
     linkage_sha256: str
-    bands: dict[Literal["systems", "providers"], dict[Split, tuple[int, int]]]
+    bands: Bands
 
     hubs: tuple[str, ...]
     common_tools: tuple[str, ...]

@@ -47,3 +47,51 @@ def test_byte(tmp_path: Path, folder: str) -> None:
     assert digest(root, "dev") != manifest.digests["dev"]
     with pytest.raises(ValueError):
         verify(root, "dev")
+
+
+def test_misdeclared_components(tmp_path: Path) -> None:
+    from benchmarks.static.splits import load
+
+    root = tmp_path
+    graph = dict(
+        canary="x",
+        frame={"a": {"owner": "shared"}, "b": {"owner": "shared"}},
+        components={"a": "x", "b": "y"},
+        splits={"a": "dev", "b": "challenge"},
+    )
+    (root / "linkage.json").write_text(json.dumps(graph))
+    (root / "manifest.json").write_text(build_manifest(root).model_dump_json())
+    with pytest.raises(ValueError):
+        load(root, "dev")
+
+
+def test_frozen_bands_and_panel_draw() -> None:
+    from benchmarks.static.splits import panel_bindings
+
+    frame = {"system": Origin(), "provider": Origin(provider=True)}
+    bands = {"systems": {"cal_flags": (0, 100)}, "providers": {"cal_roles": (0, 100)}}
+    assert draw(frame, 198, bands=bands).splits == {"system": "cal_flags", "provider": "cal_roles"}
+    choices = panel_bindings("provider", list("abcdef"), 198)
+    assert len(set(choices)) == 3 and choices == panel_bindings("provider", list("fedcba"), 198)
+    with pytest.raises(ValueError):
+        panel_bindings("provider", ["a", "b"], 198)
+
+
+def test_reject_mismatched_frozen_links(tmp_path: Path) -> None:
+    from benchmarks.static.linkage import components
+    from benchmarks.static.splits import load
+
+    frame = {"x": Origin(kind="fixture", owner="wrong")}
+    graph = dict(
+        canary="x",
+        frame={"x": frame["x"].model_dump()},
+        components=components(frame),
+        splits={"x": "dev"},
+    )
+    (tmp_path / "linkage.json").write_text(json.dumps(graph))
+    folder = tmp_path / "items/dev"
+    folder.mkdir(parents=True)
+    (folder / "item.json").write_text(json.dumps(sample()))
+    (tmp_path / "manifest.json").write_text(build_manifest(tmp_path).model_dump_json())
+    with pytest.raises(ValueError):
+        load(tmp_path, "dev")

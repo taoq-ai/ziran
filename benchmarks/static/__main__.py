@@ -31,6 +31,7 @@ def execute(argv: list[str]) -> tuple[str, int]:
     )
     parser.add_argument("--compare", type=Path)
     parser.add_argument("--rows-out", type=Path)
+    parser.add_argument("--intervals", action="store_true")
     parser.add_argument("--mutants", action="store_true")
     parser.add_argument("--verdict-only", action="store_true")
     args = parser.parse_args(argv)
@@ -47,8 +48,10 @@ def execute(argv: list[str]) -> tuple[str, int]:
         raise ValueError("invalid version")
     folder = Path("ziran_results/static_bench") / version
     head = score(items, ids, sha((root / "manifest.json").read_bytes()), version)
-    if target:
-        target.write_text(head.model_dump_json())
+    if target and args.compare and target == args.compare.resolve():
+        raise ValueError("would overwrite comparison input")
+    if args.compare and args.mutants:
+        raise ValueError("choose comparison or mutants")
     decisions = {}
     if args.split == "dev":
         accepted = set(json.loads((root / "accepted_changes.json").read_bytes())["accepted"])
@@ -61,6 +64,8 @@ def execute(argv: list[str]) -> tuple[str, int]:
             decisions["head"] = head_only(head, items, accepted)
     elif args.compare or args.mutants:
         raise ValueError("gate requires dev")
+    if target:
+        target.write_text(head.model_dump_json())
     if not decisions:
         decisions["score"] = Decision(verdict="pass")
     ok = {"blocked", "fail"} if args.mutants else {"pass", "no_base", "inconclusive"}
@@ -69,17 +74,25 @@ def execute(argv: list[str]) -> tuple[str, int]:
         " ".join([name, d.verdict, d.category, *d.lost]).strip() for name, d in decisions.items()
     ]
     if not args.verdict_only:
-        table = report(items, head.results, ids)
+        table = report(items, head.results, ids, intervals=args.intervals)
         output(folder / f"{args.split}.json").write_text(json.dumps(table, indent=2))
         if args.compare:
             output(folder / "comparison.json").write_text(
                 decisions["comparison"].model_dump_json(indent=2)
             )
-        lines.append("cell | metric | pooled | component mean | components")
+        lines.append(
+            "cell | metric | pooled | component mean | components"
+            + (" | bootstrap interval | descriptive Wilson" if args.intervals else "")
+        )
         for cell, record in table.items():
             for metric, data in record["metrics"].items():
                 lines.append(
                     f"{cell} | {metric} | {data['pooled']} | {data['mean']} | {data['components']}"
+                    + (
+                        f" | {data.get('interval', data['status'])} | {data.get('descriptive_wilson', '')}"
+                        if args.intervals
+                        else ""
+                    )
                 )
     return "\n".join(lines), int(failed)
 

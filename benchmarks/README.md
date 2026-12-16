@@ -222,7 +222,7 @@ This updates `benchmarks/results/*.json`, `benchmarks/README.md`, and `docs/refe
 ## Static audit regression checks
 
 Run `python -m benchmarks.static` from the checkout for the dev table and local
-JSON under `ziran_results/static_bench/`. Use `--data DIR` to select a manifest
+JSON under `ziran_results/static_bench/`. Add `--intervals` for component bootstrap and descriptive Wilson bounds. Use `--data DIR` to select a manifest
 root and `--split` to select a frozen split. See the [dataset card](static/README.md).
 
 Export the base with `git archive`. From that directory, with `PYTHONPATH` set

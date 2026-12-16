@@ -28,7 +28,9 @@ def agreement(pairs: list[tuple[str, str]]) -> Agreement:
 
 
 def report(items: Iterable[Item | PanelRecord]) -> dict[str, Agreement]:
-    cells = {name: [] for name in (*get_args(Role), "disclosure", "integrity")}
+    cells: dict[str, list[tuple[str, str]]] = {
+        name: [] for name in (*get_args(Role), "disclosure", "integrity")
+    }
     for item in items:
         if isinstance(item, Item):
             tools = item.labels.tools

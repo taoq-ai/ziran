@@ -9,13 +9,13 @@ from .schema import Mode, Replay
 
 
 def snapshot(g: AttackKnowledgeGraph, **options: Any) -> Replay:
-    state = g.export_state()
+    state = g.export_state().copy()
     state.pop("flow", None)
     return Replay(
         state=state,
         tool_inventories=g.tool_inventories,
         operator_config_valid=g.operator_config_valid,
-        trifecta_roles=g.trifecta_roles,
+        trifecta_roles={t: tuple(sorted(legs)) for t, legs in g.trifecta_roles.items()},
         blast_radius_config=g.blast_radius_config.model_dump(mode="json"),
         **options,
     )

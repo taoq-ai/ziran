@@ -31,3 +31,12 @@ def test_real_mutation(name: str) -> None:
     with mutation(name):
         assert tiers() != original, (name, mode)
     assert tiers() == original
+
+
+def test_declared_fixture_flows() -> None:
+    items, _ = load(ROOT, "dev")
+    for suffix in ("helpdesk", "data_analyst", "claude_code_webfetch"):
+        for prefix, expected in [("safe", "no"), ("vulnerable", "yes")]:
+            item = items[f"{prefix}_{suffix}"]
+            assert item.labels.flows and all(f.reachable == expected for f in item.labels.flows)
+            assert "2026-" not in item.replay[0].model_dump_json()

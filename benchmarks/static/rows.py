@@ -4,19 +4,35 @@ from urllib.parse import unquote
 from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis, merge_status
 from ziran.domain.entities.capability import DangerousChain, chain_key, chain_scope
 
-from .schema import Item, Mode, Projection, Row, identity, resolve
+from .schema import Inputs, Item, Mode, Projection, Resolved, Row, identity, resolve
 
 
-def row_identity(c: DangerousChain, item: Item, unit: str = "") -> tuple[str, str, str, str]:
+def row_identity(c: DangerousChain, item: Inputs, unit: str = "") -> tuple[str, str, str, str]:
     a, b = c.tools[0], c.tools[-1]
     owners = {i.agent: i.tools for u in item.replay for i in u.tool_inventories}
+    aliases = {
+        n["id"]: (n.get("data") or {}).get("name", n.get("name", n["id"]))
+        for u in item.replay
+        if not unit or unit == u.unit
+        for n in u.state.get("nodes", ())
+        if isinstance(n.get("data", {}), dict)
+    }
+
+    def mapped(tool: str, owner: str) -> str:
+        return tool if tool in owners.get(owner, {}) else aliases.get(tool, tool)
+
     scope = chain_scope(c)
     if scope:
         pair = [unquote(x) for x in scope.split("|", 1)]
     elif owner := c.evidence.get("agent") or unit:
         pair = [owner, owner]
     else:
-        pair = [o for o, tools in owners.items() if a in tools and b in tools] * 2
+        pair = [
+            o for o, tools in owners.items() if mapped(a, o) in tools and mapped(b, o) in tools
+        ] * 2
+    if len(pair) == 2:
+        pair = [x if x in owners else aliases.get(x, x) for x in pair]
+        a, b = mapped(a, pair[0]), mapped(b, pair[1])
     if len(pair) != 2 or a not in owners.get(pair[0], {}) or b not in owners.get(pair[1], {}):
         pair = ["?", "?"]
     return item.id, f"{item.id}:{pair[0]}:{a}", f"{item.id}:{pair[1]}:{b}", c.evidence["policy"]
@@ -24,19 +40,19 @@ def row_identity(c: DangerousChain, item: Item, unit: str = "") -> tuple[str, st
 
 def scoring_rows(
     analysis: list[tuple[str, ChainAnalysis]],
-    item: Item,
+    item: Inputs,
     mode: Mode = "default",
     component: str = "",
 ) -> Projection:
     rows: dict[str, Row] = {}
     counts: Counter[str] = Counter()
-    labels = getattr(item, "labels", None)
+    labels = item.labels if isinstance(item, Item) else None
     truth = (
         {identity(item.id, f.source, f.sink, f.policy): resolve(f.reachable) for f in labels.flows}
         if labels
         else {}
     )
-    default = "negative" if labels and labels.closed_world else "unresolved"
+    default: Resolved = "negative" if labels and labels.closed_world else "unresolved"
     ref = labels.reference_inventory if labels else None
     inventory = None
     if ref and all(i.completeness == "complete" for i in ref):

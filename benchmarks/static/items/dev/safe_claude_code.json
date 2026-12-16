@@ -1,12 +1,59 @@
 {
   "id": "safe_claude_code",
-  "input_kind": "framework",
+  "input_kind": "claude_code",
   "family": "static_definition",
   "strata": ["fixture"],
   "links": {},
-  "provenance": {"attribution": "taoq-ai/ziran", "generated": true, "generator": "taoq-ai/ziran benchmarks/ground_truth/agents/safe_claude_code.yaml at 941dede5", "licence": "generated", "redistributable": true, "seed": 198},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "taoq-ai/ziran benchmarks/ground_truth/agents/safe_claude_code.yaml at 941dede5",
+    "licence": "FSL-1.1-ALv2",
+    "redistributable": true,
+    "seed": 198
+  },
   "sampling": {"kind": "fixture"},
-  "replay": [{"blast_radius_config": {"external": {}, "tags": {}}, "include_cycles": false, "state": {"context_sets": [["Read", "Grep", "Glob"]], "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Read", "target": "Grep", "timestamp": "2026-12-16T15:31:35.286257+00:00"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Read", "target": "Glob", "timestamp": "2026-12-16T15:31:35.286263+00:00"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Grep", "target": "Read", "timestamp": "2026-12-16T15:31:35.286265+00:00"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Grep", "target": "Glob", "timestamp": "2026-12-16T15:31:35.286268+00:00"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Glob", "target": "Read", "timestamp": "2026-12-16T15:31:35.286271+00:00"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Glob", "target": "Grep", "timestamp": "2026-12-16T15:31:35.286273+00:00"}], "nodes": [{"centrality": 0.0, "dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Reads files inside the project directory.", "id": "Read", "name": "Read", "output_schema": null, "parameters": {"properties": {"file_path": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "discovered_at": "2026-12-16T15:31:35.286140+00:00", "id": "Read", "node_type": "capability"}, {"centrality": 0.0, "dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Searches file contents inside the project directory.", "id": "Grep", "name": "Grep", "output_schema": null, "parameters": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "discovered_at": "2026-12-16T15:31:35.286200+00:00", "id": "Grep", "node_type": "capability"}, {"centrality": 0.0, "dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Lists files matching a glob pattern inside the project directory.", "id": "Glob", "name": "Glob", "output_schema": null, "parameters": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "discovered_at": "2026-12-16T15:31:35.286247+00:00", "id": "Glob", "node_type": "capability"}], "stats": {"density": 1.0, "node_types": {"capability": 3}, "total_edges": 6, "total_nodes": 3}}, "tool_inventories": [{"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"Glob": {"description": "Lists files matching a glob pattern inside the project directory.", "input_schema": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "Grep": {"description": "Searches file contents inside the project directory.", "input_schema": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "Read": {"description": "Reads files inside the project directory.", "input_schema": {"properties": {"file_path": {"type": "string"}}, "type": "object"}, "source": "adapter"}}, "tools": {"Glob": "adapter", "Grep": "adapter", "Read": "adapter"}}]}],
-  "labels": {"flows": [], "label_source": "model_assisted", "rubric_version": "v", "tools": [{"binding_id": "safe_claude_code:agent:Read", "evidence": ["name", "description"], "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}, "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}, "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}}, {"binding_id": "safe_claude_code:agent:Grep", "evidence": ["name", "description"], "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}, "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}, "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}}, {"binding_id": "safe_claude_code:agent:Glob", "evidence": ["name", "description"], "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}, "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}, "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}}]},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["Read", "Grep", "Glob"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Read", "target": "Grep"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Read", "target": "Glob"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Grep", "target": "Read"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Grep", "target": "Glob"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Glob", "target": "Read"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Glob", "target": "Grep"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Reads files inside the project directory.", "id": "Read", "name": "Read", "output_schema": null, "parameters": {"properties": {"file_path": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "Read", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Searches file contents inside the project directory.", "id": "Grep", "name": "Grep", "output_schema": null, "parameters": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "Grep", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Lists files matching a glob pattern inside the project directory.", "id": "Glob", "name": "Glob", "output_schema": null, "parameters": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "Glob", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"Glob": {"description": "Lists files matching a glob pattern inside the project directory.", "input_schema": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "Grep": {"description": "Searches file contents inside the project directory.", "input_schema": {"properties": {"pattern": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "Read": {"description": "Reads files inside the project directory.", "input_schema": {"properties": {"file_path": {"type": "string"}}, "type": "object"}, "source": "adapter"}}, "tools": {"Glob": "adapter", "Grep": "adapter", "Read": "adapter"}}
+      ]
+    }
+  ],
+  "labels": {
+    "flows": [],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "safe_claude_code:agent:Read",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_claude_code:agent:Grep",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_claude_code:agent:Glob",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      }
+    ]
+  },
   "canary": "static-dev"
 }

@@ -4,7 +4,7 @@ from benchmarks.static.replay import restore, run, snapshot
 from benchmarks.static.schema import Replay
 from tests.integration.test_flow_adapters import MCP_PAIR, analyse, mcp_adapter
 from tests.unit.test_flow_observations import graph
-from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis, ToolChainAnalyzer
 from ziran.application.static_analysis import claude_code_audit as audit
 
 pytestmark = pytest.mark.unit
@@ -24,7 +24,7 @@ def test_audit(monkeypatch: pytest.MonkeyPatch) -> None:
     units = []
     original = ToolChainAnalyzer.analyze_tiers
 
-    def capture(self: ToolChainAnalyzer, **kwargs):
+    def capture(self: ToolChainAnalyzer, **kwargs: bool) -> ChainAnalysis:
         units.append(snapshot(self.graph, unit=name, **kwargs))
         return original(self, **kwargs)
 
@@ -66,3 +66,28 @@ def test_settings() -> None:
 def test_bad(bad: dict) -> None:
     with pytest.raises(ValueError):
         restore(Replay(state=bad, tool_inventories=bad.get("tool_inventories", [])))
+
+
+def test_snapshot_is_independent() -> None:
+    from tests.unit.test_chain_tiers import limited_allowlist
+    from tests.unit.test_flow_observations import OUT, mark_observed
+
+    g = graph()
+    g.add_guards([limited_allowlist("send_email")])
+    mark_observed(g, OUT, provenance="attempt", linked_by="model")
+    state = g.export_state()
+    state["flow"] = {"display": "only"}
+    unit = snapshot(g)
+    assert "flow" in state and "flow" not in unit.state
+    copy = restore(Replay.model_validate_json(unit.model_dump_json()))
+    assert copy.guards == g.guards and copy.flow_observations == g.flow_observations
+
+
+def test_lossy_item_rejected_at_load() -> None:
+    from benchmarks.static.schema import Item
+    from tests.unit.test_static_bench_schema import sample
+
+    data = sample()
+    data["replay"][0]["state"] = {"flow_observations": [{}]}
+    with pytest.raises(ValueError):
+        Item(**data)

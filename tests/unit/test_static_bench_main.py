@@ -38,9 +38,9 @@ def test_cli(
     )
     for verdict in ("fail", "blocked", "review"):
         monkeypatch.setattr(cli, "compare", lambda *a, v=verdict: Decision(verdict=v))
-        assert cli.main(args + ["--compare", rows]) == 1
+        assert cli.main([*args, "--compare", rows]) == 1
     monkeypatch.setattr(cli, "check_mutants", lambda *a: {"curl": Decision(verdict="pass")})
-    assert cli.main(args + ["--mutants"]) == 1
+    assert cli.main([*args, "--mutants"]) == 1
 
 
 @pytest.mark.unit
@@ -106,3 +106,49 @@ def test_archived_base(tmp_path: Path) -> None:
         and "curl" in result.stdout
     )
     assert rows.read_bytes() != (head / "ziran_results/static_bench/head.json").read_bytes()
+
+
+@pytest.mark.unit
+def test_interval_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+
+    monkeypatch.chdir(tmp_path)
+    args = ["--data", str(ROOT)]
+    assert cli.main(args) == 0
+    before = capsys.readouterr().out
+    assert (
+        "descriptive_wilson"
+        not in Path("ziran_results/static_bench/static-dev/dev.json").read_text()
+    )
+    assert cli.main([*args, "--intervals"]) == 0
+    assert "interval" in capsys.readouterr().out and "interval" not in before
+
+
+@pytest.mark.unit
+def test_missing_row_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    args = ["--data", str(ROOT), "--verdict-only"]
+    path = Path("ziran_results/static_bench/out.json")
+    assert cli.main([*args, "--rows-out", str(path)]) == 0
+    data = json.loads(path.read_bytes())
+    del data["schema_version"]
+    path.write_text(json.dumps(data))
+    assert cli.main([*args, "--compare", str(path)]) == 2
+
+
+@pytest.mark.unit
+def test_conflicting_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = Path("ziran_results/static_bench/base.json")
+    path.parent.mkdir(parents=True)
+    path.write_text("invalid")
+    assert (
+        cli.main(
+            ["--data", str(ROOT), "--compare", str(path), "--rows-out", str(path), "--verdict-only"]
+        )
+        == 2
+    )
+    assert path.read_text() == "invalid"

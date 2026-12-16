@@ -1,7 +1,7 @@
 """Scoped mutations for offline dev replay only."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from unittest.mock import patch
 
 from ziran.application.knowledge_graph import flow_policies, guards
@@ -20,6 +20,7 @@ MUTANTS: dict[str, Mode] = {
 
 @contextmanager
 def mutation(name: str) -> Iterator[None]:
+    change: AbstractContextManager[object]
     if name in ("wget", "curl"):
         change = patch.object(tool_roles, "_SEND_COMMANDS", tool_roles._SEND_COMMANDS - {name})
     elif name == "schema":

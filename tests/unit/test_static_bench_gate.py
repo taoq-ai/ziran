@@ -54,3 +54,16 @@ def test_dense() -> None:
     items, ids = load(ROOT, "dev")
     base = score(items, ids, "m", "v")
     assert compare(base, base, items, ids, set()).verdict == "pass"
+
+
+def test_accepted_loss() -> None:
+    items, ids = load(ROOT, "dev")
+    base = score(items, ids, "m", "v")
+    head = base.model_copy(deep=True)
+    old = head.results["typed"]["curl"]
+    positive = next(r for r in old.rows if r.truth == "positive")
+    head.results["typed"]["curl"] = old.model_copy(
+        update={"rows": tuple(r for r in old.rows if r != positive)}
+    )
+    assert compare(base, head, items, ids, {positive.id}).verdict == "pass"
+    assert compare(base, head, items, ids, set()).verdict == "blocked"

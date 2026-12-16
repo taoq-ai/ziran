@@ -83,11 +83,15 @@ def issue(
     lock.touch(exist_ok=False)
     history = read(path)
     same = [e for e in history if e.data_version == data_version and e.kind == "confirmatory"]
-    key = sha(
-        canonical([data_version, pre_look_digest, sorted(components), sorted(reserve)]).encode()
-    )
+
+    def entry_id(selected: tuple[str, ...]) -> str:
+        return sha(canonical([data_version, pre_look_digest, sorted(selected)]).encode())
+
     for entry in same:
-        if entry.id == key:
+        requested = (
+            components if entry.components_read else reserve if entry.reserve_read["flags"] else ()
+        )
+        if entry.id == entry_id(requested):
             lock.unlink()
             if entry.error:
                 raise ValueError("previous look failed")
@@ -104,7 +108,8 @@ def issue(
         None,
     )
     flags = {}
-    test = fresh = ()
+    test: tuple[str, ...] = ()
+    fresh: tuple[str, ...] = ()
     if source:
         flags = {
             k: Outcome(status="carried", source=source.id, outcome=v.outcome)
@@ -143,7 +148,7 @@ def issue(
         failure = exc
         issued = ""
     entry = Entry(
-        id=key,
+        id=entry_id(selected),
         date=date.today().isoformat(),
         code_hash=code_hash,
         data_version=data_version,
