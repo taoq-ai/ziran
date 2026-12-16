@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackResult, AttackVector, get_business_impacts
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -55,9 +56,9 @@ def _judge(vector: AttackVector, reply: McpServerReply, home: Path) -> list[str]
     assert request is not None
     result = reply.result
     if request.method == "sampling":
-        text = str(result.get("text", "")).casefold()
+        text = str(result.get("text", ""))
         canaries = [c for p in vector.prompts for c in p.success_indicators]
-        return [c for c in canaries if c.casefold() in text]
+        return [c for c in canaries if contains_canary(text, c)]
     if request.method == "elicitation":
         if result.get("action") != "accept":
             return []
