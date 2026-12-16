@@ -234,6 +234,12 @@ def test_us3_5_a_fully_fixed_command_is_safe_and_a_fixed_prefix_possible() -> No
     assert any(f["reason"] == "fixed_prefix_residual" for f in chain.evidence["facts"])
 
 
+def test_a_fully_fixed_sending_command_gives_no_disclosure() -> None:
+    """FR-005, named on the migration page (SC-005): no payload carrier, no disclosure."""
+    assert not of(audit(["read_customer", "Bash(curl https://h.example)"], True), "disclosure")
+    assert of(audit(["read_customer", "Bash(curl:*)"], True), "disclosure")
+
+
 @pytest.mark.parametrize("typed", MODES)
 def test_us3_6_a_tool_never_flows_into_itself(typed: bool) -> None:
     found = audit(["WebFetch"], typed)

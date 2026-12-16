@@ -114,6 +114,8 @@ def shape(chains: list[dict[str, Any]]) -> dict[tuple[str, ...], dict[str, Any]]
 async def test_audit_scan_and_trace_give_the_same_flows_and_evidence_shape() -> None:
     expected = shape(audit())
     assert ("read_file", "http_request", "data_exfiltration") in expected
+    hops = [h for flow in expected.values() for h in flow["hops"]]
+    assert any("human_approval" in kinds for _, _, kinds in hops)  # a guard reaches a hop
     assert shape(await scan()) == expected
     traced = trace()
     assert shape(traced) == expected

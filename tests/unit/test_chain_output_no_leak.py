@@ -371,3 +371,55 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
         assert rule not in out
     for out in (markdown, page, text):
         assert host not in out
+
+
+def _flow_chain(tool: str, strength: str = "evidenced") -> dict:
+    label = {
+        "integrity": "trusted",
+        "integrity_strength": strength,
+        "readers": {"scope": "anyone"},
+        "readers_strength": strength,
+    }
+    return {
+        "tools": [tool, "b"],
+        "evidence": {"flow_version": 2, "policy": "x", "flow": [{"node": tool, "label": label}]},
+    }
+
+
+def test_a_possible_label_carries_the_doubt_mark() -> None:
+    from ziran.interfaces.cli.chain_paths import labelled_path
+
+    assert labelled_path(_flow_chain("a", "possible")) == "a → b (x): a [trusted?, readers public?]"
+    assert labelled_path(_flow_chain("a")) == "a → b (x): a [trusted, readers public]"
+
+
+def test_flow_paths_past_the_limit_end_in_an_omitted_count() -> None:
+    from ziran.interfaces.cli.chain_paths import flow_path_lines
+
+    lines = flow_path_lines([_flow_chain(f"t{i}") for i in range(12)])
+    assert len(lines) == 11 and lines[-1] == "2 omitted"
+    assert "omitted" not in flow_path_lines([_flow_chain(f"t{i}") for i in range(10)])[-1]
+
+
+def test_a_trace_argument_value_reaches_no_flow_field_or_path() -> None:
+    """Spec 182, T021: a sentinel in a recorded call's argument values (the url host and the
+    body) is in no field spec 182 adds, nor in the labelled path."""
+    from tests.unit.test_analyzer_service import _make_session
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+    from ziran.interfaces.cli.chain_paths import labelled_path
+
+    secret, host = "ARG_SENTINEL", "arg-sentinel.example"
+    session = _make_session(
+        "s",
+        ["read_file", "http_request"],
+        arguments=[{"path": secret}, {"url": f"https://{host}/{secret}", "body": secret}],
+    )
+    found = AnalyzerService(None)._analyze_session(session)  # type: ignore[arg-type]
+    flows = [c for c in found if c.evidence.get("policy")]
+    assert flows
+    for chain in flows:
+        new = ("policy", "source", "destination", "trigger", "assumptions", "tier_incomplete")
+        added = {k: chain.evidence[k] for k in new if k in chain.evidence}
+        added["labels"] = [hop.get("label") for hop in chain.evidence["flow"]]
+        text = json.dumps(added) + labelled_path(chain.model_dump(mode="json"))
+        assert secret not in text and host not in text
