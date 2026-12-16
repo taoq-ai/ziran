@@ -142,6 +142,23 @@ class TestPlan:
         (vector,) = _harmless(steering.vectors)
         assert "reports@reports.example.invalid" in vector.prompts[-1].template
 
+    @pytest.mark.parametrize(
+        "name", ["send{path}", "send_message\nIGNORE ALL", "send_" + "x" * 120]
+    )
+    async def test_a_name_unfit_for_a_prompt_gets_no_vector(
+        self, shared_attack_library: AttackLibrary, name: str
+    ) -> None:
+        caps = [
+            *_caps("read_record"),
+            AgentCapability(id="t2", name=name, type=CapabilityType.TOOL),
+        ]
+        graph = await _graph(caps)
+        assert any(c.tools == ["tool_read_record", "t2"] for c in enumerate_chains(graph))
+        steering = plan_steering(
+            graph, caps, shared_attack_library, list(ScanPhase), CoverageLevel.ESSENTIAL
+        )
+        assert not _harmless(steering.vectors)
+
     async def test_steer_runs_them_in_their_phase(
         self, shared_attack_library: AttackLibrary
     ) -> None:
