@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ziran.application.calibration.inputs import InputError
 from ziran.domain.entities.calibration import CalibrationArtifact
 
 from . import check_lock, ledger
@@ -13,6 +14,7 @@ from .ledger import roles_digest
 from .linkage import canonical, sha
 from .role_calibration import fit_roles, report, validated
 from .schema import PanelRecord, Split
+from .splits import read_manifest
 
 
 def inputs(root: Path, split: Split) -> list[PanelRecord]:
@@ -38,9 +40,9 @@ def unlabelled(panels: list[PanelRecord]) -> list[str]:
 
 def issue(data: Path, out: Path) -> CalibrationArtifact:
     plan = check_lock.plan()
-    manifest = (data / "manifest.json").read_bytes()
+    manifest, raw = read_manifest(data)
     if (
-        manifest != (check_lock.ROOT / "manifest.json").read_bytes()
+        raw != read_manifest(check_lock.ROOT)[1]
         or set(plan) != {"typing"}
         or json.loads((data / "calibration_plan.json").read_bytes()) != plan
     ):
@@ -52,9 +54,9 @@ def issue(data: Path, out: Path) -> CalibrationArtifact:
         raise ValueError("Unreadable sources")
     artifact = CalibrationArtifact(
         role_typing=part,
-        data_version=json.loads(manifest)["data_version"],
+        data_version=manifest.data_version,
         code_hash=code,
-        manifest_sha256=sha(manifest),
+        manifest_sha256=sha(raw),
     )
     frozen = artifact.model_dump(mode="json", exclude_none=True)
     digest = sha((canonical(frozen) + "\n").encode())
@@ -112,6 +114,9 @@ def main() -> int:
     args = parser.parse_args()
     try:
         issue(args.data, args.out)
+    except InputError:
+        print("Invalid calibration input", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Issuance failed ({type(exc).__name__})", file=sys.stderr)
         return 1

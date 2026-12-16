@@ -1,0 +1,103 @@
+"""The four file inputs fail as usage errors, before any write or private look."""
+
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from click.testing import CliRunner
+
+from benchmarks.static import check_lock, issue
+from tests.unit.test_issue import release
+from ziran.interfaces.cli import main
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize("kind", ["artifact", "lock", "manifest", "ledger"])
+@pytest.mark.parametrize(
+    "bad", ["malformed", "shape", "oversize", "duplicate", "directory", "fifo"]
+)
+def test_usage_error(tmp_path, monkeypatch, kind, bad):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    lock = check_lock.ROOT / "calibration.lock"
+    ledger = path.parent / "ledger.jsonl"
+    file = {
+        "artifact": path,
+        "lock": lock,
+        "manifest": check_lock.ROOT / "manifest.json",
+        "ledger": ledger,
+    }[kind]
+    content = file.read_bytes()
+    if bad == "malformed":
+        file.write_bytes(b"{")
+    elif bad == "shape":
+        file.write_bytes(b"[]")
+    elif bad == "oversize":
+        file.write_bytes(content.rstrip().ljust((1 << 20) + 1, b" "))
+    elif bad == "duplicate":
+        key = b'"data_version":"static-dev",'
+        assert key in content
+        file.write_bytes(content.replace(key, key + key, 1))
+    else:
+        file.unlink()
+        if bad == "fifo":
+            if not hasattr(os, "mkfifo"):
+                pytest.skip("FIFO unavailable")
+            os.mkfifo(file)
+        else:
+            file.mkdir()
+        original = Path.open
+
+        def regular_only(self, *args, **kwargs):
+            assert self != file, "non-regular input opened"
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", regular_only)
+    unchanged = {p: p.read_bytes() for p in (lock, ledger, path) if p.is_file()}
+    if kind == "artifact":
+        agent = tmp_path / "agent.py"
+        agent.write_text("pass\n")
+        with patch.object(main, "load_agent_adapter") as loader:
+            result = CliRunner().invoke(
+                main.cli,
+                [
+                    "scan",
+                    "--framework",
+                    "langchain",
+                    "--agent-path",
+                    str(agent),
+                    "--calibration",
+                    str(path),
+                ],
+            )
+            assert result.exit_code == 2, result.output
+            loader.assert_not_called()
+    elif kind == "ledger":
+        monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
+        code = issue.main()
+        assert code == 2
+        assert not ledger.with_name("ledger.jsonl.lock").exists()
+    else:
+        code = check_lock.main([])
+        assert code == 2
+    if kind != "ledger":
+        code = check_lock.main(["--release", "--artifact", str(path)])
+        assert code == 2
+    assert all(p.read_bytes() == before for p, before in unchanged.items())
+
+
+def test_nested_duplicate_in_valid_artifact(tmp_path):
+    import json
+
+    from tests.unit.test_calibration_entities import example
+    from ziran.application.calibration.artifact import load_artifact
+
+    file = tmp_path / "art"
+    file.write_text(
+        json.dumps(example()).replace('"alpha": 0.05', '"alpha": 0.05, "alpha": 0.05', 1)
+    )
+    with pytest.raises(ValueError):
+        load_artifact(file)

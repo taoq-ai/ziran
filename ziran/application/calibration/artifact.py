@@ -5,6 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from ziran.application.calibration import family
+from ziran.application.calibration.inputs import InputError, decode, read_bytes
 from ziran.domain.entities.calibration import (
     CalibrationArtifact,
     CalibrationBlock,
@@ -13,8 +14,6 @@ from ziran.domain.entities.calibration import (
     RoleBlock,
     RoleBlockEntry,
 )
-
-LIMIT = 1 << 20
 
 
 def code_hash(families: Iterable[Family]) -> str:
@@ -34,15 +33,10 @@ def load_artifact(path: Path, scanned_root: Path | None = None) -> tuple[Calibra
             or path.resolve().is_relative_to(scanned_root.resolve())
         ):
             raise ValueError("Calibration file inside the scanned root")
-        if not path.is_file():
-            raise ValueError("Expected a regular calibration file")
-        with path.open("rb") as stream:
-            data = stream.read(LIMIT + 1)
     except (OSError, RuntimeError) as exc:
-        raise ValueError("Cannot read calibration file") from exc
-    if len(data) > LIMIT:
-        raise ValueError("Calibration file exceeds 1 MiB")
-    return CalibrationArtifact.model_validate_json(data), "sha256:" + sha256(data).hexdigest()
+        raise InputError("Cannot resolve calibration path") from exc
+    data = read_bytes(path)
+    return decode(data, CalibrationArtifact), "sha256:" + sha256(data).hexdigest()
 
 
 def block(

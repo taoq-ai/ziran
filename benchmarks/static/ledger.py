@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from ziran.application.calibration.inputs import InputError, decode, read_bytes
+
 from .linkage import canonical, sha
 from .schema import Model, PanelRecord, Row
 
@@ -63,11 +65,12 @@ def roles_digest(panels: Iterable[PanelRecord]) -> str:
 
 
 def read(path: Path) -> list[Entry]:
-    return (
-        [Entry.model_validate_json(line) for line in path.read_bytes().splitlines()]
-        if path.exists()
-        else []
-    )
+    if not path.exists() and not path.is_symlink():
+        return []
+    entries = [decode(line, Entry) for line in read_bytes(path).splitlines()]
+    if any(set(e.reserve_read) != {"roles", "flags"} for e in entries):
+        raise InputError("Invalid reserve history")
+    return entries
 
 
 def issue(
@@ -94,7 +97,11 @@ def issue(
     """Serialize issuance. A crash leaves a lock for manual exposure review."""
     lock = path.with_name(path.name + ".lock")
     lock.touch(exist_ok=False)
-    history = read(path)
+    try:
+        history = read(path)
+    except InputError:
+        lock.unlink()
+        raise
     same = [e for e in history if e.data_version == data_version and e.kind == "confirmatory"]
 
     if prior_digest is not None and not any(

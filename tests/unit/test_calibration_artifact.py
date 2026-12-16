@@ -94,3 +94,24 @@ def test_symlink_within_scan(tmp_path):
     (root / "inside").symlink_to(path)
     with pytest.raises(ValueError):
         load_artifact(root / "inside", root)
+
+
+def test_valid_json_one_byte_over_limit(tmp_path):
+    path = tmp_path / "artifact"
+    content = json.dumps(example()).encode().ljust(1 << 20, b" ")
+    path.write_bytes(content)
+    load_artifact(path)
+    path.write_bytes(content + b" ")
+    with pytest.raises(ValueError):
+        load_artifact(path)
+
+
+def test_outside_link_points_into_scan(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "art").write_text(json.dumps(example()))
+    (tmp_path / "alias").symlink_to(root, target_is_directory=True)
+    (tmp_path / "art").symlink_to(root / "art")
+    for path in (tmp_path / "alias" / "art", tmp_path / "art"):
+        with pytest.raises(ValueError):
+            load_artifact(path, root)

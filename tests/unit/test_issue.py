@@ -151,7 +151,8 @@ def test_failed_reserve_stays_spent(tmp_path, monkeypatch):
     assert artifact.role_typing and last.roles["report"].status == "untested"
     assert not last.components_read and not last.reserve_read["roles"]
     assert last.issued_digest == sha(path.read_bytes()) and not last.error
-    assert check_lock.main(["--release", "--artifact", str(path)]) == 0
+    result = check_lock.main(["--release", "--artifact", str(path)])
+    assert result == 0
 
 
 def test_new_typing_plan_spends_reserve(tmp_path, monkeypatch):

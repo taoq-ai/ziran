@@ -11,7 +11,7 @@ from pathlib import Path
 from .evaluate import report
 from .linkage import sha
 from .regression import Decision, Scores, check_mutants, compare, head_only, score
-from .splits import load, verify
+from .splits import load, read_manifest, verify
 
 
 def output(path: Path) -> Path:
@@ -47,7 +47,7 @@ def execute(argv: list[str]) -> tuple[str, int]:
     if Path(version).name != version or version == "..":
         raise ValueError("invalid version")
     folder = Path("ziran_results/static_bench") / version
-    head = score(items, ids, sha((root / "manifest.json").read_bytes()), version)
+    head = score(items, ids, sha(read_manifest(root)[1]), version)
     if target and args.compare and target == args.compare.resolve():
         raise ValueError("would overwrite comparison input")
     if args.compare and args.mutants:

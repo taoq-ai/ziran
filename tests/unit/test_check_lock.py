@@ -80,5 +80,6 @@ def test_write_cannot_reinstate_withdrawn_digest(tmp_path, monkeypatch):
     lock = check_lock.ROOT / "calibration.lock"
     before = lock.read_bytes()
     path.write_bytes(old)
-    assert check_lock.main(["--write", "--artifact", str(path)]) == 1
+    result = check_lock.main(["--write", "--artifact", str(path)])
+    assert result == 1
     assert lock.read_bytes() == before

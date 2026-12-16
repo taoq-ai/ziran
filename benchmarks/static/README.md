@@ -49,6 +49,12 @@ record and ledger private. Only the lock belongs in the public checkout.
 Pull requests run `python -m benchmarks.static.check_lock`. Release verification
 adds `--release --artifact FILE`.
 
+The artifact, lock, manifest and ledger must be regular files of at most
+1 MiB each. Use UTF-8 JSON with unique keys, one object per line for the
+ledger. Invalid files give exit 2. If the lock names a release for the same
+data version, restore its complete ledger before reissuing. Never discard
+failed looks to make room. Review the size limit before the ledger reaches it.
+
 For dev review, `python -m benchmarks.label_queue --pool DIR --top 50` reads
 unlabelled panel JSON files. Without a fitted artifact the dev reference
 score is 0.5. Keep reviewer decisions separate from the generated queue.

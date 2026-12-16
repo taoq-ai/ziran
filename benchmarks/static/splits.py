@@ -3,6 +3,8 @@ import random
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from ziran.application.calibration.inputs import decode, read_bytes
+
 from .linkage import Origin, components, priority, sha
 from .schema import BandKind, Bands, Item, Links, Manifest, Model, PanelRecord, Split
 
@@ -144,8 +146,13 @@ def build_manifest(root: Path) -> Manifest:
     )
 
 
+def read_manifest(root: Path) -> tuple[Manifest, bytes]:
+    data = read_bytes(root / "manifest.json")
+    return decode(data, Manifest), data
+
+
 def verify(root: Path, split: Split, *, panels_only: bool = False) -> Manifest:
-    m = Manifest.model_validate_json((root / "manifest.json").read_bytes())
+    m, _ = read_manifest(root)
     linkage = (root / "linkage.json").read_bytes()
     if sha(linkage) != m.linkage_sha256:
         raise ValueError("manifest mismatch")
