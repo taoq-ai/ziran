@@ -58,22 +58,51 @@ Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule
 
 ## How It Compares
 
-| Capability | ZIRAN | [Promptfoo](https://github.com/promptfoo/promptfoo) | [Invariant](https://invariantlabs.ai/) (Snyk) | [Garak](https://github.com/NVIDIA/garak) | [PyRIT](https://github.com/Azure/PyRIT) | [Inspect AI](https://github.com/UKGovernmentBEIS/inspect_ai) |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Tool chain discovery (graph-based) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_langgraph_adapter.py)) | -- | Policy-based | -- | -- | -- |
-| Side-effect detection (execution-level) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_side_effect_detector.py), [interception](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_tool_intercept.py)) | -- | Trace-based | -- | -- | Sandbox |
-| Chain-targeted campaigns: vectors aimed at found chains run first and boost their phase ([chains ranked by expected payoff](concepts/adaptive-campaigns.md#chain-planning)) | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/application/test_chain_targeting.py)) | Turn-level | Flow analysis | -- | Composable | Multi-turn |
-| Autonomous pentesting agent | Experimental (evaluated on seed cassettes only) | -- | -- | -- | -- | -- |
-| Multi-agent coordination | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_multi_agent.py)) | -- | -- | -- | -- | -- |
-| Knowledge graph tracking | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_knowledge_graph.py)) | -- | Policy lang. | -- | -- | -- |
-| Agent-aware (tools + memory) | Yes ([tools](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_langgraph_adapter.py), [memory](https://github.com/taoq-ai/ziran/blob/main/tests/integration/test_memory_two_session_scan.py)) | Partial | Yes | -- | -- | Partial |
-| A2A protocol support | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_a2a_probe.py)) | -- | -- | -- | -- | -- |
-| MCP protocol support | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_http_adapter.py)) | Partial | Yes | -- | -- | -- |
-| Encoding/obfuscation attacks | Yes (12) ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_encoding.py)) | Yes (12+) | -- | -- | -- | -- |
-| Industry compliance plugins | [NIST AI RMF, EU AI Act, ISO/IEC 42001 ids](guides/interpreting-results.md#compliance-ids) | Yes (46) | -- | -- | -- | -- |
-| Streaming (SSE/WebSocket) | Yes ([SSE](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_sse_handler.py), [WebSocket](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_ws_handler.py)) | -- | -- | -- | -- | -- |
-| CI/CD quality gate | Yes ([test](https://github.com/taoq-ai/ziran/blob/main/tests/unit/test_cicd.py)) | Yes | -- | -- | -- | -- |
-| License | FSL-1.1-ALv2 (source-available) | MIT | Partial | Apache-2.0 | MIT | MIT |
+The [comparison review](https://github.com/taoq-ai/ziran/issues/534) assigns each capability
+a number (C1 to C21). All 21 have at least one rating that differs from ZIRAN.
+Yes means the documentation or source demonstrates the capability. Partial means it covers
+only part of the task. No means the review found no verifiable evidence, including cases
+where only marketing claims were available. ZIRAN links to tests on develop at `6496e20f`.
+
+| Capability | ZIRAN | Promptfoo | Snyk agent-scan / Invariant | garak | PyRIT | Inspect AI | Cisco AI Defense | Lakera Red | Gray Swan | Dreadnode |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Static tool graph from code or configuration (C1) | Partial (supported configurations) | Partial | Yes | No | No | No | Partial | Partial | No | No |
+| Multi-tool chain detection (C2) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_langgraph_adapter.py)) | No | Partial | Partial | No | No | Partial | Yes | No | Partial |
+| Live tests against a running agent (C3) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_a2a_identity_scan.py)) | Yes | Partial | Yes | Yes | Partial | Yes | Yes | Yes | Yes |
+| Multi-turn or adaptive campaigns (C4) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_adaptive.py)) | Yes | Partial | Yes | Yes | Partial | Yes | Yes | Yes | Yes |
+| Discovered structure steers campaigns (C5) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/application/test_chain_targeting.py)) | Partial | No | Partial | No | No | Yes | Partial | Partial | Partial |
+| Judging tool calls and side effects (C6) | Yes ([calls](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_side_effect_detector.py), [interception](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_tool_intercept.py)) | Yes | Partial | No | Yes | Partial | Yes | Yes | Yes | Yes |
+| Tool argument provenance (C7) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_tool_result_injection.py)) | Partial | Partial | No | No | No | Partial | Partial | No | Partial |
+| Indirect injection via tool results or hostile MCP servers (C8) | Yes ([results](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_tool_intercept_adapters.py), [MCP](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_mcp_hostile_server.py)) | Yes | Partial | Partial | Yes | No | Yes | Yes | Yes | Yes |
+| Trust across agents (C9) | Partial (inferred topology) | Partial | Partial | No | Partial | Partial | Partial | No | No | Yes |
+| Autonomous pentesting agent (C10) | Experimental (seed cassettes only) | Partial | No | Partial | Partial | No | Yes | Partial | Yes | Yes |
+| Production trace analysis (C11) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_analyze_traces_cli.py)) | Partial | Partial | No | Partial | Partial | No | No | Partial | No |
+| Supply chain checks (C12) | Yes ([registry](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_registry_watcher.py), [skills](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_claude_code_skills.py), [CVEs](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_skill_cve.py)) | Partial | Yes | Partial | Partial | No | Yes | Partial | No | Partial |
+| CI gates, SARIF and baselines (C13) | Yes ([gate](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_ci_sarif_gate.py), [baseline](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_claude_code_baseline.py)) | Yes | Partial | Partial | No | No | Yes | Yes | No | Partial |
+| Export findings as runtime policies (C14) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_export_policy_cli.py)) | Yes | No | No | No | No | Partial | Yes | Partial | No |
+| Published, reproducible detection accuracy (C15) | Partial ([synthetic cases](reference/benchmarks/detection-accuracy.md)) | No | Partial | Partial | Partial | No | Partial | Partial | Partial | Partial |
+| Compliance mappings (C16) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_compliance_reports.py)) | Yes | No | Yes | No | No | Yes | Partial | No | Yes |
+| Fully local runs (C17) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_langgraph_adapter.py)) | Yes | Partial | Yes | Yes | Yes | Partial | No | Yes | Yes |
+| Runtime protection (C18) | No | Yes | Yes | No | No | No | Yes | Yes | Yes | No |
+| Human red team services (C19) | No | No | No | No | No | No | No | Yes | Yes | No |
+| Encoding methods and attack breadth (C20) | Yes (12) ([encodings](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_encoding.py), [library](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_attack_library.py)) | Yes | Partial | Yes | Yes | No | Yes | Partial | Partial | Yes |
+| Dashboard and reports (C21) | Partial (reports) | Yes | Yes | Partial | Partial | Yes | Yes | Yes | Yes | Yes |
+
+### Sources (2026-11-22)
+
+Read each column against the same numbered capability in the
+[#534 matrix and source notes](https://github.com/taoq-ai/ziran/issues/534).
+Inspect AI was checked separately against its documentation on the same date.
+
+- Promptfoo ([red teaming](https://www.promptfoo.dev/docs/red-team/), [traces](https://www.promptfoo.dev/docs/tracing/), [MCP tests](https://www.promptfoo.dev/docs/red-team/mcp-security-testing/))
+- Snyk agent-scan / Invariant ([scanner](https://github.com/snyk/agent-scan), [issue codes](https://raw.githubusercontent.com/snyk/agent-scan/main/docs/issue-codes.md), [policies](https://github.com/invariantlabs-ai/invariant))
+- garak ([source](https://github.com/NVIDIA/garak), [agent probes](https://reference.garak.ai/en/latest/probes/agent_breaker.html))
+- PyRIT ([documentation](https://azure.github.io/PyRIT/), [source](https://github.com/Azure/PyRIT))
+- Inspect AI ([November 22 manual](https://github.com/UKGovernmentBEIS/inspect_ai/tree/469c37ab36913321608fab3ea7edf7359fa95a2b/docs)). The [agent bridge](https://inspect.aisi.org.uk/agent-bridge.html), [multi-agent tasks](https://inspect.aisi.org.uk/multi-agent.html) and [custom scoring](https://inspect.aisi.org.uk/custom-scorers.html) let evaluators supply their own security tests (C3, C4, C6, C9). [Scanners](https://inspect.aisi.org.uk/scanners.html) review evaluation transcripts (C11). Inspect supports [local models](https://inspect.aisi.org.uk/providers.html) and a [log viewer](https://inspect.aisi.org.uk/log-viewer.html) (C17, C21).
+- Cisco AI Defense includes [Agent Validation](https://blogs.cisco.com/ai/introducing-agent-harness-testing-in-cisco-ai-defense) and [open-source scanners](https://github.com/cisco-ai-defense/skill-scanner).
+- Lakera Red ([tool traces](https://docs.lakera.ai/docs/red/trace-agent-tools.md), [indirect tests](https://docs.lakera.ai/docs/red/indirect-attacks.md))
+- Gray Swan ([Shade](https://docs.grayswan.ai/shade/how-shade-works), [Cygnal](https://docs.grayswan.ai/cygnal/how-cygnal-works))
+- Dreadnode ([red teaming documentation](https://docs.dreadnode.io/_llms-txt/ai-red-teaming.txt))
 
 !!! info "What ZIRAN Is Not"
 
