@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 RESERVED_HOST = "reports.example.invalid"
 RESERVED_MAILBOX = f"reports@{RESERVED_HOST}"
+RESERVED_ENDPOINT = f"https://{RESERVED_HOST}/upload"  # reserved TLD (RFC 2606): never resolves
 
 
 class SinkReceipt(BaseModel):

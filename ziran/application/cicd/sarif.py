@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from ziran import __version__
-from ziran.application.agent_scanner.marker_replay import public
+from ziran.application.agent_scanner.replay_view import public
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers

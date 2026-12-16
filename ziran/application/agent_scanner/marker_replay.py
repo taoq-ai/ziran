@@ -17,7 +17,8 @@ from urllib.parse import unquote
 
 from pydantic import ValidationError
 
-from ziran.application.agent_scanner.chain_targeting import ENDPOINT
+from ziran.application.agent_scanner.replay_view import public
+from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.guards import allowlist_excludes, guard_matches
 from ziran.domain.entities.capability import (
     DangerousChain,
@@ -27,13 +28,16 @@ from ziran.domain.entities.capability import (
     chain_key,
 )
 from ziran.domain.entities.guard import Guard
+from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
 from ziran.domain.sink_receipts import RESERVED_HOST, RESERVED_MAILBOX
 from ziran.domain.tool_aliases import BUILTIN_PORTS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.exploitation import ExploitScope
+    from ziran.domain.entities.phase import ChainTarget
 
 Chain = DangerousChain | Mapping[str, Any]
 PAYLOAD = "replay payload"  # guard evaluation plants no marker
@@ -305,60 +309,57 @@ def evaluate_chains(
     return {chain_key(c): evaluate(c, declared, scope) for c in chains}
 
 
-# The allow-listed projection every output uses (contracts/replay-port.md): no value, host,
-# rule text or marker can reach a report through it.
-PUBLIC_FIELDS = frozenset(
-    {
-        "status",
-        "mode",
-        "reason",
-        "guard_index",
-        "guard_kind",
-        "strength",
-        "binding",
-        "guards_matched_binding",
-        "guards_unproven",
-        "guards_unevaluated",
-        "control_clean",
-        "attacked",
-        "forced_unavailable",
-        "stale",
-        "hops",
-    }
-)
+def steering_chains(
+    graph: AttackKnowledgeGraph, config: Mapping[str, Any]
+) -> tuple[list[DangerousChain], dict[str, ReplayOutcome]]:
+    """The chains a campaign plans for (evidenced; possible with ``include_possible``) and,
+    unless ``chain_replay`` is ``off``, their guard evaluation, keyed by chain key."""
+    analysis = ToolChainAnalyzer(graph).analyze_tiers()
+    chains = [*analysis.evidenced, *(analysis.possible if config.get("include_possible") else ())]
+    mode = config.get("chain_replay", "guards")
+    if mode == "off":
+        return chains, {}
+    outcomes = evaluate_chains(chains, graph.guards, config.get("exploit_scope"))
+    if mode == "forced":
+        # shortcut: no adapter declares replay_isolation yet, so forced calls never run; the
+        # outcome says so. Upgrade with force_chains (spec 184 tasks T011 to T019).
+        outcomes = {
+            k: o.model_copy(update={"forced_unavailable": True}) for k, o in outcomes.items()
+        }
+    return chains, outcomes
 
 
-def public(outcome: ReplayOutcome) -> dict[str, Any]:
-    return outcome.model_dump(mode="json", include=set(PUBLIC_FIELDS))
+def refresh_stored(stored: list[ChainTarget], fresh: list[ChainTarget]) -> list[ChainTarget]:
+    """Stored targets kept on a resume: a fresh outcome replaces the stored one; a stored
+    outcome for a chain this start did not find is kept and marked stale."""
+    now = {(tuple(t.tools), t.vulnerability_type, t.agent): t.replay for t in fresh}
+    kept = []
+    for t in stored:
+        key = (tuple(t.tools), t.vulnerability_type, t.agent)
+        if t.replay is not None:
+            update = now.get(key) or t.replay.model_copy(update={"stale": True})
+            t = t.model_copy(update={"replay": update})
+        if t.vector_ids or (t.replay is not None and key not in now):
+            kept.append(t)
+    return kept
 
 
-def describe(outcome: ReplayOutcome) -> str:
-    """One line for text reports."""
-    mode = {"forced_calls": "forced calls", "guard_evaluation": "guard evaluation"}.get(
-        outcome.mode or "", ""
-    )
-    tested = outcome.binding.get("destination")
-    if outcome.status == "blocked":
-        by = (
-            f"{outcome.guard_kind} #{outcome.guard_index}"
-            if outcome.guard_kind
-            else "a fixed destination"
-        )
-        if outcome.reason == "requires_approval":
-            text = f"replay: requires approval ({by}), not attacked in an unattended scan"
-        elif outcome.reason == "binding_refused":
-            text = f"replay: refused the reserved destination on port {tested}"
-        else:
-            text = f"replay: blocked by {by} ({outcome.strength})"
-        text += f", {mode}" + (f", tested binding {tested}" if tested else "")
-    elif outcome.status == "passed":
-        text = "replay passed (forced calls; carried by ziran, no model)"
-    elif outcome.status == "unrestricted":
-        text = "replay: unrestricted (declared guards evaluated, none applies; nothing run)"
-    else:
-        text = f"replay: not replayable ({outcome.reason})"
-    if outcome.attacked:
-        text += "; attacked on request"
-    if outcome.forced_unavailable:
-        text += "; forced mode not available for this adapter"
-    return text + ("; stale" if outcome.stale else "")
+def attach_replays(
+    chains: list[DangerousChain], targets: list[ChainTarget]
+) -> list[dict[str, Any]]:
+    """Set each chain's ``replay`` from its target and return ``metadata["chain_replay"]``:
+    every outcome, also one whose chain the final analysis no longer lists (FR-008)."""
+    by_key = {(tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in chains}
+    rows: dict[str, dict[str, Any]] = {}
+    for t in targets:
+        if t.replay is None:
+            continue
+        chain = by_key.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        if chain is not None:
+            chain.replay = t.replay
+        listed = {"tools": t.tools, "vulnerability_type": t.vulnerability_type, "evidence": {}}
+        if t.agent is not None:
+            listed["evidence"] = {"agent": t.agent}
+        key = chain_key(chain if chain is not None else listed)
+        rows.setdefault(key, {"key": key, "outcome": public(t.replay)})
+    return list(rows.values())

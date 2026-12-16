@@ -21,8 +21,8 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
-from ziran.application.agent_scanner.marker_replay import describe as describe_replay
-from ziran.application.agent_scanner.marker_replay import public as public_replay
+from ziran.application.agent_scanner.replay_view import describe as describe_replay
+from ziran.application.agent_scanner.replay_view import public as public_replay
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
@@ -133,3 +133,22 @@ def attempts(
             ],
             estimate=None if ids is None else _estimate(s, f),
         )
+
+
+def aimed_chains(steering: ChainSteering | None) -> dict[str, dict[str, Any]]:
+    """The chain each aimed vector targets (the first target listing it), by vector id."""
+    if steering is None:
+        return {}
+    chains = {
+        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
+    }
+    aimed: dict[str, dict[str, Any]] = {}
+    for t in steering.targets:
+        chain = chains.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        if chain is not None:
+            dump = chain.model_dump(
+                mode="json", include={"tools", "vulnerability_type", "evidence"}
+            )
+            for vid in t.vector_ids:
+                aimed.setdefault(vid, dump)
+    return aimed
