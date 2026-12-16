@@ -1,5 +1,5 @@
 # Tasks
 
-1. Reproduce duplicate findings and missing dictionary coverage in both output formats.
-2. Share mapping counts and retain the existing table formats.
-3. Run focused tests and repository checks.
+- [x] T001 Reproduce duplicate findings and missing dictionary coverage in both output formats.
+- [x] T002 Share mapping counts and retain the existing table formats.
+- [x] T003 Run focused tests and repository checks.
