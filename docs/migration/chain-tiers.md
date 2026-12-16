@@ -267,8 +267,8 @@ before.
 
 The replay writes no tier. A chain that an allow-list restricts was already
 possible under spec 180, so issue 669's "moves to the possible tier" is met by
-that rule, not by the replay. Possible chains are now planned only with
-`--include-possible`.
+that rule, not by the replay. As before, only evidenced chains are planned by
+default; the new `--include-possible` flag opts possible chains in.
 
 | You want | Pass |
 | --- | --- |
@@ -283,6 +283,7 @@ Where the outcomes appear:
 | scan JSON chains | `replay` beside `attempt` |
 | scan JSON metadata | `chain_replay` (every outcome by chain key), `denied_tools` |
 | scan SARIF chain results | `properties.replay` |
+| scan JSON `chain_targets` | `replay`; a blocked chain keeps its entry with empty `vector_ids` |
 | audit JSON rows and SARIF results | `replay` |
 | audit JSON and SARIF run properties | `denied_tools` |
 | text, markdown and HTML | a "Chain replay" block and summary count |

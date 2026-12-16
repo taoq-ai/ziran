@@ -36,6 +36,8 @@ it against the real upstream. Base: `develop` after specs 180, 181, 182 and 186 
 - [x] T007 [US2] Record removed tools on `ToolChainAnalyzer.denied_tools`; add
   `agent_chain_report`, `StaticFinding.replay` and `AnalysisReport.denied_tools`; extend the
   audit projection and console output in `main.py`.
+  Built another way: the audit reuses `agent_analysis` (now with `denied_tools`) and adds no
+  `agent_chain_report` (PR Assumptions).
 
 ## Phase 2: steering, flags and the tier matrix (US1, US3)
 
@@ -54,8 +56,14 @@ it against the real upstream. Base: `develop` after specs 180, 181, 182 and 186 
   `scanner.py`; pass `replays` through `campaign_steering`, `plan_steering` and `plan`; keep
   empty targets that hold an outcome; set `chain.replay` in `chain_planner.attempts`; write the
   metadata keys in `result_builder.py`.
+  Built another way: `plan_steering` calls `evaluate_chains`, so `scanner.py` is unchanged, and
+  `result_builder` sets `chain.replay` through `attach_replays` for both tiers, not
+  `chain_planner.attempts` (PR Assumptions).
 
 ## Phase 3: forced calls, behind the isolation test (US4, US1)
+
+T011 to T017 and T019, and the forced-mode parts of T022 and T024, moved to plan item
+ZIRAN-MARKER-REPLAY-FORCED. Their boxes stay open here.
 
 - [ ] T011 [US4] Extend `tests/unit/test_tool_intercept.py`: inside `replay_scope` a source
   returns canary data, a sink returns the stub answer, the entry lands only in the private list,

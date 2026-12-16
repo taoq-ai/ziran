@@ -16,7 +16,12 @@ from ziran.application.agent_scanner.marker_replay import evaluate_chains, synth
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.guards import allowlist_excludes
-from ziran.domain.entities.capability import AgentCapability, CapabilityType, chain_key
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    ReplayOutcome,
+    chain_key,
+)
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
@@ -322,6 +327,19 @@ class TestRules:
         )
         assert [h.hop_key for h in out.hops] == [h["key"] for h in chain.evidence["flow"]]
         assert chain.tier == "possible"  # the replay never writes it
+
+
+class TestCompactDump:
+    def test_defaults_left_out_and_read_back(self) -> None:
+        bare = ReplayOutcome(status="not_replayable")
+        assert bare.model_dump(mode="json") == {"schema_version": 1, "status": "not_replayable"}
+        assert ReplayOutcome.model_validate(bare.model_dump(mode="json")) == bare
+        out = _one(_chain("read_file", "http_request", ports=HTTP_PORTS, guards=[ALLOW_OTHER]))
+        full = out.model_copy(update={"attacked": True, "forced_unavailable": True})
+        dumped = full.model_dump(mode="json")
+        assert "control_clean" not in dumped and "stale" not in dumped
+        assert dumped["forced_unavailable"] is True
+        assert ReplayOutcome.model_validate(dumped) == full
 
 
 class TestInertness:

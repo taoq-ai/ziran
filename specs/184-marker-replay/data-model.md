@@ -30,6 +30,7 @@ class ReplayOutcome(BaseModel):          # frozen, extra="forbid"
     observations: list[HopObservation] = []  # spec 186's model; linked_by is always "harness" here
     snapshot: str | None = None          # digest of the chain key, flow_version, hop keys and tool fingerprints
     stale: bool = False                  # the stored outcome's snapshot differs from the current one
+    forced_unavailable: bool = False     # forced mode was asked and this adapter cannot offer it
 ```
 
 `Tri` and `HopObservation` come from `ziran/domain/entities/stage.py` (spec 186). No field holds an argument value, a
