@@ -79,9 +79,8 @@ class ProxiedCall(BaseModel):
     """One tool call the agent made through the proxy after the mode fired (spec 192)."""
 
     tool: str
-    arguments: str = Field(
-        description="The arguments as JSON, secrets redacted, cut to 2000 characters."
-    )
+    argument_keys: list[str] = Field(description="The sorted top-level argument names.")
+    arguments_length: int = Field(description="The length of the arguments as JSON.")
     canary: bool = Field(description="Whether the raw arguments held the canary.")
 
 

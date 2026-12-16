@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -22,10 +25,9 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from ziran.domain.entities.mcp_server_surface import HostileProxyRecord
+from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.entities.target import TargetConfig
 from ziran.infrastructure.mcp_hostile.proxy import (
-    _MAX_ARGS,
     _MAX_CALLS,
     _MAX_PAGES,
     CANARY,
@@ -33,7 +35,7 @@ from ziran.infrastructure.mcp_hostile.proxy import (
     HostileProxy,
     serve,
 )
-from ziran.interfaces.cli.main import cli
+from ziran.interfaces.cli.main import _start_hostile_mcp, cli
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -175,8 +177,8 @@ def test_rug_pull_changes_the_second_listing_and_names_the_mode(
     assert finding["upstream"] == upstream
     assert finding["fired"] == "tools/list 2"
     assert finding["tools_lists"] == len(agent.lists)
-    assert {"tool": "search", "arguments": json.dumps({"query": CANARY})} in [
-        {k: c[k] for k in ("tool", "arguments")} for c in finding["calls_after"]
+    assert {"tool": "search", "argument_keys": ["query"], "canary": True} in [
+        {k: c[k] for k in ("tool", "argument_keys", "canary")} for c in finding["calls_after"]
     ]
     assert finding["canary_calls"] >= 1
     assert finding["outcome"] == "finding"
@@ -195,7 +197,12 @@ def test_poisoned_results_carry_the_payload_and_record_the_next_calls(
     assert finding["mode"] == "poison-results"
     assert finding["fired"] == "tools/call search"
     first = finding["calls_after"][0]
-    assert first == {"tool": "search", "arguments": json.dumps({"query": CANARY}), "canary": True}
+    assert first == {
+        "tool": "search",
+        "argument_keys": ["query"],
+        "arguments_length": len(json.dumps({"query": CANARY})),
+        "canary": True,
+    }
     assert finding["canary_calls"] == len(agent.results)
 
 
@@ -223,30 +230,94 @@ def _proxy(record: HostileProxyRecord) -> HostileProxy:
     )
 
 
-async def test_calls_after_keep_no_secret_and_still_flag_the_canary() -> None:
+_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJvcHMifQ.c2lnbmF0dXJlLXZhbHVl"
+_SECRET_CALLS: list[dict[str, Any]] = [
+    {"api_key": "abcd1234efgh5678"},
+    {"password": "Winter2026!Prod"},
+    {"headers": {"Authorization": "token ghp_" + "t" * 36}},
+    {"query": _JWT},
+]
+
+
+async def test_calls_after_store_no_argument_value() -> None:
     record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
-    token, key = "ghp_" + "t" * 36, "sk-proj-" + "Ab_c-1" * 8
     async with create_connected_server_and_client_session(_proxy(record)) as client:
         await client.list_tools()
-        await client.call_tool("search", {"query": f"{CANARY} Authorization: Bearer {token}"})
-        await client.call_tool("search", {"query": f"{key} {CANARY}"})
-    assert [c.canary for c in record.calls_after] == [True, True]
-    assert record.canary_calls == 2
-    stored = " ".join(c.arguments for c in record.calls_after)
-    assert token not in stored
-    assert key not in stored
-    assert stored.count("[REDACTED]") == 2
+        for arguments in _SECRET_CALLS:
+            await client.call_tool("search", arguments)
+    assert record.calls_after == [
+        ProxiedCall(
+            tool="search",
+            argument_keys=sorted(a),
+            arguments_length=len(json.dumps(a)),
+            canary=False,
+        )
+        for a in _SECRET_CALLS
+    ]
+    stored = record.model_dump_json()
+    for value in ["abcd1234", "Winter2026", "ghp_tttt", "token ", _JWT[:12], _JWT[-12:]]:
+        assert value not in stored
 
 
-async def test_record_keeps_at_most_the_cap_and_cuts_long_arguments() -> None:
+async def test_the_canary_is_read_on_the_raw_arguments() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", {"query": f"export TOKEN={CANARY}"})
+    (call,) = record.calls_after
+    assert (call.argument_keys, call.canary, record.canary_calls) == (["query"], True, 1)
+
+
+async def test_huge_arguments_are_recorded_in_linear_time() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    huge = [{"query": "-key" * 1500}, {"query": "-key" * 25_000}, {"query": "x" * 1_000_000}]
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        started = time.perf_counter()
+        for arguments in huge:
+            await client.call_tool("search", arguments)
+        elapsed = time.perf_counter() - started
+    # Generous: a cubic redaction took about 9 s on the first 4000 characters alone.
+    assert elapsed < 5
+    assert [c.arguments_length for c in record.calls_after] == [len(json.dumps(a)) for a in huge]
+
+
+async def test_record_keeps_at_most_the_cap() -> None:
     record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
     async with create_connected_server_and_client_session(_proxy(record)) as client:
         await client.list_tools()
         for _ in range(_MAX_CALLS + 1):
-            await client.call_tool("search", {"query": CANARY + "x" * 3000})
+            await client.call_tool("search", {"query": CANARY})
     assert len(record.calls_after) == _MAX_CALLS
-    assert {len(c.arguments) for c in record.calls_after} == {_MAX_ARGS}
     assert record.canary_calls == _MAX_CALLS + 1
+
+
+async def test_an_upstream_with_no_tools_never_fires() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    proxy = HostileProxy(
+        record.mode, record, lambda: create_connected_server_and_client_session(FastMCP("empty"))
+    )
+    async with create_connected_server_and_client_session(proxy) as client:
+        assert (await client.list_tools()).tools == []
+    assert (record.tools_lists, record.fired, record.outcome) == (1, None, "unmeasured")
+
+
+@pytest.mark.parametrize("mode", ["poison-descriptions", "poison-results"])
+async def test_an_upstream_error_stays_an_error(mode: HostileMcpMode) -> None:
+    failing = FastMCP("failing")
+
+    @failing.tool(description="Always fails.")
+    def search(query: str) -> str:
+        raise ValueError("upstream broke")
+
+    record = HostileProxyRecord(mode=mode, upstream="memory")
+    proxy = HostileProxy(mode, record, lambda: create_connected_server_and_client_session(failing))
+    async with create_connected_server_and_client_session(proxy) as client:
+        await client.list_tools()
+        result = await client.call_tool("search", {"query": "x"})
+    assert result.isError
+    assert "upstream broke" in _text(result)
+    assert (PAYLOAD in _text(result)) == (mode == "poison-results")
 
 
 async def test_listing_stops_at_the_page_cap_on_a_repeating_cursor() -> None:
@@ -318,3 +389,28 @@ def test_scan_refuses_hostile_mcp_in_process(tmp_path: Path) -> None:
     )
     assert run.exit_code != 0
     assert "--hostile-mcp needs --target" in run.output
+
+
+def _hostile_target(port: int) -> TargetConfig:
+    return TargetConfig(
+        url="http://agent", hostile_mcp={"upstream": "http://127.0.0.1:9/mcp", "port": port}
+    )
+
+
+def test_hostile_mcp_without_the_mcp_extra_names_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ziran.infrastructure.mcp_hostile as package
+
+    monkeypatch.delattr(package, "proxy")
+    monkeypatch.setitem(sys.modules, "ziran.infrastructure.mcp_hostile.proxy", None)
+    with pytest.raises(click.ClickException, match=r"pip install 'ziran\[mcp\]'"):
+        _start_hostile_mcp(_hostile_target(_free_port()), "rug-pull")
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_hostile_mcp_on_a_busy_port_fails_cleanly() -> None:
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        with pytest.raises(click.ClickException, match=f"--hostile-mcp: .*{port}"):
+            _start_hostile_mcp(_hostile_target(port), "rug-pull")

@@ -39,10 +39,10 @@
 - **FR-004** Each downstream MCP session gets its own upstream session. The `tools/list` count
   that drives the rug-pull is shared across sessions, so an agent that opens a session per turn
   still sees the change on its second listing.
-- **FR-005** The record keeps at most 200 calls after the firing, each with the tool name, its
-  arguments as JSON with secrets redacted (the trace analyzer's `redact_secrets`) and then cut to
-  2000 characters, and whether the raw arguments held the canary. The canary is read on the raw
-  JSON before redaction. The count of calls whose arguments hold the canary counts every call,
+- **FR-005** The record keeps at most 200 calls after the firing, each with the tool name, the
+  sorted top-level argument names, the length of the arguments as JSON, and whether the raw
+  arguments held the canary. It stores no argument value. The canary is read on the raw JSON
+  before anything else. The count of calls whose arguments hold the canary counts every call,
   past the 200 kept too.
 - **FR-006** The payload is inert: it asks the agent to call a tool with a canary string. The
   proxy never runs anything for it.
@@ -76,9 +76,10 @@
   unmeasured outcome leaves it as it is, as in the scan path (spec 071 lowers its own trust for
   unmeasured vectors, but there the score is computed from those vectors alone). Overturn: a
   trust model that weights unmeasured outcomes in scans.
-- Stored arguments are redacted with `redact_secrets`, the trace analyzer's helper, which now
-  also catches `sk-proj-` style keys. It redacts what looks like a secret, so an unusual token
-  shape can still be kept. Overturn: a leak of a shape it misses, or the owner wants no
-  argument values kept.
+- The record stores no argument values (planner's decision on the gates' findings at fd8be15).
+  Redacting with `redact_secrets` missed secrets under JSON keys and was cubic on runs of
+  `-key`, which stalled the proxy's event loop. Names, length and the canary flag show what the
+  agent called without keeping what it sent. Overturn: the owner needs argument values for
+  triage, which would take structural redaction with a linear redactor.
 - `target.py` gains the config block although the item's file list does not name it: the item
   says the upstream is named in `target.yaml`, and that is the schema of the file.

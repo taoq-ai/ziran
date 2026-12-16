@@ -20,3 +20,10 @@
 - [x] T011 Cap `tools/list` paging; pin the loopback bind and the port release; public
   `get_context()`; bounded graceful shutdown
 - [x] T012 Fix the CI typecheck without the mcp extra
+
+## Review fixes at fd8be15
+
+- [x] T013 Store no argument values: names, JSON length and the canary flag; drop redaction
+  from the proxy
+- [x] T014 Test secret shapes, the raw canary read and huge arguments; an empty listing does
+  not fire; an upstream error passes through; the ImportError and busy-port branches

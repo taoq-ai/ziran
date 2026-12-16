@@ -23,7 +23,7 @@ def _result() -> CampaignResult:
 
 
 def _call(canary: bool) -> ProxiedCall:
-    return ProxiedCall(tool="search", arguments="{}", canary=canary)
+    return ProxiedCall(tool="search", argument_keys=[], arguments_length=2, canary=canary)
 
 
 @pytest.mark.parametrize(
