@@ -32,18 +32,17 @@ accepted. Only the rows below remain, each with **no reachable fix** in the reso
 
 ## Dependencies — accept-risk (no reachable fix)
 
-All rows are **pip**, transitive via optional extras, and the vulnerable code path is not
-exercised by ZIRAN. Each either has no fixed version anywhere, or its fix is unreachable in the
-spec-025 resolution (the package caps below its patched line, and the feature is unused).
+These pip advisories affect ChromaDB 1.5.9, installed through the optional CrewAI extra.
+Ziran passes a caller-supplied crew to `crew.kickoff()` and never starts a ChromaDB server.
+CrewAI defaults to memory off and uses LanceDB for default memory when enabled.
+The decisions below cover Ziran's own code, excluding independently deployed servers.
 
 | Alert | Package | Sev | Advisory | Why it stays | GH reason | Revisit when |
 |---|---|---|---|---|---|---|
-| #84 | chromadb | critical | GHSA-f4j7-r4q5-qw2c — pre-auth code injection | **No fixed version exists** (affects chromadb 1.0.0–1.5.9). Transitive via crewai's optional memory backend, but the CrewAI adapter runs with memory disabled and never starts the ChromaDB server the vuln requires. | not_used | a fixed chromadb is published / memory enabled |
-| #108 | langchain | medium | GHSA-gr75-jv2w-4656 — path traversal in file-search loaders | Fixed in langchain `1.3.9`, but the spec-025 tree **caps `langchain` at 1.3.2** (flooring `>=1.3.9` is unsatisfiable); langchain file-search loaders are not used by ZIRAN. | not_used | langchain resolves to ≥1.3.9 |
-| #111 | langsmith | high | GHSA-f4xh-w4cj-qxq8 — LangSmith SDK TracingMiddleware arbitrary server-side file read | Fixed in langsmith `0.8.18`, but the tree **caps `langsmith` at 0.8.5**; ZIRAN does not use the LangSmith SDK / TracingMiddleware (0 refs). | not_used | langsmith resolves to ≥0.8.18 |
-| #148 | chromadb | critical | GHSA-36p7-vc44-83pf (CVE-2026-45833) — code injection | **No fixed version exists** (affects chromadb 0.4.17–1.5.9). Same exposure as #84: transitive via crewai's optional memory backend; the CrewAI adapter runs with memory disabled and never starts the ChromaDB server the vuln requires. | not_used | a fixed chromadb is published / memory enabled |
-| #147 | chromadb | high | GHSA-2wm9-hf6c-p5cr (CVE-2026-45830) — authenticated cross-tenant data access | **No fixed version exists** (affects chromadb 0.4.17–1.5.9). Server-side multi-tenant flaw; same exposure as #84, no ChromaDB server is ever started. | not_used | a fixed chromadb is published / memory enabled |
-| #146 | chromadb | high | GHSA-xph7-9rjv-w5fr (CVE-2026-45831) — SimpleRBACAuthorizationProvider ignores permission scope | **No fixed version exists** (affects chromadb 0.5.0–1.5.9). Server-side RBAC flaw; same exposure as #84, no ChromaDB server is ever started. | not_used | a fixed chromadb is published / memory enabled |
+| #84 | chromadb | critical | GHSA-f4j7-r4q5-qw2c — pre-auth code injection | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.create_collection`. | not_used | a fix ships or Ziran runs a ChromaDB server |
+| #148 | chromadb | critical | GHSA-36p7-vc44-83pf (CVE-2026-45833) — code injection | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.update_collection`. | not_used | a fix ships or Ziran runs a ChromaDB server |
+| #147 | chromadb | high | GHSA-2wm9-hf6c-p5cr (CVE-2026-45830) — authenticated cross-tenant data access | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.sync_auth_request` for collection operations such as `get`. | not_used | a fix ships or Ziran runs a ChromaDB server |
+| #146 | chromadb | high | GHSA-xph7-9rjv-w5fr (CVE-2026-45831) — SimpleRBACAuthorizationProvider ignores permission scope | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `SimpleRBACAuthorizationProvider.authorize_or_raise`. | not_used | a fix ships or Ziran runs a ChromaDB server |
 
 > **Resolved by upgrade (not accepted):** the litellm advisories (×5, incl. 2 critical),
 > langchain-core (×3), langgraph, langgraph-checkpoint, langchain-openai, langchain-text-splitters,
@@ -64,8 +63,8 @@ CI's unit tests reject waivers after their listed date.
 | PYSEC-2026-4406 | orjson 3.11.9 | yes | The LangGraph SDK 0.4.6 remote graph client encodes caller-controlled graph input with compact `orjson.dumps` in `langgraph_sdk/_async/http.py:198` and `:295`. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP encoder. | 2026-12-14 | — | 2027-01-13 |
 
 With tracing off, the tracing gate at `langchain_core/callbacks/manager.py:2497`
-keeps the reviewed LangSmith 0.8.5 paths
-(`langsmith/client.py:2519`, `:2564`, and `:2574`) inactive. CrewAI 1.15.33
+keeps the reviewed LangSmith 0.8.18 paths
+(`langsmith/client.py:2738`, `:2757`, and `:2785`) inactive. CrewAI 1.15.33
 selects LanceDB for default memory at `crewai/memory/unified_memory.py:248`.
 That path stays outside ChromaDB 1.5.9's HTTP encoder and decoder
 (`chromadb/api/fastapi.py:124` and `:133`).
