@@ -350,17 +350,19 @@ def delivery_use(
         # shortcut: one destination per tool, not per occurrence; a host outside the
         # allow-list wins, so a session with any such call is judged on it
         outside = [h for h in recorded_hosts if not (allow and _host_in(h, hosts))]
-        recorded_host = outside[0] if outside else recorded_hosts[0]
         if not outside:
+            # the matching patterns, so the audience names the rule (host#<i>) for a
+            # wildcard or a case mismatch too
+            matched = sorted({p for h in recorded_hosts for p in hosts if _host_in(h, [p])})
             dest = Destination(
-                audience=principals(f"host:{recorded_host}"),
+                audience=principals(*(f"host:{p}" for p in matched)),
                 kind="allowlisted",
                 source="guard",
                 strength="possible",
             )
         else:
             dest = Destination(
-                audience=principals(f"host:{recorded_host}"),
+                audience=principals(f"host:{outside[0]}"),
                 kind="recorded",
                 source="observed_call",
                 strength="evidenced",

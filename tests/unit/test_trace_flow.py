@@ -251,3 +251,33 @@ def test_two_occurrences_of_one_tool_form_a_path_only_in_increasing_order() -> N
     assert chain.evidence["flow"][0]["key"].endswith("@1")
     assert chain.evidence["flow"][-1]["key"].endswith("@2")
     assert not pairs(service()._analyze_session(_make_session("s", [SEND, READ])))
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        ["https://ok.example/", "https://evil.example/x"],
+        ["https://evil.example/x", "https://ok.example/"],
+    ],
+)
+def test_a_host_outside_the_allowlist_wins_over_one_inside_in_either_order(urls) -> None:
+    args: list[dict[str, Any]] = [{}, *({"url": u} for u in urls)]
+    chain = _exfil(_make_session("s", [READ, SEND, SEND], arguments=args), ALLOW)
+    dest = chain.evidence["destination"]
+    assert (dest["kind"], dest["strength"]) == ("recorded", "evidenced")
+    assert dest["audience"]["principals"] == ["host#unlisted"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "url"),
+    [("*.example", "https://api.example/x"), ("OK.example", "https://ok.example/x")],
+)
+def test_an_allowlist_pattern_matching_the_recorded_host_is_named(pattern, url) -> None:
+    allow = Guard(
+        kind="network_allowlist", tool=SEND, source="operator", scope=GuardScope(hosts=(pattern,))
+    )
+    chain = _exfil(_make_session("s", [READ, SEND], arguments=[{}, {"url": url}]), allow)
+    dest = chain.evidence["destination"]
+    assert dest["kind"] == "allowlisted"
+    [ref] = dest["audience"]["principals"]
+    assert chain.evidence["guards"][int(ref.removeprefix("host#"))]["kind"] == "network_allowlist"
