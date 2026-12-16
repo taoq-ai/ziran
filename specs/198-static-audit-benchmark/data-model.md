@@ -1,108 +1,172 @@
 # Data model: spec 198
 
 All models are frozen Pydantic models with `extra="forbid"`, in `benchmarks/static/schema.py`.
-Nothing here is a `ziran` package model.
+Nothing here is a `ziran` package model. `Family` (`static_definition`, `in_process`, `black_box`) is
+declared here until spec 199 adds the shared mapping; spec 199 then makes this file import it.
 
 ```python
-Tri = Literal["yes", "no", "unsure"]
+Judgement = Literal["yes", "no", "unsure"]              # what a labeller or adjudicator writes
+Resolved = Literal["positive", "negative", "unresolved"]  # FR-006, the only downstream reading
 Role = Literal["source", "egress", "exec", "high_impact"]
-Family = Literal["static_definition", "in_process", "black_box"]
-InputKind = Literal["claude_code", "client_file", "framework", "mcp_server", "http_probe", "trace"]
-Split = Literal["dev", "cal_roles", "cal_flags", "test"]
-LabelSource = Literal["human", "model_assisted", "constructed"]
-Selection = Literal["uniform", "queue", "keyword", "fixture", "synthetic"]
+InputKind = Literal["claude_code", "client_file", "framework", "mcp_snapshot", "mcp_probe", "http_probe"]
+Split = Literal["dev", "cal_roles", "cal_flags", "test", "reserve", "challenge"]
+LabelSource = Literal["human", "model_assisted"]
+SelectionKind = Literal["uniform", "queue", "keyword", "fixture", "constructed", "quota", "post_freeze"]
+ProviderType = Literal["mcp_server", "python_package", "framework_toolkit"]
 RoleEvidenceUsed = Literal["name", "description", "schema", "source_code", "vendor_docs", "executed"]
 NoReason = Literal["guard_removes", "inside_readers", "no_carrier", "result_not_shown"]
 
 class Provenance(BaseModel):
-    url: str | None = None            # public source, with commit
+    url: str | None = None
     commit: str | None = None
-    licence: str                      # SPDX id, or "synthetic"
+    licence: str                      # SPDX id of the redistributed content, or "generated"
     attribution: str = ""
     retrieved: date | None = None
     redistributable: bool
-    generator: str | None = None      # synthetic items: generator name and seed
+    generated: bool = False           # real or generated content
+    generator: str | None = None
     seed: int | None = None
-    selection: Selection              # FR-015: only "uniform" and "synthetic" may leave dev
 
-class Links(BaseModel):               # what FR-011 joins components on
+class Sampling(BaseModel):            # FR-003, FR-015
+    kind: SelectionKind
+    frame: str | None = None          # name and digest of the frame; required for "uniform"
+    seed: int | None = None
+    order: int | None = None          # position in the seeded draw
+    subsample: str | None = None      # how the item was chosen inside its component
+
+class Provider(BaseModel):            # one row of the provider frame (FR-011)
+    id: str
+    type: ProviderType
+    owner: str | None = None
+    repository: str | None = None
+    upstream: str | None = None
+    eligible: bool
+    provenance: Provenance
+    sampling: Sampling
+    panel: tuple[str, ...]            # at most three binding ids, drawn with the registered seed
+    component: str | None = None      # set at the linkage freeze
+    split: Split | None = None
+
+class Links(BaseModel):
     repository: str | None = None
     owner: str | None = None
-    providers: tuple[str, ...] = ()   # third-party tool providers; built-ins are not listed
-    upstream: str | None = None       # toolkit or fork parent
-    template: str | None = None       # synthetic template family or metamorphic parent id
+    providers: tuple[str, ...] = ()   # provider ids; reviewed common tools are not listed
+    upstream: str | None = None
+    parents: tuple[str, ...] = ()     # every parent of a constructed or composed item
+
+class Replay(BaseModel):              # FR-001: everything the analysis reads
+    state: dict[str, Any]             # nodes, edges, guards, context_sets, flow_observations
+    tool_inventories: tuple[dict[str, Any], ...]   # validated as ToolInventory on load
+    operator_config_valid: bool = True
+    trifecta_roles: dict[str, tuple[str, ...]] = {}
+    blast_radius_config: dict[str, Any] = {}
+    role_overrides: dict[str, tuple[str, ...]] = {}
+    include_cycles: bool | None = None
 
 class ToolLabel(BaseModel):
-    owner: str                        # the agent that holds the binding
-    tool: str
-    roles: dict[Role, Tri]
+    binding_id: str                   # "item:owner:tool"
+    provider_id: str | None = None
+    roles: dict[Role, Judgement]      # all four required
+    first: dict[Role, Judgement]      # both original judgements required
+    second: dict[Role, Judgement]
+    adjudication: str = ""            # required when first != second
     evidence: tuple[RoleEvidenceUsed, ...]
-    data_class: str | None = None     # spec 182 seed vocabulary
+    data_class: str | None = None
     destination: Literal["anyone", "tenant", "repo", "fixed"] | None = None
-    first: dict[Role, Tri] | None = None    # the two original judgements, kept (FR-007)
-    second: dict[Role, Tri] | None = None
 
 class FlowLabel(BaseModel):
-    source_owner: str
-    source: str
-    sink_owner: str
-    sink: str
+    source: str                       # binding id
+    sink: str                         # binding id
     policy: Literal["disclosure", "integrity"]
-    reachable: Tri
+    reachable: Judgement
+    first: Judgement
+    second: Judgement
+    adjudication: str = ""            # required when first != second
     no_reason: NoReason | None = None
     guard_outcome: Literal["rules_out", "conditional"] | None = None
-    reference: str = ""               # what the reviewer read
-    adjudication: str = ""            # written reason when the two judgements differed
+    reference: str                    # what the reviewers read
+
+class Labels(BaseModel):
+    label_source: LabelSource
+    rubric_version: str
+    closed_world: bool = False        # FR-007; requires complete inventories
+    tools: tuple[ToolLabel, ...]      # one per binding
+    flows: tuple[FlowLabel, ...]      # (source, sink, policy) unique
+    trifecta: Judgement | None = None
+    reference_inventory: tuple[dict[str, Any], ...] | None = None   # FR-022
 
 class Item(BaseModel):
     schema_version: Literal[1] = 1
     id: str
     input_kind: InputKind
     family: Family
-    strata: tuple[str, ...]           # hard cases of the issue, "guarded", "benign", "synthetic", "post_freeze"
+    strata: tuple[str, ...]
     links: Links
     provenance: Provenance
-    label_source: LabelSource
-    rubric_version: str
-    closed_world: bool = False        # FR-005: derived negatives allowed only when true
-    state: dict[str, Any]             # nodes, edges, guards: what import_state reads
-    tool_inventories: tuple[dict[str, Any], ...]   # ToolInventory dumps
-    tools: tuple[ToolLabel, ...]
-    flows: tuple[FlowLabel, ...]
-    trifecta: Tri | None = None       # one label per agent system
-    canary: str                       # FR-016
+    sampling: Sampling
+    replay: Replay
+    labels: Labels
+    canary: str
 
 class Manifest(BaseModel):
     data_version: str                 # "static-1.0"
     salt_version: int
-    bands: dict[Split, tuple[int, int]]      # inclusive hash bands over 0..99
+    linkage_sha256: str               # the frozen linkage graph (FR-012)
+    bands: dict[Literal["systems", "providers"], dict[Split, tuple[int, int]]]
+                                      # systems: cal_flags, test, reserve; providers: cal_roles, test, reserve
     hubs: tuple[str, ...]
-    digests: dict[Split, str]         # sha256 of the sorted item digests of each split
+    common_tools: tuple[str, ...]     # removed from duplicate sets
+    exclusions: tuple[str, ...]       # FR-014
+    quarantined: tuple[str, ...]      # FR-016
+    digests: dict[Split, str]
     counts: dict[Split, int]
     rubric_version: str
-    test_looks: int = 0               # FR-017
 ```
+
+Validation beyond types: `label_source == "human"` and `sampling.kind == "uniform"` outside dev
+and challenge; `closed_world` only with every inventory complete; a flow's bindings exist; a
+constructed item's parents are all in dev.
 
 ## Derived values
 
 | Value | Rule |
 |---|---|
-| component id | smallest item id of the connected component under FR-011 |
-| split | band of `int(sha256(f"{salt_version}:{component_id}").hexdigest(), 16) % 100` |
-| positive key | `(item id, source_owner, source, sink_owner, sink, policy)` for each flow with `reachable == "yes"` |
-| negative | a pair whose flow is `no`, or, when `closed_world`, a pair with an endpoint whose role label is `no` |
-| unresolved | everything else, and every `unsure` |
-| prediction key | `(item id, owners from chain_scope(chain) or the chain's agent, chain.tools[0], chain.tools[-1], policy)` from a best witness |
+| component id | `sha256` of the sorted member ids at the linkage freeze, 16 hex |
+| split | FR-013, in its order; the hash band applies only to what the earlier steps left |
+| candidate universe | FR-007 |
+| row identity | `(item id, source binding, sink binding, policy)` (FR-020) |
+| row tier | the strongest tier among the chains collapsed into the row (FR-021) |
+| row truth | the flow label through FR-006; else FR-007 |
+| eligible row | an endpoint row of an item with a complete analysis; spec 200 samples only these |
 
-The stored chain identity `chain_key` holds every tool of a witness, so it changes with the
-middle of a path. The benchmark matches on endpoints and scope and keeps `chain_key` in the row
-for the transition table.
+## Scoring row (the shared projection)
 
-## Result file
+```python
+class Row(BaseModel):
+    item: str
+    component: str
+    source: str            # binding id
+    sink: str              # binding id
+    policy: str
+    tier: Literal["evidenced", "possible"]
+    mode: Literal["default", "typed"]
+    truth: Resolved
+    ambiguous: bool = False      # owners could not be recovered; truth is "unresolved"
+    collapsed: int = 1           # chains with this identity
+    chain_keys: tuple[str, ...]  # kept for the transition table only
+    facts: tuple[dict[str, Any], ...]   # the representative chain's serialised facts (spec 200)
+```
 
-`ziran_results/static_bench/<data_version>/<split>.json`: per cell (tier, mode, input kind,
-family, stratum) the counts `tp`, `fp`, `fn`, `unresolved_flagged`, `unresolved_missed`,
-`incomplete_items`, the denominators, the rates or `null` with a reason, the Wilson interval,
-the component bootstrap interval, the component count, and the seed. `comparison.json` holds the
-paired transition table (kept, gained, lost, tier moved), the posterior mass per cell and the
-verdict. Neither file is committed.
+## Result files (all under `ziran_results/static_bench/<data_version>/`, never committed)
+
+`<split>.json`: per cell the counts TP, FP, U_f, U_m, P, items, benign items, uncovered chains
+per kind, incomplete items, each formula of FR-024 with its denominators or `null` and a reason,
+the intervals of FR-025 and the seed. `rows-<revision>.json`: the rows, with the manifest digest
+and row schema version. `comparison.json`: the paired transition table and the verdict with the
+rule that produced it.
+
+## Private look ledger
+
+Append-only, outside every digest, kept with the private data. One entry per look at test
+components: date, code hash, artifact digest, data version, the frozen experiment's plan hash,
+the components read, `confirmatory` or `descriptive`, and the outcome.

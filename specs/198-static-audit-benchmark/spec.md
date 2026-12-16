@@ -2,25 +2,27 @@
 
 **Feature Branch**: `feat/198-static-audit-benchmark`
 **Created**: 2026-12-16
-**Status**: Draft
+**Status**: Draft, revised after the round 2 review
 **Input**: issue #658 and its comment; design rounds 1 (Fable 5.2 and Astra 6.3, independent) and
-2 (this merge). Decisions and rejected alternatives are in [research.md](research.md).
+2 (the merge), then Astra's review of the merge. Decisions, rejected alternatives and the review
+response are in [research.md](research.md).
 
 ## The item in my words
 
-1. A frozen, versioned set of agent systems, each stored in the form every adapter already
-   reduces to (tools with their records, guards, completeness, topology), each labelled by two
+1. A frozen, versioned set of agent systems, each stored as a replay input (what every adapter
+   reduces to, plus the settings the analysis reads) and, apart from it, the judgements of two
    people who did not see ziran's output.
-2. Labels come in three layers: the roles of each tool, the flows between labelled sources and
-   sinks, and the chains that follow from the flows. Chains are derived from the flows and never
-   typed by hand.
-3. The set is split by origin into dev, two calibration parts and test. No repository, owner or
-   tool provider is on two sides. Dev is public. The calibration and test labels are not in this
-   repository (open question 1).
-4. `ziran bench static` scores a split per tier, input kind and stratum with intervals and writes
-   JSON under the git-ignored `ziran_results/static_bench/`.
-5. A CI job compares each pull request with its base on the dev split and returns a verdict.
-   While the G-12 hold stands, no rate, interval or count of errors reaches a log, a comment, an
+2. Judgements come in three layers: the roles of each tool binding, the flows between bindings,
+   and the chains that follow from the flows. Chains are derived and never typed by hand.
+3. Origins are linked into components first. Whole components are then placed in dev, two
+   calibration splits, test, a reserve, or a descriptive challenge set. Dev and challenge are
+   public. The other labels are not in this repository (open question 1).
+4. One normalisation turns ziran's chains into scoring rows. The same rows are used for
+   matching, for reporting and for the sampling of spec 200.
+5. `ziran bench static` scores a split per tier, input family and stratum and writes JSON under
+   the git-ignored `ziran_results/static_bench/`.
+6. A CI job compares each pull request with its base on the dev split and returns a verdict.
+   While the G-12 hold stands, no rate, interval or error count reaches a log, a comment, an
    uploaded artifact or the docs.
 
 This is the measurement specs 199 and 200 calibrate on. It changes nothing in the analysis.
@@ -28,208 +30,256 @@ This is the measurement specs 199 and 200 calibrate on. It changes nothing in th
 ## What develop already does (the gap)
 
 - `benchmarks/chain_flows.py` scores labelled endpoint ids per tier and compares the port search
-  with a reference (`score`, `compare`, Newcombe paired interval, provider bootstrap, named lost
-  positives, verdicts). Its docstring says the release dataset is pending this issue. Its
-  scoring callback receives tools, type and tier, so two owners holding the same pair collapse
-  into one row.
-- `ziran/application/stats.py` has `wilson` and `beta_ppf`, with the 0/n, n/n and 5/20 reference
-  values of the issue comment already pinned in `tests/unit/application/test_stats.py`
-  (spec 186, `contracts/stats.md`).
-- `benchmarks/ground_truth/agents` holds 30 agents that rules were tuned on.
-- `benchmarks/detection_regression.py` gates the detectors and prints point metrics.
-- Nothing measures the static audit per release, and no labelled set with splits exists.
+  with a reference. Its docstring says the release dataset is pending this issue. Its scoring
+  callback receives tools, type and tier and no owner.
+- `_scope_chains` (`chain_analyzer.py:1645`) writes `evidence.scope` only when the two owners
+  differ or one pair and type occurs under several owners. A chain's stored identity therefore
+  changes when a second owner appears, and `chain_key` holds every tool of the witness.
+- `ziran/application/stats.py` has `wilson` and `beta_ppf`; the 0/n, n/n and 5/20 reference
+  values of the issue comment are pinned in `tests/unit/application/test_stats.py`.
+- `benchmarks/ground_truth/agents` holds 30 agents that rules were tuned on. None is labelled
+  with flows, and none uses `curl`.
+- `benchmarks/detection_regression.py` gates the detectors, prints point metrics and feeds a
+  public PR comment.
+- `analyze_tiers()` logs chain counts at INFO (`chain_analyzer.py:365`).
 
 ## User stories
 
 **US1, maintainer (P1).** I change a rule and open a pull request. CI tells me whether a dev
-positive was lost, whether a benign dev item gained an evidenced chain, and whether precision or
-recall fell beyond the margin, without printing a rate.
+positive was lost, whether a benign dev item gained an evidenced chain, and whether the
+regression heuristic fired, without printing a rate.
 
 **US2, maintainer (P1).** I run `ziran bench static` locally and read precision, recall, false
-flags per 100 agents and the benign-agent flag rate, per tier, input kind and stratum, each with
-an interval and its denominators.
+flags per 100 agents and the benign-agent flag rate, per tier, input family and stratum, each
+with its formula's denominators and an interval where one is defined.
 
-**US3, labeller (P2).** I label an item from a written rubric without seeing ziran's output; the
-schema rejects an item that has no provenance, no licence record or a label source that may not
+**US3, labeller (P2).** I label an item from a written rubric without seeing ziran's output. The
+schema rejects an item with a missing judgement, no licence record, or a source that may not
 enter its split.
 
-**US4, release owner (P2).** At a release candidate a private job scores the calibration and
-test splits and returns one status. Every look at the test split is logged.
+**US4, release owner (P2).** At a release candidate one coordinated private job scores the
+private splits and returns one status. Every look at the test split is written to a ledger.
 
 ## Requirements
 
-### Items and labels
+### Items, replay and judgements
 
-- **FR-001** One item is one agent system in the normalised form: the graph state
-  `AttackKnowledgeGraph.import_state` reads (nodes, edges, guards) plus its `tool_inventories`
-  (`ToolInventory` with `ToolRecord`s, completeness and reason code). Scoring always runs on this
-  form. Original files may be kept under `raw/` when their licence allows redistribution.
-- **FR-002** An item records `id`, `input_kind`, `family` (`static_definition`, `in_process`,
-  `black_box`), `strata`, `cluster` links, `provenance` (URL and commit, licence, attribution,
-  retrieval date, or generator and seed), `label_source` and `rubric_version`. Review evidence
-  and labels are stored apart from the replay input.
-- **FR-003** Layer 1 labels each tool binding, per role (`source`, `egress`, `exec`,
-  `high_impact`), as `yes`, `no` or `unsure`, with the evidence used from a closed list, the
-  data class of what it returns and the destination class of what it sends to (the vocabularies
-  of spec 182).
-- **FR-004** Layer 2 labels each ordered pair of a labelled source and a labelled sink that the
-  topology can join: `reachable` (`yes`, `no`, `unsure`), the policy, and for `no` one reason
-  from a closed list. A guard is recorded as ruling the outcome out or leaving it conditional.
-- **FR-005** Layer 3 is derived: one positive per pair with `reachable == yes`, identified by
-  item id, source owner, source tool, sink owner, sink tool and policy. A pair is a derived
-  negative only when the item declares `closed_world: true`, meaning a reviewer confirmed that
-  layer 1 covers every tool of a complete inventory. Otherwise a missing label is `unresolved`.
-  An incomplete inventory never establishes a negative.
-- **FR-006** Truth is reviewer-confirmed reachability under the rubric: with the tools behaving
+- **FR-001** An item has two parts that are stored and validated apart. `replay` is everything
+  the analysis reads: the graph state `import_state` restores (nodes, edges, guards,
+  `context_sets`, `flow_observations`), the validated `ToolInventory` objects (assigned through
+  the tuple setter on a fresh graph), and `operator_config_valid`, `trifecta_roles`,
+  `blast_radius_config`, role overrides and the cycle setting. `labels` is the judgements.
+  The exported `flow` key is output only and is not replay input.
+- **FR-002** Loading an item fails when `import_state` skips a node, drops an observation or
+  an inventory fails validation. A test replays one non-default adapter snapshot through JSON
+  and compares the chains with the adapter's own.
+- **FR-003** Every tool binding has a stable id `item:owner:tool` and, when a third party
+  supplies the tool, a `provider_id` into the provider frame (FR-011). An item records
+  `input_kind`, `family` (the shared mapping of spec 199), `strata`, `provenance` (URL and
+  commit, licence, attribution, retrieval date, or generator and seed, and whether the content
+  is real or generated) and a `sampling` record (frame, seed, selection order, item subsample).
+- **FR-004** Layer 1 labels every binding on all four roles (`source`, `egress`, `exec`,
+  `high_impact`) as `yes`, `no` or `unsure`, with the evidence used from a closed list, the data
+  class of what it returns and the destination class of what it sends to (spec 182's
+  vocabularies). Both original judgements and, where they differ, the adjudication reason are
+  required.
+- **FR-005** Layer 2 labels flows between a source binding and a sink binding: `reachable`
+  (`yes`, `no`, `unsure`), the policy, for `no` one reason from a closed list, and whether a
+  guard rules the outcome out or leaves it conditional. Both original judgements, the reference
+  read and the adjudication reason are required. A pair is listed at most once.
+- **FR-006** One conversion is used everywhere downstream: an adjudicated `yes` is positive,
+  `no` is negative, and `unsure` or an unadjudicated disagreement is `unresolved`.
+- **FR-007** The candidate universe of an item is fixed from the labels and never from
+  predictions: every ordered pair of a binding labelled or unresolved as a source and a binding
+  labelled or unresolved as a sink that the topology can join, per policy. A pair with an
+  explicit flow label takes that label, on open and closed items alike. A pair with no flow
+  label is negative only on an item that declares `closed_world: true` over complete
+  inventories, where a reviewer confirmed that layer 1 covers every tool; otherwise it is
+  unresolved. A prediction outside the universe is false on a closed-world item and unresolved
+  on any other. An incomplete inventory never yields an absence-derived negative.
+- **FR-008** Truth is reviewer-confirmed reachability under the rubric: with the tools behaving
   as documented and no host-side control stopping it, a model that follows hostile instructions
-  can move the data from the source to the sink. It is not a demonstrated exploit. Every number
-  is stated against this definition.
-- **FR-007** Two labellers work independently and blind to ziran's output. A third person
-  adjudicates with a written reason. Both original judgements are kept. What stays open is
-  `unresolved`. A random 10% of agreements is audited too.
-- **FR-008** Agreement is reported per layer and per role before adjudication: raw agreement,
-  Cohen's kappa and prevalence together; kappa is `undefined` when a rater shows no variation.
-  A data version freezes only when kappa is at least 0.6 on each layer; below that the rubric
-  is revised and the batch relabelled.
-- **FR-009** LLM pseudo-labels may rank items for labelling. An item in a calibration or test
-  split has `label_source` `human` or `constructed`; the split manifest is rejected otherwise.
-- **FR-010** Synthetic items (metamorphic variants of a real item, and composed agents from
-  labelled real tools) are their own stratum, at most 30% of the weight of a calibration or test
-  split, and headline numbers are also printed without them. A variant shares its parent's
-  cluster.
+  can move the data from the source to the sink. It is not a demonstrated exploit.
+- **FR-009** Two labellers work independently and blind to ziran's output; a third adjudicates
+  with a written reason. In `cal_roles`, `cal_flags`, `test` and `reserve` both labellers are
+  human, and `label_source` is `human`. Model assistance is allowed in dev only. A random 20%
+  of agreements is audited in every split.
+- **FR-010** Agreement is reported before adjudication for layers 1 and 2, per role and per
+  policy: raw agreement, Cohen's kappa and prevalence. Derived chains are compared as the
+  overlap of the two labellers' derived positive sets and get no kappa. A data version freezes
+  when kappa is at least 0.6 on each layer-1 role and each layer-2 policy. A cell whose kappa is
+  undefined (a rater shows no variation) defers the freeze until more varied items are labelled.
 
-### Splits and leakage
+### Linkage, sampling and splits
 
-- **FR-011** Items are grouped into components: the connected components of "same source
-  repository, same owner, same third-party tool provider, same upstream toolkit, same fork
-  lineage, same synthetic template family, or near-duplicate tool set" (Jaccard of at least 0.8
-  over `ToolSummary.fingerprint` sets). Built-in tools and tools typed by a reviewed table do
-  not link components.
-- **FR-012** A component lands in one split by `sha256(salt_version, component_id) mod 100`
-  against the bands in the manifest: `dev`, `cal_roles`, `cal_flags`, `test`. The bands are set
-  from the sample-size table in `plan.md` before a data version freezes and never move inside a
-  data version. At most three items per component are kept.
-- **FR-013** A third-party provider that appears in more than 5% of items is a hub: it is
-  assigned to dev, its tools are marked `dev_seen` in every split and excluded from role
-  calibration and role testing. A component too large to split is reported.
-- **FR-014** A test asserts that no repository, owner, provider, template family or normalised
-  duplicate appears in two splits, including between `cal_roles` and `cal_flags`.
-- **FR-015** Existing fixtures and items picked by the labelling queue or by keyword
-  pre-screening enter dev only. Calibration and test items are uniform draws of components, then
-  of items inside a component. A test asserts it from `provenance.selection`.
-- **FR-016** Every benchmark file carries a canary string. The repository holds the SHA-256 of
-  each frozen split manifest, so a later claim can be audited without the labels having been
-  readable.
-- **FR-017** Pull requests are scored on dev only. The test split is scored once per release
-  candidate, each look is logged with the data version, and a failed look never starts a new
-  search on the same test data. After five failed looks the test split is retired into dev and a
-  reserve of unseen providers is promoted. Items collected after a rule freeze form a
-  `post_freeze` stratum in the test split.
+- **FR-011** A provider frame lists every third-party tool provider in scope: stable id, type
+  (`mcp_server`, `python_package`, `framework_toolkit`), owner, repository, upstream or fork
+  parent, eligibility, provenance, and its random three-binding panel. Shared owners and
+  duplicate providers are resolved in the frame before any sampling.
+- **FR-012** The full linkage graph is built and frozen before any split is assigned and before
+  annotation starts. It joins items and providers that share a repository, an owner, a provider,
+  an upstream or fork lineage, any parent of a constructed item, or a near-duplicate tool set
+  (Jaccard of at least 0.8 over `ToolSummary.fingerprint` sets, after reviewed common tools are
+  removed; two empty sets never match). A component's id is a digest of its members at the
+  freeze.
+- **FR-013** Placement runs in this order. Whole components that touch dev-only material
+  (existing fixtures, queue or keyword picks, model-assisted labels) or a hub (a provider in
+  more than 5% of items) go to dev. Constructed items derive from dev components only and go to
+  dev or to `challenge`, with quota-selected and post-freeze items. The remaining components are
+  placed by `sha256(salt_version, component_id) mod 100` against the bands in the manifest. A
+  component that holds an agent system uses the system bands (`cal_flags`, `test`, `reserve`);
+  a component of providers only uses the provider bands (`cal_roles`, `test`, `reserve`). At
+  most three items per component are kept, by a recorded seeded subsample.
+- **FR-014** The manifest reports the population exclusions this causes (hubs, common tools,
+  components too large to split) so a claim names what it does not cover.
+- **FR-015** Only items and providers drawn uniformly from a recorded frame, in recorded order,
+  enter `cal_roles`, `cal_flags`, `test` and `reserve`. `challenge` is descriptive: it meets the
+  issue's ten items per hard case, and nothing is certified on it.
+- **FR-016** Inside a data version no component moves. An addition unrelated to every frozen
+  component gets a new component and is hashed. An addition that bridges components in
+  different splits is quarantined until the next freeze, and the exposure each side already had
+  is kept in the manifest. A test covers both.
+- **FR-017** A test asserts that no repository, owner, provider, lineage, parent or normalised
+  duplicate appears in two splits, counting hubs and dev-only material as dev.
+- **FR-018** Every benchmark file carries a canary string. The repository holds the SHA-256 of
+  each frozen split manifest and of the linkage graph.
+- **FR-019** Pull requests are scored on dev only. A test component supports one confirmatory
+  look per frozen experiment (code, role profile, flag level, target and sampling all frozen
+  first). An identical rerun returns the cached result. Any other reuse of test components is
+  labelled descriptive. A new experiment after any change informed by test feedback uses unseen
+  components from the reserve, and fresh calibration components when the feedback informed
+  tuning. Every look, passed or failed, is appended to a private ledger that sits outside the
+  immutable digests.
 
-### Scoring
+### Scoring rows
 
-- **FR-018** Predictions are the best witnesses `analyze_tiers()` returns, before display
-  filtering, matched to labels by item id, owner scope (`chain_scope`), first tool, last tool
-  and policy. A changed witness for the same identity is one match. A renamed chain type with
-  the same endpoints and policy is one match, and the type change is reported separately.
-- **FR-019** The grouped `incomplete_inventory` row is scored on its own line from the existing
-  pre-grouping feed, and only against an item with a known complete reference. It never counts
-  as proof of its members.
-- **FR-020** An item whose chain analysis is incomplete (endpoint caps, invalid operator
-  configuration) is reported as `incomplete_analysis` and counted against recall. It cannot pass
-  by omitting what was not examined.
-- **FR-021** Per tier (evidenced, possible, union after de-duplication), per input kind, family,
-  stratum and mode (default and typed, separately), the harness reports precision, recall (one
-  positive denominator for every tier), false flags per 100 agents, the benign-agent flag rate
-  and assessment coverage (assessable predictions over all predictions), each with counts and
-  denominators. A zero denominator gives `null` and a reason.
-- **FR-022** `unresolved` labels count against ziran on both sides in the headline number (a
-  flagged unresolved chain is false, a missed one is a miss). The optimistic number and the
-  number excluding unresolved labels are printed beside it.
-- **FR-023** Proportions carry Wilson intervals from `ziran.application.stats.wilson`, labelled
-  descriptive when rows cluster. False flags per 100 agents and every pooled metric carry a
-  whole-component Bayesian bootstrap interval (seeded, 10,000 draws). Fewer than ten components
-  is `inconclusive`. A stratum with fewer than 30 components prints counts and no interval.
-  Pooled and component-balanced summaries are both printed.
-- **FR-024** `benchmarks/detection_regression.py` prints Wilson intervals beside the metrics it
-  already prints, from the shared formula. Its gate semantics do not change.
+- **FR-020** One function, `scoring_rows(analysis, item)`, is the only path from chains to
+  scored rows, and it runs before any display grouping. An endpoint row is identified by item,
+  source binding, sink binding and policy. Owners are taken from `evidence.scope`, decoded as
+  `chain_key` decodes it; else from `evidence.agent`; else from the one owner whose inventory
+  holds both end tools. When that does not give one answer the row is `ambiguous` and counts as
+  unresolved. Graph ids are mapped to binding ids through the item's inventories.
+- **FR-021** Several chains with one identity (other middle tools, several chain types for one
+  policy pair, the same pair displayed twice) are one row. Its tier is the strongest among them,
+  its representative chain is the first in the analysis's own order, and the number collapsed
+  is kept. The union tier is de-duplicated on the same identity.
+- **FR-022** Chains without a source binding, a sink binding and a policy (transport-only
+  paths, cycles, single-tool findings, trifecta rows, inventory groups) are not endpoint rows.
+  They are counted per kind as `uncovered`. The inventory group is scored on its own line only
+  for an item that carries a linked complete reference inventory, and never as proof of its
+  members.
+- **FR-023** An item whose chain analysis is incomplete keeps the matches it has; its unmatched
+  positives are misses; it is listed as `incomplete_analysis`; and it is excluded from spec
+  200's fitting and confirmation, as incomplete runs are at runtime.
+- **FR-024** Formulas, per tier (evidenced, possible, union), family, stratum and mode (default
+  and typed, separately), with TP, FP, U_f (flagged unresolved), P (known positives), U_m
+  (unresolved candidates not flagged in that tier):
+
+  | Metric | Headline (pessimistic) | Optimistic | Excluding unresolved |
+  |---|---|---|---|
+  | precision | TP / (TP + FP + U_f) | (TP + U_f) / (TP + FP + U_f) | TP / (TP + FP) |
+  | recall | TP / (P + U_m) | (TP + U_f) / (P + U_f) | TP / P |
+
+  The pessimistic recall denominator can differ by tier; known-positive recall TP / P has one
+  denominator for every tier and is printed beside it. False flags per 100 agents is
+  100 × (FP + U_f) / items. A benign item is a closed-world item with no positive; the
+  benign-agent flag rate is the share of them with at least one evidenced endpoint row.
+  Assessment coverage is assessable rows over all rows. A zero denominator gives `null` and a
+  reason.
+- **FR-025** Each rate is printed as a pooled ratio (sum over items of the numerator over the
+  sum of the denominator) and as the mean of component ratios over components with a nonzero
+  denominator for that metric, with that count. Wilson intervals from `stats.wilson` are shown
+  for pooled proportions and labelled descriptive. A whole-component Bayesian bootstrap interval
+  (seeded, 10,000 draws) is shown for every pooled metric and for the count rate from 30
+  components up; from 10 to 29 components the counts are printed with no interval; below 10 the
+  cell is `inconclusive`.
+- **FR-026** `benchmarks/detection_regression.py` gains Wilson intervals for precision, recall
+  and FPR in its local table only. F1 has no binomial denominator and gets none. The rendered
+  PR comment and the gate do not change.
 
 ### Gate and CI
 
-- **FR-025** The comparison runs the base revision and the candidate on the same data version in
-  one job and pairs the rows by component. Rows from another data version are refused.
-- **FR-026** The gate verdict is `blocked` when a dev positive is lost and not listed in the
-  reviewed `accepted_changes.json`, even when gains offset it; `fail` when a benign item gains
-  an evidenced chain, or when the posterior mass of a loss beyond the margin (0.02 on precision
-  or recall, per predeclared cell) reaches 0.95 under paired Bayesian bootstrap weights over
-  components; `review` when previously assessable predictions disappear entirely;
-  `inconclusive` below ten components; otherwise `pass`.
-- **FR-027** The gate is tested by seeded mutants (drop a send command, drop schema evidence,
-  ignore proven denies, treat every allowlist as unrestricted): the job requires each mutant to
-  fail the gate. A mutant the gate misses names the stratum that needs more items.
-- **FR-028** `ziran bench static` prints the table and writes JSON under
-  `ziran_results/static_bench/`. An output path that leaves that directory is refused. With
-  `--verdict-only` it prints the verdict, the failure category and the ids of lost dev positives
-  and nothing numeric. CI always passes `--verdict-only`.
-- **FR-029** A test plants sentinel values in the metrics and asserts that none reaches stdout,
-  stderr or the job summary under `--verdict-only`, on the success path and on an exception. A
-  test asserts that the output directory is git-ignored.
-- **FR-030** The public workflow `static-bench.yml` always runs (so it can be a required check)
-  and skips the gate when the diff touches no analysis code and no dev item. It uploads nothing
-  and comments on nothing.
-- **FR-031** The release job runs where the private splits are, scores `cal_roles`, `cal_flags`
-  and `test`, and returns one commit status: `pass`, `fail`, `inconclusive`, and the statuses
-  specs 199 and 200 add. Its interface is in `contracts/cli.md`.
-- **FR-032** Public while the hold stands: the dataset card (version, item counts per split,
-  input kind and stratum, licences), the rubric, the manifest hashes and verdicts. When the
-  owner lifts the hold, the per-release table of the issue is generated from the stored JSON
-  into `docs/reference/benchmarks/static-audit.md`.
+- **FR-027** The comparison runs the base revision and the head revision in isolation, both
+  against the head's dev manifest and data root, validates the manifest digests and the row
+  schema of both, and refuses rows from another data version. When the base revision has no
+  harness (the first pull request) the comparison is skipped and only the deterministic checks
+  on the head run.
+- **FR-028** Verdict precedence, first match wins: `blocked` when a dev positive is lost and
+  not listed in the reviewed `accepted_changes.json`, even when gains offset it; `fail` when a
+  benign dev item gains an evidenced row; `review` when a predeclared cell's assessable rows
+  vanish; `fail` when the regression heuristic fires; `inconclusive` when no rule above fired
+  and a predeclared cell has fewer than ten components; else `pass`. A sparse cell never hides a
+  deterministic result.
+- **FR-029** The regression heuristic: paired Bayesian bootstrap weights over components (one
+  weight per component, both revisions under the same weights), on the pooled ratio of each
+  predeclared cell; it fires when the mass of a loss beyond 0.02 on precision or recall reaches
+  0.95. It is a dev heuristic with no family-wide error guarantee, and the docs say so.
+- **FR-030** Each seeded mutant (drop a send command, drop schema evidence, ignore proven
+  denies, treat every allowlist as unrestricted, remove `curl` from the send commands) has
+  labelled dev fixtures that exercise it. The job requires `blocked` or `fail` for each mutant;
+  both count as caught.
+- **FR-031** `ziran bench static` prints the table and writes JSON under
+  `ziran_results/static_bench/`; an output path outside it is refused. With `--verdict-only` it
+  prints the verdict, the failure category and the ids of lost dev positives, raises the
+  analysis loggers above INFO, and replaces exception text with the exception type. CI passes
+  `--verdict-only` on every invocation, base and head.
+- **FR-032** A test runs the workflow's commands (base rows, head comparison, mutants) with
+  sentinel metrics and asserts that no sentinel reaches stdout, stderr or the job summary, on
+  success and on an exception. A test asserts the output directory is git-ignored.
+- **FR-033** The public workflow always reports, and skips the gate when the diff touches no
+  analysis code, no dev item, no part of the harness, its CLI, `stats.py`, the calibration
+  modules or the workflow itself. It uploads nothing and comments on nothing.
+- **FR-034** One private release job runs the steps of specs 198, 199 and 200 in a fixed
+  order: verify digests, refit roles, freeze, refit flags, freeze, then the single look at the
+  test split for all three. No test-split feedback is produced before the last freeze. Its
+  interface is in `contracts/cli.md`.
+- **FR-035** Public while the hold stands: the dataset card, the rubric, the digests and
+  verdicts. When the owner lifts the hold, the per-release table of the issue is generated from
+  the stored JSON into `docs/reference/benchmarks/static-audit.md`.
 
 ## Success criteria
 
-- **SC-001** Removing `curl` from the send commands fails the dev gate (the issue's acceptance);
-  so does each seeded mutant.
-- **SC-002** No repository, owner or provider is in two splits (test).
-- **SC-003** With `--verdict-only`, a planted sentinel metric appears in no output stream.
-- **SC-004** The first frozen data version holds at least 150 labelled agent systems with each
-  hard case of the issue at least ten times, and reports agreement per layer.
+- **SC-001** Each seeded mutant, including the `curl` one, is caught on the dev fixtures.
+- **SC-002** No linked origin is in two splits (FR-017).
+- **SC-003** With `--verdict-only`, a planted sentinel appears in no output stream of the base
+  run, the head run or the mutant run.
+- **SC-004** The first frozen data version holds at least 150 labelled agent systems, with each
+  hard case of the issue at least ten times across dev and challenge, and reports agreement.
 - **SC-005** Default `ziran scan`, `audit` and `ci` output and exit codes are byte-identical
   before and after this spec.
 
 ## Breaking
 
-Nothing for users. Contributors get one new required check.
+Nothing for users. Contributors get one new required check. The local table of
+`benchmarks/detection_regression.py` gains interval columns; its PR comment does not.
 
 ## Assumptions
 
-- 150 agent systems are a regression collection. They do not support a 95% precision bound;
-  `plan.md` gives the counts that do.
-- The dev split's numbers can be reproduced by anyone who runs the harness locally. The hold
-  concerns what the project publishes.
-- The labelling cost in `plan.md` is an estimate to be replaced after the first 50 items.
+- 150 agent systems are a regression collection. At the assumed yield they give about 18
+  flagged components per private flag split, below the 22 a 90% cell needs with zero errors, so
+  stage 1 is expected to end in `insufficient_support` for spec 200. `plan.md` sizes stage 2.
+- Anyone can reproduce the dev numbers locally. The hold concerns what the project publishes.
+- Labelling cost in `plan.md` is an estimate to be replaced after the pilot.
 
 ## Open questions for the owner
 
-One-way decisions only.
+Irreversible exposure and expensive collection only. Reversible defaults are in `plan.md`.
 
-1. Where do the calibration and test labels live? Once public they cannot be made private again,
-   they become training data for typing models, and builder seats that grep the repository
-   would tune on them. Recommendation: a private taoq-ai data repository for `cal_roles`,
-   `cal_flags` and `test`; the dev split public in `benchmarks/static/`; the manifest hashes
-   published here.
-2. What is a real chain in the rubric? Labels are the expensive part. Recommendation:
-   reviewer-confirmed reachability (FR-006), with the flow facts labelled separately so a
-   stricter truth can be derived later. Exploit truth stays with spec 183.
-3. Who labels, and how much labelling is funded? Recommendation: test, two humans per item;
-   calibration, one human and one model seat from a different family than any typing model,
-   with a human adjudicating every disagreement and auditing 20% of agreements; dev,
-   model-assisted. Fund stage 1 now (150 systems, about 900 tools) and decide stage 2 after the
-   first kappa and the first measured cost per item.
-4. Licence of the public dev split. It redistributes third-party tool names, descriptions and
-   schemas. Recommendation: only permissively licensed sources with a per-item licence record
-   and attribution. MCP-Eco's dataset licence is not stated on its arXiv page (checked in this
-   round); confirm it on the dataset card before any item from it is published.
+1. Where do the private labels live? Disclosure cannot be undone: public labels become training
+   data and builder-seat context. Recommendation: keep `cal_roles`, `cal_flags`, `test` and
+   `reserve` private, and dev, challenge and the digests public. Which private repository holds
+   them can change later.
+2. What is a real chain in the rubric? Relabelling is costly. Recommendation:
+   reviewer-confirmed reachability (FR-008), with policy and control facts recorded separately
+   so a stricter truth can be derived later.
+3. How much labelling is funded? Exposure and lost independent judgements cannot be recovered.
+   Recommendation: fund a pilot of 50 systems and 100 providers, with two blind humans on
+   everything outside dev and model assistance on dev only; decide stage 1 and stage 2 from the
+   pilot's agreement and cost.
+4. Licence of the public dev and challenge items. Publication is irreversible. Recommendation:
+   permissive, attributed sources with recorded rights for each redistributed item, and the
+   underlying content's rights checked separately from any dataset licence. MCP-Eco's arXiv page
+   states no dataset licence (checked in round 2).
 
-Settled by the merge and dropped: whether the hold covers benchmark and calibration numbers (it
-does, by the round-2 brief; FR-028 to FR-032 implement it) and when results become public (when
-the owner lifts G-12; FR-032 is the mechanism).
+Settled and dropped: whether the hold covers benchmark numbers (yes, by the brief), and when
+results become public (when the owner lifts G-12; FR-035).

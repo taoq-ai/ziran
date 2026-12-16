@@ -2,70 +2,116 @@
 
 Tests come first in every group and must fail before the code under them is written. `[P]` marks
 tasks on different files with no dependency between them. Base: `develop` at or after
-`ea2d349c`. No task needs private data.
+`ea2d349c`. Phases 1 to 4 need no private data.
 
-## Phase 1: items and splits (US3)
+## Phase 1: schema, replay and rows (US3)
 
-- [ ] T001 [P] Write `tests/unit/test_static_bench_schema.py`: a valid item loads; an item with
-  no licence, an unknown field, `label_source == "model_assisted"` in a `test` manifest, or
-  `selection` of `queue`, `keyword` or `fixture` outside dev is rejected; a missing canary is
-  rejected; derived positives, negatives and unresolved follow `data-model.md`, with and without
-  `closed_world`.
-- [ ] T002 [P] Write `tests/unit/test_static_bench_splits.py`: components join on each link of
-  FR-011 and on a tool-set Jaccard of 0.8; built-ins do not link; the band assignment is stable
-  when items are added; a hub goes to dev and marks `dev_seen`; no repository, owner, provider,
-  template or duplicate is in two splits; a fourth item of one component is refused.
-- [ ] T003 Add `benchmarks/static/__init__.py` and `benchmarks/static/schema.py` (T001 green).
-- [ ] T004 Add `benchmarks/static/splits.py` (T002 green).
-- [ ] T005 Write `benchmarks/static/rubric.md` (private data, untrusted content, outside the
-  readers, what counts as a control, capability against runtime event) and
-  `benchmarks/static/README.md` (dataset card template).
-- [ ] T006 Convert the 30 agents of `benchmarks/ground_truth/agents` into
-  `benchmarks/static/items/dev/*.json` with `selection: fixture`; write
-  `benchmarks/static/manifest.json` and an empty `accepted_changes.json`.
+- [ ] T001 [P] Write `tests/unit/test_static_bench_schema.py`: a valid item loads; rejected are
+  an unknown field, a missing licence, a binding with fewer than four role judgements, a tool
+  or flow label with a missing original judgement, a disagreement with no adjudication reason,
+  a duplicate flow, a flow naming an unknown binding, `closed_world` with an incomplete
+  inventory, `model_assisted` or a non-uniform `sampling.kind` outside dev and challenge, a
+  constructed item with a parent outside dev, and a missing canary; `unsure` and an
+  unadjudicated disagreement both read as `unresolved`.
+- [ ] T002 [P] Write `tests/unit/test_static_bench_replay.py`: a Claude Code audit graph and
+  one non-default adapter snapshot (the MCP fixture of `tests/integration/test_flow_adapters.py`)
+  round-trip through JSON to the same evidenced and possible chains, with guards,
+  `context_sets`, `flow_observations`, inventories, `trifecta_roles`, `blast_radius_config`,
+  overrides and the cycle setting restored; a state with a node `import_state` skips, a dropped
+  observation or an invalid inventory fails to load; the exported `flow` key is ignored.
+- [ ] T003 Write `tests/unit/test_static_bench_rows.py`: owners from `evidence.scope`, from
+  `evidence.agent` and from the one inventory holding both tools; no single answer gives an
+  `ambiguous` unresolved row; a unique owner that becomes shared keeps its row identity; a
+  changed middle tool, two chain types for one policy pair and a pair displayed twice are one
+  row with `collapsed` counted and the strongest tier; a chain with no policy, a cycle, a
+  single-tool finding, a trifecta row and an inventory group are `uncovered` by kind; an
+  inventory group is scored only with a reference inventory; mixed completeness keeps matches
+  and marks the item.
+- [ ] T004 Add `benchmarks/static/__init__.py` and `benchmarks/static/schema.py` (T001 green).
+- [ ] T005 Add `benchmarks/static/replay.py` (T002 green).
+- [ ] T006 Add `benchmarks/static/rows.py` (T003 green).
 
-## Phase 2: scoring (US2)
+## Phase 2: linkage and splits (US3)
 
-- [ ] T007 Write `tests/unit/test_static_bench_evaluate.py`: an item round-trips through
-  `import_state` and `tool_inventories` to the same chains as its adapter fixture; two owners
-  with the same pair are two rows; a changed middle tool is one match; a renamed type with the
-  same endpoints and policy is one match and one reported type change; an item with an
-  incomplete analysis is `incomplete_analysis` and its positives are misses; unresolved labels
-  move the pessimistic and optimistic numbers as FR-022 says; a zero denominator is `null` with
-  a reason; possible recall uses the evidenced denominator; the inventory row is scored on its
-  own line.
-- [ ] T008 [P] Write `tests/unit/test_bench_intervals.py`: the component bootstrap is
-  deterministic under its seed, never divides by zero, returns `inconclusive` under ten
-  components, and brackets a known rate on a synthetic clustered sample.
-- [ ] T009 Add `benchmarks/intervals.py` (T008 green).
-- [ ] T010 Add `benchmarks/static/evaluate.py` (T007 green).
-- [ ] T011 [P] Extend `tests/unit/test_detection_regression_gate.py` with the interval text, then
-  print Wilson intervals in `benchmarks/detection_regression.py`; gate outcomes unchanged.
+- [ ] T007 Write `tests/unit/test_static_bench_linkage.py`: components join on each link of
+  FR-012 and on every parent of a composed item; common tools are removed before the Jaccard
+  test; two empty tool sets do not match; the component id is stable when an unrelated item is
+  added; an addition that bridges two frozen components in different splits is quarantined and
+  both exposures are kept.
+- [ ] T008 Write `tests/unit/test_static_bench_splits.py`: placement follows the order of
+  FR-013 (a component touching a hub or dev-only material is in dev whatever its hash;
+  constructed, quota and post-freeze items are in dev or challenge); system and provider
+  components use their own bands; no linked origin is in two splits; a fourth item of a
+  component is left out by the seeded subsample; exclusions are listed.
+- [ ] T009 Add `benchmarks/static/linkage.py` (T007 green) and `benchmarks/static/splits.py`
+  (T008 green).
 
-## Phase 3: gate, CLI and CI (US1)
+## Phase 3: scoring, gate, CLI and CI (US1, US2)
 
-- [ ] T012 Write `tests/unit/test_static_bench_gate.py`: synthetic tables with a known
-  regression (`fail`), no change (`pass`), a sparse cell (`inconclusive`), vanished predictions
-  (`review`), a lost positive offset by a gain (`blocked`), a lost positive listed in
-  `accepted_changes.json` (`pass`), a benign item gaining an evidenced chain (`fail`), rows from
-  another data version (error); each seeded mutant fails the gate on the dev items; removing
-  `curl` from the send commands fails it.
-- [ ] T013 Add `benchmarks/static/regression.py` (T012 green).
-- [ ] T014 Write `tests/unit/test_bench_cli.py`: exit codes of `contracts/cli.md`; an output
-  path outside `ziran_results/static_bench/` is refused; `ziran_results/` is git-ignored;
-  with `--verdict-only` a sentinel planted in every metric reaches neither stdout nor stderr on
-  success and on a raised exception; the command is listed by `ziran --help`; with
-  `benchmarks` unimportable it exits 2 with the message.
-- [ ] T015 Add `ziran/interfaces/cli/bench.py` and register it in
-  `ziran/interfaces/cli/main.py:_register_extra_commands` (T014 green).
-- [ ] T016 Add `.github/workflows/static-bench.yml` per `contracts/cli.md`; run `actionlint`.
-- [ ] T017 Document the command in `docs/reference/cli.md`.
-- [ ] T018 Run ruff check, ruff format --check, mypy, both pytest suites and mkdocs build
-  --strict; confirm `scanner.py` is still 750 lines and SC-005 on the existing golden outputs.
+- [ ] T010 Write `tests/unit/test_static_bench_evaluate.py`: the candidate universe does not
+  change when predictions change; an explicit `no` counts on an open item; an unlabelled pair
+  is negative only under `closed_world`; a prediction outside the universe is false on a closed
+  item and unresolved on an open one; each formula of FR-024 on a hand table, including the
+  same unresolved row counted under the tier that flags it and as U_m under the other; an
+  incomplete item that keeps some matches; benign eligibility; zero denominators give `null`
+  with a reason; default and typed modes are separate cells.
+- [ ] T011 [P] Write `tests/unit/test_bench_intervals.py`: pooled ratio against mean of
+  component ratios on a hand sample; components with a zero denominator are left out of the
+  mean and counted; the bootstrap is deterministic under its seed; counts only from 10 to 29
+  components; `inconclusive` under 10; a boundary sample (all hits) gives a degenerate interval
+  that is labelled, not an error.
+- [ ] T012 Add `benchmarks/intervals.py` (T011 green) and `benchmarks/static/evaluate.py`
+  (T010 green).
+- [ ] T013 [P] Extend `tests/unit/test_detection_regression_gate.py`: the local table shows
+  Wilson intervals for precision, recall and FPR and none for F1; `render_comment` output and
+  every gate outcome are unchanged. Then change `benchmarks/detection_regression.py`.
+- [ ] T014 Write `tests/unit/test_static_bench_fixtures.py`: every item under
+  `benchmarks/static/items/dev/` and `items/challenge/` validates; each seeded mutant of FR-030
+  has at least one dev item whose labelled positive or benign status it changes.
+- [ ] T015 Write the rubric (`benchmarks/static/rubric.md`), the dataset card template
+  (`benchmarks/static/README.md`), the labelled dev fixtures for each mutant and the converted
+  `benchmarks/ground_truth/agents` items (labelled under the rubric, `fixture` sampling), an
+  empty `accepted_changes.json`, and a dev-only `manifest.json` and `linkage.json` (T014 green).
+- [ ] T016 Write `tests/unit/test_static_bench_gate.py`: each verdict of FR-028 on constructed
+  tables, and the precedence (a lost positive in a run with a sparse cell is `blocked`, not
+  `inconclusive`; a lost positive listed in `accepted_changes.json` passes); a digest or
+  row-schema mismatch and rows from another data version are errors; `no_base` runs the
+  deterministic checks; each mutant, including the `curl` one, gives `blocked` or `fail` on the
+  dev fixtures.
+- [ ] T017 Add `benchmarks/static/regression.py` (T016 green).
+- [ ] T018 Write `tests/unit/test_bench_cli.py`: the exit codes of `contracts/cli.md`; an
+  output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is
+  git-ignored; under `--verdict-only`, with a sentinel planted in every metric and in an
+  exception message, no sentinel reaches stdout or stderr for the base-rows run, the comparison
+  and the mutant run, and the INFO line of `chain_analyzer` does not appear; the command is
+  listed by `ziran --help`; with `benchmarks` unimportable it exits 2.
+- [ ] T019 Add `ziran/interfaces/cli/bench.py` and register it in
+  `ziran/interfaces/cli/main.py:_register_extra_commands` (T018 green).
+- [ ] T020 Write `tests/unit/test_static_bench_workflow.py`: the workflow file passes
+  `--verdict-only` on every `ziran bench static` step, passes the head's `--data` to the base
+  step, has the `no_base` branch, lists every path of the contract in its filter, requests
+  `contents: read` only and has no upload, comment or summary step.
+- [ ] T021 Add `.github/workflows/static-bench.yml` (T020 green); run `actionlint`.
+- [ ] T022 Document the command in `docs/reference/cli.md`.
 
-## Phase 4: data (US4; not code)
+## Phase 4: checks
 
-- [ ] T019 Label tools from 300 uniformly drawn providers (two labellers, FR-007), then agent
-  systems to stage 1; report agreement per layer.
-- [ ] T020 Freeze `static-1.0`: set the bands from `plan.md`, publish the manifest digests and
-  the dataset card, and stand up the private release job against `contracts/cli.md`.
+- [ ] T023 Run `ruff check .`, `ruff format --check .`, `mypy ziran`, `pytest -m unit`,
+  `pytest -m integration` and `mkdocs build --strict`. Confirm SC-005 on the golden suites
+  `tests/unit/test_chain_output_no_leak.py`, `tests/unit/test_gate_tiers.py` and
+  `tests/unit/test_chain_tiers.py` (unchanged and green).
+- [ ] T024 Assert in `tests/unit/test_static_bench_sizes.py` that every file under
+  `benchmarks/static/`, `benchmarks/intervals.py`, `ziran/interfaces/cli/bench.py` and each new
+  test file is at most 400 lines, and that `scanner.py` is 750.
+
+## Phase 5: data (US4; not code)
+
+- [ ] T025 Build the provider frame and the system frame, resolve owners and duplicates, draw
+  the panels and samples with registered seeds, build and freeze the linkage graph
+  (`linkage.json` digest in the manifest). Inputs: the public sources of `research.md`.
+  Outputs: the private frames, `providers.json`, the frozen linkage. No annotation before this.
+- [ ] T026 Pilot (50 systems, 100 providers), then stage 1 labelling under FR-009; report
+  agreement per FR-010. Outputs: private items per split, the agreement report.
+- [ ] T027 Freeze `static-1.0`: set the bands from `plan.md`, publish the manifest and linkage
+  digests and the dataset card, create the private look ledger, and define the private job
+  `static-bench-release` in the private data repository against `contracts/cli.md`.
