@@ -50,7 +50,7 @@ was queried, and re-read for the review. Citation status words are those of
 | D10 | How sets feed the search | A hook in the typed search only, fed by an explicit score map, as possible-strength `calibrated` proofs; removed roles stay removed; shared scopes untouched (Fable's seam, narrowed by the review) | Appending in `resolve_roles` (the first merge), which could reinstate a removed role and leak into pattern and policy logic; no seam until a profile needs it | The brief and issue item 5 ask how sets feed the search. The hook is about 30 lines and is exercised by injected scores. It has no producer in this release, and the spec says so. |
 | D11 | Input family | One tested mapping in this spec, shared with 198 and 200; unlisted kinds have no family (review) | A family decided separately at each call site (the first merge) | Code fact 6. |
 | D12 | `ziran ci` | No option; it only preserves an existing block (review) | `--calibration` on `ci` (the first merge) | Code fact 5: a saved result cannot be re-analysed. |
-| D13 | Staleness | A stated rule (anything that can change the rows or family of a run in a registered family) with the covered paths derived in one function, per family, and a test over every covered file (arch gate) | A hand-kept list of typing files (Fable); fixed directory lists in the spec (the earlier revisions), which missed the plugin loader and the in-process list | A list written in prose misses files. Per-family paths also keep the hash of a static-definition artifact from moving when an adapter changes. |
+| D13 | Staleness | A stated rule (anything that can change the rows or family of a run in a registered family), with the covered files derived as the static import closure of each family's command modules, an add-list for dynamic imports only, and an execution-trace test for completeness (arch re-gate) | A hand-kept list of typing files (Fable); directory lists (the earlier revisions); a per-family path table (the first arch-gate revision). Each missed real inputs: the plugin loader, then the guards, MCP config and operator config loaders | Any hand-kept table drifts as the audit gains inputs. The closure is near the whole package today, so most releases reissue; that is cheap because a look depends on the rows, not on the hash. |
 | D14 | The lock | Binds data, plan sections, code, profile and artifact digest at issuance; optional on pull requests, required at release; verifies the private file (review) | A lock that passes when absent and checks the prompt hash only (the first merge) | It could not detect a swapped artifact or a changed plan. |
 | D15 | Measurements in reports | None while the hold stands; the block is whitelisted (Astra) | Thresholds and counts in the block (Fable) | The brief's G-12 constraint. |
 | D16 | Queue | Near-threshold roles and strata, a random fifth, picks kept in dev | Rules-against-model disagreement (the issue), deferred with the model profile; draw probabilities (Fable) | No model score exists in this release. |
@@ -104,6 +104,15 @@ Partly rejected, with the reason:
 | `exclude_if` on a dataclass | Fixed: FR-023, data-model, plan. |
 | Growth measured against stale literals | Fixed: T022 measures added lines against the merge base. |
 | `ruff check .` | Fixed: T021 names the folders. |
+
+## Arch re-gate response (taoq-ai/ziran#776 at `079884d2`)
+
+| Finding | Outcome |
+|---|---|
+| Hash table still hand-kept; guards, MCP config and operator config loaders uncovered (blocking) | Fixed for the class: FR-022 derives the covered files from the import closure and tests it three ways (named files, one-byte change, execution trace). D13, T002, T007. The earlier claim that an adapter change leaves a static-definition hash alone is withdrawn. |
+| Merge-base growth as a permanent unit test (blocking) | Fixed: T022 keeps absolute caps only; the growth check is a one-off review step in T021. |
+| `load_artifact` and `block` location | Fixed in data-model. |
+| `_IN_PROCESS_FRAMEWORKS` in the FR-019 table | Fixed. |
 
 ## What an attacker or a careless operator can do
 

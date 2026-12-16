@@ -76,10 +76,10 @@ finite and inside (0, 1); the role deltas sum to at most `budget`; table values 
 | `role_scores(proofs, table)` | `ziran/domain/role_calibration.py` | `dict[Role, float]` | `proofs` is the output of `resolve_roles`; per role, the largest `table[role][p.source]` over its final proofs; 0 for a role that has no final proof, and for the `unknown` source |
 | `added_roles(final, scores, entries, removed)` | same | `dict[Role, float]` | roles not in `final`, not in `removed`, whose entry is `calibrated` and whose score is at least the threshold |
 | `input_family(...)` | `ziran/application/calibration/family.py` | `Family \| None` | the table of FR-019; `IN_PROCESS_FRAMEWORKS` lives here and `main.py` imports it |
-| `hashed_paths(families)` | same | `tuple[str, ...]` | the two tables of FR-022; the only place the covered paths are listed |
+| `hashed_paths(families)` | same | `tuple[str, ...]` | FR-022: the static import closure of each family's entry-point modules inside `ziran`, the data files beside closure modules, and the explicit add-list for dynamic imports |
 | `code_hash(families)` | `ziran/application/calibration/artifact.py` | `str` | FR-022, over `hashed_paths(families)`; an unreadable source file gives a value that matches nothing |
 | `issue(...)` | `benchmarks/static/issue.py` | artifact and lock | the release job's issuance step: validate frozen inputs, fit, write the artifact, write the lock from it; the only writer of the lock |
-| `load_artifact(path, scanned_root)`, `block(artifact, family, typed)` | same | | the option table of `contracts/artifact.md`; `block` copies whitelisted fields only |
+| `load_artifact(path, scanned_root)`, `block(artifact, family, typed)` | `ziran/application/calibration/artifact.py` | | the option table of `contracts/artifact.md`; `block` copies whitelisted fields only |
 | `binom_cdf(k, n, p)`, `binom_sf(k, n, p)` | `ziran/application/stats.py` | `float` | P(X ≤ k) and P(X ≥ k) for X ~ Bin(n, p), each computed directly through the regularised incomplete beta already in the module (`_ibeta`), with the endpoints handled exactly; neither is computed as one minus the other |
 | `pac_index(n, alpha, delta)` | `benchmarks/static/role_calibration.py` | `int \| None` | the largest k with `binom_cdf(k, n, alpha) <= delta`, or None |
 

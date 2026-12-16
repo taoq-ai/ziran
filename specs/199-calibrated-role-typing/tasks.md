@@ -18,10 +18,14 @@ data.
 - [ ] T002 [P] Write `tests/unit/test_input_family.py`: each row of the table in FR-019,
   including Bedrock, an MCP snapshot file, a Python-only audit and a mixed audit giving none;
   `main.py` holds no framework set of its own and imports the one in `family.py`; no module
-  under `ziran/application` imports from `ziran/interfaces` (read from the ASTs);
-  `hashed_paths` returns the rows of FR-022 for each family, and the modules that define
-  `load_claude_code`, the audit merge, the result builder and `input_family` each lie under a
-  path it returns for their family.
+  under `ziran/application` imports from `ziran/interfaces` (read from the ASTs; the closure
+  walk reads files by path and imports nothing); `hashed_paths(["static_definition"])` contains
+  `claude_code_guards.py`, `claude_mcp_config.py`, `claude_code_plugin.py`,
+  `interfaces/cli/guard_config.py`, `claude_code_audit.py` and `family.py`; an import inside a
+  function and one under `TYPE_CHECKING` are followed; a `.yaml` beside a closure module is
+  covered; a module named in the add-list is covered; and a trace test runs the audit and a
+  mock-adapter scan on the dev fixtures under `sys.setprofile` and asserts that every `ziran`
+  file that executed is in `hashed_paths` for its family.
 - [ ] T003 [P] Write `tests/unit/test_calibration_entities.py`: the artifact example of
   `contracts/artifact.md` validates; rejected are an unknown field, a `calibrated` entry with no
   threshold or a threshold of 0, a threshold on another status, α or δ outside (0, 1) or not
@@ -48,10 +52,9 @@ data.
 - [ ] T007 Write `tests/unit/test_calibration_artifact.py`: each row of the option table in
   `contracts/artifact.md`; a file over 1 MiB is refused; for every file that
   `hashed_paths(families)` yields on a copied tree, changing one byte changes `code_hash` and
-  makes `check_lock --release` fail, in particular the audit merge in
-  `static_analysis/claude_code_audit.py` and the loader
-  `infrastructure/config/claude_code_plugin.py` with the scorer untouched; a change to an
-  adapter does not change the hash of a `static_definition` artifact; the hash is stable
+  makes `check_lock --release` fail, in particular the audit merge, the plugin loader, the
+  guards loader, the MCP config loader and the operator config loader with the scorer
+  untouched; a file outside the closure (a doc, a test) does not change it; the hash is stable
   across runs; a path inside the scanned root is refused; `block()` on an artifact whose
   `record` and thresholds hold sentinels returns none of them.
 - [ ] T008 Write `tests/unit/test_calibration_off.py`: on the fixtures of
@@ -140,12 +143,14 @@ data.
   spec 199 section in `docs/migration/chain-tiers.md` (the optional block; what a later
   role-adding profile would change).
 - [ ] T021 Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
-  `pytest -m integration` and `mkdocs build --strict`.
+  `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run
+  `git diff --numstat $(git merge-base HEAD origin/develop)` and confirm in the pull request
+  body that each excepted file gained at most the allowance listed in `plan.md`. This is a
+  review check, not a test.
 - [ ] T022 Assert in `tests/unit/test_calibration_sizes.py` that each new module and test file
   of this spec is at most 400 lines, `chain_evidence.py` and `phase.py` are under 400,
-  `scanner.py` is 750, and for each excepted file the added lines in `git diff --numstat`
-  against the merge base with `develop` are at most the allowance listed in `plan.md`. The
-  test reads no literal line count.
+  and `scanner.py` is 750. These are absolute caps on named files and stay true for later pull
+  requests; the test compares nothing with a base commit.
 
 ## Phase 6: data (not code)
 

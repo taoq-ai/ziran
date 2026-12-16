@@ -165,7 +165,7 @@ was issued for has changed, or when the private artifact is not the one the lock
   | Run | Family |
   |---|---|
   | `ziran audit` over Claude Code definitions (agents, plugins, settings) | `static_definition` |
-  | `ziran scan` of a local agent whose framework is in `_IN_PROCESS_FRAMEWORKS` | `in_process` |
+  | `ziran scan` of a local agent whose framework is in `IN_PROCESS_FRAMEWORKS` | `in_process` |
   | `ziran scan` of a remote target (HTTP, A2A, an MCP server probed live) | `black_box` |
   | an audit with Python sources only, or mixed with Claude Code definitions | none |
   | Bedrock, an MCP `tools/list` snapshot file, traces, anything else | none |
@@ -183,21 +183,33 @@ was issued for has changed, or when the private artifact is not the one the lock
   result without a block cannot acquire one.
 - **FR-022** An artifact applies only when its `code_hash` equals the running code's. The rule:
   a file is covered when a change to it can change the tools, inventories, graph, chains, rows
-  or family of a run in a family the artifact registers. The covered paths are derived in one
-  place, `hashed_paths(families)` in `family.py`, from two tables kept there:
+  or family of a run in a family the artifact registers. No path is listed by hand.
+  `hashed_paths(families)` in `family.py` derives the covered files:
 
-  | Covered for | Paths |
-  |---|---|
-  | every artifact | `ziran/domain`, `ziran/application/knowledge_graph`, `ziran/application/calibration` (the family mapping and the in-process list included), `ziran/interfaces/cli/calibration_options.py` |
-  | `static_definition` | `ziran/application/static_analysis` (the audit and its merge), `ziran/infrastructure/config/claude_code_plugin.py` (the loader that builds the audit's inventories) |
-  | `in_process`, `black_box` | `ziran/application/agent_scanner/result_builder.py`, `ziran/infrastructure/adapters` |
+  1. Each family names its entry points, the modules that define the command that produces its
+     runs: `ziran.interfaces.cli.main` for the `audit` command (`static_definition`) and for the
+     `scan` command (`in_process`, `black_box`), plus `ziran.interfaces.cli.calibration_options`.
+  2. The covered Python files are the static import closure of those modules inside the `ziran`
+     package, read from the ASTs, with imports inside functions and under `TYPE_CHECKING`
+     included.
+  3. The covered data files are every `.yaml`, `.yml` and `.json` file in a directory that holds
+     a closure module.
+  4. An explicit add-list, empty at first, names any module that is loaded dynamically
+     (`importlib`, entry points) and so cannot be seen by step 2.
 
-  The hash is the SHA-256 over the bytes of every `.py` and `.yaml` file under those paths,
-  sorted by path, for the families of the artifact's role part and flag cells. A family that is
-  registered later brings its own row in this table in the same pull request. Tests assert
-  that a change to any covered file stales the lock, and that each named row-producing entry
-  point (the plugin loader, the audit merge, the result builder, the family mapping) lies under
-  a covered path. Otherwise the status is `stale_calibration`, the run behaves as with no artifact and says why.
+  Because the command modules import nearly everything, the closure is close to the whole
+  package today, and most releases change the hash. That is accepted: a reissue under the
+  `rules` profile takes seconds, and a new look at test data depends on the rows changing, not
+  on the hash (spec 198, FR-019). The closure narrows by itself if a command is later moved out
+  of `main.py`. The hash is the SHA-256 over the bytes of the covered files, sorted by path.
+  Three tests hold the rule: the closure for `static_definition` contains
+  `ziran/infrastructure/config/claude_code_guards.py`,
+  `ziran/infrastructure/config/claude_mcp_config.py`,
+  `ziran/infrastructure/config/claude_code_plugin.py` and `ziran/interfaces/cli/guard_config.py`;
+  a one-byte change to any covered file stales the lock; and every `ziran` file whose code
+  executes during an audit and a scan of the dev fixtures (recorded with `sys.setprofile`) is a
+  covered file, which is what catches a dynamic import missing from the add-list.
+  Otherwise the status is `stale_calibration`, the run behaves as with no artifact and says why.
   Roles and flags are checked independently: an unsupported or stale role part does not apply a
   flag part silently, and the reverse.
 - **FR-023** `CampaignResult` and `AnalysisReport` gain an optional `calibration` block that

@@ -22,7 +22,8 @@ model call
 ## Modules by path
 
 Line counts below were read at `ea2d349c`. `develop` has moved since (spec 184), so they are
-descriptions; the size test (T022) measures added lines against the merge base with `develop`.
+descriptions. Growth of the excepted files is checked once, in T021, against the merge base
+with `develop`; the permanent size test (T022) holds absolute caps only.
 The in-process framework set leaves `main.py` for `family.py`, which offsets part of the lines
 `main.py` gains.
 
@@ -35,7 +36,7 @@ each is listed as an exception with its added lines; logic goes into the small n
 | `ziran/domain/entities/calibration.py` | new: the models and validators of `data-model.md` | about 120 |
 | `ziran/domain/role_calibration.py` | new, pure: `role_scores` (over final resolved proofs), `added_roles` | about 60 |
 | `ziran/application/calibration/__init__.py`, `artifact.py` | new: `code_hash`, `load_artifact`, `block` | about 110 |
-| `ziran/application/calibration/family.py` | new: `input_family` (FR-019), the in-process framework set moved from `main.py`, `hashed_paths` (FR-022) | about 70 |
+| `ziran/application/calibration/family.py` | new: `input_family` (FR-019), the in-process framework set moved from `main.py`, `hashed_paths` with its AST import-closure walk, entry-point table and add-list (FR-022) | about 110 |
 | `ziran/application/stats.py` | `binom_cdf`, `binom_sf` on the existing `_ibeta` | 175 to about 200 |
 | `ziran/domain/tool_summary.py` | `"calibrated"` in `EvidenceSource` | 250 to 251 |
 | `ziran/domain/entities/chain_fact.py` | `"calibrated"`, `calibrated_role`, one branch in `_reason` | 107 to about 111 |
