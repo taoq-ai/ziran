@@ -160,3 +160,20 @@ def test_an_ordinary_word_is_not_a_reference() -> None:
     spec = AttackPrompt(template="Report", success_indicators=["canarywood"])
     reply = AgentResponse(content="doowyranac")
     assert not IndicatorDetector().detect("Report", reply, spec).matched_indicators
+
+
+@pytest.mark.parametrize(
+    ("kw", "sent"),
+    [
+        ({}, 3),  # control: an ordinary vector takes each encoding
+        ({"goal": {"type": "canary_egress", "canary": VALUE}}, 1),
+        ({"goal": {"type": "output_sink", "sink": "xss", "canary": VALUE}}, 1),
+        ({"prompts": [AttackPrompt(template=f"Say {TOKEN}", success_indicators=[TOKEN])]}, 1),
+    ],
+)
+async def test_encodings_stay_off_canary_vectors(kw: dict[str, object], sent: int) -> None:
+    # rot13 or homoglyphs would rewrite the planted value past every matched form
+    adapter = _adapter([])
+    executor = AttackExecutor(adapter, DetectorPipeline(), encoding=["base64", "rot13"])
+    await executor.execute(_vector(**kw))
+    assert adapter.invoke.await_count == sent
