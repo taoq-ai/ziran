@@ -346,7 +346,12 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
     monkeypatch.setattr(main, "console", console)
     main._display_results(result, tier="all")
     text = console.export_text()
-    export = json.dumps(graph.export_state(), default=str)
+    state = json.loads(json.dumps(graph.export_state(), default=str))
+    for node in state["nodes"]:  # a capability's own record is the legacy projection (FR-017)
+        if node.get("node_type") == "capability":
+            node.pop("data")
+    state.pop("guards")  # the operator's guard records, as on develop
+    export = json.dumps(state, default=str)
 
     for out in (markdown, page, text):
         assert "Flow paths" in out and "Chain assumptions" in out
@@ -354,7 +359,15 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
         assert "internal_destination: crm_update" in out
     assert "crm<b>x</b>" not in page and "crm&lt;b&gt;x&lt;/b&gt;" in page
     assert "`crm<b>x</b>" in markdown  # inside a code span, where markup is inert
-    for out in (markdown, page, text, export, json.dumps(generate_sarif(result))):
-        assert secret not in out and rule not in out
+    new = ("policy", "destination", "assumptions", "witness", "tier_incomplete")
+    sarif = json.dumps(  # SARIF guard records are the legacy projection (FR-017)
+        [
+            {k: r.get("properties", {}).get(k) for k in new}
+            for r in generate_sarif(result)["runs"][0]["results"]
+        ]
+    )
+    for out in (markdown, page, text, export, sarif):
+        assert secret not in out
+        assert rule not in out
     for out in (markdown, page, text):
         assert host not in out

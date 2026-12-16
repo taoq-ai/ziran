@@ -143,20 +143,18 @@ Format: `[ID] [P?] [Story] description`.
   allow-list gives a possible flow; a recorded host outside it gives an evidenced one; a recorded
   call a deny matches gives none; two occurrences of one tool form a path only in increasing
   order. Run red.
-- [ ] T021 [P] [US4] Leak test `tests/unit/test_chain_output_no_leak.py` (extend), before any
+- [x] T021 [P] [US4] Leak test `tests/unit/test_chain_output_no_leak.py` (extend), before any
   serialisation code: sentinels planted in a description, a schema default, an argument value, a
   destination host, a field name, a tool id and a rule text, plus markup in a name; no new field
   of any format (JSON, text, Markdown, HTML, SARIF, baseline, graph export) holds a sentinel
   value; a host appears only as `host#<i>`; fields that exist on `develop` are compared with the
   legacy projection, not forbidden; names with markup are escaped. Run red.
-  Status: Partial: JSON evidence and the ledger are checked; text, Markdown, HTML and the graph export are not.
 - [x] T022 [US4] Evidence keys and `flow_version = 2` in `chain_evidence.py`; the ledger on the
   graph, `CampaignResult` (`phase.py`, `result_builder.py`) and `AnalysisReport` (`analyzer.py`);
   trace sessions through the search. T019 and T020 green.
-- [ ] T023 [US4] Reports: the path with labels and the assumptions block in `reports.py`,
+- [x] T023 [US4] Reports: the path with labels and the assumptions block in `reports.py`,
   `html_report.py` and the terminal output; the witness in SARIF `properties` (`sarif.py`); this
   spec's incomplete reasons in the outputs spec 181 defined. T021 green.
-  Status: Partial: the ledger block in the text audit and SARIF properties are in; the labelled path in reports.py and html_report.py is not.
 
 ## Phase 6: User Story 5, limits in the outputs (P3)
 

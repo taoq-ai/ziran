@@ -883,6 +883,17 @@ class ReportGenerator:
 
         # Dangerous Tool Chains
         lines.extend(possible_markdown(result.possible_tool_chains))
+        from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
+
+        for title, block in (
+            (
+                "Flow paths",
+                flow_path_lines(result.dangerous_tool_chains + result.possible_tool_chains),
+            ),
+            ("Chain assumptions", assumption_lines(result.chain_assumptions)),
+        ):  # spec 182: the path with the label at each hop, and the assumption ledger
+            if block:
+                lines += [f"## {title}", "", *(f"- {_md_code(x)}" for x in block), ""]
         if result.dangerous_tool_chains:
             lines.append("## ⛓️ Dangerous Tool Chains")
             lines.append("")
