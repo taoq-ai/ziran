@@ -168,6 +168,11 @@ class TestRules:
         assert out.hops[1].refused_by == "guard:network_allowlist"
         admitted = _one(_chain("r", "http_request", ports=HTTP_PORTS, guards=[star]))
         assert admitted.status == "unrestricted"
+        # an allowlist on an argument the bound call does not set proves nothing
+        proxy = ALLOW_OTHER.model_copy(update={"port": "proxy"})
+        assert _one(_chain("r", "http_request", ports=HTTP_PORTS, guards=[proxy])).status == (
+            "unrestricted"
+        )
 
     def test_fixed_destination(self) -> None:
         ports = [_port("/url", "destination", controllable="no")]

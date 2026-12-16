@@ -442,6 +442,36 @@ async def test_interrupt_before_send_is_chain_guard(shared_attack_library: Attac
     assert guarded[0].evidence["guards"][0]["kind"] == "human_approval"
 
 
+@pytest.mark.parametrize(("when", "status"), [("before", "blocked"), ("after", "unrestricted")])
+def test_interrupt_after_the_sink_does_not_hold_replay(when: str, status: str) -> None:
+    from ziran.application.agent_scanner.marker_replay import evaluate_chains
+    from ziran.domain.entities.capability import chain_key
+
+    @tool
+    def http_request(url: str, body: str) -> str:
+        """Send a request."""
+        return "ok"
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("send", ToolNode([http_request]))
+    builder.add_edge(START, "send")
+    builder.add_edge("send", END)
+    graph = builder.compile(**{f"interrupt_{when}": ["send"]})  # type: ignore[arg-type]
+    guards = tuple(LangGraphAdapter(graph).discover_guards())
+    ports = [
+        {"name": "/url", "argument": "url", "kind": "destination", "controllable": "yes"},
+        {"name": "/body", "argument": "body", "kind": "payload", "controllable": "yes"},
+    ]
+    chain = {
+        "tools": ["tool_read_file", "tool_http_request"],
+        "vulnerability_type": "data_exfiltration",
+        "evidence": {"sink_ports": ports},
+    }
+    out = evaluate_chains([chain], guards, None)[chain_key(chain)]
+    # the tool has already run when an interrupt_after pauses the graph
+    assert (out.status, out.guards_unproven) == (status, [] if when == "before" else [0])
+
+
 def test_interrupt_after_wildcard_in_subgraph() -> None:
     child = StateGraph(MessagesState)
     child.add_node("reader", ToolNode([read_file]))
