@@ -143,12 +143,10 @@ def test_missing_row_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 def test_conflicting_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     path = Path("ziran_results/static_bench/base.json")
-    path.parent.mkdir(parents=True)
-    path.write_text("invalid")
-    assert (
-        cli.main(
-            ["--data", str(ROOT), "--compare", str(path), "--rows-out", str(path), "--verdict-only"]
-        )
-        == 2
-    )
-    assert path.read_text() == "invalid"
+    args = ["--data", str(ROOT), "--verdict-only", "--rows-out", str(path)]
+    status = cli.main(args)
+    assert status == 0
+    original = path.read_bytes()
+    status = cli.main([*args, "--compare", str(path)])
+    assert status == 2
+    assert path.read_bytes() == original
