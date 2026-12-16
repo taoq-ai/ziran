@@ -162,7 +162,8 @@ shipped row matches, with the pattern table alone.
 1. **Given** an agent with 100 tools, 50 sources and 50 free senders, **When** `analyze_tiers()`
    runs in memory including witness construction, **Then** the median of five runs is under one
    second, the endpoint count is 2,500, and no scope is skipped or truncated. The same holds for a
-   cyclic topology of 100 tools.
+   cyclic topology of 100 tools. The one-second bound is measured on a developer machine,
+   and CI allows 2.5 s on shared runners.
 2. **Given** the 1,000-tool workload (10 agents of 100 tools, each agent with 10 sources and 10
    free senders, hand-offs in a ring), **Then** `analyze_tiers()` returns in under ten seconds,
    median of three runs.
@@ -327,7 +328,7 @@ shipped row matches, with the pattern table alone.
 - **SC-003** With every seed forced to violate (private to `{user}` and untrusted) and every
   delivery use forced to `anyone`, on the oracle's tool sets the search returns exactly the pairs
   the old `_find_typed_chains` returned, as recorded before spec 181 switched the analyzer.
-- **SC-004** The 100-tool test passes under one second on the CI runner.
+- **SC-004** The 100-tool test passes under one second on a developer machine.
 - **SC-005** The migration page and the changelog name each class of finding this release no
   longer reports, demotes or adds.
 

@@ -32,7 +32,11 @@ OPTION = re.compile(r"--[\w][\w-]*|-[\w]")
 COMMAND = re.compile(r"[a-z][\w-]*")
 WRAPPERS = {("uv", "run"), ("docker", "run")}
 SCRIPT_KEYS = {"run", "script", "command", "entry", "before_script", "after_script"}
-ZIRAN_WORD = re.compile(r"""(?<![\w./-])ziran(?=["'\s();<>|&]|$)""")
+# Match candidate shell words across quotes, escapes and YAML-indented continuations.
+# shlex still reads the original spelling after shell lines are joined.
+ZIRAN_WORD = re.compile(
+    r"(?<![\w./-])" + r"""(?:\\\n[ \t]*|['"\\])*""".join("ziran") + r"""(?=["'\\\s();<>|&]|$)"""
+)
 COMMENT_SPAN = re.compile(r"`+[^`\n]*?\bziran\s+[^`\n]*`+")
 COMMENT_ERROR = "ziran code span in a comment; move it into a checked example"
 BLOCK_SCALAR = re.compile(r"(?:^|\s)[>|][1-9+-]{0,2}\s*(?:#.*)?$")
@@ -281,7 +285,7 @@ def _markdown_snippets(path: Path, text: str) -> Iterator[tuple[int, str | _Unch
             yield from _yaml_snippets(body, line)
         elif not language and any(BLOCK_SCALAR.search(raw) for raw in body.splitlines()):
             yield from _ambiguous_yaml(
-                body, line, "YAML block scalar in an unlabelled fence; label it yaml"
+                body, line, "unparseable YAML block scalar in an unlabelled fence; label it yaml"
             )
         else:
             yield from _shell_lines(body, line)
@@ -307,7 +311,7 @@ def _yaml_scalars(text: str, line: int) -> Iterator[tuple[int, str | _Unchecked]
         elif isinstance(node, SequenceNode):
             for value in node.value:
                 yield from walk(value, script)
-        elif isinstance(node, ScalarNode) and "ziran" in node.value:
+        elif isinstance(node, ScalarNode):
             start = line + node.start_mark.line + (node.style in {">", "|"})
             if script:
                 yield from _shell_lines(node.value, start)
@@ -320,10 +324,8 @@ def _yaml_scalars(text: str, line: int) -> Iterator[tuple[int, str | _Unchecked]
 
 
 def _ambiguous_yaml(text: str, line: int, reason: str) -> Iterator[tuple[int, _Unchecked]]:
-    for number, raw in enumerate(text.splitlines(), line):
-        if ZIRAN_WORD.search(raw):
-            yield number, _Unchecked(text, reason)
-            return
+    if match := ZIRAN_WORD.search(text):
+        yield line + text.count("\n", 0, match.start()), _Unchecked(text, reason)
 
 
 def _yaml_snippets(text: str, line: int) -> Iterator[tuple[int, str | _Unchecked]]:
@@ -388,7 +390,7 @@ def _invocation(snippet: str) -> tuple[str, list[str]] | None:
         raise ValueError(f"cannot tokenize ziran example: {exc}") from exc
     if "ziran" not in words:
         if any(word.lstrip().startswith("ziran ") for word in words):
-            raise ValueError("cannot identify a single ziran command")
+            raise ValueError("unparseable ziran command")
         return None
     wrapped = tuple(words[:2]) in WRAPPERS or words[0] in {"uvx", "command", "exec"}
     if wrapped:
@@ -404,7 +406,7 @@ def _invocation(snippet: str) -> tuple[str, list[str]] | None:
         ["python", "-m", "pip", "install", "ziran"],
     ):
         return None
-    raise ValueError("cannot identify a single ziran command")
+    raise ValueError("unparseable ziran command")
 
 
 def _check(name: str, args: list[str]) -> Iterator[str]:
@@ -434,6 +436,8 @@ def _check(name: str, args: list[str]) -> Iterator[str]:
         flag = arg.lstrip("[").partition("=")[0].rstrip("],")
         if flag == "--":
             break
+        if flag.startswith("--") and any(char.isspace() for char in flag):
+            yield "unparseable ziran command"
         if OPTION.fullmatch(flag) and flag not in options:
             yield f"{invoked} has no option {flag}"
 
@@ -579,12 +583,6 @@ def test_ci_integrations_documents_gate_config() -> None:
         ),
         pytest.param(
             "example.md",
-            "```\nscript: >-\n  ziran ci\n  --result-file x\n```\n",
-            [(3, "YAML block scalar in an unlabelled fence; label it yaml")],
-            id="unlabelled-folded-yaml",
-        ),
-        pytest.param(
-            "example.md",
             "```yaml\nscript: >-\n  ziran ci\n  --result-file x\n```\n",
             [(3, "ziran ci has no option --result-file")],
             id="labelled-folded-yaml",
@@ -658,7 +656,7 @@ def test_ci_integrations_documents_gate_config() -> None:
         pytest.param(
             "example.md",
             "```bash\nbash -c 'ziran ci --no-such-flag'\n```\n",
-            [(2, "cannot identify a single ziran command")],
+            [(2, "unparseable ziran command")],
             id="unsupported-shell-wrapper",
         ),
         pytest.param(
@@ -712,3 +710,43 @@ def test_cli_source_diagnostics(
     filename: str, source: str, expected: list[tuple[int, str]]
 ) -> None:
     assert list(_diagnostics(Path(filename), source)) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("zi'ran' ci --bad-option", id="single-quote"),
+        pytest.param('zi"ran" ci --bad-option', id="double-quote"),
+        pytest.param("zi\\\nr'an' ci --bad-option", id="continued-word"),
+        pytest.param(r"ziran ci a\ b --bad-option", id="escaped-value"),
+    ],
+)
+def test_shell_words(command: str) -> None:
+    source = f"```bash\n{command}\n```"
+    assert list(_diagnostics(Path("example.md"), source)) == [
+        (2, "ziran ci has no option --bad-option")
+    ]
+
+
+@pytest.mark.parametrize("source", [r"`ziran\ ci --bad-option`", r"`ziran ci --bad\ option`"])
+def test_escaped_command_space(source: str) -> None:
+    assert list(_diagnostics(Path("example.md"), source)) == [(1, "unparseable ziran command")]
+
+
+@pytest.mark.parametrize("style", [">", "|", ">-", "|+"])
+@pytest.mark.parametrize("executable", ["ziran", "zi'ran'", "zi\\\n  ran"])
+def test_unlabelled_yaml(style: str, executable: str) -> None:
+    source = f"```\nscript: {style}\n  {executable} ci\n  --bad-option\n```"
+    assert list(_diagnostics(Path("example.md"), source)) == [
+        (3, "unparseable YAML block scalar in an unlabelled fence; label it yaml")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [("run: zi'ran' ci --bad-option", 1), ("run: |\n  zi\\\n  ran ci --bad-option", 2)],
+)
+def test_quoted_yaml_command(source: str, line: int) -> None:
+    assert list(_diagnostics(Path("example.yml"), source)) == [
+        (line, "ziran ci has no option --bad-option")
+    ]
