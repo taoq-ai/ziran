@@ -54,18 +54,16 @@ tasks on different files with no dependency between them. Base: `develop` at or 
 - [x] T006
   Add `benchmarks/static/rows.py` (T003 green).
 
-## Out of this PR
-
 ### Phase 2: linkage and splits (US3)
 
-- [ ] T007 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T007
   Write `tests/unit/test_static_bench_linkage.py`: components join on each link of
   FR-012 and on every parent of a composed item; common tools are removed before the Jaccard
   test; two empty tool sets do not match; the component id is stable when an unrelated item is
   added; an addition that bridges two frozen components in different splits is quarantined and
   both exposures are kept; the draw function takes the frozen linkage and seeds only, and its
   output is identical before and after pilot labels and agreement results are added.
-- [ ] T008 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T008
   Write `tests/unit/test_static_bench_splits.py`: placement follows the order of
   FR-013 (a component touching a hub or dev-only material is in dev whatever its hash; a
   constructed child is in dev with its parents and never in challenge; a quota or post-freeze
@@ -76,9 +74,11 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   component is left out by the seeded subsample; exclusions are listed; a split's digest
   changes when one of its items or panel records changes by a byte, and the manifest is
   rejected when a digest does not match the files (FR-018).
-- [ ] T009 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T009
   Add `benchmarks/static/linkage.py` (T007 green) and `benchmarks/static/splits.py`
   (T008 green).
+
+## Out of this PR
 
 ### Phase 3: scoring, gate, CLI and CI (US1, US2)
 
