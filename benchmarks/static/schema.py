@@ -302,6 +302,22 @@ class Manifest(Model):
 
     canary: str = Field(min_length=1)
 
+    @field_validator("bands")
+    @classmethod
+    def check_bands(cls, bands: Bands) -> Bands:
+        for kind, calibration in (("systems", "cal_flags"), ("providers", "cal_roles")):
+            ranges = bands.get(kind, {})
+            if ranges.keys() - {calibration, "test", "reserve"}:
+                raise ValueError("Invalid split for band")
+            start = 0
+            for low, high in sorted(ranges.values()):
+                if low != start or high <= low:
+                    raise ValueError("Invalid split bands")
+                start = high
+            if start != 100:
+                raise ValueError("Incomplete split bands")
+        return bands
+
 
 class Row(Model):
     item: str

@@ -196,3 +196,29 @@ def test_provider_type_required_before_private_look(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="provider type"):
         issue.issue(data, path)
     assert not (path.parent / "ledger.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "kind,bands",
+    [
+        ("providers", {}),
+        ("providers", {"test": [1, 100]}),
+        ("providers", {"test": [0, 70], "reserve": [65, 100]}),
+        ("providers", {"test": [0, 101]}),
+        ("providers", {"cal_flags": [0, 100]}),
+        ("systems", {"cal_roles": [0, 100]}),
+    ],
+)
+def test_bad_bands_are_usage_errors(tmp_path, monkeypatch, kind, bands):
+    import sys
+
+    data, path = release(tmp_path, monkeypatch)
+    file = data / "manifest.json"
+    manifest = json.loads(file.read_bytes())
+    manifest["bands"][kind] = bands
+    file.write_text(json.dumps(manifest))
+    shutil.copy(file, check_lock.ROOT / file.name)
+    monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
+    code = issue.main()
+    assert code == 2
+    assert not (path.parent / "ledger.jsonl").exists()

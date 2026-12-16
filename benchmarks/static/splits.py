@@ -35,6 +35,7 @@ def draw(
     salt: int = 1,
     *,
     bands: Bands | None = None,
+    frozen_components: dict[str, str] | None = None,
 ) -> Draw:
     if bands is None:
         bands = BANDS
@@ -85,7 +86,12 @@ def draw(
         if touched and any(splits[i] != "dev" for i in touched):
             quarantine.append(k)
             continue
-        ids[k] = ids[touched[0]] if touched else joined[k]
+        # Legacy draws chose the first touched dev parent in frame order.
+        parents = {ids[i] for i in touched}
+        frozen = (frozen_components or {}).get(k)
+        ids[k] = (
+            frozen if frozen is not None and frozen in parents else min(parents, default=joined[k])
+        )
         splits[k] = (
             "dev"
             if touched

@@ -88,13 +88,18 @@ def validated(root: Path, split: Split, seed: int) -> list[PanelRecord]:
     placements = graph["splits"]
     frame = {k: Origin.model_validate(graph["frame"][k]) for k in placements}
     # Replay the original draw so late dev additions retain the frozen component IDs.
-    drawn = draw(frame, seed, manifest.common_tools, manifest.salt_version, bands=manifest.bands)
+    drawn = draw(
+        frame,
+        seed,
+        manifest.common_tools,
+        manifest.salt_version,
+        bands=manifest.bands,
+        frozen_components=ids,
+    )
     excluded = {
         ids[k] for k, v in frame.items() if not v.provider or v.assisted or v.kind != "uniform"
     }
-    if drawn.components != ids or len({(ids[k], v) for k, v in placements.items()}) != len(
-        set(ids.values())
-    ):
+    if drawn.components != ids or drawn.splits != placements:
         raise ValueError("invalid linkage")
     providers = set(drawn.panels).difference(manifest.hubs)
     panels = []

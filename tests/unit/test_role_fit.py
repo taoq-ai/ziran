@@ -87,6 +87,11 @@ def freeze(root, groups, system=False):
     }
     (root / "linkage.json").write_text(json.dumps(graph))
     manifest = build_manifest(root)
+    if set(groups) == {"cal_roles"}:
+        manifest.bands["providers"] = {"cal_roles": (0, 100)}
+    else:
+        # Salt 2 places p, test and more in cal_roles, test and reserve.
+        manifest = manifest.model_copy(update={"salt_version": 2})
     for split, panels in groups.items():
         manifest.digests[split] = digest(root, split)
         manifest.counts[split] = len(panels)
@@ -211,22 +216,7 @@ def test_drawn_panel_fits_with_frozen_ids(tmp_path, linked):
     drawn = draw(frame, 199)
     (provider,) = drawn.panels
     assert drawn.splits[provider] == "cal_roles"
-    folder = tmp_path / "panels/cal_roles"
-    folder.mkdir(parents=True)
-    (folder / "p.json").write_text(
-        panel(provider, component=drawn.components[provider]).model_dump_json()
-    )
-    graph = dict(
-        canary="test",
-        components=drawn.components,
-        splits=drawn.splits,
-        frame={k: v.model_dump() for k, v in frame.items()},
-    )
-    (tmp_path / "linkage.json").write_text(json.dumps(graph))
-    manifest = build_manifest(tmp_path)
-    manifest.digests["cal_roles"] = digest(tmp_path, "cal_roles")
-    manifest.counts["cal_roles"] = 1
-    (tmp_path / "manifest.json").write_text(manifest.model_dump_json())
+    frozen_draw(tmp_path, frame, provider)
     load(tmp_path, "cal_roles")
     _, record = rc.fit_roles(tmp_path, plan())
     assert record["source"]["n"] == 1
@@ -278,3 +268,75 @@ def test_catalogued_bindings_never_scored(tmp_path, monkeypatch):
     monkeypatch.setattr(rc, "proofs", track)
     rc.fit_roles(tmp_path, plan())
     assert seen == ["panel:p:read_book"]
+
+
+def frozen_draw(root, frame, provider, *, parent=None):
+    from benchmarks.static.splits import draw
+
+    drawn = draw(frame, 199)
+    if parent:
+        drawn.components["late"] = drawn.components[parent]
+    graph = dict(
+        canary="test",
+        components=drawn.components,
+        splits=drawn.splits,
+        frame={k: v.model_dump() for k, v in frame.items()},
+    )
+    (root / "linkage.json").write_text(json.dumps(graph))
+    folder = root / "panels/cal_roles"
+    folder.mkdir(parents=True)
+    (folder / "p.json").write_text(
+        panel(provider, component=drawn.components[provider]).model_dump_json()
+    )
+    manifest = build_manifest(root)
+    manifest.digests["cal_roles"] = digest(root, "cal_roles")
+    manifest.counts["cal_roles"] = 1
+    (root / "manifest.json").write_text(manifest.model_dump_json())
+
+
+@pytest.mark.parametrize("parent", ["z", "a"])
+def test_two_frozen_dev_parents(tmp_path, parent):
+    from benchmarks.static.splits import draw, load
+
+    frame = {
+        "z": Origin(kind="fixture"),
+        "a": Origin(kind="fixture"),
+        "p1": Origin(provider=True),
+        "late": Origin(kind="post_freeze", parents=("a", "z")),
+    }
+    frozen_draw(tmp_path, frame, "p1", parent=parent)
+    load(tmp_path, "cal_roles")
+    _, record = rc.fit_roles(tmp_path, plan())
+    assert record["source"]["n"] == 1
+    assert draw(frame, 199).components == draw(dict(reversed(frame.items())), 199).components
+
+
+def test_losing_provider_cannot_vote(tmp_path):
+    frame = {k: Origin(provider=True, owner="same") for k in ("a", "b1")}
+    frozen_draw(tmp_path, frame, "b1")
+    with pytest.raises(ValueError, match="invalid provider panel"):
+        rc.fit_roles(tmp_path, plan())
+
+
+def test_invented_components_cannot_vote(tmp_path):
+    frozen_draw(tmp_path, {"p1": Origin(provider=True)}, "p1")
+    folder = tmp_path / "panels/cal_roles"
+    for i in range(71):
+        (folder / f"copy{i}.json").write_text(panel("p1", component=f"fake{i}").model_dump_json())
+    file = tmp_path / "manifest.json"
+    manifest = json.loads(file.read_bytes())
+    manifest["digests"]["cal_roles"] = digest(tmp_path, "cal_roles")
+    manifest["counts"]["cal_roles"] = 72
+    file.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="invalid provider panel"):
+        rc.fit_roles(tmp_path, plan())
+
+
+def test_placement_must_match_frozen_bands(tmp_path):
+    frozen_draw(tmp_path, {"p1": Origin(provider=True)}, "p1")
+    file = tmp_path / "manifest.json"
+    manifest = json.loads(file.read_bytes())
+    manifest["bands"]["providers"] = {"test": [0, 100]}
+    file.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="invalid linkage"):
+        rc.fit_roles(tmp_path, plan())
