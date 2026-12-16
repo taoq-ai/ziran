@@ -280,7 +280,8 @@ class TestAuditReplay:
     def test_unscoped_deny_lists_the_tool_and_restores_nothing(
         self, tmp_path: Any, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        settings = {"permissions": {"deny": ["WebFetch"]}}
+        # the ask on another tool is not what removed WebFetch
+        settings = {"permissions": {"deny": ["WebFetch"], "ask": ["Read"]}}
         root = _audit_project(tmp_path, "Read, WebFetch", settings)
         doc = _audit_json(root)
         assert not [r for r in doc["findings"] if r["rule"] == "CC001"]
