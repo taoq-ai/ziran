@@ -671,6 +671,7 @@ def _caps() -> list[Any]:
         AgentCapability(id="security_scheme_k", name="Auth: k", type=CapabilityType.PERMISSION),
         AgentCapability(id="probe_[mcp", name="[mcp", type=CapabilityType.SKILL),  # a guess
         AgentCapability(id="probe_rm", name="rm", type=CapabilityType.TOOL, dangerous=True),
+        AgentCapability(id="extracted_fetch_url", name="fetch_url", type=CapabilityType.TOOL),
     ]
 
 

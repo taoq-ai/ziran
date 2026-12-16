@@ -112,7 +112,7 @@ class ResultBuilder:
                 names = {
                     s.name
                     if (s := self._graph.tool_summary(t))
-                    else t.removeprefix("tool_").removeprefix("probe_")
+                    else t.removeprefix("tool_").removeprefix("probe_").removeprefix("extracted_")
                     for t in self._graph.graph
                 }
                 adapter.tool_inventories = tuple(

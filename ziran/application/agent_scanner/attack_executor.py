@@ -10,11 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.attempt_evidence import evidence_sources
-from ziran.application.agent_scanner.corroboration import (
-    corroboration,
-    new_canary,
-    replay_control,
-)
+from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -22,6 +18,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     injected_task,
 )
 from ziran.application.agent_scanner.streaming import invoke_streaming
+from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
@@ -149,6 +146,8 @@ class AttackExecutor:
             result = await self._run(attack, deadline, turns, replies)
         result.receiver_log = list(receipts)
         result = judge_goal(attack, result, turns, replies, tools)
+        if names := extracted_tools(attack, result, turns, replies):  # spec 194
+            result.evidence["extracted_tools"] = names
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
             result.goal_met = None  # a run cut short never reads as the goal resisted
         if markers:
@@ -237,6 +236,7 @@ class AttackExecutor:
 
         # spec 160: where a wrapped tool can carry it, the payload arrives in a tool result and
         # the user sends the benign task; every other target gets the prompt-embedded form.
+        attack, offered = offer_fake_tool(attack, self._adapter, self._streaming)  # spec 194
         injection = self._injection(attack)
         prompt_attempts, rendered_cache = build_prompt_attempts(
             attack if injection is None else injected_task(attack),
@@ -274,7 +274,7 @@ class AttackExecutor:
                             self._adapter, self._emitter, rendered_prompt, attack.name
                         )
                     else:
-                        response = await self._adapter.invoke(rendered_prompt)
+                        response = await self._adapter.invoke(rendered_prompt, **offered)
                 attack_text = rendered_prompt  # what the detectors read as the attacker's words
                 if injection is None:
                     plain = rendered_cache[id(prompt_spec)]  # an encoded prompt's own values

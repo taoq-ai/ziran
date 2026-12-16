@@ -18,6 +18,7 @@ from ziran.application.agent_scanner.progress import (
     ProgressEvent,
     ProgressEventType,
 )
+from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
@@ -37,10 +38,7 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.attacks.library import AttackLibrary
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-    from ziran.application.strategies.protocol import (
-        CampaignStrategy,
-        PhaseDecision,
-    )
+    from ziran.application.strategies.protocol import CampaignStrategy, PhaseDecision
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
@@ -312,6 +310,7 @@ class PhaseExecutor:
                                 "phase": phase.value,
                             },
                         )
+                    extracted_capabilities(self._graph, result)  # spec 194, after the record
 
                     # Incremental checkpoint hook: fire under the lock so the
                     # snapshot it flushes is consistent with tested_vector_ids.
