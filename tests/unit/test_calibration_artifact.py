@@ -54,6 +54,12 @@ def test_projection(tmp_path, profile, kind, stale, status):
 
 
 def test_every_covered_file(tmp_path, monkeypatch):
+    from benchmarks.static import check_lock, issue
+    from tests.unit.test_issue import release
+
+    data, artifact = release(tmp_path, monkeypatch)
+    issue.issue(data, artifact)
+    args = ["--artifact", str(artifact)]
     shutil.copytree("ziran", tmp_path / "ziran", ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(family, "ROOT", tmp_path)
     kinds = ["static_definition"]
@@ -61,11 +67,20 @@ def test_every_covered_file(tmp_path, monkeypatch):
     assert len(expected) == 64
     for name in ("doc.md", "test.py"):
         (tmp_path / name).write_text("outside")
-    assert code_hash(kinds) == expected
+    assert code_hash(kinds) == expected and check_lock.main(["--release", *args]) == 0
     for name in family.hashed_paths(kinds):
         path = tmp_path / name
         data = path.read_bytes()
         path.write_bytes(data + b" ")
-        assert code_hash(kinds) != expected, name
+        assert check_lock.main(["--release", *args]) == 1, name
+        if path.name in {
+            "claude_code_audit.py",
+            "claude_code_plugin.py",
+            "claude_mcp_config.py",
+            "claude_code_guards.py",
+            "guard_config.py",
+        }:
+            assert code_hash(kinds) != expected
+            assert check_lock.main(args) == 0
         path.write_bytes(data)
     assert code_hash(kinds) == expected

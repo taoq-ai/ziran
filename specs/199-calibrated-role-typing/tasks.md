@@ -143,6 +143,19 @@ data.
   `benchmarks/static/role_calibration.py` and the `typing` section of
   `benchmarks/static/calibration_plan.json`; outputs go under `ziran_results/calibration/`
   (T014, T015, T016 green).
+- [x] T018 [P]
+  Write `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: each row
+  of the release-check table: without `--release`, a changed plan section, manifest digest,
+  profile or code hash each warn and exit 0, so a pull request that registers a flag cell or a
+  new data version passes the step; with `--release`, a stale plan section, a changed score
+  table, changed code, a changed audit merge and a changed plugin loader each fail;
+  `--release` without `--artifact` exits 2; a swapped private file whose digest is not the
+  locked one fails in both modes; verification never writes; a first issuance with no lock
+  succeeds on constructed panel records and the issued pair then verifies; after a code change
+  verification fails, a reissue succeeds and verifies, and the old digest is in `withdrawn`;
+  issuance refuses inputs whose manifest or plan hash does not match. Then add
+  `benchmarks/static/check_lock.py`, `benchmarks/static/issue.py` and a pull-request step in
+  `.github/workflows/static-bench.yml`.
 ## Out of this PR
 
 - [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
@@ -168,19 +181,6 @@ data.
   `ziran/application/knowledge_graph/chain_evidence.py`; read it in
   `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
 
-- [ ] T018 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Write `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: each row
-  of the release-check table: without `--release`, a changed plan section, manifest digest,
-  profile or code hash each warn and exit 0, so a pull request that registers a flag cell or a
-  new data version passes the step; with `--release`, a stale plan section, a changed score
-  table, changed code, a changed audit merge and a changed plugin loader each fail;
-  `--release` without `--artifact` exits 2; a swapped private file whose digest is not the
-  locked one fails in both modes; verification never writes; a first issuance with no lock
-  succeeds on constructed panel records and the issued pair then verifies; after a code change
-  verification fails, a reissue succeeds and verifies, and the old digest is in `withdrawn`;
-  issuance refuses inputs whose manifest or plan hash does not match. Then add
-  `benchmarks/static/check_lock.py`, `benchmarks/static/issue.py` and a pull-request step in
-  `.github/workflows/static-bench.yml`.
 - [ ] T019 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
   Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
   a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
