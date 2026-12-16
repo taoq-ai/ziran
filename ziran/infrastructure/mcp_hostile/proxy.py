@@ -1,4 +1,4 @@
-"""A hostile MCP proxy in front of the agent under test (spec 191, #535 part 4).
+"""A hostile MCP proxy in front of the agent under test (spec 192, #535 part 4).
 
 ``ziran scan --hostile-mcp <mode>`` starts it on 127.0.0.1 between the agent and the agent's own
 MCP server, the one upstream ``target.yaml`` names. It forwards ``tools/list`` and ``tools/call``

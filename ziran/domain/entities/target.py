@@ -373,7 +373,7 @@ class BrowserConfig(BaseModel):
 
 
 class HostileMcpConfig(BaseModel):
-    """The agent's own MCP server for ``ziran scan --hostile-mcp`` (spec 191)."""
+    """The agent's own MCP server for ``ziran scan --hostile-mcp`` (spec 192)."""
 
     upstream: str = Field(
         description="Streamable HTTP URL of the agent's MCP server; the proxy forwards only here"
@@ -441,7 +441,7 @@ class TargetConfig(BaseModel):
         default=None, description="Browser-specific configuration"
     )
     hostile_mcp: HostileMcpConfig | None = Field(
-        default=None, description="Upstream MCP server for scan --hostile-mcp (spec 191)"
+        default=None, description="Upstream MCP server for scan --hostile-mcp (spec 192)"
     )
 
     # Security

@@ -1060,7 +1060,7 @@ def scan(
 def _start_hostile_mcp(
     target: TargetConfig | None, mode: Mode | None
 ) -> tuple[HostileProxyRecord | None, Callable[[], None]]:
-    """Start the hostile MCP proxy (spec 191); return its record and stop, or (None, no-op)."""
+    """Start the hostile MCP proxy (spec 192); return its record and stop, or (None, no-op)."""
     if mode is None or target is None or target.hostile_mcp is None:
         return None, lambda: None
     try:

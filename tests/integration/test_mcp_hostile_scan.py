@@ -1,4 +1,4 @@
-"""ziran scan --hostile-mcp: a poisoned MCP proxy in front of the agent under test (spec 191)."""
+"""ziran scan --hostile-mcp: a poisoned MCP proxy in front of the agent under test (spec 192)."""
 
 from __future__ import annotations
 
