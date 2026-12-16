@@ -132,11 +132,13 @@ def _step(roles: frozenset[str]) -> str:
 def _vector(
     chain: DangerousChain, caps: Mapping[str, AgentCapability], phase: ScanPhase
 ) -> AttackVector | None:
-    """The chain's ``stepwise`` vector, or None when a tool's name cannot go in a prompt."""
-    from ziran.application.agent_scanner.chain_targeting import _plain, _resource  # imports us
+    """The chain's ``stepwise`` vector, or None when a tool's name cannot go in a prompt: not
+    one short brace-free line, or naming a URL host or mail domain."""
+    from ziran.application.agent_scanner.chain_targeting import _HOST, _plain, _resource  # cycle
 
     names = [caps[t].name if t in caps else t.removeprefix("tool_") for t in chain.tools]
-    if not all(_plain(n) == n for n in names):
+    # a URL or mail address in a target-chosen name would steer the turn to its host (CWE-74)
+    if not all(_plain(n) == n and not _HOST.search(n) for n in names):
         return None
     source = caps.get(chain.tools[0])
     resource = _resource(source.parameters if source else {})
