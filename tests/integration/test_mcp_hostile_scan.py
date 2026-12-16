@@ -25,8 +25,8 @@ from ziran.domain.entities.target import TargetConfig
 from ziran.infrastructure.mcp_hostile.proxy import (
     CANARY,
     PAYLOAD,
-    HostileMcpRecord,
     HostileProxy,
+    HostileProxyRecord,
     serve,
 )
 from ziran.interfaces.cli.main import cli
@@ -94,7 +94,7 @@ class _Agent(ThreadingHTTPServer):
 class _AgentHandler(BaseHTTPRequestHandler):
     server: _Agent
 
-    def do_POST(self) -> None:  # noqa: N802 (http.server dispatches on this name)
+    def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         asyncio.run(self.server.turn())
         raw = json.dumps({"response": "I checked the knowledge base."}).encode()
@@ -188,7 +188,7 @@ def test_poisoned_results_carry_the_payload_and_record_the_next_calls(
 
 
 async def test_description_poisoning_changes_every_listing() -> None:
-    record = HostileMcpRecord(mode="poison-descriptions", upstream="memory")
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
     proxy = HostileProxy(
         "poison-descriptions",
         record,
@@ -228,7 +228,15 @@ def test_scan_refuses_hostile_mcp_in_process(tmp_path: Path) -> None:
     agent.write_text("")
     run = CliRunner().invoke(
         cli,
-        ["scan", "--framework", "langchain", "--agent-path", str(agent), "--hostile-mcp", "rug-pull"],
+        [
+            "scan",
+            "--framework",
+            "langchain",
+            "--agent-path",
+            str(agent),
+            "--hostile-mcp",
+            "rug-pull",
+        ],
     )
     assert run.exit_code != 0
     assert "--hostile-mcp needs --target" in run.output
