@@ -117,6 +117,26 @@ class TestChainRules:
         again = _rows(generate_sarif(_campaign(chains=chains)))
         assert prints == [r["partialFingerprints"]["ziranChain/v1"] for r in again]
 
+    def test_promotion_changes_a_dismissed_chains_fingerprint(self) -> None:
+        before = _campaign()
+        before.possible_tool_chains = [_chain() | {"tier": "possible"}]
+        (dismissed,) = _rows(generate_sarif(before))
+        (promoted,) = _rows(generate_sarif(_campaign(chains=[_chain() | {"tier": "evidenced"}])))
+        assert (
+            dismissed["partialFingerprints"]["ziranChain/v1"]
+            != promoted["partialFingerprints"]["ziranChain/v1"]
+        )
+
+    def test_membership_changes_the_fingerprint_with_the_same_displayed_tools(self) -> None:
+        result = _campaign()
+        result.possible_tool_chains = [
+            _chain(vulnerability_type="incomplete_inventory")
+            | {"tier": "possible", "evidence": {"member_digest": digest}}
+            for digest in ("sha256:abc", "sha256:def")
+        ]
+        first, second = _rows(generate_sarif(result))
+        assert first["partialFingerprints"] != second["partialFingerprints"]
+
     def test_hostile_tool_names_survive_json(self) -> None:
         name = 'x"\n::error::<b>'
         doc = generate_sarif(_campaign(chains=[_chain((name, "http_request"))]))

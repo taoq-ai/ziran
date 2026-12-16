@@ -183,3 +183,8 @@ are never parallel with each other.
 T002 to T005 block everything. Stories 1, 2 and 3 run in that order because they share
 `chain_analyzer.py` and `chain_evidence.py`. Story 4 needs T007 and T015. The golden comparison
 (T027) needs T026. The harness (T028, T029) needs T021. T030 needs #658.
+
+## Tier guard follow-up
+
+- [x] T034 Reproduce demotion with wildcard and empty hosts, then fix guard and destination readings.
+- [x] T035 Reproduce scan fingerprint collisions on promotion and membership change, then fix them.

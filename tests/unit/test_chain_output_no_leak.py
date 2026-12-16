@@ -44,8 +44,8 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock
 
+    from tests.unit.test_chain_tiers import limited_allowlist
     from ziran.application.trace_analysis.analyzer_service import AnalyzerService
-    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.trace import ToolCallEvent, TraceSession
     from ziran.interfaces.cli import analyze_traces as traces
 
@@ -54,7 +54,7 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     agents = tmp_path / ".claude" / "agents"
     agents.mkdir(parents=True)
     (agents / "a.md").write_text("---\nname: reader\ntools: Read, WebFetch\n---\nRead.\n")
-    guards = (Guard(kind="network_allowlist", tool="WebFetch", source="operator"),)
+    guards = (limited_allowlist("WebFetch"),)
     monkeypatch.setattr(
         "ziran.infrastructure.config.claude_code_guards.extract_claude_code_guards",
         lambda *a, **kw: list(guards),

@@ -48,8 +48,9 @@ rule ids, fingerprints and content hashes. New fields are asserted separately.
    identical to the previous release, and every chain carries `tier: "evidenced"`.
 2. **Given** a chain whose path holds only an `ask` guard, or a `deny` whose scope cannot be
    proven (`WebFetch(domain:x)`), **When** it is analysed, **Then** it stays evidenced and lists
-   the guard. **Given** a `network_allowlist` guard on its sink, **Then** it is possible and lists
-   the guard, and the demotion names the egress obligation.
+   the guard. **Given** a host-limited `network_allowlist` on its sink, **Then** it is possible,
+   lists the guard and names the egress obligation. With empty hosts or a wildcard covering
+   every host on `http_request`, the `read_file` to `http_request` chain stays evidenced.
 3. **Given** a typed chain whose sink role has only `fallback` evidence, **When** it is analysed with
    `--typed-chains`, **Then** it is possible and `evidence.promote_by` names that role.
 4. **Given** two witnesses for the same source, sink, type and agent, one evidenced and one
@@ -117,8 +118,8 @@ where the expected result is that no role-typed row appears in either tier.
 2. **Given** the same agent plus a web tool in the same owner scope, **Then** the same chain is
    evidenced and its egress fact names the web tool as support. **Given** the web tool is removed
    by a proven `deny`, belongs to another agent, or is the code tool itself, **Then** the chain
-   stays possible. **Given** the web tool carries a `network_allowlist`, **Then** the chain is
-   possible and the fact carries that guard.
+   stays possible. **Given** the web tool has a host-limited `network_allowlist`, **Then** the
+   chain is possible and the fact carries that guard.
 3. **Given** `Read` beside `Bash(curl:*)`, **Then** the exfiltration chain is evidenced. **Given**
    `Bash(npm test:*)`, **Then** no chain names it as an egress sink, through the typed search or
    the pattern table.
@@ -151,7 +152,8 @@ tier and can choose to count possible chains.
    level, the possible chain has level `note` and `properties.tier == "possible"`, rule ids stay
    CC001, LT001 and LT002, `partialFingerprints["ziranChain/v1"]` is unchanged for the evidenced
    chain, and a rule that has only possible results gets default level `note` whatever the order
-   of results.
+   of results. Promotion or a change in group membership changes the scan fingerprint so
+   a previous dismissal cannot hide the new finding.
 3. **Given** `--tier all` on `ziran ci`, **Then** possible chains count against the severity
    thresholds. **Given** the default, **Then** they do not. In both cases `CampaignResult.success`,
    `critical_chain_count`, the backed critical paths and the `policy_violation` rule read evidenced
@@ -226,7 +228,8 @@ labels.
   and for nothing else: it does not prove network access of a code tool or a missing role.
 - **FR-004** A guard's effect is read per obligation, by `guard_reading(guard, tool, obligation)`
   in `ziran/application/knowledge_graph/guards.py`, from the table in `data-model.md`. A `deny`
-  that `denied()` proves removes. `network_allowlist` restricts the egress obligation of its tool.
+  that `denied()` proves removes. `network_allowlist` restricts egress only when it limits hosts.
+  Empty hosts or a pattern matching every host attenuate.
   `fixed_argument` restricts the obligation of its own port (a destination port: egress; a command
   or code port: exec) and nothing else. A `deny` with a scope that cannot be proven, `ask`,
   `human_approval`, `hook`, `guardrail`, `output_review` and `sandbox_excluded` attenuate: the

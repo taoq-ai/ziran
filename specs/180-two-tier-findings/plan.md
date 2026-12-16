@@ -166,3 +166,9 @@ is refused by the old reader, which is the reason it is written only on request.
 ## Complexity tracking
 
 No constitution violation to justify.
+
+## Tier guard follow-up
+
+Use one host restriction check for the egress fact, hop and flow destination. Keep the guard
+in evidence. Use specific hosts in fixtures that require a restriction. Extend the scan SARIF
+hash input for possible or grouped findings, keeping the existing evidenced default and scope.

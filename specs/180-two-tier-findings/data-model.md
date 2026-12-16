@@ -140,7 +140,7 @@ def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | Non
 | `deny`, whole tool, proven by `denied()` | every obligation of the tool | removes | the chain is gone (today's behaviour) |
 | `deny` with `scope.hosts == ("*",)` and no exception, host source | the egress obligation of a code tool | removes that role | the no-network fact of FR-010; the tool stays |
 | `deny` with any other scope, an exception or a selector | the tool | attenuates | unchanged; listed. A deny-list leaves every other value open. |
-| `network_allowlist` | the egress obligation | restricts | possible; spec 182 judges the allowed hosts |
+| `network_allowlist` | egress | restricts if hosts are limited, otherwise attenuates | possible only for limited hosts |
 | `fixed_argument` on a destination port | the egress obligation | restricts | possible; spec 182 can prove some of these safe |
 | `fixed_argument` on a command or code port | the exec obligation | restricts | possible |
 | `fixed_argument` on any other port | nothing | attenuates | unchanged; listed |

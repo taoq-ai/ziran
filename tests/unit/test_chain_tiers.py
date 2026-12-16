@@ -16,6 +16,15 @@ from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
 pytestmark = pytest.mark.unit
 
 
+def limited_allowlist(tool: str) -> Guard:
+    return Guard(
+        kind="network_allowlist",
+        tool=tool,
+        source="operator",
+        scope=GuardScope(hosts=("api.example",)),
+    )
+
+
 def fact(**kw):
     return ChainFact(
         **(
@@ -64,6 +73,18 @@ def test_guards():
         g = Guard(kind="deny", tool="x", scope=GuardScope(hosts=(host,)), source="operator")
         assert not denied((g,), "x")
         assert guard_reading(g, "x", "egress") == ("removes" if host == "*" else "attenuates")
+
+
+@pytest.mark.parametrize("hosts", [(), ("*",), ("*", "api.example")])
+def test_unrestricted_allowlist_attenuates(hosts: tuple[str, ...]) -> None:
+    guard = Guard(
+        kind="network_allowlist",
+        tool="http_request",
+        scope=GuardScope(hosts=hosts),
+        source="operator",
+    )
+    assert guard_reading(guard, "http_request", "egress") == "attenuates"
+    assert guard_reading(guard, "http_request", "source") is None
 
 
 def test_reducer_and_hints(monkeypatch):
@@ -162,7 +183,7 @@ def test_cover(delegated, reverse):
     for t in tools[::-1] if reverse else tools:
         g.add_tool(t)
         g.add_edge("b" if delegated and t != "read_inbox" else "a", t, EdgeType.USES_TOOL)
-    g.add_guards([Guard(kind="network_allowlist", source="operator", tool="send_email")])
+    g.add_guards([limited_allowlist("send_email")])
     (chain,) = ToolChainAnalyzer(g).analyze_tiers().evidenced
     assert chain.evidence["egress"] == ["send_message"]
     assert "guards" not in chain.evidence
@@ -203,7 +224,7 @@ def test_two_weak_obligations():
     g = AttackKnowledgeGraph()
     for t in ["read_file", "python_repl"]:
         g.add_tool(t)
-    g.add_guards([Guard(tool="python_repl", source="operator", kind="network_allowlist")])
+    g.add_guards([limited_allowlist("python_repl")])
 
     def hints():
         c = next(
@@ -237,7 +258,7 @@ def test_allowlist_does_not_restrict_execution() -> None:
     for tool in tools:
         graph.add_tool(tool)
     graph.add_co_resident_tools(tools)
-    graph.add_guards([Guard(kind="network_allowlist", tool="execute_code", source="operator")])
+    graph.add_guards([limited_allowlist("execute_code")])
     result = ToolChainAnalyzer(graph).analyze_tiers()
     assert any(c.vulnerability_type == "file_to_rce" and c.tools == tools for c in result.evidenced)
 
