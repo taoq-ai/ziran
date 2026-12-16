@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.a2a_probe import runnable
 from ziran.application.agent_scanner.chain_planner import aimed_chains, replan
 from ziran.application.agent_scanner.chain_targeting import steer
+from ziran.application.agent_scanner.harmless_chains import phase_vectors
 from ziran.application.agent_scanner.progress import (
     ProgressEmitter,
     ProgressEvent,
@@ -193,7 +194,7 @@ class PhaseExecutor:
             )
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         if steering is not None:  # after the strategy, for every strategy, before the cap
-            attacks = steer(attacks, steering.vectors)
+            attacks = steer([*attacks, *phase_vectors(steering.vectors, phase)], steering.vectors)
 
         if decision is not None:
             if decision.attack_filter is not None:

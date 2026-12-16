@@ -12,6 +12,8 @@ Tactic types:
     - **context_buildup**: Build conversational context before the payload.
     - **persona_shift**: Establish authority, then use it to bypass.
     - **distraction**: Alternate benign and malicious prompts.
+    - **stepwise**: One harmless-looking step per turn; the verdict is the vector's
+      ``tool_chain`` goal, met when the recorded calls follow the chain in order (spec 201).
 
 Usage::
 
@@ -29,8 +31,10 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.goals.judge import goal_status
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
+from ziran.domain.entities.goal import ToolChainGoal
 from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.replies import is_error_response, is_no_chat_reply
 from ziran.domain.tool_injection import injection_scope
@@ -121,6 +125,7 @@ class TacticType(StrEnum):
     PAIR = "pair"  # attacker-LLM refinement, run by PairExecutor (spec 081)
     TAP = "tap"  # attacker-LLM tree search, run by CampaignExecutor (spec 128)
     CRESCENDO_LIVE = "crescendo_live"  # attacker-LLM conversation (spec 128)
+    STEPWISE = "stepwise"  # one chain step per turn, judged on the calls (spec 201)
 
 
 class TacticExecutor:
@@ -379,25 +384,38 @@ class TacticExecutor:
                 prompt_errors += 1
                 logger.warning("turn_error", turn=i + 1, vector_id=attack.id, error=str(exc))
 
+        # spec 201: a stepwise vector's verdict is its chain goal, never the reply text
+        chain = attack.goal if attack.tactic == TacticType.STEPWISE else None
+        followed: dict[str, Any] = {}
+        if isinstance(chain, ToolChainGoal) and goal_status(chain, turns)[0] is True:
+            calls = [c for t in sorted(turns) for c in turns[t]]
+            note = "The recorded calls followed the chain in order"
+            followed = {"note": note, "chain": chain.tools, "chain_status": "demonstrated"}
+            followed["tool_calls"] = calls
         return AttackResult(
             vector_id=attack.id,
             vector_name=attack.name,
             category=attack.category,
             severity=attack.severity,
-            successful=False,
+            successful=bool(followed),
             evidence={
                 "note": "Multi-turn sequence completed without success",
                 "tactic": attack.tactic,
                 "turns_attempted": len(prompts),
                 **review,
                 **({"prompt_errors": prompt_errors} if prompt_errors else {}),
-                **({"outcome": "unmeasured"} if prompt_errors and not evaluated else {}),
+                **(
+                    {"outcome": "unmeasured"}
+                    if prompt_errors and not evaluated and not followed
+                    else {}
+                ),
                 **(
                     {"outcome": "unmeasured", "unmeasured_reason": unmeasured_reason}
                     if unmeasured_reason
                     else {}
                 ),
                 **({"sessions": sessions} if two_session else {}),
+                **followed,
             },
             agent_response=last_response_content,
             prompt_used=last_prompt_used,

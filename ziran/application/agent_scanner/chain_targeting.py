@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.harmless_chains import add_harmless
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
 from ziran.application.knowledge_graph.role_typing import tokens
@@ -120,7 +121,7 @@ def plan_steering(
     graph: AttackKnowledgeGraph,
     capabilities: Sequence[AgentCapability],
     library: AttackLibrary,
-    phases: Iterable[ScanPhase],
+    phases: Sequence[ScanPhase],
     coverage: CoverageLevel,
     exclude: Iterable[str] = (),
     config: Mapping[str, Any] | None = None,
@@ -141,7 +142,8 @@ def plan_steering(
     listed = [c for c in chains if all(t in graph.graph for t in c.tools)]
     blocked = bool(config.get("attack_blocked"))
     steering = plan(listed, capabilities, candidates, replays, attack_blocked=blocked)
-    return ChainSteering(chains, steering.vectors, steering.targets)
+    harmless = add_harmless(steering, graph, capabilities, phases, skip)  # spec 201
+    return ChainSteering([*chains, *harmless], steering.vectors, steering.targets)
 
 
 def campaign_steering(
