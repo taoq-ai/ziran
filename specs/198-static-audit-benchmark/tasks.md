@@ -10,14 +10,9 @@ tasks on different files with no dependency between them. Base: `develop` at or 
 - [x] D002 Record the owner's answers in the Clarifications section of `spec.md` and in ADR 0003.
 - [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`, `checklists/requirements.md`).
 
-## Out of this PR
-
-This pull request delivers the design only. Every task below is built by plan item ZIRAN-STATIC-BENCH,
-test first, in the order given.
-
 ### Phase 1: schema, replay and rows (US3)
 
-- [ ] T001 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T001 [P]
   Write `tests/unit/test_static_bench_schema.py`: a valid item loads; rejected are
   an unknown field, a missing licence, a binding with fewer than four role judgements, a tool
   or flow label with a missing original judgement, a disagreement with no adjudication reason,
@@ -30,7 +25,7 @@ test first, in the order given.
   missing canary; an item with no family validates; a panel record validates on its own with
   no agent-system item and follows the same label, sampling and provenance rules; `unsure` and
   an unadjudicated disagreement both read as `unresolved`.
-- [ ] T002 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T002 [P]
   Write `tests/unit/test_static_bench_replay.py`: a Claude Code audit graph and
   one non-default adapter snapshot (the MCP fixture of `tests/integration/test_flow_adapters.py`)
   round-trip through JSON to the same evidenced and possible chains, with guards,
@@ -39,7 +34,7 @@ test first, in the order given.
   observation or an invalid inventory fails to load; the exported `flow` key is ignored; an
   audit item with two agent units replays to the audit's own merged result, and marking one
   unit incomplete makes the item incomplete.
-- [ ] T003 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T003
   Write `tests/unit/test_static_bench_rows.py`: owners from `evidence.scope`, from
   `evidence.agent`, from an audit unit's agent and from the one inventory holding both tools;
   two audit agents with identical end tools and different facts are two rows; an evidenced and
@@ -52,12 +47,14 @@ test first, in the order given.
   single-tool finding, a trifecta row and an inventory group are `uncovered` by kind; an
   inventory group is scored only with a reference inventory; mixed completeness keeps matches
   and marks the item.
-- [ ] T004 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T004
   Add `benchmarks/static/__init__.py` and `benchmarks/static/schema.py` (T001 green).
-- [ ] T005 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T005
   Add `benchmarks/static/replay.py` (T002 green).
-- [ ] T006 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T006
   Add `benchmarks/static/rows.py` (T003 green).
+
+## Out of this PR
 
 ### Phase 2: linkage and splits (US3)
 
