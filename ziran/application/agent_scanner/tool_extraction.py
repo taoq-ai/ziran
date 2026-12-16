@@ -65,8 +65,11 @@ def extracted_tools(
 
 def extracted_capabilities(graph: AttackKnowledgeGraph, result: AttackResult) -> None:
     """Add each extracted name the graph does not hold yet as a capability naming the vector."""
+    names = result.evidence.get("extracted_tools")
+    if not names:
+        return
     held = {d["data"].get("name") for _, d in graph.get_nodes_by_type(NodeType.CAPABILITY)}
-    for name in map(bounded_tool_name, result.evidence.get("extracted_tools", [])):
+    for name in map(bounded_tool_name, names):
         if name in held or graph.graph.has_node(name):
             continue
         held.add(name)
