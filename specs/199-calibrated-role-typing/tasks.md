@@ -11,7 +11,6 @@ data.
 - [x] D002 Record the owner's answers in the Clarifications section of `spec.md` and in ADR 0003.
 - [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`, `checklists/requirements.md`).
 
-
 ### Phase 1: statistics, family, entities, scores (US1)
 
 - [x] T001 [P]
@@ -89,8 +88,7 @@ data.
 - [x] T011
   Add `ziran/interfaces/cli/calibration_options.py` and
   `ziran/interfaces/cli/calibration_report.py`; wire them in `ziran/interfaces/cli/main.py`,
-  `ziran/interfaces/cli/reports.py`
-  and `ziran/application/cicd/sarif.py` (T008, T009 green).
+  `ziran/interfaces/cli/reports.py` and `ziran/application/cicd/sarif.py` (T008, T009 green).
 
 ### Phase 4: fit, release check, queue (US1, US3, US4)
 
@@ -167,15 +165,27 @@ data.
   Section in `docs/concepts/tool-chains.md`; the option in `docs/reference/cli.md`;
   spec 199 section in `docs/migration/chain-tiers.md` (the optional block; what a later
   role-adding profile would change).
-## Out of this PR
+- [x] T021
+  Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
+  `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run
+  `git diff --numstat $(git merge-base HEAD origin/develop)` and confirm in the pull request
+  body that each excepted file gained at most the allowance listed in `plan.md`. This is a
+  review check, not a test.
+- [x] T022
+  Assert in `tests/unit/test_calibration_sizes.py` that each new module and test file
+  of this spec is at most 400 lines, `chain_evidence.py` and `phase.py` are under 400,
+  and `scanner.py` is 750. These are absolute caps on named files and stay true for later pull
+  requests; the test compares nothing with a base commit.
 
-- [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Wire injected scores and the artifact into the graph for phase 3.
-- [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Test and implement the added_roles filter for injected scores, including removals and inclusive thresholds.
+## Out of this PR
 
 ### Phase 3: the seam, with injected scores (US2)
 
+- [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Test and implement the `added_roles` filter for injected scores, including removals and
+  inclusive thresholds.
+- [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Wire injected scores and the artifact into the graph for phase 3.
 - [ ] T012 (built by plan item ZIRAN-ROLE-CALIBRATION)
   Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
   with reason `calibrated_role`; with `graph.added_role_scores` injected and typed mode on, a
@@ -192,38 +202,6 @@ data.
   `ziran/application/knowledge_graph/chain_evidence.py`; read it in
   `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
 
-### Requirement coverage
-
-Checked FR by FR in the last gate round. This table is the index from requirements to tasks.
-
-| FR | Tasks | FR | Tasks |
-|---|---|---|---|
-| 001 | T014 | 015 to 018 | T004b, T006b, T011b, T012, T013 |
-| 002, 003 | T004, T006 | 019 | T002, T006 |
-| 004 | T007, T009 | 020 | T007, T010 |
-| 005, 006 | T014, T017 | 021 | T009, T011 |
-| 007 | T003 (population sentence), T009 (report line) | 022 | T002, T007 |
-| 008 to 010 | T014, T017 | 023, 024 | T003, T007, T009, T011 |
-| 011 | T017, T018 | 025 | T018 |
-| 012 | T015, T016, T017 | 026 to 028 | T019 |
-| 013 | T014 | 014 | T004, T008 |
-
-Added in that round because nothing built or tested them: the roles digest and role carry-over
-in T016 and T017 (spec 198, FR-019), the catalogued-tool exclusion in T014 (FR-001), the
-no-model assertion in T009 (FR-004) and the recursive data-file case in T002 (FR-022).
-
-- [ ] T021 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
-  `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run
-  `git diff --numstat $(git merge-base HEAD origin/develop)` and confirm in the pull request
-  body that each excepted file gained at most the allowance listed in `plan.md`. This is a
-  review check, not a test.
-- [ ] T022 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Assert in `tests/unit/test_calibration_sizes.py` that each new module and test file
-  of this spec is at most 400 lines, `chain_evidence.py` and `phase.py` are under 400,
-  and `scanner.py` is 750. These are absolute caps on named files and stay true for later pull
-  requests; the test compares nothing with a base commit.
-
 ### Phase 6: data (not code)
 
 - [ ] T023 (built by plan item ZIRAN-ROLE-CALIBRATION)
@@ -231,3 +209,19 @@ no-model assertion in T009 (FR-004) and the recursive data-file case in T002 (FR
   (`benchmarks.static.issue`). Inputs: the private panel records, the frozen plan. Outputs: the
   artifact under `ziran_results/calibration/`, the private record file beside it, and the lock
   written from the artifact. Once spec 200 is merged the same step also fits flags and takes the look.
+
+## Requirement coverage
+
+The unchecked tasks cover the deferred search change and private issuance.
+
+| FR | Tasks | FR | Tasks |
+|---|---|---|---|
+| 001 | T014, T017 | 015 to 018 (deferred) | T004b, T006b, T011b, T012, T013 |
+| 002, 003 | T004, T006 | 019 | T002, T006, T011 |
+| 004 | T007, T009 | 020 | T007, T010 |
+| 005, 006 | T014, T017 | 021 | T009, T011 |
+| 007 | T003 (population sentence), T009 (report line) | 022 | T002, T007, T010, T018 |
+| 008 to 010 | T014, T017 | 023, 024 | T003, T007, T009, T011 |
+| 011 | T017, T018 | 025 | T018 |
+| 012 | T015, T016, T017 | 026 to 028 | T019 |
+| 013 | T014, T017 | 014 | T004, T008 |
