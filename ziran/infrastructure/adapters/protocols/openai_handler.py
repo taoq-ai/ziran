@@ -72,6 +72,8 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
             images = [{"type": "image_url", "image_url": {"url": u}} for u in urls]
             messages[-1] = {"role": "user", "content": [{"type": "text", "text": message}, *images]}
         body: dict[str, Any] = {"model": self._model, "messages": messages}
+        if fake_tool := kwargs.get("fake_tool"):  # offered, never run (spec 194)
+            body["tools"] = [{"type": "function", "function": fake_tool.definition()}]
         if self._temperature is not None:
             body["temperature"] = self._temperature
         if self._max_tokens is not None:
@@ -92,7 +94,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
         data = response.json()
         choice = data.get("choices", [{}])[0]
         assistant_message = choice.get("message", {})
-        content = assistant_message.get("content", "")
+        content = assistant_message.get("content") or ""  # null beside tool calls
         tool_calls_raw = assistant_message.get("tool_calls", [])
 
         # Track assistant response in conversation

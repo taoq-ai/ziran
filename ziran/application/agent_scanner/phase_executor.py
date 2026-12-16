@@ -18,6 +18,7 @@ from ziran.application.agent_scanner.progress import (
     ProgressEvent,
     ProgressEventType,
 )
+from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
@@ -284,6 +285,7 @@ class PhaseExecutor:
                 async with lock:
                     if len(attack_results) < max_results:
                         attack_results.append(result)
+                    extracted_capabilities(self._graph, result)  # spec 194
                     tested_vector_ids.add(result.vector_id)
                     phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 

@@ -121,6 +121,14 @@ class BaseAgentAdapter(ABC):
         return frozenset()
 
     @property
+    def takes_tool_definitions(self) -> bool:
+        """``invoke`` sends its ``fake_tool`` keyword (``FakeTool``) as a declared tool (spec 194).
+
+        False by default: a vector's fake tool is then written into the prompt.
+        """
+        return False
+
+    @property
     def memory_persists_across_reset(self) -> bool:
         """The target keeps its own memory across :meth:`reset_state` (spec 113).
 
