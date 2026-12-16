@@ -50,8 +50,9 @@ Pull requests run `python -m benchmarks.static.check_lock`. Release verification
 adds `--release --artifact FILE`.
 
 Use regular files and UTF-8 JSON with unique keys. The 1 MiB limit applies
-to each artifact, lock, and manifest. The append-only ledger can grow
-across releases, so the limit applies to each JSON line in that file.
+to each artifact, lock, manifest, plan and dev pool file.
+The append-only ledger can grow across releases, so the limit applies
+to each JSON line in that file.
 Invalid files give exit 2. If the lock names a release for the same
 data version, restore its complete ledger before reissuing. Keep every failed look.
 An oversized outcome records a failed exposure. If the exposure itself cannot

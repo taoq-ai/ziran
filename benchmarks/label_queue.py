@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ziran.application.calibration.artifact import block, load_artifact
+from ziran.application.calibration.inputs import decode, read_bytes
 from ziran.domain.role_calibration import role_scores
 
 from .static.role_calibration import proofs
@@ -21,7 +22,7 @@ def queue(pool: Path, top: int, seed: int, artifact: Path | None) -> list[dict[s
     strata = Counter()
     checked = set()
     for path in sorted(pool.glob("*.json")):
-        panel = PanelRecord.model_validate_json(path.read_bytes())
+        panel = decode(read_bytes(path), PanelRecord)
         part = loaded[0].role_typing if loaded else None
         if loaded and panel.family not in checked:
             info = block(loaded, panel.family, False).role_typing

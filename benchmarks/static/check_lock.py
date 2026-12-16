@@ -1,12 +1,11 @@
 """Verify the frozen public inputs, and optionally the private artifact."""
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import Field, RootModel
 
 from ziran.application.calibration.artifact import code_hash, load_artifact
 from ziran.application.calibration.inputs import InputError, decode, read_bytes
@@ -32,8 +31,9 @@ class Lock(Model):
 ROOT = Path(__file__).resolve().parent
 
 
-def plan() -> dict[str, Any]:
-    return json.loads((ROOT / "calibration_plan.json").read_bytes())
+def plan(root: Path | None = None) -> dict[str, dict[str, Any]]:
+    raw = read_bytes((root or ROOT) / "calibration_plan.json")
+    return decode(raw, RootModel[dict[str, dict[str, Any]]]).root
 
 
 def current(families: tuple[Family, ...]) -> dict[str, Any]:

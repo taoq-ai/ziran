@@ -1,5 +1,6 @@
 """The four file inputs fail as usage errors, before any write or private look."""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -17,7 +18,21 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.parametrize("kind", ["artifact", "lock", "manifest", "ledger"])
 @pytest.mark.parametrize(
-    "bad", ["malformed", "shape", "oversize", "duplicate", "directory", "fifo"]
+    "bad",
+    [
+        "malformed",
+        "shape",
+        "oversize",
+        "duplicate",
+        "directory",
+        "fifo",
+        "nested",
+        "symlink",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+        "unreadable",
+    ],
 )
 def test_usage_error(tmp_path, monkeypatch, kind, bad):
     data, path = release(tmp_path, monkeypatch)
@@ -33,6 +48,28 @@ def test_usage_error(tmp_path, monkeypatch, kind, bad):
     content = file.read_bytes()
     if bad == "malformed":
         file.write_bytes(b"{")
+    elif bad == "nested":
+        file.write_bytes(b"[" * 400_000)
+    elif bad == "symlink":
+        target = file.with_suffix(".valid")
+        file.rename(target)
+        file.symlink_to(target)
+    elif bad == "unreadable":
+        original_open = os.open
+
+        def denied(name, *args, **kwargs):
+            if name == file:
+                raise PermissionError
+            return original_open(name, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", denied)
+    elif bad in ("NaN", "Infinity", "-Infinity"):
+        if kind == "ledger":
+            obj = json.loads(content)
+            obj["roles"]["report"]["outcome"] = float(bad)
+            file.write_text(json.dumps(obj) + "\n")
+        else:
+            file.write_text(bad)
     elif bad == "shape":
         file.write_bytes(b"[]")
     elif bad == "oversize":
@@ -90,8 +127,6 @@ def test_usage_error(tmp_path, monkeypatch, kind, bad):
 
 
 def test_nested_duplicate_in_valid_artifact(tmp_path):
-    import json
-
     from tests.unit.test_calibration_entities import example
     from ziran.application.calibration.artifact import load_artifact
 
@@ -101,3 +136,26 @@ def test_nested_duplicate_in_valid_artifact(tmp_path):
     )
     with pytest.raises(ValueError):
         load_artifact(file)
+
+
+@pytest.mark.parametrize("private", [True, False])
+@pytest.mark.parametrize("bad", ["deep", "oversize", "symlink", "duplicate"])
+def test_plan_usage_error(tmp_path, monkeypatch, private, bad):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    file = (data if private else check_lock.ROOT) / "calibration_plan.json"
+    if bad == "deep":
+        file.write_bytes(b"[" * 400_000)
+    elif bad == "oversize":
+        file.write_bytes(file.read_bytes().ljust((1 << 20) + 1, b" "))
+    elif bad == "symlink":
+        file.rename(file.with_suffix(".valid"))
+        file.symlink_to(file.with_suffix(".valid"))
+    else:
+        file.write_bytes(b'{"typing":null,' + file.read_bytes()[1:])
+    if not private:
+        code = check_lock.main([])
+        assert code == 2
+    monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
+    code = issue.main()
+    assert code == 2

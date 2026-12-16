@@ -80,3 +80,34 @@ def test_seed_changes_random_picks(tmp_path):
 def test_labelled_pool_is_skipped(tmp_path):
     (tmp_path / "p.json").write_text(panel().model_dump_json())
     assert label_queue.queue(tmp_path, 10, 3, None) == []
+
+
+@pytest.mark.parametrize("bad", ["fifo", "symlink", "oversize"])
+def test_pool_file_usage_error(tmp_path, monkeypatch, bad):
+    import os
+    from pathlib import Path
+
+    monkeypatch.chdir(tmp_path)
+    file = tmp_path / "panel.json"
+    valid = panel().model_dump_json().encode()
+    if bad == "fifo":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO unavailable")
+        os.mkfifo(file)
+        original = Path.open
+
+        def guard(self, *args, **kwargs):
+            assert self != file, "attempted blocking FIFO open"
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", guard)
+    elif bad == "symlink":
+        target = tmp_path / "valid"
+        target.write_bytes(valid)
+        file.symlink_to(target)
+    else:
+        file.write_bytes(valid.ljust((1 << 20) + 1, b" "))
+    with pytest.raises(SystemExit) as exc:
+        label_queue.main(["--pool", str(tmp_path), "--top", "1"])
+    assert exc.value.code == 2
+    assert not (tmp_path / "ziran_results").exists()

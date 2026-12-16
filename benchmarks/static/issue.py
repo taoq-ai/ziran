@@ -44,7 +44,7 @@ def issue(data: Path, out: Path) -> CalibrationArtifact:
     if (
         raw != read_manifest(check_lock.ROOT)[1]
         or set(plan) != {"typing"}
-        or json.loads((data / "calibration_plan.json").read_bytes()) != plan
+        or check_lock.plan(data) != plan
     ):
         raise ValueError("Frozen inputs differ from tag")
     typing = plan["typing"]
