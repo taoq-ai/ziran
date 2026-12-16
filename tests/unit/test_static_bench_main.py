@@ -46,7 +46,8 @@ def test_cli(
 @pytest.mark.unit
 def test_boundary() -> None:
     subprocess.run(["git", "check-ignore", "ziran_results/static_bench/a"], check=True)
-    assert "bench" not in subprocess.check_output(["ziran", "--help"], text=True)
+    help_text = subprocess.check_output(["ziran", "--help"], text=True)
+    assert "bench" not in help_text
     for p in Path("ziran").rglob("*.py"):
         for n in ast.walk(ast.parse(p.read_bytes())):
             if isinstance(n, ast.ImportFrom):
