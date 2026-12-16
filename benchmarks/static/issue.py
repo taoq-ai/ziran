@@ -114,12 +114,9 @@ def main() -> int:
     args = parser.parse_args()
     try:
         issue(args.data, args.out)
-    except InputError:
-        print("Invalid calibration input", file=sys.stderr)
-        return 2
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"Issuance failed ({type(exc).__name__})", file=sys.stderr)
-        return 1
+        print(f"--data ({type(exc).__name__})", file=sys.stderr)
+        return 2 if isinstance(exc, InputError) else 1
     return 0
 
 

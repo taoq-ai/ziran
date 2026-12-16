@@ -123,12 +123,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--artifact required")
     try:
         return check(args.artifact, args.release, args.write)
-    except InputError:
-        print("Invalid calibration input", file=sys.stderr)
-        return 2
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"Calibration check failed ({type(exc).__name__})", file=sys.stderr)
-        return 1
+        field = "--artifact" if args.artifact else "calibration.lock"
+        print(f"{field} ({type(exc).__name__})", file=sys.stderr)
+        return 2 if isinstance(exc, InputError) else 1
 
 
 if __name__ == "__main__":

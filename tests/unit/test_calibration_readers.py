@@ -159,3 +159,59 @@ def test_plan_usage_error(tmp_path, monkeypatch, private, bad):
     monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
     code = issue.main()
     assert code == 2
+
+
+def test_private_label_stays_out_of_issuance_errors(tmp_path, monkeypatch, capsys):
+    from benchmarks.static.splits import digest
+
+    data, path = release(tmp_path, monkeypatch)
+    panel = data / "panels/cal_roles/p.json"
+    raw = json.loads(panel.read_bytes())
+    raw["bindings"][0]["label"]["roles"]["source"] = "PLANTED_PRIVATE_LABEL"
+    panel.write_text(json.dumps(raw))
+    manifest = data / "manifest.json"
+    value = json.loads(manifest.read_bytes())
+    value["digests"]["cal_roles"] = digest(data, "cal_roles")
+    for root in (data, check_lock.ROOT):
+        (root / manifest.name).write_text(json.dumps(value))
+    monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
+    code = issue.main()
+    err = capsys.readouterr().err
+    assert code == 1 and "PLANTED_PRIVATE_LABEL" not in err
+    assert err.strip() == "--data (ValidationError)"
+
+
+@pytest.mark.parametrize("kind", ["check", "audit"])
+def test_private_value_stays_out_of_artifact_errors(tmp_path, monkeypatch, capsys, kind):
+    from ziran.interfaces.cli import calibration_options
+
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+
+    def invalid(*args):
+        raise ValueError("PLANTED_PRIVATE_LABEL")
+
+    if kind == "check":
+        monkeypatch.setattr(check_lock, "load_artifact", invalid)
+        code = check_lock.main(["--release", "--artifact", str(path)])
+        err = capsys.readouterr().err
+        assert code == 1
+        field = "--artifact"
+    else:
+        agent = tmp_path / "agent.py"
+        agent.write_text("pass\n")
+        monkeypatch.setattr(calibration_options, "load_artifact", invalid)
+        result = CliRunner().invoke(main.cli, ["audit", str(agent), "--calibration", str(path)])
+        err = result.stderr
+        assert result.exit_code == 2
+        field = "--calibration"
+    assert "PLANTED_PRIVATE_LABEL" not in err
+    assert field in err and "ValueError" in err
+
+
+def test_successful_issuance_is_silent(tmp_path, monkeypatch, capsys):
+    data, path = release(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
+    code = issue.main()
+    assert code == 0
+    assert capsys.readouterr() == ("", "")

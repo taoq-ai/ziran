@@ -23,10 +23,8 @@ def read(
         return None
     try:
         loaded = load_artifact(path, Path(root) if root else None)
-    except ValueError:
-        raise click.BadParameter(
-            "Invalid or unsafe calibration file", param_hint="--calibration"
-        ) from None
+    except ValueError as exc:
+        raise click.BadParameter(type(exc).__name__, param_hint="--calibration") from None
     info = block(loaded, kind, typed)
     if info.role_typing and info.role_typing.status == "stale_calibration":
         click.echo("Warning: stale_calibration (code hash differs)", err=True)
