@@ -116,12 +116,11 @@ Format: `[ID] [P?] [Story] description`.
   invalid file (warning, defaults, incomplete status, and `ziran ci` not passing), an explicitly
   allowed external configuration, one load per command, and no read before the boundary check on
   the audit, baseline, scan and trace paths. Run red.
-- [ ] T017 [P] [US2] Parity test in `tests/integration/`: one set of normalised facts (tool names,
+- [x] T017 [P] [US2] Parity test in `tests/integration/`: one set of normalised facts (tool names,
   schemas, guards, operator entries) expressed as a Claude Code agent file, as a
   `MockAgentAdapter` scan and as a trace session gives the same flows and the same evidence shape
   through audit, scan and trace analysis. (The audit cannot load a LangChain runtime fixture, so
   the three inputs are written to be equivalent.) Run red.
-  Status: Not done: the audit, scan and trace parity test.
 - [x] T018 [US2] `load_operator_config` in `guard_config.py`; thread the snapshot into `ziran scan`,
   `ziran audit` (`main.py`, `claude_code_audit.py`), the baseline (`claude_code_baseline.py`) and
   the trace CLI and service (`analyze_traces.py`, `analyzer_service.py`). T016 and T017 green.
