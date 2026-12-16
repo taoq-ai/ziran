@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from ziran import __version__
-from ziran.application.agent_scanner.replay_view import public
+from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
@@ -338,6 +338,8 @@ def _chain_result(
     for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
+    if isinstance(replay := chain.get("replay"), dict):  # spec 184, allow-listed
+        properties["replay"] = {k: v for k, v in replay.items() if k in PUBLIC_FIELDS}
     if evidence.get("flow_version") == 2:  # the witness as hop keys (spec 182, T023)
         properties["witness"] = [hop["key"] for hop in evidence.get("flow", [])]
     if found := read_measure(chain.get("measure")):  # spec 186: counts only; no hop or chain key

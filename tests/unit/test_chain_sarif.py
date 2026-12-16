@@ -200,3 +200,103 @@ def test_order_independent_lt(reverse):
         _chain_result(c, rules)
     assert rules["LT001"]["properties"]["security-severity"] == "5.0"
     assert rules["LT001"]["defaultConfiguration"]["level"] == "warning"
+
+
+SENTINEL = "zz-sentinel-184"
+
+
+def _sentinel_replay() -> tuple[dict[str, Any], Any]:
+    """A chain blocked by a deny whose every text field holds the sentinel (spec 184 FR-012)."""
+    from ziran.application.agent_scanner.marker_replay import evaluate_chains
+    from ziran.domain.entities.capability import chain_key
+    from ziran.domain.entities.guard import Guard, GuardScope
+
+    guard = Guard(
+        kind="deny",
+        tool="http_request",
+        scope=GuardScope(hosts=("*",)),
+        rule=f"rule {SENTINEL}",
+        file=f"/{SENTINEL}/settings.json",
+        source="operator",
+    )
+    chain = {
+        **_chain(),
+        "evidence": {
+            "sink_ports": [
+                {"name": "/url", "argument": "url", "kind": "destination", "controllable": "yes"},
+            ],
+            "guards": [guard.model_dump(mode="json")],
+            "flow": [
+                {"key": "a", "kind": "out_port", "node": "read_file", "owner": ""},
+                {"key": "b", "kind": "in_port", "node": "http_request", "owner": ""},
+            ],
+            "arguments": {"url": f"https://{SENTINEL}.example/"},
+        },
+    }
+    outcome = evaluate_chains([chain], (guard,), None)[chain_key(chain)]
+    return chain, outcome
+
+
+@pytest.mark.unit
+class TestReplayInReports:
+    def test_sarif_carries_the_allow_listed_replay_and_no_sentinel(self) -> None:
+        from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, describe
+
+        chain, outcome = _sentinel_replay()
+        assert outcome.status == "blocked"
+        chain["replay"] = outcome.model_dump(mode="json")
+        doc = generate_sarif(_campaign(chains=[chain]))
+        (row,) = _rows(doc)
+        replay = row["properties"]["replay"]
+        assert set(replay) == PUBLIC_FIELDS
+        assert (replay["status"], replay["guard_index"], replay["guard_kind"]) == (
+            "blocked",
+            0,
+            "deny",
+        )
+        assert replay["binding"] == {"destination": "url"}
+        assert SENTINEL not in json.dumps(replay) + describe(outcome)
+        assert SENTINEL not in json.dumps(outcome.model_dump(mode="json"))
+
+    def test_summary_counts_chains_not_attacked(self) -> None:
+        from ziran.application.agent_scanner.replay_view import public, replay_lines
+
+        _, blocked = _sentinel_replay()
+        attacked = blocked.model_copy(update={"attacked": True})
+        rows = [
+            {"key": "data_exfiltration!!!read_file!http_request", "outcome": public(blocked)},
+            {"key": "x!!!a!b", "outcome": public(attacked)},
+        ]
+        lines = replay_lines({"chain_replay": rows})
+        assert lines[0] == "Chain replay: 1 chain(s) not attacked because of a replay"
+        assert lines[1].startswith("read_file → http_request (data_exfiltration): replay: blocked")
+        assert "attacked on request" in lines[2]
+        assert replay_lines({}) == []
+
+    def test_incomplete_analysis_never_says_nothing_blocked(self) -> None:
+        from ziran.application.agent_scanner.replay_view import replay_lines
+
+        rows = [
+            {"key": "x!!!a!b", "outcome": {"status": "unrestricted", "mode": "guard_evaluation"}}
+        ]
+        assert replay_lines({"chain_replay": rows})[0] == "Chain replay: no chain blocked"
+        incomplete = replay_lines({"chain_replay": rows, "chain_analysis": {"complete": False}})
+        assert "no chain blocked" not in " ".join(incomplete)
+        assert "incomplete" in incomplete[0]
+
+    def test_markdown_and_html_show_the_replay(self, tmp_path: Any) -> None:
+        from ziran.application.agent_scanner.replay_view import public
+        from ziran.interfaces.cli.html_report import build_html_report
+        from ziran.interfaces.cli.reports import ReportGenerator
+
+        _, blocked = _sentinel_replay()
+        result = _campaign(chains=[_chain()])
+        result.metadata["chain_replay"] = [
+            {"key": "data_exfiltration!!!read_file!http_request", "outcome": public(blocked)}
+        ]
+        result.metadata["denied_tools"] = [{"tool": "Bash", "guard_index": 2, "guard_kind": "deny"}]
+        markdown = ReportGenerator(tmp_path).save_markdown(result).read_text()
+        assert "## Chain replay" in markdown and "not attacked because of a replay" in markdown
+        assert r"Denied tools\: Bash \(deny \#2\)" in markdown
+        html = build_html_report(result.model_dump(mode="json"), {})
+        assert "not attacked because of a replay" in html and "Denied tools" in html

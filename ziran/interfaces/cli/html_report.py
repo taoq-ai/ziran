@@ -292,7 +292,7 @@ def build_html_report(
         else ""
     )
 
-    targets = result_data.get("chain_targets") or []
+    targets = [t for t in result_data.get("chain_targets") or [] if t.get("vector_ids")]
     targets_html_section = (  # vectors aimed at the chains found at discovery (spec 087)
         '  <div class="section">\n'
         '    <div class="section-title">Chain-targeted vectors</div>\n'
@@ -322,6 +322,17 @@ def build_html_report(
             + "</ul></div>"
         )
         if possible
+        else ""
+    )
+    from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
+
+    metadata = result_data.get("metadata") or {}
+    replay = [*replay_lines(metadata), *filter(None, [denied_line(metadata)])]
+    replay_html = (  # spec 184
+        '<div class="section"><h3>Chain replay</h3><ul>'
+        + "".join(f"<li>{_esc(line)}</li>" for line in replay)
+        + "</ul></div>"
+        if replay
         else ""
     )
     chains = result_data.get("dangerous_tool_chains", [])
@@ -429,6 +440,7 @@ def build_html_report(
         defence_html_section=defence_html_section,
         blast_html_section=blast_html_section
         + possible_html
+        + replay_html
         + status_html_section
         + stage_html_section
         + targets_html_section

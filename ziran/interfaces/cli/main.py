@@ -23,6 +23,7 @@ from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
 from ziran.application.agent_scanner.replay_view import public as public_replay
+from ziran.application.agent_scanner.replay_view import replay_lines
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
@@ -2855,6 +2856,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
     chain_status = chain_status_summary(result.dangerous_tool_chains)
     if chain_status:  # spec 163; absent in older result files
         summary_table.add_row("Chain Status", chain_status)
+    if replay := replay_lines(result.metadata):  # spec 184
+        summary_table.add_row("Chain Replay", term(replay[0].removeprefix("Chain replay: ")))
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
+from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
 from ziran.domain.entities.attack import (
@@ -958,6 +959,14 @@ class ReportGenerator:
                 lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
             lines.append("")
 
+        replay_rows = replay_lines(result.metadata)  # spec 184
+        denied = denied_line(result.metadata)
+        if replay_rows or denied:
+            lines += ["## Chain replay", ""]
+            heads = [*replay_rows[:1], *([denied] if denied else [])]
+            lines += [f"- {_md_text(x)}" for x in heads]
+            lines += [f"  - {_md_text(x)}" for x in replay_rows[1:]] + [""]
+
         chains = result.dangerous_tool_chains + result.possible_tool_chains
         sections = stage_sections(result.attack_results, chains, result.target_agent)
         if sections:  # spec 186; absent in older result files
@@ -966,10 +975,11 @@ class ReportGenerator:
                 fenced = [row.replace("`", "'") for row in stage_rows]
                 lines += [f"### {_md_text(heading)}", "", "```text", *fenced, "```", ""]
 
-        if result.chain_targets:  # vectors aimed at the chains found at discovery (spec 087)
+        aimed_targets = [t for t in result.chain_targets if t.vector_ids]  # spec 184: no empty
+        if aimed_targets:  # vectors aimed at the chains found at discovery (spec 087)
             lines += ["## Chain-targeted vectors", ""]
             lines += ["| Chain | Vulnerability type | Chosen vectors | Ran |", "|---|---|---|---|"]
-            for t in result.chain_targets:
+            for t in aimed_targets:
                 cells = (
                     _md_code(" → ".join(t.tools)),
                     t.vulnerability_type,

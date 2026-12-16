@@ -48,6 +48,8 @@ def replan(
     pooled: dict[tuple[str, str, str], list[int]] = {}  # an edge two chains cross pools both
     ranked: list[tuple[ChainRank, list[str]]] = []
     for target in steering.targets:
+        if not target.vector_ids:
+            continue  # a chain the replay held back (spec 184): nothing to rank
         s = sum(wins[v] for v in target.vector_ids)
         f = sum(losses[v] for v in target.vector_ids)
         hops = [(a, b, EdgeType.CAN_CHAIN_TO) for a, b in itertools.pairwise(target.tools)]
@@ -115,7 +117,7 @@ def attempts(
     """
     wins, losses = tally(results)
     aimed: dict[tuple[tuple[str, ...], str, object], list[str]] = {}
-    for t in targets:  # merged per key, so a success is never dropped
+    for t in (t for t in targets if t.vector_ids):  # merged per key: no success is dropped
         aimed.setdefault((tuple(t.tools), t.vulnerability_type, t.agent), []).extend(t.vector_ids)
     for chain in chains:
         ids = aimed.get((tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent")))

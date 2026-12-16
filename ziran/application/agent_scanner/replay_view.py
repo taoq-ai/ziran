@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
+
+from ziran.domain.entities.capability import ReplayOutcome
 
 if TYPE_CHECKING:
-    from ziran.domain.entities.capability import ReplayOutcome
+    from collections.abc import Mapping
 
 # The allow-listed projection every output uses (contracts/replay-port.md): no value, host,
 # rule text or marker can reach a report through it.
@@ -64,3 +67,40 @@ def describe(outcome: ReplayOutcome) -> str:
     if outcome.forced_unavailable:
         text += "; forced mode not available for this adapter"
     return text + ("; stale" if outcome.stale else "")
+
+
+def replay_lines(metadata: Mapping[str, Any]) -> list[str]:
+    """The scan report's replay block from ``metadata["chain_replay"]``: a count of the chains
+    not attacked because of a replay, then one line per chain; [] without outcomes. An
+    incomplete chain analysis never reads as "no chain blocked"."""
+    rows = metadata.get("chain_replay") or []
+    lines = []
+    held = 0
+    for row in rows:
+        outcome = ReplayOutcome.model_validate(row["outcome"])
+        held += outcome.status == "blocked" and not outcome.attacked
+        vtype, _, _, *tools = (unquote(p) for p in str(row["key"]).split("!"))
+        lines.append(f"{' → '.join(tools)} ({vtype}): {describe(outcome)}")
+    if not rows:
+        return []
+    complete = (metadata.get("chain_analysis") or {}).get("complete", True)
+    head = f"Chain replay: {held} chain(s) not attacked because of a replay"
+    if not held:
+        head = (
+            "Chain replay: no chain blocked"
+            if complete
+            else "Chain replay: none blocked among the chains found (the chain analysis is "
+            "incomplete)"
+        )
+    return [head, *lines]
+
+
+def denied_line(metadata: Mapping[str, Any]) -> str:
+    """``Denied tools: Bash (deny #2)``, or "" when no whole-tool deny removed a tool."""
+    rows = metadata.get("denied_tools") or []
+    return (
+        "Denied tools: "
+        + ", ".join(f"{d['tool']} ({d['guard_kind']} #{d['guard_index']})" for d in rows)
+        if rows
+        else ""
+    )

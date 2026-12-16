@@ -431,8 +431,9 @@ class TestCampaignSteering:
         def key(t: ChainTarget) -> tuple[Any, ...]:
             return (tuple(t.tools), t.vulnerability_type, t.agent)
 
-        kept = [t for t in steering.targets if set(t.vector_ids) <= tested]
-        fresh = [t for t in steering.targets if t not in kept]
+        aimed_targets = [t for t in steering.targets if t.vector_ids]  # spec 184 keeps empties
+        kept = [t for t in aimed_targets if set(t.vector_ids) <= tested]
+        fresh = [t for t in aimed_targets if t not in kept]
         assert [(key(t), t.vector_ids) for t in kept] == [
             (key(t), [v for v in t.vector_ids if v in tested])
             for t in first.targets

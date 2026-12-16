@@ -1055,6 +1055,13 @@ class TestReplaySteering:
         assert not target.replay.attacked
         claimed = {v for t in steering.targets for v in t.vector_ids}
         assert claimed == set(steering.vectors)
+        from ziran.application.agent_scanner.chain_planner import replan
+
+        graph, _ = _http_graph()
+        ranked = replan(steering, graph, [])
+        assert ("read_file", "http_request") not in {
+            (*r.tools,) for r in ranked if r.vulnerability_type == "data_exfiltration"
+        }
 
     async def test_attack_blocked_aims_at_it_and_marks_attacked(
         self, shared_attack_library: AttackLibrary
@@ -1187,6 +1194,7 @@ async def test_result_keeps_every_replay_outcome(shared_attack_library: AttackLi
     }
     exfil = by_tools[("read_file", "http_request", "data_exfiltration")]
     assert exfil["replay"]["status"] == "blocked"
+    assert exfil["attempt"]["estimate"] is None  # nothing aimed: no estimate (spec 163)
     late = by_tools[("read_file", "send_email", "data_exfiltration")]
     assert "replay" not in late  # found only in the final pass
     rows = {r["key"]: r["outcome"] for r in built.metadata["chain_replay"]}
