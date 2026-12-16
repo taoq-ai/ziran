@@ -1,4 +1,5 @@
 """Private, append-only flag confirmations. Roles are reserved for spec 199."""
+
 import json
 import os
 from collections.abc import Callable, Iterable, Mapping

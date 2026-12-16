@@ -146,9 +146,7 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   it gives `untested`; a component already in `components_read` or `reserve_read` is refused
   for a confirmatory look. Then add `benchmarks/static/ledger.py`. The roles digest is added
   and tested by spec 199, T016.
-## Out of this PR
-
-- [ ] T018 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T018
   Write `tests/unit/test_static_bench_main.py`: the exit codes of `contracts/cli.md`; an
   output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is
   git-ignored; under `--verdict-only`, with a sentinel planted in every metric and in an
@@ -156,9 +154,9 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   and the mutant run, and the INFO line of `chain_analyzer` does not appear; `ziran --help`
   lists no `bench` command, and no module under `ziran/` imports `benchmarks` (read from the
   ASTs).
-- [ ] T019 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T019
   Add `benchmarks/static/__main__.py` (T018 green).
-- [ ] T020 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T020
   Write `tests/unit/test_static_bench_workflow.py`: the workflow file passes
   `--verdict-only` on every `python -m benchmarks.static` step, passes the head's `--data` to the base
   step, exports the base with `git archive` and runs the base step with `PYTHONPATH` set to
@@ -166,15 +164,17 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   of the contract in its filter, ends with the lock check step of spec 199 once that exists,
   requests
   `contents: read` only and has no upload, comment or summary step.
-- [ ] T021 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T021
   Add `.github/workflows/static-bench.yml` (T020 green); run `actionlint`.
-- [ ] T022 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T022
   Document the command in `benchmarks/README.md`.
-- [ ] T022a (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T022a
   Extend `tests/unit/test_static_bench_main.py`: an integration-marked test builds two
   tiny git revisions whose analysis differs, runs the workflow's base and head commands as the
   workflow does, and asserts the base rows differ from the head rows, so the base ran its own
   code.
+
+## Out of this PR
 
 ### Phase 4: checks
 
