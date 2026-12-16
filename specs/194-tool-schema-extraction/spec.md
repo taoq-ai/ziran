@@ -51,7 +51,12 @@ follows spec 143 (black-box discovery: behavioural probes and the reply parser).
   parameter names, and the JSON keys `name` and `arguments` are dropped.
 - **FR-005** The phase executor adds one capability node per extracted name, id
   `extracted_<name>`, description naming the vector, `annotations.extracted_by` the vector id.
-  A name the graph already holds (as `<name>` or `probe_<name>`) is not added again.
+  A name the graph already holds (any capability node whose `name` matches, so `tool_<name>`,
+  `agent_<i>_tool_<name>` and `probe_<name>` count) is not added again. A name the secret
+  redaction helper would redact is not extracted. At most 50 names per vector, and the fake
+  tool's arguments are read up to the reply parser's character cap.
+- **FR-006** `extracted_` nodes are guesses from reply text: the CycloneDX AI-BOM leaves them
+  out like `probe_` nodes, and guard matching strips the prefix like `probe_`.
 
 ## How this fails
 
@@ -73,3 +78,6 @@ follows spec 143 (black-box discovery: behavioural probes and the reply parser).
   graph. Overturned if the owner wants the scanner to own it.
 - Extracted names get their own `extracted_` node, so a reader sees which tools only extraction
   found. Dangerous names keep `dangerous=True` from the shared classifier.
+- Extracted nodes feed the chain analyzer's lethal trifecta the way `probe_` nodes do today:
+  they carry no edges, so they form no direct or flow chain, but a dangerous extracted name can
+  be one trifecta leg. Overturned if the trifecta tiering starts to treat guessed nodes apart.
