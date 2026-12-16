@@ -157,11 +157,10 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 6: User Story 5, limits in the outputs (P3)
 
-- [ ] T024 [US5] Tests then code: an analysis made incomplete by each of this spec's limits, with
+- [x] T024 [US5] Tests then code: an analysis made incomplete by each of this spec's limits, with
   and without findings, fails `ziran ci` under `chain_analysis_incomplete`, is shown in audit, scan
   and SARIF output, survives a SARIF re-import and is recorded in a version 2 baseline;
   `tier_incomplete` reaches every format. The tests are written and red before the code.
-  Status: Partial: operator_config_invalid fails the audit; the new limit reasons reuse spec 181's incomplete plumbing without a SARIF re-import test.
 
 ## Phase 7: golden comparison
 
