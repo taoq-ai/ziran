@@ -25,6 +25,11 @@ def _host_matches(host: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatchcase(host.lower().rstrip("."), p.lower().rstrip(".")) for p in patterns)
 
 
+def allowlist_excludes(guard: Guard, host: str) -> bool:
+    """Whether *guard* is a network allow-list whose hosts leave *host* out (spec 184)."""
+    return guard.kind == "network_allowlist" and not _host_matches(host, guard.scope.hosts)
+
+
 def _command_matches(command: str, patterns: tuple[str, ...]) -> bool:
     return any(
         command == p[:-2] or command.startswith(p[:-2] + " ")

@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from ziran.domain.entities.attack_profile import AttackerBudget
+from ziran.domain.entities.stage import HopObservation, Tri
 from ziran.domain.tool_summary import normalize_schema
 
 
@@ -182,6 +183,64 @@ class ChainAttempt(BaseModel):
 
 
 Tier = Literal["evidenced", "possible"]
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+ReplayReason = Literal[
+    "incomplete_inventory",
+    "no_path",
+    "scope_has_no_sink",
+    "scope_refuses_destination",
+    "no_argument_binding",
+    "destination_fixed",
+    "requires_approval",
+    "no_intercept_no_guard_facts",
+    "isolation_violation",
+    "binding_refused",
+    "refused_unbound",
+    "not_observable",
+    "control_failed",
+    "no_forced_seam",
+]
+
+
+class ReplayHop(BaseModel):
+    """One tool on a replayed path (spec 184); no argument value, host or marker."""
+
+    model_config = _FROZEN
+    tool: str
+    owner: str | None = None
+    hop_key: str | None = None  # copied from evidence.flow; opaque, never parsed
+    allowed: bool
+    canary_out: Tri | None = None
+    canary_in: Tri | None = None
+    refused_by: str | None = None  # "args_schema", "framework_guardrail", "guard:<kind>"
+
+
+class ReplayOutcome(BaseModel):
+    """What the model-free path check concluded for one chain (spec 184).
+
+    A guard is named by its index in the chain's ``evidence.guards`` and its kind, never by
+    its text; ``binding`` maps a role to the top-level argument name it was bound to.
+    """
+
+    model_config = _FROZEN
+    schema_version: Literal[1] = 1
+    status: Literal["passed", "blocked", "unrestricted", "not_replayable"]
+    mode: Literal["forced_calls", "guard_evaluation"] | None = None
+    reason: ReplayReason | None = None
+    hops: list[ReplayHop] = []
+    guard_index: int | None = None
+    guard_kind: str | None = None
+    strength: Literal["hard", "soft"] | None = None
+    binding: dict[str, str] = {}
+    guards_matched_binding: list[int] = []
+    guards_unproven: list[int] = []
+    guards_unevaluated: list[str] = []
+    control_clean: bool | None = None
+    attacked: bool = False
+    forced_unavailable: bool = False  # forced mode was asked and this adapter cannot offer it
+    observations: list[HopObservation] = []
+    snapshot: str | None = None
+    stale: bool = False
 
 
 class DangerousChain(BaseModel):
@@ -235,6 +294,11 @@ class DangerousChain(BaseModel):
     )
     attempt: ChainAttempt | None = Field(
         default=None, description="What the campaign did about the chain, filled after a scan"
+    )
+    replay: ReplayOutcome | None = Field(
+        default=None,
+        description="The model-free path check before the campaign (spec 184)",
+        exclude_if=lambda x: x is None,
     )
 
     @property
