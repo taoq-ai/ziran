@@ -189,6 +189,21 @@ rule that produced it.
 
 ## Private look ledger
 
-Append-only, outside every digest, kept with the private data. One entry per look at test
-components: date, code hash, artifact digest, data version, the frozen experiment's plan hash,
-the components read, `confirmatory` or `descriptive`, and the outcome.
+Append-only, outside every digest, kept with the private data. One entry per issuance that
+reaches step 5 of the release job, whether it reads test data or carries an outcome over:
+
+| Field | Holds |
+|---|---|
+| `date`, `code_hash`, `data_version`, `plan_sha256` | when and for what the entry was written; the plan hashes of both sections |
+| `pre_look_digest`, `issued_digest` | the frozen pre-look artifact and the artifact issued after the look |
+| `rows_digest` | the label-free digest of the scoring rows and flag levels on the test components (FR-019) |
+| `roles_digest` | the label-free digest of the final resolved roles of every binding of the test role panel |
+| `flags` | per cell: `looked`, `carried` (with the entry id it was carried from) or `untested`; the outcome |
+| `roles` | `looked`, `carried` (with the entry id) or `untested` |
+| `components_read` | the test components read by this entry, empty for a carried or untested part |
+| `reserve_read` | the reserve components read by this entry, flag reserve and role reserve listed apart |
+| `kind` | `confirmatory` or `descriptive` |
+
+A component that appears in `components_read` or `reserve_read` of any entry is never read
+again for a confirmatory look. The functions that compute the two digests and that read and
+append the ledger live in `benchmarks/static/ledger.py`.

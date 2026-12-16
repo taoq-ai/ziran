@@ -32,6 +32,8 @@ tests included, and T024 checks the actual lengths as absolute caps.
 | `benchmarks/static/rows.py` | new: `scoring_rows`, owner recovery, collapse, uncovered kinds | about 150 |
 | `benchmarks/static/evaluate.py` | new: candidate universe, truth, the formulas of FR-024, summaries | about 220 |
 | `benchmarks/static/regression.py` | new: paired comparison, verdict precedence, mutants | about 180 |
+| `benchmarks/static/agreement.py` | new: raw agreement, Cohen's kappa, prevalence, the freeze rule of FR-010 | about 80 |
+| `benchmarks/static/ledger.py` | new: the look ledger, the rows digest, carry-over and reserve bookkeeping (FR-019) | about 120 |
 | `benchmarks/intervals.py` | new: component Bayesian bootstrap, pooled and component-mean ratios | about 80 |
 | `benchmarks/static/rubric.md`, `README.md`, `manifest.json`, `linkage.json`, `providers.json`, `accepted_changes.json`, `items/dev/`, `items/challenge/` | new: data | data |
 | `benchmarks/detection_regression.py` | `--intervals`, off by default: Wilson intervals for precision, recall and FPR | 328 to about 345 |
@@ -110,7 +112,7 @@ labeller. Both are guesses until the pilot. For stage 2 with the reserve include
 private system components (`cal_flags`, `test`, `reserve`), near 610 systems at 1.2 systems per
 component, by two labellers, is roughly 400 to 800 hours; 600 provider components (300, 150,
 150) of three bindings each, by two labellers, is roughly 180 to 300 hours. The reserve is a
-third of each figure. Dev (60 components) is model-assisted and not in these hours.
+third of the system figure (170 of 510) and a quarter of the provider figure (150 of 600). Dev (60 components) is model-assisted and not in these hours.
 
 ## Order
 

@@ -57,7 +57,9 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   challenge holds only whole unlinked components); system and provider components use their
   own bands; role panels come from provider-only components and a provider inside a system
   component is never a panel provider; no linked origin is in two splits; a fourth item of a
-  component is left out by the seeded subsample; exclusions are listed.
+  component is left out by the seeded subsample; exclusions are listed; a split's digest
+  changes when one of its items or panel records changes by a byte, and the manifest is
+  rejected when a digest does not match the files (FR-018).
 - [ ] T009 Add `benchmarks/static/linkage.py` (T007 green) and `benchmarks/static/splits.py`
   (T008 green).
 
@@ -100,6 +102,21 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   `--mutants` command itself, run on the dev fixtures in both modes, gives `blocked` or `fail`
   for each mutant, including the `curl` one.
 - [ ] T017 Add `benchmarks/static/regression.py` (T016 green).
+- [ ] T017a Write `tests/unit/test_static_bench_agreement.py` (FR-010): raw agreement, Cohen's
+  kappa and prevalence against hand values per role and per policy; kappa is `undefined` when a
+  rater shows no variation; derived chains are compared as set overlap with no kappa; the
+  freeze check passes at 0.6 on every layer-1 role and layer-2 policy, fails below it and
+  defers on an undefined cell. Then add `benchmarks/static/agreement.py`.
+- [ ] T017b Write `tests/unit/test_static_bench_ledger.py` (FR-019): the rows digest is
+  computed with the label files unreadable, is stable, and changes when one test row changes
+  tier, level or identity; an entry holds every field of the ledger table in `data-model.md`;
+  the ledger only appends; a retry with the same pre-look digest and components returns the
+  cached outcome with test data unreadable; an unchanged rows digest for the same data version
+  and plan gives `carried` with the source entry id and reads nothing; a changed one reads
+  only flag-reserve components and records them in `reserve_read`; with the flag reserve used
+  it gives `untested`; a component already in `components_read` or `reserve_read` is refused
+  for a confirmatory look. Then add `benchmarks/static/ledger.py`. The roles digest is added
+  and tested by spec 199, T016.
 - [ ] T018 Write `tests/unit/test_static_bench_main.py`: the exit codes of `contracts/cli.md`; an
   output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is
   git-ignored; under `--verdict-only`, with a sentinel planted in every metric and in an
@@ -134,6 +151,30 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   `benchmarks/static/`, `benchmarks/intervals.py` and each new test file is at most 400 lines
   and that `scanner.py` is 750. These are absolute caps and stay true for later pull requests;
   the test compares nothing with a base commit.
+
+## Requirement coverage
+
+Checked FR by FR in the last gate round. Tasks name files and behaviours and mostly do not cite
+FR numbers, so this table is the index.
+
+| FR | Tasks | FR | Tasks |
+|---|---|---|---|
+| 001 | T001, T002, T005 | 019 | T017b; spec 199 T016; spec 200 T011 |
+| 002 | T002, T005 | 020 to 022 | T003, T006 |
+| 003 | T001, T002 | 023 | T003, T010 |
+| 004 to 006 | T001, T004 | 024 | T010, T012 |
+| 007 | T010, T012 | 025 | T011, T012 |
+| 008 | T015 (rubric) | 026 | T013 |
+| 009 | T001; T026, T027 (process) | 027 | T016, T020, T022a |
+| 010 | T017a; T027 (report) | 028, 029 | T016, T017 |
+| 011 | T001, T008, T025 | 030 | T014, T015, T016 |
+| 012, 016 | T007, T009 | 031, 032 | T018, T019 |
+| 013 to 015, 017 | T008, T009 | 033 | T020, T021 |
+| 018 | T001 (canary), T008 (digests), T028 | 034 | T028; spec 199 T018; spec 200 T013 |
+| | | 035 | T015, T028 for the card; no task for the release table until the owner lifts the hold |
+
+Added in that round because nothing built or tested them: T017a (FR-010), T017b (FR-019) and
+the digest assertions in T008 (FR-018).
 
 ## Phase 5: data (US4; not code)
 
