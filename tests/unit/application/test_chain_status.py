@@ -398,7 +398,7 @@ class TestReports:
         result = CampaignResult.model_validate(data)
         text = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), result)
         (row,) = [line for line in text.splitlines() if "a\\|b" in line and "demonstrated" in line]
-        assert row.replace("\\|", "").count("|") == 6
+        assert row.replace("\\|", "").count("|") == 7  # spec 183 adds the prior column
 
     def test_the_terminal_chain_table_has_a_status_header(
         self, monkeypatch: pytest.MonkeyPatch
@@ -407,7 +407,8 @@ class TestReports:
         monkeypatch.setattr(main, "console", Console(file=buf, width=300))
         main._display_results(_build())
         (header,) = [line for line in buf.getvalue().splitlines() if "Risk" in line]
-        assert header.split()[-2:] == ["Status", "┃"] or header.rstrip().endswith("Status ┃")
+        # spec 183 adds the estimate and the prior after the status
+        assert [c.strip() for c in header.split("┃")][-4:-1] == ["Status", "Estimate", "Prior"]
 
 
 _STATUSES = ("demonstrated", "succeeded", "attempted_failed", "not_attempted")

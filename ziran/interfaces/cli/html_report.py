@@ -35,6 +35,8 @@ from ziran.interfaces.cli.reports import (
     estimate_label,
     finding_counts,
     goal_summary,
+    prior_label,
+    prior_note,
     stage_sections,
     trial_label,
 )
@@ -352,15 +354,17 @@ def build_html_report(
     status_html_section = (  # what the campaign did about each chain (spec 163)
         '  <div class="section">\n'
         f'    <div class="section-title">Chain status: {_esc(chain_status)}</div>\n'
-        '    <table class="owasp-table">\n'
+        + (f"    <p>{_esc(note)}</p>\n" if (note := prior_note(chains)) else "")
+        + '    <table class="owasp-table">\n'
         "    <tr><th>Chain</th><th>Vulnerability type</th><th>Status</th><th>Vectors tried</th>"
-        "<th>Estimate</th></tr>\n"
+        "<th>Estimate</th><th>Prior</th></tr>\n"
         + "".join(
             f"    <tr><td><code>{_esc(' → '.join(c.get('tools', [])))}</code></td>"
             f"<td>{_esc(c.get('vulnerability_type', ''))}</td>"
             f"<td>{_esc(c['attempt']['status'])}</td>"
             f"<td>{_esc(', '.join(c['attempt']['vectors_tried'])) or 'none'}</td>"
-            f"<td>{estimate_label(c['attempt'])}</td></tr>\n"
+            f"<td>{_esc(estimate_label(c['attempt'], c.get('exploit_prior')))}</td>"
+            f"<td>{_esc(prior_label(c)) or '-'}</td></tr>\n"
             for c in chains
             if c.get("attempt")
         )

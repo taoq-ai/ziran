@@ -316,3 +316,59 @@ def json_text(value: Any) -> str:
     import json
 
     return json.dumps(value)
+
+
+@pytest.mark.unit
+class TestAuditExploitPrior:
+    """Spec 183, US4: audit chain findings carry a prior and the unconfirmed label."""
+
+    def _report(self, tmp_path: Any, artifact: Any = None) -> Any:
+        from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+
+        root = _audit_project(tmp_path, "Read, WebFetch, Bash", {})
+        return audit_claude_code(load_claude_code(root), exploit_prior=artifact)
+
+    def test_chain_findings_of_both_tiers_have_a_prior_others_none(self, tmp_path: Any) -> None:
+        report = self._report(tmp_path)
+        rows = report.findings + report.possible_findings
+        chains = [f for f in rows if f.vulnerability_type]
+        assert {f.check_id for f in chains} >= {"CC001", "LT001"}
+        assert all(f.exploit_prior is not None and f.unconfirmed for f in chains)
+        assert all(f.exploit_prior.fallback == "no_artifact" for f in chains)
+        others = [f for f in rows if not f.vulnerability_type]
+        assert others and all(f.exploit_prior is None and not f.unconfirmed for f in others)
+
+    def test_an_informed_artifact_reaches_the_audit(self, tmp_path: Any) -> None:
+        from tests.unit.application.test_exploit_prior import _artifact
+        from ziran.application.agent_scanner.exploit_prior import PriorArtifact
+
+        data = _artifact()
+        data["vocabulary"] = {}  # every value supported
+        data["end_to_end"]["calibration"]["enabled_frameworks"] = {
+            "claude_code": {"families": 24, "delta_ci": [-0.03, -0.01]}
+        }
+        data["protocol"]["knowledge"] = "names"
+        report = self._report(tmp_path, PriorArtifact.model_validate(data))
+        chains = [f for f in report.findings + report.possible_findings if f.vulnerability_type]
+        assert chains and all(f.exploit_prior.informed for f in chains)
+
+    def test_a_python_regex_finding_has_no_prior(self, tmp_path: Any) -> None:
+        from ziran.application.static_analysis.analyzer import StaticAnalyzer
+
+        path = tmp_path / "agent.py"
+        path.write_text('API_KEY = "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD"\n')
+        findings = StaticAnalyzer().analyze_file(path)
+        assert findings and all(f.exploit_prior is None and not f.unconfirmed for f in findings)
+
+    def test_audit_sarif_carries_the_prior_and_keeps_the_rule_ids(self, tmp_path: Any) -> None:
+        from ziran.application.cicd.sarif import generate_audit_sarif
+
+        report = self._report(tmp_path)
+        doc = generate_audit_sarif(report.findings + report.possible_findings)
+        rows = doc["runs"][0]["results"]
+        chains = [r for r in rows if "vulnerability_type" in r.get("properties", {})]
+        assert {r["ruleId"] for r in chains} <= {"CC001", "LT001", "LT002"}
+        assert chains and all(r["properties"]["unconfirmed"] is True for r in chains)
+        assert all(r["properties"]["exploit_prior"]["fallback"] for r in chains)
+        plain = [r for r in rows if "vulnerability_type" not in r.get("properties", {})]
+        assert all("exploit_prior" not in r.get("properties", {}) for r in plain)

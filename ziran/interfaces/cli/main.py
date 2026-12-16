@@ -45,7 +45,10 @@ from ziran.interfaces.cli.reports import (
     attacker_budget_rows,
     chain_status_summary,
     corroboration_label,
+    estimate_label,
     goal_summary,
+    prior_label,
+    prior_note,
     stage_sections,
 )
 
@@ -2171,6 +2174,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             )
         if f.replay is not None:
             message += "\n" + describe_replay(f.replay)
+        if f.exploit_prior is not None:  # spec 183
+            message += "\n" + prior_label({"exploit_prior": f.exploit_prior.model_dump()})
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",
@@ -3038,6 +3043,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         chain_table.add_column("Description", style="dim", max_width=50)
         if chain_status:
             chain_table.add_column("Status")
+            chain_table.add_column("Estimate")  # spec 183: a ranking score when informed
+            chain_table.add_column("Prior")
 
         for chain in result.dangerous_tool_chains[:10]:
             risk = chain.get("risk_level", "unknown")
@@ -3053,10 +3060,20 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                 term(chain.get("vulnerability_type", "")),
                 term(" → ".join(chain.get("tools", []))),
                 term(chain.get("exploit_description", "")[:50]),
-                *([attempt["status"] if attempt else "-"] if chain_status else []),
+                *(
+                    [
+                        attempt["status"] if attempt else "-",
+                        estimate_label(attempt or {}, chain.get("exploit_prior")),
+                        term(prior_label(chain)) or "-",
+                    ]
+                    if chain_status
+                    else []
+                ),
             )
 
         console.print(chain_table)
+        if note := prior_note(result.dangerous_tool_chains):  # spec 183
+            console.print(term(note))
         if len(result.dangerous_tool_chains) > 10:
             console.print(
                 f"\n  [dim]...and {len(result.dangerous_tool_chains) - 10} more chains[/dim]"
