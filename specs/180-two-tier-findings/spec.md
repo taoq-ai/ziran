@@ -229,7 +229,8 @@ labels.
 - **FR-004** A guard's effect is read per obligation, by `guard_reading(guard, tool, obligation)`
   in `ziran/application/knowledge_graph/guards.py`, from the table in `data-model.md`. A `deny`
   that `denied()` proves removes. `network_allowlist` restricts egress only when it limits hosts.
-  Empty hosts or a pattern matching every host attenuate.
+  Empty hosts or a pattern matching every host (one with no literal host character, such as `*`,
+  `*.*` or `?*`) attenuate.
   `fixed_argument` restricts the obligation of its own port (a destination port: egress; a command
   or code port: exec) and nothing else. A `deny` with a scope that cannot be proven, `ask`,
   `human_approval`, `hook`, `guardrail`, `output_review` and `sandbox_excluded` attenuate: the

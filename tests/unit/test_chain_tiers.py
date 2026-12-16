@@ -75,6 +75,17 @@ def test_guards():
         assert guard_reading(g, "x", "egress") == ("removes" if host == "*" else "attenuates")
 
 
+@pytest.mark.parametrize("hosts", [("api.example",), ("*.example.com",), ("api.*",), ("?.io",)])
+def test_host_limited_allowlist_restricts(hosts: tuple[str, ...]) -> None:
+    guard = Guard(
+        kind="network_allowlist",
+        tool="http_request",
+        scope=GuardScope(hosts=hosts),
+        source="operator",
+    )
+    assert guard_reading(guard, "http_request", "egress") == "restricts"
+
+
 @pytest.mark.parametrize("hosts", [(), ("*",), ("*", "api.example")])
 def test_unrestricted_allowlist_attenuates(hosts: tuple[str, ...]) -> None:
     guard = Guard(

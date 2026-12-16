@@ -177,7 +177,10 @@ def test_us1_6_read_then_a_curl_shell_is_typed_only() -> None:
 # ── Story 3: untrusted content reaching code execution or a high-impact tool ──
 
 
-@pytest.mark.parametrize("hosts", [("*",), (), ("api.example", "*"), ("**",)])
+@pytest.mark.parametrize(
+    "hosts",
+    [("*",), (), ("api.example", "*"), ("**",), ("*.",), ("*.*",), ("?*",), ("*?",), (" * ",)],
+)
 def test_unrestricted_allowlist_keeps_exfiltration_evidenced(hosts: tuple[str, ...]) -> None:
     allow = Guard(
         kind="network_allowlist",

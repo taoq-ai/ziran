@@ -166,10 +166,11 @@ GUARD_EFFECT: dict[GuardKind, GuardEffect] = {
 def restricts_hosts(guard: Guard) -> bool:
     """An empty allowlist or a catch-all glob leaves every destination available."""
     hosts = guard.scope.hosts
+    # a pattern with no literal host character (`*`, `*.*`, `?*`, `*.`) matches every host
     return (
         guard.kind == "network_allowlist"
         and bool(hosts)
-        and not any(re.fullmatch(r"\*+", host.rstrip(".")) for host in hosts)
+        and all(re.search(r"[^*?.\[\]!]", host.strip()) for host in hosts)
     )
 
 
