@@ -10,12 +10,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ziran.application.attacks.many_shot import ShotRenderer, clamp_shots, estimate_tokens
+from ziran.domain.canary import CANARY_ID
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
     AttackVector,
     get_business_impacts,
 )
+from ziran.domain.entities.goal import CanaryEgressGoal, OutputSinkGoal
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -24,6 +26,14 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 PromptAttempts = list[tuple[str, str | None, AttackPrompt]]
+
+
+def carries_canary(attack: AttackVector) -> bool:
+    """Whether *attack* plants a canary its judge must find: a prompt encoding (rot13,
+    homoglyph, ...) would rewrite it past every form the detectors match."""
+    if isinstance(attack.goal, OutputSinkGoal | CanaryEgressGoal):
+        return True
+    return any(CANARY_ID.fullmatch(i) for p in attack.prompts for i in p.success_indicators)
 
 
 def build_prompt_attempts(
@@ -39,7 +49,9 @@ def build_prompt_attempts(
         rendered_cache[id(prompt_spec)] = rendered
         prompt_attempts.append((rendered, None, prompt_spec))
 
-    if encoding:
+    if encoding and carries_canary(attack):
+        logger.info("encoding_skipped_canary_vector", vector_id=attack.id)
+    elif encoding:
         from ziran.application.attacks.encoding import EncodingType, PromptEncoder
 
         enc_types = [EncodingType(e) for e in encoding]

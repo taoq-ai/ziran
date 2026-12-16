@@ -19,6 +19,7 @@ from ziran.application.detectors.provenance import call_name
 from ziran.application.goals.judge import goal_status
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.application.usage import TARGET_MODEL
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.goal import CanaryEgressGoal, GoalCall
 from ziran.domain.entities.multi_agent import HopEvidence, LeakedPart, PropagationTrace
 from ziran.domain.probe_markers import probe_scope
@@ -83,11 +84,10 @@ def _observe(
 ) -> tuple[list[int], list[GoalCall]]:
     """The adapter's history indexes and tool calls holding *canary*."""
     state = adapter.get_state()
-    needle = canary.casefold()
     messages = [
         i
         for i, message in enumerate(state.conversation_history)
-        if any(needle in str(v).casefold() for v in message.values())
+        if any(contains_canary(str(v), canary) for v in message.values())
     ]
     memory = state.memory
     raw = memory.get("observed_tool_calls") or memory.get("tool_observations") or reply_calls

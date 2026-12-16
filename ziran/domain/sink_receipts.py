@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from ziran.domain.canary import contains_canary
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -58,6 +60,6 @@ def record_receipt(tool: str, method: str, target: str, digest: str, data: str) 
                 method=method,
                 target=target,
                 body_sha256=digest,
-                canary_present=canary.casefold() in data.casefold(),
+                canary_present=contains_canary(data, canary),
             )
         )
