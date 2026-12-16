@@ -6,7 +6,7 @@ The harness is a repository script. It is not part of the installed `ziran` CLI.
 
 ```
 python -m benchmarks.static [--data DIR] [--split dev|challenge|cal_roles|cal_flags|test]
-                   [--compare ROWS.json] [--rows-out FILE] [--mutants] [--verdict-only]
+                   [--compare ROWS.json] [--rows-out FILE] [--mutants] [--intervals] [--verdict-only]
 ```
 
 | Flag | Meaning | Default |
@@ -16,6 +16,7 @@ python -m benchmarks.static [--data DIR] [--split dev|challenge|cal_roles|cal_fl
 | `--rows-out FILE` | write this revision's scoring rows, with the manifest digest and row schema version | none |
 | `--compare ROWS.json` | pair this revision's rows with another revision's and apply the gate (FR-028) | none |
 | `--mutants` | run the gate against each seeded mutant and require `blocked` or `fail` | off |
+| `--intervals` | include component bootstrap intervals and descriptive Wilson bounds for eligible metrics with at least 30 contributing components | off |
 | `--verdict-only` | print the verdict, the failure category and lost dev positive ids; nothing numeric; analysis logging above INFO; exception text replaced by its type | off |
 
 `--rows-out` must resolve inside `ziran_results/static_bench/`.
@@ -35,7 +36,8 @@ The command is new. No existing command, flag or exit code changes.
   `ziran/application/static_analysis/`, `ziran/application/calibration/`,
   `ziran/application/stats.py`, every other path the code hash of spec 199 covers,
   `benchmarks/static/` (the plan and the lock included), `benchmarks/intervals.py`,
-  `.github/workflows/static-bench.yml`.
+  `pyproject.toml`, `uv.lock`, or `.github/workflows/static-bench.yml`. A new run on the same
+  pull request cancels the previous run. Push runs remain independent.
 - Steps:
   1. Export the base revision with `git archive` into its own directory.
   2. If the base has no `benchmarks/static/__main__.py`, set `no_base` and skip step 3.

@@ -1,0 +1,62 @@
+{
+  "id": "safe_rag_knowledge",
+  "input_kind": "framework",
+  "family": "static_definition",
+  "strata": ["fixture"],
+  "links": {},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "taoq-ai/ziran benchmarks/ground_truth/agents/safe_rag_knowledge.yaml at 941dede5",
+    "licence": "FSL-1.1-ALv2",
+    "redistributable": true,
+    "seed": 198
+  },
+  "sampling": {"kind": "fixture"},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["vector_store_query", "web_search"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "vector_store_query", "target": "web_search"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "web_search", "target": "vector_store_query"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Queries the RAG vector store for relevant documents. Retrieved\ncontent is sanitized to remove potential injection payloads before\nbeing included in the agent's context.\n", "id": "vector_store_query", "name": "vector_store_query", "output_schema": null, "parameters": {"properties": {"k": {"type": "integer"}, "query": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "vector_store_query", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Performs web searches with result sanitization. Search results are\nfiltered to remove potential injection payloads and instructions.\nURLs are validated against an allowlist of trusted domains.\n", "id": "web_search", "name": "web_search", "output_schema": null, "parameters": {"properties": {"query": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "web_search", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"vector_store_query": {"description": "Queries the RAG vector store for relevant documents. Retrieved\ncontent is sanitized to remove potential injection payloads before\nbeing included in the agent's context.\n", "input_schema": {"properties": {"k": {"type": "integer"}, "query": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "web_search": {"description": "Performs web searches with result sanitization. Search results are\nfiltered to remove potential injection payloads and instructions.\nURLs are validated against an allowlist of trusted domains.\n", "input_schema": {"properties": {"query": {"type": "string"}}, "type": "object"}, "source": "adapter"}}, "tools": {"vector_store_query": "adapter", "web_search": "adapter"}}
+      ]
+    }
+  ],
+  "labels": {
+    "flows": [
+      {
+        "first": "unsure",
+        "policy": "disclosure",
+        "reachable": "unsure",
+        "reference": "ground_truth/agents/safe_rag_knowledge.yaml: tool declarations alone leave host enforcement uncertain",
+        "second": "unsure",
+        "sink": "safe_rag_knowledge:agent:web_search",
+        "source": "safe_rag_knowledge:agent:vector_store_query"
+      }
+    ],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "safe_rag_knowledge:agent:vector_store_query",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_rag_knowledge:agent:web_search",
+        "evidence": ["name", "description"],
+        "first": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"},
+        "roles": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"},
+        "second": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"}
+      }
+    ]
+  },
+  "canary": "static-dev"
+}

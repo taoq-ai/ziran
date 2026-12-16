@@ -10,14 +10,9 @@ tasks on different files with no dependency between them. Base: `develop` at or 
 - [x] D002 Record the owner's answers in the Clarifications section of `spec.md` and in ADR 0003.
 - [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`, `checklists/requirements.md`).
 
-## Out of this PR
-
-This pull request delivers the design only. Every task below is built by plan item ZIRAN-STATIC-BENCH,
-test first, in the order given.
-
 ### Phase 1: schema, replay and rows (US3)
 
-- [ ] T001 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T001 [P]
   Write `tests/unit/test_static_bench_schema.py`: a valid item loads; rejected are
   an unknown field, a missing licence, a binding with fewer than four role judgements, a tool
   or flow label with a missing original judgement, a disagreement with no adjudication reason,
@@ -30,7 +25,7 @@ test first, in the order given.
   missing canary; an item with no family validates; a panel record validates on its own with
   no agent-system item and follows the same label, sampling and provenance rules; `unsure` and
   an unadjudicated disagreement both read as `unresolved`.
-- [ ] T002 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T002 [P]
   Write `tests/unit/test_static_bench_replay.py`: a Claude Code audit graph and
   one non-default adapter snapshot (the MCP fixture of `tests/integration/test_flow_adapters.py`)
   round-trip through JSON to the same evidenced and possible chains, with guards,
@@ -39,7 +34,7 @@ test first, in the order given.
   observation or an invalid inventory fails to load; the exported `flow` key is ignored; an
   audit item with two agent units replays to the audit's own merged result, and marking one
   unit incomplete makes the item incomplete.
-- [ ] T003 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T003
   Write `tests/unit/test_static_bench_rows.py`: owners from `evidence.scope`, from
   `evidence.agent`, from an audit unit's agent and from the one inventory holding both tools;
   two audit agents with identical end tools and different facts are two rows; an evidenced and
@@ -52,23 +47,23 @@ test first, in the order given.
   single-tool finding, a trifecta row and an inventory group are `uncovered` by kind; an
   inventory group is scored only with a reference inventory; mixed completeness keeps matches
   and marks the item.
-- [ ] T004 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T004
   Add `benchmarks/static/__init__.py` and `benchmarks/static/schema.py` (T001 green).
-- [ ] T005 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T005
   Add `benchmarks/static/replay.py` (T002 green).
-- [ ] T006 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T006
   Add `benchmarks/static/rows.py` (T003 green).
 
 ### Phase 2: linkage and splits (US3)
 
-- [ ] T007 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T007
   Write `tests/unit/test_static_bench_linkage.py`: components join on each link of
   FR-012 and on every parent of a composed item; common tools are removed before the Jaccard
   test; two empty tool sets do not match; the component id is stable when an unrelated item is
   added; an addition that bridges two frozen components in different splits is quarantined and
   both exposures are kept; the draw function takes the frozen linkage and seeds only, and its
   output is identical before and after pilot labels and agreement results are added.
-- [ ] T008 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T008
   Write `tests/unit/test_static_bench_splits.py`: placement follows the order of
   FR-013 (a component touching a hub or dev-only material is in dev whatever its hash; a
   constructed child is in dev with its parents and never in challenge; a quota or post-freeze
@@ -79,13 +74,13 @@ test first, in the order given.
   component is left out by the seeded subsample; exclusions are listed; a split's digest
   changes when one of its items or panel records changes by a byte, and the manifest is
   rejected when a digest does not match the files (FR-018).
-- [ ] T009 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T009
   Add `benchmarks/static/linkage.py` (T007 green) and `benchmarks/static/splits.py`
   (T008 green).
 
 ### Phase 3: scoring, gate, CLI and CI (US1, US2)
 
-- [ ] T010 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T010
   Write `tests/unit/test_static_bench_evaluate.py`: the candidate universe does not
   change when predictions change; an explicit `no` counts on an open item; an unlabelled pair
   is negative only under `closed_world`; a prediction outside the universe is false on a closed
@@ -93,33 +88,33 @@ test first, in the order given.
   same unresolved row counted under the tier that flags it and as U_m under the other; an
   incomplete item that keeps some matches; benign eligibility; zero denominators give `null`
   with a reason; default and typed modes are separate cells.
-- [ ] T011 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T011 [P]
   Write `tests/unit/test_bench_intervals.py`: pooled ratio against mean of
   component ratios on a hand sample; components with a zero denominator are left out of the
   mean and counted; the bootstrap is deterministic under its seed; counts only from 10 to 29
   components; `inconclusive` under 10; a boundary sample (all hits) gives a degenerate interval
   that is labelled, not an error.
-- [ ] T012 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T012
   Add `benchmarks/intervals.py` (T011 green) and `benchmarks/static/evaluate.py`
   (T010 green).
-- [ ] T013 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T013 [P]
   Extend `tests/unit/test_detection_regression_gate.py`: with `--intervals` the
   table shows Wilson intervals for precision, recall and FPR and none for F1; without it the
   output is byte-identical to a golden taken before the change; `render_comment` output and
   every gate outcome are unchanged; `.github/workflows/detection-accuracy.yml` does not pass
   the flag. Then change `benchmarks/detection_regression.py`.
-- [ ] T014 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T014
   Write `tests/unit/test_static_bench_fixtures.py`: every item under
   `benchmarks/static/items/dev/` and `items/challenge/` validates; for each seeded mutant of
   FR-030 the test applies the mutant for real (the same patch the `--mutants` command applies)
   and asserts that at least one scored row of a dev item changes tier or disappears, naming the
   mode (default or typed) in which it does.
-- [ ] T015 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T015
   Write the rubric (`benchmarks/static/rubric.md`), the dataset card template
   (`benchmarks/static/README.md`), the labelled dev fixtures for each mutant and the converted
   `benchmarks/ground_truth/agents` items (labelled under the rubric, `fixture` sampling), an
   empty `accepted_changes.json`, and a dev-only `manifest.json` and `linkage.json` (T014 green).
-- [ ] T016 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T016
   Write `tests/unit/test_static_bench_gate.py`: each verdict of FR-028 on constructed
   tables, and the precedence (a lost positive in a run with a sparse cell is `blocked`, not
   `inconclusive`; a lost positive listed in `accepted_changes.json` passes); the heuristic is
@@ -128,15 +123,15 @@ test first, in the order given.
   an unlisted evidenced row of a benign item and on an unfound, unlisted dev positive; the
   `--mutants` command itself, run on the dev fixtures in both modes, gives `blocked` or `fail`
   for each mutant, including the `curl` one.
-- [ ] T017 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T017
   Add `benchmarks/static/regression.py` (T016 green).
-- [ ] T017a (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T017a
   Write `tests/unit/test_static_bench_agreement.py` (FR-010): raw agreement, Cohen's
   kappa and prevalence against hand values per role and per policy; kappa is `undefined` when a
   rater shows no variation; derived chains are compared as set overlap with no kappa; the
   freeze check passes at 0.6 on every layer-1 role and layer-2 policy, fails below it and
   defers on an undefined cell. Then add `benchmarks/static/agreement.py`.
-- [ ] T017b (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T017b
   Write `tests/unit/test_static_bench_ledger.py` (FR-019): the rows digest is
   computed with the label files unreadable, is stable, and changes when one test row changes
   tier, level or identity, where the level is an opaque row field that this spec does not
@@ -151,7 +146,7 @@ test first, in the order given.
   it gives `untested`; a component already in `components_read` or `reserve_read` is refused
   for a confirmatory look. Then add `benchmarks/static/ledger.py`. The roles digest is added
   and tested by spec 199, T016.
-- [ ] T018 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T018
   Write `tests/unit/test_static_bench_main.py`: the exit codes of `contracts/cli.md`; an
   output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is
   git-ignored; under `--verdict-only`, with a sentinel planted in every metric and in an
@@ -159,9 +154,9 @@ test first, in the order given.
   and the mutant run, and the INFO line of `chain_analyzer` does not appear; `ziran --help`
   lists no `bench` command, and no module under `ziran/` imports `benchmarks` (read from the
   ASTs).
-- [ ] T019 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T019
   Add `benchmarks/static/__main__.py` (T018 green).
-- [ ] T020 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T020
   Write `tests/unit/test_static_bench_workflow.py`: the workflow file passes
   `--verdict-only` on every `python -m benchmarks.static` step, passes the head's `--data` to the base
   step, exports the base with `git archive` and runs the base step with `PYTHONPATH` set to
@@ -169,11 +164,11 @@ test first, in the order given.
   of the contract in its filter, ends with the lock check step of spec 199 once that exists,
   requests
   `contents: read` only and has no upload, comment or summary step.
-- [ ] T021 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T021
   Add `.github/workflows/static-bench.yml` (T020 green); run `actionlint`.
-- [ ] T022 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T022
   Document the command in `benchmarks/README.md`.
-- [ ] T022a (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T022a
   Extend `tests/unit/test_static_bench_main.py`: an integration-marked test builds two
   tiny git revisions whose analysis differs, runs the workflow's base and head commands as the
   workflow does, and asserts the base rows differ from the head rows, so the base ran its own
@@ -181,14 +176,14 @@ test first, in the order given.
 
 ### Phase 4: checks
 
-- [ ] T023 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T023
   Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Confirm SC-005 on the golden suites
   `tests/unit/test_chain_output_no_leak.py`, `tests/unit/test_gate_tiers.py` and
   `tests/unit/test_chain_tiers.py` (unchanged and green). Once, for this pull request only, run
   `git diff --numstat $(git merge-base HEAD origin/develop) -- ziran/` and confirm in the pull
   request body that it is empty. This is a review check, not a test.
-- [ ] T024 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T024
   Assert in `tests/unit/test_static_bench_sizes.py` that every file under
   `benchmarks/static/`, `benchmarks/intervals.py` and each new test file is at most 400 lines
   and that `scanner.py` is 750. These are absolute caps and stay true for later pull requests;
@@ -218,7 +213,13 @@ FR numbers, so this table is the index.
 Added in that round because nothing built or tested them: T017a (FR-010), T017b (FR-019) and
 the digest assertions in T008 (FR-018).
 
+## Out of this PR
+
 ### Phase 5: data (US4; not code)
+
+These tasks require the private taoq-ai data repository and the funded human review
+process in ADR 0003. The public dev fixtures do not satisfy SC-004. FR-035's release
+table remains deferred under G-12.
 
 - [ ] T025 (built by plan item ZIRAN-STATIC-BENCH)
   Build the provider frame and the system frame and resolve owners and duplicates;

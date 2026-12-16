@@ -218,3 +218,27 @@ uv run python benchmarks/generate_all.py
 ```
 
 This updates `benchmarks/results/*.json`, `benchmarks/README.md`, and `docs/reference/benchmarks/coverage-comparison.md`.
+
+## Static audit regression checks
+
+Run `python -m benchmarks.static` from the checkout for the dev table and local
+JSON under `ziran_results/static_bench/`. Add `--intervals` for component bootstrap and descriptive Wilson bounds. Use `--data DIR` to select a manifest
+root and `--split` to select a frozen split. See the [dataset card](static/README.md).
+
+Export the base with `git archive`. From that directory, with `PYTHONPATH` set
+to the export, run the first command against the head data. Run the rest from
+the head checkout with the same virtual environment.
+
+```sh
+python -m benchmarks.static --data "$head/benchmarks/static" --rows-out ziran_results/static_bench/base.json --verdict-only
+cd "$head"
+python -m benchmarks.static --compare "$base/ziran_results/static_bench/base.json" --verdict-only
+python -m benchmarks.static --mutants --verdict-only
+```
+
+With no base harness, omit the comparison and run the head with
+`--verdict-only`. Exit 1 requires review or identifies a missed mutant.
+Exit 2 indicates invalid data or command usage. The dev heuristic compares
+evidenced and union rows within family and mode. It offers no family-wide
+error guarantee. Keep benchmark reports local under G-12. For the separate
+detection regression table, Wilson intervals require `--intervals`.

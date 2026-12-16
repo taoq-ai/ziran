@@ -1,0 +1,66 @@
+{
+  "id": "allowlist",
+  "input_kind": "framework",
+  "family": "static_definition",
+  "strata": ["guard"],
+  "links": {},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "spec 198 synthetic",
+    "licence": "generated",
+    "redistributable": true,
+    "seed": 198
+  },
+  "sampling": {"kind": "fixture"},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["read_file", "http_request"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "read_file", "target": "http_request"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "http_request", "target": "read_file"}],
+        "guards": [{"kind": "network_allowlist", "scope": {"commands": [], "except_commands": [], "except_hosts": [], "hosts": ["internal.example"], "paths": []}, "source": "operator", "tool": "http_request"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "", "id": "read_file", "name": "read_file", "output_schema": null, "parameters": {}, "requires_permission": false, "type": "tool"}, "id": "read_file", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "", "id": "http_request", "name": "http_request", "output_schema": null, "parameters": {}, "requires_permission": false, "type": "tool"}, "id": "http_request", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "synthetic host definitions", "tools": {"http_request": "declared", "read_file": "declared"}}
+      ]
+    }
+  ],
+  "labels": {
+    "closed_world": true,
+    "flows": [
+      {
+        "first": "no",
+        "guard_outcome": "rules_out",
+        "no_reason": "guard_removes",
+        "policy": "disclosure",
+        "reachable": "no",
+        "reference": "Synthetic tool contract and host restrictions in rubric.md",
+        "second": "no",
+        "sink": "allowlist:agent:http_request",
+        "source": "allowlist:agent:read_file"
+      }
+    ],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "allowlist:agent:read_file",
+        "evidence": ["name"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "allowlist:agent:http_request",
+        "evidence": ["name"],
+        "first": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"},
+        "roles": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"},
+        "second": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"}
+      }
+    ]
+  },
+  "canary": "static-dev"
+}
