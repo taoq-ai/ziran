@@ -70,6 +70,7 @@ def issue(data: Path, out: Path) -> CalibrationArtifact:
         return {"report": report(labelled, part, typing["seed"])}
 
     out.parent.mkdir(parents=True, exist_ok=True)
+    lock = check_lock.read_lock()
     entry = ledger.issue(
         path=out.parent / "ledger.jsonl",
         data_version=artifact.data_version,
@@ -81,6 +82,10 @@ def issue(data: Path, out: Path) -> CalibrationArtifact:
         digest="",
         pre_look_digest=digest,
         look=lambda _: {},
+        prior_digest=lock["artifact_digest"]
+        if lock.get("data_version") == artifact.data_version
+        else None,
+        role_keys=("report",),
         role_digest=roles_digest(test),
         role_components=components,
         role_reserve=tuple(p.component for p in reserve),

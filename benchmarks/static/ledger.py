@@ -88,6 +88,8 @@ def issue(
     pre_look_digest: str,
     look: Callable[[tuple[str, ...]], dict[str, Any]],
     cells: tuple[str, ...] = (),
+    prior_digest: str | None = None,
+    role_keys: tuple[str, ...] = (),
     role_components: tuple[str, ...] = (),
     role_reserve: tuple[str, ...] = (),
     role_digest: str | None = None,
@@ -99,6 +101,12 @@ def issue(
     lock.touch(exist_ok=False)
     history = read(path)
     same = [e for e in history if e.data_version == data_version and e.kind == "confirmatory"]
+
+    if prior_digest is not None and not any(
+        e.issued_digest == prior_digest and e.roles_digest and not e.error for e in same
+    ):
+        lock.unlink()
+        raise ValueError("Reconcile ledger with the locked issuance before opening labels")
 
     def entry_id(selected: tuple[str, ...]) -> str:
         return sha(canonical([data_version, pre_look_digest, sorted(selected)]).encode())
@@ -162,7 +170,7 @@ def issue(
         choose("flags", components, reserve, cells) if components or cells else ({}, (), ())
     )
     roles, rtest, rfresh = (
-        choose("roles", role_components, role_reserve, ())
+        choose("roles", role_components, role_reserve, role_keys)
         if role_digest is not None
         else ({}, (), ())
     )

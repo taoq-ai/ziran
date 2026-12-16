@@ -68,3 +68,17 @@ def test_pr_lock_disagreement_warns_even_with_original_file(tmp_path, monkeypatc
     assert check_lock.main(args) == 0
     assert "reissue" in capsys.readouterr().err
     assert check_lock.main(["--release", *args]) == 1
+
+
+def test_write_cannot_reinstate_withdrawn_digest(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    old = path.read_bytes()
+    with monkeypatch.context() as change:
+        change.setattr(check_lock, "code_hash", lambda kinds: "b" * 64)
+        issue.issue(data, path)
+    lock = check_lock.ROOT / "calibration.lock"
+    before = lock.read_bytes()
+    path.write_bytes(old)
+    assert check_lock.main(["--write", "--artifact", str(path)]) == 1
+    assert lock.read_bytes() == before

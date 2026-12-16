@@ -107,3 +107,75 @@ def test_role_look_leaves_system_labels_closed(tmp_path, monkeypatch):
     system.unlink()
     issue.issue(data, path)
     assert read(path.parent / "ledger.jsonl")[0].roles["report"].status == "looked"
+
+
+def set_seed(data, seed):
+    for root in (data, check_lock.ROOT):
+        file = root / "calibration_plan.json"
+        raw = json.loads(file.read_bytes())
+        raw["typing"]["seed"] = seed
+        file.write_text(json.dumps(raw))
+
+
+def test_changed_output_must_reconcile_prior_exposure(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    set_seed(data, 200)
+    fresh = tmp_path / "other" / path.name
+    original = issue.validated
+
+    def guard(root, split, seed):
+        assert split == "cal_roles", "test labels opened before reconciliation"
+        return original(root, split, seed)
+
+    monkeypatch.setattr(issue, "validated", guard)
+    with pytest.raises(ValueError, match="ledger"):
+        issue.issue(data, fresh)
+    assert not fresh.exists()
+
+
+def test_failed_reserve_stays_spent(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    set_seed(data, 200)
+    (data / "panels/test/test.json").unlink()
+    (data / "panels/reserve/more.json").unlink()
+    with pytest.raises(ValueError, match="manifest mismatch"):
+        issue.issue(data, path)
+    ledger = path.parent / "ledger.jsonl"
+    failed = read(ledger)[-1]
+    assert failed.error and failed.reserve_read["roles"] and not failed.issued_digest
+    set_seed(data, 201)
+    artifact = issue.issue(data, path)
+    last = read(ledger)[-1]
+    assert artifact.role_typing and last.roles["report"].status == "untested"
+    assert not last.components_read and not last.reserve_read["roles"]
+    assert last.issued_digest == sha(path.read_bytes()) and not last.error
+    assert check_lock.main(["--release", "--artifact", str(path)]) == 0
+
+
+def test_new_typing_plan_spends_reserve(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    set_seed(data, 200)
+    issue.issue(data, path)
+    entry = read(path.parent / "ledger.jsonl")[-1]
+    assert entry.roles["report"].status == "looked" and entry.reserve_read["roles"]
+
+
+def test_frozen_records_must_match_labelled_records(tmp_path, monkeypatch):
+    from benchmarks.static.splits import digest
+
+    data, path = release(tmp_path, monkeypatch)
+    label = data / "panels/test/test.json"
+    changed = json.loads(label.read_bytes())
+    changed["bindings"][0]["record"]["description"] = "read a different record"
+    label.write_text(json.dumps(changed))
+    file = data / "manifest.json"
+    manifest = json.loads(file.read_bytes())
+    manifest["digests"]["test"] = digest(data, "test")
+    file.write_text(json.dumps(manifest))
+    shutil.copy(file, check_lock.ROOT / file.name)
+    with pytest.raises(ValueError, match="Panel inputs differ from frozen records"):
+        issue.issue(data, path)
+    assert not path.exists()

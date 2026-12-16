@@ -51,9 +51,14 @@ def write_json(path: Path, data: Any) -> None:
     tmp.replace(path)
 
 
+def read_lock() -> dict[str, Any]:
+    file = ROOT / "calibration.lock"
+    return json.loads(file.read_bytes()) if file.exists() else {}
+
+
 def check(path: Path | None, release: bool, write: bool) -> int:
     file = ROOT / "calibration.lock"
-    lock = json.loads(file.read_bytes()) if file.exists() else {}
+    lock = read_lock()
     if not lock and not write:
         if release and plan():
             raise ValueError("Missing calibration lock")

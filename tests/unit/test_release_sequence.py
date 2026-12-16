@@ -76,3 +76,24 @@ def test_independent_looks(tmp_path, flags, roles):
         assert second.roles["source"].source == first.id
         kw.update(pre_look_digest="more", flags_plan_sha256="different")
         assert issue(**kw).roles["source"].source == first.id
+
+
+def test_unfrozen_role_look_is_refused(tmp_path):
+    path = tmp_path / "ledger"
+    with pytest.raises(ValueError, match="freeze"):
+        issue(
+            path=path,
+            data_version="v",
+            code_hash="c",
+            typing_plan_sha256="typing",
+            flags_plan_sha256="",
+            components=(),
+            reserve=(),
+            digest="",
+            pre_look_digest="",
+            look=lambda keys: {},
+            role_components=("p",),
+            role_digest="roles",
+            role_look=lambda keys: pytest.fail("unfrozen look"),
+        )
+    assert not path.exists()
