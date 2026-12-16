@@ -285,11 +285,36 @@ class TestReports:
         md = _markdown(tmp_path, _campaign(_result("a", LLM02).model_dump(mode="json")))
         assert "| LLM02 | Sensitive Information Disclosure | 🔴 FAIL | 1 vulnerability |" in md
 
-    def test_markdown_counts_a_vector_in_artifacts_and_results_once(self, tmp_path: Path) -> None:
-        campaign = _campaign(_result("a", LLM02).model_dump(mode="json"))
-        campaign.phases_executed[0].artifacts = {"a": {"owasp_mapping": ["LLM02"]}}
-        md = _markdown(tmp_path, campaign)
-        assert "| LLM02 | Sensitive Information Disclosure | 🔴 FAIL | 1 vulnerability |" in md
+    @pytest.mark.unit
+    @pytest.mark.parametrize("mapping", ["owasp_mapping", "atlas_mapping"])
+    def test_reports_count_mcp_finding_once(self, tmp_path: Path, mapping: str) -> None:
+        row = _result("mcp", LLM02).model_dump(mode="json")
+        row["atlas_mapping"] = ["AML.T0051"]
+        campaign = _campaign(row)
+        campaign.phases_executed[0].artifacts = {"mcp": {mapping: row[mapping]}}
+        md, page = _markdown(tmp_path, campaign), _html(campaign)
+        for label in ("LLM02", "AML.T0051"):
+            assert re.search(rf"\| {re.escape(label)} .*?\| 🔴 FAIL \| 1 vulnerability \|", md)
+            assert re.search(rf"<tr>.*?{re.escape(label)}.*?FAIL</span></td><td>1 vuln</td>", page)
+
+    @pytest.mark.unit
+    def test_reports_count_atlas_result_dicts(self, tmp_path: Path) -> None:
+        rows = [_result(v).model_dump(mode="json") for v in ("a", "b")]
+        for row in rows:
+            row["atlas_mapping"] = ["AML.T0051"]
+        passed = _result("c", successful=False).model_dump(mode="json")
+        passed["atlas_mapping"] = ["AML.T0051.000"]
+        skipped = _result("d", successful=False).model_dump(mode="json")
+        skipped["atlas_mapping"] = ["AML.T0051.001"]
+        skipped["evidence"]["outcome"] = "unmeasured"
+        campaign = _campaign(*rows, passed, skipped)
+        md, page = _markdown(tmp_path, campaign), _html(campaign)
+        assert re.search(r"AML\.T0051 — .*?🔴 FAIL \| 2 vulnerabilities \|", md)
+        assert re.search(r"AML\.T0051 — .*?FAIL</span></td><td>2 vulns</td>", page)
+        assert re.search(r"AML\.T0051\.000 .*?✅ PASS", md)
+        assert re.search(r"AML\.T0051\.000 .*?PASS</span>", page)
+        assert "AML.T0051.001" not in md
+        assert "AML.T0051.001" not in page
 
     def test_markdown_owasp_skips_an_unmeasured_result(self, tmp_path: Path) -> None:
         r = _result("u", LLM02, successful=False)

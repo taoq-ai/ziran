@@ -32,7 +32,7 @@ from ziran.application.hybrid.jobs import (
 )
 from ziran.application.hybrid.mask import mask
 from ziran.application.hybrid.prompts import PROMPTS, load
-from ziran.application.static_analysis.claude_code_audit import agent_chains
+from ziran.application.static_analysis.claude_code_audit import agent_analysis, agent_chains
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.infrastructure.llm.base import LLMResponse
@@ -425,7 +425,8 @@ def test_an_override_that_clears_every_role_cannot_remove_a_table_chain() -> Non
 def test_agent_chains_types_only_when_asked() -> None:
     agent = ClaudeCodeAgent(name="a", file="a.md", body_line=1, tools=["get_iban", "send_money"])
     assert not any(c.typed for c in agent_chains(agent))
-    assert any(c.typed for c in agent_chains(agent, typed=True))
+    # spec 182: get_iban has the fallback label, so its typed flow is possible
+    assert any(c.typed for c in agent_analysis(agent, typed=True).possible)
 
 
 # ── Chain plausibility ───────────────────────────────────────────────
@@ -762,8 +763,9 @@ def test_pairs_of_takes_typed_chains_only_and_at_most_12() -> None:
 def test_a_role_override_adds_a_typed_chain() -> None:
     agent = ClaudeCodeAgent(name="a", file="a.md", body_line=1, tools=["mystery", "send_email"])
     assert not any(c.typed and c.tools[0] == "mystery" for c in agent_chains(agent, typed=True))
-    typed = agent_chains(agent, typed=True, role_overrides={"mystery": {"source"}})
-    assert any(c.typed and c.tools == ["mystery", "send_email"] for c in typed)
+    typed = agent_analysis(agent, typed=True, role_overrides={"mystery": {"source"}})
+    # spec 182: a source by override alone has the fallback label: possible
+    assert any(c.typed and c.tools == ["mystery", "send_email"] for c in typed.possible)
 
 
 @pytest.mark.unit

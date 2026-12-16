@@ -88,7 +88,7 @@ to true for `replay_path`.
 | `evidence.policy` | 182 | `disclosure` or `integrity` | which policy the path violates | none: a transport-only or trifecta finding |
 | `evidence.source` | 182 | object | `readers_row`, `integrity_row`, `data_class`, `legs` for the seed the finding started from | not evaluated |
 | `evidence.destination` | 182 | object | `audience`, `kind`, `source`, `strength`, `detail`; disclosure findings only | not evaluated |
-| `evidence.trigger` | 182 | object | `exposures` (each with `source`, `node`, `owner`, `strength`), `coverage`; disclosure findings only | not evaluated |
+| `evidence.trigger` | 182 | object | `exposures` (each with `source`, `node`, `owner`, `strength`; at most 3, sorted by `source`, never the finding's own source or sink tool), `count` (every exposure from another tool, listed or not), `coverage`; disclosure findings only. An empty `exposures` with complete coverage means `count` is 0 | not evaluated |
 | `measure`, `replay`, `exploit_prior` | 183, 184, 186 | object | sibling keys of the chain dict, owned by the dynamic specs; kept unchanged by load, dump and the tier split | absent |
 | `evidence.assumptions` | 182 | list[str] | ids into `chain_assumptions` | `[]` |
 | `evidence.tier_incomplete` | 182 | bool | the evidenced pass was truncated before it could grade this finding | false |

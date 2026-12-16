@@ -18,6 +18,7 @@ from ziran.application.agent_scanner.progress import (
     ProgressEvent,
     ProgressEventType,
 )
+from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
@@ -307,6 +308,7 @@ class PhaseExecutor:
                                 "phase": phase.value,
                             },
                         )
+                    extracted_capabilities(self._graph, result)  # spec 194, after the record
 
                     # Incremental checkpoint hook: fire under the lock so the
                     # snapshot it flushes is consistent with tested_vector_ids.

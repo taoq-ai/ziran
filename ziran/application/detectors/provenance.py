@@ -173,7 +173,7 @@ def call_args(call: dict[str, Any]) -> object:
     if isinstance(args, str):
         try:
             return json.loads(args)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting from an untrusted target
             return args
     return args
 

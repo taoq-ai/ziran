@@ -15,6 +15,7 @@ from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import tool_legs
 from ziran.application.static_analysis.claude_code_audit import (
     _allowed,
+    agent_analysis,
     agent_chains,
     audit_claude_code,
     declared_tools,
@@ -105,7 +106,10 @@ def _agent(tmp_path: Path, frontmatter: str) -> ClaudeCodeAgent:
 
 
 def _pairs(agent: ClaudeCodeAgent, kind: str = EXFIL) -> set[tuple[str, ...]]:
-    return {tuple(c.tools) for c in agent_chains(agent, typed=True) if c.vulnerability_type == kind}
+    found = agent_analysis(agent, typed=True)
+    # spec 182: an untrusted-execution flow from Read's possible untrusted seed is possible
+    chains = found.evidenced + found.possible if kind == EXEC else found.evidenced
+    return {tuple(c.tools) for c in chains if c.vulnerability_type == kind}
 
 
 def _rules(scan: ClaudeCodeScan) -> list[str]:
@@ -215,11 +219,19 @@ def test_an_unscoped_shell_is_never_a_send(tool: str) -> None:
 
 @pytest.mark.parametrize(
     "tool",
-    [*_UNSCOPED_SHELLS, "Bash(curl:*)", "Bash(npm test:*)", "PowerShell(curl:*)", "Bash(ls)"],
+    [*_UNSCOPED_SHELLS, "Bash(curl:*)", "Bash(npm test:*)", "PowerShell(curl:*)"],
 )
 def test_every_shell_form_keeps_its_untrusted_execution_chain(tmp_path: Path, tool: str) -> None:
     agent = _agent(tmp_path, f"tools: Read, {tool}\n")
     assert _pairs(agent, EXEC) == {("Read", tool)}
+
+
+def test_a_fully_fixed_command_has_no_untrusted_execution_chain(tmp_path: Path) -> None:
+    """Spec 182, story 3 scenario 5: no code carrier, so the flow is safe and an assumption."""
+    agent = _agent(tmp_path, "tools: Read, Bash(ls)\n")
+    assert _pairs(agent, EXEC) == set()
+    [entry] = agent_analysis(agent, typed=True).assumptions
+    assert entry["kind"] == "fixed_command"
 
 
 def test_a_build_and_test_agent_has_no_exfiltration_chain(tmp_path: Path) -> None:

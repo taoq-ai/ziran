@@ -48,6 +48,7 @@ from ziran.application.static_analysis.analyzer import (
 )
 from ziran.application.static_analysis.config import StaticAnalysisConfig
 from ziran.domain.entities.attack import AtlasTechnique
+from ziran.domain.entities.capability import BlastRadiusConfig
 from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
     ClaudeCodeAgent,
@@ -145,6 +146,8 @@ def agent_chains(
     role_overrides: Mapping[str, Iterable[str]] | None = None,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> list[DangerousChain]:
     return agent_analysis(
         agent,
@@ -153,6 +156,8 @@ def agent_chains(
         role_overrides=role_overrides,
         trifecta_roles=trifecta_roles,
         guards=guards,
+        blast_radius=blast_radius,
+        config_valid=config_valid,
     ).evidenced
 
 
@@ -164,6 +169,8 @@ def agent_analysis(
     role_overrides: Mapping[str, Iterable[str]] | None = None,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> AgentChainAnalysis:
     """Dangerous chains over the agent's declared tool set. No execution.
 
@@ -180,14 +187,27 @@ def agent_analysis(
     graph.tool_inventories = (inventory,)
     graph.add_guards(guards)
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
+    graph.blast_radius_config = blast_radius or BlastRadiusConfig()
+    graph.operator_config_valid = config_valid
     for tool in tools:
         graph.add_capability(tool, claude_code_tool_capability(tool))
     graph.add_co_resident_tools(tools)
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
     analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
     analysis = analyzer.analyze_tiers(include_cycles=False)
+    # a scoped rule's provenance is the agent file and the line of its ``tools`` entry
+    line = agent.line_of("tools")
+    assumptions = [
+        {**a, "line": line} if a.get("file") == agent.file and a.get("line") is None else a
+        for a in analysis.assumptions
+    ]
     return AgentChainAnalysis(
-        analysis.evidenced, analysis.possible, analysis.warnings, inventory, status=analysis.status
+        analysis.evidenced,
+        analysis.possible,
+        analysis.warnings,
+        inventory,
+        status=analysis.status,
+        assumptions=assumptions,
     )
 
 
@@ -224,6 +244,9 @@ def _audit_agent(
     inventory: ToolInventory | None = None,
     warnings: list[str] | None = None,
     statuses: list[dict[str, Any]] | None = None,
+    assumptions: list[dict[str, Any]] | None = None,
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -264,6 +287,12 @@ def _audit_agent(
                     "possible_sinks",
                     "possible_sources",
                     "members_truncated",
+                    "policy",
+                    "source",
+                    "destination",
+                    "trigger",
+                    "assumptions",
+                    "tier_incomplete",
                 }
             }
             if chain
@@ -318,12 +347,20 @@ def _audit_agent(
             )
         )
     analysis = agent_analysis(
-        agent, inventory=inventory, typed=typed, trifecta_roles=trifecta_roles, guards=guards
+        agent,
+        inventory=inventory,
+        typed=typed,
+        trifecta_roles=trifecta_roles,
+        guards=guards,
+        blast_radius=blast_radius,
+        config_valid=config_valid,
     )
     if warnings is not None:
         warnings.extend(analysis.warnings)
     if statuses is not None:
         statuses.append(analysis.status)
+    if assumptions is not None:
+        assumptions.extend(analysis.assumptions)
     chains = analysis.evidenced + analysis.possible
     findings += [
         finding(
@@ -364,11 +401,15 @@ def audit_claude_code(
     typed: bool = False,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> AnalysisReport:
     """Static findings for every agent in *scan*; files_analyzed = scan.files_analyzed.
 
     ``typed`` adds typed chains (spec 066) to CC001; off by default. ``trifecta_roles`` are
-    the LT001 leg overrides (spec 088).
+    the LT001 leg overrides (spec 088); ``blast_radius`` the operator's data tags and external
+    marks, which label the chain search (spec 182). ``config_valid`` False marks the chain
+    analysis incomplete: the operator's file was invalid.
     """
     config = config or StaticAnalysisConfig.default()
     findings = [
@@ -385,17 +426,37 @@ def audit_claude_code(
     guards = tuple(guards)
     warnings: list[str] = []
     statuses: list[dict[str, Any]] = []
+    assumptions: list[dict[str, Any]] = []
     inventories = []
     for agent in scan.agents:
         inventory = agent_inventory(agent, scan.mcp_snapshot_tools)
         inventories.append(inventory)
         findings += _audit_agent(
-            agent, config, typed, trifecta_roles, guards, inventory, warnings, statuses
+            agent,
+            config,
+            typed,
+            trifecta_roles,
+            guards,
+            inventory,
+            warnings,
+            statuses,
+            assumptions,
+            blast_radius,
+            config_valid,
         )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
         rows = _audit_agent(
-            skill, config, typed, trifecta_roles, guards, warnings=warnings, statuses=statuses
+            skill,
+            config,
+            typed,
+            trifecta_roles,
+            guards,
+            warnings=warnings,
+            statuses=statuses,
+            assumptions=assumptions,
+            blast_radius=blast_radius,
+            config_valid=config_valid,
         )
         for file in skill.bundled:
             if file.kind == "python":
@@ -419,4 +480,5 @@ def audit_claude_code(
         tool_inventories=inventories,
         warnings=warnings,
         chain_analysis=merge_status(statuses),
+        chain_assumptions=sorted({a["id"]: a for a in assumptions}.values(), key=lambda a: a["id"]),
     )

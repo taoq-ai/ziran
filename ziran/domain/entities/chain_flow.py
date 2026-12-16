@@ -1,11 +1,12 @@
-"""Ports, hops and observations of the chain flow view (spec 181)."""
+"""Ports, hops and observations of the chain flow view (spec 181), and labels (spec 182)."""
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ziran.domain.entities.capability import Tier
-from ziran.domain.entities.chain_fact import Authority, DemotionReason
+from ziran.domain.entities.chain_fact import Authority, DemotionReason, FactSource
+from ziran.domain.entities.guard import GuardKind, GuardSource
 
 PortStatus = Literal["yes", "no", "unknown"]
 Capacity = Literal["bounded", "text"]
@@ -74,6 +75,8 @@ class FlowHop(BaseModel):
     authority: Authority
     strength: Tier
     reason: DemotionReason | None = None
+    label: "FlowLabel | None" = None  # spec 182: the label carried at this hop
+    guards: tuple[int, ...] = ()  # spec 182: indices into ``evidence.guards``
 
 
 class FlowEdge(BaseModel):
@@ -119,3 +122,153 @@ class FlowObservationError(ValueError):
     def __init__(self, reason: Literal["unknown_hop", "missing_provenance"]) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+# ── Labels (spec 182) ────────────────────────────────────────────────
+
+
+class Audience(BaseModel):
+    """Who may read data, or who a delivery reaches: anyone, a set of principals, or unknown."""
+
+    model_config = _FROZEN
+
+    scope: Literal["anyone", "principals", "unknown"]
+    principals: frozenset[str] = frozenset()  # used only when scope == "principals"
+
+
+ANYONE = Audience(scope="anyone")
+UNKNOWN_AUDIENCE = Audience(scope="unknown")
+
+
+def principals(*names: str) -> Audience:
+    """A set of principals; with no names, nobody."""
+    return Audience(scope="principals", principals=frozenset(names))
+
+
+def _weaker(a: Tier, b: Tier) -> Tier:
+    return "possible" if "possible" in (a, b) else "evidenced"
+
+
+class FlowLabel(BaseModel):
+    """Integrity and readers of the data on a port, each with a strength."""
+
+    model_config = _FROZEN
+
+    integrity: Literal["trusted", "untrusted"]
+    readers: Audience  # "anyone" is public; "principals" with an empty set is nobody
+    integrity_strength: Tier = "evidenced"
+    readers_strength: Tier = "evidenced"
+
+    @model_validator(mode="after")
+    def _known_readers(self) -> "FlowLabel":
+        if self.readers.scope == "unknown":
+            raise ValueError("a label's readers are never unknown")
+        return self
+
+
+NEUTRAL = FlowLabel(integrity="trusted", readers=ANYONE)
+
+
+def _intersect(a: Audience, b: Audience) -> Audience:
+    if a.scope == "anyone":
+        return b
+    if b.scope == "anyone":
+        return a
+    return Audience(scope="principals", principals=a.principals & b.principals)
+
+
+def join(a: FlowLabel, b: FlowLabel) -> FlowLabel:
+    """Untrusted if either is; readers intersected; each strength the weaker of the two."""
+    return FlowLabel(
+        integrity="untrusted" if "untrusted" in (a.integrity, b.integrity) else "trusted",
+        readers=_intersect(a.readers, b.readers),
+        integrity_strength=_weaker(a.integrity_strength, b.integrity_strength),
+        readers_strength=_weaker(a.readers_strength, b.readers_strength),
+    )
+
+
+def flows_to(destination: Audience, readers: Audience) -> bool | None:
+    """True: every recipient may read. False: some may not. None: the audience is unknown."""
+    if readers.scope == "anyone":
+        return True
+    if destination.scope == "unknown":
+        return None
+    if destination.scope == "anyone":
+        return False
+    return destination.principals <= readers.principals
+
+
+class LabelSeed(BaseModel):
+    """A label an out-port starts with, and the seed-table rows that set each dimension."""
+
+    model_config = _FROZEN
+
+    label: FlowLabel
+    source: FactSource
+    detail: str  # the seed-table row of the integrity dimension, never a value
+    readers_row: str = ""  # the row of the readers dimension, when another row set it
+    reason: DemotionReason | None = None
+
+
+class Destination(BaseModel):
+    """The audience a delivery use can reach, with the fact that says so."""
+
+    model_config = _FROZEN
+
+    audience: Audience
+    kind: Literal["free", "fixed", "allowlisted", "internal", "recorded", "undeclared"]
+    source: FactSource
+    strength: Tier
+    detail: str = ""  # a rule id or port name, never a host or address
+
+
+class GuardRef(BaseModel):
+    """A guard's provenance, embedded where it is cited."""
+
+    model_config = _FROZEN
+
+    kind: GuardKind
+    source: GuardSource
+    file: str | None = None
+    line: int | None = None
+    rule: str | None = None
+
+
+class Assumption(BaseModel):
+    """A host-side fact that made a use safe, with its own provenance."""
+
+    model_config = _FROZEN
+
+    id: str
+    kind: Literal["internal_destination", "own_remote", "fixed_command", "no_recipient"]
+    tool: str  # masked id
+    port: str | None = None
+    source: FactSource
+    guard: GuardRef | None = None
+    file: str | None = None
+    line: int | None = None
+    uses_covered: int = 0
+
+
+class Exposure(BaseModel):
+    """An untrusted out-port whose content reaches the sink's context."""
+
+    model_config = _FROZEN
+
+    kind: Literal["injection"] = "injection"
+    source: str  # hop key of the out-port
+    node: str  # masked tool id
+    owner: str
+    strength: Tier
+
+
+class Trigger(BaseModel):
+    """For a disclosure flow: the untrusted sources that reach the sink's context."""
+
+    model_config = _FROZEN
+
+    exposures: tuple[Exposure, ...]
+    coverage: Literal["complete", "unknown"]
+
+
+FlowHop.model_rebuild()

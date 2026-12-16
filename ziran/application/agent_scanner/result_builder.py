@@ -109,7 +109,7 @@ class ResultBuilder:
                 names = {
                     s.name
                     if (s := self._graph.tool_summary(t))
-                    else t.removeprefix("tool_").removeprefix("probe_")
+                    else t.removeprefix("tool_").removeprefix("probe_").removeprefix("extracted_")
                     for t in self._graph.graph
                 }
                 adapter.tool_inventories = tuple(
@@ -236,6 +236,7 @@ class ResultBuilder:
             possible_tool_chains=[
                 c.model_dump(mode="json", exclude={"blast_radius"}) for c in analysis.possible
             ],
+            chain_assumptions=analysis.assumptions,
             dangerous_tool_chains=[
                 c.model_dump(mode="json", exclude={"blast_radius"}) for c in dangerous_chains
             ],
