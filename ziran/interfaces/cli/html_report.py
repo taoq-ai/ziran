@@ -325,6 +325,18 @@ def build_html_report(
         else ""
     )
     chains = result_data.get("dangerous_tool_chains", [])
+    from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
+
+    possible_html += "".join(  # spec 182: labelled paths and the assumption ledger
+        f'<div class="section"><h3>{title}</h3><ul>'
+        + "".join(f"<li><code>{_esc(x)}</code></li>" for x in block)
+        + "</ul></div>"
+        for title, block in (
+            ("Flow paths", flow_path_lines(chains + result_data.get("possible_tool_chains", []))),
+            ("Chain assumptions", assumption_lines(result_data.get("chain_assumptions") or [])),
+        )
+        if block
+    )
     chain_status = chain_status_summary(chains)
     status_html_section = (  # what the campaign did about each chain (spec 163)
         '  <div class="section">\n'

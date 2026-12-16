@@ -822,6 +822,7 @@ class ToolChainAnalyzer:
                 # a row proves the operation, not a code tool's network reach (spec 180)
                 catalogue=tool in rows["disclosure"] and not is_code(self.graph, tool),
                 external=None if self._forced else config.external,
+                recorded_hosts=self.graph.graph.nodes.get(tool, {}).get("recorded_hosts", ()),
             )
             if self._forced and use is not None:
                 use = replace(
