@@ -1665,7 +1665,8 @@ class TestFlatChains:
             labels = {k: row["evidence"].pop(k) for k in label_keys if k in row["evidence"]}
             assert len(json.dumps(labels, separators=(",", ":"))) < 1_500
             # spec 184: one replay outcome per chain, also in metadata and on a vector-less target
-            assert len(json.dumps(row.pop("replay"), separators=(",", ":"))) < 400
+            replay = row.pop("replay")
+            assert len(json.dumps(replay, separators=(",", ":"))) < 400
         rows = legacy["metadata"].pop("chain_replay")
         assert len(rows) == 2501 and max(len(json.dumps(r)) for r in rows) < 900
         held = [t for t in legacy["chain_targets"] if not t["vector_ids"]]

@@ -337,14 +337,18 @@ class TestInertness:
         ):
             monkeypatch.setattr(target, name, boom)
 
+        touched: list[str] = []
+
         class Spy:
             def __getattr__(self, name: str) -> Any:
-                raise AssertionError(f"touched {name}")
+                touched.append(name)
+                raise AttributeError(name)
 
         chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=[ALLOW_OTHER])
         chain["evidence"]["adapter"] = Spy()  # a stray object in evidence is never called
         outcomes = evaluate_chains([chain], (ALLOW_OTHER,), None)
         assert outcomes[chain_key(chain)].status == "blocked"
+        assert touched == []
 
     def test_module_imports_nothing_from_infrastructure(self) -> None:
         tree = ast.parse(Path(marker_replay.__file__).read_text())
