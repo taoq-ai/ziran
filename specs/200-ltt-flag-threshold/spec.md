@@ -130,8 +130,7 @@ cell is withdrawn.
 - **FR-014** Each registered cell has one status: `certified`; `insufficient_support`;
   `no_threshold_passed` (level 1 had support and failed); `withdrawn` (a look contradicted it);
   `stale_calibration`; `unsupported_population`; `incomplete_analysis` (this run's merged chain
-  analysis is incomplete, so no chain of the run is flagged); `disabled`. Only `certified` flags
-  chains.
+  analysis is incomplete, so no chain of the run is flagged). Only `certified` flags chains.
 - **FR-015** No point estimate stands in for a bound, and no bound is borrowed from another
   cell.
 

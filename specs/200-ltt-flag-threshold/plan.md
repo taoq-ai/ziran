@@ -18,6 +18,19 @@ exists.
 constructed chains, dev items; no private data
 **Constraints**: default output unchanged; no measurement in a report while G-12 stands
 
+## Constitution check
+
+| Principle | How the plan meets it |
+|---|---|
+| I. Hexagonal | entities in `ziran/domain`; `chain_flag.py` pure in `ziran/application/knowledge_graph`; wiring at the two report builders; the fit in `benchmarks/` |
+| II. Type safety | frozen Pydantic models for the flag part and for its report block (no `dict[str, Any]` in a domain model); `Literal` types for statuses and confirmation; mypy strict |
+| III. Tests | tests first per `tasks.md`; unit markers |
+| IV. Async-first | no I/O in the package code of this spec; `apply_flags` is a pure function over evidence already in memory |
+| V. Extensibility | no new port |
+| VI. Simplicity | no new option, no gate change, no fitted table; the guard indicator and the `disabled` status were dropped because nothing produced them |
+
+No violations.
+
 ## Modules by path
 
 Line counts below were read at `ea2d349c` and are descriptions; `develop` has moved since, and

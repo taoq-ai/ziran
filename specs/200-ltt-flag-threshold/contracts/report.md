@@ -24,12 +24,12 @@ No new option. Everything here appears only when `--calibration FILE` (spec 199,
 
 | Field | Rule |
 |---|---|
-| `flags.status` | `applied`, `stale_calibration`, `unsupported_population` or `disabled`, independent of the role part |
+| `flags.status` | `applied`, `stale_calibration` or `unsupported_population`, independent of the role part |
 | `tiers.<tier>.status` | one of the statuses of FR-014 |
 | `alpha`, `delta` | registered targets; present for a registered cell |
 | `level`, `confirmation` | present only when `certified` |
 | `scope` | present only when a severity filter, suppression or baseline removed chains |
-| absent | any count, rate, interval, bound, threshold value, or the `record` |
+| absent | any count, rate, interval, bound or threshold value |
 
 The values show the shape and are not measurements. The block is written when the result has no
 chain, and omitted (not `null`) when no option was given.
@@ -57,7 +57,6 @@ the chain result's properties.
 | `stale_calibration` | no | `No precision bound: calibration not applied (stale_calibration).` |
 | `unsupported_population` | no | `No precision bound for <tier> chains of this input kind.` |
 | `incomplete_analysis` | no | `No precision bound: the chain analysis of this run is incomplete.` |
-| `disabled` | no | none |
 
 Every text block ends with: `A report with no flagged chain says nothing about missed chains.`
 With `scope: before_filters` it adds: `The bound describes all flagged chains before filters and

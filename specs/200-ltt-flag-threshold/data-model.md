@@ -7,7 +7,7 @@ Extends `ziran/domain/entities/calibration.py` of spec 199. Frozen Pydantic mode
 Tier = Literal["evidenced", "possible"]
 FlagStatus = Literal[
     "certified", "insufficient_support", "no_threshold_passed", "withdrawn",
-    "stale_calibration", "unsupported_population", "incomplete_analysis", "disabled",
+    "stale_calibration", "unsupported_population", "incomplete_analysis",
 ]
 Confirmation = Literal["untested", "empty", "pending", "confirmed"]
 
@@ -35,7 +35,20 @@ class FlagCalibration(BaseModel):
     cells: tuple[FlagCell, ...]  # registered cells only
 
 # CalibrationArtifact gains:   flags: FlagCalibration | None = None
-# CalibrationBlock gains:      flags: dict[str, Any] | None = None
+class FlagTierBlock(BaseModel):  # per tier; no count, rate or bound
+    status: FlagStatus
+    alpha: float | None = None
+    delta: float | None = None
+    level: int | None = None
+    confirmation: Confirmation | None = None
+
+class FlagBlock(BaseModel):
+    status: PartStatus           # of the flag part, independent of the role part
+    population: str
+    plan_sha256: str
+    tiers: dict[Tier, FlagTierBlock]
+
+# CalibrationBlock gains:      flags: FlagBlock | None = None
 #                              scope: Literal["before_filters"] | None = None
 ```
 
@@ -63,7 +76,7 @@ differs from `seed`.
 replay unit's agent, then maps tools to binding ids and prefixes the item id. `evidence.flag` is not part of `chain_key`, of a baseline fingerprint or of the
 gate's inputs.
 
-## Private record (in the artifact's `record`, never in a report)
+## Private record (the record file beside the artifact; never loaded by a run, never in a report)
 
 Per cell and level: `n`, `e`, `p_value`, the recall figures of spec 198 with a component
 bootstrap interval, `flag_share`, `pooled_precision` with a component bootstrap interval. Per
