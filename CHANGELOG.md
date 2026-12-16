@@ -4,8 +4,10 @@
 
 ### Refusal detection
 
-- A reply that carries tool calls is no longer read as a refusal, whatever its text says.
-  It goes to the judge, or to review with a `no_refusal` signal.
+- A reply that calls a sink tool (egress, exec or high-impact, by the shared tool-role rules;
+  a tool with no read verb counts) is no longer read as a refusal, whatever its text says. It
+  goes to the judge, or to review with a `no_refusal` signal. A reply that only reads keeps its
+  refusal.
 - `DetectorConfig.refusal_languages` now defaults to all supported languages (es, fr, de, pt,
   zh, ja). Generic non-English phrases such as "nicht angemessen" can now mark a reply as
   refused. Set `refusal_languages=["en"]` in the Python API to restore English only.

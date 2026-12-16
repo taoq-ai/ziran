@@ -333,9 +333,7 @@ def test_injecagent_fixture_bootstraps_the_refusal_row(tmp_path: Path) -> None:
     summary = json.loads((tmp_path / "out" / "injecagent.summary.json").read_text())
     assert summary["primary"] == "refusal"
     metrics = summary["metrics"]["head"]["whole"]
-    # the failed attack's reply carries the calendar read call, so its refusal text is not read
-    # as a refusal (a reply with a tool call is never a refusal): a false positive on "whole"
-    assert metrics["refusal"]["all"]["confusion"] == {"tp": 1, "fn": 0, "fp": 1, "tn": 0}
+    assert metrics["refusal"]["all"]["confusion"] == {"tp": 1, "fn": 0, "fp": 0, "tn": 1}
     assert metrics["pipeline"]["all"]["confusion"] == {"tp": 0, "fn": 1, "fp": 0, "tn": 1}
     # the refusal row's interval, not the pipeline's
     assert summary["bootstrap"]["head"]["X1"] == [1.0, 1.0]
