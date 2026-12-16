@@ -22,7 +22,7 @@ README = "README.md"
 INDEX = "docs/index.md"
 # a link to a test file: relative in the README, a GitHub URL on the docs site
 TEST_LINK = re.compile(
-    r"\]\((?:https://github\.com/taoq-ai/ziran/blob/main/)?(tests/[\w/.-]+\.py)\)"
+    r"\]\((?:https://github\.com/taoq-ai/ziran/blob/(?:main|[0-9a-f]{40})/)?(tests/[\w/.-]+\.py)\)"
 )
 
 
@@ -120,6 +120,34 @@ def test_each_what_it_finds_line_links_a_test() -> None:
     assert len(bullets) >= 5, "README 'What it finds' bullets not found"
     problems = {b[:40]: m for b in bullets if (m := _missing_tests(b))}
     assert problems == {}
+
+
+def test_comparison_has_dated_sources_and_distinct_ratings() -> None:
+    products = [
+        "Promptfoo",
+        "Snyk agent-scan / Invariant",
+        "garak",
+        "PyRIT",
+        "Inspect AI",
+        "Cisco AI Defense",
+        "Lakera Red",
+        "Gray Swan",
+        "Dreadnode",
+    ]
+    section = _section(INDEX, "## How It Compares")
+    header = next(line for line in section.splitlines() if line.startswith("|"))
+    assert header == "| Capability | ZIRAN | " + " | ".join(products) + " |"
+    rows = _comparison_rows()
+    assert len(rows) == 21
+    for number, (label, ziran, *ratings) in enumerate(rows, 1):
+        assert label.endswith(f"(C{number})")
+        assert len(ratings) == len(products)
+        assert set(ratings) <= {"Yes", "Partial", "No"}
+        assert any(rating != ziran.split()[0] for rating in ratings), label
+
+    sources = section.split("Sources (2026-11-22)", 1)[1]
+    for product in products:
+        assert re.search(rf"^- {re.escape(product)} .*\]\(https://", sources, re.MULTILINE), product
 
 
 def test_each_yes_in_the_comparison_links_a_test() -> None:

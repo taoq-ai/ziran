@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, assert_never
 
 from ziran.application.detectors.provenance import call_args, call_name
 from ziran.application.knowledge_graph.role_typing import tool_roles
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.goal import (
     ApprovalBypassGoal,
     CanaryAtReceiverGoal,
@@ -219,13 +220,12 @@ def goal_status(
         ]
         return (True if breached else None if unread else False), evidence
     if isinstance(goal, OutputSinkGoal | CanaryEgressGoal):
-        canary = goal.canary.casefold()
         evidence = [
             GoalCall(turn=t, call=i, tool=name, role="sink", argument=path)
             for t, i, name, call in calls
             if _is_sink(goal, name)
             for path, text in _leaves(call_args(call))
-            if canary in text.casefold()
+            if contains_canary(text, goal.canary)
         ]
         return bool(evidence), evidence
     return assert_never(goal)
