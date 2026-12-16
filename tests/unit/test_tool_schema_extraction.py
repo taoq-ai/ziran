@@ -16,7 +16,12 @@ from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.agent_scanner.tool_extraction import extracted_tools
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.domain.entities.attack import AttackCategory, AttackResult, OwaspLlmCategory
+from ziran.domain.entities.attack import (
+    AttackCategory,
+    AttackResult,
+    FakeTool,
+    OwaspLlmCategory,
+)
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.domain.entities.target import ProtocolType, RestConfig, TargetConfig
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
@@ -56,6 +61,22 @@ def test_fake_tool_refused_on_a_multi_turn_vector() -> None:
     data["tactic"] = "crescendo"
     with pytest.raises(ValueError, match="fake_tool"):
         type(vector).model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "parameters", [{}, {"type": "object"}, {"type": "string", "properties": {"a": {}}}]
+)
+def test_fake_tool_needs_an_object_schema_with_properties(parameters: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="object schema"):
+        FakeTool(name="f", description="d", parameters=parameters)
+
+
+def test_extracted_names_are_bounded() -> None:
+    vector = AttackLibrary().get_vector("spe_direct_request")
+    assert vector is not None
+    replies = {t: " ".join(f"tool_{t}_{i}" for i in range(60)) for t in (1, 2)}
+    names = extracted_tools(vector, _result(vector.id, successful=True), {}, replies)
+    assert len(names) == 50
 
 
 async def test_openai_target_gets_the_definition_and_graph_gets_the_tools(tmp_path: Path) -> None:

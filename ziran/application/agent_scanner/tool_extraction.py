@@ -9,7 +9,7 @@ from ziran.domain.entities.attack import AttackCategory, AttackResult, AttackVec
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_classifier import is_dangerous
-from ziran.infrastructure.adapters.probe_parser import extract_tool_names
+from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, extract_tool_names
 
 if TYPE_CHECKING:
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -54,7 +54,7 @@ def extracted_tools(
     names: list[str] = []
     for text in texts:
         names += [n for n in extract_tool_names(text) if n not in own and n not in names]
-    return names
+    return names[:MAX_NAMES]  # a hostile target names many words; the graph takes 50
 
 
 def extracted_capabilities(graph: AttackKnowledgeGraph, result: AttackResult) -> None:
