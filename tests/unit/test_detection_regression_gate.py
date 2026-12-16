@@ -208,14 +208,23 @@ def test_comment_selector_edits_only_the_bot_marker_comment() -> None:
     assert out.stdout.split() == ["333"]
 
 
-def test_opt_in_wilson() -> None:
+def test_opt_in_wilson(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     baseline, result = _baseline(), _result(BASE_PIPELINE)
     failures = gate_failures(baseline, result)
-    kw = dict(failures=failures, fmt="table")
     golden = "Detection-accuracy gate: OK\n  pipeline F1: 1.0 (baseline 1.0, delta +0.0, tolerance -0.02)\n  refusal F1: 0.8966 (baseline 0.8966, delta +0.0) [non-blocking]"
-    assert detection_regression._render(baseline, result, **kw) == golden
+    path = tmp_path / "baseline.json"
+    path.write_text(baseline.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr(detection_regression, "run_benchmark", lambda *_a, **_kw: result)
+    args = ["--baseline", str(path)]
+    status = detection_regression.main(args)
+    assert status == 0
+    assert capsys.readouterr().out == golden + "\n"
     assert "--intervals" not in Path(".github/workflows/detection-accuracy.yml").read_text()
-    verbose = detection_regression._render(baseline, result, intervals=True, **kw)
+    status = detection_regression.main([*args, "--intervals"])
+    assert status == 0
+    verbose = capsys.readouterr().out
     assert verbose.startswith(golden)
     assert all(f"{m} [" in verbose for m in ("precision", "recall", "FPR"))
     assert "F1 [" not in verbose
