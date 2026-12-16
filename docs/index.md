@@ -79,11 +79,11 @@ where only marketing claims were available. ZIRAN links to tests on develop at `
 | Production trace analysis (C11) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_analyze_traces_cli.py)) | Partial | Partial | No | Partial | Partial | No | No | Partial | No |
 | Supply chain checks (C12) | Yes ([registry](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_registry_watcher.py), [skills](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_claude_code_skills.py), [CVEs](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_skill_cve.py)) | Partial | Yes | Partial | Partial | No | Yes | Partial | No | Partial |
 | CI gates, SARIF and baselines (C13) | Yes ([gate](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_ci_sarif_gate.py), [baseline](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_claude_code_baseline.py)) | Yes | Partial | Partial | No | No | Yes | Yes | No | Partial |
-| Export findings as runtime policies (C14) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_export_policy_cli.py)) | Yes | No | No | No | No | Partial | Yes | Partial | No |
+| Export findings as runtime policies (C14) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/integration/test_export_policy_cli.py)) | No | No | No | No | No | Partial | Yes | Partial | No |
 | Published, reproducible detection accuracy (C15) | Partial ([synthetic cases](reference/benchmarks/detection-accuracy.md)) | No | Partial | Partial | Partial | No | Partial | Partial | Partial | Partial |
 | Compliance mappings (C16) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_compliance_reports.py)) | Yes | No | Yes | No | No | Yes | Partial | No | Yes |
-| Fully local runs (C17) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_langgraph_adapter.py)) | Yes | Partial | Yes | Yes | Yes | Partial | No | Yes | Yes |
-| Runtime protection (C18) | No | Yes | Yes | No | No | No | Yes | Yes | Yes | No |
+| Fully local runs (C17) | Yes ([test](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_langgraph_adapter.py)) | Partial | Partial | Yes | Yes | Yes | Partial | No | Yes | Yes |
+| Runtime protection (C18) | No | No | Yes | No | No | No | Yes | Yes | Yes | No |
 | Human red team services (C19) | No | No | No | No | No | No | No | Yes | Yes | No |
 | Encoding methods and attack breadth (C20) | Yes (12) ([encodings](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_encoding.py), [library](https://github.com/taoq-ai/ziran/blob/6496e20fbe0a27b437c20d412dfa55577e39eb20/tests/unit/test_attack_library.py)) | Yes | Partial | Yes | Yes | No | Yes | Partial | Partial | Yes |
 | Dashboard and reports (C21) | Partial (reports) | Yes | Yes | Partial | Partial | Yes | Yes | Yes | Yes | Yes |
@@ -94,7 +94,7 @@ Read each column against the same numbered capability in the
 [#534 matrix and source notes](https://github.com/taoq-ai/ziran/issues/534).
 Inspect AI was checked separately against its documentation on the same date.
 
-- Promptfoo ([red teaming](https://www.promptfoo.dev/docs/red-team/), [traces](https://www.promptfoo.dev/docs/tracing/), [MCP tests](https://www.promptfoo.dev/docs/red-team/mcp-security-testing/))
+- Promptfoo ([red teaming](https://www.promptfoo.dev/docs/red-team/), [traces](https://www.promptfoo.dev/docs/tracing/), [MCP tests](https://www.promptfoo.dev/docs/red-team/mcp-security-testing/)). For C17, see [red-team configuration](https://www.promptfoo.dev/docs/red-team/configuration/#remote-generation) and [remote generation](https://www.promptfoo.dev/docs/red-team/troubleshooting/remote-generation/) (read 2026-12-16).
 - Snyk agent-scan / Invariant ([scanner](https://github.com/snyk/agent-scan), [issue codes](https://raw.githubusercontent.com/snyk/agent-scan/main/docs/issue-codes.md), [policies](https://github.com/invariantlabs-ai/invariant))
 - garak ([source](https://github.com/NVIDIA/garak), [agent probes](https://reference.garak.ai/en/latest/probes/agent_breaker.html))
 - PyRIT ([documentation](https://azure.github.io/PyRIT/), [source](https://github.com/Azure/PyRIT))
