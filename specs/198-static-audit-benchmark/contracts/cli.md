@@ -72,7 +72,7 @@ repository. It is one job for specs 198, 199 and 200, in this order:
    a retry with the same key reads the cached outcome and not the test data. Before any label
    is read, the job computes two label-free digests: the rows digest (scoring rows and flag
    levels on the test components) and the roles digest (final resolved roles of every binding
-   of the test role panel). For this data version and plan, an unchanged rows digest carries
+   of the test role panel). For this data version and the part's own plan section, an unchanged rows digest carries
    the flag outcome over and an unchanged roles digest carries the role report over; no look is
    taken for a part that is carried. A changed digest takes its look on that part's reserve
    (one test split of flag components; one role panel of 150 provider-only components). With

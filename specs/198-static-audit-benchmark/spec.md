@@ -164,7 +164,8 @@ private splits and returns one status. Every look at the test split is written t
 - **FR-019** Pull requests are scored on dev only. A test component supports one confirmatory
   look per frozen experiment (code, role profile, flag level, target and sampling all frozen
   first). What makes two issuances the same experiment is fixed here: the same data version,
-  the same plan, and the same label-free outputs on the test split. Two digests are stored with
+  the same plan section for that part (`typing` for the role report, `flags` for the flag
+  outcome), and the same label-free outputs on the test split. Two digests are stored with
   the look, both computed from replay inputs and tool records alone, with no label read: the
   rows digest (the scoring rows and their flag levels on the test components) and the roles
   digest (the final resolved roles of every binding of the test role panel). A reissue after a

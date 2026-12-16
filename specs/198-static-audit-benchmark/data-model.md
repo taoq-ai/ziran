@@ -194,7 +194,8 @@ reaches step 5 of the release job, whether it reads test data or carries an outc
 
 | Field | Holds |
 |---|---|
-| `date`, `code_hash`, `data_version`, `plan_sha256` | when and for what the entry was written; the plan hashes of both sections |
+| `date`, `code_hash`, `data_version` | when and for what the entry was written |
+| `typing_plan_sha256`, `flags_plan_sha256` | the hash of each plan section, kept apart. A part is the same experiment only against its own section: roles against `typing`, flags against `flags`. Registering a flag cell inside a data version therefore changes the flag experiment and leaves the role report carried |
 | `pre_look_digest`, `issued_digest` | the frozen pre-look artifact and the artifact issued after the look |
 | `rows_digest` | the label-free digest of the scoring rows and flag levels on the test components (FR-019) |
 | `roles_digest` | the label-free digest of the final resolved roles of every binding of the test role panel |

@@ -16,6 +16,19 @@ rows, summaries, gate) with its own command line, and one public workflow. The h
 **Testing**: pytest unit tests on constructed and dev items; no private data in any test
 **Constraints**: no numeric library; no rate in a CI log while G-12 stands
 
+## Constitution check
+
+| Principle | How the plan meets it |
+|---|---|
+| I. Hexagonal | nothing under `ziran/` changes; the harness is outside the package and imports it inward only |
+| II. Type safety | frozen Pydantic models for items, labels, rows and the manifest; `Literal` types for every state; the harness is type-annotated. Raw graph state and tool records stay `dict[str, Any]` because they are serialised replay input validated by `import_state` and `ToolInventory`, not domain data |
+| III. Tests | every code task has a failing test first; unit markers; no private data in a test |
+| IV. Async-first | no network I/O; file reads happen in a script entry point |
+| V. Extensibility | no new adapter, vector or detector |
+| VI. Simplicity | no new dependency; one module per concern; no operator-facing feature beyond the issue |
+
+No violations.
+
 ## Modules by path
 
 The enforced guard (`tests/unit/application/test_scanner_size.py`) covers
