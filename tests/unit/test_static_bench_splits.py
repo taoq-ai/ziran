@@ -95,3 +95,15 @@ def test_reject_mismatched_frozen_links(tmp_path: Path) -> None:
     (tmp_path / "manifest.json").write_text(build_manifest(tmp_path).model_dump_json())
     with pytest.raises(ValueError):
         load(tmp_path, "dev")
+
+
+def test_linkage_bytes_are_frozen(tmp_path: Path) -> None:
+    linkage = tmp_path / "linkage.json"
+    linkage.write_bytes(b'{"canary":"x","components":{"x":"c"}}')
+    manifest = build_manifest(tmp_path)
+    (tmp_path / "manifest.json").write_text(manifest.model_dump_json())
+    verify(tmp_path, "dev")
+
+    linkage.write_bytes(linkage.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="manifest mismatch"):
+        verify(tmp_path, "dev")
