@@ -1,9 +1,10 @@
 import pytest
-from benchmarks.static.evaluate import universe, counts, ratios, cells
+
+from benchmarks.static.evaluate import cells, counts, ratios, universe
 from benchmarks.static.rows import scoring_rows
 from benchmarks.static.schema import Item
+from tests.unit.test_static_bench_rows import ChainAnalysis, chain
 from tests.unit.test_static_bench_schema import sample
-from tests.unit.test_static_bench_rows import chain, ChainAnalysis
 
 pytestmark = pytest.mark.unit
 

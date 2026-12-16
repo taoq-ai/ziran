@@ -1,4 +1,5 @@
 import pytest
+
 from benchmarks.intervals import summary
 
 pytestmark = pytest.mark.unit

@@ -60,7 +60,7 @@ def draw(frame: dict[str, Origin], seed: int, common: tuple[str, ...] = (), salt
         excluded.extend(k for k in (systems or members) if k not in picked)
     late = {k: v for k, v in frame.items() if k not in initial}
     joined = components(frame, common)
-    for k, o in sorted(late.items()):
+    for k in sorted(late):
         touched = [i for i in initial if joined[i] == joined[k]]
         if touched and any(splits[i] != "dev" for i in touched):
             quarantine.append(k)

@@ -114,9 +114,7 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   (`benchmarks/static/README.md`), the labelled dev fixtures for each mutant and the converted
   `benchmarks/ground_truth/agents` items (labelled under the rubric, `fixture` sampling), an
   empty `accepted_changes.json`, and a dev-only `manifest.json` and `linkage.json` (T014 green).
-## Out of this PR
-
-- [ ] T016 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T016
   Write `tests/unit/test_static_bench_gate.py`: each verdict of FR-028 on constructed
   tables, and the precedence (a lost positive in a run with a sparse cell is `blocked`, not
   `inconclusive`; a lost positive listed in `accepted_changes.json` passes); the heuristic is
@@ -125,15 +123,15 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   an unlisted evidenced row of a benign item and on an unfound, unlisted dev positive; the
   `--mutants` command itself, run on the dev fixtures in both modes, gives `blocked` or `fail`
   for each mutant, including the `curl` one.
-- [ ] T017 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T017
   Add `benchmarks/static/regression.py` (T016 green).
-- [ ] T017a (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T017a
   Write `tests/unit/test_static_bench_agreement.py` (FR-010): raw agreement, Cohen's
   kappa and prevalence against hand values per role and per policy; kappa is `undefined` when a
   rater shows no variation; derived chains are compared as set overlap with no kappa; the
   freeze check passes at 0.6 on every layer-1 role and layer-2 policy, fails below it and
   defers on an undefined cell. Then add `benchmarks/static/agreement.py`.
-- [ ] T017b (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T017b
   Write `tests/unit/test_static_bench_ledger.py` (FR-019): the rows digest is
   computed with the label files unreadable, is stable, and changes when one test row changes
   tier, level or identity, where the level is an opaque row field that this spec does not
@@ -148,6 +146,8 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   it gives `untested`; a component already in `components_read` or `reserve_read` is refused
   for a confirmatory look. Then add `benchmarks/static/ledger.py`. The roles digest is added
   and tested by spec 199, T016.
+## Out of this PR
+
 - [ ] T018 (built by plan item ZIRAN-STATIC-BENCH)
   Write `tests/unit/test_static_bench_main.py`: the exit codes of `contracts/cli.md`; an
   output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is

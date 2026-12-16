@@ -1,7 +1,10 @@
 from collections import Counter, defaultdict
 from typing import Any
+
 import networkx as nx
+
 from benchmarks.intervals import summary
+
 from .schema import Item, Projection, Resolved, identity, resolve
 
 Cell = tuple[str, str, str, str]

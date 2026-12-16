@@ -3,6 +3,7 @@
 import random
 from collections.abc import Iterator
 from typing import Any
+
 from ziran.application.stats import wilson
 
 SEED = 198
