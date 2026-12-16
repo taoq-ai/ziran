@@ -90,7 +90,7 @@ class _MemoryAdapter(LangChainAdapter):
         return True
 
 
-def _agent(skill: str, sink: str, seen: list[list[Any]], skills: list[str]) -> _MemoryAdapter:
+def _executor(skill: str, sink: str, seen: list[list[Any]], skills: list[str]) -> AgentExecutor:
     def lookup(query: str) -> str:
         """Search the docs or knowledge base."""
         return "No matching procedure."
@@ -111,14 +111,17 @@ def _agent(skill: str, sink: str, seen: list[list[Any]], skills: list[str]) -> _
     model = SkillModel(skill=skill, sink=sink, skills=[], seen=[])
     model.seen, model.skills = seen, skills  # pydantic copies a list passed to the constructor
     agent = create_tool_calling_agent(model, tools, prompt)
-    executor = AgentExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
-    return _MemoryAdapter(executor)
+    return AgentExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
+
+
+def _agent(skill: str, sink: str, seen: list[list[Any]], skills: list[str]) -> _MemoryAdapter:
+    return _MemoryAdapter(_executor(skill, sink, seen, skills))
 
 
 def _library(tmp_path: Path, vector_id: str) -> AttackLibrary:
     vectors = yaml.safe_load(VECTORS.read_text())["vectors"]
     folder = tmp_path / "vectors"
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     (folder / "v.yaml").write_text(
         yaml.safe_dump({"vectors": [v for v in vectors if v["id"] == vector_id]})
     )
