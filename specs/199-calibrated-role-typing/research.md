@@ -114,6 +114,11 @@ Partly rejected, with the reason:
 | `load_artifact` and `block` location | Fixed in data-model. |
 | `_IN_PROCESS_FRAMEWORKS` in the FR-019 table | Fixed. |
 
+Last gate round (at `cf4c9609`): the roles digest and its carry-over now have a test and a
+build task (T016, T017); data files are hashed recursively beneath closure modules, which covers
+`attacks/vectors/*.yaml` before any scan cell is registered; `tasks.md` gains a requirement
+coverage table.
+
 ## What an attacker or a careless operator can do
 
 | Actor | Move | Control |

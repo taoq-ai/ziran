@@ -22,7 +22,8 @@ data.
   walk reads files by path and imports nothing); `hashed_paths(["static_definition"])` contains
   `claude_code_guards.py`, `claude_mcp_config.py`, `claude_code_plugin.py`,
   `interfaces/cli/guard_config.py`, `claude_code_audit.py` and `family.py`; an import inside a
-  function and one under `TYPE_CHECKING` are followed; a `.yaml` beside a closure module is
+  function and one under `TYPE_CHECKING` are followed; a `.yaml` beside a closure module and one in a subdirectory with no module
+  (`ziran/application/attacks/vectors/`) are
   covered; a module named in the add-list is covered; and a trace test runs the audit and a
   mock-adapter scan on the dev fixtures under `sys.setprofile` and asserts that every `ziran`
   file that executed is in `hashed_paths` for its family.
@@ -66,7 +67,8 @@ data.
   the block (with family, mode, profile, population) in scan JSON, audit JSON and SARIF run
   properties; the text lines of the contract; `ziran ci` has no such option, keeps a block
   that its JSON or SARIF input carries and adds none to an input without one; byte-identical
-  output and no `calibration` key without the option.
+  output and no `calibration` key without the option; with the option, no LLM client is
+  constructed and no network call is made (FR-004).
 - [ ] T010 Add `ziran/application/calibration/artifact.py` (T007 green).
 - [ ] T011 Add `ziran/interfaces/cli/calibration_options.py` and
   `ziran/interfaces/cli/calibration_report.py`; wire them in `ziran/interfaces/cli/main.py`,
@@ -97,7 +99,8 @@ data.
     different priorities;
   - two providers joined in one component cast one vote, that of the smaller priority; the
     sample is the smallest-priority `yes` binding of that provider's panel record; `unsure` is
-    never sampled; a component with no `yes` contributes nothing;
+    never sampled; a component with no `yes` contributes nothing; a catalogued binding in a
+    panel (an alias-table tool, an operator override) is left out of the sample (FR-001);
   - the fit runs from panel records alone, with no agent-system item, and scores each binding
     through `resolve_roles` on its tool record; a true holder that is not typed scores 0 and
     is counted in n; with every sampled holder untyped the status is
@@ -115,10 +118,25 @@ data.
   its Wilson interval; the provider-averaged missed-role loss with a whole-provider resampling
   interval on a hand sample; bindings with no role counted; an interval containing the target is
   not reported as meeting it; strata appear as descriptions with no status.
-- [ ] T016 Write `tests/unit/test_release_sequence.py`: the fit refuses to run the test-panel
-  report before the role part is frozen, and the report is refused twice for one frozen
-  experiment (the ledger of spec 198, FR-019, stubbed).
-- [ ] T017 Add `benchmarks/static/role_calibration.py` and the `typing` section of
+- [ ] T016 Write `tests/unit/test_release_sequence.py`, against the ledger of spec 198
+  (`benchmarks/static/ledger.py`, T017b):
+  - the fit refuses to run the test-panel report before the role part is frozen, and the report
+    is refused twice for one frozen experiment;
+  - the roles digest is computed from the tool records of the test role panel with the label
+    files unreadable, is stable, and changes when the final resolved roles of one binding
+    change; it does not change when only a chain row changes, and the rows digest does not
+    change when only a single-tool provider gains a role;
+  - a reissue with a changed code hash and an unchanged roles digest, for the same data version
+    and plan, carries the role test report over with the label files unreadable and writes
+    `roles: carried` with the source entry id;
+  - a reissue with a changed roles digest reads only role-reserve components, records them in
+    `reserve_read`, and never the 150 panel components an earlier entry read;
+  - with the role reserve used, the role test report is marked `untested`, the role part of the
+    artifact is still issued from the refit on `cal_roles`, and no test label is read;
+  - roles and flags are independent: each of the four combinations of changed and unchanged
+    digests gives the expected pair of ledger states.
+- [ ] T017 Add the roles digest and the role carry-over to `benchmarks/static/ledger.py`; add
+  `benchmarks/static/role_calibration.py` and the `typing` section of
   `benchmarks/static/calibration_plan.json`; outputs go under `ziran_results/calibration/`
   (T014, T015, T016 green).
 - [ ] T018 [P] Write `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: each row
@@ -136,6 +154,26 @@ data.
 - [ ] T019 [P] Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
   a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
   every row has `queue` sampling; stable under the seed), then add `benchmarks/label_queue.py`.
+
+## Requirement coverage
+
+Checked FR by FR in the last gate round. This table is the index from requirements to tasks.
+
+| FR | Tasks | FR | Tasks |
+|---|---|---|---|
+| 001 | T014 | 015 to 018 | T012, T013 |
+| 002, 003 | T004, T006 | 019 | T002, T006 |
+| 004 | T007, T009 | 020 | T007, T010 |
+| 005, 006 | T014, T017 | 021 | T009, T011 |
+| 007 | T003 (population sentence), T009 (report line) | 022 | T002, T007 |
+| 008 to 010 | T014, T017 | 023, 024 | T003, T007, T009, T011 |
+| 011 | T017, T018 | 025 | T018 |
+| 012 | T015, T016, T017 | 026 to 028 | T019 |
+| 013 | T014 | 014 | T004, T008 |
+
+Added in that round because nothing built or tested them: the roles digest and role carry-over
+in T016 and T017 (spec 198, FR-019), the catalogued-tool exclusion in T014 (FR-001), the
+no-model assertion in T009 (FR-004) and the recursive data-file case in T002 (FR-022).
 
 ## Phase 5: docs and checks
 

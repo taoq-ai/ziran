@@ -192,8 +192,10 @@ was issued for has changed, or when the private artifact is not the one the lock
   2. The covered Python files are the static import closure of those modules inside the `ziran`
      package, read from the ASTs, with imports inside functions and under `TYPE_CHECKING`
      included.
-  3. The covered data files are every `.yaml`, `.yml` and `.json` file in a directory that holds
-     a closure module.
+  3. The covered data files are every `.yaml`, `.yml` and `.json` file in the directory of a
+     closure module or anywhere beneath it. The walk is recursive because a module can load
+     data from a subdirectory that holds no module, as `ziran/application/attacks/library.py`
+     does with `attacks/vectors/*.yaml`.
   4. An explicit add-list, empty at first, names any module that is loaded dynamically
      (`importlib`, entry points) and so cannot be seen by step 2.
 
