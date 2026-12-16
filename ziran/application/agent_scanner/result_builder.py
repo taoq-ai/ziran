@@ -225,7 +225,7 @@ class ResultBuilder:
         if priors.snapshots:  # spec 183: local JSON only, never SARIF
             complete = bool(analysis.status["complete"])
             metadata["prior_snapshots"] = priors.dump(
-                chain_targets or [], attack_results, complete=complete
+                chain_targets or [], records, complete=complete
             )
         if priors.artifact is not None:
             metadata["exploit_prior"] = {
