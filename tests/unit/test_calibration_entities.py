@@ -58,3 +58,9 @@ def test_invalid(key, value):
         part["roles"]["egress"][key] = value
     with pytest.raises(ValidationError):
         CalibrationArtifact.model_validate(raw)
+
+
+def test_valid_high_alpha():
+    raw = example()
+    raw["role_typing"]["roles"]["source"]["alpha"] = 0.95
+    assert CalibrationArtifact.model_validate(raw).role_typing.roles["source"].alpha == 0.95

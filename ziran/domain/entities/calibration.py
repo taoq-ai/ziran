@@ -38,6 +38,15 @@ class Scorer(Model):
     profile: str
     table: dict[Role, dict[str, Annotated[float, Field(ge=0, le=1)]]]
 
+    @model_validator(mode="after")
+    def check_weights(self) -> Self:
+        if self.profile == "rules":
+            for values in self.table.values():
+                for source, value in values.items():
+                    if (source == "unknown") != (value == 0):
+                        raise ValueError("Only unknown evidence must score zero")
+        return self
+
 
 class RoleCalibration(Model):
     population: str = Field(min_length=1)

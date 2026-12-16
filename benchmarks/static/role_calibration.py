@@ -159,27 +159,22 @@ def fit_roles(root: Path, plan: dict[str, Any]) -> tuple[RoleCalibration, dict[s
     if scorer.profile != "rules":
         raise ValueError("unsupported_profile")
     panels = validated(root, "cal_roles", seed)
-    scores = {
-        b.binding_id: role_scores(proofs(b), scorer.table)
-        for p in panels
-        for b in p.bindings
-        if eligible(b)
-    }
+    resolved = {b.binding_id: proofs(b) for p in panels for b in p.bindings if eligible(b)}
+    scores = {key: role_scores(items, scorer.table) for key, items in resolved.items()}
     entries = {}
     record = {}
     for role in ROLES:
-        trials = [
-            [scores[b.binding_id][role] for b in representatives(panels, role, seed, u)]
-            for u in (False, True)
-        ]
-        entry, sensitivity = [fit(t, **plan["roles"][role]) for t in trials]
-        values = trials[0]
-        misses = values.count(0)
+        holders = representatives(panels, role, seed)
+        possible = representatives(panels, role, seed, unsure=True)
+        target = plan["roles"][role]
+        entry = fit([scores[b.binding_id][role] for b in holders], **target)
+        sensitivity = fit([scores[b.binding_id][role] for b in possible], **target)
+        misses = sum(role not in resolved[b.binding_id] for b in holders)
         entries[role] = entry
         record[role] = dict(
-            n=len(values),
+            n=len(holders),
             misses=misses,
-            upper=upper(misses, len(values), entry.delta),
+            upper=upper(misses, len(holders), entry.delta),
             sensitivity=sensitivity.model_dump(),
             changed=entry.status != sensitivity.status,
         )

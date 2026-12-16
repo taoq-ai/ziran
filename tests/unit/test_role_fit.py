@@ -231,3 +231,50 @@ def test_drawn_panel_fits_with_frozen_ids(tmp_path, linked):
     _, record = rc.fit_roles(tmp_path, plan())
     assert record["source"]["n"] == 1
     assert provider == ("a" if linked else "p1")
+
+
+@pytest.mark.parametrize("source,value", [("name_verb", 0), ("unknown", 0.5)])
+def test_invalid_evidence_weight_before_labels(tmp_path, source, value):
+    freeze(tmp_path, {"cal_roles": [panel()]})
+    with pytest.raises(ValueError, match="evidence"):
+        rc.fit_roles(tmp_path, plan() | {"table": {"source": {source: value}}})
+
+
+def test_zero_score_can_still_be_typed(tmp_path, monkeypatch):
+    from ziran.domain.tool_summary import RoleEvidence
+
+    rows = [panel(str(i)) for i in range(72)]
+    freeze(tmp_path, {"cal_roles": rows})
+    unknown = RoleEvidence(role="source", source="unknown", detail="", confidence=0)
+    monkeypatch.setattr(rc, "proofs", lambda b: {"source": (unknown,)})
+    part, record = rc.fit_roles(tmp_path, plan() | {"table": {"source": {"unknown": 0}}})
+    assert part.roles["source"].status == "no_informative_threshold"
+    assert record["source"]["misses"] == 0
+    assert record["source"]["upper"] == pytest.approx(rc.upper(0, 72, 0.025))
+    assert rc.report(rows, part, 199)["roles"]["source"]["miss"] == 0
+
+
+def test_three_bindings_required(tmp_path):
+    freeze(tmp_path, {"cal_roles": [panel(tools=("read_book",), votes=("yes",))]})
+    with pytest.raises(ValueError, match="invalid provider panel"):
+        rc.fit_roles(tmp_path, plan())
+
+
+def test_reject_other_profiles(tmp_path):
+    freeze(tmp_path, {"cal_roles": [panel()]})
+    with pytest.raises(ValueError, match="unsupported_profile"):
+        rc.fit_roles(tmp_path, plan() | {"profile": "other"})
+
+
+def test_catalogued_bindings_never_scored(tmp_path, monkeypatch):
+    freeze(tmp_path, {"cal_roles": [panel(tools=("Read", "read_book", "Bash"))]})
+    seen = []
+    resolve = rc.proofs
+
+    def track(binding):
+        seen.append(binding.binding_id)
+        return resolve(binding)
+
+    monkeypatch.setattr(rc, "proofs", track)
+    rc.fit_roles(tmp_path, plan())
+    assert seen == ["panel:p:read_book"]

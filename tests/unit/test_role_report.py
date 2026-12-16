@@ -24,3 +24,12 @@ def test_report(tmp_path):
     assert not report([panel()], part, 199)["roles"]["source"]["meets_target"]
     with pytest.raises(ValueError):
         report(rows, None, 199)
+
+
+def test_upper_interval_below_target(tmp_path):
+    freeze(tmp_path, {"cal_roles": [panel()]})
+    part, _ = fit_roles(tmp_path, plan())
+    result = report([panel(str(i)) for i in range(80)], part, 199)
+    source = result["roles"]["source"]
+    assert source["interval"][1] < part.roles["source"].alpha
+    assert source["meets_target"]
