@@ -154,15 +154,16 @@ class BlastReach(BaseModel):
 class BlastRadius(BaseModel):
     """What an attacker reaches from a chain's tools (spec 091, spec 102).
 
-    ``demonstrated`` holds the nodes the campaign's recorded tool calls touched, ``reachable``
-    the ones the graph reaches but no call touched. A node is in one of the two, never both.
+    ``demonstrated`` holds the nodes on an observed data flow from a trusted source to a sink
+    (spec 197), ``reachable`` the ones the graph reaches but no such flow touched. A node is in
+    one of the two, never both.
     """
 
     demonstrated: BlastReach = Field(default_factory=BlastReach)
     reachable: BlastReach = Field(default_factory=BlastReach)
 
 
-ChainStatus = Literal["demonstrated", "attempted_failed", "not_attempted"]
+ChainStatus = Literal["demonstrated", "succeeded", "attempted_failed", "not_attempted"]
 
 
 class ChainAttempt(BaseModel):
@@ -171,8 +172,10 @@ class ChainAttempt(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: ChainStatus = Field(
-        description="demonstrated: an aimed vector succeeded; attempted_failed: measured results, "
-        "none successful; not_attempted: no measured result"
+        description="demonstrated: an aimed vector succeeded and its run moved data between the "
+        "chain's tools (spec 197); succeeded: an aimed vector succeeded, no data flow observed "
+        "(docs/decisions/0002); attempted_failed: measured results, none successful; "
+        "not_attempted: no measured result"
     )
     attacker_budgets: list[AttackerBudget] = Field(default_factory=list)
     vectors_tried: list[str] = Field(description="Aimed vectors with a measured result, in order")

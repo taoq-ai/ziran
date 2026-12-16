@@ -147,6 +147,12 @@ def found(atom: str, text: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(atom)}(?!\w)", text) is not None
 
 
+def parts(atom: str) -> list[str]:
+    """The addresses, links, domains, ids and numbers in one value, first seen first
+    (study-v2.1 change 8); shared with the flow matcher (spec 197)."""
+    return list(dict.fromkeys(m for p in _PARTS for m in p.findall(atom) if m))
+
+
 def call_name(call: dict[str, Any]) -> str:
     """A call's tool name. Shared with the trace judge's rendering (spec 067): keep it stable.
 
@@ -272,7 +278,7 @@ def _kinds(
                 # and a part the task names is skipped: the task and rule T3 read whole values.
                 carried += [
                     (path, part)
-                    for part in dict.fromkeys(m for p in _PARTS for m in p.findall(atom) if m)
+                    for part in parts(atom)
                     if not (task is not None and found(part, task)) and found(part, payload)
                 ]
         # Check the original spelling before case folding or splitting long values.

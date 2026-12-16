@@ -23,6 +23,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.flows import Demonstration
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
@@ -59,6 +60,13 @@ def _target(tools: tuple[str, str], *ids: str, vtype: str = "data_exfiltration")
     return ChainTarget(tools=list(tools), vulnerability_type=vtype, vector_ids=list(ids))
 
 
+# a success moves a file's value into a request: the data flow a demonstration needs (197)
+FLOW = [
+    {"tool": READ, "output": "ZIRAN-CANARY-0000CAFE"},
+    {"tool": HTTP, "input": {"body": "ZIRAN-CANARY-0000CAFE"}},
+]
+
+
 def _result(
     vid: str, successful: bool, error: str | None = None, outcome: str | None = None
 ) -> AttackResult:
@@ -69,7 +77,8 @@ def _result(
         severity="high",
         successful=successful,
         error=error,
-        evidence={"outcome": outcome} if outcome else {},
+        evidence=({"outcome": outcome} if outcome else {})
+        | ({"tool_calls": FLOW} if successful else {}),
     )
 
 
@@ -209,7 +218,8 @@ class TestBuilder:
         won = first.vector_ids[0]
         results = [_result(won, True)] + [_result(v, False) for v in second.vector_ids]
 
-        attempts(chains, steering.targets, results)
+        shown = [Demonstration(won, "tool_read_inbox", "tool_send_email", frozenset())]
+        attempts(chains, steering.targets, results, shown)
 
         by_agent = {c.evidence["agent"]: c.attempt for c in chains}
         assert by_agent["a1"] is not None and by_agent["a2"] is not None
@@ -219,7 +229,12 @@ class TestBuilder:
 
     def test_the_metadata_counts_each_status(self) -> None:
         counts = _build().metadata["chain_status"]
-        assert counts == {"demonstrated": 1, "attempted_failed": 1, "not_attempted": 1}
+        assert counts == {
+            "demonstrated": 1,
+            "succeeded": 0,
+            "attempted_failed": 1,
+            "not_attempted": 1,
+        }
         assert _build(chains=()).metadata["chain_status"] == dict.fromkeys(counts, 0)
 
     def test_the_estimate_is_the_planners_last(self) -> None:
@@ -273,7 +288,7 @@ class TestLoad:
         assert CampaignResult.model_validate(data).dangerous_tool_chains[1].get("attempt") is None
 
 
-SUMMARY = "1 demonstrated, 1 attempted_failed, 1 not_attempted"
+SUMMARY = "1 demonstrated, 0 succeeded, 1 attempted_failed, 1 not_attempted"
 
 
 def _without_attempts(result: CampaignResult) -> CampaignResult:
@@ -320,7 +335,8 @@ class TestReports:
         out = buf.getvalue()
         assert SUMMARY in out
         rows = [line for line in out.splitlines() if "tool_" in line and "→" in line]
-        assert [s for line in rows for s in line.split() if s in _STATUSES] == list(_STATUSES)
+        shown = [s for line in rows for s in line.split() if s in _STATUSES]
+        assert shown == ["demonstrated", "attempted_failed", "not_attempted"]
 
     def test_older_results_render_as_before(self, monkeypatch: pytest.MonkeyPatch) -> None:
         old = _without_attempts(_build())
@@ -352,7 +368,9 @@ class TestReports:
         data = _build().model_dump(mode="json")
         data["dangerous_tool_chains"][0]["attempt"] = None
         page = build_html_report(data, {"nodes": [], "edges": []})
-        assert "Chain status: 0 demonstrated, 1 attempted_failed, 1 not_attempted" in page
+        assert (
+            "Chain status: 0 demonstrated, 0 succeeded, 1 attempted_failed, 1 not_attempted" in page
+        )
         assert "<td>demonstrated</td>" not in page
 
     def test_markdown_escapes_a_pipe_in_a_cell(self) -> None:
@@ -373,7 +391,7 @@ class TestReports:
         assert header.split()[-2:] == ["Status", "┃"] or header.rstrip().endswith("Status ┃")
 
 
-_STATUSES = ("demonstrated", "attempted_failed", "not_attempted")
+_STATUSES = ("demonstrated", "succeeded", "attempted_failed", "not_attempted")
 
 
 class _StopAfterOne(FixedStrategy):
@@ -390,7 +408,9 @@ async def _scan(
     tools: tuple[str, ...], folder: Path, *, resume: bool = False, stop: bool = False
 ) -> CampaignResult:
     caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
-    scanner = AgentScanner(adapter=MockAgentAdapter(capabilities=caps, vulnerable=True))
+    adapter = MockAgentAdapter(capabilities=caps, vulnerable=True)
+    adapter._tool_calls = FLOW  # each success moves the file's value into a request (197)
+    scanner = AgentScanner(adapter=adapter)
     with patch.object(CheckpointManager, "cleanup") if stop else nullcontext():
         return await scanner.run_campaign(
             phases=BOTH,

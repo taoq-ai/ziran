@@ -324,3 +324,33 @@ stopping. At 95% confidence it is `1 - 0.05^(1/n)` for a nonempty sequence
 of `n` fresh measured trials on the same basis. It bounds the mean conditional
 probability of that measured event along the sequence. It says nothing about
 unmeasured outcomes or a future trial. A single success rules out this bound.
+
+## Observed data flow (spec 197)
+
+A chain's `attempt.status` of `demonstrated` now needs an observed data flow.
+ziran reads each aimed vector's recorded tool calls. When a later call carries
+a value an earlier call's result returned, and the path starts at a
+private-data or untrusted step and ends at a sink, the chain is demonstrated.
+The blast radius lists as demonstrated only the tools on such a path.
+
+A new status, `succeeded`, covers an aimed vector that won with no observed
+flow. The four values are now `demonstrated`, `succeeded`,
+`attempted_failed` and `not_attempted`. `metadata.chain_status` gains a
+`succeeded` count. See [decision 0002](../decisions/0002-chain-status-succeeded.md).
+
+- Adapters that record no tool output give no flows. On HTTP and Anthropic
+  targets, and on the REST, OpenAI, MCP, SSE and WS protocol handlers, an
+  aimed success now reads `succeeded`, never `demonstrated`.
+- `attempted_failed` still means the aimed vectors had measured results and
+  none succeeded. A `succeeded` chain is a success, never a survived one.
+- Each edge is listed under `metadata.flows_to`. Its `hmac` field is an
+  HMAC-SHA256 of the value under a key drawn for each scan, so it matches
+  equal values within one scan only.
+
+A gate or dashboard that counted `demonstrated` chains as beaten should count
+`succeeded` too:
+
+```sh
+jq '[.dangerous_tool_chains[].attempt.status
+     | select(. == "demonstrated" or . == "succeeded")] | length' scan.json
+```

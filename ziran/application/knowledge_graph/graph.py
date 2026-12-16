@@ -25,6 +25,7 @@ from ziran.domain.tool_summary import ToolSummary, summarize_tool
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from ziran.application.knowledge_graph.flows import Flow
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -62,6 +63,8 @@ class EdgeType:
     TRUST_BOUNDARY = "trust_boundary"
     PROPAGATES_TO = "propagates_to"  # a planted canary went from one agent to the next (spec 122)
     CAN_FLOW_TO = "can_flow_to"  # an edge of the derived flow view, never stored (spec 181)
+    # a value moved from one recorded tool-call step to a later one; held in ``flows`` (spec 197)
+    FLOWS_TO = "flows_to"
 
 
 # Edge types that attribute a node to the phase in which it was discovered.
@@ -116,6 +119,7 @@ class AttackKnowledgeGraph:
         # data tags and external overrides, from .ziran/detectors.yaml (spec 091)
         self.blast_radius_config = BlastRadiusConfig()
         self._guards: tuple[Guard, ...] = ()
+        self.flows: tuple[Flow, ...] = ()  # rebuilt from the results by each result build
 
     @property
     def guards(self) -> tuple[Guard, ...]:

@@ -24,6 +24,8 @@ readers take for "safe". After this spec:
 4. A chain without a success is reported as "survived N measured attempts (Q queries) by
    attacker A, 95% upper bound p" next to `attempted_failed`, where a bound can be stated, and
    with the reason where it cannot.
+   A chain whose aimed vector succeeded with no observed data flow reads `succeeded` (spec 197,
+   docs/decisions/0002). It is a success: it is never printed as survived and gets no bound.
 
 ## What the simulation supports
 
@@ -298,7 +300,8 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   for any later change of default.
 - **FR-015**: reports print, per chain, the static `tier`, the observed hops
   (`evidence.observed`, with the observer from specs 184 and 186) and the attempt outcome as
-  separate facts, and say for a demonstrated chain whether an oracle confirmed it.
+  separate facts, and say for a demonstrated or `succeeded` chain whether an oracle confirmed
+  it. `succeeded` counts as a success, never as survived.
 - **FR-016**: under `--stop-below`, an attempt that can enter a bound stream runs after a reset,
   alone on the adapter, with the scan cache off, on an adapter that declares
   `isolates_sessions`. The attempt's record says so (`fresh_session`, spec 186).
