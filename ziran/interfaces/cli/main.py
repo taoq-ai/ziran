@@ -21,6 +21,8 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
+from ziran.application.agent_scanner.marker_replay import describe as describe_replay
+from ziran.application.agent_scanner.marker_replay import public as public_replay
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
@@ -1863,6 +1865,7 @@ def audit(
         report.tool_inventories.extend(cc.tool_inventories)
         report.chain_analysis = cc.chain_analysis
         report.chain_assumptions = cc.chain_assumptions
+        report.denied_tools = cc.denied_tools
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1942,7 +1945,9 @@ def audit(
             Path(sarif_path).write_text(
                 json.dumps(
                     generate_audit_sarif(
-                        report.findings + report.possible_findings, report.chain_analysis
+                        report.findings + report.possible_findings,
+                        report.chain_analysis,
+                        report.denied_tools,
                     ),
                     indent=2,
                 )
@@ -1979,6 +1984,8 @@ def audit(
                 }
             if f.atlas:
                 row["atlas"] = list(f.atlas)
+            if f.replay is not None:
+                row["replay"] = public_replay(f.replay)
             (possible_rows if f.tier == "possible" else rows).append(row)
         doc: dict[str, Any] = {
             "files_analyzed": report.files_analyzed,
@@ -1991,6 +1998,8 @@ def audit(
             doc["chain_analysis"] = report.chain_analysis
         if report.chain_assumptions:
             doc["chain_assumptions"] = report.chain_assumptions
+        if report.denied_tools:
+            doc["denied_tools"] = report.denied_tools
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -2033,6 +2042,16 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     for warning in report.warnings:
         console.print(term(warning))
     _display_assumptions(getattr(report, "chain_assumptions", []))
+    if denied := getattr(report, "denied_tools", []):
+        console.print(
+            term(
+                "Denied tools: "
+                + ", ".join(
+                    f"{d['agent']} {d['tool']} ({d['guard_kind']} #{d['guard_index']})"
+                    for d in denied
+                )
+            )
+        )
     if not report.findings and not report.possible_findings:
         console.print(
             Panel(
@@ -2084,6 +2103,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             message += "\nGuards: " + ", ".join(
                 f"{g.kind} ({g.rule or g.source})" for g in f.guards
             )
+        if f.replay is not None:
+            message += "\n" + describe_replay(f.replay)
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",

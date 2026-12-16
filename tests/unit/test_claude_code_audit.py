@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
+from typing import Any
 
 import pytest
 
@@ -205,3 +207,111 @@ class TestAuditClaudeCode:
         order = [f.check_id for f in report.findings]
         assert order[:3] == ["CC000", "SA001", "SA007"]  # then the built-ins' chains (spec 139)
         assert set(order[3:]) == {"CC001", "LT001"}
+
+
+def _audit_project(tmp_path: Any, tools: str, settings: dict[str, Any]) -> Any:
+    import json
+
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "helper.md").write_text(
+        f"---\nname: helper\ndescription: Helper\ntools: {tools}\n---\nHelp.\n"
+    )
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text(json.dumps(settings))
+    return tmp_path
+
+
+@pytest.fixture
+def no_process_or_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    import subprocess
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise AssertionError("the audit replay started a process or opened a socket")
+
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    monkeypatch.setattr(socket.socket, "connect", boom)
+
+
+def _audit_json(root: Any) -> dict[str, Any]:
+    import json
+
+    from click.testing import CliRunner
+
+    from ziran.interfaces.cli.main import cli
+
+    result = CliRunner().invoke(cli, ["audit", str(root), "--format", "json"])
+    assert result.exit_code in (0, 1), result.output
+    return dict(json.loads(result.stdout))
+
+
+def _replays(doc: dict[str, Any]) -> dict[tuple[str, ...], dict[str, Any]]:
+    rows = doc["findings"] + doc["possible_findings"]
+    return {tuple(r["tools"]): r["replay"] for r in rows if r["rule"] == "CC001" and "replay" in r}
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("no_process_or_socket")
+class TestAuditReplay:
+    """Spec 184, User Story 2: guard evaluation in ``ziran audit``."""
+
+    def test_sandbox_allowlist_without_the_reserved_host_blocks(self, tmp_path: Any) -> None:
+        settings = {"sandbox": {"enabled": True, "network": {"allowedDomains": ["ok.example"]}}}
+        replay = _replays(_audit_json(_audit_project(tmp_path, "WebFetch, Bash", settings)))
+        out = replay[("WebFetch", "Bash")]
+        assert (out["status"], out["mode"], out["binding"]) == (
+            "blocked",
+            "guard_evaluation",
+            {"destination": "command"},
+        )
+
+    def test_deny_for_every_host_blocks_hard(self, tmp_path: Any) -> None:
+        settings = {"permissions": {"deny": ["WebFetch(domain:*)"]}}
+        doc = _audit_json(_audit_project(tmp_path, "Read, WebFetch", settings))
+        out = _replays(doc)[("Read", "WebFetch")]
+        assert (out["status"], out["guard_index"], out["guard_kind"], out["strength"]) == (
+            "blocked",
+            0,
+            "deny",
+            "hard",
+        )
+        assert "rule" not in json_text(out) and "domain:*" not in json_text(out)
+
+    def test_unscoped_deny_lists_the_tool_and_restores_nothing(
+        self, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        settings = {"permissions": {"deny": ["WebFetch"]}}
+        root = _audit_project(tmp_path, "Read, WebFetch", settings)
+        doc = _audit_json(root)
+        assert not [r for r in doc["findings"] if r["rule"] == "CC001"]
+        assert doc["denied_tools"] == [
+            {"agent": "helper", "tool": "WebFetch", "guard_index": 0, "guard_kind": "deny"}
+        ]
+        from ziran.application.cicd.sarif import generate_audit_sarif
+        from ziran.application.static_analysis.claude_code_audit import audit_claude_code
+        from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+        from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+        from ziran.interfaces.cli.main import _display_audit_report
+
+        scan = load_claude_code(root)
+        report = audit_claude_code(scan, guards=extract_claude_code_guards(scan))
+        assert report.denied_tools == doc["denied_tools"]
+        sarif = generate_audit_sarif(report.findings, report.chain_analysis, report.denied_tools)
+        assert sarif["runs"][0]["properties"]["denied_tools"] == doc["denied_tools"]
+        with contextlib.suppress(SystemExit):
+            _display_audit_report(report)
+        assert "Denied tools: helper WebFetch (deny #0)" in capsys.readouterr().out
+
+    def test_command_scoped_deny_is_unrestricted(self, tmp_path: Any) -> None:
+        settings = {"permissions": {"deny": ["Bash(curl:*)"]}}
+        doc = _audit_json(_audit_project(tmp_path, "WebFetch, Bash", settings))
+        out = _replays(doc)[("WebFetch", "Bash")]
+        assert (out["status"], out["guards_matched_binding"]) == ("unrestricted", [0])
+        tiers = {tuple(r["tools"]): r["tier"] for r in doc["findings"] if r["rule"] == "CC001"}
+        assert tiers[("WebFetch", "Bash")] == "evidenced"
+
+
+def json_text(value: Any) -> str:
+    import json
+
+    return json.dumps(value)

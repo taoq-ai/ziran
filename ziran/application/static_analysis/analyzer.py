@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from ziran.domain.entities.capability import Tier
+    from ziran.domain.entities.capability import ReplayOutcome, Tier
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -73,6 +73,7 @@ class StaticFinding:
     vulnerability_type: str | None = None
     evidence: Mapping[str, Any] = field(default_factory=dict)
     atlas: tuple[str, ...] = ()  # MITRE ATLAS technique ids (Agent Skills rows, spec 125)
+    replay: ReplayOutcome | None = None  # spec 184: guard evaluation of a chain finding
 
 
 @dataclass
@@ -95,6 +96,8 @@ class AnalysisReport:
     )
     # spec 182: host-side facts that made a use safe, each with its own provenance
     chain_assumptions: list[dict[str, Any]] = field(default_factory=list)
+    # spec 184: tools a proven deny removed before chains were built, by guard index and kind
+    denied_tools: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def critical_count(self) -> int:
