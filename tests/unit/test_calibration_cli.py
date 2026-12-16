@@ -70,7 +70,8 @@ def test_defaults(runner):
         result.output_bytes
         == b'{\n  "files_analyzed": 1,\n  "findings": [],\n  "possible_findings": []\n}\n'
     )
-    assert scan(runner).exit_code == 0
+    result = scan(runner)
+    assert result.exit_code == 0
     data = Path("out/test_campaign_001_report.json").read_bytes()
     assert b'"calibration"' not in data
     assert (
@@ -95,7 +96,8 @@ def test_invalid_before_adapter(runner):
         )
         assert result.exit_code == 2 and "No such option" not in result.output
         loader.assert_not_called()
-    assert "--calibration" not in runner.invoke(main.cli, ["ci", "--help"]).output
+    help_result = runner.invoke(main.cli, ["ci", "--help"])
+    assert "--calibration" not in help_result.output
 
 
 def test_audit(runner):
@@ -108,10 +110,10 @@ def test_audit(runner):
     assert info["family"] == "static_definition" and info["typed"]
     result = runner.invoke(main.cli, args)
     for phrase in (
-        "at least 95%",
+        "Role typing (egress): a true holder is typed egress at least 95%",
         "confidence 97.5%",
-        "no informative threshold certified",
-        "too few calibration providers",
+        "Role typing (source): no informative threshold certified.",
+        "Role typing (exec): no miss rate stated (too few calibration providers).",
         "Tools written to evade typing are not covered.",
     ):
         assert phrase in result.output
@@ -158,11 +160,15 @@ def test_report_only_difference(runner, typed):
     artifact()
     flags = ["--typed-chains"] if typed else []
     path = Path("out/test_campaign_001_report.json")
-    assert scan(runner, *flags).exit_code == 0
+    before = scan(runner, *flags)
+    assert before.exit_code == 0
     expected = json.loads(path.read_bytes())
-    assert scan(runner, *flags, "--calibration", "art").exit_code == 0
+    after = scan(runner, *flags, "--calibration", "art")
+    assert after.exit_code == 0
     actual = json.loads(path.read_bytes())
-    assert actual.pop("calibration")["typed"] is typed and actual == expected
+    info = actual.pop("calibration")
+    assert info["typed"] is typed
+    assert actual == expected
     for target, mixed in (("agent.py", True), ("project", False), ("project", True)):
         if target == "project" and mixed:
             Path("project/sample.py").write_text("pass\n")
@@ -174,3 +180,21 @@ def test_report_only_difference(runner, typed):
         info = actual.pop("calibration")
         assert info["role_typing"]["status"] == ("unsupported_population" if mixed else "applied")
         assert actual == json.loads(before.stdout)
+
+
+@pytest.mark.parametrize("layout", ["bundled", "outside", "single"])
+def test_skill_python_is_mixed(runner, layout):
+    artifact()
+    root = Path("skills/sample")
+    root.mkdir(parents=True)
+    skill = root / "SKILL.md"
+    skill.write_text("---\nname: sample\ndescription: example\n---\nRead.\n")
+    folder = Path("skills") if layout == "outside" else root / "scripts"
+    folder.mkdir(exist_ok=True)
+    (folder / "main.py").write_text("pass\n")
+    target = str(skill) if layout == "single" else "skills"
+    result = runner.invoke(main.cli, ["audit", target, "--format", "json", "--calibration", "art"])
+    doc = json.loads(result.stdout)
+    assert doc["files_analyzed"] == 2
+    assert doc["calibration"]["family"] is None
+    assert doc["calibration"]["role_typing"]["status"] == "unsupported_population"

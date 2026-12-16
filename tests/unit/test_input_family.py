@@ -133,3 +133,14 @@ def test_benchmark_item_routes_known_kinds():
         assert Item.model_validate(sample() | {"input_kind": kind}).family == expected
     with pytest.raises(ValueError):
         Item.model_validate(sample() | {"input_kind": "mcp_snapshot", "family": "black_box"})
+
+
+@pytest.mark.unit
+def test_client_file_is_not_a_probe():
+    from benchmarks.static.schema import Item
+    from tests.unit.test_static_bench_schema import sample
+
+    raw = sample() | {"input_kind": "client_file"}
+    assert Item.model_validate(raw).family is None
+    with pytest.raises(ValueError):
+        Item.model_validate(raw | {"family": "black_box"})

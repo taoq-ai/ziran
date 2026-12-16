@@ -242,7 +242,7 @@ class Item(Inputs):
     def route(cls, value: Family | None, info: ValidationInfo) -> Family | None:
         kind = info.data.get("input_kind")
         # A saved framework replay lacks the framework name. Keep its recorded family.
-        if kind in {"framework", "client_file"}:
+        if kind == "framework":
             return value
         family = input_family(
             definitions=kind == "claude_code", remote=kind in {"http_probe", "mcp_probe"}

@@ -1869,15 +1869,15 @@ def audit(
             ) from None
         click.echo(f"AI-BOM written to {aibom_path}", err=True)
 
+    bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
     if target.is_file() and scan.detected:
         report = AnalysisReport()
     elif target.is_file():
         report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
-        bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
-    kind = input_family(definitions=scan.detected, python=bool(report.files_analyzed))
+    kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
     report.calibration = calibration_cli.read(calibration, target, kind, typed_chains)
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
     operator = (
