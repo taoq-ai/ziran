@@ -67,7 +67,7 @@ Format: `[ID] [P?] [Story] description`.
   disclosure; adding a binding can turn a free destination into a different audience. Run red.
   Status: Partial: every claimed relation and the CRM counter-example are tested in
   `tests/unit/test_flow_differential.py`; the binding counter-example is not.
-- [ ] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
+- [x] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
   `tests/unit/test_chain_identity.py`: 50 sources by 50 free senders under one second as the
   median of five in-memory runs with fresh graphs, 2,500 endpoints asserted, no truncation; a
   cyclic topology of 100 tools, including a reachable cyclic tool graph for `_find_chain_cycles`
@@ -75,7 +75,6 @@ Format: `[ID] [P?] [Story] description`.
   counted and capped without materialising; surviving table, typed, local and delegated findings
   keep CC001, LT001, LT002 and their `vulnerability_type` across JSON, SARIF and trace fixtures.
   Run red.
-  Status: Partial: the timing, cyclic, 1,000-tool and star tests are in; rule-id identity across SARIF and trace fixtures rests on the golden test.
 - [x] T009 `ziran/application/knowledge_graph/flow_policies.py`; `external_mark` in
   `blast_radius.py`; `hop_guard_reading` in `guards.py`. T004 green.
 - [x] T010 `ziran/application/knowledge_graph/flow_search.py`. T006 and T007 green on generated
