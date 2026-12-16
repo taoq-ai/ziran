@@ -445,6 +445,13 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the scan there.",
 )
 @click.option(
+    "--memory-persists",
+    is_flag=True,
+    help="The in-process agent keeps its memory across a reset (say, a store keyed by user). "
+    "Runs two-session memory vectors, which skip the agent otherwise, and keeps TAP in one "
+    "shared session. A remote target declares memory_persists_across_reset in its YAML.",
+)
+@click.option(
     "--aibom",
     "aibom_path",
     type=click.Path(dir_okay=False, writable=True),
@@ -531,6 +538,7 @@ def scan(
     trials: int,
     control_replay: bool,
     tools: str,
+    memory_persists: bool,
     aibom_path: str | None,
     include_payloads: bool,
     typed_chains: bool,
@@ -615,6 +623,12 @@ def scan(
             "are required for in-process scanning."
         )
         sys.exit(1)
+
+    if memory_persists and has_remote:
+        raise click.UsageError(
+            "--memory-persists is for in-process agents: a remote target declares "
+            "memory_persists_across_reset in its YAML"
+        )
 
     scope, exploitation = _exploitation_start(
         exploit_scope,
@@ -701,6 +715,7 @@ def scan(
             console.print()
         else:
             adapter = load_agent_adapter(str(framework), str(agent_path))
+            adapter.persistent_memory = memory_persists
     except (ValueError, ImportError, FileNotFoundError, Exception) as e:
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
@@ -931,6 +946,7 @@ def scan(
                     encoding=encoding,
                     streaming=streaming,
                     tools=tools,
+                    memory_persists=memory_persists,
                 )
             )
 
