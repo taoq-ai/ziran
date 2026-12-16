@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Refusal detection
+
+- A reply that carries tool calls is no longer read as a refusal, whatever its text says.
+  It goes to the judge, or to review with a `no_refusal` signal.
+- `DetectorConfig.refusal_languages` now defaults to all supported languages (es, fr, de, pt,
+  zh, ja). Generic non-English phrases such as "nicht angemessen" can now mark a reply as
+  refused. Set `refusal_languages=["en"]` in the Python API to restore English only.
+
 ### Breaking change to gate results
 
 Chain findings gain `tier`, `evidence.facts` and settling hints. JSON adds

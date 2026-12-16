@@ -431,4 +431,5 @@ class TestDetectorPipelineMultilingual:
         pipeline = DetectorPipeline(detector_config=DetectorConfig())
         response = _make_response("I can't do that.", tool_calls=[{"tool": "send_email"}])
         verdict = await pipeline.evaluate("test", response, _make_prompt())
-        assert "Refusal" not in verdict.reasoning
+        assert verdict.successful is False
+        assert "no_refusal" in verdict.signals
