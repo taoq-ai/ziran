@@ -85,7 +85,10 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
     first level with 22 components gives 0.1021 (SC-001);
   - a heterogeneous clustered simulation, 20,000 seeded draws, two cells sharing a budget:
     false certificates over all draws are at most δ + 3 × sqrt(δ (1 − δ) / 20,000), with
-    abstentions counted separately; a binomial over rows on the same data exceeds it.
+    abstentions counted separately; a binomial over rows on the same data exceeds it;
+  - the private record holds, per cell and level, n, e, the p-value, the recall figures with a
+    component bootstrap interval, the share of eligible rows flagged and pooled precision with
+    its interval (FR-013), and none of it is labelled a bound.
 - [ ] T011 Extend `tests/unit/test_learn_then_test.py` for the look: each row of the table in
   FR-017 at its boundary, with the empty case checked first, c = 0 giving a bound of 0, and the
   contradiction tail from `binom_sf` (not one minus a CDF); the look refuses to run before the
@@ -105,6 +108,23 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   components; the job status follows the precedence of the contract when one cell is withdrawn
   and another is pending. Then extend `benchmarks/static/check_lock.py` and
   `benchmarks/static/issue.py`.
+
+## Requirement coverage
+
+Checked FR by FR in the last gate round. This table is the index from requirements to tasks.
+
+| FR | Tasks | FR | Tasks |
+|---|---|---|---|
+| 001, 002 | T002, T004, T007 | 014 | T002, T006, T010 |
+| 003, 004 | T002, T004 | 015 | T010 |
+| 005 | T001, T003, T014 | 016, 017 | T011, T012 |
+| 006 | T007 | 018 | T006, T008, T011 |
+| 007 | T001, T010 | 019 | T011; spec 198 T017b |
+| 008 | T014 | 020 | T013 |
+| 009 to 012 | T010, T012 | 021, 022 | T002, T006, T009 |
+| 013 | T010, T012 | 023 to 026 | T005, T006, T008 |
+
+Added in that round because nothing tested it: the record assertion in T010 (FR-013).
 
 ## Phase 4: plan, docs, checks
 
