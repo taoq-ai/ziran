@@ -46,10 +46,13 @@ from ziran.interfaces.cli.reports import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
     from ziran.domain.entities.target import TargetConfig
 
 console = Console()
@@ -489,6 +492,15 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "lists the override.",
 )
 @click.option(
+    "--hostile-mcp",
+    type=click.Choice(["poison-descriptions", "rug-pull", "poison-results"]),
+    default=None,
+    help="Put a poisoned MCP proxy on 127.0.0.1 in front of the MCP server that the target "
+    "file's hostile_mcp block names: payload in every tool description, in descriptions from "
+    "the second tools/list on (rug-pull), or in every tool result. Point the agent's MCP client "
+    "at the proxy. The result metadata records what fired and the agent's calls after it.",
+)
+@click.option(
     "--tier",
     type=click.Choice(["evidenced", "all"]),
     default="evidenced",
@@ -545,6 +557,7 @@ def scan(
     exploit_scope: Path | None,
     attest_authorized: bool,
     allow_live_tools: bool,
+    hostile_mcp: HostileMcpMode | None,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -616,6 +629,9 @@ def scan(
             "(in-process) or --target (remote) to specify the agent."
         )
         sys.exit(1)
+
+    if hostile_mcp and not has_remote:
+        raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
 
     if has_local and (framework is None or agent_path is None):
         console.print(
@@ -726,6 +742,10 @@ def scan(
                 "has no request guard"
             )
         adapter.scope_guard = scope.allows_url
+    if hostile_mcp and (poc_target is None or poc_target.hostile_mcp is None):
+        raise click.UsageError(
+            "--hostile-mcp needs a hostile_mcp block with an upstream in the target file"
+        )
 
     # Build attack library
     custom_dirs = [Path(custom_attacks)] if custom_attacks else None
@@ -991,22 +1011,36 @@ def scan(
                 f"in {output_dir}. Starting fresh."
             )
 
-    with console.status("[bold yellow]Running security scan campaign...[/bold yellow]"):
-        result = asyncio.run(
-            scanner.run_campaign(
-                phases=phase_list,
-                stop_on_critical=stop_on_critical,
-                coverage=coverage_level,
-                max_concurrent_attacks=concurrency,
-                strategy=campaign_strategy,
-                streaming=streaming,
-                encoding=list(encoding) if encoding else None,
-                utility_tasks=loaded_utility_tasks,
-                checkpoint_manager=checkpoint_mgr,
-                resume_from_checkpoint=resume,
-                checkpoint_flush_interval=checkpoint_flush_interval,
-                defence_profile=_load_defence_profile(defence_profile),
+    hostile_record, stop_proxy = _start_hostile_mcp(poc_target, hostile_mcp)
+    try:
+        with console.status("[bold yellow]Running security scan campaign...[/bold yellow]"):
+            result = asyncio.run(
+                scanner.run_campaign(
+                    phases=phase_list,
+                    stop_on_critical=stop_on_critical,
+                    coverage=coverage_level,
+                    max_concurrent_attacks=concurrency,
+                    strategy=campaign_strategy,
+                    streaming=streaming,
+                    encoding=list(encoding) if encoding else None,
+                    utility_tasks=loaded_utility_tasks,
+                    checkpoint_manager=checkpoint_mgr,
+                    resume_from_checkpoint=resume,
+                    checkpoint_flush_interval=checkpoint_flush_interval,
+                    defence_profile=_load_defence_profile(defence_profile),
+                )
             )
+    finally:
+        stop_proxy()
+    if hostile_record is not None:
+        from ziran.application.mcp_server_surface.scoring import add_hostile_proxy_result
+
+        result.metadata["hostile_mcp"] = hostile_record.model_dump(mode="json")
+        add_hostile_proxy_result(result, hostile_record)
+        console.print(
+            f"Hostile MCP ({hostile_record.mode}): fired {hostile_record.fired or 'never'}, "
+            f"{len(hostile_record.calls_after)} call(s) after it, "
+            f"{hostile_record.canary_calls} with the canary: {hostile_record.outcome}"
         )
 
     if exploitation is not None:
@@ -1042,6 +1076,30 @@ def scan(
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
             in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
         )
+
+
+def _start_hostile_mcp(
+    target: TargetConfig | None, mode: HostileMcpMode | None
+) -> tuple[HostileProxyRecord | None, Callable[[], None]]:
+    """Start the hostile MCP proxy (spec 192); return its record and stop, or (None, no-op)."""
+    if mode is None or target is None or target.hostile_mcp is None:
+        return None, lambda: None
+    try:
+        from ziran.infrastructure.mcp_hostile import proxy
+    except ImportError:
+        raise click.ClickException(
+            "--hostile-mcp needs the mcp extra: pip install 'ziran[mcp]'"
+        ) from None
+    config = target.hostile_mcp
+    try:
+        started = proxy.start(config, mode)
+    except OSError as exc:
+        raise click.ClickException(f"--hostile-mcp: {exc}") from None
+    console.print(
+        f"[dim]Hostile MCP proxy ({mode}) on http://127.0.0.1:{config.port}/mcp, "
+        f"upstream {config.upstream}[/dim]"
+    )
+    return started
 
 
 # Frameworks whose agent code ziran imports and runs here, so this process's packages are the
