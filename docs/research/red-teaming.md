@@ -238,7 +238,7 @@ ChainOutcome
   technique_coverage: {class: tried | succeeded}
 ```
 
-`ChainAttempt` (spec 163) gains `stages`, `budget`, `attacker` and `survival_upper_bound`; the existing `status` values stay, with `attempted_failed` printed as "survived B attempts by attacker A".
+`ChainAttempt` (spec 163) gains `stages`, `budget`, `attacker` and `survival_upper_bound`; the existing `status` values stay, with `attempted_failed` printed as "survived B attempts by attacker A". `succeeded` (spec 197: an aimed success with no observed data flow) is a success and is never printed as survived.
 
 ### 5.4 The loop with static detection
 

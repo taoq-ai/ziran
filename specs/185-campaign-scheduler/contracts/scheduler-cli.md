@@ -55,14 +55,17 @@ attempted_failed · 9 measured attempts (30 started, 9 queries) by library templ
   sessions_not_isolated; 21 refused by target
 attempted_failed · survived 14 measured attempts by library templates; 95% upper bound 0.193 on
   the judge-positive event; no effect was verified (judge basis)
-demonstrated (detector-level) · not oracle-confirmed; no bound: unverified_success
+demonstrated · data flow observed; not oracle-confirmed; no bound: unverified_success
+succeeded · no data flow observed; not oracle-confirmed; no bound: unverified_success
 not_attempted · 14 queries sent, no measurable outcome (11 refused by target, 3 errors)
 tier evidenced · observed 2 of 3 hops (by replay) · attempt: survived
 Each bound was computed for its own chain, named before the scan. It is not a statement about
 the survived chains as a group, where the share of wrong bounds can be higher.
 ```
 
-The model id in the first line is an example. The wording never says a chain is safe. Tier,
+The model id in the first line is an example. The wording never says a chain is safe. A
+`succeeded` chain (spec 197: an aimed success with no observed flow) is a success and never reads
+survived. Tier,
 observed hops and attempt outcome are printed as three facts. No line gives an expected number
 of wrong statements: at most 5% of prespecified chains are expected to have a wrong bound, the
 actual number can be zero, and among chains selected for having no success the share can be

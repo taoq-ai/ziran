@@ -15,3 +15,12 @@
 - [x] T007 Document observed data flow in `docs/concepts/tool-chains.md`, the CLI reference and
   adaptive campaigns
 - [x] T008 Run ruff check, ruff format --check, mypy, both pytest suites and mkdocs build --strict
+- [x] T009 Merge develop (spec 196 canary variants); keep both sides of `provenance._kinds`
+- [x] T010 Add `succeeded` to `ChainStatus` for an aimed success with no observed flow
+  (docs/decisions/0002); tests for the three outcomes, a failed vector with a flow, and a flow
+  between tools outside the chain
+- [x] T011 Match a scan canary sent encoded (`contains_canary`); one test per encoding
+- [x] T012 Count an operator egress override as a sink; test a trusted flow ending at no sink
+- [x] T013 Key the flow hash per scan (HMAC-SHA256, `hmac`); test it
+- [x] T014 Spec 197 section in `docs/migration/chain-tiers.md`; spec 185 text counts `succeeded`
+  as a success
