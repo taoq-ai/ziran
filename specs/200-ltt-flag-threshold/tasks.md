@@ -116,12 +116,13 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   are covered); spec 200 section in `docs/migration/chain-tiers.md`; the fields in
   `docs/reference/cli.md`; the release statuses in `benchmarks/static/README.md`.
 - [ ] T016 Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
-  `pytest -m integration` and `mkdocs build --strict`.
+  `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run
+  `git diff --numstat $(git merge-base HEAD origin/develop)` and confirm in the pull request
+  body that each excepted file gained at most the allowance listed in `plan.md`. This is a
+  review check, not a test.
 - [ ] T017 Extend `tests/unit/test_calibration_sizes.py`: each new module and test file of this
-  spec is at most 400 lines, `result_builder.py` is under 400, `scanner.py` is 750, and for
-  each excepted file the added lines in `git diff --numstat` against the merge base with
-  `develop` are at most the sum of the allowances in the `plan.md` of specs 199 and 200. The
-  test reads no literal line count.
+  spec is at most 400 lines, `result_builder.py` is under 400 and `scanner.py` is 750. These
+  are absolute caps; the test compares nothing with a base commit.
 
 ## Phase 5: data (private release job; not code)
 

@@ -21,7 +21,8 @@ constructed chains, dev items; no private data
 ## Modules by path
 
 Line counts below were read at `ea2d349c` and are descriptions; `develop` has moved since, and
-the size test (T017) measures added lines against the merge base.
+growth of the excepted files is checked once in T016 against the merge base. The permanent size
+test (T017) holds absolute caps only.
 
 The 400-line budget is applied to every new file, tests included. Files already over 400 get
 wiring only and are listed as exceptions with their added lines.

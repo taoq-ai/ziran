@@ -163,8 +163,8 @@ cell is withdrawn.
   returns the ledger's cached outcome without reading test data; the ledger links that digest
   to the digest of the artifact issued after the look, since confirmation changes the file.
   A reissue after a code change is the same experiment when the data version and plan are
-  unchanged and the rows and flag levels on the test components are the same, by the digest
-  spec 198 defines (its FR-019), which is computed without reading a label. Its confirmation
+  unchanged and the rows and flag levels on the test components are the same, by the rows
+  digest spec 198 defines (its FR-019), which is computed without reading a label. Its confirmation
   state is then carried over and no look is taken. A reissue that changes that digest is a
   new experiment. After any change informed by a look, a new experiment uses unseen test
   components, and fresh calibration components when the feedback informed tuning. Without them
@@ -233,9 +233,9 @@ allowlist and the scan's SARIF chain keys. No gate input changes. Migration note
 - At stage 1 sizes the first cell is expected to read `insufficient_support` (spec 198,
   `plan.md`).
 - The test split holds one look. A release that changes the rows or levels on the test
-  components needs unseen components from the reserve; when the reserve is used up the cell
-  reads `untested` and makes no claim until a new data version. Spec 198's `plan.md` sizes the
-  reserve for two such releases.
+  components needs unseen components from the reserve, which is one test split (ADR 0003,
+  rule 7). From the second such release the cell reads `untested`, with flags shown and no
+  claim, until a new data version.
 
 ## Open questions for the owner
 

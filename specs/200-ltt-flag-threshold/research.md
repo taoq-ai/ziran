@@ -89,8 +89,13 @@ Partly rejected, with the reason:
 | `ruff check .` | Fixed: T016. |
 
 The gate's residual risk was that widening the code hash would consume the test split faster.
-Two changes answer it: the hash is per family (spec 199, FR-022), and a new look depends on the
-rows changing, not on the hash changing.
+The answer is that a new look depends on the rows changing, not on the hash changing. After the
+re-gate the hash covers the import closure of the command modules and moves with most releases
+(spec 199, FR-022); the rows digest decides whether test data is read, and the reserve is one
+test split (ADR 0003, rule 7).
+
+Re-gate at `079884d2`: the size test keeps absolute caps only and the growth check is a one-off
+step in T016.
 
 ## The joint statement
 
