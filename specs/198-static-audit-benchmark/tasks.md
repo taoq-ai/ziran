@@ -103,19 +103,19 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   output is byte-identical to a golden taken before the change; `render_comment` output and
   every gate outcome are unchanged; `.github/workflows/detection-accuracy.yml` does not pass
   the flag. Then change `benchmarks/detection_regression.py`.
-## Out of this PR
-
-- [ ] T014 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T014
   Write `tests/unit/test_static_bench_fixtures.py`: every item under
   `benchmarks/static/items/dev/` and `items/challenge/` validates; for each seeded mutant of
   FR-030 the test applies the mutant for real (the same patch the `--mutants` command applies)
   and asserts that at least one scored row of a dev item changes tier or disappears, naming the
   mode (default or typed) in which it does.
-- [ ] T015 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T015
   Write the rubric (`benchmarks/static/rubric.md`), the dataset card template
   (`benchmarks/static/README.md`), the labelled dev fixtures for each mutant and the converted
   `benchmarks/ground_truth/agents` items (labelled under the rubric, `fixture` sampling), an
   empty `accepted_changes.json`, and a dev-only `manifest.json` and `linkage.json` (T014 green).
+## Out of this PR
+
 - [ ] T016 (built by plan item ZIRAN-STATIC-BENCH)
   Write `tests/unit/test_static_bench_gate.py`: each verdict of FR-028 on constructed
   tables, and the precedence (a lost positive in a run with a sparse cell is `blocked`, not

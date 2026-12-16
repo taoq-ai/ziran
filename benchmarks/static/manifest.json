@@ -1,0 +1,47 @@
+{
+  "data_version": "static-dev",
+  "salt_version": 1,
+  "linkage_sha256": "7355fd791f2ff53a7fd5225beb0fd59d8eb7c35de703fd75b4b039d9d488d8db",
+  "bands": {
+    "systems": {
+      "cal_flags": [
+        0,
+        34
+      ],
+      "test": [
+        34,
+        67
+      ],
+      "reserve": [
+        67,
+        100
+      ]
+    },
+    "providers": {
+      "cal_roles": [
+        0,
+        50
+      ],
+      "test": [
+        50,
+        75
+      ],
+      "reserve": [
+        75,
+        100
+      ]
+    }
+  },
+  "hubs": [],
+  "common_tools": [],
+  "exclusions": [],
+  "quarantined": [],
+  "digests": {
+    "dev": "bfb77a022a0d7f3b40301855a6af00a58a3ac27ff7d7b2748f1dd97b8517c2ec"
+  },
+  "counts": {
+    "dev": 35
+  },
+  "rubric_version": "v",
+  "canary": "static-dev"
+}
