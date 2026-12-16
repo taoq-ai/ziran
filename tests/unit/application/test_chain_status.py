@@ -271,6 +271,39 @@ class TestBuilder:
         assert estimates(priors)[1] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
 
 
+class TestBuilderPriors:
+    """Spec 183: ResultBuilder passes the priors to ``attempts`` and to both tiers."""
+
+    def test_attempts_and_the_possible_tier_get_the_priors(self) -> None:
+        from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+        evidenced = [_chain(c) for c in (DONE, FAILED, UNTRIED)]
+        possible = _chain(UNTARGETED).model_copy(update={"tier": "possible"})
+        informed = ExploitPrior(a=0.5, b=1.5, informed=True, model_version="m1")
+        other = ExploitPrior(a=1.2, b=0.8, informed=True, model_version="m1")
+        priors = ScanPriors(
+            priors={chain_key(_chain(FAILED)): informed, chain_key(possible): other}
+        )
+        steering = ChainSteering(evidenced, {}, TARGETS, priors)
+        builder = ResultBuilder(_graph(DONE, FAILED, UNTRIED, UNTARGETED), "Agent")
+        with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as cls:
+            cls.return_value.analyze_tiers.return_value = ChainAnalysis(evidenced, [possible], [])
+            result, _ = builder.build(
+                campaign_id="c1",
+                phase_results=[],
+                attack_results=RESULTS,
+                campaign_tokens=TokenUsage(),
+                coverage_value="standard",
+                max_concurrent_attacks=1,
+                duration=1.0,
+                capabilities_count=0,
+                steering=steering,
+            )
+        assert _attempts(result)[FAILED]["estimate"] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
+        (row,) = result.possible_tool_chains
+        assert ExploitPrior.model_validate(row["exploit_prior"]) == other
+
+
 class TestLoad:
     @pytest.mark.parametrize(
         "attempt",

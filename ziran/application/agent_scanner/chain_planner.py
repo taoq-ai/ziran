@@ -114,7 +114,7 @@ def tally(results: Sequence[AttackResult]) -> tuple[Counter[str], Counter[str]]:
     return wins, losses
 
 
-def _estimate(successes: int, failures: int, a: float = 1.0, b: float = 1.0) -> float:
+def _estimate(successes: int, failures: int, a: float, b: float) -> float:
     """The Beta(a, b) posterior mean; under an informed prior a ranking score (spec 183)."""
     return (a + successes) / (a + b + successes + failures)
 

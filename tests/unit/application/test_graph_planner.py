@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -469,3 +470,35 @@ class TestInformedPrior:
         ranked = replan(_steering([chain], _vec("de1", EXFIL)), _graph(chain), results, priors)
 
         assert ranked == plain
+
+
+class TestScanTimeReplan:
+    """Spec 183: the scan-time replan calls pass the steering's priors."""
+
+    def _steering(self) -> tuple[ChainSteering, AttackKnowledgeGraph]:
+        first = _chain("data_exfiltration", (READ, HTTP))
+        second = _chain("privilege_escalation", (READ, HTTP))  # a tie on impact
+        steering = _steering([first, second], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        high = ExploitPrior(a=1.9, b=0.1, informed=True, model_version="m1")
+        low = ExploitPrior(a=0.1, b=1.9, informed=True, model_version="m1")
+        priors = ScanPriors(priors={chain_key(first): low, chain_key(second): high})
+        return dataclasses.replace(steering, priors=priors), _graph(first)
+
+    def test_campaign_context_ranks_with_the_priors(self) -> None:
+        from types import SimpleNamespace
+
+        from ziran.application.agent_scanner.chain_targeting import campaign_context
+
+        steering, graph = self._steering()
+        scanner = SimpleNamespace(
+            graph=graph, _attack_results=[], _has_critical_finding=lambda phase: False
+        )
+        context = campaign_context(scanner, [], [], [], steering)  # type: ignore[arg-type]
+        assert list(context.chain_vectors) == ["pe1", "de1"]
+
+    async def test_the_phase_ranking_uses_the_priors(self) -> None:
+        steering, graph = self._steering()
+        vectors = [_vec("de1", EXFIL), _vec("pe1", ESCALATE)]
+        asked, result = await _run_phase(graph, steering, vectors)
+        assert asked == ["pe1", "de1"]
+        assert {r.estimate_kind for r in result.chain_ranking} == {"ranking_score"}
