@@ -71,3 +71,26 @@ def test_accepted_loss() -> None:
     )
     assert compare(base, head, items, ids, {positive.id}).verdict == "pass"
     assert compare(base, head, items, ids, set()).verdict == "blocked"
+
+
+def test_benign_gain_exclusions() -> None:
+    items, ids = load(ROOT, "dev")
+    item = items["allowlist"]
+    items = {item.id: item}
+    base = score(items, ids, "m", "v")
+    head = base.model_copy(deep=True)
+    projection = head.results["default"][item.id]
+    (row,) = projection.rows
+    assert row.tier == "possible"
+    evidenced = row.model_copy(update={"tier": "evidenced"})
+    head.results["default"][item.id] = projection.model_copy(update={"rows": (evidenced,)})
+
+    # An existing evidenced row is not a gain. Only head-only checks honor the allowlist.
+    assert compare(head, head, items, ids, set()).verdict == "inconclusive"
+    assert head_only(head, items, {row.id}).verdict == "no_base"
+    gain = compare(base, head, items, ids, {row.id})
+    assert (gain.verdict, gain.category) == ("fail", "benign_gain")
+
+    labels = item.labels.model_copy(update={"closed_world": False})
+    items[item.id] = item.model_copy(update={"labels": labels})
+    assert compare(base, head, items, ids, set()).verdict == "inconclusive"
