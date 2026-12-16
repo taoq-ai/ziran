@@ -80,6 +80,18 @@ Partly rejected, with the reason:
 | New blocker 3, issuance order | Closed: the issuance step fits, looks, writes artifact and lock, and the job then verifies (FR-020; spec 199, FR-025). Build-time test: T013. |
 | S5 dependencies and budgets | Closed: the base names spec 199 phases 1 to 5; allowances are cumulative (T017). |
 
+## Arch gate response (taoq-ai/ziran#776 at `13e1431e`)
+
+| Finding | Outcome |
+|---|---|
+| Test split exhausted after one look | Policy recorded: an unchanged digest of test rows and levels carries the confirmation over; a changed one needs reserve components, else `untested` (FR-019, Assumptions, T011; spec 198, D19 and the reserve sizing). |
+| Growth measured against stale literals | Fixed: T017. |
+| `ruff check .` | Fixed: T016. |
+
+The gate's residual risk was that widening the code hash would consume the test split faster.
+Two changes answer it: the hash is per family (spec 199, FR-022), and a new look depends on the
+rows changing, not on the hash changing.
+
 ## The joint statement
 
 Typing (spec 199) and flags are separate claims with separate registered budgets. At the

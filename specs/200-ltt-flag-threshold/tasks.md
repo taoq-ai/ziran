@@ -91,7 +91,10 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   contradiction tail from `binom_sf` (not one minus a CDF); the look refuses to run before the
   artifact is frozen, with the calibration seed, or on components the ledger already lists; a
   retry with the same pre-look digest and components returns the cached outcome with the test
-  data path made unreadable, and the ledger links the pre-look digest to the issued digest; a withdrawal changes one cell and leaves the
+  data path made unreadable, and the ledger links the pre-look digest to the issued digest; a
+  reissue with a changed code hash and an unchanged digest of test rows and levels carries the
+  confirmation over with the label files unreadable, and one with a changed digest takes a new
+  look only on reserve components and reads `untested` when none are left; a withdrawal changes one cell and leaves the
   other cells and the role part as they were.
 - [ ] T012 Add `benchmarks/static/learn_then_test.py`; the record goes into the artifact's
   private `record` under `ziran_results/calibration/` (T010, T011 green).
@@ -112,12 +115,13 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
 - [ ] T015 Section in `docs/concepts/tool-chains.md` (what a flag is and is not, which chains
   are covered); spec 200 section in `docs/migration/chain-tiers.md`; the fields in
   `docs/reference/cli.md`; the release statuses in `benchmarks/static/README.md`.
-- [ ] T016 Run `ruff check .`, `ruff format --check .`, `mypy ziran`, `pytest -m unit`,
+- [ ] T016 Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`.
 - [ ] T017 Extend `tests/unit/test_calibration_sizes.py`: each new module and test file of this
-  spec is at most 400 lines, `result_builder.py` is under 400, `scanner.py` is 750, and the
-  excepted files grew by no more than the sum of the lines listed in the `plan.md` of specs 199
-  and 200.
+  spec is at most 400 lines, `result_builder.py` is under 400, `scanner.py` is 750, and for
+  each excepted file the added lines in `git diff --numstat` against the merge base with
+  `develop` are at most the sum of the allowances in the `plan.md` of specs 199 and 200. The
+  test reads no literal line count.
 
 ## Phase 5: data (private release job; not code)
 

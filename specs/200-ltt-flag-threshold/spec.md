@@ -161,7 +161,12 @@ cell is withdrawn.
   not block other cells or the role part.
 - **FR-019** A rerun with the same frozen pre-look artifact digest and the same test components
   returns the ledger's cached outcome without reading test data; the ledger links that digest
-  to the digest of the artifact issued after the look, since confirmation changes the file. After any change informed by a look, a new experiment uses unseen test
+  to the digest of the artifact issued after the look, since confirmation changes the file.
+  A reissue after a code change is the same experiment when the data version and plan are
+  unchanged and the rows and flag levels on the test components are the same, by the digest
+  spec 198 defines (its FR-019), which is computed without reading a label. Its confirmation
+  state is then carried over and no look is taken. A reissue that changes that digest is a
+  new experiment. After any change informed by a look, a new experiment uses unseen test
   components, and fresh calibration components when the feedback informed tuning. Without them
   the result is descriptive and no confirmation state changes.
 - **FR-020** The release job runs in the order of spec 198's contract: the issuance step
@@ -227,6 +232,10 @@ allowlist and the scan's SARIF chain keys. No gate input changes. Migration note
 - Precision is not safety. Recall is measured and is not guaranteed.
 - At stage 1 sizes the first cell is expected to read `insufficient_support` (spec 198,
   `plan.md`).
+- The test split holds one look. A release that changes the rows or levels on the test
+  components needs unseen components from the reserve; when the reserve is used up the cell
+  reads `untested` and makes no claim until a new data version. Spec 198's `plan.md` sizes the
+  reserve for two such releases.
 
 ## Open questions for the owner
 
@@ -254,4 +263,4 @@ family-wide (family-wide over registered cells, D4); whether the hold covers bou
 
 ### Session 2026-12-16
 
-The owner approved every recommended answer to the open questions below (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).
+The owner approved every recommended answer to the open questions above (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).
