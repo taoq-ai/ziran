@@ -1,0 +1,71 @@
+import hashlib
+import json
+import shutil
+
+import pytest
+
+from tests.unit.test_calibration_entities import example
+from ziran.application.calibration import family
+from ziran.application.calibration.artifact import block, code_hash, load_artifact
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize(
+    "data", [None, b"!", b" " * (1024**2) + b"{}", b'{"record":{}}', b'{"extra":1}']
+)
+def test_refuse(tmp_path, data):
+    path = tmp_path / "artifact"
+    if data:
+        path.write_bytes(data)
+    with pytest.raises(ValueError):
+        load_artifact(path, None)
+    path.write_text(json.dumps(example()))
+    with pytest.raises(ValueError):
+        load_artifact(path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "profile,kind,stale,status",
+    [
+        ("other", "static_definition", False, "unsupported_profile"),
+        ("other", None, True, "unsupported_profile"),
+        ("rules", None, False, "unsupported_population"),
+        ("rules", "in_process", False, "unsupported_population"),
+        ("rules", "static_definition", True, "stale_calibration"),
+        ("rules", "static_definition", False, "applied"),
+    ],
+)
+def test_projection(tmp_path, profile, kind, stale, status):
+    raw = example()
+    part = raw["role_typing"]
+    part["scorer"]["profile"] = profile
+    part["roles"]["egress"]["threshold"] = 0.123456
+    if not stale:
+        raw["code_hash"] = code_hash(part["families"])
+    path = tmp_path / "file"
+    path.write_text(json.dumps(raw))
+    result = block(load_artifact(path, None), kind, True)
+    assert result.role_typing.status == status
+    assert result.artifact_digest == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    assert (
+        ".123456" not in result.model_dump_json() and '"threshold":' not in result.model_dump_json()
+    )
+
+
+def test_every_covered_file(tmp_path, monkeypatch):
+    shutil.copytree("ziran", tmp_path / "ziran", ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(family, "ROOT", tmp_path)
+    kinds = ["static_definition"]
+    expected = code_hash(kinds)
+    assert len(expected) == 64
+    for name in ("doc.md", "test.py"):
+        (tmp_path / name).write_text("outside")
+    assert code_hash(kinds) == expected
+    for name in family.hashed_paths(kinds):
+        path = tmp_path / name
+        data = path.read_bytes()
+        path.write_bytes(data + b" ")
+        assert code_hash(kinds) != expected, name
+        path.write_bytes(data)
+    assert code_hash(kinds) == expected

@@ -14,7 +14,10 @@ pytestmark = pytest.mark.unit
 
 def example():
     return json.loads(
-        Path("specs/199-calibrated-role-typing/contracts/artifact.md")
+        (
+            Path(__file__).resolve().parents[2]
+            / "specs/199-calibrated-role-typing/contracts/artifact.md"
+        )
         .read_text()
         .split("```json")[1]
         .split("```")[0]

@@ -59,11 +59,9 @@ data.
   `ziran/application/static_analysis/analyzer.py` (T003 green);
   `ziran/domain/role_calibration.py` (T004 green).
 
-## Out of this PR
-
 ### Phase 2: artifact, option and block (US2)
 
-- [ ] T007 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T007
   Write `tests/unit/test_calibration_artifact.py`: each row of the option table in
   `contracts/artifact.md`; a file over 1 MiB is refused; for every file that
   `hashed_paths(families)` yields on a copied tree, changing one byte changes `code_hash` and
@@ -73,28 +71,31 @@ data.
   across runs; a path inside the scanned root is refused; `block()` on an artifact whose
   thresholds hold sentinels returns none of them; an artifact file with a `record` key or any
   other unknown key is rejected.
-- [ ] T008 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T008
   Write `tests/unit/test_calibration_off.py`: on the fixtures of
   `tests/unit/test_role_typing_probe_parity.py`, `tests/unit/test_flow_equivalence.py` and
   `tests/unit/test_chain_tiers.py`, final resolved roles and both chain lists are identical with
   no artifact and with a `rules` artifact, in default and typed mode, including a tool whose
   summary name differs from its id, a tool with no summary, an overridden tool and a code tool.
-- [ ] T009 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T009
   Write `tests/unit/test_calibration_cli.py`: `--calibration` on `scan` and `audit`;
   the block (with family, mode, profile, population) in scan JSON, audit JSON and SARIF run
   properties; the text lines of the contract; `ziran ci` has no such option, keeps a block
   that its JSON or SARIF input carries and adds none to an input without one; byte-identical
   output and no `calibration` key without the option; with the option, no LLM client is
   constructed and no network call is made (FR-004).
-- [ ] T010 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T010
   Add `ziran/application/calibration/artifact.py` (T007 green).
-- [ ] T011 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T011
   Add `ziran/interfaces/cli/calibration_options.py` and
   `ziran/interfaces/cli/calibration_report.py`; wire them in `ziran/interfaces/cli/main.py`,
-  `ziran/application/static_analysis/claude_code_audit.py`, `ziran/interfaces/cli/reports.py`
-  and `ziran/application/cicd/sarif.py`; add the two attributes in
-  `ziran/application/knowledge_graph/graph.py` (T008, T009 green).
+  `ziran/interfaces/cli/reports.py`
+  and `ziran/application/cicd/sarif.py` (T008, T009 green).
 
+## Out of this PR
+
+- [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Wire injected scores and the artifact into the graph for phase 3.
 - [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
   Test and implement - [x] T005
   Add `binom_cdf` and `binom_sf` to `ziran/application/stats.py` and their rows to
@@ -194,7 +195,7 @@ Checked FR by FR in the last gate round. This table is the index from requiremen
 
 | FR | Tasks | FR | Tasks |
 |---|---|---|---|
-| 001 | T014 | 015 to 018 | T004b, T006b, T012, T013 |
+| 001 | T014 | 015 to 018 | T004b, T006b, T011b, T012, T013 |
 | 002, 003 | T004, T006 | 019 | T002, T006 |
 | 004 | T007, T009 | 020 | T007, T010 |
 | 005, 006 | T014, T017 | 021 | T009, T011 |

@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from ziran.application.static_analysis.analyzer import StaticFinding
+    from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.ci import GateResult
 
 _SEVERITY_TO_SARIF: dict[str, str] = {
@@ -164,6 +165,8 @@ def generate_sarif(
     rules.extend(chain_rules.values())
 
     properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
+    if result.calibration:
+        properties["calibration"] = result.calibration.model_dump(mode="json")
     if record := result.metadata.get("exploitation"):  # spec 171
         properties["exploitation"] = record | {
             "overrides": overrides(record, include_payloads=include_payloads),
@@ -423,6 +426,7 @@ def generate_audit_sarif(
     findings: Sequence[StaticFinding],
     chain_analysis: Mapping[str, Any] | None = None,
     denied_tools: Sequence[Mapping[str, Any]] = (),
+    calibration: CalibrationBlock | None = None,
 ) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document for ``ziran audit`` rows.
 
@@ -488,6 +492,7 @@ def generate_audit_sarif(
     run: dict[str, Any] = {}
     if chain_analysis is not None and not chain_analysis.get("complete", True):
         run["chain_analysis"] = dict(chain_analysis)
+    run.update({"calibration": calibration.model_dump(mode="json")} if calibration else {})
     if denied_tools:
         run["denied_tools"] = [dict(d) for d in denied_tools]
     return _sarif_document(list(rules.values()), results, run or None)
@@ -685,6 +690,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
     evidenced, possible = split_tiers(chains)
     return CampaignResult.model_validate(
         {
+            "calibration": run_props.get("calibration"),
             "campaign_id": gate_inputs.get("campaign_id", "sarif"),
             "target_agent": gate_inputs["target_agent"],
             "phases_executed": [
