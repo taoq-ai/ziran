@@ -249,3 +249,9 @@ Moved to `plan.md` as reversible defaults: the first cell and its target, and th
 out of gates and defaults (`--flagged-only` and a selectable target are deferred). Settled and
 dropped: whether the test split must confirm (yes, research.md D5); whether δ is per cell or
 family-wide (family-wide over registered cells, D4); whether the hold covers bounds (yes).
+
+## Clarifications
+
+### Session 2026-12-16
+
+The owner approved every recommended answer to the open questions below (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).

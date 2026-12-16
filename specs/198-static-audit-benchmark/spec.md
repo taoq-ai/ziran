@@ -318,3 +318,9 @@ Irreversible exposure and expensive collection only. Reversible defaults are in 
 
 Settled and dropped: whether the hold covers benchmark numbers (yes, by the brief), and when
 results become public (when the owner lifts G-12; FR-035).
+
+## Clarifications
+
+### Session 2026-12-16
+
+The owner approved every recommended answer to the open questions below (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).
