@@ -127,7 +127,7 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 5: User Story 4, guards per hop, witness, trigger, assumptions (P2)
 
-- [ ] T019 [P] [US4] Tests: a `human_approval` guard that names the target node is listed on the
+- [x] T019 [P] [US4] Tests: a `human_approval` guard that names the target node is listed on the
   hand-off hop and the tier stays; a proven deny on the target node or on `via_tool` removes the
   flow; `output_review` removes nothing; `trigger` with an exposure, with none and complete
   coverage, with none and an incomplete inventory, and with an untrusted source on an exclusive
@@ -138,7 +138,6 @@ Format: `[ID] [P?] [Story] description`.
   that is not on the witness path; `evidence.source` tells a `pii` tag from a `financial` one
   although both give the same readers, gives null for an untagged source, names the row of each
   dimension, and never holds `DataTag.owner` or `records`. Run red.
-  Status: Partial: hop guards, trigger, ledger provenance and evidence.source are tested; the per-kind key table is not checked as a whole.
 - [x] T020 [P] [US4] Tests in `tests/unit/test_trace_flow.py` (extend): a recorded host inside an
   allow-list gives a possible flow; a recorded host outside it gives an evidenced one; a recorded
   call a deny matches gives none; two occurrences of one tool form a path only in increasing

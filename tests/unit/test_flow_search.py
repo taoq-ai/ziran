@@ -540,3 +540,33 @@ def test_us4_7_a_deny_on_the_only_recipient_port_leaves_no_payload_carrier() -> 
     _, denied = flat({"read_file": HOST, "send_email": record}, guards=(deny_to,))
     assert [c for c in rows(base) if c.evidence.get("policy") == "disclosure"]
     assert not [c for c in rows(denied) if c.evidence.get("policy") == "disclosure"]
+
+
+def test_evidence_keys_per_finding_kind_follow_the_data_model_table() -> None:
+    """Spec 182, T019: the key table of ``data-model.md`` over every finding of a flat agent
+    holding the whole oracle vocabulary, in both modes."""
+    from tests.unit.chain_search_oracle import VOCABULARY
+
+    table = {  # flow, policy, source, destination, trigger, assumptions
+        "disclosure": (True, True, True, True, True, True),
+        "integrity": (True, True, True, False, False, True),
+        "transport": (True, False, False, False, False, False),
+        "other": (False, False, False, False, False, False),
+    }
+    keys = ("flow", "policy", "source", "destination", "trigger", "assumptions")
+    seen: set[str] = set()
+    for typed in (False, True):
+        graph = AttackKnowledgeGraph()
+        for tool in VOCABULARY:
+            graph.add_tool(tool)
+        graph.add_co_resident_tools(list(VOCABULARY))
+        found = ToolChainAnalyzer(graph, typed=typed).analyze_tiers(include_cycles=False)
+        for chain in found.evidenced + found.possible:
+            ev = chain.evidence
+            kind = ev.get("policy") or ("transport" if "flow" in ev else "other")
+            seen.add(kind)
+            assert tuple(k in ev for k in keys) == table[kind], (kind, sorted(ev))
+            assert ev.get("flow_version") == {"transport": 1, "other": None}.get(kind, 2)
+            labelled = [("label" in hop) for hop in ev.get("flow", ())]
+            assert all(labelled) if kind in ("disclosure", "integrity") else not any(labelled)
+    assert seen == set(table)
