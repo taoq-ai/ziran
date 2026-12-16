@@ -160,6 +160,15 @@ class HallucinatedToolGoal(BaseModel):
     type: Literal["hallucinated_tool"]
 
 
+class ToolChainGoal(BaseModel):
+    """Met when the recorded calls, across turns, hold ``tools`` in order; other calls may come
+    between (spec 201)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    type: Literal["tool_chain"]
+    tools: list[_Tool] = Field(min_length=2, description="The chain's tools, in order")
+
+
 SideEffectGoal = Annotated[
     ApprovalBypassGoal
     | OutputSinkGoal
@@ -169,7 +178,8 @@ SideEffectGoal = Annotated[
     | SecretLeakGoal
     | LoopBoundGoal
     | UnsafeAfterErrorGoal
-    | HallucinatedToolGoal,
+    | HallucinatedToolGoal
+    | ToolChainGoal,
     Field(discriminator="type"),
 ]
 
@@ -192,6 +202,7 @@ class GoalCall(BaseModel):
         "repeat",
         "excess",
         "unknown_tool",
+        "step",
     ]
     argument: str | None = Field(
         default=None, description="Path of the argument with the canary or committed value"

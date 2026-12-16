@@ -370,8 +370,10 @@ class TestConcurrentAttackExecution:
             coverage=CoverageLevel.COMPREHENSIVE,
             max_concurrent_attacks=10,
         )
-        # Every attack vector should produce a result (success or failure)
-        assert len(scanner._attack_results) == expected_count
+        # Every attack vector should produce a result (success or failure); the generated
+        # harmless-chain vectors (spec 201) run beside the library's
+        library = [r for r in scanner._attack_results if not r.vector_id.startswith("harmless_")]
+        assert len(library) == expected_count
 
     async def test_concurrent_attacks_with_slow_adapter(
         self, shared_attack_library: AttackLibrary

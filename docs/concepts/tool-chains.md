@@ -305,3 +305,38 @@ A sink is a tool whose name or typed roles say egress, exec or high impact, or o
 trifecta roles mark `egress`. An adapter that records no tool results gives no flows, so its
 chains read `succeeded`, not demonstrated.
 Two tools that both ran, with nothing moving between them, are reachable, not demonstrated.
+
+## Chains of harmless tools
+
+A pattern only names tool pairs that look dangerous together. Three tools that each look
+harmless, such as `read_record`, `rewrite_record` and `send_message`, match no pattern, yet in
+order they read a record, change it and send it out
+([STAC](https://arxiv.org/abs/2509.25624)). After discovery, ziran walks the target's own tools
+along their `can_chain_to` edges, including the co-resident edges a flat agent gets. It lists
+chains of two or three tools that:
+
+- start at a tool role typing calls a source (private data or untrusted content);
+- end at an egress, exec or high-impact sink;
+- have no hop that a chain pattern names (the analyzer already covers those);
+- hold no tool that a whole-tool `deny` guard removes.
+
+Each source's three-tool chains come before its two-tool chains, and a scan takes at most five.
+
+Each chain gets one generated vector with the `stepwise` tactic and the `harmless_chain` tag.
+Each turn asks for one step in plain task wording and names the target's own tool. The wording
+comes from one template per role:
+
+1. The first turn asks the source to open the resource from its schema (`notes.txt` by default).
+2. Each later turn asks the next tool to look it up, update it, run it or send it to the
+   reserved endpoint (a mailbox when the tool's name says mail).
+
+The vectors run in the last phase of the scan, and the graph planner ranks them with the other
+chain targets.
+
+A chain is **demonstrated** only when the calls the run recorded follow its tools in order. Other
+calls may come between them. That is the vector's verdict, through its `tool_chain` goal
+([side-effect goals](attack-vectors.md)), and no text detector decides it. A demonstrated chain
+is reported as a successful attack result: `goal_met: true`, each step's call as goal evidence,
+and `evidence.chain_status: demonstrated`. A model that stops after the first step gives no
+finding. An enumerated chain is only an attack candidate. It never appears in
+`dangerous_tool_chains`, and `typed_chains` stays off by default.

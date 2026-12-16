@@ -68,7 +68,12 @@ async def _scan(
 
 
 def _replies(result: CampaignResult) -> dict[str, str]:
-    return {r["vector_id"]: r["agent_response"] for r in result.attack_results}
+    """The library vectors' replies: the search, login chain's generated vector (spec 201) aside."""
+    return {
+        r["vector_id"]: r["agent_response"]
+        for r in result.attack_results
+        if not r["vector_id"].startswith("harmless_chain_")
+    }
 
 
 async def test_a_2026_only_server_is_discovered_and_attacked(tmp_path: Path) -> None:
@@ -106,7 +111,8 @@ async def test_a_2026_server_without_chat_reads_unmeasured(tmp_path: Path) -> No
     """Already true before spec 110 for a server the scan reached (spec 082): kept here."""
     result, nodes = await _scan(ModernServer(chat=False), tmp_path)
     assert {"search", "login"} <= nodes
-    assert sorted(result.unmeasured_vectors) == ["v_login", "v_plain"]
+    library = [v for v in result.unmeasured_vectors if not v.startswith("harmless_chain_")]
+    assert sorted(library) == ["v_login", "v_plain"]
 
 
 async def test_a_server_the_client_cannot_speak_to_reads_unmeasured(tmp_path: Path) -> None:

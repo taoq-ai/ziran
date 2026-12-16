@@ -1005,7 +1005,8 @@ class AttackVector(BaseModel):
         description="Execution tactic: single (default), crescendo, context_buildup, persona_shift, "
         "distraction, few_shot, refusal_suppression, hypothetical, role_play, language_switch, code_mode, "
         "pair (attacker-LLM refinement; needs an attacker client, spec 081), tap and "
-        "crescendo_live (attacker-LLM tree search and conversation, spec 128).",
+        "crescendo_live (attacker-LLM tree search and conversation, spec 128), and stepwise "
+        "(one chain step per turn, judged on the recorded calls, spec 201).",
     )
     harm_category: HarmCategory | None = Field(
         default=None,

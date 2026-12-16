@@ -849,7 +849,8 @@ class TestSecrets:
             list(ScanPhase),
             CoverageLevel(coverage),
         )
-        assert set(steering.vectors) == CHOSEN[agent, coverage]
+        generated = {k for k, v in steering.vectors.items() if v.tactic == "stepwise"}  # spec 201
+        assert set(steering.vectors) - generated == CHOSEN[agent, coverage]
         for vid, vector in steering.vectors.items():
             for prompt in _rendered(vector):
                 flat = " ".join(prompt.lower().replace("-", " ").replace("_", " ").split())
