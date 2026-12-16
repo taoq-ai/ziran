@@ -41,3 +41,14 @@ def test_addition() -> None:
     before = draw(origins, 42)
     labels = {"a": "no", "agreement": 0}
     assert labels and draw(origins, 42) == before
+
+
+@pytest.mark.parametrize(("shared", "linked"), [(79, False), (80, True)])
+def test_fingerprint_threshold(shared: int, linked: bool) -> None:
+    fingerprints = tuple(map(str, range(100)))
+    frame = {
+        "a": Origin(fingerprints=fingerprints[:90]),
+        "b": Origin(fingerprints=fingerprints[90 - shared :]),
+    }
+    ids = components(frame)
+    assert (ids["a"] == ids["b"]) is linked
