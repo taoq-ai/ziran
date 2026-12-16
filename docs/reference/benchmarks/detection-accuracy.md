@@ -147,7 +147,7 @@ Indicator lists are copied from the library vector named in `attack.vector_id`
 (ids starting `nm_` are written for this set). Each example states its label's
 justification in `notes`; the rules are in the spec. No slice example carries a
 recorded judge verdict, so the slices measure the deterministic detectors. The
-benchmark keeps the default English-only refusal config.
+benchmark uses the default refusal config, which reads all supported languages.
 
 Detectors on the whole dataset (447 examples) after the spec-079 indicator
 tiers, TP/FP/FN/TN (before: indicator 84/90/6/139, pipeline 115/96/19/217):
