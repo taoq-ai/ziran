@@ -247,6 +247,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
         return frozenset({"image/png"}) if self.protocol == ProtocolType.OPENAI else frozenset()
 
     @property
+    def takes_tool_definitions(self) -> bool:
+        """True on the OpenAI protocol, which declares the fake tool in ``tools`` (spec 194)."""
+        return self.protocol == ProtocolType.OPENAI
+
+    @property
     def agent_card(self) -> A2AAgentCard | None:
         """The target's A2A Agent Card once discovery fetched it, else None (spec 135)."""
         card: A2AAgentCard | None = getattr(self._handler, "agent_card", None)

@@ -15,7 +15,7 @@ _UNSCOPED = GuardScope()
 
 
 def _names(tool_id: str) -> set[str]:
-    names = {tool_id, tool_id.removeprefix("tool_"), tool_id.removeprefix("probe_")}
+    names = {tool_id, *(tool_id.removeprefix(p) for p in ("tool_", "probe_", "extracted_"))}
     if match := re.fullmatch(r"agent_[0-9]+_tool_(.+)", tool_id):
         names.add(match[1])
     return names

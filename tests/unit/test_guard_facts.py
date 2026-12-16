@@ -732,3 +732,11 @@ def test_trifecta_roles_inside_the_scanned_plugin_are_not_read(
     assert ("LT001", ["Read", "WebFetch"]) in [
         (f["rule"], f["tools"]) for f in json.loads(result.stdout)["findings"]
     ]
+
+
+def test_a_deny_guard_names_an_extracted_tool() -> None:
+    from ziran.application.knowledge_graph.guards import guard_matches
+    from ziran.domain.entities.guard import Guard
+
+    guard = Guard(kind="deny", tool="send_email", source="operator")
+    assert guard_matches(guard, "extracted_send_email")  # spec 194
