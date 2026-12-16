@@ -16,7 +16,12 @@ data.
   subtraction; `ValueError` on bad counts and p outside [0, 1]; the module still has
   standard-library imports only.
 - [ ] T002 [P] Write `tests/unit/test_input_family.py`: each row of the table in FR-019,
-  including Bedrock, an MCP snapshot file, a Python-only audit and a mixed audit giving none.
+  including Bedrock, an MCP snapshot file, a Python-only audit and a mixed audit giving none;
+  `main.py` holds no framework set of its own and imports the one in `family.py`; no module
+  under `ziran/application` imports from `ziran/interfaces` (read from the ASTs);
+  `hashed_paths` returns the rows of FR-022 for each family, and the modules that define
+  `load_claude_code`, the audit merge, the result builder and `input_family` each lie under a
+  path it returns for their family.
 - [ ] T003 [P] Write `tests/unit/test_calibration_entities.py`: the artifact example of
   `contracts/artifact.md` validates; rejected are an unknown field, a `calibrated` entry with no
   threshold or a threshold of 0, a threshold on another status, α or δ outside (0, 1) or not
@@ -41,11 +46,13 @@ data.
 ## Phase 2: artifact, option and block (US2)
 
 - [ ] T007 Write `tests/unit/test_calibration_artifact.py`: each row of the option table in
-  `contracts/artifact.md`; a file over 1 MiB is refused; `code_hash` changes when a byte
-  changes in a file under each of the four hashed directories and in each of the two named
-  files (on a copied tree), in particular the audit merge in
-  `static_analysis/claude_code_audit.py` with the scorer untouched, and is stable across
-  runs; a path inside the scanned root is refused; `block()` on an artifact whose
+  `contracts/artifact.md`; a file over 1 MiB is refused; for every file that
+  `hashed_paths(families)` yields on a copied tree, changing one byte changes `code_hash` and
+  makes `check_lock --release` fail, in particular the audit merge in
+  `static_analysis/claude_code_audit.py` and the loader
+  `infrastructure/config/claude_code_plugin.py` with the scorer untouched; a change to an
+  adapter does not change the hash of a `static_definition` artifact; the hash is stable
+  across runs; a path inside the scanned root is refused; `block()` on an artifact whose
   `record` and thresholds hold sentinels returns none of them.
 - [ ] T008 Write `tests/unit/test_calibration_off.py`: on the fixtures of
   `tests/unit/test_role_typing_probe_parity.py`, `tests/unit/test_flow_equivalence.py` and
@@ -112,9 +119,12 @@ data.
   `benchmarks/static/calibration_plan.json`; outputs go under `ziran_results/calibration/`
   (T014, T015, T016 green).
 - [ ] T018 [P] Write `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: each row
-  of the release-check table, including a stale plan section, a changed score table, changed
-  code, a changed audit merge, `--release` without `--artifact`, and a swapped private file
-  whose digest is not the locked one; verification never writes; a first issuance with no lock
+  of the release-check table: without `--release`, a changed plan section, manifest digest,
+  profile or code hash each warn and exit 0, so a pull request that registers a flag cell or a
+  new data version passes the step; with `--release`, a stale plan section, a changed score
+  table, changed code, a changed audit merge and a changed plugin loader each fail;
+  `--release` without `--artifact` exits 2; a swapped private file whose digest is not the
+  locked one fails in both modes; verification never writes; a first issuance with no lock
   succeeds on constructed panel records and the issued pair then verifies; after a code change
   verification fails, a reissue succeeds and verifies, and the old digest is in `withdrawn`;
   issuance refuses inputs whose manifest or plan hash does not match. Then add
@@ -129,12 +139,13 @@ data.
 - [ ] T020 Section in `docs/concepts/tool-chains.md`; the option in `docs/reference/cli.md`;
   spec 199 section in `docs/migration/chain-tiers.md` (the optional block; what a later
   role-adding profile would change).
-- [ ] T021 Run `ruff check .`, `ruff format --check .`, `mypy ziran`, `pytest -m unit`,
+- [ ] T021 Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`.
 - [ ] T022 Assert in `tests/unit/test_calibration_sizes.py` that each new module and test file
   of this spec is at most 400 lines, `chain_evidence.py` and `phase.py` are under 400,
-  `scanner.py` is 750, and the excepted files grew by no more than the lines listed in
-  `plan.md`.
+  `scanner.py` is 750, and for each excepted file the added lines in `git diff --numstat`
+  against the merge base with `develop` are at most the allowance listed in `plan.md`. The
+  test reads no literal line count.
 
 ## Phase 6: data (not code)
 

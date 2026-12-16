@@ -1,8 +1,9 @@
 # Data model: spec 199
 
-All models are frozen Pydantic models with `extra="forbid"`. New fields on existing models are
-optional and excluded from the dump when absent, with the `exclude_if` pattern `phase.py`
-already uses (a bare `None` default would write `null`).
+All models are frozen Pydantic models with `extra="forbid"`. New fields on existing Pydantic
+models are optional and excluded from the dump when absent, with the `exclude_if` pattern
+`phase.py` already uses (a bare `None` default would write `null`). `AnalysisReport` is a
+dataclass: its field defaults to `None` and the audit's JSON writer omits the key.
 
 ## `ziran/domain/entities/calibration.py` (new)
 
@@ -74,8 +75,9 @@ finite and inside (0, 1); the role deltas sum to at most `budget`; table values 
 |---|---|---|---|
 | `role_scores(proofs, table)` | `ziran/domain/role_calibration.py` | `dict[Role, float]` | `proofs` is the output of `resolve_roles`; per role, the largest `table[role][p.source]` over its final proofs; 0 for a role that has no final proof, and for the `unknown` source |
 | `added_roles(final, scores, entries, removed)` | same | `dict[Role, float]` | roles not in `final`, not in `removed`, whose entry is `calibrated` and whose score is at least the threshold |
-| `input_family(...)` | `ziran/application/calibration/family.py` | `Family \| None` | the table of FR-019 |
-| `code_hash()` | `ziran/application/calibration/artifact.py` | `str` | FR-022, over the four directories and two files it lists; an unreadable source file gives a value that matches nothing |
+| `input_family(...)` | `ziran/application/calibration/family.py` | `Family \| None` | the table of FR-019; `IN_PROCESS_FRAMEWORKS` lives here and `main.py` imports it |
+| `hashed_paths(families)` | same | `tuple[str, ...]` | the two tables of FR-022; the only place the covered paths are listed |
+| `code_hash(families)` | `ziran/application/calibration/artifact.py` | `str` | FR-022, over `hashed_paths(families)`; an unreadable source file gives a value that matches nothing |
 | `issue(...)` | `benchmarks/static/issue.py` | artifact and lock | the release job's issuance step: validate frozen inputs, fit, write the artifact, write the lock from it; the only writer of the lock |
 | `load_artifact(path, scanned_root)`, `block(artifact, family, typed)` | same | | the option table of `contracts/artifact.md`; `block` copies whitelisted fields only |
 | `binom_cdf(k, n, p)`, `binom_sf(k, n, p)` | `ziran/application/stats.py` | `float` | P(X ≤ k) and P(X ≥ k) for X ~ Bin(n, p), each computed directly through the regularised incomplete beta already in the module (`_ibeta`), with the endpoints handled exactly; neither is computed as one minus the other |

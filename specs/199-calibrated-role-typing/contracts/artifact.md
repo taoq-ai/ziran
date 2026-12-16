@@ -120,10 +120,15 @@ python -m benchmarks.static.issue --data DIR --out FILE             # release jo
 | no lock, plan registers nothing | exit 0 | exit 0 |
 | no lock, plan registers a role or a cell | exit 0 | exit 1 |
 | code hash differs | warning, exit 0 | exit 1 |
-| manifest digest, a plan section hash or the profile differs | exit 1 | exit 1 |
+| manifest digest, a plan section hash or the profile differs | warning, exit 0 | exit 1 |
 | `--artifact FILE` digest differs from the lock, or is in `withdrawn` | exit 1 | exit 1 |
 | `--release` without `--artifact` | n/a | exit 2 |
 | all equal | exit 0 | exit 0 |
+
+Without `--release` (pull requests and local runs) no difference between the lock and the
+repository fails: the step warns that the next release candidate must be reissued. Only a
+supplied `--artifact FILE` that does not match fails there. This is what lets a pull request
+register a new cell, change the plan or publish a data version and still merge.
 
 Verification never writes the lock. `issue` needs no lock: it validates the frozen inputs (the
 manifest, panel and plan hashes at the tag), fits, writes the artifact and calls

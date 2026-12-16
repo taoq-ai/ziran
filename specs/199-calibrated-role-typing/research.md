@@ -50,13 +50,15 @@ was queried, and re-read for the review. Citation status words are those of
 | D10 | How sets feed the search | A hook in the typed search only, fed by an explicit score map, as possible-strength `calibrated` proofs; removed roles stay removed; shared scopes untouched (Fable's seam, narrowed by the review) | Appending in `resolve_roles` (the first merge), which could reinstate a removed role and leak into pattern and policy logic; no seam until a profile needs it | The brief and issue item 5 ask how sets feed the search. The hook is about 30 lines and is exercised by injected scores. It has no producer in this release, and the spec says so. |
 | D11 | Input family | One tested mapping in this spec, shared with 198 and 200; unlisted kinds have no family (review) | A family decided separately at each call site (the first merge) | Code fact 6. |
 | D12 | `ziran ci` | No option; it only preserves an existing block (review) | `--calibration` on `ci` (the first merge) | Code fact 5: a saved result cannot be re-analysed. |
-| D13 | Staleness | One hash over `ziran/domain`, `knowledge_graph` and `calibration` (merge, widened by the review) | A hand-kept list of typing files (Fable); the two directories without the calibration code (the first merge) | A list can miss a file; the score and family code must be covered. |
+| D13 | Staleness | A stated rule (anything that can change the rows or family of a run in a registered family) with the covered paths derived in one function, per family, and a test over every covered file (arch gate) | A hand-kept list of typing files (Fable); fixed directory lists in the spec (the earlier revisions), which missed the plugin loader and the in-process list | A list written in prose misses files. Per-family paths also keep the hash of a static-definition artifact from moving when an adapter changes. |
 | D14 | The lock | Binds data, plan sections, code, profile and artifact digest at issuance; optional on pull requests, required at release; verifies the private file (review) | A lock that passes when absent and checks the prompt hash only (the first merge) | It could not detect a swapped artifact or a changed plan. |
 | D15 | Measurements in reports | None while the hold stands; the block is whitelisted (Astra) | Thresholds and counts in the block (Fable) | The brief's G-12 constraint. |
 | D16 | Queue | Near-threshold roles and strata, a random fifth, picks kept in dev | Rules-against-model disagreement (the issue), deferred with the model profile; draw probabilities (Fable) | No model score exists in this release. |
 | D17 | Where the fit lives | `benchmarks/static/role_calibration.py` (Astra) | A package module for operator calibration (Fable) | As spec 198, D14. |
 
 | D18 | What the score is read from | The final resolved proofs (re-check) | The summary's evidence (both designs and the first two revisions) | Code fact 1: summary evidence and final roles can differ, and the statement is about the roles a tool actually gets. |
+| D20 | The lock on pull requests | Warn only; fail only at a release candidate (arch gate) | Exit 1 on a plan or manifest difference without `--release` (the round 3 revision) | Only the private job can rewrite the lock, and only at a tag that contains the change, so a failing pull-request check made such a change unmergeable. |
+| D21 | Where the in-process framework set lives | `family.py`, imported by `main.py` (arch gate) | Reading it from `main.py` (an inward-dependency violation) or copying it | One list, hashed, in the right layer. |
 | D19 | Issuing against verifying | A separate issuance step is the only writer of the lock; verification is fail-closed and never writes (re-check) | One `check_lock --release` that both gates the fit and is satisfied only by its output | The first issuance and every refit were blocked. |
 
 Not settled between the designs: none.
@@ -91,6 +93,17 @@ Partly rejected, with the reason:
 | S3 hash coverage | Closed in the spec: FR-022 adds `static_analysis`, `result_builder.py` and the CLI routing. Build-time test: T007 (a changed merge with an unchanged scorer is stale). |
 | New blocker 3, first issuance and refits | Closed in the spec: FR-025, D19, `contracts/artifact.md`, `issue.py`. Build-time tests: T018 (first issuance, reissue after a code change, swapped private file). |
 | S5 dependencies | Closed: the base is spec 198 phases 1 to 3; spec 200 states its dependence on this spec's phase 4 and makes the size allowances cumulative. |
+
+## Arch gate response (taoq-ai/ziran#776 at `13e1431e`)
+
+| Finding | Outcome |
+|---|---|
+| Lock check blocks plan and data pull requests (blocking) | Fixed: FR-025, D20, the release-check table and its note in `contracts/artifact.md`, T018; spec 198's contract names the step. |
+| Code hash misses row-producing inputs (blocking) | Fixed: FR-022 states the rule and derives the paths in `hashed_paths`; the plugin loader and the family mapping are covered; D13, T002, T007. |
+| Family mapping imports from the CLI layer | Fixed: FR-019, D21, T002. |
+| `exclude_if` on a dataclass | Fixed: FR-023, data-model, plan. |
+| Growth measured against stale literals | Fixed: T022 measures added lines against the merge base. |
+| `ruff check .` | Fixed: T021 names the folders. |
 
 ## What an attacker or a careless operator can do
 

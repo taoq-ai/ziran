@@ -21,6 +21,11 @@ model call
 
 ## Modules by path
 
+Line counts below were read at `ea2d349c`. `develop` has moved since (spec 184), so they are
+descriptions; the size test (T022) measures added lines against the merge base with `develop`.
+The in-process framework set leaves `main.py` for `family.py`, which offsets part of the lines
+`main.py` gains.
+
 The enforced guard covers `ziran/application/agent_scanner/` only. The 400-line budget is
 applied to every new file, tests included. Files that are already over 400 get wiring only, and
 each is listed as an exception with its added lines; logic goes into the small new modules.
@@ -30,7 +35,7 @@ each is listed as an exception with its added lines; logic goes into the small n
 | `ziran/domain/entities/calibration.py` | new: the models and validators of `data-model.md` | about 120 |
 | `ziran/domain/role_calibration.py` | new, pure: `role_scores` (over final resolved proofs), `added_roles` | about 60 |
 | `ziran/application/calibration/__init__.py`, `artifact.py` | new: `code_hash`, `load_artifact`, `block` | about 110 |
-| `ziran/application/calibration/family.py` | new: `input_family` (FR-019) | about 40 |
+| `ziran/application/calibration/family.py` | new: `input_family` (FR-019), the in-process framework set moved from `main.py`, `hashed_paths` (FR-022) | about 70 |
 | `ziran/application/stats.py` | `binom_cdf`, `binom_sf` on the existing `_ibeta` | 175 to about 200 |
 | `ziran/domain/tool_summary.py` | `"calibrated"` in `EvidenceSource` | 250 to 251 |
 | `ziran/domain/entities/chain_fact.py` | `"calibrated"`, `calibrated_role`, one branch in `_reason` | 107 to about 111 |
@@ -41,8 +46,8 @@ each is listed as an exception with its added lines; logic goes into the small n
 | `ziran/interfaces/cli/calibration_report.py` | new: the text lines of the contract | about 50 |
 | `ziran/interfaces/cli/main.py` | the option on `scan` and `audit`; one call each into `calibration_options`; pass the block to the report, JSON and SARIF calls of the audit (lines 1850 to 2023) | 3,706, plus about 12. Exception |
 | `ziran/application/static_analysis/claude_code_audit.py` | accept the artifact and set it on each agent's graph beside `operator_config_valid` (line 191) | 484, plus 3. Exception |
-| `ziran/domain/entities/phase.py` | the `calibration` field with `exclude_if` | 378 to about 382, under 400 with 18 lines left |
-| `ziran/application/static_analysis/analyzer.py` | the `calibration` field | 302 to about 305 |
+| `ziran/domain/entities/phase.py` | the `calibration` field with `exclude_if` (Pydantic) | 378 to about 382, under 400 with 18 lines left |
+| `ziran/application/static_analysis/analyzer.py` | the `calibration` field on the dataclass, default `None`; the audit's JSON writer in `main.py` omits the key when it is unset | 302 to about 305 |
 | `ziran/interfaces/cli/reports.py` | one call into `calibration_report` | 1,049, plus 2. Exception |
 | `ziran/application/cicd/sarif.py` | the run property out, and kept by `campaign_from_sarif` | 807, plus about 6. Exception |
 | `benchmarks/static/role_calibration.py` | new: priorities, sampling, `pac_index`, `fit_roles`, the sensitivity fit, the test-panel report | about 200 |

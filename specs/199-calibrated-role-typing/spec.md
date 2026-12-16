@@ -158,7 +158,9 @@ was issued for has changed, or when the private artifact is not the one the lock
 ### Input family
 
 - **FR-019** `input_family(run)` in `ziran/application/calibration/family.py` is the one mapping,
-  used by this spec, by spec 198's items and by spec 200:
+  used by this spec, by spec 198's items and by spec 200. The set of in-process frameworks
+  moves from `ziran/interfaces/cli/main.py` into this module, and `main.py` imports it from
+  there, so the routing has one list, sits in the application layer and is hashed:
 
   | Run | Family |
   |---|---|
@@ -179,19 +181,29 @@ was issued for has changed, or when the private artifact is not the one the lock
 - **FR-021** `ziran ci` takes no calibration option. It preserves a `calibration` block that its
   input already carries, through `campaign_from_sarif` and back out, and adds nothing. A saved
   result without a block cannot acquire one.
-- **FR-022** An artifact applies only when its `code_hash` equals the running code's: the
-  SHA-256 over the bytes of every `.py` and `.yaml` file under `ziran/domain`,
-  `ziran/application/knowledge_graph`, `ziran/application/calibration` and
-  `ziran/application/static_analysis`, plus
-  `ziran/application/agent_scanner/result_builder.py` and
-  `ziran/interfaces/cli/calibration_options.py`, sorted by path. That covers the audit merge,
-  the scan's final analysis and the routing that decides the family, each of which changes
-  which rows a run produces.
-  Otherwise the status is `stale_calibration`, the run behaves as with no artifact and says why.
+- **FR-022** An artifact applies only when its `code_hash` equals the running code's. The rule:
+  a file is covered when a change to it can change the tools, inventories, graph, chains, rows
+  or family of a run in a family the artifact registers. The covered paths are derived in one
+  place, `hashed_paths(families)` in `family.py`, from two tables kept there:
+
+  | Covered for | Paths |
+  |---|---|
+  | every artifact | `ziran/domain`, `ziran/application/knowledge_graph`, `ziran/application/calibration` (the family mapping and the in-process list included), `ziran/interfaces/cli/calibration_options.py` |
+  | `static_definition` | `ziran/application/static_analysis` (the audit and its merge), `ziran/infrastructure/config/claude_code_plugin.py` (the loader that builds the audit's inventories) |
+  | `in_process`, `black_box` | `ziran/application/agent_scanner/result_builder.py`, `ziran/infrastructure/adapters` |
+
+  The hash is the SHA-256 over the bytes of every `.py` and `.yaml` file under those paths,
+  sorted by path, for the families of the artifact's role part and flag cells. A family that is
+  registered later brings its own row in this table in the same pull request. Tests assert
+  that a change to any covered file stales the lock, and that each named row-producing entry
+  point (the plugin loader, the audit merge, the result builder, the family mapping) lies under
+  a covered path. Otherwise the status is `stale_calibration`, the run behaves as with no artifact and says why.
   Roles and flags are checked independently: an unsupported or stale role part does not apply a
   flag part silently, and the reverse.
-- **FR-023** `CampaignResult` and `AnalysisReport` gain an optional `calibration` block, left
-  out of the dump when absent (the `exclude_if` pattern of `phase.py`). It is built from a
+- **FR-023** `CampaignResult` and `AnalysisReport` gain an optional `calibration` block that
+  never appears as `null`. `CampaignResult` is a Pydantic model and uses the `exclude_if`
+  pattern of `phase.py`. `AnalysisReport` is a dataclass, so the audit's JSON writer adds the
+  key only when the block is set. It is built from a
   whitelist: artifact digest, data version, plan section hashes, code hash, status, family,
   mode, profile, the typing population sentence, and per role the status, α_r and δ_r. It holds
   no threshold, count, rate or bound while the G-12 hold stands. SARIF run properties carry the
@@ -201,7 +213,11 @@ was issued for has changed, or when the private artifact is not the one the lock
   written to evade typing are not covered.
 - **FR-025** The lock `benchmarks/static/calibration.lock` binds, at issuance, the data version
   and manifest digest, the plan section hashes, the code hash, the profile and the artifact
-  digest. Hashes only. On a pull request a missing lock passes and a code-hash difference warns.
+  digest. Hashes only. On a pull request (no `--release`) the check never fails on a
+  difference in the code hash, a plan section hash, the manifest digest or the profile: it
+  prints a warning that the next release candidate must be reissued, and exits 0. That lets a
+  pull request register a cell or publish a data version; the private job reissues at the tag.
+  A missing lock passes there too.
   With `--release`, `--artifact FILE` is required, a missing lock fails when the plan registers
   anything, any bound value that differs fails, and the file must match the artifact digest.
   Verification never writes. The lock is created or replaced only by the issuance step of the
@@ -276,4 +292,4 @@ None is one-way for this spec after the review. Where the earlier questions went
 
 ### Session 2026-12-16
 
-The owner approved every recommended answer to the open questions below (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).
+The owner approved every recommended answer to the open questions above (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).
