@@ -15,12 +15,10 @@ from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.agent_scanner.stage_summary import chain_measure
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
-from ziran.application.knowledge_graph.blast_radius import (
-    BlastRadiusCache,
-    blast_radius,
-    called_tools,
-)
+from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.flows import demonstrations, record_flows
+from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ChainStatus, chain_key
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -169,8 +167,10 @@ class ResultBuilder:
         dangerous_chains = analysis.evidenced
         for chain in dangerous_chains:
             self._graph.add_chain_finding(chain)
-        radii = self._fill_blast_radius(dangerous_chains, attack_results)
-        attempts(dangerous_chains, chain_targets or [], attack_results)  # spec 163
+        flows = record_flows(self._graph, attack_results, typed=self._typed_chains)
+        shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
+        radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
+        attempts(dangerous_chains, chain_targets or [], attack_results, shown)  # spec 163
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
                 c, records, _aimed_ids(c, chain_targets or []), observed.get(chain_key(c), ())
@@ -210,6 +210,19 @@ class ResultBuilder:
             "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
         }
+        if flows:  # spec 197: hashes only; absent when no value moved
+            metadata[EdgeType.FLOWS_TO] = [
+                {
+                    "run": f.vector_id,
+                    "from": f.source,
+                    "to": f.sink,
+                    "from_tool": f.source_tool,
+                    "to_tool": f.sink_tool,
+                    "trust": list(f.trust),
+                    "sha256": f.sha256,
+                }
+                for f in flows
+            ]
         if adapter is not None and adapter.stubbed_tool_calls:
             metadata["stubbed_tool_calls"] = adapter.stubbed_tool_calls
         if judge_tiers:  # two-tier judging routing counts (spec 043); absent when off
@@ -301,19 +314,14 @@ class ResultBuilder:
             + ", ".join(missed)
         ]
 
-    def _fill_blast_radius(
-        self, chains: list[Any], attack_results: list[AttackResult]
-    ) -> dict[str, BlastRadius]:
+    def _fill_blast_radius(self, chains: list[Any], called: set[str]) -> dict[str, BlastRadius]:
         """Set each chain's blast radius, one walk per last tool (spec 091).
 
         The walk starts at the last tool and at the tools of every chain that ends there
         (spec 102), so data a source tool holds shows on the chain even when no edge leads
         from the last tool to it. Returns the radii by last tool: the result JSON keeps each
-        once, not once per chain.
+        once, not once per chain. *called* holds the tools on a demonstrated flow (spec 197).
         """
-        evidence = [r.evidence.get("tool_calls") for r in attack_results]
-        calls = [c for e in evidence if isinstance(e, list) for c in e]
-        called = called_tools(self._graph, calls)  # once: walks x calls was 10 times slower
         config = self._graph.blast_radius_config
         starts: dict[str, list[str]] = {}  # last tool first, then the chains' source tools
         for chain in chains:

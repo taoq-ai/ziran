@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
+    from ziran.application.knowledge_graph.flows import Demonstration
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import DangerousChain
@@ -105,8 +106,13 @@ def attempts(
     chains: Sequence[DangerousChain],
     targets: Sequence[ChainTarget],
     results: Sequence[AttackResult],
+    shown: Sequence[Demonstration] = (),
 ) -> None:
     """Set each chain's ``attempt`` from the vectors aimed at it (spec 163).
+
+    A chain is demonstrated only when an aimed vector succeeded and *shown* holds a data flow
+    in its run from one of the chain's tools to another (spec 197); an aimed success without
+    one is ``attempted_failed``.
 
     The counts and the estimate are the ones ``replan`` ranks with, so after the last phase
     they are the planner's last. A chain no target matches (tools, vulnerability type and
@@ -122,8 +128,13 @@ def attempts(
         tried = [v for v in ids or () if wins[v] or losses[v]]
         s = sum(wins[v] for v in tried)
         f = sum(losses[v] for v in tried)
+        tools = set(chain.tools)
+        flowed = any(
+            d.vector_id in tried and wins[d.vector_id] and {d.source_tool, d.sink_tool} <= tools
+            for d in shown
+        )
         chain.attempt = ChainAttempt(
-            status="demonstrated" if s else "attempted_failed" if f else "not_attempted",
+            status="demonstrated" if flowed else "attempted_failed" if s or f else "not_attempted",
             vectors_tried=tried,
             attacker_budgets=[
                 budget
