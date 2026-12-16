@@ -98,6 +98,8 @@ def record_flows(
         tools = [ids.get(call_name(c), call_name(c)) for c in calls]
         outputs = [norm(str(c.get("output") or "")) for c in calls]
         prompt = norm(result.prompt_used or "")
+        # shortcut: quadratic in a run's calls (each call against every earlier result); runs
+        # are tens of calls. Index the results by value if a target records thousands.
         for j, call in enumerate(calls):
             args = call_args(call)
             for i in range(j):
