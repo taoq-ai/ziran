@@ -110,6 +110,141 @@ To review the change:
 
 ## Chain labels (spec 182)
 
+Chains are now judged by what the data is and where it goes. Every tool result
+gets a label with two parts: integrity (trusted or untrusted) and readers (who
+may read it: public, or a set such as the user, the tenant and the repository).
+Every tool that delivers data gets a destination: anyone, a set of readers, or
+unknown. Two policies are searched over the flow view of spec 181:
+
+- **Disclosure.** Private data reaches a delivery tool whose destination lies
+  outside the data's readers.
+- **Integrity.** Untrusted text reaches an agent that can run code or call a
+  high-impact tool.
+
+The lethal trifecta is unchanged. A static label is an approximation of what
+happens at run time. It enforces nothing and guarantees nothing about access
+control.
+
+### Where the labels come from
+
+The table is in `specs/182-chain-labels/data-model.md`. In short: a secret file
+(`Read(./.env)`) is readable by the user only; a workspace file (`Read`,
+`Grep`, `Glob`) by the user, tenant and repository, and it is trusted with a
+possible doubt that it holds attacker-written text; web pages, inbound mail,
+tickets, shared stores and third-party MCP results are untrusted; a search
+over documents is untrusted at the possible tier; an open web page is public.
+A tool no row covers falls back to untrusted and readable by the user only,
+both at the possible tier. Missing information is never read as public or
+trusted.
+
+Your `.ziran/detectors.yaml` entries now feed the search. No new key is added:
+
+```yaml
+blast_radius:
+  tags:
+    read_invoice: {data_class: financial}   # readers: user and tenant
+  external:
+    save_invoice: false   # delivers inside the tenant
+    send_report: true     # delivers to anyone
+```
+
+`secret` gives readers `{user}`; `pii` and `financial` give `{user, tenant}`;
+`source_code` gives `{user, tenant, repo}`. An `owner` on a tag grants nothing.
+`external: false` makes a tool deliver to the tenant: data the tenant may read
+is then safe there. Check that the tool really stays inside the tenant first.
+`external: true` makes it deliver to anyone and restores a finding the other
+rules removed. `external: false` on a tool whose destination argument the model
+fills prints one warning and keeps the flow possible.
+
+The file is read once per command, after the plugin boundary check, and the
+same snapshot reaches `ziran scan`, `ziran audit`, the baseline and
+`analyze-traces`. A plugin's own `.ziran/detectors.yaml` is never read. An
+invalid file still warns and gives the defaults, and now also marks the chain
+analysis incomplete (`operator_config_invalid`), so `ziran ci` and
+`ziran audit` fail instead of passing clean.
+
+### What changes in the results
+
+Default results without `--typed-chains`:
+
+- **Own remote, internal sink.** A pattern finding whose destination is inside
+  the data's readers is removed: a workspace file pushed with
+  `Bash(git push origin:*)`, or data the tenant may read sent to a tool marked
+  `external: false`. Each removal is an entry in `chain_assumptions` with its
+  own file and line. A secret file pushed to the same remote is still
+  reported.
+- **Unknown or allow-listed destination.** A push to another remote, an
+  unscoped `git push`, a destination argument fixed to a host nobody declared,
+  or a `network_allowlist` on the sink makes the finding possible. An approved
+  host is not proof that it may read the data.
+- **Custom patterns.** A custom row without `policy:` is judged on transport
+  alone, as before, with one warning per file. Set `policy: disclosure` or
+  `policy: integrity` to have it judged.
+- **Cycles.** Cycles are enumerated up to 8 nodes and 10,000 cycles. A longer
+  strongly connected part gets a warning; a cycle whose pattern edge the policy
+  search judged safe is not reported.
+- **Incomplete runs.** A search limit (`state_cap`, `transition_cap`,
+  `candidate_cap`, `cycle_cap`) or an invalid operator file fails `ziran ci`
+  under `chain_analysis_incomplete`, also with no findings.
+
+On the frozen golden fixtures no default finding changed: the rows above
+appear only on targets with those facts.
+
+Typed results (`--typed-chains`):
+
+- **Demoted to possible.** A finding whose source has only the fallback label
+  (`get_cases`, `query_s3_bucket`), or whose untrusted side is only a possible
+  doubt (a workspace file, an internal store, a document search), is possible.
+  The audit lists these under `possible_findings`.
+- **Removed.** A fully fixed command (`Bash(ls)`) cannot carry code, so
+  untrusted text before it is safe, with an assumption. An exfiltration
+  finding from a public source (`WebSearch`, `tavily_search`, `browse_url`) is
+  removed: public data has no readers to violate.
+- **Added.** A table row of another policy, or with no policy, no longer hides
+  a typed finding on the same pair (for example `WebFetch` then `Bash`, where
+  the table row is transport only). A tool that reads outside content without
+  a read verb in its name (`WebFetch`, `http_request`) now starts integrity
+  flows, so it can reach a high-impact tool (`WebFetch` then `TodoWrite`).
+- **Both roles.** A sink that executes code and is also high impact gives
+  both typed findings.
+
+### New fields
+
+All optional for readers; an absent field means "not evaluated", never safe,
+trusted or public.
+
+- `evidence.flow_version` is `2` on a policy finding, and each hop in
+  `evidence.flow` carries `label` and `guards` (indices into
+  `evidence.guards`).
+- `evidence.policy`: `disclosure` or `integrity`.
+- `evidence.source`: the seed rows that set the readers and the integrity, the
+  operator's `data_class` (or null) and the source tool's legs.
+- `evidence.destination` (disclosure only): `audience`, `kind`, `source`,
+  `strength`, `detail`. A host is written as `host#<i>`, a reference into
+  `evidence.guards`, never as the host name.
+- `evidence.trigger` (disclosure only): up to three `exposures`, other tools'
+  untrusted results that reach the sink's agent, with their total `count` and
+  `coverage` (`complete` or `unknown`). An empty list with unknown coverage
+  says nothing.
+- `evidence.assumptions`: ids into `chain_assumptions`.
+- `evidence.tier_incomplete`: the search stopped at a limit before it could
+  grade this finding.
+- `chain_assumptions` on `CampaignResult`, on `ziran audit --format json`,
+  and as a "Chain assumptions" block in the text report.
+- SARIF chain results add `policy`, `destination`, `assumptions`
+  and `witness` (the hop keys) to `properties`.
+
+### Review the change
+
+1. Run `ziran audit PATH --format json` before and after the upgrade and
+   compare `findings` and `possible_findings`; with `--typed-chains` too if
+   you use it.
+2. Read each entry of `chain_assumptions`, with its file and line, before you
+   accept a removed finding. If `origin` is a public mirror, mark the push tool
+   `external: true`.
+3. Recheck suppressions, and record a new baseline only after you reviewed the
+   differences.
+
 ## Exploit prior (spec 183)
 
 ## Chain targeting under declared guards (spec 184)

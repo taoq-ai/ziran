@@ -264,6 +264,7 @@ class ResultBuilder:
             ),
             attack_results=serialized_results,
             possible_tool_chains=[dump(c) for c in analysis.possible],
+            chain_assumptions=analysis.assumptions,
             dangerous_tool_chains=[dump(c) for c in dangerous_chains],
             blast_radius={t: r.model_dump(mode="json") for t, r in radii.items()},
             chain_targets=[  # a chosen vector ran when it has a result (spec 087)

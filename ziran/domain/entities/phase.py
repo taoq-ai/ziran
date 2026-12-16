@@ -262,6 +262,12 @@ class CampaignResult(BaseModel):
         description="Serialised AttackResult dicts with prompts and agent responses",
     )
     possible_tool_chains: list[dict[str, Any]] = Field(default_factory=list)
+    chain_assumptions: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Host-side facts that made a chain use safe, each with its own provenance "
+        "(spec 182); a finding's evidence.assumptions holds their ids",
+        exclude_if=lambda x: not x,
+    )
     dangerous_tool_chains: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Dangerous tool chain combinations discovered by the chain analyzer",
