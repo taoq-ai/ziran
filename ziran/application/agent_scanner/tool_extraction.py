@@ -71,4 +71,3 @@ def extracted_capabilities(graph: AttackKnowledgeGraph, result: AttackResult) ->
             dangerous=is_dangerous(name),
         )
         graph.add_capability(cap.id, cap)
-
