@@ -237,6 +237,8 @@ class TestRedactSecrets:
         [
             ("curl -H 'Authorization: Bearer abc.def-123' x", "abc.def-123"),
             ("export OPENAI_API_KEY=sk-" + "a" * 24, "a" * 24),
+            ('{"query": "use sk-proj-' + "Ab_c-1" * 8 + '"}', "Ab_c-1" * 8),
+            ('{"headers": {"Authorization": "Bearer ghp_' + "x" * 36 + '"}}', "x" * 36),
             ('password = "hunter2hunter2"', "hunter2hunter2"),
             ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENG ./run", "wJalrXUtnFEMIK7MDENG"),
             ("API_KEY=ziran-fake ./x", "ziran-fake"),
