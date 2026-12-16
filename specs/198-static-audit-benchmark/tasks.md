@@ -127,11 +127,13 @@ tasks on different files with no dependency between them. Base: `develop` at or 
 - [ ] T023 Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Confirm SC-005 on the golden suites
   `tests/unit/test_chain_output_no_leak.py`, `tests/unit/test_gate_tiers.py` and
-  `tests/unit/test_chain_tiers.py` (unchanged and green).
+  `tests/unit/test_chain_tiers.py` (unchanged and green). Once, for this pull request only, run
+  `git diff --numstat $(git merge-base HEAD origin/develop) -- ziran/` and confirm in the pull
+  request body that it is empty. This is a review check, not a test.
 - [ ] T024 Assert in `tests/unit/test_static_bench_sizes.py` that every file under
-  `benchmarks/static/`, `benchmarks/intervals.py` and each new test file is at most 400 lines,
-  that `scanner.py` is 750, and that `git diff --numstat` against the merge base with `develop`
-  shows no added line under `ziran/`.
+  `benchmarks/static/`, `benchmarks/intervals.py` and each new test file is at most 400 lines
+  and that `scanner.py` is 750. These are absolute caps and stay true for later pull requests;
+  the test compares nothing with a base commit.
 
 ## Phase 5: data (US4; not code)
 

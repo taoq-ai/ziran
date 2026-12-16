@@ -55,7 +55,7 @@ rests on it alone.
 | D17 | Agreement | Kappa 0.6 on layers 1 and 2, undefined kappa defers the freeze, 20% audit of agreements everywhere | Kappa on derived chains; a 10% audit in one place and 20% in another | Derived chains are not independent judgements. |
 
 | D18 | The command | `python -m benchmarks.static`, a repository script (arch gate) | `ziran bench static`, as the issue words it, through a `ziran/interfaces/cli/bench.py` that imports `benchmarks` (all earlier revisions) | The wheel packages `ziran` only. A product module importing the unpackaged tree would show a command in every installed `ziran --help` that always exits 2. |
-| D19 | What is the same experiment | Same data version, same plan, and the same rows and flag levels on the test components, compared by a digest computed without labels (arch gate note) | Every reissue is a new experiment that needs unseen test components | The code hash is wide by design, so nearly every release reissues, and the test split holds one look. Comparing predictions reads no label, so carrying an outcome over is not adaptive reuse. |
+| D19 | What is the same experiment | Same data version, same plan, and the same label-free outputs on the test split: a rows digest for flags and a roles digest for the role report, each with its own reserve of one further look (arch gate note, widened at the re-gate; reserve size by the owner, ADR 0003 rule 7) | Every reissue is a new experiment that needs unseen test components | The code hash is wide by design, so nearly every release reissues, and the test split holds one look. Comparing predictions reads no label, so carrying an outcome over is not adaptive reuse. |
 
 Not settled between the designs: none for this spec.
 
@@ -101,6 +101,14 @@ Nothing in the review was rejected for this spec.
 | Intervals reach the public detection-accuracy log | Fixed: FR-026 makes them opt-in and the workflow does not opt in (T013). |
 | Growth measured against stale literals | Fixed: T024 measures added lines against the merge base. Line counts in `plan.md` were read at `ea2d349c` and are descriptions, not test inputs. |
 | `ruff check .` | Fixed: T023 names the folders. |
+
+## Arch re-gate response (taoq-ai/ziran#776 at `079884d2`)
+
+| Finding | Outcome |
+|---|---|
+| Merge-base growth as a permanent unit test (blocking) | Fixed: T024 keeps absolute caps; the `ziran/` diff check is a one-off review step in T023. |
+| Carry-over digest ignores role typing (blocking) | Fixed: a second, label-free roles digest over the test role panel; each part carries over or looks on its own reserve; what reads `untested` when a reserve is used is stated (FR-019, Assumptions, `contracts/cli.md` step 5). |
+| Reserve size and cost | Owner decided one test split (ADR 0003, rule 7). `plan.md`: system reserve 170, role reserve 150, and the cost line shows the reserve. |
 
 ## Left out on purpose
 

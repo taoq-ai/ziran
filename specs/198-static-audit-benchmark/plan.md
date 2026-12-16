@@ -20,7 +20,7 @@ rows, summaries, gate) with its own command line, and one public workflow. The h
 
 The enforced guard (`tests/unit/application/test_scanner_size.py`) covers
 `ziran/application/agent_scanner/` only. The 400-line budget is applied to every new file here,
-tests included, and T024 checks the actual lengths.
+tests included, and T024 checks the actual lengths as absolute caps.
 
 | Path | Change | Lines (budget 400) |
 |---|---|---|
@@ -80,14 +80,14 @@ Agent systems (for spec 200), assuming a flagged endpoint row in six of ten syst
 | Stage | dev | cal_flags | test | reserve | Flagged per private split | What it supports |
 |---|---|---|---|---|---|---|
 | 1: the issue's 150 systems, about 100 components | 30 | 30 | 30 | 10 | about 18 | the dev gate and descriptions; spec 200 reads `insufficient_support` |
-| 2: one 90% cell, one ladder level | 60 | 170 | 170 | 340 | about 100 | certify and confirm with a joint chance near 62% at a true error of 4% |
-| 2b: the same cell with comfort | 60 | 320 | 320 | 640 | about 190 | joint chance near 96% |
+| 2: one 90% cell, one ladder level | 60 | 170 | 170 | 170 | about 100 | certify and confirm with a joint chance near 62% at a true error of 4% |
+| 2b: the same cell with comfort | 60 | 320 | 320 | 320 | about 190 | joint chance near 96% |
 
-The reserve is sized for two further experiments per data version, each the size of `test`. A
-release needs one only when its rows or flag levels on the test components differ from the
-confirmed look (FR-019); a release that leaves them unchanged carries the confirmation over. If
-two is too many to fund, stage 2 can start with a reserve of one test split, and the cell then
-reads `untested` from the second row-changing release until the next data version.
+The reserve is one test split (owner's decision, ADR 0003, rule 7), re-sized after the pilot.
+It funds one further flag look per data version. A release needs it only when its rows digest
+differs from the confirmed look (FR-019); a release that leaves the digest unchanged carries the
+confirmation over. From the second row-changing release the cell reads `untested`, with flags
+shown and no claim, until the next data version.
 
 Every extra ladder level and every extra cell needs its own starting count. A 95% cell roughly
 doubles stage 2b. A 99% cell is not planned.
@@ -99,12 +99,18 @@ bindings each:
 |---|---|---|
 | cal_roles | 300 provider-only components | the rarest role needs 72 components with a holder in the panel at zero misses and 110 with one (α = 0.05, share 0.025) |
 | test | 150 provider-only components | the representative miss-rate diagnostic per role |
-| reserve | 50 | a later experiment |
+| reserve | 150 provider-only components | one further role test report, the size of the test panel, so the role reserve matches the flag reserve: one further look each |
 
-One provider votes per component, so the unit here is the provider-only component.
+One provider votes per component, so the unit here is the provider-only component. After the
+role reserve is used, a release that changes the roles digest has its role test report marked
+`untested` until the next data version.
 
 Estimated labelling cost: 20 to 40 minutes per system and 3 to 5 minutes per binding, per
-labeller. Both are guesses until the pilot.
+labeller. Both are guesses until the pilot. For stage 2 with the reserve included: about 510
+private system components (`cal_flags`, `test`, `reserve`), near 610 systems at 1.2 systems per
+component, by two labellers, is roughly 400 to 800 hours; 600 provider components (300, 150,
+150) of three bindings each, by two labellers, is roughly 180 to 300 hours. The reserve is a
+third of each figure. Dev (60 components) is model-assisted and not in these hours.
 
 ## Order
 

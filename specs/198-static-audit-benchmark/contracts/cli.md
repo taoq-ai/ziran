@@ -70,9 +70,14 @@ repository. It is one job for specs 198, 199 and 200, in this order:
 5. One look at the test split for the role report, the flag confirmation and the release
    table together. The ledger entry is keyed by the pre-look digest and the components read;
    a retry with the same key reads the cached outcome and not the test data. Before any label
-   is read, the job computes the digest of the rows and flag levels on the test components; if
-   it equals the digest stored with an earlier confirmed look for this data version and plan,
-   that outcome is carried over and no look is taken.
+   is read, the job computes two label-free digests: the rows digest (scoring rows and flag
+   levels on the test components) and the roles digest (final resolved roles of every binding
+   of the test role panel). For this data version and plan, an unchanged rows digest carries
+   the flag outcome over and an unchanged roles digest carries the role report over; no look is
+   taken for a part that is carried. A changed digest takes its look on that part's reserve
+   (one test split of flag components; one role panel of 150 provider-only components). With
+   the reserve used, the flag cell is issued as `untested` and the role test report is marked
+   `untested`; the job never reads a component twice to avoid that.
 6. Write the issued artifact and, from it, the lock (`check_lock --write --artifact FILE`);
    link the issued digest to the pre-look digest in the ledger; move superseded digests to the
    lock's `withdrawn` list.

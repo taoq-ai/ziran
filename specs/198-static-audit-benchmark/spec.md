@@ -164,10 +164,14 @@ private splits and returns one status. Every look at the test split is written t
 - **FR-019** Pull requests are scored on dev only. A test component supports one confirmatory
   look per frozen experiment (code, role profile, flag level, target and sampling all frozen
   first). What makes two issuances the same experiment is fixed here: the same data version,
-  the same plan, and the same scoring rows with the same flag levels on the test components.
-  Rows and levels are computed from the replay inputs alone, with no label read, and their
-  digest is stored with the look. A reissue after a code change that reproduces that digest
-  carries the earlier outcome over without a new look; one that changes it is a new experiment.
+  the same plan, and the same label-free outputs on the test split. Two digests are stored with
+  the look, both computed from replay inputs and tool records alone, with no label read: the
+  rows digest (the scoring rows and their flag levels on the test components) and the roles
+  digest (the final resolved roles of every binding of the test role panel). A reissue after a
+  code change that reproduces the rows digest carries the flag outcome over without a new look,
+  and one that reproduces the roles digest carries the role report over. A changed rows digest
+  is a new flag experiment and a changed roles digest a new role report; each draws on its own
+  reserve, and they are independent.
   The look is keyed in the ledger by the digest of the frozen pre-look artifact and the
   set of components read, and the entry links that digest to the digest of the artifact issued
   after the look. A rerun with the same key returns the cached result without reading test
@@ -311,9 +315,13 @@ issue asks for a `ziran bench static` command; this spec delivers the same harne
 - Anyone can reproduce the dev numbers locally. The hold concerns what the project publishes.
 - Labelling cost in `plan.md` is an estimate to be replaced after the pilot.
 - The test split supports one confirmatory look. Most releases change the code hash and are
-  reissued, but only a release that changes the rows or flag levels on the test components
-  needs a new look (FR-019). Each such release consumes reserve components; `plan.md` sizes the
-  reserve for two, and after that a cell reads `untested` until a new data version.
+  reissued, but only a release that changes the rows digest or the roles digest needs a new
+  look (FR-019). The reserve holds one further flag look and one further role look per data
+  version (ADR 0003, rule 7). After the flag reserve is used, a release that changes rows makes
+  the cell read `untested`, with flags shown and no claim. After the role reserve is used, a
+  release that changes panel roles has its role test report marked `untested`; the calibration
+  statement of spec 199 is refitted on `cal_roles` each time and does not depend on that
+  report. Both last until a new data version.
 
 ## Open questions for the owner
 
