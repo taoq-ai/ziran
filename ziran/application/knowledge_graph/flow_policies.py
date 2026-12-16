@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.blast_radius import external_mark
+from ziran.application.knowledge_graph.guards import restricts_hosts
 from ziran.application.knowledge_graph.role_typing import READ_VERBS, keyword_roles, tokens
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import SECRET, WEB, tool_legs
@@ -344,7 +345,7 @@ def delivery_use(
             audience=principals("repo"), kind="fixed", source="scope", strength="evidenced"
         )
         return Use(dest, proof, fact="own_remote")
-    allow = [g for g in binding.guards if g.kind == "network_allowlist"]
+    allow = [g for g in binding.guards if restricts_hosts(g)]
     if recorded_hosts:
         hosts = [h for g in allow for h in g.scope.hosts]
         # shortcut: one destination per tool, not per occurrence; a host outside the
@@ -369,7 +370,7 @@ def delivery_use(
             )
         return Use(dest, proof)
     if allow:
-        hosts = sorted({h for g in allow for h in g.scope.hosts}) or ["*"]
+        hosts = sorted({h for g in allow for h in g.scope.hosts})
         dest = Destination(
             audience=principals(*(f"host:{h}" for h in hosts)),
             kind="allowlisted",

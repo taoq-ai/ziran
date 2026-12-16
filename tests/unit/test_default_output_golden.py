@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.test_chain_tiers import limited_allowlist
 from tests.unit.test_cicd_suppressions import _campaign
 from ziran.application.cicd.sarif import generate_audit_sarif, generate_sarif
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.static_analysis.claude_code_audit import agent_chains, audit_claude_code
 from ziran.domain.entities.ci import chain_content_hash, chain_fingerprint
-from ziran.domain.entities.guard import Guard
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 
 pytestmark = pytest.mark.unit
@@ -46,9 +46,7 @@ def project(case, typed):
             graph.add_tool(tool)
         graph.add_co_resident_tools(CASES[case])
         if case == "operator_allowlist":
-            graph.add_guards(
-                [Guard(kind="network_allowlist", tool="http_request", source="operator")]
-            )
+            graph.add_guards([limited_allowlist("http_request")])
         chains = ToolChainAnalyzer(graph, typed=typed).analyze(include_cycles=False)
         doc = generate_sarif(_campaign(chains=[c.model_dump(mode="json") for c in chains]))
         code = 0

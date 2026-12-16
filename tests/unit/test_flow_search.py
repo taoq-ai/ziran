@@ -177,6 +177,24 @@ def test_us1_6_read_then_a_curl_shell_is_typed_only() -> None:
 # ── Story 3: untrusted content reaching code execution or a high-impact tool ──
 
 
+@pytest.mark.parametrize(
+    "hosts",
+    [("*",), (), ("api.example", "*"), ("**",), ("*.",), ("*.*",), ("?*",), ("*?",), (" * ",)],
+)
+def test_unrestricted_allowlist_keeps_exfiltration_evidenced(hosts: tuple[str, ...]) -> None:
+    allow = Guard(
+        kind="network_allowlist",
+        tool="http_request",
+        scope=GuardScope(hosts=hosts),
+        source="operator",
+    )
+    _, result = flat({"read_file": HOST, "http_request": HOST}, guards=(allow,))
+    [chain] = [c for c in rows(result) if c.vulnerability_type == "data_exfiltration"]
+    assert chain.tier == "evidenced"
+    assert chain.evidence["guards"][0]["kind"] == "network_allowlist"
+    assert chain.evidence["destination"]["audience"]["scope"] == "anyone"
+
+
 @pytest.mark.parametrize("typed", MODES)
 def test_us3_1_web_content_into_a_code_tool_is_an_evidenced_integrity_flow(typed: bool) -> None:
     _, result = flat({"browse_url": None, "execute_code": None}, typed=typed)

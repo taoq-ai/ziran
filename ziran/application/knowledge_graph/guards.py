@@ -157,7 +157,7 @@ def denied(
 
 GUARD_EFFECT: dict[GuardKind, GuardEffect] = {
     "deny": "removes",
-    "network_allowlist": "restricts",
+    "network_allowlist": "attenuates",
     "fixed_argument": "attenuates",
     "ask": "attenuates",
     "human_approval": "attenuates",
@@ -166,6 +166,17 @@ GUARD_EFFECT: dict[GuardKind, GuardEffect] = {
     "output_review": "attenuates",
     "sandbox_excluded": "attenuates",
 }
+
+
+def restricts_hosts(guard: Guard) -> bool:
+    """An empty allowlist or a catch-all glob leaves every destination available."""
+    hosts = guard.scope.hosts
+    # a pattern with no literal host character (`*`, `*.*`, `?*`, `*.`) matches every host
+    return (
+        guard.kind == "network_allowlist"
+        and bool(hosts)
+        and all(re.search(r"[^*?.\[\]!]", host.strip()) for host in hosts)
+    )
 
 
 def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | None:
@@ -178,8 +189,11 @@ def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | Non
         ):
             return "removes"
         return "attenuates"
-    if guard.kind == "network_allowlist" and role != "egress":
-        return None
+    if guard.kind == "network_allowlist":
+        if role != "egress":
+            return None
+        if restricts_hosts(guard):
+            return "restricts"
     if guard.kind == "fixed_argument" and (
         (role == "egress" and guard.port in DESTINATION_FIELDS)
         or (role == "exec" and guard.port in CODE_FIELDS)
@@ -211,7 +225,7 @@ def hop_guard_reading(
     Static (``arguments is None``): a deny with no scope removes the binding, or only its own
     port; a scoped deny or a selector cannot be proven and only attenuates. With recorded
     arguments, ``guard_matches(proven=True)`` decides. ``fixed_argument`` and
-    ``network_allowlist`` restrict their own port or the destination and nothing else.
+    host-limited ``network_allowlist`` restrict their own port or the destination and nothing else.
     """
     if not guard_matches(guard, target, arguments):
         return None
@@ -231,6 +245,6 @@ def hop_guard_reading(
         if not own:
             return None
         return GuardReading("restricts", True, "destination" if destination else "port")
-    if guard.kind == "network_allowlist":
+    if restricts_hosts(guard):
         return GuardReading("restricts", True, "destination")
     return GuardReading("attenuates", False, where)
