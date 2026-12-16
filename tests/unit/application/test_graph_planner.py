@@ -10,12 +10,25 @@ from pydantic import ValidationError
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import replan
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackResult, AttackVector
-from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
-from ziran.domain.entities.phase import ChainRank, CoverageLevel, PhaseResult, ScanPhase
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    DangerousChain,
+    ExploitPrior,
+    chain_key,
+)
+from ziran.domain.entities.phase import (
+    ChainRank,
+    ChainTarget,
+    CoverageLevel,
+    PhaseResult,
+    ScanPhase,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -354,3 +367,105 @@ class TestChokepointTie:
         assert ranks[0].tools == [hub, z]
         assert ranks[0].betweenness > ranks[1].betweenness == 0.0
         assert list(steering.vectors) == ["pe1", "de1"]
+
+
+def _fields(ranks: list[ChainRank]) -> list[dict[str, Any]]:
+    """The fields a rank had before spec 183."""
+    new = {"prior_a", "prior_b", "prior_version", "agent", "estimate_kind"}
+    return [r.model_dump(exclude=new) for r in ranks]
+
+
+class TestNoPrior:
+    """Spec 183, US1: with no artifact the planner ranks as before."""
+
+    @pytest.mark.parametrize("results", [[], [_result("de1", False)], [_result("pe1", True)]])
+    def test_no_priors_equals_an_uninformed_artifact_and_beta_1_1(
+        self, results: list[AttackResult]
+    ) -> None:
+        tried = _chain("data_exfiltration", (READ, HTTP))
+        other = _chain("privilege_escalation", (READ, HTTP))  # a tie on impact
+        vectors = (_vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        runs = []
+        for priors in (None, ScanPriors()):
+            steering = _steering([tried, other], *vectors)
+            graph = _graph(tried)
+            ranks = replan(steering, graph, results, priors)
+            again = replan(steering, graph, results, priors)
+            edges = _estimates(graph, READ, HTTP, EdgeType.CAN_CHAIN_TO)
+            runs.append((_fields(ranks), _fields(again), list(steering.vectors), edges, ranks))
+        (old, again, order, edges, ranks), (old2, again2, order2, edges2, _) = runs
+        assert (old, again, order, edges) == (old2, again2, order2, edges2)
+        assert old == again
+        for rank in ranks:
+            s, f = rank.successes, rank.failures
+            assert rank.estimate == (1 + s) / (2 + s + f)
+            assert (rank.prior_a, rank.prior_b, rank.prior_version) == (1.0, 1.0, None)
+            assert rank.estimate_kind == "beta_1_1"
+
+    def test_two_agents_with_equal_tools_keep_their_own_severity(self) -> None:
+        one = _chain("data_exfiltration", (READ, HTTP), risk="critical")
+        two = _chain("data_exfiltration", (READ, HTTP), risk="low")
+        one.evidence["agent"], two.evidence["agent"] = "alpha", "beta"
+        targets = [
+            ChainTarget(
+                tools=[READ, HTTP], vulnerability_type="data_exfiltration", vector_ids=[v], agent=a
+            )
+            for v, a in (("de1", "alpha"), ("de2", "beta"))
+        ]
+        steering = ChainSteering([one, two], {}, targets)
+
+        ranks = replan(steering, _graph(one), [])
+
+        assert {(r.agent, r.severity) for r in ranks} == {("alpha", "critical"), ("beta", "low")}
+
+
+class TestInformedPrior:
+    """Spec 183, US3: an informed prior enters the estimate; edges keep Beta(1, 1) counts."""
+
+    def test_the_estimate_mixes_the_prior_and_is_a_ranking_score(self) -> None:
+        chain = _chain("data_exfiltration", (READ, HTTP))
+        steering = _steering([chain], _vec("de1", EXFIL))
+        graph = _graph(chain)
+        prior = ExploitPrior(a=0.4, b=1.6, informed=True, model_version="m1", protocol="p")
+        priors = ScanPriors(priors={chain_key(chain): prior})
+
+        (rank,) = replan(steering, graph, [_result("de1", False)], priors)
+
+        assert rank.estimate == pytest.approx((0.4 + 0) / (0.4 + 1.6 + 0 + 1))
+        assert (rank.prior_a, rank.prior_b, rank.prior_version) == (0.4, 1.6, "m1")
+        assert rank.estimate_kind == "ranking_score"
+        # an edge never holds a fitted prior: 1 + pooled counts
+        edge = next(
+            d
+            for d in graph.graph.get_edge_data(READ, HTTP).values()
+            if d["edge_type"] == EdgeType.CAN_CHAIN_TO
+        )
+        assert (edge["success_alpha"], edge["success_beta"]) == (1, 2)
+
+    def test_a_shared_edge_pools_counts_not_priors(self) -> None:
+        one = _chain("data_exfiltration", (READ, HTTP))
+        two = _chain("privilege_escalation", (READ, HTTP))
+        steering = _steering([one, two], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        graph = _graph(one)
+        informed = ExploitPrior(a=1.9, b=0.1, informed=True, model_version="m1")
+        priors = ScanPriors(priors={chain_key(one): informed, chain_key(two): informed})
+
+        replan(steering, graph, [_result("de1", True), _result("pe1", False)], priors)
+
+        edge = next(
+            d
+            for d in graph.graph.get_edge_data(READ, HTTP).values()
+            if d["edge_type"] == EdgeType.CAN_CHAIN_TO
+        )
+        assert (edge["success_alpha"], edge["success_beta"]) == (2, 2)
+
+    def test_a_fallback_prior_ranks_as_beta_1_1(self) -> None:
+        chain = _chain("data_exfiltration", (READ, HTTP))
+        results = [_result("de1", False)]
+        plain = replan(_steering([chain], _vec("de1", EXFIL)), _graph(chain), results)
+        fallback = ExploitPrior(fallback="unsupported:adapter")
+        priors = ScanPriors(priors={chain_key(chain): fallback})
+
+        ranked = replan(_steering([chain], _vec("de1", EXFIL)), _graph(chain), results, priors)
+
+        assert ranked == plain

@@ -17,6 +17,7 @@ from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import attempts, replan
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
@@ -27,7 +28,13 @@ from ziran.application.knowledge_graph.flows import Demonstration
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
-from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    DangerousChain,
+    ExploitPrior,
+    chain_key,
+)
 from ziran.domain.entities.phase import CampaignResult, ChainTarget, CoverageLevel, ScanPhase
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
@@ -250,6 +257,18 @@ class TestBuilder:
         assert [c["attempt"]["estimate"] for c in chains] == [0.5, 0.25, 0.5]
         reread = CampaignResult.model_validate_json(path.read_text())
         assert _attempts(reread) == _attempts(_build())
+
+    def test_no_priors_give_todays_estimate_and_an_informed_one_enters_it(self) -> None:
+        def estimates(priors: ScanPriors | None) -> list[float | None]:
+            chains = [_chain(c) for c in (DONE, FAILED, UNTRIED)]
+            attempts(chains, TARGETS, RESULTS, (), priors)
+            return [c.attempt.estimate for c in chains if c.attempt]
+
+        assert estimates(None) == estimates(ScanPriors()) == [0.5, 0.25, 0.5]
+        informed = ExploitPrior(a=0.5, b=1.5, informed=True, model_version="m1")
+        priors = ScanPriors(priors={chain_key(_chain(FAILED)): informed})
+        # FAILED: no success, two failures
+        assert estimates(priors)[1] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
 
 
 class TestLoad:

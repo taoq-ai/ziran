@@ -259,6 +259,24 @@ class ReplayOutcome(BaseModel):
         }
 
 
+class ExploitPrior(BaseModel):
+    """The Beta prior on one attempt at a chain being oracle-confirmed (spec 183).
+
+    A ranking input only: it never enters a reported bound, a static flag or a tier.
+    """
+
+    model_config = _FROZEN
+    a: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    b: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    informed: bool = False
+    shape: Literal["end_to_end", "nested"] = "end_to_end"
+    model_version: str | None = None
+    artifact_sha256: str | None = None
+    protocol: str | None = None  # the reference protocol's name
+    stages: dict[str, tuple[float, float]] = {}  # per-stage Beta, only when shape == "nested"
+    fallback: str | None = None  # why the prior is Beta(1, 1)
+
+
 class DangerousChain(BaseModel):
     """A dangerous tool combination found in an agent.
 
@@ -315,6 +333,9 @@ class DangerousChain(BaseModel):
         default=None,
         description="The model-free path check before the campaign (spec 184)",
         exclude_if=lambda x: x is None,
+    )
+    exploit_prior: ExploitPrior | None = Field(
+        default=None, description="The ranking prior (spec 183)", exclude_if=lambda x: x is None
     )
 
     @property
