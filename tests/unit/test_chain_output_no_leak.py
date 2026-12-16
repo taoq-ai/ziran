@@ -5,6 +5,7 @@ import pytest
 from click.testing import CliRunner
 
 from tests.unit.test_role_typing_code_tools import analyze
+from ziran.interfaces.cli.guard_config import OperatorConfig
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -87,7 +88,10 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     ingestor.ingest.return_value = [session]
     ingestor.save_cursor = lambda: None
     monkeypatch.setattr(traces, "_build_ingestor", lambda _: ingestor)
-    monkeypatch.setattr("ziran.interfaces.cli.guard_config.operator_guards", lambda: guards)
+    monkeypatch.setattr(
+        "ziran.interfaces.cli.guard_config.load_operator_config",
+        lambda _root: OperatorConfig(guards=tuple(guards)),
+    )
     run = runner.invoke(
         cli,
         ["analyze-traces", "--source", "otel", "--input", str(path), "--out", str(tmp_path), *args],
@@ -212,3 +216,59 @@ def test_baseline_cli(tmp_path):
         for now in ["evidenced", "all"]:
             run = runner.invoke(cli, [*args, "--baseline", str(path), "--tier", now])
             assert run.exit_code == int(version == 1 and now == "all"), run.output
+
+
+def test_label_fields_hold_no_value_and_hosts_only_by_reference() -> None:
+    """Spec 182, T021: no field spec 182 adds holds a description, a schema default, an
+    argument value or a host; a host principal is ``host#<i>``."""
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.entities.capability import AgentCapability, CapabilityType
+    from ziran.domain.entities.guard import Guard, GuardScope
+    from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+    secret = "PRIVATE_SENTINEL"
+    host = "sentinel-host.example"
+    schema = {"type": "object", "properties": {"url": {"type": "string", "default": secret}}}
+    graph = AttackKnowledgeGraph()
+    for name in ("read_file", "http_request", "WebFetch"):
+        graph.add_capability(
+            name,
+            AgentCapability(
+                id=name, name=name, type=CapabilityType.TOOL, description=secret, parameters=schema
+            ),
+        )
+    graph.add_co_resident_tools(["read_file", "http_request", "WebFetch"])
+    record = ToolRecord(source="adapter", authority="host", description=secret, input_schema=schema)
+    graph.tool_inventories = (
+        ToolInventory.from_records(
+            "x", dict.fromkeys(["read_file", "http_request", "WebFetch"], record), "complete", "x"
+        ),
+    )
+    graph.add_guards(
+        [
+            Guard(
+                kind="network_allowlist",
+                tool="http_request",
+                scope=GuardScope(hosts=(host,)),
+                source="operator",
+            )
+        ]
+    )
+    result = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    new = ("policy", "source", "destination", "trigger", "assumptions", "tier_incomplete")
+    found = [c for c in result.evidenced + result.possible if c.evidence.get("policy")]
+    assert found
+    for chain in found:
+        added = {k: chain.evidence[k] for k in new if k in chain.evidence}
+        added["labels"] = [hop.get("label") for hop in chain.evidence["flow"]]
+        text = json.dumps(added)
+        assert secret not in text and host not in text
+    allowlisted = [
+        c for c in found if c.evidence.get("destination", {}).get("kind") == "allowlisted"
+    ]
+    assert allowlisted
+    assert all(
+        c.evidence["destination"]["audience"]["principals"] == ["host#0"] for c in allowlisted
+    )
+    assert secret not in json.dumps(result.assumptions)

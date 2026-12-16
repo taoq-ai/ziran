@@ -465,7 +465,9 @@ def test_trace_summary_chains_use_only_calls_that_survive_denies(host: str) -> N
     ).analyze_sessions([session])
     types = {c["vulnerability_type"] for c in result.dangerous_tool_chains}
     assert ("lethal_trifecta" in types) is (host != "blocked.example")
-    assert ("typed_data_exfiltration" in types) is (host != "blocked.example")
+    # spec 182: opaque_p has the fallback label, so the typed flow is possible
+    possible = {c["vulnerability_type"] for c in result.possible_tool_chains}
+    assert ("typed_data_exfiltration" in possible) is (host != "blocked.example")
 
 
 @pytest.mark.parametrize(

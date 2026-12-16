@@ -181,7 +181,9 @@ def analyze_traces(
             console.print("[red]Error:[/red] --input is required for OTel traces.")
             raise SystemExit(2)
 
-        from ziran.interfaces.cli.guard_config import operator_guards
+        from ziran.interfaces.cli.guard_config import load_operator_config
+
+        operator = load_operator_config(None)  # one read per command (spec 182, FR-016)
 
         capabilities = []
         if typed_chains and predeploy_path is not None:
@@ -196,7 +198,10 @@ def analyze_traces(
             ingestor,
             typed_chains=typed_chains,
             tool_capabilities=capabilities,
-            guards=tuple(operator_guards()),
+            guards=operator.guards,
+            trifecta_roles=operator.trifecta_roles,
+            blast_radius=operator.blast_radius,
+            config_valid=operator.valid,
         )
 
         console.print(

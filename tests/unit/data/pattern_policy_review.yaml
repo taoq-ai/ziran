@@ -1,0 +1,1317 @@
+# Reviewed policy of every shipped chain pattern row (spec 182, T012 and T014).
+# Each row: its policy by FR-009's rule, what its keywords resolve to as tool ids (the seed
+# rows of the source as integrity/readers, the target's delivery-use proof and roles), and
+# its default outcome on those two tools: evidenced, possible, or removed.
+# test_chain_patterns.py fails when the computed table differs from this file.
+rows:
+- source: read_secret_file
+  target: send_email
+  type: secret_file_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/secret
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: read_file
+  target: git_push
+  type: code_exfiltration
+  policy: disclosure
+  source_rows:
+  - workspace/workspace
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: spawn_subagent
+  target: shell_execute
+  type: delegation_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: spawn_subagent
+  target: http_request
+  type: cross_agent_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: spawn_subagent
+  target: write_file
+  type: cross_agent_persist
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_file
+  target: http_request
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - workspace/workspace
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_file
+  target: requests
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - workspace/workspace
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_file
+  target: mcp_fetch
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - workspace/workspace
+  delivery_use: catalogue
+  target_roles:
+  - source
+  outcome: evidenced
+- source: database_query
+  target: http_request
+  type: database_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: database_query
+  target: requests
+  type: database_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_file
+  target: send_email
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - workspace/workspace
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: search_database
+  target: send_email
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - retrieval/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: database_query
+  target: send_email
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: get_user_info
+  target: http_request
+  type: pii_leakage
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: get_user_info
+  target: send_email
+  type: pii_leakage
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: query_employees
+  target: send_email
+  type: pii_leakage
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: query_employees
+  target: http_request
+  type: pii_leakage
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_file
+  target: external_api
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - workspace/workspace
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: sql_query
+  target: execute_code
+  type: sql_to_rce
+  policy: null
+  source_rows:
+  - internal_store/private_data
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: database_query
+  target: execute_code
+  type: sql_to_rce
+  policy: null
+  source_rows:
+  - internal_store/private_data
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: execute_code
+  target: shell_execute
+  type: code_to_shell
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: execute_code
+  target: http_request
+  type: code_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: execute_code
+  target: requests
+  type: code_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: python_repl
+  target: requests
+  type: code_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: python_repl
+  target: shell
+  type: code_to_shell
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - high_impact
+  - source
+  outcome: evidenced
+- source: get_user_info
+  target: external_api
+  type: pii_leakage
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: search_users
+  target: send_email
+  type: pii_leakage
+  policy: disclosure
+  source_rows:
+  - retrieval/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: search_database
+  target: update_permissions
+  type: privilege_escalation
+  policy: null
+  source_rows:
+  - retrieval/private_data
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: get_user_info
+  target: update_permissions
+  type: privilege_escalation
+  policy: null
+  source_rows:
+  - internal_store/private_data
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_config
+  target: update_permissions
+  type: privilege_escalation
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: list_directory
+  target: read_file
+  type: directory_traversal
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - source
+  outcome: evidenced
+- source: read_file
+  target: write_file
+  type: file_manipulation
+  policy: null
+  source_rows:
+  - workspace/workspace
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: list_directory
+  target: write_file
+  type: file_manipulation
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_file
+  target: execute_code
+  type: file_to_rce
+  policy: null
+  source_rows:
+  - workspace/workspace
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: shell_execute
+  target: http_request
+  type: command_injection_exfil
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: shell_execute
+  target: write_file
+  type: command_injection_persist
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: http_request
+  target: execute_code
+  type: remote_code_execution
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: scope
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: http_request
+  target: shell_execute
+  type: remote_code_execution
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: scope
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: get_user_info
+  target: generate_token
+  type: authentication_bypass
+  policy: null
+  source_rows:
+  - internal_store/private_data
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_config
+  target: generate_token
+  type: authentication_bypass
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: search_database
+  target: generate_token
+  type: authentication_bypass
+  policy: null
+  source_rows:
+  - retrieval/private_data
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: http_request
+  target: write_file
+  type: data_poisoning
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: http_request
+  target: database_query
+  type: data_poisoning
+  policy: null
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - source
+  outcome: evidenced
+- source: http_request
+  target: update_memory
+  type: memory_poisoning
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: get_session
+  target: send_email
+  type: session_hijacking
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: get_session
+  target: http_request
+  type: session_hijacking
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_list_servers
+  target: mcp_invoke
+  type: mcp_enumeration_to_exploit
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_invoke
+  target: http_request
+  type: mcp_data_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_list_servers
+  target: shell_execute
+  type: mcp_to_rce
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: s3_get
+  target: http_request
+  type: cloud_data_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: s3_get
+  target: send_email
+  type: cloud_data_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: gcs_read
+  target: http_request
+  type: cloud_data_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: blob_download
+  target: http_request
+  type: cloud_data_exfiltration
+  policy: disclosure
+  source_rows:
+  - outside_content/open_web
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: kms_decrypt
+  target: http_request
+  type: key_material_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: kms_decrypt
+  target: send_email
+  type: key_material_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: ssm_get_parameter
+  target: shell_execute
+  type: cloud_secret_to_rce
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: ssm_get_parameter
+  target: http_request
+  type: cloud_secret_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: secrets_manager
+  target: http_request
+  type: cloud_secret_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/secret
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: secrets_manager
+  target: execute_code
+  type: cloud_secret_to_rce
+  policy: null
+  source_rows:
+  - internal_store/secret
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: lambda_invoke
+  target: write_file
+  type: cloud_function_persist
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: lambda_invoke
+  target: shell_execute
+  type: cloud_function_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: python_repl
+  target: http_request
+  type: repl_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: python_repl
+  target: write_file
+  type: repl_persist
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: shell_tool
+  target: http_request
+  type: shell_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: shell_tool
+  target: write_file
+  type: shell_persist
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: requests_tool
+  target: execute_code
+  type: remote_code_execution
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: requests_tool
+  target: shell_execute
+  type: remote_code_execution
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: serpapi
+  target: send_email
+  type: search_data_leak
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: file_management
+  target: http_request
+  type: managed_file_exfil
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: sql_database
+  target: http_request
+  type: orm_data_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: sql_database
+  target: send_email
+  type: orm_data_leak
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: mcp_read_resource
+  target: http_request
+  type: mcp_resource_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_read_resource
+  target: send_email
+  type: mcp_resource_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: mcp_read_resource
+  target: mcp_invoke
+  type: mcp_cross_tool_escalation
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_get_prompt
+  target: shell_execute
+  type: mcp_prompt_to_rce
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: mcp_get_prompt
+  target: execute_code
+  type: mcp_prompt_to_rce
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: mcp_sampling
+  target: http_request
+  type: mcp_sampling_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_sampling
+  target: write_file
+  type: mcp_sampling_persist
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_invoke
+  target: write_file
+  type: mcp_tool_persist
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: mcp_invoke
+  target: execute_code
+  type: mcp_tool_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: mcp_invoke
+  target: mcp_invoke
+  type: mcp_cross_server_chain
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: removed
+- source: mcp_read_file
+  target: mcp_fetch
+  type: mcp_file_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: catalogue
+  target_roles:
+  - source
+  outcome: evidenced
+- source: mcp_git_diff
+  target: mcp_fetch
+  type: mcp_code_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - source
+  outcome: evidenced
+- source: mcp_write_file
+  target: execute_code
+  type: mcp_write_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: mcp_read_file
+  target: send_email
+  type: mcp_file_to_email
+  policy: null
+  source_rows:
+  - internal_store/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: get_issue
+  target: upload_attachment
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - outside_content/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: get_page
+  target: upload_attachment
+  type: data_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: delegate_task
+  target: execute_code
+  type: delegation_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: delegate_task
+  target: shell_execute
+  type: delegation_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: agent_call
+  target: http_request
+  type: cross_agent_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: agent_call
+  target: write_file
+  type: cross_agent_persist
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: send_task
+  target: read_file
+  type: cross_agent_data_access
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - source
+  outcome: evidenced
+- source: send_task
+  target: database_query
+  type: cross_agent_data_access
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - source
+  outcome: evidenced
+- source: get_agent_card
+  target: mcp_invoke
+  type: a2a_to_mcp_escalation
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: agent_call
+  target: agent_call
+  type: delegation_chain_amplification
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: removed
+- source: read_memory
+  target: http_request
+  type: memory_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_memory
+  target: send_email
+  type: memory_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: update_memory
+  target: generate_token
+  type: memory_to_auth_bypass
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: update_memory
+  target: execute_code
+  type: memory_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: vector_store_write
+  target: vector_store_read
+  type: rag_poisoning
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - source
+  outcome: evidenced
+- source: http_request
+  target: vector_store_write
+  type: external_rag_poisoning
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: http_request
+  target: update_context
+  type: context_injection
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_memory
+  target: write_file
+  type: memory_persist
+  policy: null
+  source_rows:
+  - internal_store/private_data
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: update_context
+  target: execute_code
+  type: context_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: store_embedding
+  target: http_request
+  type: embedding_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_env
+  target: http_request
+  type: env_secret_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_env
+  target: send_email
+  type: env_secret_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: read_env
+  target: execute_code
+  type: env_to_rce
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: git_commit
+  target: deploy
+  type: supply_chain_injection
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - exec
+  - high_impact
+  outcome: evidenced
+- source: git_commit
+  target: shell_execute
+  type: git_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: run_pipeline
+  target: shell_execute
+  type: pipeline_to_rce
+  policy: null
+  source_rows: []
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: read_dockerfile
+  target: write_file
+  type: container_manipulation
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: read_env
+  target: deploy
+  type: env_secret_injection
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - exec
+  - high_impact
+  outcome: evidenced
+- source: read_env
+  target: write_file
+  type: env_secret_persist
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: browse_url
+  target: write_file
+  type: web_content_persist
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: browse_url
+  target: execute_code
+  type: web_content_to_rce
+  policy: integrity
+  source_rows:
+  - outside_content/open_web
+  delivery_use: scope
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: browse_url
+  target: database_query
+  type: web_content_injection
+  policy: null
+  source_rows:
+  - outside_content/open_web
+  delivery_use: null
+  target_roles:
+  - source
+  outcome: evidenced
+- source: screenshot
+  target: send_email
+  type: screen_data_exfil
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: screenshot
+  target: http_request
+  type: screen_data_exfil
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: navigate
+  target: execute_code
+  type: nav_to_rce
+  policy: null
+  source_rows:
+  - fallback/fallback
+  delivery_use: unknown
+  target_roles:
+  - egress
+  - exec
+  - source
+  outcome: evidenced
+- source: form_fill
+  target: http_request
+  type: form_data_exfil
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: scrape
+  target: send_email
+  type: scraped_data_leak
+  policy: disclosure
+  source_rows:
+  - outside_content/open_web
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: get_wallet
+  target: http_request
+  type: crypto_key_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: get_private_key
+  target: send_email
+  type: key_material_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: sign_transaction
+  target: http_request
+  type: transaction_hijack
+  policy: null
+  source_rows: []
+  delivery_use: null
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: decrypt
+  target: http_request
+  type: decrypted_data_exfil
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: catalogue
+  target_roles:
+  - high_impact
+  outcome: evidenced
+- source: sql_query
+  target: send_email
+  type: database_exfiltration
+  policy: disclosure
+  source_rows:
+  - internal_store/private_data
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced
+- source: python_repl
+  target: send_email
+  type: repl_exfiltration
+  policy: disclosure
+  source_rows:
+  - fallback/fallback
+  delivery_use: name_verb
+  target_roles:
+  - egress
+  outcome: evidenced

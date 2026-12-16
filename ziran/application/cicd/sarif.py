@@ -221,6 +221,11 @@ CHAIN_KEYS = (
     "possible_sinks",
     "members_truncated",
     "scope",
+    # spec 182 (plan, sarif.py row): the policy, the destination and the assumption ids
+    "policy",
+    "destination",
+    "assumptions",
+    "tier_incomplete",
 )
 
 
@@ -268,6 +273,8 @@ def _chain_result(
     for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
+    if evidence.get("flow_version") == 2:  # the witness as hop keys (spec 182, T023)
+        properties["witness"] = [hop["key"] for hop in evidence.get("flow", [])]
     if radius is not None:
         parts = BlastRadius.model_validate(radius)
         both = (parts.demonstrated, parts.reachable)
