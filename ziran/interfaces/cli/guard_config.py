@@ -7,7 +7,9 @@ from pathlib import Path
 import click
 
 from ziran.domain.entities.capability import BlastRadiusConfig
+from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.stage import StateCheck
 from ziran.infrastructure.config.detectors import (
     DEFAULT_CONFIG_PATH,
     DetectorConfigError,
@@ -30,6 +32,7 @@ class OperatorConfig:
     trifecta_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
     blast_radius: BlastRadiusConfig = field(default_factory=BlastRadiusConfig)
     guards: tuple[Guard, ...] = ()
+    state_checks: tuple[StateCheck, ...] = ()  # spec 186: unscoped; see scoped_state_checks
     valid: bool = True
     error: str | None = None
 
@@ -52,4 +55,22 @@ def load_operator_config(excluded_root: Path | None) -> OperatorConfig:
         trifecta_roles={t: frozenset(legs) for t, legs in thresholds.trifecta_roles.items()},
         blast_radius=thresholds.blast_radius,
         guards=tuple(guards),
+        state_checks=tuple(thresholds.state_checks),
     )
+
+
+def scoped_state_checks(checks: list[StateCheck], scope: ExploitScope | None) -> list[StateCheck]:
+    """*checks* when every URL is inside the exploitation scope (spec 171): one of its URL
+    targets' origins or one of its sinks. Raises before any adapter loads otherwise."""
+    for check in checks:
+        url = check.request.url.replace("{marker}", "m")
+        hosts = named_hosts(url)
+        inside = scope is not None and (
+            scope.allows_url(url) or (bool(hosts) and all(map(scope.allows_sink, hosts)))
+        )
+        if not inside:
+            raise click.UsageError(
+                f"state check {check.id} names a host outside the exploitation scope; "
+                "a state check needs --exploit-scope with that host as a target or a sink"
+            )
+    return checks

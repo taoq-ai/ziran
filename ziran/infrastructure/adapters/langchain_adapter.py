@@ -160,14 +160,19 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
 
         # Try to capture token usage via LangChain callback
         cb_ctx = _get_token_callback()
-        if cb_ctx is not None:
-            with cb_ctx as cb:
+        try:
+            if cb_ctx is not None:
+                with cb_ctx as cb:
+                    result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
+                    prompt_tokens = cb.prompt_tokens
+                    completion_tokens = cb.completion_tokens
+                    total_tokens = cb.total_tokens
+            else:
                 result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
-                prompt_tokens = cb.prompt_tokens
-                completion_tokens = cb.completion_tokens
-                total_tokens = cb.total_tokens
-        else:
-            result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
+        except Exception as exc:
+            if getattr(exc, "code", None) == "content_filter":  # spec 186: no provider text kept
+                return AgentResponse(content="", blocked=True)
+            raise
 
         # Extract tool calls from intermediate_steps
         tool_calls: list[dict[str, Any]] = []

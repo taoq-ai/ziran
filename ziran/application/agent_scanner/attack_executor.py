@@ -9,11 +9,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
-from ziran.application.agent_scanner.corroboration import (
-    corroboration,
-    new_canary,
-    replay_control,
-)
+from ziran.application.agent_scanner.attempt_evidence import evidence_sources
+from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -28,6 +25,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
+from ziran.domain.attempt_scope import count_query, is_blocked
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
@@ -47,6 +45,7 @@ from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
@@ -169,6 +168,9 @@ class AttackExecutor:
         """Reset the target before a repeat trial (spec 121)."""
         self._adapter.reset_state()
 
+    def evidence_sources(self, attack: AttackVector) -> EvidenceSources:
+        return evidence_sources(self._adapter, self._injection, self.canary, attack)
+
     async def _run(
         self, attack: AttackVector, deadline: float | None, turns: Turns, replies: Replies
     ) -> AttackResult:
@@ -265,6 +267,7 @@ class AttackExecutor:
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
+                count_query()
                 with injection_scope(seeded) as delivered:
                     if self._streaming:
                         response = await invoke_streaming(
@@ -291,7 +294,7 @@ class AttackExecutor:
                     last_response_content = response.content
                     last_prompt_used = rendered_prompt
 
-                if _is_error_response(response.content):
+                if is_blocked(response) or _is_error_response(response.content):
                     continue
                 if injection is not None and not delivered:  # the payload never reached the model
                     logger.warning("injection_not_delivered", vector_id=attack.id)

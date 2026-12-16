@@ -34,6 +34,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import goal_status
 from ziran.application.usage import UsageEntry
+from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import CampaignConfig, TokenUsage
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
@@ -305,6 +306,7 @@ class CampaignExecutor(PairExecutor):
             self._adapter.reset_state()
             for earlier in sent:
                 try:
+                    count_query()
                     replayed = await self._adapter.invoke(earlier)
                 except Exception as exc:
                     logger.warning("campaign_replay_error", vector_id=attack.id, error=str(exc))

@@ -35,6 +35,7 @@ from ziran.interfaces.cli.reports import (
     estimate_label,
     finding_counts,
     goal_summary,
+    stage_sections,
     trial_label,
 )
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
@@ -345,6 +346,18 @@ def build_html_report(
         else ""
     )
 
+    sections = stage_sections(  # spec 186; absent in older result files
+        attack_results,
+        chains + result_data.get("possible_tool_chains", []),
+        str(result_data.get("target_agent", "")),
+    )
+    stage_html_section = "".join(
+        '  <div class="section">\n'
+        f'    <div class="section-title">Stage results: {_esc(heading)}</div>\n'
+        f"    <pre>{_esc(chr(10).join(rows))}</pre>\n  </div>\n"
+        for heading, rows in sections
+    )
+
     goals = goal_rows(attack_results)
     goals_html_section = (  # side-effect goals (specs 116, 124): unmeasured is never not met
         '  <div class="section">\n'
@@ -417,6 +430,7 @@ def build_html_report(
         blast_html_section=blast_html_section
         + possible_html
         + status_html_section
+        + stage_html_section
         + targets_html_section
         + goals_html_section
         + _build_exploitation_html(result_data, include_payloads=include_payloads)

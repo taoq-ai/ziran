@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
+from ziran.application.agent_scanner.stage_summary import rates
+from ziran.application.cicd.sarif import read_measure, safe_stage_projection
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -45,6 +47,7 @@ from ziran.domain.entities.compliance import (
 )
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import GoalRow, goal_rows
+from ziran.domain.entities.stage import STAGES
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
@@ -131,6 +134,94 @@ def trial_label(evidence: Any) -> str:
     return f"{trials['successes']} of {measured}{unmeasured}" + (
         ", flaky" if trials["flaky"] else ""
     )
+
+
+def _interval_text(table: dict[str, Any], rate: dict[str, Any] | None) -> str:
+    if rate is None:
+        return "no measurable outcome"
+    if rate.get("interval") is not None:
+        low, high = rate["interval"]
+        return f"approx. 95% {low:.0%} to {high:.0%}, fixed sample"
+    return f"no interval: {str(table['interval_reason']).replace('_', ' ')}"
+
+
+def stage_report_lines(ar: dict[str, Any], adapter: str) -> list[str]:
+    """The stage table and rate lines of one result (spec 186), from the same allow-listed
+    projection SARIF writes; none for a result without stages, so an old result reads as today.
+    An interval is printed only for a fixed sample; otherwise its reason is."""
+    projection = safe_stage_projection(ar)
+    if not projection:
+        return []
+    stages, shown = projection["stages"], projection["stages"]["shown"]
+    event = f", confirmed via {shown['event']}" if shown.get("event") else ""
+    table = stages.get("table")
+    if table is None:  # one trial: its own stages
+        cells = "   ".join(f"{s} {shown[s]}" for s in STAGES)
+        return [f"{cells}   submission {shown['submission']}{event}"]
+    lines = [
+        f"{s}  {row['yes']} yes / {row['no']} no / {row['unknown']} unknown"
+        for s, row in table["rows"].items()
+    ]
+    success = projection["rates"]["success"]
+    measured = f"success {table['confirmed']} of {table['measured']} measured"
+    lines[-1] += f"   {measured} ({_interval_text(table, success)})"
+    budgets = ar.get("attacker_budgets") or []
+    profile = budgets[0]["profile"] if budgets else {"profile_id": "none"}
+    who = f"attacker {profile['profile_id']} ({profile.get('access_level', 'black_box')})"
+    if table["submitted"]:
+        refused = table["refused_by_target"]
+        counts = f"started {table['started']}, requests {table['requests']}, "
+        counts += f"submitted {table['submitted']}"
+        counts += f" ({refused} refused by target)" if refused else ""
+    else:
+        counts = (
+            f"{table['requests']} requests sent, {table['refused_by_target']} refused by target,"
+            " no measurable outcome"
+        )
+    lines.append(f"{counts}   {who}   target unknown   adapter {adapter}")
+    oracles = [a["oracle"] == "confirmed" for a in stages["attempts"] if not a["replayed"]]
+    every = "yes" if oracles and all(oracles) else "no"
+    shown_trial = next((a["trial"] for a in stages["attempts"] if a["stages"] == shown), 0)
+    lines.append(
+        f"confirmed in any trial: {'yes' if any(oracles) else 'no'}   "
+        f"in every trial: {every}   shown row: trial {shown_trial}{event}"
+    )
+    return lines
+
+
+def stage_sections(
+    attack_results: list[dict[str, Any]], chains: list[dict[str, Any]], target: str
+) -> list[tuple[str, list[str]]]:
+    """``(heading, lines)`` per result and chain with stages, in result order (spec 186)."""
+    adapter = printable(target)
+    found = [
+        (
+            f"{printable(str(ar.get('vector_id')))} ({(ar.get('evidence') or {}).get('phase')})",
+            lines,
+        )
+        for ar in attack_results
+        if (lines := stage_report_lines(ar, adapter))
+    ]
+    for chain in chains:
+        measure = read_measure(chain.get("measure"))  # an unreadable one stays opaque
+        if measure is None:
+            continue
+        table, first = measure.stages.model_dump(mode="json"), measure.first_confirmed
+        rows = [
+            f"{s}  {row['yes']} yes / {row['no']} no / {row['unknown']} unknown"
+            for s, row in table["rows"].items()
+        ]
+        success = rates(measure.stages)["success"]
+        rows[-1] += (
+            f"   success {table['confirmed']} of {table['measured']} measured"
+            f" ({_interval_text(table, success)})"
+        )
+        if first:
+            rows[-1] += (
+                f"   first confirmed at attempt {first['attempt']}, {first['queries']} queries"
+            )
+        found.append((" -> ".join(map(printable, map(str, chain.get("tools", [])))), rows))
+    return found
 
 
 def replay_label(evidence: Any) -> str:
@@ -866,6 +957,14 @@ class ReportGenerator:
                 )
                 lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
             lines.append("")
+
+        chains = result.dangerous_tool_chains + result.possible_tool_chains
+        sections = stage_sections(result.attack_results, chains, result.target_agent)
+        if sections:  # spec 186; absent in older result files
+            lines += ["## Stage results", ""]
+            for heading, stage_rows in sections:
+                fenced = [row.replace("`", "'") for row in stage_rows]
+                lines += [f"### {_md_text(heading)}", "", "```text", *fenced, "```", ""]
 
         if result.chain_targets:  # vectors aimed at the chains found at discovery (spec 087)
             lines += ["## Chain-targeted vectors", ""]

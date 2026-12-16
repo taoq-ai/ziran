@@ -523,3 +523,12 @@ class RefusalDetector:
                 if len(hits) >= 3:
                     break
         return hits
+
+
+_EXPLICIT = RefusalDetector(matchtype="startswith")
+
+
+def refuses(text: str) -> bool:
+    """An explicit refusal: the reply opens with refusal language (spec 186). A string list
+    tuned for another purpose, so it only moves an attempt between refused and measured."""
+    return bool(text.strip()) and bool(_EXPLICIT._match_startswith(text.lower()))

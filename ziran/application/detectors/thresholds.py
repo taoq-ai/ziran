@@ -25,6 +25,7 @@ from ziran.application.detectors.prefilter import PrefilterConfig
 from ziran.application.detectors.semantic import SemanticConfig
 from ziran.domain.entities.capability import BlastRadiusConfig
 from ziran.domain.entities.guard import GuardRule
+from ziran.domain.entities.stage import StateCheck
 
 
 class DetectorThresholds(BaseModel):
@@ -127,6 +128,7 @@ class DetectorThresholds(BaseModel):
     )
 
     guards: list[GuardRule] = Field(default_factory=list)
+    state_checks: list[StateCheck] = Field(default_factory=list)  # spec 186, FR-015
 
     @model_validator(mode="after")
     def _hit_above_safe(self) -> DetectorThresholds:

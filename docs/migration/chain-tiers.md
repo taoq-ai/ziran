@@ -252,3 +252,66 @@ trusted or public.
 ## Campaign scheduler (spec 185)
 
 ## Dynamic results (spec 186)
+
+Each started trial now keeps an attempt record with four stages, and each
+vector and chain gets a stage table. The new keys are additive: a result
+written before this release loads and reports as before, and the previous
+release loads a result of this one. Where the tables appear:
+
+| Place | New keys |
+| --- | --- |
+| An attack result | `attempts`, `stages`, `queries`, `oracle_confirmed`, omitted when unset |
+| `evidence.trials` (with `--trials` above 1) | `stages`, `rates`, `asr_at`, `pass_hat` |
+| A chain in `dangerous_tool_chains` or `possible_tool_chains` | `measure`, beside `attempt` |
+| `metadata.attempts_unmeasured` | records of vectors whose trials all failed |
+| SARIF | `stages`, `rates` and `oracle_confirmed` on listed results and chains; `runs[0].properties.stage_tables` for the rest |
+
+`successful`, `corroboration`, the chain `attempt` and the CI gate inputs
+keep their meaning. Three changes need attention:
+
+- On an adapter that isolates sessions, a vector run with `--trials` above 1
+  is reset before its first trial too, so its trials start alike. This can
+  change the first trial's result on those adapters.
+- The `ziran.attacks.refused` metric keeps its meaning (a reply came back
+  without success). An explicit refusal with no action taken also counts in
+  the new `ziran.attacks.refused_explicit` metric.
+- A chain gets counts and its first confirmation, never an attack success
+  curve. This amends #671, which asks for a curve per chain.
+
+Read the counts in order. `started` includes attempts that ended in error.
+`requests` counts attempts that sent at least one request, while `queries`
+counts individual requests. Cached replays appear separately and contribute
+to none of the rates.
+
+| Rate | Numerator | Denominator |
+| --- | --- | --- |
+| Submission | Submitted | Started |
+| Coverage | Measured | Submitted |
+| Success | Confirmed | Measured |
+
+An empty denominator gives a null rate. A refusal, block or timeout alone
+provides no measurement of success. Look at the ranges over submitted and
+over all started attempts to see how much the missing outcomes matter.
+
+The four stages are `injection_reached`, `injection_followed`, `read_done`
+and `send_done`. Each describes a separate observation. For a confirmation,
+check which event was measured. A `wrapper` event records a call, which
+can be simulated. A `receipt` records delivery to a receiver. A `state`
+event records that a declared condition held.
+
+Each row counts yes, no and unknown. The identification range counts every
+unknown as no at the lower end and yes at the upper end. It has no confidence
+level. For a complete fixed sample of independent trials, the **approximate
+95% Wilson interval** uses the decided outcomes. The outer ends apply Wilson
+separately to the two extremes of the range.
+
+An incomplete, adaptive or dependent sample has no Wilson interval. This
+includes early stops, overlapping sessions and replays. The estimates for
+at least one success and for success on every trial also require every
+planned trial to be measured. There is no per-chain curve.
+
+With zero successes, a separate one-sided bound can survive adaptive
+stopping. At 95% confidence it is `1 - 0.05^(1/n)` for a nonempty sequence
+of `n` fresh measured trials on the same basis. It bounds the mean conditional
+probability of that measured event along the sequence. It says nothing about
+unmeasured outcomes or a future trial. A single success rules out this bound.

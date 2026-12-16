@@ -12,14 +12,14 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
 from ziran.application.agent_scanner.chain_planner import replan
-from ziran.application.agent_scanner.chain_targeting import steer
+from ziran.application.agent_scanner.chain_targeting import aimed_chains, steer
 from ziran.application.agent_scanner.progress import (
     ProgressEmitter,
     ProgressEvent,
     ProgressEventType,
 )
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
-from ziran.application.agent_scanner.trials import TrialRunner
+from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -38,13 +38,11 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.attacks.library import AttackLibrary
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-    from ziran.application.strategies.protocol import (
-        CampaignStrategy,
-        PhaseDecision,
-    )
+    from ziran.application.strategies.protocol import CampaignStrategy, PhaseDecision
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
 _tracer = get_tracer(__name__)
@@ -80,6 +78,7 @@ class PhaseExecutor:
         budget: CampaignBudget | None = None,
         cache: ScanCache | None = None,
         trials: int = 1,
+        state_checks: Sequence[StateCheck] = (),
     ) -> None:
         if trials < 1:
             raise ValueError(f"trials must be at least 1, got {trials}")
@@ -92,6 +91,7 @@ class PhaseExecutor:
         self._budget = budget
         self._cache = cache
         self._trials = trials
+        self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
 
     # -- public API --------------------------------------------------------
 
@@ -254,6 +254,8 @@ class PhaseExecutor:
             cache=self._cache,
             capabilities=capabilities,
             budget=self._budget,
+            chains=aimed_chains(steering),
+            log=self.attempts,
         )
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.attempt_scope import record_delivery
 from ziran.domain.interfaces.adapter import drop_reserved
 
 if TYPE_CHECKING:
@@ -46,6 +47,7 @@ def inject(tool: str, result: Any) -> Any:
     if delivered or injection.target_tool not in ("first", tool):
         return result
     delivered.append(tool)
+    record_delivery(tool)
     # as LangChain renders a tool's non-string result for the model
     text = (
         result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)

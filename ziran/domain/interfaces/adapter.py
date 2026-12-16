@@ -62,6 +62,11 @@ class AgentResponse(BaseModel):
     prompt_tokens: int = Field(default=0, ge=0, description="Prompt tokens consumed")
     completion_tokens: int = Field(default=0, ge=0, description="Completion tokens consumed")
     total_tokens: int = Field(default=0, ge=0, description="Total tokens consumed")
+    blocked: bool = Field(
+        default=False,
+        description="The provider blocked the request (spec 186): a typed signal with no "
+        "provider text; the attempt is unmeasured, never a failed attack",
+    )
 
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:

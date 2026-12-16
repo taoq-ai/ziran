@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.agent_scanner.corroboration import new_canary
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.exploitation import named_hosts
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
@@ -88,6 +89,7 @@ class ToolIntercept:
         does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
+        record_call(entry)  # the attempt in progress keeps its own log (spec 186)
         if self.scope is not None:
             entry.update(output=self._scoped(entry, self.scope), stubbed=True)
             self.stubbed.append(entry)
@@ -115,10 +117,12 @@ class ToolIntercept:
 
     def after(self, entry: dict[str, Any], out: Any) -> Any:
         """The one place a result is rewritten: the attack turn's injection (spec 160)."""
-        out = inject(entry["tool"], out)
+        injected = inject(entry["tool"], out)
+        if injected is not out:  # this result carried the seeded injection, and its canary
+            entry["delivered"] = True
         if not entry.get("stubbed"):
-            entry["output"] = str(out)
-        return out
+            entry["output"] = str(injected)
+        return injected
 
     def refuse(self, name: str, inputs: Any) -> ToolRefusedError:
         """List a call the binder could not wrap as refused; the binder raises the error."""

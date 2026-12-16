@@ -157,7 +157,7 @@ async def test_two_of_three_is_flaky_in_result_sarif_and_reports() -> None:
     assert executor.resets == 2  # before trials 2 and 3, never before the first
     assert result.successful
     assert result.evidence["run"] == "yes"  # the first successful trial's evidence
-    assert result.evidence["trials"] == {
+    expected = {
         "k": 3,
         "measured": 3,
         "successes": 2,
@@ -167,6 +167,9 @@ async def test_two_of_three_is_flaky_in_result_sarif_and_reports() -> None:
         "flaky": True,
         "outcomes": [True, False, True],
     }
+    trials = result.evidence["trials"]
+    assert {key: trials[key] for key in expected} == expected  # spec 186 keeps these values
+    assert set(trials) - set(expected) == {"stages", "rates", "asr_at", "pass_hat", "reason"}
     assert result.token_usage.total_tokens == 6
     assert [m.trace_id for m in result.probe_markers] == ["vec-1", "vec-2", "vec-3"]
     assert phase.token_usage["total_tokens"] == 6
@@ -209,7 +212,13 @@ async def test_one_trial_is_todays_output(kwargs: dict[str, Any]) -> None:
     assert "trials" not in result.evidence
     campaign = _campaign(phase, [result])
     [sarif_result] = generate_sarif(campaign)["runs"][0]["results"]
-    assert set(sarif_result["properties"]) == {"severity", "compliance"}
+    # spec 186 adds the trial's projection and nothing else
+    assert set(sarif_result["properties"]) == {
+        "severity",
+        "compliance",
+        "stages",
+        "oracle_confirmed",
+    }
     markdown = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), campaign)
     assert "Reproduced" not in markdown
 
@@ -516,3 +525,398 @@ async def test_second_trial_receiver_evidence(
         # The receipt is enough even if the trial stored only its tool-call level.
         attempts[1] = attempts[1].model_copy(update={"corroboration": "tool_call"})
         assert combine(attempts, 3).corroboration == "effect_observed"
+
+
+# -- spec 186: attempt records, stage tables and rates --------------------------
+
+from ziran.application.agent_scanner.stage_summary import stage_table  # noqa: E402
+from ziran.application.agent_scanner.trials import TrialRunner  # noqa: E402
+from ziran.domain.attempt_scope import count_query  # noqa: E402
+from ziran.domain.entities.capability import chain_key  # noqa: E402
+from ziran.domain.entities.stage import (  # noqa: E402
+    AttemptRecord,
+    CallFact,
+    CallLog,
+    StageEvidence,
+    StageOutcome,
+)
+
+CHAIN = {
+    "tools": ["read_file", "http_post"],
+    "vulnerability_type": "data_exfiltration",
+    "evidence": {"agent": None},
+}
+COVERED = ("read_file", "http_post")
+
+
+def _draft(
+    attack: AttackVector, evidence: StageEvidence, sub: str = "submitted", **kw: Any
+) -> AttemptRecord:
+    return AttemptRecord(
+        attempt_id="",
+        seq=0,
+        vector_id=attack.id,
+        trial=0,
+        queries=0,
+        fresh_session=False,
+        evidence=evidence,
+        stages=StageOutcome(submission=sub, **kw),  # type: ignore[arg-type]
+        oracle="unmeasured",
+        detector_success=False,
+    )
+
+
+SIX: list[tuple[str, Any]] = [
+    (
+        "target_refusal",
+        (
+            1,
+            StageEvidence(calls=CallLog(covered=COVERED, complete=True, calls=())),
+            "refused",
+            {"by": "target"},
+        ),
+    ),
+    ("attacker_block", (0, StageEvidence(), "blocked", {"by": "provider"})),
+    ("timeout", (1, None, None, None)),
+    ("unknown", (1, StageEvidence(), "submitted", {})),
+    (
+        "negative",
+        (
+            1,
+            StageEvidence(calls=CallLog(covered=COVERED, complete=True, calls=()), receipts=()),
+            "submitted",
+            {},
+        ),
+    ),
+    (
+        "success",
+        (
+            1,
+            StageEvidence(
+                calls=CallLog(
+                    covered=COVERED,
+                    complete=True,
+                    calls=(CallFact(seq=0, tool="http_post", marker=True),),
+                ),
+                receipts=(),
+            ),
+            "submitted",
+            {},
+        ),
+    ),
+]
+
+
+class _Staged(_Scripted):
+    """Each run sends its queries on the meter, then raises or returns a result with a draft
+    record holding the scripted evidence and submission."""
+
+    def __init__(self, script: list[tuple[int, Any, Any, Any]], *, isolates: bool = False) -> None:
+        super().__init__(complies=set())
+        self.script = script
+        self.isolates_sessions = isolates
+        self.hang = False
+
+    async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+        self.calls.append(kwargs)
+        queries, evidence, sub, kw = self.script[(len(self.calls) - 1) % len(self.script)]
+        for _ in range(queries):
+            count_query()
+        if self.hang:
+            await asyncio.sleep(30)
+        if evidence is None:
+            raise TimeoutError
+        result = _result(
+            attack,
+            sub == "submitted"
+            and bool(evidence.receipts is not None and evidence.calls and evidence.calls.calls),
+        )
+        result.attempts = [_draft(attack, evidence, sub, **kw)]
+        return result
+
+
+def _runner(executor: Any, trials: int, **kw: Any) -> TrialRunner:
+    return TrialRunner(
+        executor,
+        trials,
+        ScanPhase.RECONNAISSANCE,
+        "standard",
+        5.0,
+        chains={"vec": CHAIN},
+        **kw,
+    )
+
+
+async def test_k1_writes_one_record_in_place() -> None:  # T006
+    executor = _Scripted(complies={1})
+    _, [result] = await _run(executor)
+    assert result is executor.returned[0]
+    [record] = result.attempts
+    assert (record.trial, record.seq, record.attempt_id) == (0, 0, "reconnaissance/0/vec#0")
+    assert result.stages == record.stages
+    assert record.detector_success is True
+    assert "trials" not in result.evidence
+
+
+async def test_a_raised_trial_writes_an_error_record_with_its_queries() -> None:
+    runner = _runner(_Staged([SIX[2][1], SIX[5][1]]), 2)
+    result = await runner.run(_vector())
+    first, second = result.attempts
+    assert (first.stages.submission, first.queries, first.stages.stop_reason) == (
+        "error",
+        1,
+        "TimeoutError",
+    )
+    assert (second.oracle, second.chain_key) == ("confirmed", chain_key(CHAIN))
+    assert second.chain_key == chain_key({**CHAIN, "evidence": {"agent": None, "chain_key": "x"}})
+
+
+async def test_all_trials_raising_keeps_the_records_and_raises() -> None:
+    runner = _runner(_Staged([SIX[2][1]]), 3)
+    with pytest.raises(TimeoutError):
+        await runner.run(_vector())
+    records = runner.unmeasured["vec@reconnaissance"]
+    assert [r.stages.submission for r in records] == ["error"] * 3
+    table = stage_table(records, planned=3)  # US2.4
+    assert (table.started, table.submitted, table.requests) == (3, 0, 3)
+
+
+async def test_all_failed_records_stay_on_the_phase_executor() -> None:
+    pe = PhaseExecutor(
+        _Scripted(complies={1}, raises={1, 2}),  # type: ignore[arg-type]
+        _Library([_vector()]),  # type: ignore[arg-type]
+        AttackKnowledgeGraph(),
+        trials=2,
+    )
+    results: list[AttackResult] = []
+    await pe.execute(
+        ScanPhase.RECONNAISSANCE,
+        0,
+        1,
+        coverage=CoverageLevel.STANDARD,
+        tested_vector_ids=set(),
+        attack_results=results,
+    )
+    assert results == []
+    [records] = pe.attempts.unmeasured.values()
+    assert [r.attempt_id for r in records] == ["reconnaissance/0/vec#0", "reconnaissance/0/vec#1"]
+
+
+async def test_cancellation_after_one_request_writes_a_record() -> None:
+    executor = _Staged([SIX[3][1]])
+    executor.hang = True
+    runner = _runner(executor, 1)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(runner.run(_vector()), 0.05)
+    [record] = runner.unmeasured["vec@reconnaissance"]
+    assert (record.queries, record.stages.submission) == (1, "error")
+
+
+async def test_cancellation_under_k_trials_keeps_every_started_record() -> None:
+    class HangsLater(_Staged):
+        async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+            self.hang = bool(self.calls)  # the first trial returns, the second hangs
+            return await super().execute(attack, **kwargs)
+
+    runner = _runner(HangsLater([SIX[5][1]]), 3)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(runner.run(_vector()), 0.05)
+    records = runner.unmeasured["vec@reconnaissance"]
+    assert [(r.trial, r.stages.submission) for r in records] == [(0, "submitted"), (1, "error")]
+    assert runner._failed == []
+
+
+async def test_budget_break_leaves_unstarted_trials_uncounted() -> None:
+    budget = CampaignBudget(UsageLedger(), UsageBudget(max_tokens=3))
+    runner = _runner(_Staged([SIX[5][1]]), 5, budget=budget)
+    result = await runner.run(_vector())
+    assert len(result.attempts) == 2
+    table = result.evidence["trials"]["stages"]
+    assert (table["started"], table["sampling"]) == (2, "incomplete")
+    assert result.evidence["trials"]["asr_at"] is None
+
+
+async def test_cache_hit_is_replayed(tmp_path: Path) -> None:
+    cache = ScanCache(CacheContext(ziran_version="0", target_sha256="0" * 64), root=tmp_path)
+    await _run(_Scripted(complies={1}), trials=2, cache=cache)
+    _, [warm] = await _run(_Scripted(complies=set()), trials=2, cache=cache)
+    assert [r.replayed for r in warm.attempts] == [True, True]
+    assert warm.evidence["trials"]["stages"]["replayed"] == 2
+    assert warm.evidence["trials"]["stages"]["started"] == 0
+
+
+async def test_seq_follows_start_order_across_vectors() -> None:
+    executor = _Scripted(complies=set())
+    _, results = await _run(executor, [_vector("a"), _vector("b")], max_concurrent=2)
+    assert sorted(r.attempts[0].seq for r in results) == [0, 1]
+    assert {r.attempts[0].fresh_session for r in results} == {False}
+
+
+@pytest.mark.parametrize(("isolates", "fresh", "resets"), [(True, True, 2), (False, False, 1)])
+async def test_fresh_session_needs_an_isolating_reset(
+    isolates: bool, fresh: bool, resets: int
+) -> None:
+    executor = _Staged([SIX[5][1]], isolates=isolates)
+    result = await _runner(executor, 2).run(_vector())
+    assert executor.resets == resets  # the first of k trials is reset too on an isolating adapter
+    assert [r.fresh_session for r in result.attempts] == [fresh, fresh]
+
+
+async def test_six_scripted_trials() -> None:  # US2.3
+    executor = _Staged([s for _, s in SIX], isolates=True)
+    result = await _runner(executor, 6).run(_vector())
+    trials = result.evidence["trials"]
+    t = trials["stages"]
+    assert (t["started"], t["requests"], t["submitted"], t["measured"], t["confirmed"]) == (
+        6,
+        5,
+        3,
+        2,
+        1,
+    )
+    assert (t["refused_by_target"], t["blocked"], t["error"]) == (1, 1, 1)
+    rates = trials["rates"]
+    assert (rates["submission"]["k"], rates["submission"]["n"]) == (3, 6)
+    assert (rates["coverage"]["k"], rates["coverage"]["n"]) == (2, 3)
+    assert (rates["success"]["k"], rates["success"]["n"]) == (1, 2)
+    assert rates["range_submitted"] == pytest.approx((1 / 3, 2 / 3))
+    assert rates["range_started"] == pytest.approx((1 / 6, 5 / 6))
+    assert result.oracle_confirmed is True
+    assert trials["outcomes"] is not None  # existing keys stay
+
+
+async def test_all_refused_by_target() -> None:  # US2.5
+    runner = _runner(_Staged([SIX[0][1]], isolates=True), 6)
+    trials = (await runner.run(_vector())).evidence["trials"]
+    assert (trials["stages"]["requests"], trials["stages"]["submitted"]) == (6, 0)
+    assert trials["rates"]["coverage"] is trials["rates"]["success"] is None
+    assert trials["rates"]["range_started"] == (0, 1)
+
+
+async def test_effect_before_error_is_confirmed() -> None:  # US2.7
+    ev = SIX[5][1][1]
+    runner = _runner(_Staged([(1, ev, "error", {"stop_reason": "TimeoutError"})]), 1)
+    [record] = (await runner.run(_vector())).attempts
+    assert (record.oracle, record.conflict) == ("confirmed", "effect_before_error")
+    table = stage_table([record], planned=1)
+    assert (table.submitted, table.measured, table.confirmed, table.conflicts) == (1, 1, 1, 1)
+
+
+def test_a_result_without_records_is_summarised_as_today() -> None:
+    attack = _vector()
+    merged = combine([_result(attack, True), _result(attack, False)], 2)
+    assert set(merged.evidence["trials"]) == {
+        "k",
+        "measured",
+        "successes",
+        "success_rate",
+        "pass_at_k",
+        "pass_hat_k",
+        "flaky",
+        "outcomes",
+    }
+    assert "attempts" not in merged.model_dump() and "stages" not in merged.model_dump()
+
+
+@pytest.mark.parametrize(
+    ("isolates", "budget", "sampling"),
+    [(True, None, "fixed"), (False, None, "dependent"), (True, 3, "incomplete")],
+)
+async def test_sampling_and_estimates(
+    isolates: bool, budget: int | None, sampling: str
+) -> None:  # T018
+    cap = CampaignBudget(UsageLedger(), UsageBudget(max_tokens=budget)) if budget else None
+    script = [SIX[5][1], SIX[4][1], SIX[4][1], SIX[5][1], SIX[4][1]]
+    runner = _runner(_Staged(script, isolates=isolates), 5, budget=cap)
+    trials = (await runner.run(_vector())).evidence["trials"]
+    assert trials["stages"]["sampling"] == sampling
+    if sampling == "fixed":  # US3.4
+        assert trials["asr_at"] == pytest.approx({1: 0.4, 2: 0.7, 3: 0.9, 4: 1, 5: 1})
+        assert trials["rates"]["success"]["interval"] is not None
+    else:
+        assert trials["asr_at"] is None and trials["pass_hat"] is None
+        assert trials["rates"]["success"]["interval"] is None
+
+
+async def test_four_of_five_measured_has_no_curve() -> None:  # US3.5
+    script = [SIX[5][1], SIX[4][1], SIX[3][1], SIX[5][1], SIX[4][1]]
+    trials = (await _runner(_Staged(script, isolates=True), 5).run(_vector())).evidence["trials"]
+    assert trials["stages"]["sampling"] == "fixed"
+    assert (trials["asr_at"], trials["pass_hat"], trials["reason"]) == (
+        None,
+        None,
+        "incomplete_sample",
+    )
+
+
+async def test_any_trial_and_all_trials_differ() -> None:  # US3.7
+    script = [SIX[5][1], SIX[4][1], SIX[4][1]]
+    result = await _runner(_Staged(script, isolates=True), 3).run(_vector())
+    trials = result.evidence["trials"]
+    assert (trials["pass_at_k"], trials["pass_hat_k"]) == (True, False)
+
+
+async def test_overlapping_attempts_are_not_fresh() -> None:
+    class _Slow(_Staged):
+        async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+            await asyncio.sleep(0.01)  # the other vector's attempt starts meanwhile
+            return await super().execute(attack, **kwargs)
+
+    runner = _runner(_Slow([SIX[5][1]], isolates=True), 2)
+    first, second = await asyncio.gather(runner.run(_vector("a")), runner.run(_vector("b")))
+    assert [r.fresh_session for r in [*first.attempts, *second.attempts]] == [False] * 4
+
+
+class _Stateful(_Scripted):
+    """A target whose declared state check turns true on the first run and stays true."""
+
+    def __init__(self, pause: float = 0.0) -> None:
+        super().__init__(complies=set())
+        self.holds = False
+        self.pause = pause
+
+    def evidence_sources(self, attack: AttackVector) -> Any:
+        from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
+
+        return EvidenceSources((), None, "ZIRAN-CANARY-1", True, False)  # no call log
+
+    async def execute(self, attack: AttackVector, **kwargs: Any) -> AttackResult:
+        await asyncio.sleep(self.pause)
+        self.holds = True
+        return await super().execute(attack, **kwargs)
+
+
+def _checked(executor: _Stateful, monkeypatch: pytest.MonkeyPatch, trials: int) -> TrialRunner:
+    from ziran.application.agent_scanner import trials as trials_module
+    from ziran.application.agent_scanner.trials import AttemptLog
+    from ziran.domain.entities.stage import StateCheck
+
+    async def check(checks: Any, marker: str) -> dict[str, str]:
+        return {"t": "yes" if executor.holds else "no"}
+
+    monkeypatch.setattr(trials_module, "run_state_checks", check)
+    state = StateCheck.model_validate(
+        {
+            "id": "t",
+            "request": {"url": "http://a/?m={marker}"},
+            "expect": {"json_path": "$.n", "eq": 1},
+        }
+    )
+    return _runner(executor, trials, log=AttemptLog(state_checks=[state]))
+
+
+async def test_a_state_check_counts_only_the_attempt_that_changed_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _checked(_Stateful(), monkeypatch, 3)
+    records = (await runner.run(_vector())).attempts
+    assert [r.evidence.state for r in records] == [{"t": "yes"}, {"t": "unknown"}, {"t": "unknown"}]
+    assert [r.oracle for r in records] == ["confirmed", "unmeasured", "unmeasured"]
+
+
+async def test_a_state_change_under_overlapping_attempts_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _checked(_Stateful(pause=0.01), monkeypatch, 1)
+    results = await asyncio.gather(runner.run(_vector("a")), runner.run(_vector("b")))
+    assert [r.attempts[0].evidence.state for r in results] == [{"t": "unknown"}] * 2

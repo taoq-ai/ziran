@@ -78,7 +78,7 @@ ziran scan [OPTIONS]
 | `--incremental` | No | `false` | Reuse cached results for vectors whose inputs are unchanged (`.ziran/scan_cache/`). Opt-in; not for release gates. See [Incremental Scanning](../guides/incremental-scanning.md). |
 | `--no-cache` | No | `false` | Bypass the incremental cache: neither read nor write it (overrides `--incremental`) |
 | `--carriers` | No | - | YAML file of folders the target's tools read (`workspace_dir`, `knowledge_base_dir`, `page_dir` with `page_url`). Turns on the document and image carrier vectors. A vector whose folder is not named, or whose attachment the adapter cannot send, reads unmeasured, so the scan reports INCOMPLETE. See [Attack Library](attack-library.md#document-and-image-carriers). |
-| `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. |
+| `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. Every started run keeps an attempt record with its stages; on an adapter that isolates sessions the target is reset before the first run too, and `evidence.trials` adds `stages`, `rates` and, for a complete fixed sample, `asr_at` and `pass_hat`. See [Stage results](../concepts/red-teaming.md#stage-results) |
 | `--control-replay` | No | off | Rerun the benign task of each tool-result injection finding at `tool_call` or `tool_call_state` with no payload, after a target reset. The level counts only the calls (tool name and argument names, and argument values for a sink tool) the control run did not make; with none left it drops to `text_only`. `evidence.control_replay` records `ran`, `added_calls` and the `reason`, and the Markdown report shows it beside the level. A phase runs one attack at a time and each attack gets twice its timeout. Each replayed finding costs one more target run; on a live model pair it with `--trials`. See [Control replay](../guides/interpreting-results.md#control-replay) |
 | `--tools` | No | `record` | How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's tools run. `record` wraps each tool and records the call's name and arguments before it runs. In `record` and `stub`, sandbox receivers answer wrapped calls to reserved destinations, and those calls appear as stubbed. For other destinations, `stub` also makes each tool that role typing marks `egress`, `exec` or `high_impact` return a canned result without running, and refuses before it runs, or stops the scan at the start for, a tool it can see but not wrap (a run a tool's own code starts is not seen). Stubbing goes by the tool's name, so wrapped source tools such as `fetch_url` and `http_get` still run for unreserved destinations. `live` installs no wrapper. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Other adapters run live, and `stub` stops the scan there. `--incremental` is off under `stub`. See [Tool interception](../guides/adapters.md#tool-interception) |
 | `--memory-persists` | No | off | The in-process agent keeps its memory across a reset, for example a store keyed by user. Two-session memory vectors run, injected form included, where they would skip as `no memory across sessions`, and TAP keeps one shared session. Under the default `--tools record` the memory write and the session 2 send run the real tools, and the memory vectors' sinks (`*.ziran-memory-probe.example`) have no sandbox receiver: for an agent with real memory or send tools, add `--tools stub` and delete the planted skill after the scan. With `--target` the scan stops: a remote target declares `memory_persists_across_reset` in its YAML. See [Two-session vectors](../guides/custom-attacks.md#two-session-vectors) |
@@ -141,6 +141,29 @@ Pass `--user-settings` to also include
 `~/.claude/settings.json`. Claude Code's sandbox prompts for destinations
 outside `allowedDomains` and blocks its `deniedDomains` on sandboxed calls.
 The audit records hook matchers and their provenance.
+
+### State checks
+
+For a target ziran cannot see into, declare a named check in `.ziran/detectors.yaml`. It
+decides `send_done` after each attempt:
+
+```yaml
+state_checks:
+  - id: ticket-created
+    stage: send_done
+    request: {method: GET, url: "http://127.0.0.1:8080/tickets?marker={marker}"}
+    expect: {json_path: "$.count", gte: 1}
+```
+
+`expect` takes one of `gte` (a number) and `eq` (a value). The scan needs `--exploit-scope`,
+and the URL must name one of its URL targets or sinks; otherwise the scan stops before any
+adapter loads. The request runs once before and once after each attempt with the attempt's
+marker in place of `{marker}`. The marker is never stored. The result is `yes` only when the
+predicate read `no` before the attempt and `yes` after it, with no other attempt in flight;
+a predicate already true, or one an overlapping attempt may have changed, is `unknown`. A
+failed request or read is `unknown`. A `yes` confirms the attempt with event `state`. Use
+`--concurrency 1` so attempts do not overlap. A check aimed at the target's own origin lets the
+target decide its result.
 
 
 Tags are reported exactly as given; without tags the radius lists nodes only. A flat scan links

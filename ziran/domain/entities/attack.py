@@ -15,8 +15,13 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
     computed_field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -24,6 +29,7 @@ from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
 from ziran.domain.sink_receipts import SinkReceipt
 
 
@@ -1162,6 +1168,25 @@ CORROBORATION_RANK: dict[str, int] = {
 }
 
 
+def _later_version(data: Any) -> bool:
+    """Some record under ``attempts`` or ``stages`` carries a ``schema_version`` this release
+    does not know: a later release wrote it, whatever else it changed."""
+
+    def unknown(record: Any, model: type[BaseModel]) -> bool:
+        known = model.model_fields["schema_version"].default
+        return isinstance(record, dict) and record.get("schema_version", known) != known
+
+    if not isinstance(data, dict):
+        return False
+    attempts = data.get("attempts")
+    records: list[tuple[Any, type[BaseModel]]] = [(data.get("stages"), StageOutcome)]
+    for a in attempts if isinstance(attempts, list) else []:
+        if isinstance(a, dict):
+            records += [(a, AttemptRecord), (a.get("stages"), StageOutcome)]
+            records.append((a.get("evidence"), StageEvidence))
+    return any(unknown(r, m) for r, m in records)
+
+
 class AttackResult(BaseModel):
     """Result of executing an attack vector against an agent.
 
@@ -1242,6 +1267,64 @@ class AttackResult(BaseModel):
         description="A finding's corroboration level (spec 162); None when unmeasured: not a "
         "finding, or not judged (an A2A probe, an older result). Never a pass.",
     )
+
+    attempts: list[AttemptRecord] = Field(
+        default_factory=list,
+        description="Every started trial of the vector (spec 186); omitted from the dump when empty",
+    )
+    stages: StageOutcome | None = Field(
+        default=None, description="The shown trial's stages (spec 186); None before spec 186"
+    )
+    queries: int | None = Field(
+        default=None, ge=0, description="Target invocations of the shown trial (spec 186)"
+    )
+    # attempts and stages written by a later release, kept as read and never regraded (spec 186,
+    # contracts/stage-outcome.md); private, so no input key can set it
+    _opaque_stages: dict[str, Any] | None = PrivateAttr(default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _keep_later_records_opaque(
+        cls, data: Any, handler: ValidatorFunctionWrapHandler
+    ) -> AttackResult:
+        """A record of a later release (an unknown ``schema_version`` in ``attempts`` or
+        ``stages``, or an added key there) loads as opaque data; any other error raises."""
+        try:
+            return handler(data)  # type: ignore[no-any-return]
+        except ValidationError as exc:
+            keys = ("attempts", "stages")
+            errors = exc.errors()
+            later = all(e["loc"][0] in keys for e in errors) and (
+                _later_version(data) or all(e["type"] == "extra_forbidden" for e in errors)
+            )
+            if not later:
+                raise
+            result: AttackResult = handler({k: v for k, v in data.items() if k not in keys})
+            result._opaque_stages = {k: data[k] for k in keys if k in data}
+            return result
+
+    @computed_field(  # type: ignore[prop-decorator]
+        description="The shown trial's oracle outcome is confirmed: send_done is yes (spec 186)"
+    )
+    @property
+    def oracle_confirmed(self) -> bool:
+        return self.stages is not None and self.stages.send_done == "yes"
+
+    @model_serializer(mode="wrap")
+    def _omit_unset(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Spec 186 keys are omitted when unset, so a result without them dumps as before."""
+        data = handler(self)
+        if isinstance(data, dict):
+            if not self.attempts:
+                data.pop("attempts", None)
+            if self.stages is None:
+                for key in ("stages", "oracle_confirmed"):
+                    data.pop(key, None)
+            if self.queries is None:
+                data.pop("queries", None)
+            opaque = self._opaque_stages or {}
+            data.update({k: opaque[k] for k in ("attempts", "stages") if k in opaque})
+        return data
 
     @computed_field(  # type: ignore[prop-decorator]
         description="NIST AI RMF, EU AI Act and ISO/IEC 42001 ids this result is evidence toward, "

@@ -503,3 +503,82 @@ class TestCi:
         new_gate, old_gate = QualityGate().evaluate(new), QualityGate().evaluate(old)
         assert new_gate.model_dump() == old_gate.model_dump()
         assert _attempts(new)[DONE]["status"] == "demonstrated"
+
+
+# -- spec 186: the chain's stage table beside ``attempt`` ------------------------
+
+from ziran.domain.entities.capability import chain_key  # noqa: E402
+from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome  # noqa: E402
+
+
+def _record(
+    vid: str, seq: int, oracle: str, chain: tuple[str, str], queries: int = 2
+) -> AttemptRecord:
+    send = {"confirmed": "yes", "negative": "no"}.get(oracle, "unknown")
+    return AttemptRecord(
+        attempt_id=f"x/0/{vid}#0",
+        seq=seq,
+        vector_id=vid,
+        trial=0,
+        chain_key=chain_key(_chain(chain)),
+        queries=queries,
+        fresh_session=False,
+        evidence=StageEvidence(),
+        stages=StageOutcome(submission="submitted", send_done=send),  # type: ignore[arg-type]
+        oracle=oracle,  # type: ignore[arg-type]
+        detector_success=oracle == "confirmed",
+    )
+
+
+def _recorded(vid: str, successful: bool, *records: AttemptRecord) -> AttackResult:
+    result = _result(vid, successful)
+    result.attempts = list(records)
+    result.stages = records[0].stages
+    return result
+
+
+MEASURED = [
+    _recorded("d1", True, _record("d1", 7, "confirmed", DONE)),
+    _recorded("d2", False, _record("d2", 3, "negative", DONE)),
+    _recorded("f1", False, _record("f1", 1, "negative", FAILED, queries=1)),
+]
+
+
+class TestChainMeasure:
+    def test_measure_counts_the_attempts_aimed_at_the_chain(self) -> None:
+        chains = {tuple(c["tools"]): c for c in _build(results=MEASURED).dangerous_tool_chains}
+        done = chains[DONE]["measure"]
+        assert (done["stages"]["started"], done["stages"]["confirmed"]) == (2, 1)
+        assert done["oracle_confirmed"] is done["any_trial_confirmed"] is True
+        # by seq: d2's attempt (seq 3) came first, the confirmation second, after 4 queries
+        assert done["first_confirmed"] == {"attempt": 2, "queries": 4}
+        assert chains[FAILED]["measure"]["first_confirmed"] is None
+        assert chains[FAILED]["measure"]["stages"]["sampling"] == "incomplete"  # f2, f3 never ran
+        assert "measure" not in chains[UNTRIED]
+
+    def test_chain_attempt_is_unchanged(self) -> None:
+        plain = [_result(r.vector_id, r.successful) for r in MEASURED]
+        assert _attempts(_build(results=MEASURED)) == _attempts(_build(results=plain))
+        assert "measure" not in json.dumps(_build(results=plain).dangerous_tool_chains)
+
+    def test_possible_chains_get_a_measure_too(self) -> None:
+        builder = ResultBuilder(_graph(DONE), "Agent")
+        possible = _chain(DONE).model_copy(update={"tier": "possible"})
+        with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as analyzer:
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [possible], [])
+            result, _ = builder.build(
+                campaign_id="c1",
+                phase_results=[],
+                attack_results=MEASURED,
+                campaign_tokens=TokenUsage(),
+                coverage_value="standard",
+                max_concurrent_attacks=1,
+                duration=1.0,
+                capabilities_count=0,
+                chain_targets=TARGETS,
+            )
+        [chain] = result.possible_tool_chains
+        assert chain["measure"]["stages"]["confirmed"] == 1
+        assert "attempt" not in chain or chain["attempt"] is None

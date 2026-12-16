@@ -43,6 +43,7 @@ from ziran.interfaces.cli.reports import (
     chain_status_summary,
     corroboration_label,
     goal_summary,
+    stage_sections,
 )
 
 if TYPE_CHECKING:
@@ -655,6 +656,11 @@ def scan(
         attested=attest_authorized,
         allow_live_tools=allow_live_tools,
     )
+    from ziran.interfaces.cli.guard_config import load_operator_config, scoped_state_checks
+
+    operator = load_operator_config(None)  # one read per command (spec 182, FR-016)
+    # spec 186: refused before any adapter loads
+    state_checks = scoped_state_checks(list(operator.state_checks), scope)
 
     console.print(Panel(BANNER, style="bold green", expand=False))
     console.print()
@@ -971,10 +977,9 @@ def scan(
             )
 
     scanner_config["typed_chains"] = typed_chains
+    if state_checks:
+        scanner_config["state_checks"] = state_checks
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
-    from ziran.interfaces.cli.guard_config import load_operator_config
-
-    operator = load_operator_config(None)  # one read per command (spec 182, FR-016)
     scanner.graph.trifecta_roles = dict(operator.trifecta_roles)
     scanner.graph.blast_radius_config = operator.blast_radius
     scanner.graph.operator_config_valid = operator.valid
@@ -2851,6 +2856,11 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         )
 
     console.print(summary_table)
+    chains = result.dangerous_tool_chains + result.possible_tool_chains
+    for heading, rows in stage_sections(result.attack_results, chains, result.target_agent):
+        console.print(f"[bold]Stages: {term(heading)}[/bold]")
+        for row in rows:
+            console.print(term(row))
     for vector, budget in attacker_budget_rows(result.attack_results):
         console.print(
             f"Attacker budget for {printable(vector)}: {printable(budget)}",
