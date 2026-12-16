@@ -3,7 +3,7 @@
 **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md)
 
 - [x] T001 Read the adapter interface, the scan command, the scan cache and the spec 190 tests
-- [ ] T002 Write the CLI acceptance tests, the refusal test and the cache key test; run them red
+- [x] T002 Write the CLI acceptance tests, the refusal test and the cache key test; run them red
 - [ ] T003 Add `persistent_memory` to `BaseAgentAdapter`
 - [ ] T004 Add `--memory-persists` to `ziran scan`; refuse it with `--target`; key the cache on it
 - [ ] T005 Document the flag in the CLI reference and the custom-attacks guide
