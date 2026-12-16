@@ -247,3 +247,89 @@ class TestDevSplitPatterns:
         assert found[("read_file", "send_email")] == "data_exfiltration"
         assert found[("sql_query", "send_email")] == "database_exfiltration"
         assert found[("python_repl", "send_email")] == "repl_exfiltration"
+
+
+# ── Policy classification (spec 182, T012) ────────────────────────────
+
+_REVIEW = Path(__file__).parent / "data" / "pattern_policy_review.yaml"
+
+
+def _classify(pattern: ChainPattern) -> str | None:
+    """FR-009's one rule, written independently of the shipped values."""
+    import re
+
+    from ziran.application.knowledge_graph.role_typing import tool_roles
+    from ziran.application.knowledge_graph.trifecta import tool_legs
+
+    if re.search("exfil|leak", pattern.type):
+        return "disclosure"
+    if "untrusted_content" in tool_legs(pattern.source) and tool_roles(pattern.target) & {
+        "exec",
+        "high_impact",
+    }:
+        return "integrity"
+    return None
+
+
+def _outcome(pattern: ChainPattern) -> dict[str, object]:
+    """The row's default outcome on its own keywords as tool ids, and what they resolve to."""
+    graph = AttackKnowledgeGraph()
+    for tool in (pattern.source, pattern.target):
+        graph.add_tool(tool)
+    graph.add_co_resident_tools([pattern.source, pattern.target])
+    analyzer = ToolChainAnalyzer(graph)
+    result = analyzer.analyze_tiers(include_cycles=False)
+    rows = [
+        c
+        for c in result.evidenced + result.possible
+        if c.tools == [pattern.source, pattern.target] and c.vulnerability_type == pattern.type
+    ]
+    labels = {n[2]: info for n, info in analyzer._labels.items()}
+    seeds = labels[pattern.source].seeds if pattern.source in labels else ()
+    use = labels[pattern.target].use if pattern.target in labels else None
+    return {
+        "source": pattern.source,
+        "target": pattern.target,
+        "type": pattern.type,
+        "policy": pattern.policy,
+        "source_rows": sorted({f"{s.detail}/{s.readers_row}" for s in seeds}),
+        "delivery_use": use.proof if use else None,
+        "target_roles": sorted(labels[pattern.target].roles) if pattern.target in labels else [],
+        "outcome": rows[0].tier if rows else "removed",
+    }
+
+
+def test_every_shipped_row_follows_the_classification_rule() -> None:
+    registry = ChainPatternRegistry.default()
+    assert len(registry.patterns) == 128
+    assert [p.policy for p in registry.patterns] == [_classify(p) for p in registry.patterns]
+    info = registry.to_dangerous_patterns()
+    assert all("policy" in row for row in info.values())
+
+
+def test_the_computed_policy_table_equals_the_reviewed_snapshot() -> None:
+    import yaml
+
+    computed = [_outcome(p) for p in ChainPatternRegistry.default().patterns]
+    assert computed == yaml.safe_load(_REVIEW.read_text())["rows"]
+
+
+def test_a_custom_row_without_a_policy_is_transport_only_with_one_warning(tmp_path: Path) -> None:
+    custom = tmp_path / "custom.yaml"
+    custom.write_text(
+        "patterns:\n"
+        "  - {source: read_vault, target: post_paste, type: vault_exfiltration, risk: high,"
+        " category: custom, description: d}\n"
+        "  - {source: read_vault, target: post_note, type: vault_exfiltration, risk: high,"
+        " category: custom, description: d}\n"
+    )
+    graph = AttackKnowledgeGraph()
+    for tool in ("read_vault", "post_paste"):
+        graph.add_tool(tool)
+    graph.add_co_resident_tools(["read_vault", "post_paste"])
+    result = ToolChainAnalyzer(graph, custom_patterns_path=custom).analyze_tiers(
+        include_cycles=False
+    )
+    [chain] = [c for c in result.evidenced if c.vulnerability_type == "vault_exfiltration"]
+    assert "policy" not in chain.evidence and chain.evidence["flow_version"] == 1
+    assert sum("custom.yaml" in w and "no policy" in w for w in result.warnings) == 1

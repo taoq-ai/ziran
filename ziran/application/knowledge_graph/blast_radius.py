@@ -36,6 +36,7 @@ __all__ = [
     "BlastRadiusCache",
     "blast_radius",
     "called_tools",
+    "external_mark",
     "is_external",
 ]
 
@@ -60,6 +61,21 @@ EXTERNAL = frozenset(
 )
 
 
+def external_mark(tool_id: str, overrides: Mapping[str, bool] | None) -> bool | None:
+    """The operator's explicit ``external`` entry, by id then by name without ``tool_``; None
+    when there is none. Unlike :func:`is_external` it never falls back to the name rules, so a
+    heuristic ``False`` is never read as "internal" (spec 182).
+
+    Raises:
+        ValueError: the entry is not a bool.
+    """
+    overrides = overrides or {}
+    value = overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_")))
+    if value is not None and not isinstance(value, bool):
+        raise ValueError(f"external override for {tool_id!r} must be true or false")
+    return value
+
+
 def is_external(tool_id: str, overrides: Mapping[str, bool] | None = None) -> bool:
     """Whether the tool sends data outside the organisation: the override, else the name rules.
 
@@ -70,11 +86,8 @@ def is_external(tool_id: str, overrides: Mapping[str, bool] | None = None) -> bo
     Raises:
         ValueError: the override is not a bool.
     """
-    overrides = overrides or {}
-    value = overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_")))
+    value = external_mark(tool_id, overrides)
     if value is not None:
-        if not isinstance(value, bool):
-            raise ValueError(f"external override for {tool_id!r} must be true or false")
         return value
     toks = set(tokens(canonical_tool_name(tool_id)))
     return bool(toks & EXTERNAL) and "egress" in tool_legs(tool_id)

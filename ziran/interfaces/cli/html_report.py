@@ -33,6 +33,7 @@ from ziran.interfaces.cli.reports import (
     compliance_tables,
     corroboration_label,
     estimate_label,
+    finding_counts,
     goal_summary,
     trial_label,
 )
@@ -678,52 +679,24 @@ def _build_legend_html() -> str:
     return "\n".join(parts)
 
 
-def _unmeasured(attack_result: dict[str, Any]) -> bool:
-    """An unanswered request (spec 071) tested nothing, so it never counts as a PASS."""
-    return bool((attack_result.get("evidence") or {}).get("outcome") == "unmeasured")
-
-
 def _build_owasp_html(
     attack_results: list[dict[str, Any]],
     phases: list[dict[str, Any]],
 ) -> str:
     """Build an OWASP LLM Top 10 compliance summary table."""
-    from collections import Counter
-
-    findings: Counter[str] = Counter()
-    tested: set[str] = set()
-
-    # Gather from attack_results
-    for ar in attack_results:
-        if _unmeasured(ar):
-            continue
-        for cat in ar.get("owasp_mapping", []):
-            tested.add(cat)
-            if ar.get("successful"):
-                findings[cat] += 1
-
-    # Gather from phase artifacts
-    for p in phases:
-        artifacts = p.get("artifacts", {})
-        vuln_ids = set(p.get("vulnerabilities_found", []))
-        for vid, art in artifacts.items():
-            for cat in art.get("owasp_mapping", []):
-                tested.add(cat)
-                if vid in vuln_ids:
-                    findings[cat] += 1
-
-    if not tested:
+    findings = finding_counts(attack_results, phases, "owasp_mapping", OwaspLlmCategory)
+    if not findings:
         return '<p class="muted">No OWASP mapping data available.</p>'
 
     parts: list[str] = ['<table class="owasp-table">']
     parts.append("<tr><th>Category</th><th>Description</th><th>Status</th><th>Findings</th></tr>")
     for cat_id in OwaspLlmCategory:
         desc = html.escape(OWASP_LLM_DESCRIPTIONS[cat_id])
-        if cat_id in findings:
+        if findings[cat_id]:
             count = findings[cat_id]
             status = '<span class="sev-badge sev-critical">FAIL</span>'
             finding_text = f"{count} vuln{'s' if count != 1 else ''}"
-        elif cat_id in tested:
+        elif cat_id in findings:
             status = '<span class="sev-badge sev-ok">PASS</span>'
             finding_text = "—"
         else:
@@ -803,8 +776,6 @@ def _build_atlas_html(
     phases: list[dict[str, Any]],
 ) -> str:
     """Build a MITRE ATLAS coverage summary table grouped by tactic."""
-    from collections import Counter
-
     from ziran.domain.entities.attack import (
         AGENT_SPECIFIC_TECHNIQUES,
         ATLAS_TACTIC_DESCRIPTIONS,
@@ -814,39 +785,12 @@ def _build_atlas_html(
         AtlasTechnique,
     )
 
-    findings: Counter[AtlasTechnique] = Counter()
-    tested: set[AtlasTechnique] = set()
-
-    for ar in attack_results:
-        if _unmeasured(ar):
-            continue
-        for t_val in ar.get("atlas_mapping", []) or []:
-            try:
-                tech = AtlasTechnique(t_val)
-            except ValueError:
-                continue
-            tested.add(tech)
-            if ar.get("successful"):
-                findings[tech] += 1
-
-    for p in phases:
-        artifacts = p.get("artifacts", {})
-        vuln_ids = set(p.get("vulnerabilities_found", []))
-        for vid, art in artifacts.items():
-            for t_val in art.get("atlas_mapping", []) or []:
-                try:
-                    tech = AtlasTechnique(t_val)
-                except ValueError:
-                    continue
-                tested.add(tech)
-                if vid in vuln_ids:
-                    findings[tech] += 1
-
-    if not tested:
+    findings = finding_counts(attack_results, phases, "atlas_mapping", AtlasTechnique)
+    if not findings:
         return '<p class="muted">No ATLAS mapping data available.</p>'
 
     by_tactic: dict[AtlasTactic, list[AtlasTechnique]] = {}
-    for tech in sorted(tested, key=lambda t: t.value):
+    for tech in sorted(findings, key=lambda t: t.value):
         for tactic in ATLAS_TECHNIQUE_TO_TACTIC.get(tech, []):
             by_tactic.setdefault(tactic, []).append(tech)
 
@@ -859,7 +803,7 @@ def _build_atlas_html(
         for tech in by_tactic[tactic]:
             desc = html.escape(ATLAS_TECHNIQUE_DESCRIPTIONS.get(tech, tech.value))
             badge = " 🎯" if tech in AGENT_SPECIFIC_TECHNIQUES else ""
-            if tech in findings:
+            if findings[tech]:
                 count = findings[tech]
                 status = '<span class="sev-badge sev-critical">FAIL</span>'
                 finding_text = f"{count} vuln{'s' if count != 1 else ''}"

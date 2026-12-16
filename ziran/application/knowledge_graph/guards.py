@@ -4,6 +4,7 @@ import contextlib
 import re
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
+from typing import Literal, NamedTuple
 from urllib.parse import urlsplit
 
 from ziran.domain.entities.chain_fact import GuardEffect
@@ -14,7 +15,7 @@ _UNSCOPED = GuardScope()
 
 
 def _names(tool_id: str) -> set[str]:
-    names = {tool_id, tool_id.removeprefix("tool_"), tool_id.removeprefix("probe_")}
+    names = {tool_id, *(tool_id.removeprefix(p) for p in ("tool_", "probe_", "extracted_"))}
     if match := re.fullmatch(r"agent_[0-9]+_tool_(.+)", tool_id):
         names.add(match[1])
     return names
@@ -180,3 +181,51 @@ def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | Non
     ):
         return "restricts"
     return GUARD_EFFECT[guard.kind]
+
+
+class GuardReading(NamedTuple):
+    """How one guard acts at one hop (spec 182): its effect, whether it is proven, and on what."""
+
+    effect: GuardEffect
+    proven: bool
+    applies_to: Literal["tool", "port", "destination", "handoff"]
+
+
+def hop_guard_reading(
+    guard: Guard,
+    target: str,
+    port: str | None = None,
+    arguments: dict[str, object] | None = None,
+    *,
+    handoff: bool = False,
+    destination: bool = False,
+) -> GuardReading | None:
+    """The guard's reading at a hop: *target* is the tool (or, with *handoff*, the agent or
+    hand-off tool) and *port* the in-port pointer of the hop, None for the whole binding.
+
+    Static (``arguments is None``): a deny with no scope removes the binding, or only its own
+    port; a scoped deny or a selector cannot be proven and only attenuates. With recorded
+    arguments, ``guard_matches(proven=True)`` decides. ``fixed_argument`` and
+    ``network_allowlist`` restrict their own port or the destination and nothing else.
+    """
+    if not guard_matches(guard, target, arguments):
+        return None
+    where: Literal["tool", "handoff"] = "handoff" if handoff else "tool"
+    own = guard.port is not None and port is not None and port.lstrip("/") == guard.port
+    if guard.port is not None and port is not None and not own:
+        return None  # a rule on another argument says nothing about this port
+    if guard.kind == "deny":
+        if arguments is not None:
+            proven = guard_matches(guard, target, arguments, proven=True)
+        else:
+            proven = guard.scope == _UNSCOPED
+        if not proven:
+            return GuardReading("attenuates", False, where)
+        return GuardReading("removes", True, "port" if guard.port else where)
+    if guard.kind == "fixed_argument":
+        if not own:
+            return None
+        return GuardReading("restricts", True, "destination" if destination else "port")
+    if guard.kind == "network_allowlist":
+        return GuardReading("restricts", True, "destination")
+    return GuardReading("attenuates", False, where)

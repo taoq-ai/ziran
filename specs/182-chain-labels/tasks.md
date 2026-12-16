@@ -8,21 +8,21 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 1: setup
 
-- [ ] T001 Confirm the golden test of spec 180 and the equivalence test of spec 181 pass on the
+- [x] T001 Confirm the golden test of spec 180 and the equivalence test of spec 181 pass on the
   base, and that `tests/unit/data/chain_search_oracle.json` (recorded by spec 181's T001 from the
   old search, before it was replaced) is present. It is the regression oracle for T015.
 
 ## Phase 2: foundation (blocks every story)
 
-- [ ] T002 [P] Tests in `tests/unit/test_flow_labels.py`: `join` is commutative, associative and
+- [x] T002 [P] Tests in `tests/unit/test_flow_labels.py`: `join` is commutative, associative and
   idempotent with `NEUTRAL` as identity, exhaustively over a small universe; public, nobody and
   unknown are distinct; two incomparable reader sets; strength per dimension (a possible reader
   assumption does not weaken evidenced integrity); `flows_to` for anyone, a subset, a superset,
   public data and an unknown audience (None). Run red.
-- [ ] T003 `Audience`, `FlowLabel`, `LabelSeed`, `Destination`, `join`, `flows_to`, `GuardRef`,
+- [x] T003 `Audience`, `FlowLabel`, `LabelSeed`, `Destination`, `join`, `flows_to`, `GuardRef`,
   `Assumption`, `Exposure`, `Trigger` in `ziran/domain/entities/chain_flow.py`; `FlowHop.label`
   and `.guards`; the fact kinds and reasons in `chain_fact.py`. T002 green.
-- [ ] T004 [P] Tests in `tests/unit/test_flow_policies.py`:
+- [x] T004 [P] Tests in `tests/unit/test_flow_policies.py`:
   - the seed table row by row and in order, with operator overrides winning, a tag on a tool with
     no read verb, a tag-only and an MCP-only tool (both dimensions set), and the named fixtures:
     `Read` (workspace readers, a second possible seed), `Read(./.env)` (user only),
@@ -42,11 +42,11 @@ Format: `[ID] [P?] [Story] description`.
     removes one port and leaves a second recipient; a scoped deny and a selector cannot prove; a
     fixed unrelated argument changes nothing; the conflict rules; an exception propagates.
   Run red.
-- [ ] T005 [P] Story 3 tests in `tests/unit/test_flow_search.py`: scenarios 1 to 7 (web then exec,
+- [x] T005 [P] Story 3 tests in `tests/unit/test_flow_search.py`: scenarios 1 to 7 (web then exec,
   `Read` then exec typed, a bounded untrusted port, a zero-argument high-impact tool ending in an
   `invoke` hop, a fully fixed command and a fixed prefix, a tool with itself, the ticket and
   shared-store sources), each in typed mode and without the flag. Run red.
-- [ ] T006 [P] Tests in `tests/unit/test_flow_search.py`: a differential test against an
+- [x] T006 [P] Tests in `tests/unit/test_flow_search.py`: a differential test against an
   independent exhaustive enumeration on tiny generated graphs that compares the full endpoint,
   policy and tier sets and replays each witness on the enumerator (paths beyond three hops, a
   diamond with incompatible branches, a guarded short route beside a clean long route, alternate
@@ -65,6 +65,7 @@ Format: `[ID] [P?] [Story] description`.
   fixed, never adds one; adding a tool never removes a finding between other endpoints. Not
   claimed, and tested as counter-examples: tightening `{user, tenant}` to `{user}` adds the CRM
   disclosure; adding a binding can turn a free destination into a different audience. Run red.
+  Status: Partial: deny, reader narrowing, adding a tool and the CRM counter-example are tested; the destination-shrinking and evidenced-subset relations are not.
 - [ ] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
   `tests/unit/test_chain_identity.py`: 50 sources by 50 free senders under one second as the
   median of five in-memory runs with fresh graphs, 2,500 endpoints asserted, no truncation; a
@@ -73,30 +74,31 @@ Format: `[ID] [P?] [Story] description`.
   counted and capped without materialising; surviving table, typed, local and delegated findings
   keep CC001, LT001, LT002 and their `vulnerability_type` across JSON, SARIF and trace fixtures.
   Run red.
-- [ ] T009 `ziran/application/knowledge_graph/flow_policies.py`; `external_mark` in
+  Status: Partial: the timing, cyclic, 1,000-tool and star tests are in; rule-id identity across SARIF and trace fixtures rests on the golden test.
+- [x] T009 `ziran/application/knowledge_graph/flow_policies.py`; `external_mark` in
   `blast_radius.py`; `hop_guard_reading` in `guards.py`. T004 green.
-- [ ] T010 `ziran/application/knowledge_graph/flow_search.py`. T006 and T007 green on generated
+- [x] T010 `ziran/application/knowledge_graph/flow_search.py`. T006 and T007 green on generated
   views; T005 green.
 
 ## Phase 3: User Story 1, destinations decide exfiltration (P1)
 
-- [ ] T011 [P] [US1] Tests in `tests/unit/test_flow_search.py` and an audit CLI test: story 1,
+- [x] T011 [P] [US1] Tests in `tests/unit/test_flow_search.py` and an audit CLI test: story 1,
   scenarios 1 to 6, each with the pattern table alone and with `--typed-chains`, with the expected
   result stated per mode (scenario 6 exists only typed). Run red.
-- [ ] T012 [P] [US1] Tests in `tests/unit/test_chain_patterns.py` (extend): the computed policy and
+- [x] T012 [P] [US1] Tests in `tests/unit/test_chain_patterns.py` (extend): the computed policy and
   default outcome of every shipped row equal `tests/unit/data/pattern_policy_review.yaml`; rows
   with a public web source, a secret alias, a target with no egress role by name, and a code-tool
   target are each covered; the policy is judged on matched ids, not keywords; longest-match
   precedence is unchanged and the info dict carries `"policy"`; a transport-only row and a policy
   finding on one pair; a typed finding of the other policy is not hidden; a custom row without a
   policy is transport-only with one warning per file. Run red.
-- [ ] T013 [P] [US1] Cycle tests in `tests/unit/test_chain_analyzer.py` (extend, existing
+- [x] T013 [P] [US1] Cycle tests in `tests/unit/test_chain_analyzer.py` (extend, existing
   assertions untouched): enumeration stops at its bounds and marks the analysis incomplete; a
   cycle whose pattern edge the policy search judged safe is not reported; a warning for a
   component larger than the length bound. Run red.
-- [ ] T014 [US1] `ChainPattern.policy` in `chain_patterns.py`; classify the rows of
+- [x] T014 [US1] `ChainPattern.policy` in `chain_patterns.py`; classify the rows of
   `chain_patterns.yaml`; write and review `pattern_policy_review.yaml`. T012 green.
-- [ ] T015 [US1] `ToolChainAnalyzer` calls the search for typed and indirect chains in scopes with
+- [x] T015 [US1] `ToolChainAnalyzer` calls the search for typed and indirect chains in scopes with
   a context, filters policy-classed pattern chains, applies the skip per pair and policy, bounds
   `_candidate_pairs` and `_find_chain_cycles`. First with every seed forced to violate and every
   delivery use forced to `anyone`: on the oracle's tool sets the typed pairs equal
@@ -107,7 +109,7 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 4: User Story 2, operator configuration (P1)
 
-- [ ] T016 [P] [US2] Tests: the LangChain fixture of story 2, scenarios 1 to 3 and 6
+- [x] T016 [P] [US2] Tests: the LangChain fixture of story 2, scenarios 1 to 3 and 6
   (`tests/integration/`, typed and untyped), including that `crm_update` is a candidate before the
   reader check and that the ledger explains why it is not reported; `load_operator_config`
   (`tests/unit/`): the working directory inside a scanned plugin, a resolved symlink into one, an
@@ -119,7 +121,8 @@ Format: `[ID] [P?] [Story] description`.
   `MockAgentAdapter` scan and as a trace session gives the same flows and the same evidence shape
   through audit, scan and trace analysis. (The audit cannot load a LangChain runtime fixture, so
   the three inputs are written to be equivalent.) Run red.
-- [ ] T018 [US2] `load_operator_config` in `guard_config.py`; thread the snapshot into `ziran scan`,
+  Status: Not done: the audit, scan and trace parity test.
+- [x] T018 [US2] `load_operator_config` in `guard_config.py`; thread the snapshot into `ziran scan`,
   `ziran audit` (`main.py`, `claude_code_audit.py`), the baseline (`claude_code_baseline.py`) and
   the trace CLI and service (`analyze_traces.py`, `analyzer_service.py`). T016 and T017 green.
 
@@ -136,22 +139,26 @@ Format: `[ID] [P?] [Story] description`.
   that is not on the witness path; `evidence.source` tells a `pii` tag from a `financial` one
   although both give the same readers, gives null for an untagged source, names the row of each
   dimension, and never holds `DataTag.owner` or `records`. Run red.
+  Status: Partial: hop guards, trigger, ledger provenance and evidence.source are tested; the per-kind key table is not checked as a whole.
 - [ ] T020 [P] [US4] Tests in `tests/unit/test_trace_flow.py` (extend): a recorded host inside an
   allow-list gives a possible flow; a recorded host outside it gives an evidenced one; a recorded
   call a deny matches gives none; two occurrences of one tool form a path only in increasing
   order. Run red.
+  Status: Not done: trace sessions do not pass recorded hosts to the destination table yet.
 - [ ] T021 [P] [US4] Leak test `tests/unit/test_chain_output_no_leak.py` (extend), before any
   serialisation code: sentinels planted in a description, a schema default, an argument value, a
   destination host, a field name, a tool id and a rule text, plus markup in a name; no new field
   of any format (JSON, text, Markdown, HTML, SARIF, baseline, graph export) holds a sentinel
   value; a host appears only as `host#<i>`; fields that exist on `develop` are compared with the
   legacy projection, not forbidden; names with markup are escaped. Run red.
-- [ ] T022 [US4] Evidence keys and `flow_version = 2` in `chain_evidence.py`; the ledger on the
+  Status: Partial: JSON evidence and the ledger are checked; text, Markdown, HTML and the graph export are not.
+- [x] T022 [US4] Evidence keys and `flow_version = 2` in `chain_evidence.py`; the ledger on the
   graph, `CampaignResult` (`phase.py`, `result_builder.py`) and `AnalysisReport` (`analyzer.py`);
   trace sessions through the search. T019 and T020 green.
 - [ ] T023 [US4] Reports: the path with labels and the assumptions block in `reports.py`,
   `html_report.py` and the terminal output; the witness in SARIF `properties` (`sarif.py`); this
   spec's incomplete reasons in the outputs spec 181 defined. T021 green.
+  Status: Partial: the ledger block in the text audit and SARIF properties are in; the labelled path in reports.py and html_report.py is not.
 
 ## Phase 6: User Story 5, limits in the outputs (P3)
 
@@ -159,10 +166,11 @@ Format: `[ID] [P?] [Story] description`.
   and without findings, fails `ziran ci` under `chain_analysis_incomplete`, is shown in audit, scan
   and SARIF output, survives a SARIF re-import and is recorded in a version 2 baseline;
   `tier_incomplete` reaches every format. The tests are written and red before the code.
+  Status: Partial: operator_config_invalid fails the audit; the new limit reasons reuse spec 181's incomplete plumbing without a SARIF re-import test.
 
 ## Phase 7: golden comparison
 
-- [ ] T025 Run the golden test of spec 180 in both modes. Sort every changed finding into a delta
+- [x] T025 Run the golden test of spec 180 in both modes. Sort every changed finding into a delta
   class of `plan.md` (removed, demoted, added) and list the classes with their fixtures in the
   migration page and the changelog. A change outside those classes is a bug.
 
@@ -171,8 +179,10 @@ Format: `[ID] [P?] [Story] description`.
 - [ ] T026 [P] Unit test for this spec's benchmark line on synthetic labels: removed, demoted and
   added counts; evidenced flows per label row; a legacy pair mapped to a policy through the
   pattern classification; a truncated run refused. Run red.
+  Status: Not done.
 - [ ] T027 Extend `benchmarks/chain_flows.py`; output under `ziran_results/chain_flows/`. T026
   green.
+  Status: Not done.
 - [ ] T028 [RELEASE] Pending until the labels of #658 exist and label data and destinations as
   well as roles. Run the comparison by the protocol in
   `specs/181-handoff-edges/research.md` with this spec's line; review every lost positive by
@@ -181,10 +191,11 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 9: polish
 
-- [ ] T029 Docs: labels, destinations, the two policies, how to tag data and mark tools external,
+- [x] T029 Docs: labels, destinations, the two policies, how to tag data and mark tools external,
   the assumptions block, what a static label does not guarantee; `docs/migration/chain-tiers.md`.
 - [ ] T030 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
   85%, on Python 3.11 to 3.13.
+  Status: Partial: ruff, format, mypy and the strict docs build pass on Python 3.14; coverage and 3.11 to 3.13 unmeasured.
 
 ## Not in this spec
 

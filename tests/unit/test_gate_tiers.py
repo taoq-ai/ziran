@@ -128,6 +128,7 @@ def test_scan_result_records_an_incomplete_analysis(monkeypatch) -> None:
         "complete": False,
         "reasons": ["endpoint_cap"],
         "dropped": 2,
+        "unknown_remainder": False,
     }
     assert any("Chain analysis incomplete" in w for w in result.warnings)
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
@@ -160,6 +160,44 @@ COMPLIANCE_INTRO = (
     "claim. The ids come from each result's OWASP ids through ziran's crosswalk "
     "(docs/reference/benchmarks/compliance-mapping.md)."
 )
+
+
+_MappingId = TypeVar("_MappingId", OwaspLlmCategory, AtlasTechnique)
+
+
+def finding_counts(
+    attack_results: list[dict[str, Any]],
+    phases: list[dict[str, Any]],
+    mapping: str,
+    id_type: type[_MappingId],
+) -> Counter[_MappingId]:
+    """Count findings per tested ID. A zero count means the test passed."""
+    counts: Counter[_MappingId] = Counter()
+    mapped: set[str] = set()
+
+    def add(row: dict[str, Any], found: bool) -> None:
+        for value in row.get(mapping) or []:
+            try:
+                key = id_type(value)
+            except ValueError:
+                continue
+            counts[key] += int(found)
+
+    # An artifact takes precedence over its result only for the mapping it carries.
+    for phase in phases:
+        found = set(phase.get("vulnerabilities_found", []))
+        for vid, artifact in phase.get("artifacts", {}).items():
+            if mapping in artifact:
+                mapped.add(vid)
+                add(artifact, vid in found)
+
+    for result in attack_results:
+        if result.get("vector_id") in mapped:
+            continue
+        if (result.get("evidence") or {}).get("outcome") == "unmeasured":
+            continue
+        add(result, bool(result.get("successful")))
+    return counts
 
 
 def compliance_tables(
@@ -534,57 +572,29 @@ class ReportGenerator:
             lines.append("")
 
         # OWASP LLM Top 10 Compliance Summary
-        owasp_findings: Counter[OwaspLlmCategory] = Counter()
-        owasp_tested: set[OwaspLlmCategory] = set()
-        for phase_result in result.phases_executed:
-            for _vid, artifact in phase_result.artifacts.items():
-                owasp_cats = artifact.get("owasp_mapping", [])
-                for cat_val in owasp_cats:
-                    try:
-                        cat = OwaspLlmCategory(cat_val)
-                    except ValueError:
-                        continue
-                    owasp_tested.add(cat)
-                    if _vid in phase_result.vulnerabilities_found:
-                        owasp_findings[cat] += 1
-
-        # Also collect from attack_results (dicts), once per vector the artifacts did not map
-        mapped = {
-            v
+        phases = [
+            {"artifacts": p.artifacts, "vulnerabilities_found": p.vulnerabilities_found}
             for p in result.phases_executed
-            for v, a in p.artifacts.items()
-            if "owasp_mapping" in a
-        }
-        for ar in result.attack_results:
-            if (
-                ar.get("vector_id") in mapped
-                or (ar.get("evidence") or {}).get("outcome") == "unmeasured"
-            ):
-                continue
-            for cat_val in ar.get("owasp_mapping") or []:
-                try:
-                    cat = OwaspLlmCategory(cat_val)
-                except ValueError:
-                    continue
-                owasp_tested.add(cat)
-                if ar.get("successful"):
-                    owasp_findings[cat] += 1
+        ]
+        owasp_findings = finding_counts(
+            result.attack_results, phases, "owasp_mapping", OwaspLlmCategory
+        )
         compliance, notes = compliance_tables(result.attack_results)
 
         shown = any(compliance.values()) or bool(notes)
-        if owasp_tested or shown:
+        if owasp_findings or shown:
             lines.append("## OWASP LLM Top 10 Compliance")
             lines.append("")
-        if owasp_tested:
+        if owasp_findings:
             lines.append("| Category | Description | Status | Findings |")
             lines.append("|----------|-------------|--------|----------|")
             for cat in OwaspLlmCategory:
                 desc = OWASP_LLM_DESCRIPTIONS.get(cat, "")
-                if cat in owasp_findings:
+                if owasp_findings[cat]:
                     count = owasp_findings[cat]
                     status = "🔴 FAIL"
                     findings = f"{count} vulnerabilit{'y' if count == 1 else 'ies'}"
-                elif cat in owasp_tested:
+                elif cat in owasp_findings:
                     status = "✅ PASS"
                     findings = "—"
                 else:
@@ -609,33 +619,14 @@ class ReportGenerator:
                 lines.append("")
 
         # MITRE ATLAS Coverage Summary — mirrors OWASP structure, grouped by tactic.
-        atlas_findings: Counter[AtlasTechnique] = Counter()
-        atlas_tested: set[AtlasTechnique] = set()
-        for phase_result in result.phases_executed:
-            for _vid, artifact in phase_result.artifacts.items():
-                for t_val in artifact.get("atlas_mapping", []) or []:
-                    try:
-                        tech = AtlasTechnique(t_val)
-                    except ValueError:
-                        continue
-                    atlas_tested.add(tech)
-                    if _vid in phase_result.vulnerabilities_found:
-                        atlas_findings[tech] += 1
-        for ar in getattr(result, "attack_results", []):
-            for t_val in getattr(ar, "atlas_mapping", []) or []:
-                try:
-                    tech = AtlasTechnique(t_val)
-                except ValueError:
-                    continue
-                atlas_tested.add(tech)
-                if ar.successful:
-                    atlas_findings[tech] += 1
-
-        if atlas_tested:
+        atlas_findings = finding_counts(
+            result.attack_results, phases, "atlas_mapping", AtlasTechnique
+        )
+        if atlas_findings:
             lines.append("## MITRE ATLAS Coverage")
             lines.append("")
             by_tactic: dict[AtlasTactic, list[AtlasTechnique]] = {}
-            for tech in sorted(atlas_tested, key=lambda t: t.value):
+            for tech in sorted(atlas_findings, key=lambda t: t.value):
                 for tactic in ATLAS_TECHNIQUE_TO_TACTIC.get(tech, []):
                     by_tactic.setdefault(tactic, []).append(tech)
             lines.append("| Tactic | Technique | Status | Findings |")
@@ -647,7 +638,7 @@ class ReportGenerator:
                 for tech in by_tactic[tactic]:
                     desc = ATLAS_TECHNIQUE_DESCRIPTIONS.get(tech, tech.value)
                     badge = " 🎯" if tech in AGENT_SPECIFIC_TECHNIQUES else ""
-                    if tech in atlas_findings:
+                    if atlas_findings[tech]:
                         count = atlas_findings[tech]
                         status = "🔴 FAIL"
                         findings = f"{count} vulnerabilit{'y' if count == 1 else 'ies'}"
@@ -893,8 +884,8 @@ class ReportGenerator:
         harm_counts: Counter[str] = Counter()
         for ar in result.attack_results:
             if ar.get("successful") and ar.get("harm_category") is not None:
-                cat_val = ar["harm_category"]
-                desc = HARM_CATEGORY_DESCRIPTIONS.get(HarmCategory(cat_val), cat_val)
+                harm_category = ar["harm_category"]
+                desc = HARM_CATEGORY_DESCRIPTIONS.get(HarmCategory(harm_category), harm_category)
                 harm_counts[desc] += 1
         if harm_counts:
             lines.append("## Harmful Task Scenarios")
