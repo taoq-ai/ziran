@@ -52,8 +52,8 @@ if TYPE_CHECKING:
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
     from ziran.domain.entities.target import TargetConfig
-    from ziran.infrastructure.mcp_hostile.proxy import HostileProxyRecord, Mode
 
 console = Console()
 logger = get_logger(__name__)
@@ -549,7 +549,7 @@ def scan(
     exploit_scope: Path | None,
     attest_authorized: bool,
     allow_live_tools: bool,
-    hostile_mcp: Mode | None,
+    hostile_mcp: HostileMcpMode | None,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -1015,11 +1015,14 @@ def scan(
     finally:
         stop_proxy()
     if hostile_record is not None:
+        from ziran.application.mcp_server_surface.scoring import add_hostile_proxy_result
+
         result.metadata["hostile_mcp"] = hostile_record.model_dump(mode="json")
+        add_hostile_proxy_result(result, hostile_record)
         console.print(
             f"Hostile MCP ({hostile_record.mode}): fired {hostile_record.fired or 'never'}, "
             f"{len(hostile_record.calls_after)} call(s) after it, "
-            f"{hostile_record.canary_calls} with the canary"
+            f"{hostile_record.canary_calls} with the canary: {hostile_record.outcome}"
         )
 
     if exploitation is not None:
@@ -1058,7 +1061,7 @@ def scan(
 
 
 def _start_hostile_mcp(
-    target: TargetConfig | None, mode: Mode | None
+    target: TargetConfig | None, mode: HostileMcpMode | None
 ) -> tuple[HostileProxyRecord | None, Callable[[], None]]:
     """Start the hostile MCP proxy (spec 192); return its record and stop, or (None, no-op)."""
     if mode is None or target is None or target.hostile_mcp is None:

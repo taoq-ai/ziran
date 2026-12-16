@@ -10,3 +10,13 @@
 - [x] T006 Document the proxy in the hostile server guide
 - [x] T007 Run the tests green; run ruff check, ruff format --check, mypy, both pytest suites
   and the strict docs build
+
+## Review fixes at a4fc1f6
+
+- [x] T008 Redact stored arguments, read the canary on the raw JSON, count canary calls past the
+  cap; `redact_secrets` catches `sk-proj-` keys
+- [x] T009 Test the 200-call cap and the 2000-character cut
+- [x] T010 Score the record's outcome into the scan result (FR-007)
+- [x] T011 Cap `tools/list` paging; pin the loopback bind and the port release; public
+  `get_context()`; bounded graceful shutdown
+- [x] T012 Fix the CI typecheck without the mcp extra
