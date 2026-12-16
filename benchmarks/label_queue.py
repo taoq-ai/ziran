@@ -19,13 +19,15 @@ def queue(pool: Path, top: int, seed: int, artifact: Path | None) -> list[dict[s
     loaded = load_artifact(artifact, pool) if artifact else None
     candidates = {}
     strata = Counter()
+    checked = set()
     for path in sorted(pool.glob("*.json")):
         panel = PanelRecord.model_validate_json(path.read_bytes())
         part = loaded[0].role_typing if loaded else None
-        if loaded and part:
+        if loaded and panel.family not in checked:
             info = block(loaded, panel.family, False).role_typing
             if not info or info.status != "applied":
                 raise ValueError("Calibration does not apply to pool")
+            checked.add(panel.family)
         for b in panel.bindings:
             if b.label or b.binding_id in candidates:
                 continue

@@ -140,3 +140,37 @@ def test_scan_and_ci(runner, enabled):
         props = item["runs"][0]["properties"]
         assert props.get("calibration") == data.get("calibration")
         assert ("calibration" in props) == enabled
+
+
+def test_markdown_keeps_local_artifact_text_inert(runner):
+    artifact()
+    raw = json.loads(Path("art").read_bytes())
+    raw["data_version"] = "[release](https://example.invalid)"
+    Path("art").write_text(json.dumps(raw))
+    result = scan(runner, "--calibration", "art")
+    assert result.exit_code == 0
+    md = Path("out/test_campaign_001_report.md").read_text()
+    assert "Role typing" in md and raw["data_version"] not in md
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_report_only_difference(runner, typed):
+    artifact()
+    flags = ["--typed-chains"] if typed else []
+    path = Path("out/test_campaign_001_report.json")
+    assert scan(runner, *flags).exit_code == 0
+    expected = json.loads(path.read_bytes())
+    assert scan(runner, *flags, "--calibration", "art").exit_code == 0
+    actual = json.loads(path.read_bytes())
+    assert actual.pop("calibration")["typed"] is typed and actual == expected
+    for target, mixed in (("agent.py", True), ("project", False), ("project", True)):
+        if target == "project" and mixed:
+            Path("project/sample.py").write_text("pass\n")
+        args = ["audit", target, "--format", "json", *flags]
+        before = runner.invoke(main.cli, args)
+        after = runner.invoke(main.cli, [*args, "--calibration", "art"])
+        assert after.exit_code == before.exit_code
+        actual = json.loads(after.stdout)
+        info = actual.pop("calibration")
+        assert info["role_typing"]["status"] == ("unsupported_population" if mixed else "applied")
+        assert actual == json.loads(before.stdout)

@@ -117,3 +117,19 @@ def test_dev_trace(tmp_path, mock_adapter) -> None:
                 sys.setprofile(prev)
         assert result.exit_code == 0, (result.output, result.exception)
         assert seen and not seen.difference(family.hashed_paths([kind]))
+
+
+@pytest.mark.unit
+def test_benchmark_item_routes_known_kinds():
+    from benchmarks.static.schema import Item
+    from tests.unit.test_static_bench_schema import sample
+
+    for kind, expected in [
+        ("claude_code", "static_definition"),
+        ("http_probe", "black_box"),
+        ("mcp_probe", "black_box"),
+        ("mcp_snapshot", None),
+    ]:
+        assert Item.model_validate(sample() | {"input_kind": kind}).family == expected
+    with pytest.raises(ValueError):
+        Item.model_validate(sample() | {"input_kind": "mcp_snapshot", "family": "black_box"})

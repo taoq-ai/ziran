@@ -87,7 +87,7 @@ def representatives(
 
 
 def validated(root: Path, split: Split, seed: int) -> list[PanelRecord]:
-    manifest = verify(root, split)
+    manifest = verify(root, split, panels_only=True)
     graph = json.loads((root / "linkage.json").read_bytes())
     ids = graph["components"]
     placements = graph["splits"]
@@ -108,7 +108,8 @@ def validated(root: Path, split: Split, seed: int) -> list[PanelRecord]:
         panel = PanelRecord.model_validate_json(path.read_bytes())
         panel.check_split(split)
         if (
-            panel.component in excluded | seen
+            panel.family is None
+            or panel.component in excluded | seen
             or placements.get(panel.provider_id) != split
             or providers.get(panel.component) != panel.provider_id
             or len(panel.bindings) != 3

@@ -109,12 +109,19 @@ def files(root: Path, split: Split) -> list[Path]:
     return [p for d in ("items", "panels") for p in sorted((root / d / split).glob("*.json"))]
 
 
+def _hashes(root: Path, split: Split, items: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    if items is None:
+        paths = files(root, split)
+    else:
+        # A role-only look uses the frozen item hashes without opening system labels.
+        paths = sorted((root / "panels" / split).glob("*.json"))
+    return sorted((items or {}).items()) + [
+        (p.relative_to(root).as_posix(), sha(p.read_bytes())) for p in paths
+    ]
+
+
 def digest(root: Path, split: Split) -> str:
-    return sha(
-        json.dumps(
-            [(p.relative_to(root).as_posix(), sha(p.read_bytes())) for p in files(root, split)]
-        ).encode()
-    )
+    return sha(json.dumps(_hashes(root, split)).encode())
 
 
 def build_manifest(root: Path) -> Manifest:
@@ -134,12 +141,19 @@ def build_manifest(root: Path) -> Manifest:
     )
 
 
-def verify(root: Path, split: Split) -> Manifest:
+def verify(root: Path, split: Split, *, panels_only: bool = False) -> Manifest:
     m = Manifest.model_validate_json((root / "manifest.json").read_bytes())
-    if (
-        sha((root / "linkage.json").read_bytes()) != m.linkage_sha256
-        or digest(root, split) != m.digests.get(split)
-        or len(files(root, split)) != m.counts.get(split)
+    linkage = (root / "linkage.json").read_bytes()
+    if sha(linkage) != m.linkage_sha256:
+        raise ValueError("manifest mismatch")
+    items = None
+    if panels_only:
+        items = json.loads(linkage).get("item_hashes", {}).get(split, {})
+        if not isinstance(items, dict) or any(not k.startswith(f"items/{split}/") for k in items):
+            raise ValueError("invalid item hashes")
+    hashes = _hashes(root, split, items)
+    if sha(json.dumps(hashes).encode()) != m.digests.get(split) or len(hashes) != m.counts.get(
+        split
     ):
         raise ValueError("manifest mismatch")
     return m

@@ -84,3 +84,13 @@ def test_every_covered_file(tmp_path, monkeypatch):
             assert check_lock.main(args) == 0
         path.write_bytes(data)
     assert code_hash(kinds) == expected
+
+
+def test_symlink_within_scan(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    path = tmp_path / "outside"
+    path.write_text(json.dumps(example()))
+    (root / "inside").symlink_to(path)
+    with pytest.raises(ValueError):
+        load_artifact(root / "inside", root)

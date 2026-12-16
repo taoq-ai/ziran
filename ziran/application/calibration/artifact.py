@@ -29,7 +29,10 @@ def code_hash(families: Iterable[Family]) -> str:
 
 def load_artifact(path: Path, scanned_root: Path | None = None) -> tuple[CalibrationArtifact, str]:
     try:
-        if scanned_root and path.resolve().is_relative_to(scanned_root.resolve()):
+        if scanned_root and (
+            path.absolute().is_relative_to(scanned_root.absolute())
+            or path.resolve().is_relative_to(scanned_root.resolve())
+        ):
             raise ValueError("Calibration file inside the scanned root")
         if not path.is_file():
             raise ValueError("Expected a regular calibration file")

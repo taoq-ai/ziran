@@ -563,7 +563,7 @@ class ReportGenerator:
         lines.append(f"**Target Agent:** `{result.target_agent}`")
         lines.append(f"**Generated:** {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append("")
-        lines.extend(calibration_report.lines(result.calibration))
+        lines.extend(map(_md_text, calibration_report.lines(result.calibration)))
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
             lines.extend([f"> **Warning:** {printable(warning)}", ""])
 

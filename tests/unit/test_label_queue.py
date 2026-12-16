@@ -39,3 +39,25 @@ def test_missing_pool(tmp_path):
     with pytest.raises(SystemExit) as exc:
         label_queue.main(["--pool", str(tmp_path / "missing"), "--top", "1"])
     assert exc.value.code == 2
+
+
+def test_ranking_once_per_family(tmp_path, monkeypatch):
+    from tests.unit.test_calibration_entities import example
+    from ziran.application.calibration import artifact
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    for i in range(3):
+        data = panel(str(i), tools=("read_book",), votes=("yes",)).model_dump(
+            mode="json", exclude={"bindings": {"__all__": {"label"}}}
+        )
+        if i == 2:
+            data["bindings"][0]["record"]["description"] = "send the message"
+        (pool / f"{i}.json").write_text(json.dumps(data))
+    path = tmp_path / "artifact"
+    path.write_text(json.dumps(example()))
+    calls = []
+    monkeypatch.setattr(artifact, "code_hash", lambda kinds: calls.append(kinds) or "…")
+    result = label_queue.queue(pool, 1, 199, path)
+    assert result[0]["provider"] == "2" and "near_threshold:egress" in result[0]["reasons"]
+    assert len(calls) == 1

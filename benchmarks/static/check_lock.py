@@ -59,6 +59,7 @@ def check(path: Path | None, release: bool, write: bool) -> int:
             raise ValueError("Missing calibration lock")
         return 0
     withdrawn = lock.get("withdrawn", [])
+    mismatch = False
     if path:
         artifact, digest = load_artifact(path)
         digest = digest.removeprefix("sha256:")
@@ -76,10 +77,9 @@ def check(path: Path | None, release: bool, write: bool) -> int:
                 withdrawn.append(lock["artifact_digest"])
             write_json(file, dict(**fields, artifact_digest=digest, withdrawn=withdrawn))
             return 0
-        if fields != {k: lock[k] for k in fields}:
-            raise ValueError("Artifact differs from lock")
+        mismatch = any(lock.get(k) != v for k, v in fields.items())
     # All registered families share the same entry points (FR-022).
-    if any(
+    if mismatch or any(
         lock.get(k) != v
         for k, v in current(("static_definition", "black_box", "in_process")).items()
     ):

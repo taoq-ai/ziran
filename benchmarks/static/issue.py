@@ -16,10 +16,15 @@ from .schema import PanelRecord, Split
 
 
 def inputs(root: Path, split: Split) -> list[PanelRecord]:
-    return [
-        PanelRecord.model_validate_json(p.read_bytes())
-        for p in sorted((root / "panel_inputs" / split).glob("*.json"))
-    ]
+    paths = sorted((root / "panel_inputs" / split).glob("*.json"))
+    files = [p.read_bytes() for p in paths]
+    frozen = json.loads((root / "linkage.json").read_bytes())["panel_inputs_sha256"]
+    if sha(canonical([sha(data) for data in files]).encode()) != frozen.get(split):
+        raise ValueError("Panel inputs differ from frozen linkage")
+    panels = [PanelRecord.model_validate_json(data) for data in files]
+    if any(b.label is not None for p in panels for b in p.bindings):
+        raise ValueError("Panel inputs must be label-free")
+    return panels
 
 
 def unlabelled(panels: list[PanelRecord]) -> list[str]:

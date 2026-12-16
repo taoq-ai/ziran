@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from benchmarks.static import role_calibration as rc
-from benchmarks.static.linkage import Origin, components
+from benchmarks.static.ledger import canonical
+from benchmarks.static.linkage import Origin, components, sha
 from benchmarks.static.schema import PanelRecord
 from benchmarks.static.splits import build_manifest, digest
 from ziran.domain.role_calibration import ROLES
@@ -73,6 +74,17 @@ def freeze(root, groups, system=False):
                 bare = root / "panel_inputs" / split / path.name
                 bare.parent.mkdir(parents=True, exist_ok=True)
                 bare.write_text(data.model_dump_json(exclude={"bindings": {"__all__": {"label"}}}))
+    graph["panel_inputs_sha256"] = {
+        split: sha(
+            canonical(
+                [
+                    sha(p.read_bytes())
+                    for p in sorted((root / "panel_inputs" / split).glob("*.json"))
+                ]
+            ).encode()
+        )
+        for split in ("test", "reserve")
+    }
     (root / "linkage.json").write_text(json.dumps(graph))
     manifest = build_manifest(root)
     for split, panels in groups.items():
@@ -175,3 +187,9 @@ def test_clustered_issuance():
         abstain += entry.status == "no_informative_threshold"
     assert false + abstain == draws and abstain and false
     assert false / draws <= delta + 3 * math.sqrt(delta * (1 - delta) / draws)
+
+
+def test_wrong_population(tmp_path):
+    freeze(tmp_path, {"cal_roles": [panel("valid"), panel("changed", family=None)]})
+    with pytest.raises(ValueError):
+        rc.fit_roles(tmp_path, plan())

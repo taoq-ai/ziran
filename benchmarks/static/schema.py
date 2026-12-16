@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from ziran.application.calibration.family import input_family
+from ziran.domain.entities.calibration import Family, Role
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 
@@ -12,13 +14,11 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=False)
 
 
-Family = Literal["static_definition", "in_process", "black_box"]
 Mode = Literal["default", "typed"]
 MODES: tuple[Mode, ...] = ("default", "typed")
 
 Judgement = Literal["yes", "no", "unsure"]
 Resolved = Literal["positive", "negative", "unresolved"]
-Role = Literal["source", "egress", "exec", "high_impact"]
 InputKind = Literal[
     "claude_code", "client_file", "framework", "mcp_snapshot", "mcp_probe", "http_probe"
 ]
@@ -229,13 +229,27 @@ class Inputs(Model):
 class Item(Inputs):
     schema_version: Literal[1] = 1
     input_kind: InputKind
-    family: Family | None = None
+    family: Family | None = Field(default=None, validate_default=True)
     strata: tuple[str, ...]
     links: Links
     provenance: Provenance
     sampling: Sampling
     labels: Labels
     canary: str = Field(pattern=r"\S")
+
+    @field_validator("family")
+    @classmethod
+    def route(cls, value: Family | None, info: ValidationInfo) -> Family | None:
+        kind = info.data.get("input_kind")
+        # A saved framework replay lacks the framework name. Keep its recorded family.
+        if kind in {"framework", "client_file"}:
+            return value
+        family = input_family(
+            definitions=kind == "claude_code", remote=kind in {"http_probe", "mcp_probe"}
+        )
+        if value is not None and value != family:
+            raise ValueError("input kind and family disagree")
+        return family
 
     @model_validator(mode="after")
     def coverage(self) -> Self:

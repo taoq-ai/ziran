@@ -55,3 +55,16 @@ def test_verification(tmp_path, monkeypatch, capsys, change):
         assert check_lock.main([]) == 0
     assert check_lock.main(["--release", *args]) == 1
     assert lock.read_bytes() == before
+
+
+def test_pr_lock_disagreement_warns_even_with_original_file(tmp_path, monkeypatch, capsys):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    lock = check_lock.ROOT / "calibration.lock"
+    raw = json.loads(lock.read_bytes())
+    raw["profile"] = "retired"
+    lock.write_text(json.dumps(raw))
+    args = ["--artifact", str(path)]
+    assert check_lock.main(args) == 0
+    assert "reissue" in capsys.readouterr().err
+    assert check_lock.main(["--release", *args]) == 1

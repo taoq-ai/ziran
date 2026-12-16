@@ -70,3 +70,40 @@ def test_mismatch_refused(tmp_path, monkeypatch, filename):
         issue.issue(data, path)
     assert not path.exists()
     assert not (check_lock.ROOT / "calibration.lock").exists()
+
+
+def test_changed_input_before_carry(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    (data / "panels/test/test.json").unlink()
+    bare = data / "panel_inputs/test/test.json"
+    changed = json.loads(bare.read_bytes())
+    changed["bindings"][0]["record"]["description"] = "read a different record"
+    bare.write_text(json.dumps(changed))
+    monkeypatch.setattr(check_lock, "code_hash", lambda kinds: "b" * 64)
+    with pytest.raises(ValueError):
+        issue.issue(data, path)
+    assert len(read(path.parent / "ledger.jsonl")) == 1
+
+
+def test_role_look_leaves_system_labels_closed(tmp_path, monkeypatch):
+    from benchmarks.static.splits import digest
+
+    data, path = release(tmp_path, monkeypatch)
+    system = data / "items/test/system.json"
+    system.parent.mkdir(parents=True)
+    system.write_text("{}")
+    linkage = data / "linkage.json"
+    graph = json.loads(linkage.read_bytes())
+    graph["item_hashes"] = {"test": {"items/test/system.json": sha(system.read_bytes())}}
+    linkage.write_text(json.dumps(graph))
+    file = data / "manifest.json"
+    manifest = json.loads(file.read_bytes())
+    manifest["digests"]["test"] = digest(data, "test")
+    manifest["counts"]["test"] += 1
+    manifest["linkage_sha256"] = sha(linkage.read_bytes())
+    file.write_text(json.dumps(manifest))
+    shutil.copy(file, check_lock.ROOT / file.name)
+    system.unlink()
+    issue.issue(data, path)
+    assert read(path.parent / "ledger.jsonl")[0].roles["report"].status == "looked"
