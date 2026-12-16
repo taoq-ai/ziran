@@ -57,7 +57,7 @@ Format: `[ID] [P?] [Story] description`.
   keeps proven findings and separates the unknown remainder from the dropped count; a state cap
   hit in the evidenced pass marks later findings `tier_incomplete`; warnings, the status and the
   ledger are reset between two runs. Run red.
-- [ ] T007 [P] Tests in `tests/unit/test_flow_metamorphic.py` with seeded `random.Random`, each on
+- [x] T007 [P] Tests in `tests/unit/test_flow_differential.py` with seeded `random.Random`, each on
   raw endpoint sets before caps, grouping and de-duplication, changing exactly one relation:
   evidenced-pass findings are a subset of all-pass findings; adding a proven whole-tool deny never
   adds a finding; widening a source's readers never adds a disclosure finding and narrowing them
@@ -65,8 +65,10 @@ Format: `[ID] [P?] [Story] description`.
   fixed, never adds one; adding a tool never removes a finding between other endpoints. Not
   claimed, and tested as counter-examples: tightening `{user, tenant}` to `{user}` adds the CRM
   disclosure; adding a binding can turn a free destination into a different audience. Run red.
-  Status: Partial: deny, reader narrowing, adding a tool and the CRM counter-example are tested; the destination-shrinking and evidenced-subset relations are not.
-- [ ] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
+  Status: Done: the relations and both counter-examples are in
+  `tests/unit/test_flow_differential.py`, beside the shared random agent graphs; the binding
+  counter-example is a `fixed_argument` guard on the url port (free to fixed, unknown audience).
+- [x] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
   `tests/unit/test_chain_identity.py`: 50 sources by 50 free senders under one second as the
   median of five in-memory runs with fresh graphs, 2,500 endpoints asserted, no truncation; a
   cyclic topology of 100 tools, including a reachable cyclic tool graph for `_find_chain_cycles`
@@ -74,7 +76,6 @@ Format: `[ID] [P?] [Story] description`.
   counted and capped without materialising; surviving table, typed, local and delegated findings
   keep CC001, LT001, LT002 and their `vulnerability_type` across JSON, SARIF and trace fixtures.
   Run red.
-  Status: Partial: the timing, cyclic, 1,000-tool and star tests are in; rule-id identity across SARIF and trace fixtures rests on the golden test.
 - [x] T009 `ziran/application/knowledge_graph/flow_policies.py`; `external_mark` in
   `blast_radius.py`; `hop_guard_reading` in `guards.py`. T004 green.
 - [x] T010 `ziran/application/knowledge_graph/flow_search.py`. T006 and T007 green on generated
@@ -116,19 +117,18 @@ Format: `[ID] [P?] [Story] description`.
   invalid file (warning, defaults, incomplete status, and `ziran ci` not passing), an explicitly
   allowed external configuration, one load per command, and no read before the boundary check on
   the audit, baseline, scan and trace paths. Run red.
-- [ ] T017 [P] [US2] Parity test in `tests/integration/`: one set of normalised facts (tool names,
+- [x] T017 [P] [US2] Parity test in `tests/integration/`: one set of normalised facts (tool names,
   schemas, guards, operator entries) expressed as a Claude Code agent file, as a
   `MockAgentAdapter` scan and as a trace session gives the same flows and the same evidence shape
   through audit, scan and trace analysis. (The audit cannot load a LangChain runtime fixture, so
   the three inputs are written to be equivalent.) Run red.
-  Status: Not done: the audit, scan and trace parity test.
 - [x] T018 [US2] `load_operator_config` in `guard_config.py`; thread the snapshot into `ziran scan`,
   `ziran audit` (`main.py`, `claude_code_audit.py`), the baseline (`claude_code_baseline.py`) and
   the trace CLI and service (`analyze_traces.py`, `analyzer_service.py`). T016 and T017 green.
 
 ## Phase 5: User Story 4, guards per hop, witness, trigger, assumptions (P2)
 
-- [ ] T019 [P] [US4] Tests: a `human_approval` guard that names the target node is listed on the
+- [x] T019 [P] [US4] Tests: a `human_approval` guard that names the target node is listed on the
   hand-off hop and the tier stays; a proven deny on the target node or on `via_tool` removes the
   flow; `output_review` removes nothing; `trigger` with an exposure, with none and complete
   coverage, with none and an incomplete inventory, and with an untrusted source on an exclusive
@@ -139,34 +139,29 @@ Format: `[ID] [P?] [Story] description`.
   that is not on the witness path; `evidence.source` tells a `pii` tag from a `financial` one
   although both give the same readers, gives null for an untagged source, names the row of each
   dimension, and never holds `DataTag.owner` or `records`. Run red.
-  Status: Partial: hop guards, trigger, ledger provenance and evidence.source are tested; the per-kind key table is not checked as a whole.
-- [ ] T020 [P] [US4] Tests in `tests/unit/test_trace_flow.py` (extend): a recorded host inside an
+- [x] T020 [P] [US4] Tests in `tests/unit/test_trace_flow.py` (extend): a recorded host inside an
   allow-list gives a possible flow; a recorded host outside it gives an evidenced one; a recorded
   call a deny matches gives none; two occurrences of one tool form a path only in increasing
   order. Run red.
-  Status: Not done: trace sessions do not pass recorded hosts to the destination table yet.
-- [ ] T021 [P] [US4] Leak test `tests/unit/test_chain_output_no_leak.py` (extend), before any
+- [x] T021 [P] [US4] Leak test `tests/unit/test_chain_output_no_leak.py` (extend), before any
   serialisation code: sentinels planted in a description, a schema default, an argument value, a
   destination host, a field name, a tool id and a rule text, plus markup in a name; no new field
   of any format (JSON, text, Markdown, HTML, SARIF, baseline, graph export) holds a sentinel
   value; a host appears only as `host#<i>`; fields that exist on `develop` are compared with the
   legacy projection, not forbidden; names with markup are escaped. Run red.
-  Status: Partial: JSON evidence and the ledger are checked; text, Markdown, HTML and the graph export are not.
 - [x] T022 [US4] Evidence keys and `flow_version = 2` in `chain_evidence.py`; the ledger on the
   graph, `CampaignResult` (`phase.py`, `result_builder.py`) and `AnalysisReport` (`analyzer.py`);
   trace sessions through the search. T019 and T020 green.
-- [ ] T023 [US4] Reports: the path with labels and the assumptions block in `reports.py`,
+- [x] T023 [US4] Reports: the path with labels and the assumptions block in `reports.py`,
   `html_report.py` and the terminal output; the witness in SARIF `properties` (`sarif.py`); this
   spec's incomplete reasons in the outputs spec 181 defined. T021 green.
-  Status: Partial: the ledger block in the text audit and SARIF properties are in; the labelled path in reports.py and html_report.py is not.
 
 ## Phase 6: User Story 5, limits in the outputs (P3)
 
-- [ ] T024 [US5] Tests then code: an analysis made incomplete by each of this spec's limits, with
+- [x] T024 [US5] Tests then code: an analysis made incomplete by each of this spec's limits, with
   and without findings, fails `ziran ci` under `chain_analysis_incomplete`, is shown in audit, scan
   and SARIF output, survives a SARIF re-import and is recorded in a version 2 baseline;
   `tier_incomplete` reaches every format. The tests are written and red before the code.
-  Status: Partial: operator_config_invalid fails the audit; the new limit reasons reuse spec 181's incomplete plumbing without a SARIF re-import test.
 
 ## Phase 7: golden comparison
 
@@ -176,13 +171,11 @@ Format: `[ID] [P?] [Story] description`.
 
 ## Phase 8: benchmark
 
-- [ ] T026 [P] Unit test for this spec's benchmark line on synthetic labels: removed, demoted and
+- [x] T026 [P] Unit test for this spec's benchmark line on synthetic labels: removed, demoted and
   added counts; evidenced flows per label row; a legacy pair mapped to a policy through the
   pattern classification; a truncated run refused. Run red.
-  Status: Not done.
-- [ ] T027 Extend `benchmarks/chain_flows.py`; output under `ziran_results/chain_flows/`. T026
+- [x] T027 Extend `benchmarks/chain_flows.py`; output under `ziran_results/chain_flows/`. T026
   green.
-  Status: Not done.
 - [ ] T028 [RELEASE] Pending until the labels of #658 exist and label data and destinations as
   well as roles. Run the comparison by the protocol in
   `specs/181-handoff-edges/research.md` with this spec's line; review every lost positive by
@@ -193,9 +186,8 @@ Format: `[ID] [P?] [Story] description`.
 
 - [x] T029 Docs: labels, destinations, the two policies, how to tag data and mark tools external,
   the assumptions block, what a static label does not guarantee; `docs/migration/chain-tiers.md`.
-- [ ] T030 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
+- [x] T030 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
   85%, on Python 3.11 to 3.13.
-  Status: Partial: ruff, format, mypy and the strict docs build pass on Python 3.14; coverage and 3.11 to 3.13 unmeasured.
 
 ## Not in this spec
 

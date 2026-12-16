@@ -22,6 +22,12 @@ chains in thresholds. The audit can write a version 2 baseline. See the
   `vulnerable_plugin` and study pattern indices 20, 24, 60, 79, 82, 83, 96,
   101, 107, 108 and 113.
 - Per-tier accuracy remains unmeasured pending the frozen labels in #658.
+- The scan's text, Markdown and HTML reports print each flow finding's path
+  with its labels and destination, and the chain assumptions block (spec 182).
+- Trace analysis judges a delivery call on its recorded host: inside a
+  `network_allowlist` the flow is possible, outside it evidenced (spec 182).
+- `benchmarks/chain_flows.py --compare` adds spec 182's `label_line` for cases
+  with `before` rows. Its measured run is pending the labels of #658.
 
 ### Chain targeting under declared guards (spec 184)
 

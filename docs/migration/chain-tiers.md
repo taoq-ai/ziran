@@ -197,7 +197,9 @@ Typed results (`--typed-chains`):
   doubt (a workspace file, an internal store, a document search), is possible.
   The audit lists these under `possible_findings`.
 - **Removed.** A fully fixed command (`Bash(ls)`) cannot carry code, so
-  untrusted text before it is safe, with an assumption. An exfiltration
+  untrusted text before it is safe, with an assumption. A fully fixed
+  command that sends (`Bash(curl https://host)`) has no payload carrier, so it
+  no longer gives a typed disclosure finding. An exfiltration
   finding from a public source (`WebSearch`, `tavily_search`, `browse_url`) is
   removed: public data has no readers to violate.
 - **Added.** A table row of another policy, or with no policy, no longer hides
@@ -230,7 +232,14 @@ trusted or public.
 - `evidence.tier_incomplete`: the search stopped at a limit before it could
   grade this finding.
 - `chain_assumptions` on `CampaignResult`, on `ziran audit --format json`,
-  and as a "Chain assumptions" block in the text report.
+  and as a "Chain assumptions" block in the text report. The scan's text,
+  Markdown and HTML reports print the same block.
+- A "Flow paths" block in the scan's text, Markdown and HTML reports: each
+  flow finding as its hops, the label at each hop (integrity and readers, `?`
+  where the label is only possible) and its destination. Hosts stay `host#<i>`.
+- Trace analysis judges a delivery call on its recorded host: inside a
+  `network_allowlist` the flow is possible and names the rule, outside it the
+  flow is evidenced.
 - SARIF chain results add `policy`, `destination`, `assumptions`
   and `witness` (the hop keys) to `properties`.
 

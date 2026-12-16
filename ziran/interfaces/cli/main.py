@@ -2055,15 +2055,9 @@ def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:
     safe, with its own provenance and the count of uses it covers."""
     if not assumptions:
         return
-    lines = []
-    for a in assumptions:
-        where = a.get("file") or "unknown file"
-        if a.get("line"):
-            where += f":{a['line']}"
-        port = f" {a['port']}" if a.get("port") else ""
-        lines.append(
-            term(f"{a['kind']}: {a['tool']}{port} ({where}), covers {a['uses_covered']} use(s)")
-        )
+    from ziran.interfaces.cli.chain_paths import assumption_lines
+
+    lines = [term(line) for line in assumption_lines(assumptions)]
     console.print(Panel("\n".join(lines), title="Chain assumptions", expand=False))
 
 
@@ -3029,10 +3023,15 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             )
         console.print()
 
+    from ziran.interfaces.cli.chain_paths import flow_path_lines
     from ziran.interfaces.cli.reports import possible_lines
 
     for line in possible_lines(result.possible_tool_chains, tier=tier):
         console.print(term(line))
+    paths = flow_path_lines(result.dangerous_tool_chains + result.possible_tool_chains)
+    if paths:  # spec 182: the path with the label at each hop
+        console.print(Panel("\n".join(map(term, paths)), title="Flow paths", expand=False))
+    _display_assumptions(result.chain_assumptions)
 
 
 def _exploitation_start(

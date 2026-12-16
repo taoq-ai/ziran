@@ -87,6 +87,11 @@ def guard_matches(
     )
 
 
+def call_host(arguments: dict[str, object]) -> str | None:
+    """The host a recorded call delivers to, from its ``host``, ``url`` or literal command."""
+    return _host(arguments.get("host") or arguments.get("url"), arguments.get("command"))
+
+
 def _host(value: object, command: object) -> str | None:
     # Recognize simple literal shell calls, without interpreting shell syntax.
     if value is None and isinstance(command, str):
