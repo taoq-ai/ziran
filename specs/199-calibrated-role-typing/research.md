@@ -9,11 +9,14 @@ was queried, and re-read for the review. Citation status words are those of
 ## Code facts that shape the design
 
 1. `tool_roles(tool_id, summary=...)` returns `summary.roles` when `summary.name == tool_id`
-   and no toolkit is given, and otherwise the name rules united with `summary.metadata_roles`
-   (`tool_roles.py:130` to `:133`). Either way every role with summary evidence is a rule role
-   before overrides and code rules act, so a score built from existing evidence adds nothing.
-   The first merge stated this for the matching-name case only; the review pointed out the
-   other branch, and FR-014 now tests the identity for both.
+   and no toolkit is given. Otherwise it recomputes the name roles from the id and unites them
+   with `summary.metadata_roles` (`tool_roles.py:130` to `:133`), and `metadata_roles` holds
+   only schema, annotation and description evidence (`tool_summary.py:83` to `:89`). So an
+   opaque graph id whose differently named summary has name-verb evidence for a role is not
+   typed with that role, although the summary has evidence for it. The revision after the
+   round 2 review said the opposite here, and the re-check corrected it. A score read from the
+   summary could therefore certify a role the tool does not get. FR-002 now scores the final
+   resolved proofs, so a positive score implies membership.
 2. `resolve_roles` (`chain_evidence.py:167`) also applies overrides and removes `egress` from
    code tools in some cases. A role with a positive summary score can therefore be absent from
    the final proofs on purpose. Its callers are `chain_analyzer.py:318` and `:1311`, and the
@@ -53,6 +56,9 @@ was queried, and re-read for the review. Citation status words are those of
 | D16 | Queue | Near-threshold roles and strata, a random fifth, picks kept in dev | Rules-against-model disagreement (the issue), deferred with the model profile; draw probabilities (Fable) | No model score exists in this release. |
 | D17 | Where the fit lives | `benchmarks/static/role_calibration.py` (Astra) | A package module for operator calibration (Fable) | As spec 198, D14. |
 
+| D18 | What the score is read from | The final resolved proofs (re-check) | The summary's evidence (both designs and the first two revisions) | Code fact 1: summary evidence and final roles can differ, and the statement is about the roles a tool actually gets. |
+| D19 | Issuing against verifying | A separate issuance step is the only writer of the lock; verification is fail-closed and never writes (re-check) | One `check_lock --release` that both gates the fit and is satisfied only by its output | The first issuance and every refit were blocked. |
+
 Not settled between the designs: none.
 
 ## Review response (round 2 review, Astra)
@@ -75,6 +81,16 @@ Partly rejected, with the reason:
   claim (D3): the cost is several times the labelling for a statement nobody has asked for yet.
 - B9 offers shipping hybrid with full consent and client design as an alternative. Rejected for
   this spec (D9); it is a spec of its own.
+
+## Re-check response (round 3, Astra, at `69fcf689`)
+
+| Item | Outcome |
+|---|---|
+| B2 panel and population | Closed in the spec: the fit reads stand-alone panel records, one provider votes per provider-only component, and the population sentence carries the whole condition (FR-001, FR-005, FR-007, FR-013). Build-time tests: T014. |
+| S2 and new blocker 1, rules can certify a missing role | Closed in the spec: FR-002 scores final resolved proofs; FR-014 adds the implication test. Build-time tests: T004 (score above 0 implies membership, for differing ids and removals) and T014 (all holders untyped can never read `calibrated`). |
+| S3 hash coverage | Closed in the spec: FR-022 adds `static_analysis`, `result_builder.py` and the CLI routing. Build-time test: T007 (a changed merge with an unchanged scorer is stale). |
+| New blocker 3, first issuance and refits | Closed in the spec: FR-025, D19, `contracts/artifact.md`, `issue.py`. Build-time tests: T018 (first issuance, reissue after a code change, swapped private file). |
+| S5 dependencies | Closed: the base is spec 198 phases 1 to 3; spec 200 states its dependence on this spec's phase 4 and makes the size allowances cumulative. |
 
 ## What an attacker or a careless operator can do
 

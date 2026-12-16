@@ -28,7 +28,7 @@ each is listed as an exception with its added lines; logic goes into the small n
 | Path | Change | Lines (budget 400) |
 |---|---|---|
 | `ziran/domain/entities/calibration.py` | new: the models and validators of `data-model.md` | about 120 |
-| `ziran/domain/role_calibration.py` | new, pure: `role_scores`, `added_roles` | about 60 |
+| `ziran/domain/role_calibration.py` | new, pure: `role_scores` (over final resolved proofs), `added_roles` | about 60 |
 | `ziran/application/calibration/__init__.py`, `artifact.py` | new: `code_hash`, `load_artifact`, `block` | about 110 |
 | `ziran/application/calibration/family.py` | new: `input_family` (FR-019) | about 40 |
 | `ziran/application/stats.py` | `binom_cdf`, `binom_sf` on the existing `_ibeta` | 175 to about 200 |
@@ -46,7 +46,8 @@ each is listed as an exception with its added lines; logic goes into the small n
 | `ziran/interfaces/cli/reports.py` | one call into `calibration_report` | 1,049, plus 2. Exception |
 | `ziran/application/cicd/sarif.py` | the run property out, and kept by `campaign_from_sarif` | 807, plus about 6. Exception |
 | `benchmarks/static/role_calibration.py` | new: priorities, sampling, `pac_index`, `fit_roles`, the sensitivity fit, the test-panel report | about 200 |
-| `benchmarks/static/check_lock.py`, `calibration.lock`, `calibration_plan.json` | new: the check, the lock writer (`--write`), the plan | about 90 |
+| `benchmarks/static/check_lock.py`, `calibration.lock`, `calibration_plan.json` | new: the verification, the lock writer (`--write`), the plan | about 90 |
+| `benchmarks/static/issue.py` | new: the issuance step (validate frozen inputs, fit roles, write artifact, write lock) | about 70 |
 | `benchmarks/label_queue.py` | new | about 110 |
 | `ziran/application/hybrid/*`, `ziran/application/agent_scanner/scanner.py` (750) | not touched | 0 |
 
@@ -81,5 +82,6 @@ is not filled by keyword pre-screening, and the panel is not enlarged after labe
 5. Register the `typing` plan section; first artifact when the `cal_roles` panel is labelled.
    It stays under `ziran_results/calibration/`.
 
-Build after spec 198 phases 1 and 2 (rows and linkage), and before spec 200, which uses the
-family mapping and the artifact.
+Build after spec 198 phases 1 to 3 (rows, linkage, and the workflow that T018 adds a step to),
+and before spec 200, which extends the artifact, the lock check, the issuance step, the plan and
+the size test of this spec.

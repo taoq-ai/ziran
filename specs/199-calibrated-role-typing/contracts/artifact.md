@@ -31,7 +31,7 @@ No exit code changes because of the option.
   "manifest_sha256": "…",
   "code_hash": "…",
   "role_typing": {
-    "population": "uncatalogued tools of third-party providers in frame providers-1",
+    "population": "one provider per provider-only component of frame providers-1, a random panel of three of its uncatalogued tools, a uniform true holder within a panel that has one",
     "plan_sha256": "…",
     "budget": 0.10,
     "scorer": {"profile": "rules", "table": {"egress": {"schema": 0.7, "description": 0.5}}},
@@ -58,7 +58,7 @@ The values show the shape. They are not measurements.
   "typed": false,
   "role_typing": {
     "status": "applied", "profile": "rules", "plan_sha256": "…",
-    "population": "uncatalogued tools of third-party providers in frame providers-1",
+    "population": "one provider per provider-only component of frame providers-1, a random panel of three of its uncatalogued tools, a uniform true holder within a panel that has one",
     "roles": {"egress": {"status": "calibrated", "alpha": 0.05, "delta": 0.025},
               "exec": {"status": "insufficient_support", "alpha": 0.05, "delta": 0.025},
               "source": {"status": "no_informative_threshold", "alpha": 0.05, "delta": 0.025},
@@ -110,7 +110,9 @@ Exit 0 with N rows, or fewer and a `shortfall` line on stderr. Exit 2 on a missi
 ## Release check
 
 ```
-python -m benchmarks.static.check_lock [--release] [--artifact FILE] [--write]
+python -m benchmarks.static.check_lock [--release --artifact FILE]
+python -m benchmarks.static.check_lock --write --artifact FILE      # issuance step only
+python -m benchmarks.static.issue --data DIR --out FILE             # release job, steps 3 to 6
 ```
 
 | Case | Without `--release` | With `--release` |
@@ -119,8 +121,13 @@ python -m benchmarks.static.check_lock [--release] [--artifact FILE] [--write]
 | no lock, plan registers a role or a cell | exit 0 | exit 1 |
 | code hash differs | warning, exit 0 | exit 1 |
 | manifest digest, a plan section hash or the profile differs | exit 1 | exit 1 |
-| `--artifact FILE` digest differs from the lock | exit 1 | exit 1 |
+| `--artifact FILE` digest differs from the lock, or is in `withdrawn` | exit 1 | exit 1 |
+| `--release` without `--artifact` | n/a | exit 2 |
 | all equal | exit 0 | exit 0 |
 
-`--write` (release job only, after confirmation) writes the lock from the issued artifact. The
-release job reports exit 1 as the commit status `stale-calibration`.
+Verification never writes the lock. `issue` needs no lock: it validates the frozen inputs (the
+manifest, panel and plan hashes at the tag), fits, writes the artifact and calls
+`check_lock --write --artifact FILE`, which derives every lock field from that artifact. The
+job then runs `check_lock --release --artifact FILE` on the issued pair. A changed code hash at
+a release candidate is the instruction to reissue; no refit flag is stored in the lock. The
+release job reports a failed verification as the commit status `stale-calibration`.

@@ -2,7 +2,8 @@
 
 Tests come first in every group and must fail before the code under them is written. `[P]` marks
 tasks on different files with no dependency between them. Base: `develop` with spec 198 phases 1
-and 2 merged. Phases 1 to 4 need no private data.
+to 3 merged (T018 adds a step to the workflow of spec 198, T021). Phases 1 to 4 need no private
+data.
 
 ## Phase 1: statistics, family, entities, scores (US1)
 
@@ -21,10 +22,13 @@ and 2 merged. Phases 1 to 4 need no private data.
   threshold or a threshold of 0, a threshold on another status, α or δ outside (0, 1) or not
   finite, role deltas above the budget, and a table value outside [0, 1]; a `CampaignResult`
   with no block dumps no `calibration` key.
-- [ ] T004 [P] Write `tests/unit/test_role_calibration.py`: `role_scores` takes the largest
-  table value per role and 0 with no evidence or no summary; adding a description, annotation
-  or schema record for a role never lowers that role's score with other inputs fixed (property
-  test over the evidence fixtures); `added_roles` returns nothing for a role in `final`, a role
+- [ ] T004 [P] Write `tests/unit/test_role_calibration.py`: `role_scores` reads final resolved
+  proofs, takes the largest table value per role and gives 0 for a role with no final proof and
+  for an `unknown` proof; for every tool of the role-typing fixtures, including an opaque graph
+  id whose differently named summary has only name-verb evidence for `source`, an overridden
+  tool and a code tool with `egress` removed, a score above 0 implies the role is in the final
+  resolved roles; adding a description, annotation or schema record for a role never lowers
+  that role's score with other inputs fixed (property test over the evidence fixtures); `added_roles` returns nothing for a role in `final`, a role
   in `removed`, a role that is not `calibrated` or a score below the threshold, and includes a
   score equal to the threshold.
 - [ ] T005 Add `binom_cdf` and `binom_sf` to `ziran/application/stats.py` and their rows to
@@ -37,9 +41,11 @@ and 2 merged. Phases 1 to 4 need no private data.
 ## Phase 2: artifact, option and block (US2)
 
 - [ ] T007 Write `tests/unit/test_calibration_artifact.py`: each row of the option table in
-  `contracts/artifact.md`; a file over 1 MiB is refused; `code_hash` changes when a byte of a
-  file under each of the three hashed directories changes (on a copied tree) and is stable
-  across runs; a path inside the scanned root is refused; `block()` on an artifact whose
+  `contracts/artifact.md`; a file over 1 MiB is refused; `code_hash` changes when a byte
+  changes in a file under each of the four hashed directories and in each of the two named
+  files (on a copied tree), in particular the audit merge in
+  `static_analysis/claude_code_audit.py` with the scorer untouched, and is stable across
+  runs; a path inside the scanned root is refused; `block()` on an artifact whose
   `record` and thresholds hold sentinels returns none of them.
 - [ ] T008 Write `tests/unit/test_calibration_off.py`: on the fixtures of
   `tests/unit/test_role_typing_probe_parity.py`, `tests/unit/test_flow_equivalence.py` and
@@ -77,15 +83,21 @@ and 2 merged. Phases 1 to 4 need no private data.
 ## Phase 4: fit, release check, queue (US1, US3, US4)
 
 - [ ] T014 Write `tests/unit/test_role_fit.py`:
-  - priorities depend on the seed and the binding id only, and two bindings with one
-    fingerprint get different priorities;
-  - the sample is the smallest-priority `yes` binding of each provider panel; `unsure` is never
-    sampled; a provider with no `yes` contributes nothing;
+  - priorities depend on the seed and the id only, and two bindings with one fingerprint get
+    different priorities;
+  - two providers joined in one component cast one vote, that of the smaller priority; the
+    sample is the smallest-priority `yes` binding of that provider's panel record; `unsure` is
+    never sampled; a component with no `yes` contributes nothing;
+  - the fit runs from panel records alone, with no agent-system item, and scores each binding
+    through `resolve_roles` on its tool record; a true holder that is not typed scores 0 and
+    is counted in n; with every sampled holder untyped the status is
+    `no_informative_threshold`, never `calibrated`;
   - `pac_index` at the boundaries of `plan.md`;
   - the three statuses, with a threshold of 0 giving `no_informative_threshold`;
   - the fixed-rule bound of FR-009: a hand value for m below n, 1 for m = n > 0, null for n = 0;
   - the sensitivity fit adds `unsure` bindings and reports a status change;
-  - a binding from an item that is not human-labelled or not uniformly sampled is refused;
+  - a panel record that is not human-labelled, not uniformly sampled, inside a system
+    component or missing from the split digest is refused;
   - a heterogeneous clustered simulation (two provider types with different holder counts and
     miss rates, tied scores), 20,000 seeded draws: false issuances over all draws are at most
     δ + 3 × sqrt(δ (1 − δ) / 20,000); abstentions are counted separately.
@@ -99,10 +111,14 @@ and 2 merged. Phases 1 to 4 need no private data.
 - [ ] T017 Add `benchmarks/static/role_calibration.py` and the `typing` section of
   `benchmarks/static/calibration_plan.json`; outputs go under `ziran_results/calibration/`
   (T014, T015, T016 green).
-- [ ] T018 [P] Write `tests/unit/test_check_lock.py`: each row of the release-check table,
-  including a stale plan section, a changed score table, changed code, and a private artifact
-  file whose digest is not the locked one; `--write` produces a lock that then passes. Then add
-  `benchmarks/static/check_lock.py` and a pull-request step in
+- [ ] T018 [P] Write `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: each row
+  of the release-check table, including a stale plan section, a changed score table, changed
+  code, a changed audit merge, `--release` without `--artifact`, and a swapped private file
+  whose digest is not the locked one; verification never writes; a first issuance with no lock
+  succeeds on constructed panel records and the issued pair then verifies; after a code change
+  verification fails, a reissue succeeds and verifies, and the old digest is in `withdrawn`;
+  issuance refuses inputs whose manifest or plan hash does not match. Then add
+  `benchmarks/static/check_lock.py`, `benchmarks/static/issue.py` and a pull-request step in
   `.github/workflows/static-bench.yml`.
 - [ ] T019 [P] Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
   a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
@@ -122,6 +138,7 @@ and 2 merged. Phases 1 to 4 need no private data.
 
 ## Phase 6: data (not code)
 
-- [ ] T023 First role fit on the labelled `cal_roles` panel in the private release job.
-  Inputs: the private panel, the frozen plan. Outputs: the artifact under
-  `ziran_results/calibration/`, the private record. The lock is written by spec 200's last step.
+- [ ] T023 First role issuance on the labelled `cal_roles` panel in the private release job
+  (`benchmarks.static.issue`). Inputs: the private panel records, the frozen plan. Outputs: the
+  artifact under `ziran_results/calibration/` with its private record, and the lock written
+  from it. Once spec 200 is merged the same step also fits flags and takes the look.

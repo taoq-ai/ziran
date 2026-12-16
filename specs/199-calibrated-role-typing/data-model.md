@@ -72,10 +72,11 @@ finite and inside (0, 1); the role deltas sum to at most `budget`; table values 
 
 | Function | Where | Returns | Rule |
 |---|---|---|---|
-| `role_scores(summary, table)` | `ziran/domain/role_calibration.py` | `dict[Role, float]` | per role, the largest `table[role][e.source]` over the summary's evidence for the role; 0 with none or with no summary |
+| `role_scores(proofs, table)` | `ziran/domain/role_calibration.py` | `dict[Role, float]` | `proofs` is the output of `resolve_roles`; per role, the largest `table[role][p.source]` over its final proofs; 0 for a role that has no final proof, and for the `unknown` source |
 | `added_roles(final, scores, entries, removed)` | same | `dict[Role, float]` | roles not in `final`, not in `removed`, whose entry is `calibrated` and whose score is at least the threshold |
 | `input_family(...)` | `ziran/application/calibration/family.py` | `Family \| None` | the table of FR-019 |
-| `code_hash()` | `ziran/application/calibration/artifact.py` | `str` | FR-022; an unreadable source file gives a value that matches nothing |
+| `code_hash()` | `ziran/application/calibration/artifact.py` | `str` | FR-022, over the four directories and two files it lists; an unreadable source file gives a value that matches nothing |
+| `issue(...)` | `benchmarks/static/issue.py` | artifact and lock | the release job's issuance step: validate frozen inputs, fit, write the artifact, write the lock from it; the only writer of the lock |
 | `load_artifact(path, scanned_root)`, `block(artifact, family, typed)` | same | | the option table of `contracts/artifact.md`; `block` copies whitelisted fields only |
 | `binom_cdf(k, n, p)`, `binom_sf(k, n, p)` | `ziran/application/stats.py` | `float` | P(X ≤ k) and P(X ≥ k) for X ~ Bin(n, p), each computed directly through the regularised incomplete beta already in the module (`_ibeta`), with the endpoints handled exactly; neither is computed as one minus the other |
 | `pac_index(n, alpha, delta)` | `benchmarks/static/role_calibration.py` | `int \| None` | the largest k with `binom_cdf(k, n, alpha) <= delta`, or None |
@@ -95,5 +96,5 @@ Plan, `typing` section:
 {"typing": {"budget": 0.10, "seed": 199, "profile": "rules",
             "roles": {"source": {"alpha": 0.05, "delta": 0.025}, "egress": {"alpha": 0.05, "delta": 0.025},
                       "exec": {"alpha": 0.05, "delta": 0.025}, "high_impact": {"alpha": 0.05, "delta": 0.025}},
-            "population": "uncatalogued tools of third-party providers in frame providers-1"}}
+            "population": "one provider per provider-only component of frame providers-1, a random panel of three of its uncatalogued tools, a uniform true holder within a panel that has one"}}
 ```

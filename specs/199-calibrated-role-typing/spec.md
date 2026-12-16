@@ -33,8 +33,9 @@ the package, so only runs that pass `--calibration FILE` see any of this.
   overrides and the removals for code tools. Its two callers are `chain_analyzer.py:318` and
   `:1311`, and the resolved scopes also feed the pattern, policy and inventory logic.
 - `tool_roles` returns `summary.roles` only when the summary's name is the tool id and no
-  toolkit is given (`tool_roles.py:130`); otherwise it unites the name rules with
-  `metadata_roles`.
+  toolkit is given (`tool_roles.py:130`); otherwise it recomputes the name roles from the id
+  and unites them with `metadata_roles`, which leave out name-verb evidence. A summary can
+  therefore hold evidence for a role that the final resolved roles do not hold.
 - `fact_strength` (`chain_fact.py:105`) is the one place a fact becomes a tier.
 - `RoleEvidence.confidence` is 1.0, 0.7 or 0.5 by source. These are constants, not rates.
 - The capability job sends names only, keeps merged verdicts and not per-sample replies, and
@@ -63,15 +64,20 @@ was issued for has changed, or when the private artifact is not the one the lock
 
 ### Population and scores
 
-- **FR-001** The typing population is registered before sampling: third-party providers of the
-  frame of spec 198, and within each its random three-binding panel. Catalogued tools (alias
+- **FR-001** The typing population is registered before sampling: the provider-only components
+  of the frame of spec 198, one provider drawn per component, and its random three-binding
+  panel record. Catalogued tools (alias
   tables, `CLIENT_ALIASES`, `CODE_TOOLS`, scoped-shell rules, operator overrides) are excluded;
   that exclusion can be observed without a label. Tools with no evidence at all are in scope and
   score 0.
-- **FR-002** The rules score of a binding for role r is the largest table value among the
-  evidence sources that support r, and 0 when none does. The table maps (role, source) to a
-  value in [0, 1], is fitted on dev, and is data in the artifact. With no table the values are
-  the existing `RoleEvidence.confidence` constants.
+- **FR-002** The rules score of a binding for role r is read from the final resolved proofs,
+  the output of `resolve_roles` for that binding: the largest table value among the sources of
+  the proofs for r, and 0 when the final roles do not hold r, whatever evidence the summary
+  carries. A positive score therefore implies that the tool is typed with the role. The table
+  maps (role, source) to a value in (0, 1] for evidence sources and 0 for `unknown`, is fitted
+  on dev, and is data in the artifact. With no table the values are the existing
+  `RoleEvidence.confidence` constants. A true holder that scores 0 stays in the sample and
+  counts toward n.
 - **FR-003** With the other inputs held fixed, adding a supplier-side evidence record
   (description, annotation, third-party schema) for a role never lowers that role's score. A
   property test pins it.
@@ -81,19 +87,22 @@ was issued for has changed, or when the private artifact is not the one the lock
 
 ### Calibration
 
-- **FR-005** Before labels are read, each binding id of the frame gets a priority
-  `sha256(seed, binding id)`, with a seed registered independently of the ids and the scores.
-  Per role, the sample is one binding per `cal_roles` provider: among the provider's panel
-  bindings adjudicated `yes` for the role, the one with the smallest priority. A provider with
-  no `yes` in its panel contributes nothing. `unsure` bindings are not sampled.
+- **FR-005** Before labels are read, each provider id and each panel binding id gets a
+  priority `sha256(seed, id)`, with a seed registered independently of the ids and the scores.
+  The provider of a component is the eligible one with the smallest priority, so providers
+  joined by owner or lineage cast one vote. Per role, the sample is one binding per `cal_roles`
+  component: among that provider's panel bindings adjudicated `yes` for the role, the one with
+  the smallest priority. A component with no `yes` in the panel contributes nothing. `unsure`
+  bindings are not sampled.
 - **FR-006** With n sampled scores sorted ascending, k is the largest integer with
   P(Bin(n, α_r) ≤ k) ≤ δ_r, and the threshold λ_r is the (k + 1)-th smallest score. Ties are
   inclusive: a binding is covered when its score is at least λ_r. One pooled threshold per role
   is fitted on the whole registered mixture. Strata are reported and never get their own
   threshold or claim.
-- **FR-007** The statement. Take a provider drawn from the frame population whose random
-  three-binding panel holds a true holder of r, and one such holder drawn uniformly from the
-  panel. The probability that r is in its role set is at least 1 − α_r, unless the calibration
+- **FR-007** The statement. Take a provider-only component drawn from the frame population,
+  its drawn provider, and that provider's random three-binding panel; given that the panel
+  holds a true holder of r, take one such holder drawn uniformly from the panel. The artifact's
+  population sentence states this whole condition. The probability that r is in its role set is at least 1 − α_r, unless the calibration
   draw was one of the at most δ_r share of draws that issue a false threshold. It is a statement
   about that sampling. It says nothing about one chosen tool, about providers with no holder in
   a panel of three, about a stratum, or about the tools at the ends of a reported chain, and
@@ -120,14 +129,18 @@ was issued for has changed, or when the private artifact is not the one the lock
   provider type as descriptions; the mean set size; the share of bindings holding all four
   roles; and the false-role rate. An interval that contains the target is not reported as
   meeting it.
-- **FR-013** The fit refuses a binding whose item is not human-labelled or not uniformly
-  sampled (spec 198, FR-009 and FR-015).
+- **FR-013** The fit reads panel records only. It refuses a record that is not human-labelled,
+  not uniformly sampled, not in a provider-only component of its split, or whose digest is not
+  in the split digest (spec 198, FR-009, FR-011 and FR-015).
 
 ### The seam for added roles
 
 - **FR-014** Under the `rules` profile the final resolved roles of every tool are identical with
   and without an artifact, in both modes, for tools whose summary name differs from their id,
-  tools with no summary, overridden tools and code tools. This is tested as an identity.
+  tools with no summary, overridden tools and code tools. This is tested as an identity. A
+  second test checks the other direction, which the identity cannot show: for every such tool
+  and role, a score at or above any positive cutoff implies the role is in the final resolved
+  roles.
 - **FR-015** An added role is one that an explicit binding-indexed score map puts at or above a
   `calibrated` threshold and that the final resolved roles do not hold. No profile in this
   release produces such a map; tests inject one.
@@ -168,7 +181,12 @@ was issued for has changed, or when the private artifact is not the one the lock
   result without a block cannot acquire one.
 - **FR-022** An artifact applies only when its `code_hash` equals the running code's: the
   SHA-256 over the bytes of every `.py` and `.yaml` file under `ziran/domain`,
-  `ziran/application/knowledge_graph` and `ziran/application/calibration`, sorted by path.
+  `ziran/application/knowledge_graph`, `ziran/application/calibration` and
+  `ziran/application/static_analysis`, plus
+  `ziran/application/agent_scanner/result_builder.py` and
+  `ziran/interfaces/cli/calibration_options.py`, sorted by path. That covers the audit merge,
+  the scan's final analysis and the routing that decides the family, each of which changes
+  which rows a run produces.
   Otherwise the status is `stale_calibration`, the run behaves as with no artifact and says why.
   Roles and flags are checked independently: an unsupported or stale role part does not apply a
   flag part silently, and the reverse.
@@ -184,9 +202,13 @@ was issued for has changed, or when the private artifact is not the one the lock
 - **FR-025** The lock `benchmarks/static/calibration.lock` binds, at issuance, the data version
   and manifest digest, the plan section hashes, the code hash, the profile and the artifact
   digest. Hashes only. On a pull request a missing lock passes and a code-hash difference warns.
-  With `--release`, a missing lock fails when the plan registers anything, any bound value that
-  differs fails, and `--artifact FILE` must match the artifact digest. The release job writes
-  the final lock after the confirmation of spec 200.
+  With `--release`, `--artifact FILE` is required, a missing lock fails when the plan registers
+  anything, any bound value that differs fails, and the file must match the artifact digest.
+  Verification never writes. The lock is created or replaced only by the issuance step of the
+  release job (`benchmarks/static/issue.py`), which validates the frozen inputs, fits, takes
+  the look of spec 200 when a flag part exists, writes the artifact and then the lock from it.
+  A first issuance and a reissue after a code change therefore need no earlier lock, and the
+  job ends by verifying the issued pair.
 
 ### Labelling queue
 
@@ -208,8 +230,9 @@ was issued for has changed, or when the private artifact is not the one the lock
   the share of all draws that issue a threshold whose true miss rate exceeds α is at most δ
   within a predeclared Monte Carlo tolerance; abstentions are counted separately.
 - **SC-003** `benchmarks/label_queue.py --top 50` writes 50 rows, each with its evidence.
-- **SC-004** A changed plan, scorer or code, or a private artifact other than the locked one,
-  fails `check_lock.py --release`.
+- **SC-004** A changed plan, scorer, code or audit merge, or a private artifact other than the
+  locked one, fails `check_lock.py --release --artifact FILE`; a first issuance with no lock and
+  a reissue after a code change both succeed and then verify.
 - **SC-005** On the test panel the release job reports the issue's missed-role loss with its
   whole-provider interval, overall and per family as a description.
 
