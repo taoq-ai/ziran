@@ -3,7 +3,7 @@ import random
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .linkage import Origin, components, sha
+from .linkage import Origin, components, priority, sha
 from .schema import BandKind, Bands, Item, Links, Manifest, Model, PanelRecord, Split
 
 BANDS: Bands = {
@@ -67,7 +67,10 @@ def draw(
             split = "dev"
         splits.update(dict.fromkeys(members, split))
         eligible = [k for k in (systems or members) if frame[k].eligible]
-        random.Random(f"{seed}:{cid}").shuffle(eligible)
+        if systems:
+            random.Random(f"{seed}:{cid}").shuffle(eligible)
+        else:
+            eligible.sort(key=lambda provider: priority(seed, provider))
         picked = eligible[: 3 if systems else 1]
         (items if systems else panels).extend(picked)
         excluded.extend(k for k in (systems or members) if k not in picked)

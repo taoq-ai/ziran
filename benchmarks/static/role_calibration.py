@@ -17,14 +17,9 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.role_calibration import ROLES, role_scores
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
 
-from .ledger import canonical
-from .linkage import Origin, components, sha
+from .linkage import Origin, canonical, priority, sha
 from .schema import PanelBinding, PanelRecord, Role, Split
-from .splits import verify
-
-
-def priority(seed: int, key: str) -> str:
-    return sha(f"{seed}:{key}".encode())
+from .splits import draw, verify
 
 
 def name(binding: PanelBinding) -> str:
@@ -92,16 +87,16 @@ def validated(root: Path, split: Split, seed: int) -> list[PanelRecord]:
     ids = graph["components"]
     placements = graph["splits"]
     frame = {k: Origin.model_validate(graph["frame"][k]) for k in placements}
-    linked = components(frame, manifest.common_tools)
+    # Replay the original draw so late dev additions retain the frozen component IDs.
+    drawn = draw(frame, seed, manifest.common_tools, manifest.salt_version, bands=manifest.bands)
     excluded = {
         ids[k] for k, v in frame.items() if not v.provider or v.assisted or v.kind != "uniform"
     }
-    if linked != ids or len({(ids[k], v) for k, v in placements.items()}) != len(set(ids.values())):
+    if drawn.components != ids or len({(ids[k], v) for k, v in placements.items()}) != len(
+        set(ids.values())
+    ):
         raise ValueError("invalid linkage")
-    providers = {}
-    for k in sorted(frame, key=lambda k: priority(seed, k)):
-        if frame[k].eligible and k not in manifest.hubs:
-            providers.setdefault(ids[k], k)
+    providers = set(drawn.panels).difference(manifest.hubs)
     panels = []
     seen = set()
     for path in sorted((root / "panels" / split).glob("*.json")):
@@ -111,7 +106,8 @@ def validated(root: Path, split: Split, seed: int) -> list[PanelRecord]:
             panel.family is None
             or panel.component in excluded | seen
             or placements.get(panel.provider_id) != split
-            or providers.get(panel.component) != panel.provider_id
+            or panel.provider_id not in providers
+            or panel.component != ids[panel.provider_id]
             or len(panel.bindings) != 3
             or panel.rubric_version != manifest.rubric_version
             or any(b.label is None for b in panel.bindings)

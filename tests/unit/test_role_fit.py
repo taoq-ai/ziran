@@ -8,8 +8,7 @@ from pathlib import Path
 import pytest
 
 from benchmarks.static import role_calibration as rc
-from benchmarks.static.ledger import canonical
-from benchmarks.static.linkage import Origin, components, sha
+from benchmarks.static.linkage import Origin, canonical, components, sha
 from benchmarks.static.schema import PanelRecord
 from benchmarks.static.splits import build_manifest, digest
 from ziran.domain.role_calibration import ROLES
@@ -39,6 +38,7 @@ def panel(provider="p", tools=("read_book", "___", "---"), votes=("yes", "no", "
         )
     data = dict(
         provider_id=provider,
+        provider_type="python_package",
         component=provider,
         family="static_definition",
         panel_seed=199,
@@ -193,3 +193,41 @@ def test_wrong_population(tmp_path):
     freeze(tmp_path, {"cal_roles": [panel("valid"), panel("changed", family=None)]})
     with pytest.raises(ValueError):
         rc.fit_roles(tmp_path, plan())
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_drawn_panel_fits_with_frozen_ids(tmp_path, linked):
+    from benchmarks.static.splits import draw, load
+
+    frame = (
+        {"a": Origin(provider=True, owner="same"), "b1": Origin(provider=True, owner="same")}
+        if linked
+        else {
+            "p1": Origin(provider=True),
+            "fixture": Origin(kind="fixture"),
+            "late": Origin(kind="post_freeze", parents=("fixture",)),
+        }
+    )
+    drawn = draw(frame, 199)
+    (provider,) = drawn.panels
+    assert drawn.splits[provider] == "cal_roles"
+    folder = tmp_path / "panels/cal_roles"
+    folder.mkdir(parents=True)
+    (folder / "p.json").write_text(
+        panel(provider, component=drawn.components[provider]).model_dump_json()
+    )
+    graph = dict(
+        canary="test",
+        components=drawn.components,
+        splits=drawn.splits,
+        frame={k: v.model_dump() for k, v in frame.items()},
+    )
+    (tmp_path / "linkage.json").write_text(json.dumps(graph))
+    manifest = build_manifest(tmp_path)
+    manifest.digests["cal_roles"] = digest(tmp_path, "cal_roles")
+    manifest.counts["cal_roles"] = 1
+    (tmp_path / "manifest.json").write_text(manifest.model_dump_json())
+    load(tmp_path, "cal_roles")
+    _, record = rc.fit_roles(tmp_path, plan())
+    assert record["source"]["n"] == 1
+    assert provider == ("a" if linked else "p1")

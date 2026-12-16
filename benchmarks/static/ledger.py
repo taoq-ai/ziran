@@ -1,6 +1,5 @@
 """Private, append-only flag confirmations and role reports."""
 
-import json
 import os
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date
@@ -9,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .linkage import sha
+from .linkage import canonical, sha
 from .schema import Model, PanelRecord, Row
 
 
@@ -36,10 +35,6 @@ class Entry(Model):
     reserve_read: dict[Literal["flags", "roles"], tuple[str, ...]]
     kind: Literal["confirmatory", "descriptive"] = "confirmatory"
     error: str | None = None
-
-
-def canonical(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def rows_digest(rows: Iterable[Row | Mapping[str, Any]]) -> str:

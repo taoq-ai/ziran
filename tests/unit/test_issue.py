@@ -179,3 +179,19 @@ def test_frozen_records_must_match_labelled_records(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Panel inputs differ from frozen records"):
         issue.issue(data, path)
     assert not path.exists()
+
+
+def test_provider_type_required_before_private_look(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    freeze(
+        data,
+        {
+            "cal_roles": [panel()],
+            "test": [panel("test", provider_type=None)],
+            "reserve": [panel("more")],
+        },
+    )
+    shutil.copy(data / "manifest.json", check_lock.ROOT / "manifest.json")
+    with pytest.raises(ValueError, match="provider type"):
+        issue.issue(data, path)
+    assert not (path.parent / "ledger.jsonl").exists()

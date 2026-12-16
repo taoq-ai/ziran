@@ -9,8 +9,8 @@ from typing import Any
 from ziran.domain.entities.calibration import CalibrationArtifact
 
 from . import check_lock, ledger
-from .ledger import canonical, roles_digest
-from .linkage import sha
+from .ledger import roles_digest
+from .linkage import canonical, sha
 from .role_calibration import fit_roles, report, validated
 from .schema import PanelRecord, Split
 
@@ -24,6 +24,8 @@ def inputs(root: Path, split: Split) -> list[PanelRecord]:
     panels = [PanelRecord.model_validate_json(data) for data in files]
     if any(b.label is not None for p in panels for b in p.bindings):
         raise ValueError("Panel inputs must be label-free")
+    if any(p.provider_type is None for p in panels):
+        raise ValueError("Missing provider type for private report")
     return panels
 
 
