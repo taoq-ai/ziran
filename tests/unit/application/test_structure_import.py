@@ -646,7 +646,8 @@ class TestCoResidentTools:
             await adapter._client.aclose()
         assert _edges(scanner.graph, "can_chain_to") == []
         _build(scanner.graph)
-        # GitHub runners take ~3.3x as long (develop: ~2.7 s locally, ~9.5 s on Python 3.13 CI). A quadratic path would take minutes, so 15 s still catches it.
+        # develop took ~2.7 s locally and ~9.5 s on GitHub's Python 3.13 runner.
+        # 10 s left no headroom. 15 s still fails a run several times slower than develop.
         assert time.perf_counter() - start < 15.0
 
     def test_cycle_search_never_runs_on_co_resident_graph(
