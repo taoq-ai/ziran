@@ -36,7 +36,8 @@ The command is new. No existing command, flag or exit code changes.
   `ziran/application/static_analysis/`, `ziran/application/calibration/`,
   `ziran/application/stats.py`, every other path the code hash of spec 199 covers,
   `benchmarks/static/` (the plan and the lock included), `benchmarks/intervals.py`,
-  `.github/workflows/static-bench.yml`.
+  `pyproject.toml`, `uv.lock`, or `.github/workflows/static-bench.yml`. A new run on the same
+  pull request cancels the previous run. Push runs remain independent.
 - Steps:
   1. Export the base revision with `git archive` into its own directory.
   2. If the base has no `benchmarks/static/__main__.py`, set `no_base` and skip step 3.

@@ -40,3 +40,14 @@ def test_workflow() -> None:
 
 def test_documented() -> None:
     assert "python -m benchmarks.static" in Path("benchmarks/README.md").read_text()
+
+
+def test_dependency_filter_and_concurrency() -> None:
+    workflow = yaml.safe_load(Path(".github/workflows/static-bench.yml").read_text())
+    steps = workflow["jobs"]["static-bench"]["steps"]
+    paths = next(step["run"] for step in steps if step.get("id") == "paths")
+    assert {"pyproject.toml", "uv.lock"} <= set(paths.split())
+    concurrency = workflow["concurrency"]
+    assert concurrency["cancel-in-progress"] is True
+    assert "github.workflow" in concurrency["group"]
+    assert "github.event.pull_request.number" in concurrency["group"]
