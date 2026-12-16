@@ -276,13 +276,18 @@ class ExploitPrior(BaseModel):
     stages: dict[str, tuple[float, float]] = {}  # per-stage Beta, only when shape == "nested"
     fallback: str | None = None  # why the prior is Beta(1, 1)
 
-    @model_serializer(mode="wrap")
-    def _compact(self, handler: Any) -> Any:
-        # one per chain of both tiers: fields at their default are left out and read back
-        data = handler(self)
-        fields = type(self).model_fields
-        keep = ("a", "b", "informed")
-        return {k: v for k, v in data.items() if k in keep or v != fields[k].default}
+    @model_serializer
+    def _compact(self) -> dict[str, Any]:
+        # one per chain of both tiers, so built by hand: fields at their default are left out
+        data: dict[str, Any] = {"a": self.a, "b": self.b, "informed": self.informed}
+        if self.shape != "end_to_end":
+            data["shape"] = self.shape
+        for name in ("model_version", "artifact_sha256", "protocol", "fallback"):
+            if (value := getattr(self, name)) is not None:
+                data[name] = value
+        if self.stages:
+            data["stages"] = {s: list(pair) for s, pair in self.stages.items()}
+        return data
 
 
 class DangerousChain(BaseModel):
