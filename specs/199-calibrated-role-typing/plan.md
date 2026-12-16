@@ -19,6 +19,19 @@ suites; no private data
 **Constraints**: default output unchanged; no measurement in a report while G-12 stands; no
 model call
 
+## Constitution check
+
+| Principle | How the plan meets it |
+|---|---|
+| I. Hexagonal | entities in `ziran/domain`; scoring pure in `ziran/domain`; loader, hash and family mapping in `ziran/application/calibration`; the option in `ziran/interfaces/cli`. The in-process framework set moves inward from the CLI to the application layer. `hashed_paths` reads files by path and imports nothing |
+| II. Type safety | frozen Pydantic models for the artifact and for every part of the report block (no `dict[str, Any]` in a domain model); `Literal` types for statuses; mypy strict |
+| III. Tests | tests first per `tasks.md`; unit markers; one integration-marked trace test |
+| IV. Async-first | no network I/O and no model call. The artifact and the hashed sources are read synchronously once, at the CLI entry, as `load_operator_config` is today |
+| V. Extensibility | no new port; one new fact source inside the existing evidence types |
+| VI. Simplicity | no new dependency. One recorded exception: the seam for added roles (FR-015 to FR-018, about 30 lines) has no producer in this release. It is kept because issue #666 item 5 asks that near-threshold roles reach the possible tier, and the fact source and reason are the contract a later profile must meet |
+
+No violations; one justified exception under VI.
+
 ## Modules by path
 
 Line counts below were read at `ea2d349c`. `develop` has moved since (spec 184), so they are
@@ -54,6 +67,7 @@ each is listed as an exception with its added lines; logic goes into the small n
 | `benchmarks/static/role_calibration.py` | new: priorities, sampling, `pac_index`, `fit_roles`, the sensitivity fit, the test-panel report | about 200 |
 | `benchmarks/static/check_lock.py`, `calibration.lock`, `calibration_plan.json` | new: the verification, the lock writer (`--write`), the plan | about 90 |
 | `benchmarks/static/issue.py` | new: the issuance step (validate frozen inputs, fit roles, write artifact, write lock) | about 70 |
+| `benchmarks/static/ledger.py` | the roles digest, the role carry-over and the role reserve bookkeeping (T017), added to spec 198's module | about 120 (spec 198) to about 170 |
 | `benchmarks/label_queue.py` | new | about 110 |
 | `ziran/application/hybrid/*`, `ziran/application/agent_scanner/scanner.py` (750) | not touched | 0 |
 

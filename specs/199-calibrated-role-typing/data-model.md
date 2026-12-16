@@ -13,7 +13,7 @@ Family = Literal["static_definition", "in_process", "black_box"]
 Profile = Literal["rules"]                      # the only supported profile
 RoleStatus = Literal["calibrated", "insufficient_support", "no_informative_threshold"]
 PartStatus = Literal[
-    "applied", "stale_calibration", "unsupported_profile", "unsupported_population", "disabled"
+    "applied", "stale_calibration", "unsupported_profile", "unsupported_population"
 ]
 
 class RoleEntry(BaseModel):
@@ -41,7 +41,8 @@ class CalibrationArtifact(BaseModel):
     code_hash: str
     role_typing: RoleCalibration | None = None
     # spec 200 adds: flags
-    record: dict[str, Any] = {}           # private measurements; never copied to a report
+    # No private measurement is in this model. The fit writes them to a separate record file
+    # that no run loads, and an artifact carrying any other key is rejected (extra="forbid").
 
 class CalibrationBlock(BaseModel):        # what a report carries; built from a whitelist
     artifact_digest: str
@@ -49,9 +50,19 @@ class CalibrationBlock(BaseModel):        # what a report carries; built from a 
     code_hash: str
     family: Family | None                 # FR-019
     typed: bool                           # the run's mode
-    role_typing: dict[str, Any] | None = None
-    # {"status": PartStatus, "profile": str, "population": str, "plan_sha256": str,
-    #  "roles": {role: {"status": RoleStatus, "alpha": float, "delta": float}}}
+    role_typing: RoleBlock | None = None
+
+class RoleBlockEntry(BaseModel):          # per role; no threshold
+    status: RoleStatus
+    alpha: float
+    delta: float
+
+class RoleBlock(BaseModel):
+    status: PartStatus
+    profile: str
+    population: str
+    plan_sha256: str
+    roles: dict[Role, RoleBlockEntry]
 ```
 
 Validators: a `calibrated` entry has a threshold above 0 and no other entry has one; α and δ are
@@ -89,7 +100,8 @@ finite and inside (0, 1); the role deltas sum to at most `budget`; table values 
 |---|---|---|
 | `benchmarks/static/calibration_plan.json` | sections `typing` and (spec 200) `flags`, each hashed separately | yes |
 | `benchmarks/static/calibration.lock` | the bound hashes of FR-025 | yes |
-| `ziran_results/calibration/<data_version>.json` | the artifact with its private `record` | no (git-ignored) |
+| `ziran_results/calibration/<data_version>.json` | the artifact | no (git-ignored) |
+| `ziran_results/calibration/<data_version>.record.json` | the private record of the fit (counts, bounds, the sensitivity fit, the test-panel report); written by `benchmarks/`, never loaded by a run | no (git-ignored) |
 | `ziran_results/label_queue/*.jsonl` | queue rows | no (git-ignored) |
 
 Plan, `typing` section:

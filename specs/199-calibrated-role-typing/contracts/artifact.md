@@ -40,8 +40,7 @@ No exit code changes because of the option.
               "source": {"status": "no_informative_threshold", "alpha": 0.05, "delta": 0.025},
               "high_impact": {"status": "insufficient_support", "alpha": 0.05, "delta": 0.025}},
     "families": ["static_definition"]
-  },
-  "record": {}
+  }
 }
 ```
 
@@ -67,8 +66,8 @@ The values show the shape. They are not measurements.
 }
 ```
 
-The block is built from a whitelist and never holds a threshold, a count, a rate, a bound, the
-`record` or supplier text. It is omitted, not `null`, when no option was given.
+The block is built from a whitelist and never holds a threshold, a count, a rate, a bound or
+supplier text. The private record of the fit is a separate file that no run loads. It is omitted, not `null`, when no option was given.
 
 A chain fact from an added role (FR-016; produced only by injected scores in this release):
 

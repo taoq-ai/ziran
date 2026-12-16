@@ -178,6 +178,8 @@ was issued for has changed, or when the private artifact is not the one the lock
 - **FR-020** The artifact is one JSON file of at most 1 MiB, read by a pure function: no pickle,
   no download, no fitting inside a run. It is read only from the path given to
   `--calibration FILE` on `scan` and `audit`. A path inside the scanned root is a usage error.
+  The private record of the fit (counts, bounds, the sensitivity fit, the test-panel report) is
+  a separate file that no run loads; an artifact file that carries it is rejected.
 - **FR-021** `ziran ci` takes no calibration option. It preserves a `calibration` block that its
   input already carries, through `campaign_from_sarif` and back out, and adds nothing. A saved
   result without a block cannot acquire one.
@@ -202,8 +204,9 @@ was issued for has changed, or when the private artifact is not the one the lock
   Because the command modules import nearly everything, the closure is close to the whole
   package today, and most releases change the hash. That is accepted: a reissue under the
   `rules` profile takes seconds, and a new look at test data depends on the rows changing, not
-  on the hash (spec 198, FR-019). The closure narrows by itself if a command is later moved out
-  of `main.py`. The hash is the SHA-256 over the bytes of the covered files, sorted by path.
+  on the hash (spec 198, FR-019). The Python closure narrows by itself if a command is later moved
+  out of `main.py`. Data files do not narrow: the package root is in the closure, so step 3
+  covers every data file under `ziran/`, which is conservative and intended. The hash is the SHA-256 over the bytes of the covered files, sorted by path.
   Three tests hold the rule: the closure for `static_definition` contains
   `ziran/infrastructure/config/claude_code_guards.py`,
   `ziran/infrastructure/config/claude_mcp_config.py`,
