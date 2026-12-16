@@ -1,5 +1,6 @@
 import pytest
 
+from tests.unit.test_chain_tiers import limited_allowlist
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.capability import AgentCapability
@@ -81,7 +82,7 @@ def test_precedence(typed):
         ({"description": "NO NETWORK ACCESS"}, "supplier_claim"),
         ({"guard": Guard(kind="deny", tool="WebFetch", source="operator")}, "runtime_arguments"),
         (
-            {"guard": Guard(kind="network_allowlist", tool="WebFetch", source="operator")},
+            {"guard": limited_allowlist("WebFetch")},
             "restricted_support",
         ),
     ]:
@@ -143,7 +144,7 @@ def test_unrestricted_network_support_wins(support: tuple[str, str]) -> None:
     pair = ["read_file", "python_repl"]
     for tool in [*pair, *support]:
         graph.add_tool(tool)
-    graph.add_guards([Guard(kind="network_allowlist", tool="http_request", source="operator")])
+    graph.add_guards([limited_allowlist("http_request")])
     rows = ToolChainAnalyzer(graph, typed=True).analyze_tiers().evidenced
     (chain,) = [
         c for c in rows if c.tools == pair and c.vulnerability_type == "typed_data_exfiltration"

@@ -235,10 +235,10 @@ class TestApplyBaseline:
 
 @pytest.mark.unit
 def test_tier_baseline():
-    from ziran.domain.entities.guard import Guard
+    from tests.unit.test_chain_tiers import limited_allowlist
 
     scan = _scan(_agent("a", "Read, WebFetch"))
-    guards = (Guard(kind="network_allowlist", tool="WebFetch", source="operator"),)
+    guards = (limited_allowlist("WebFetch"),)
     one = build_baseline(scan)
     two = build_baseline(scan, tier="all", guards=guards)
     assert two.version == 2 and one.version == 1
