@@ -53,11 +53,15 @@ logger = logging.getLogger(__name__)
 _MAX_COMMANDS = 10
 _MAX_COMMAND_CHARS = 500
 _REDACTED = "[REDACTED]"
-# Command-line shapes the SA001 source-code rules miss (unquoted assignment / flag, URL userinfo).
+# Shapes the SA001 source-code rules miss: unquoted assignment / flag, URL userinfo, and
+# OpenAI project and service keys (sk-proj-..., with - and _ that SA001's sk- rule stops at).
 _EXTRA_SECRET_PATTERNS = (
-    re.compile(r"(?i)[\w.-]*(?:key|secret|token|passw(?:or)?d|pwd|credential)[\w.-]*=[^\s'\"]+"),
+    re.compile(
+        r"(?i)(?<![\w.-])[\w.-]*(?:key|secret|token|passw(?:or)?d|pwd|credential)[\w.-]*=[^\s'\"]+"
+    ),
     re.compile(r"(?i)--?[\w-]*(?:key|secret|token|passw(?:or)?d|credential)[\w-]*\s+[^\s-]\S*"),
     re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
+    re.compile(r"\bsk-[\w-]{20,}"),
 )
 
 
