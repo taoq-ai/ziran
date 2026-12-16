@@ -91,12 +91,14 @@ class Provider(Model):
 
 
 class PanelBinding(Model):
+    role_override: tuple[Role, ...] | None = None
     binding_id: str = Field(pattern=r"\S")
     record: ToolRecord
     label: "ToolLabel | None" = None
 
 
 class PanelRecord(Model):
+    provider_type: ProviderType | None = None
     schema_version: Literal[1] = 1
     provider_id: str
     component: str

@@ -92,37 +92,9 @@ data.
   `ziran/interfaces/cli/reports.py`
   and `ziran/application/cicd/sarif.py` (T008, T009 green).
 
-## Out of this PR
-
-- [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Wire injected scores and the artifact into the graph for phase 3.
-- [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Test and implement - [x] T005
-  Add `binom_cdf` and `binom_sf` to `ziran/application/stats.py` and their rows to
-  `specs/186-dynamic-results/contracts/stats.md` (T001 green).
-- [x] T006
-  Add `ziran/applic
-### Phase 3: the seam, with injected scores (US2)
-
-- [ ] T012 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
-  with reason `calibrated_role`; with `graph.added_role_scores` injected and typed mode on, a
-  tool whose score adds `egress` yields a possible typed chain carrying that fact and the
-  `declare_role` hint; an evidenced witness of the same chain wins; a role removed by an
-  override or by the code-tool rule is not added; in default mode the injected scores change
-  nothing; pattern, policy and inventory chains, trifecta legs and the blast radius are
-  identical with and without the injection; a tool made both source and sink chains with others
-  and not with itself; endpoint caps and the grouped inventory row behave as before
-  (`tests/unit/test_flow_perf.py` fixtures).
-- [ ] T013 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Add `"calibrated"` in `ziran/domain/tool_summary.py` and
-  `ziran/domain/entities/chain_fact.py`; add `calibrated_proofs` in
-  `ziran/application/knowledge_graph/chain_evidence.py`; read it in
-  `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
-
 ### Phase 4: fit, release check, queue (US1, US3, US4)
 
-- [ ] T014 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T014
   Write `tests/unit/test_role_fit.py`:
   - priorities depend on the seed and the id only, and two bindings with one fingerprint get
     different priorities;
@@ -143,12 +115,12 @@ data.
   - a heterogeneous clustered simulation (two provider types with different holder counts and
     miss rates, tied scores), 20,000 seeded draws: false issuances over all draws are at most
     δ + 3 × sqrt(δ (1 − δ) / 20,000); abstentions are counted separately.
-- [ ] T015 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T015
   Write `tests/unit/test_role_report.py` (FR-012): the representative miss rate with
   its Wilson interval; the provider-averaged missed-role loss with a whole-provider resampling
   interval on a hand sample; bindings with no role counted; an interval containing the target is
   not reported as meeting it; strata appear as descriptions with no status.
-- [ ] T016 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T016
   Write `tests/unit/test_release_sequence.py`, against the ledger of spec 198
   (`benchmarks/static/ledger.py`, T017b):
   - the fit refuses to run the test-panel report before the role part is frozen, and the report
@@ -166,11 +138,36 @@ data.
     artifact is still issued from the refit on `cal_roles`, and no test label is read;
   - roles and flags are independent: each of the four combinations of changed and unchanged
     digests gives the expected pair of ledger states.
-- [ ] T017 (built by plan item ZIRAN-ROLE-CALIBRATION)
+- [x] T017
   Add the roles digest and the role carry-over to `benchmarks/static/ledger.py`; add
   `benchmarks/static/role_calibration.py` and the `typing` section of
   `benchmarks/static/calibration_plan.json`; outputs go under `ziran_results/calibration/`
   (T014, T015, T016 green).
+## Out of this PR
+
+- [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Wire injected scores and the artifact into the graph for phase 3.
+- [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Test and implement the added_roles filter for injected scores, including removals and inclusive thresholds.
+
+### Phase 3: the seam, with injected scores (US2)
+
+- [ ] T012 (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
+  with reason `calibrated_role`; with `graph.added_role_scores` injected and typed mode on, a
+  tool whose score adds `egress` yields a possible typed chain carrying that fact and the
+  `declare_role` hint; an evidenced witness of the same chain wins; a role removed by an
+  override or by the code-tool rule is not added; in default mode the injected scores change
+  nothing; pattern, policy and inventory chains, trifecta legs and the blast radius are
+  identical with and without the injection; a tool made both source and sink chains with others
+  and not with itself; endpoint caps and the grouped inventory row behave as before
+  (`tests/unit/test_flow_perf.py` fixtures).
+- [ ] T013 (built by plan item ZIRAN-ROLE-CALIBRATION)
+  Add `"calibrated"` in `ziran/domain/tool_summary.py` and
+  `ziran/domain/entities/chain_fact.py`; add `calibrated_proofs` in
+  `ziran/application/knowledge_graph/chain_evidence.py`; read it in
+  `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
+
 - [ ] T018 [P] (built by plan item ZIRAN-ROLE-CALIBRATION)
   Write `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: each row
   of the release-check table: without `--release`, a changed plan section, manifest digest,
