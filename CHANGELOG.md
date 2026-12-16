@@ -23,6 +23,19 @@ chains in thresholds. The audit can write a version 2 baseline. See the
   101, 107, 108 and 113.
 - Per-tier accuracy remains unmeasured pending the frozen labels in #658.
 
+### Chain targeting under declared guards (spec 184)
+
+`ziran scan` checks each targeted chain's path without a model before the
+campaign and aims no vector at a chain a declared guard blocks. Use
+`--chain-replay off` for the previous targeting, `--attack-blocked` to attack
+blocked chains anyway, and `--include-possible` to plan possible chains. See
+the [migration guide](docs/migration/chain-tiers.md#chain-targeting-under-declared-guards-spec-184).
+
+- `ziran audit` shows the same outcome on every chain finding and lists the
+  tools a whole-tool deny removed under `denied_tools`.
+- `--chain-replay forced` needs `--exploit-scope`; no adapter offers forced
+  calls yet.
+
 ### Dynamic results by stage (spec 186)
 
 Every started trial keeps an attempt record with its submission and four

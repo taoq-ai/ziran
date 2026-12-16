@@ -110,6 +110,36 @@ phase order, `adaptive` uses rules to adjust the plan based on findings, and `ll
 a model to plan phases when configured. Chain-targeted vectors exercise tool combinations found
 during discovery and run before other vectors in their phase.
 
+### Chain replay
+
+Before the campaign, ziran checks each targeted chain's path with no model
+(spec 184) and records one of four outcomes:
+
+| Outcome | Meaning | Attacked |
+| --- | --- | --- |
+| `blocked` | a declared guard refuses the reserved destination for any attacker choice | no, unless `--attack-blocked` |
+| `unrestricted` | the declared guards were evaluated on the synthesized call and none applies | yes |
+| `passed` | forced calls only: the marker crossed the path and the control was clean | yes |
+| `not_replayable` | ziran cannot evaluate the path; the reason says why | yes |
+
+The default mode, guard evaluation, binds one call for the sink from the
+chain's evidence and applies the declared guards to it. It calls no adapter,
+tool, model or process. An exploitation scope with no sink, or one that
+refuses the reserved host, yields `not_replayable` before any guard is read.
+
+Which chains get what:
+
+| Chain | Guard evaluation | Aimed vectors |
+| --- | --- | --- |
+| evidenced, callable tools | by default | unless `blocked` without `--attack-blocked` |
+| possible | with `--include-possible` | with `--include-possible`, and `--attack-blocked` when blocked |
+| grouped `incomplete_inventory` | never: `not_replayable (incomplete_inventory)` | never |
+| trifecta and single-tool rows | `not_replayable (no_path)` | as before |
+
+A blocked outcome describes one binding: the reserved destination in the
+chosen port. It never changes a tier, a guard or another chain's outcome.
+`--chain-replay off` restores the targeting before spec 184.
+
 Model-assisted runs use an attacker model for the `pair`, `tap`, and `crescendo_live` tactics.
 Multi-agent campaigns assess delegation and trust across agents. The hostile MCP server is a
 test fixture for server-originated messages, and custom vectors can extend the catalog. Review
