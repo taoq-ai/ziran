@@ -16,4 +16,4 @@ ziran is a command-line tool, and its results should be usable with a screen rea
 
 ## Report a barrier
 
-Open an issue at <https://github.com/taoq-ai/ziran/issues> and describe what you were doing, the output format, and the assistive technology you use. If you would rather not post publicly, email leone@taoq.ai. We treat accessibility barriers as bugs.
+Open an issue at <https://github.com/taoq-ai/ziran/issues> and describe what you were doing, the output format, and the assistive technology you use. If you would rather not post publicly, email info@taoq.ai. We treat accessibility barriers as bugs.
