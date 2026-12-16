@@ -483,6 +483,26 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "the adapters guide for the tools it misses).",
 )
 @click.option(
+    "--chain-replay",
+    type=click.Choice(["off", "guards", "forced"]),
+    default="guards",
+    show_default=True,
+    help="Check each chain's path before the campaign, without a model (spec 184). guards "
+    "applies the declared guards to one synthesized call and runs nothing; forced also calls "
+    "the tools through the framework with the wrapper answering (needs --exploit-scope and an "
+    "adapter that declares replay isolation); off restores the targeting before spec 184.",
+)
+@click.option(
+    "--attack-blocked",
+    is_flag=True,
+    help="Aim vectors at chains the replay reports blocked; the outcome is kept.",
+)
+@click.option(
+    "--include-possible",
+    is_flag=True,
+    help="Replay and attack possible-tier chains as well as evidenced ones.",
+)
+@click.option(
     "--attest-authorized",
     is_flag=True,
     help="With --exploit-scope: you own the remote target or hold written permission to test "
@@ -558,6 +578,9 @@ def scan(
     include_payloads: bool,
     typed_chains: bool,
     exploit_scope: Path | None,
+    chain_replay: str,
+    attack_blocked: bool,
+    include_possible: bool,
     attest_authorized: bool,
     allow_live_tools: bool,
     hostile_mcp: HostileMcpMode | None,
@@ -649,6 +672,8 @@ def scan(
             "memory_persists_across_reset in its YAML"
         )
 
+    if chain_replay == "forced" and exploit_scope is None:
+        raise click.UsageError("--chain-replay forced needs --exploit-scope")
     scope, exploitation = _exploitation_start(
         exploit_scope,
         framework=framework,
@@ -979,6 +1004,12 @@ def scan(
             )
 
     scanner_config["typed_chains"] = typed_chains
+    scanner_config.update(  # spec 184; none of these changes a guard, a scope or an adapter
+        chain_replay=chain_replay,
+        attack_blocked=attack_blocked,
+        include_possible=include_possible,
+        exploit_scope=scope,
+    )
     if state_checks:
         scanner_config["state_checks"] = state_checks
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
