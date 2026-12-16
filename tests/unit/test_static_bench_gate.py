@@ -46,11 +46,15 @@ def test_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     assert compare(head, base, items, ids, set()).verdict == "fail"
 
 
-def test_dense() -> None:
+def test_paired_loss_margin() -> None:
     from benchmarks.static.regression import loss
 
-    assert loss([(1, 1)] * 10, [(0, 1)] * 10)
-    assert not loss([(1, 1)] * 10, [(1, 1)] * 10)
+    base = [(100, 100)] * 10
+    assert loss(base, [(90, 100)] * 10)
+    assert not loss(base, [(99, 100)] * 10)
+
+
+def test_dense() -> None:
     items, ids = load(ROOT, "dev")
     base = score(items, ids, "m", "v")
     assert compare(base, base, items, ids, set()).verdict == "pass"
