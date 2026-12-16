@@ -37,14 +37,14 @@ def test_reissue(tmp_path, monkeypatch):
     (data / "panels/test/test.json").unlink()
     issue.issue(data, path)
     ledger = path.parent / "ledger.jsonl"
-    assert len(read(ledger)) == 1
+    assert [e.roles["report"].status for e in read(ledger)] == ["looked", "carried"]
     monkeypatch.setattr(check_lock, "code_hash", lambda kinds: "b" * 64)
     assert check_lock.main(args) == 1
     issue.issue(data, path)
     assert check_lock.main(args) == 0
     assert digest in json.loads(lock.read_bytes())["withdrawn"]
-    first, second = read(ledger)
-    assert second.roles["report"].source == first.id
+    first, repeated, second = read(ledger)
+    assert second.roles["report"].source == repeated.roles["report"].source == first.id
     for i, status in enumerate(("looked", "untested")):
         monkeypatch.setattr(check_lock, "code_hash", lambda kinds, i=i: str(i) * 64)
         monkeypatch.setattr(issue, "roles_digest", lambda panels, i=i: str(i))
@@ -260,3 +260,44 @@ def test_ledger_can_grow_past_one_mib(tmp_path, monkeypatch, ending):
     set_seed(data, 201)
     issue.issue(data, path)
     assert read(ledger)[-1].roles["report"].status == "untested"
+
+
+def test_fresh_nonce_without_another_look(tmp_path, monkeypatch):
+    from ziran.application.calibration.artifact import block, load_artifact
+
+    data, path = release(tmp_path, monkeypatch)
+    lock = check_lock.ROOT / "calibration.lock"
+    args = ["--release", "--artifact", str(path)]
+    first = issue.issue(data, path)
+    old = sha(path.read_bytes())
+    checked = check_lock.main(args)
+    assert checked == 0
+    monkeypatch.setattr(issue, "validated", lambda *_: pytest.fail("reopened labels"))
+    second = issue.issue(data, path)
+    current = sha(path.read_bytes())
+    assert current != old
+    assert first.nonce != second.nonce
+    assert first.model_dump(exclude={"nonce"}) == second.model_dump(exclude={"nonce"})
+    checked = check_lock.main(args)
+    assert checked == 0
+    public = json.loads(lock.read_bytes())
+    assert public["artifact_digest"] == current and old in public["withdrawn"]
+    projection = block(load_artifact(path), "static_definition", False)
+    assert projection.artifact_digest == "sha256:" + current
+    for text in (lock.read_text(), projection.model_dump_json()):
+        assert "nonce" not in text and first.nonce not in text and second.nonce not in text
+    original, carried = read(path.parent / "ledger.jsonl")
+    assert carried.roles["report"].source == original.id
+    assert not carried.components_read and not carried.reserve_read["roles"]
+    assert carried.issued_digest == current
+
+
+def test_identical_retry_of_failed_look_does_not_spend_reserve(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    (data / "panels/test/test.json").unlink()
+    with pytest.raises(ValueError, match="manifest mismatch"):
+        issue.issue(data, path)
+    monkeypatch.setattr(issue, "validated", lambda *_: pytest.fail("spent reserve on retry"))
+    with pytest.raises(ValueError, match="previous look failed"):
+        issue.issue(data, path)
+    assert len(read(path.parent / "ledger.jsonl")) == 1

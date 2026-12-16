@@ -158,6 +158,10 @@ def issue(
                 if is_role
                 else e.rows_digest == digest and e.flags_plan_sha256 == flags_plan_sha256
             )
+            # A fresh artifact nonce cannot turn a failed role look into a new experiment.
+            if is_role and unchanged and e.error:
+                lock.unlink()
+                raise ValueError("previous look failed")
             outcomes = e.roles if is_role else e.flags
             if unchanged and not e.error and any(v.status == "looked" for v in outcomes.values()):
                 return (

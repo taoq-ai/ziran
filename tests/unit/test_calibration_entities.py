@@ -64,3 +64,14 @@ def test_valid_high_alpha():
     raw = example()
     raw["role_typing"]["roles"]["source"]["alpha"] = 0.95
     assert CalibrationArtifact.model_validate(raw).role_typing.roles["source"].alpha == 0.95
+
+
+@pytest.mark.parametrize("nonce", [None, "", "0" * 63, "X" * 64, "a" * 65])
+def test_private_nonce_required(nonce):
+    raw = example()
+    if nonce is None:
+        raw.pop("nonce", None)
+    else:
+        raw["nonce"] = nonce
+    with pytest.raises(ValidationError):
+        CalibrationArtifact.model_validate(raw)

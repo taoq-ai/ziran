@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import secrets
 import sys
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,7 @@ def issue(data: Path, out: Path) -> CalibrationArtifact:
     if not code:
         raise ValueError("Unreadable sources")
     artifact = CalibrationArtifact(
+        nonce=secrets.token_hex(32),
         role_typing=part,
         data_version=manifest.data_version,
         code_hash=code,

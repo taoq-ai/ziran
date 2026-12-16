@@ -65,6 +65,7 @@ class RoleCalibration(Model):
 
 class CalibrationArtifact(Model):
     schema_version: Literal[1] = 1
+    nonce: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
     data_version: str
     manifest_sha256: str
     code_hash: str

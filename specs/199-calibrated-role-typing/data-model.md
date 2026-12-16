@@ -36,6 +36,7 @@ class RoleCalibration(BaseModel):
 
 class CalibrationArtifact(BaseModel):
     schema_version: Literal[1] = 1
+    nonce: str                            # 32 fresh random bytes as 64 lowercase hex digits
     data_version: str
     manifest_sha256: str                  # spec 198 manifest at issuance
     code_hash: str
@@ -68,6 +69,12 @@ class RoleBlock(BaseModel):
 Validators: a `calibrated` entry has a threshold above 0 and no other entry has one; α and δ are
 finite and inside (0, 1); the role deltas sum to at most `budget`; table values are inside
 [0, 1]; the file is at most 1 MiB.
+
+The issuer draws a cryptographically random nonce before freezing each artifact.
+Both the pre-look and issued digests bind the nonce. The nonce stays private and
+never appears in the lock, reports or plan. The typing plan hash and label-free
+roles digest exclude it, so a new file can carry the same report. See rule 8
+of ADR 0003.
 
 ## Changes to existing models
 
