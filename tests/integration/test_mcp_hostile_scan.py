@@ -206,7 +206,7 @@ async def test_description_poisoning_changes_every_listing() -> None:
 
 
 @pytest.mark.parametrize(
-    "upstream", ["file:///etc/passwd", "ftp://host/mcp", "http://", "stdio:server"]
+    "upstream", ["", "file:///etc/passwd", "ftp://host/mcp", "http://", "stdio:server"]
 )
 def test_upstream_must_be_an_http_url(upstream: str) -> None:
     with pytest.raises(ValidationError, match="upstream"):
