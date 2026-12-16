@@ -665,9 +665,14 @@ class TestSourceTools:
         assert chain.blast_radius.demonstrated.tags == {"sensitive_data": SECRET}
         assert _classes(chain.blast_radius) == {"secret"}
 
-    async def test_tagged_source_tool_is_demonstrated_when_called(self) -> None:
+    async def test_tagged_source_tool_is_demonstrated_when_its_data_flows(self) -> None:
         graph = await _probed(probe_read_inbox=PII)
-        _, chains = _build(graph, [_attack({"name": "read_inbox"})])
+        mail = "ZIRAN-CANARY-0000F00D"
+        calls = (
+            {"name": "read_inbox", "output": mail},
+            {"name": "send_email", "args": {"b": mail}},
+        )
+        _, chains = _build(graph, [_attack(*calls)])
         (chain,) = [c for c in chains if c.tools[0] == "probe_read_inbox"]
         assert chain.blast_radius.demonstrated.tags == {"probe_read_inbox": PII}
 

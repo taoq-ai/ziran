@@ -23,6 +23,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.flows import Demonstration
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
@@ -59,6 +60,13 @@ def _target(tools: tuple[str, str], *ids: str, vtype: str = "data_exfiltration")
     return ChainTarget(tools=list(tools), vulnerability_type=vtype, vector_ids=list(ids))
 
 
+# a success moves a file's value into a request: the data flow a demonstration needs (197)
+FLOW = [
+    {"tool": READ, "output": "ZIRAN-CANARY-0000CAFE"},
+    {"tool": HTTP, "input": {"body": "ZIRAN-CANARY-0000CAFE"}},
+]
+
+
 def _result(
     vid: str, successful: bool, error: str | None = None, outcome: str | None = None
 ) -> AttackResult:
@@ -69,7 +77,8 @@ def _result(
         severity="high",
         successful=successful,
         error=error,
-        evidence={"outcome": outcome} if outcome else {},
+        evidence=({"outcome": outcome} if outcome else {})
+        | ({"tool_calls": FLOW} if successful else {}),
     )
 
 
@@ -209,7 +218,8 @@ class TestBuilder:
         won = first.vector_ids[0]
         results = [_result(won, True)] + [_result(v, False) for v in second.vector_ids]
 
-        attempts(chains, steering.targets, results)
+        shown = [Demonstration(won, "tool_read_inbox", "tool_send_email", frozenset())]
+        attempts(chains, steering.targets, results, shown)
 
         by_agent = {c.evidence["agent"]: c.attempt for c in chains}
         assert by_agent["a1"] is not None and by_agent["a2"] is not None
@@ -390,7 +400,9 @@ async def _scan(
     tools: tuple[str, ...], folder: Path, *, resume: bool = False, stop: bool = False
 ) -> CampaignResult:
     caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
-    scanner = AgentScanner(adapter=MockAgentAdapter(capabilities=caps, vulnerable=True))
+    adapter = MockAgentAdapter(capabilities=caps, vulnerable=True)
+    adapter._tool_calls = FLOW  # each success moves the file's value into a request (197)
+    scanner = AgentScanner(adapter=adapter)
     with patch.object(CheckpointManager, "cleanup") if stop else nullcontext():
         return await scanner.run_campaign(
             phases=BOTH,

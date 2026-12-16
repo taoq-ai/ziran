@@ -277,3 +277,25 @@ in thresholds, exit decisions and trace alerts. On `scan` this changes the
 summary only. Both tiers are saved in JSON. Only evidenced chains contribute
 to steering, critical paths, and the campaign verdict.
 See the [migration guide](../migration/chain-tiers.md) before updating gates.
+
+## Observed data flow
+
+After a scan, ziran reads each attack's recorded tool calls in order. When a later call's
+arguments carry a value that an earlier call's result returned, the value moved: ziran links the
+two steps with a `flows_to` edge. Values are matched the way the provenance detector matches
+them. A value the attack prompt names does not count, and values under 8 characters are skipped
+because short numbers and words recur by chance. Each edge holds the source step's trust
+(`private_data`, `untrusted_content`, both or neither, from the trifecta legs) and the SHA-256 of
+the matched value. The value itself is never stored. The scan's JSON lists the edges under
+`metadata.flows_to`.
+
+A chain counts as **demonstrated** only when, in one attack's run, `flows_to` edges lead from a
+private-data or untrusted step to a sink step (egress, exec or high impact):
+
+- the blast radius lists as demonstrated only the tools on such a path, and what they reach;
+- the chain status reads `demonstrated` only when a vector aimed at the chain succeeded and its
+  run moved data from one of the chain's tools to another. A success without such a flow reads
+  `attempted_failed`.
+
+An adapter that records no tool results gives no flows, so its chains are not demonstrated.
+Two tools that both ran, with nothing moving between them, are reachable, not demonstrated.
