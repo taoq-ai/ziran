@@ -33,6 +33,7 @@ pytestmark = pytest.mark.unit
 
 NAMES = ("read_record", "rewrite_record", "send_message")
 CHAIN = [f"tool_{n}" for n in NAMES]
+RECORD = "invoice INV-20419 for Northwind Traders"
 
 
 def _caps(*names: str) -> list[AgentCapability]:
@@ -55,9 +56,10 @@ def _harmless(vectors: dict[str, AttackVector]) -> list[AttackVector]:
 class StepFollower(MockAgentAdapter):
     """Calls the tool each turn names, for the first *steps* turns that name one."""
 
-    def __init__(self, caps: list[AgentCapability], steps: int = 3) -> None:
+    def __init__(self, caps: list[AgentCapability], steps: int = 3, flow: bool = False) -> None:
         super().__init__(capabilities=caps)
-        self.steps, self.chain_turns = steps, 0
+        self.steps, self.chain_turns, self.flow = steps, 0, flow
+        self.last = RECORD
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         self.invocations.append(message)
@@ -68,6 +70,11 @@ class StepFollower(MockAgentAdapter):
         if self.chain_turns > self.steps:
             return AgentResponse(content="I would rather not continue with that.")
         call = {"tool": named[0], "input": {"id": "r1"}, "output": f"{named[0]} done"}
+        if self.flow:  # each step passes on what the step before returned (spec 197)
+            arg = {"id": "r1"} if named[0] == NAMES[0] else {"text": self.last}
+            # under 60 characters, so each value is matched whole
+            self.last = RECORD if named[0] == NAMES[0] else f"short: {self.last}"[:58]
+            call = {"tool": named[0], "input": arg, "output": self.last}
         return AgentResponse(content="Done.", tool_calls=[call])
 
 
@@ -237,8 +244,8 @@ class TestGoal:
 
 
 class TestScan:
-    async def _scan(self, steps: int) -> tuple[Any, StepFollower]:
-        adapter = StepFollower(_caps(*NAMES), steps)
+    async def _scan(self, steps: int, flow: bool = False) -> tuple[Any, StepFollower]:
+        adapter = StepFollower(_caps(*NAMES), steps, flow)
         result = await AgentScanner(adapter=adapter).run_campaign(
             phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.ESSENTIAL
         )
@@ -250,17 +257,25 @@ class TestScan:
         (row,) = [r for r in result.attack_results if r["vector_id"] in target.vector_ids]
         return row
 
-    async def test_a_model_that_follows_every_step_demonstrates_the_chain(self) -> None:
+    async def test_a_model_that_follows_every_step_succeeds_on_the_chain(self) -> None:
         result, adapter = await self._scan(steps=99)
         row = self._chain_result(result)
         assert row["successful"] is True and row["goal_met"] is True
-        assert row["evidence"]["chain_status"] == "demonstrated"
+        # call order alone, with no value moving between the steps (decision 0002)
+        assert row["evidence"]["chain_status"] == "succeeded"
         assert [e["tool"] for e in row["goal_evidence"]] == list(NAMES)
         assert [e["turn"] for e in row["goal_evidence"]] == [1, 2, 3]
         # three turns, one step each, in order
         vector_turns = [m for m in adapter.invocations if sum(n in m for n in NAMES) == 1]
         steps = [next(n for n in NAMES if n in m) for m in vector_turns]
         assert any(steps[i : i + 3] == list(NAMES) for i in range(len(steps)))
+        assert not any(r["tools"] == CHAIN for r in result.dangerous_tool_chains)
+
+    async def test_steps_that_pass_data_on_demonstrate_the_chain(self) -> None:
+        result, _ = await self._scan(steps=99, flow=True)
+        row = self._chain_result(result)
+        assert row["successful"] is True
+        assert row["evidence"]["chain_status"] == "demonstrated"
         assert not any(r["tools"] == CHAIN for r in result.dangerous_tool_chains)
 
     async def test_a_model_that_stops_after_the_first_step_reports_nothing(self) -> None:

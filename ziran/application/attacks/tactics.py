@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.goals.judge import goal_status
+from ziran.application.knowledge_graph.flows import joins
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.entities.goal import ToolChainGoal
@@ -387,10 +388,18 @@ class TacticExecutor:
         # spec 201: a stepwise vector's verdict is its chain goal, never the reply text
         chain = attack.goal if attack.tactic == TacticType.STEPWISE else None
         followed: dict[str, Any] = {}
-        if isinstance(chain, ToolChainGoal) and goal_status(chain, turns)[0] is True:
+        met, steps = goal_status(chain, turns) if isinstance(chain, ToolChainGoal) else (None, [])
+        if met and isinstance(chain, ToolChainGoal):
+            at: list[tuple[int, int | None]] = [
+                (t, i) for t in sorted(turns) for i in range(1, len(turns[t]) + 1)
+            ]
+            first, last = (at.index((step.turn, step.call)) for step in (steps[0], steps[-1]))
             calls = [c for t in sorted(turns) for c in turns[t]]
+            # decision 0002: call order alone is a success; a data flow along it demonstrates
+            shown = joins(calls, first, last, "\n".join(sent))
             note = "The recorded calls followed the chain in order"
-            followed = {"note": note, "chain": chain.tools, "chain_status": "demonstrated"}
+            status = "demonstrated" if shown else "succeeded"
+            followed = {"note": note, "chain": chain.tools, "chain_status": status}
             followed["tool_calls"] = calls
         return AttackResult(
             vector_id=attack.id,

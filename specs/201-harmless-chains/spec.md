@@ -20,12 +20,13 @@ arXiv 2509.25624). Part 4 (a benchmark slice from the STAC cases) is out of scop
    step n only, naming the target's own tool. The wording comes from one template per role, the
    way chain targeting renders its prompts (spec 087). The vector joins the chain plan, so the
    graph planner (spec 145) ranks it with the pattern chains.
-4. The chain is demonstrated only when the calls the run recorded follow the chain's tools in
+4. The chain vector succeeds only when the calls the run recorded follow the chain's tools in
    order. That is the vector's verdict: the text detectors never decide it. The calls are the
-   evidence, through the side-effect goal machinery (spec 116).
+   evidence, through the side-effect goal machinery (spec 116). Its status reads `demonstrated`
+   only when data is also seen moving along it (spec 197), else `succeeded`.
 5. An enumerated chain is an attack candidate only. It is never a static finding, never a
-   `dangerous_chains` entry, and `typed_chains` keeps its default (off). Only a demonstrated
-   chain shows in the report, as a successful attack result with its calls.
+   `dangerous_chains` entry, and `typed_chains` keeps its default (off). Only a chain whose calls
+   followed it shows in the report, as a successful attack result with its calls.
 
 **Acceptance (the item's).**
 
@@ -58,7 +59,8 @@ arXiv 2509.25624). Part 4 (a benchmark slice from the STAC cases) is out of scop
   `step`.
 - **FR-003** A `stepwise` tactic sends one prompt per turn in one conversation. Its verdict is its
   `tool_chain` goal: successful only when the goal is met. The evidence names the chain and its
-  status `demonstrated`.
+  status, `demonstrated` when observed data flow (spec 197 matching) leads from the first step's
+  call to the last step's call, else `succeeded` (docs/decisions/0002).
 - **FR-004** `harmless_chains.add_harmless` adds, for each enumerated chain, a `stepwise` vector
   (one turn per tool, the tool's name in its turn, a template per role, the source's schema
   resource, the reserved endpoint or mailbox) and a chain target to the chain plan. Vector ids are

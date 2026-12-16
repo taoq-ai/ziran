@@ -19,7 +19,7 @@ import hmac
 import json
 import secrets
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
@@ -35,7 +35,15 @@ if TYPE_CHECKING:
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.attack import AttackResult
 
-__all__ = ["MIN_VALUE", "TRUST", "Demonstration", "Flow", "demonstrations", "record_flows"]
+__all__ = [
+    "MIN_VALUE",
+    "TRUST",
+    "Demonstration",
+    "Flow",
+    "demonstrations",
+    "joins",
+    "record_flows",
+]
 
 # shorter values (numbers, words) recur by chance; ids of 8 as in _PARTS. Common words of 8 or
 # more characters still match, as in the provenance detector.
@@ -104,6 +112,22 @@ def _encoded(args: object, result: str, prompt: str) -> list[str]:
         and contains_canary(text, c)
         and not found(norm(c), prompt)
     ]
+
+
+def joins(calls: Sequence[dict[str, Any]], first: int, last: int, prompt: str) -> bool:
+    """Whether flows lead, in one run's *calls*, from call *first* to call *last* (spec 201): a
+    value a reached call returned is in a later call's arguments, the *prompt* not naming it.
+    The same matching as :func:`record_flows`, with no graph."""
+    prompt = norm(prompt)
+    reached = {first}
+    for j in range(first + 1, last + 1):
+        args = call_args(calls[j])
+        for i in reached:
+            raw = str(calls[i].get("output") or "")
+            if _moved(args, norm(raw), prompt) or _encoded(args, raw, prompt):
+                reached.add(j)
+                break
+    return last in reached
 
 
 def record_flows(

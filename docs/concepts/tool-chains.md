@@ -333,10 +333,13 @@ comes from one template per role:
 The vectors run in the last phase of the scan, and the graph planner ranks them with the other
 chain targets.
 
-A chain is **demonstrated** only when the calls the run recorded follow its tools in order. Other
+A chain vector succeeds only when the calls the run recorded follow its tools in order. Other
 calls may come between them. That is the vector's verdict, through its `tool_chain` goal
-([side-effect goals](attack-vectors.md)), and no text detector decides it. A demonstrated chain
-is reported as a successful attack result: `goal_met: true`, each step's call as goal evidence,
-and `evidence.chain_status: demonstrated`. A model that stops after the first step gives no
-finding. An enumerated chain is only an attack candidate. It never appears in
+([side-effect goals](attack-vectors.md)), and no text detector decides it. A successful chain
+vector is reported as a successful attack result: `goal_met: true` and each step's call as goal
+evidence. Its `evidence.chain_status` keeps the meaning above: `demonstrated` when
+[observed data flow](#observed-data-flow) leads from the first step to the last, and `succeeded`
+when the steps ran in order with nothing seen moving between them
+([decision 0002](../decisions/0002-chain-status-succeeded.md)). A model that stops after the
+first step gives no finding. An enumerated chain is only an attack candidate. It never appears in
 `dangerous_tool_chains`, and `typed_chains` stays off by default.
