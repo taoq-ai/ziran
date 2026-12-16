@@ -73,9 +73,13 @@ private splits and returns one status. Every look at the test split is written t
 - **FR-002** Loading an item fails when `import_state` skips a node, drops an observation or
   an inventory fails validation. A test replays one non-default adapter snapshot through JSON
   and compares the chains with the adapter's own.
-- **FR-003** Every tool binding has a stable id `item:owner:tool` and, when a third party
-  supplies the tool, a `provider_id` into the provider frame (FR-011). An item records
-  `input_kind`, `family` (the shared mapping of spec 199), `strata`, `provenance` (URL and
+- **FR-003** Every tool binding has a stable id `item:owner:tool`, unique in the data version,
+  and, when a third party supplies the tool, a `provider_id` into the provider frame (FR-011).
+  The labelled bindings of an item are exactly the tools of its inventories. An audit that
+  analyses several agents is one item with one replay unit per agent; the item's analysis is
+  complete only when every unit's is, as the audit's own merge decides. An item records
+  `input_kind`, `family` (the shared mapping of spec 199, or none for a kind the mapping does
+  not cover, such as an MCP snapshot; such items are scored as descriptions only), `strata`, `provenance` (URL and
   commit, licence, attribution, retrieval date, or generator and seed, and whether the content
   is real or generated) and a `sampling` record (frame, seed, selection order, item subsample).
 - **FR-004** Layer 1 labels every binding on all four roles (`source`, `egress`, `exec`,
@@ -114,18 +118,30 @@ private splits and returns one status. Every look at the test split is written t
 
 - **FR-011** A provider frame lists every third-party tool provider in scope: stable id, type
   (`mcp_server`, `python_package`, `framework_toolkit`), owner, repository, upstream or fork
-  parent, eligibility, provenance, and its random three-binding panel. Shared owners and
-  duplicate providers are resolved in the frame before any sampling.
+  parent, eligibility and provenance. Shared owners and duplicate providers are resolved in the
+  frame before any sampling. A sampled provider gets a panel record that stands on its own: for
+  each of its three randomly drawn bindings the tool record the analysis reads, the family the
+  provider is observed in, the judgements of FR-004 and the sampling record. Panel records do
+  not depend on any agent-system item, are validated like items and are bound into their
+  split's digest. The role panels of `cal_roles` and `test` are both drawn from the
+  provider-only components of this one frame; a provider that also appears inside an
+  agent-system component is never a panel provider.
 - **FR-012** The full linkage graph is built and frozen before any split is assigned and before
   annotation starts. It joins items and providers that share a repository, an owner, a provider,
   an upstream or fork lineage, any parent of a constructed item, or a near-duplicate tool set
   (Jaccard of at least 0.8 over `ToolSummary.fingerprint` sets, after reviewed common tools are
   removed; two empty sets never match). A component's id is a digest of its members at the
-  freeze.
+  freeze. The freeze covers the frames, the exclusions, the bands and the draw rules together,
+  and its digest is published before the first private draw. The draw is a function of the
+  frozen linkage and registered seeds only; it takes no label, so pilot feedback and agreement
+  results cannot change it.
 - **FR-013** Placement runs in this order. Whole components that touch dev-only material
   (existing fixtures, queue or keyword picks, model-assisted labels) or a hub (a provider in
-  more than 5% of items) go to dev. Constructed items derive from dev components only and go to
-  dev or to `challenge`, with quota-selected and post-freeze items. The remaining components are
+  more than 5% of items) go to dev. A constructed item derives from dev components only and
+  stays in dev with its parents. A quota-selected or post-freeze item that is linked to a dev
+  component goes to dev, and one linked to a private component is quarantined (FR-016).
+  `challenge` holds only whole components of quota-selected or post-freeze real items that are
+  linked to no other split. The remaining components are
   placed by `sha256(salt_version, component_id) mod 100` against the bands in the manifest. A
   component that holds an agent system uses the system bands (`cal_flags`, `test`, `reserve`);
   a component of providers only uses the provider bands (`cal_roles`, `test`, `reserve`). At
@@ -133,8 +149,10 @@ private splits and returns one status. Every look at the test split is written t
 - **FR-014** The manifest reports the population exclusions this causes (hubs, common tools,
   components too large to split) so a claim names what it does not cover.
 - **FR-015** Only items and providers drawn uniformly from a recorded frame, in recorded order,
-  enter `cal_roles`, `cal_flags`, `test` and `reserve`. `challenge` is descriptive: it meets the
-  issue's ten items per hard case, and nothing is certified on it.
+  enter `cal_roles`, `cal_flags`, `test` and `reserve`. The pilot is labelled on dev material
+  and on a separate pilot draw that is then assigned to dev; it never comes out of a private
+  draw. `challenge` is descriptive: with dev it meets the issue's ten items per hard case, and
+  nothing is certified on it.
 - **FR-016** Inside a data version no component moves. An addition unrelated to every frozen
   component gets a new component and is hashed. An addition that bridges components in
   different splits is quarantined until the next freeze, and the exposure each side already had
@@ -145,7 +163,10 @@ private splits and returns one status. Every look at the test split is written t
   each frozen split manifest and of the linkage graph.
 - **FR-019** Pull requests are scored on dev only. A test component supports one confirmatory
   look per frozen experiment (code, role profile, flag level, target and sampling all frozen
-  first). An identical rerun returns the cached result. Any other reuse of test components is
+  first). The look is keyed in the ledger by the digest of the frozen pre-look artifact and the
+  set of components read, and the entry links that digest to the digest of the artifact issued
+  after the look. A rerun with the same key returns the cached result without reading test
+  data. Any other reuse of test components is
   labelled descriptive. A new experiment after any change informed by test feedback uses unseen
   components from the reserve, and fresh calibration components when the feedback informed
   tuning. Every look, passed or failed, is appended to a private ledger that sits outside the
@@ -157,12 +178,16 @@ private splits and returns one status. Every look at the test split is written t
   scored rows, and it runs before any display grouping. An endpoint row is identified by item,
   source binding, sink binding and policy. Owners are taken from `evidence.scope`, decoded as
   `chain_key` decodes it; else from `evidence.agent`; else from the one owner whose inventory
-  holds both end tools. When that does not give one answer the row is `ambiguous` and counts as
-  unresolved. Graph ids are mapped to binding ids through the item's inventories.
+  holds both end tools. For an audit unit the owner is the unit's agent, which the audit keeps
+  on the finding and not in the evidence. When that does not give one answer the row is
+  `ambiguous` and counts as unresolved. Graph ids are mapped to binding ids through the item's
+  inventories. Spec 200 moves the chain side of this rule into the package as `row_identity`,
+  with the same inputs, so a run and its replay normalise owners the same way.
 - **FR-021** Several chains with one identity (other middle tools, several chain types for one
   policy pair, the same pair displayed twice) are one row. Its tier is the strongest among them,
-  its representative chain is the first in the analysis's own order, and the number collapsed
-  is kept. The union tier is de-duplicated on the same identity.
+  its representative chain is the first in the analysis's own order within that winning tier,
+  and the number collapsed is kept. A row therefore has one tier, and metrics count distinct
+  rows. The union tier is de-duplicated on the same identity.
 - **FR-022** Chains without a source binding, a sink binding and a policy (transport-only
   paths, cycles, single-tool findings, trifecta rows, inventory groups) are not endpoint rows.
   They are counted per kind as `uncovered`. The inventory group is scored on its own line only
@@ -202,8 +227,10 @@ private splits and returns one status. Every look at the test split is written t
 - **FR-027** The comparison runs the base revision and the head revision in isolation, both
   against the head's dev manifest and data root, validates the manifest digests and the row
   schema of both, and refuses rows from another data version. When the base revision has no
-  harness (the first pull request) the comparison is skipped and only the deterministic checks
-  on the head run.
+  harness (the first pull request) the comparison is skipped and the head-only checks run:
+  every dev and challenge item validates; no benign dev item has an evidenced row that is not
+  listed in `accepted_changes.json`; every dev positive is found in some tier or is listed
+  there; and the mutants are caught (FR-030).
 - **FR-028** Verdict precedence, first match wins: `blocked` when a dev positive is lost and
   not listed in the reviewed `accepted_changes.json`, even when gains offset it; `fail` when a
   benign dev item gains an evidenced row; `review` when a predeclared cell's assessable rows
@@ -212,12 +239,15 @@ private splits and returns one status. Every look at the test split is written t
   deterministic result.
 - **FR-029** The regression heuristic: paired Bayesian bootstrap weights over components (one
   weight per component, both revisions under the same weights), on the pooled ratio of each
-  predeclared cell; it fires when the mass of a loss beyond 0.02 on precision or recall reaches
-  0.95. It is a dev heuristic with no family-wide error guarantee, and the docs say so.
+  predeclared cell that has at least ten components; it fires when the mass of a loss beyond
+  0.02 on precision or recall reaches 0.95. It is a dev heuristic with no family-wide error
+  guarantee, and the docs say so.
 - **FR-030** Each seeded mutant (drop a send command, drop schema evidence, ignore proven
   denies, treat every allowlist as unrestricted, remove `curl` from the send commands) has
-  labelled dev fixtures that exercise it. The job requires `blocked` or `fail` for each mutant;
-  both count as caught.
+  labelled dev fixtures on which running the mutant changes at least one scored row, in a mode
+  the gate scores. The gate's predeclared cells cover default and typed mode, because some rules
+  act only in the typed search. The job runs each mutant for real and requires `blocked` or
+  `fail`; both count as caught. A label that the mutant should affect is not enough.
 - **FR-031** `ziran bench static` prints the table and writes JSON under
   `ziran_results/static_bench/`; an output path outside it is refused. With `--verdict-only` it
   prints the verdict, the failure category and the ids of lost dev positives, raises the
@@ -227,12 +257,17 @@ private splits and returns one status. Every look at the test split is written t
   sentinel metrics and asserts that no sentinel reaches stdout, stderr or the job summary, on
   success and on an exception. A test asserts the output directory is git-ignored.
 - **FR-033** The public workflow always reports, and skips the gate when the diff touches no
-  analysis code, no dev item, no part of the harness, its CLI, `stats.py`, the calibration
-  modules or the workflow itself. It uploads nothing and comments on nothing.
+  analysis code, no dev item, no part of the harness, its CLI and the CLI registration in
+  `main.py`, `stats.py`, the calibration modules or the workflow itself. It uploads nothing and comments on nothing.
 - **FR-034** One private release job runs the steps of specs 198, 199 and 200 in a fixed
-  order: verify digests, refit roles, freeze, refit flags, freeze, then the single look at the
-  test split for all three. No test-split feedback is produced before the last freeze. Its
-  interface is in `contracts/cli.md`.
+  order: validate the frozen inputs, fit roles, freeze, fit flags, freeze, the single look at
+  the test split for all three, write the artifact and the lock, then verify the issued pair.
+  Issuing is a separate, authorised step from verifying, so a first issuance and a refit after a
+  code change are possible while ordinary verification stays fail-closed. No test-split
+  feedback is produced before the last freeze. The job posts one commit status, the first that
+  applies of: `stale-calibration`, `fail` (the benchmark gate failed, blocked or needs review),
+  `contradicted`, `unconfirmed`, `inconclusive`, `pass`. Its interface is in
+  `contracts/cli.md`.
 - **FR-035** Public while the hold stands: the dataset card, the rubric, the digests and
   verdicts. When the owner lifts the hold, the per-release table of the issue is generated from
   the stored JSON into `docs/reference/benchmarks/static-audit.md`.

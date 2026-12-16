@@ -42,10 +42,25 @@ class Provider(BaseModel):            # one row of the provider frame (FR-011)
     upstream: str | None = None
     eligible: bool
     provenance: Provenance
-    sampling: Sampling
-    panel: tuple[str, ...]            # at most three binding ids, drawn with the registered seed
     component: str | None = None      # set at the linkage freeze
     split: Split | None = None
+
+class PanelBinding(BaseModel):
+    binding_id: str                   # "panel:provider:tool", unique in the data version
+    record: dict[str, Any]            # the ToolRecord the analysis reads (name, description, schemas, annotations)
+    label: "ToolLabel | None" = None  # the judgements of FR-004 once labelled
+
+class PanelRecord(BaseModel):         # a sampled provider; stands on its own, no agent-system item
+    schema_version: Literal[1] = 1
+    provider_id: str
+    component: str
+    family: Family | None             # the family the provider is observed in
+    sampling: Sampling                # frame, seed and order of the provider draw
+    panel_seed: int                   # the registered seed of the three-binding draw
+    bindings: tuple[PanelBinding, ...]   # at most three
+    label_source: LabelSource
+    rubric_version: str
+    canary: str
 
 class Links(BaseModel):
     repository: str | None = None
@@ -54,7 +69,8 @@ class Links(BaseModel):
     upstream: str | None = None
     parents: tuple[str, ...] = ()     # every parent of a constructed or composed item
 
-class Replay(BaseModel):              # FR-001: everything the analysis reads
+class Replay(BaseModel):              # FR-001: everything one analysed unit reads
+    unit: str = ""                    # the agent of an audit unit; empty for a scan
     state: dict[str, Any]             # nodes, edges, guards, context_sets, flow_observations
     tool_inventories: tuple[dict[str, Any], ...]   # validated as ToolInventory on load
     operator_config_valid: bool = True
@@ -99,12 +115,12 @@ class Item(BaseModel):
     schema_version: Literal[1] = 1
     id: str
     input_kind: InputKind
-    family: Family
+    family: Family | None             # none for kinds the mapping of spec 199 does not cover
     strata: tuple[str, ...]
     links: Links
     provenance: Provenance
     sampling: Sampling
-    replay: Replay
+    replay: tuple[Replay, ...]        # one unit for a scan; one per agent for an audit
     labels: Labels
     canary: str
 
@@ -123,9 +139,13 @@ class Manifest(BaseModel):
     rubric_version: str
 ```
 
-Validation beyond types: `label_source == "human"` and `sampling.kind == "uniform"` outside dev
-and challenge; `closed_world` only with every inventory complete; a flow's bindings exist; a
-constructed item's parents are all in dev.
+Validation beyond types: `label_source == "human"` outside dev; `sampling.kind == "uniform"`
+outside dev and challenge; binding ids unique; the labelled bindings equal the tools of the
+inventories exactly; `evidence` non-empty for every tool label; a real item has `url` and
+`commit` and a generated one has `generator` and `seed`; `closed_world` only with every
+inventory complete; a flow's bindings exist; a constructed item is in dev with all its parents;
+a challenge item links to no other split. Panel records follow the same label, sampling,
+provenance and canary rules, and their digests are part of their split's digest.
 
 ## Derived values
 
@@ -135,7 +155,9 @@ constructed item's parents are all in dev.
 | split | FR-013, in its order; the hash band applies only to what the earlier steps left |
 | candidate universe | FR-007 |
 | row identity | `(item id, source binding, sink binding, policy)` (FR-020) |
-| row tier | the strongest tier among the chains collapsed into the row (FR-021) |
+| row id | the identity serialised as one string; it holds the item id, so it is unique across items and components |
+| row tier | the strongest tier among the chains collapsed into the row (FR-021); the representative is the first chain within that tier |
+| item completeness | every replay unit complete, as the audit merge decides |
 | row truth | the flow label through FR-006; else FR-007 |
 | eligible row | an endpoint row of an item with a complete analysis; spec 200 samples only these |
 

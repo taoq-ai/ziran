@@ -49,8 +49,8 @@ No spec index exists outside `specs/`, so no docs line is added for the spec its
 - Gate margin 0.02 and mass 0.95; minimum 10 components for a comparison and 30 for an
   interval; Jaccard 0.8; hub share 5%; three items per component; agreement audit 20%; kappa
   floor 0.6.
-- Predeclared gate cells: evidenced and union tiers, default mode, per input family that has
-  dev items.
+- Predeclared gate cells: evidenced and union tiers, default and typed mode, per input family
+  that has dev items. The heuristic runs only on cells with at least ten components.
 
 ## Sample sizes
 
@@ -92,9 +92,11 @@ bindings each:
 
 | Panel | Providers | Why |
 |---|---|---|
-| cal_roles | 300 | the rarest role needs 72 providers with a holder in their panel at zero misses and 110 with one (α = 0.05, share 0.025) |
-| test | 150 | the representative miss-rate diagnostic per role |
+| cal_roles | 300 provider-only components | the rarest role needs 72 components with a holder in the panel at zero misses and 110 with one (α = 0.05, share 0.025) |
+| test | 150 provider-only components | the representative miss-rate diagnostic per role |
 | reserve | 50 | a later experiment |
+
+One provider votes per component, so the unit here is the provider-only component.
 
 Estimated labelling cost: 20 to 40 minutes per system and 3 to 5 minutes per binding, per
 labeller. Both are guesses until the pilot.
@@ -105,7 +107,11 @@ labeller. Both are guesses until the pilot.
    200 rely on.
 2. Linkage, placement and leak tests.
 3. Summaries, intervals, gate, mutant fixtures, CLI, output-boundary tests, workflow.
-4. Build and freeze the linkage graph and the sampling frames. Only then start annotation.
-5. Pilot, then stage 1 labelling; freeze `static-1.0`; publish digests and the dataset card.
+4. Build the frames and exclusions, build the linkage graph over them, set the bands and the
+   draw rules, and freeze all of it together. Publish the digest.
+5. Pilot on dev material and a separate pilot draw. Its feedback may change the rubric, never
+   a private draw.
+6. Draw the private samples from the frozen linkage, annotate, report agreement, publish the
+   split digests and the dataset card as `static-1.0`.
 
 Steps 1 to 3 need no private data.

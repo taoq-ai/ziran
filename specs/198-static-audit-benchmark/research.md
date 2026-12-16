@@ -43,7 +43,7 @@ rests on it alone.
 | D5 | Which chains are scored | Endpoint rows; other kinds are counted as `uncovered` (review) | Scoring every chain kind against two-endpoint labels | Cycles, single-tool findings, trifecta rows and groups have no two-endpoint policy identity. |
 | D6 | Linkage and placement | Freeze the full linkage graph first; dev-only material and hubs take their whole component to dev before hashing (review) | Hash first, then mark hub tools `dev_seen` in every split (the first merge) | A hub that appears everywhere cannot pass provider disjointness, and a mark does not remove dependence. |
 | D7 | Built-in tools | Reviewed common tools link nothing and are removed from duplicate sets (Fable) | Built-ins as a linking provider (Astra, round 1) | Every Claude Code agent shares them. A wrong rule on a built-in is a fixed property of the analyzer and part of the rate measured. |
-| D8 | Constructed, quota and post-freeze items | Dev or a descriptive `challenge` set (review) | A stratum inside calibration and test capped at 30% of the weight (the first merge) | An unweighted binomial test does not implement a weight cap. |
+| D8 | Constructed, quota and post-freeze items | Constructed children stay in dev with their parents; `challenge` holds only whole unlinked components of quota or post-freeze real items (review, tightened in the re-check) | A stratum inside calibration and test capped at 30% of the weight (the first merge) | An unweighted binomial test does not implement a weight cap. |
 | D9 | Splits | System bands (`cal_flags`, `test`, `reserve`) and provider bands (`cal_roles`, `test`, `reserve`), sized in `plan.md` | One band table; a fixed 20/40/40 | Two frames with different units and sizes. |
 | D10 | Statistical gate rule | Paired Bayesian bootstrap, margin 0.02, mass 0.95, named a dev heuristic (Astra, and the issue comment; the caveat from the review) | Multinomial bootstrap (Fable) | Dirichlet weights never draw an empty resample. It has no family-wide guarantee and is not sold as one. |
 | D11 | Deterministic gate rules and precedence | Lost positive blocks; benign gain fails; vanished rows need review; a sparse cell never overrides them | A statistical rule alone | At dev size the heuristic has little power. |
@@ -72,6 +72,20 @@ Not settled between the designs: none for this spec.
 | N2 owner decisions | Applied: the four questions are reworded to the irreversible part; reversible defaults moved to `plan.md`. |
 
 Nothing in the review was rejected for this spec.
+
+## Re-check response (round 3, Astra, at `69fcf689`)
+
+| Item | Outcome |
+|---|---|
+| B2 panel records | Closed in the spec: `PanelRecord` stands on its own, role panels come from provider-only components of one frame, one provider votes per component, panel digests are in the split digest (FR-011, data-model, T001, T008). |
+| B4 challenge children and freeze order | Closed in the spec: FR-013, FR-015; the freeze covers frames, exclusions, bands and draw rules before any draw (FR-012; T025 to T028). Settled at build time by named tests: a linked challenge child (T008) and an unchanged private draw after pilot feedback (T007). |
+| B5 identity (the 198 part) | Closed in the spec: the audit unit's agent as owner, the representative within the winning tier, unique row ids (FR-020, FR-021, T003). |
+| B7 job contract | Closed in the spec: status precedence and the look keyed by the pre-look digest (FR-019, FR-034, `contracts/cli.md`). |
+| B8 workflow | Closed in the spec: `main.py` in the path list, the head-only checks named, both modes gated, mutants run for real (FR-027 to FR-033). Settled at build time by T014 and T016, which run the mutant command and assert a scored row change. |
+| B10 family and audit boundary (the 198 part) | Closed in the spec: `family` may be none; an audit is one item with a replay unit per agent and merged completeness (FR-003, `Replay.unit`, T002). |
+| S1 validation | Closed in the spec: unique ids, exact coverage, non-empty evidence, conditional provenance, model assistance in dev only (data-model, T001). |
+| S4 ten-component minimum | Closed: FR-029. |
+| New blocker 3, issuance order | Closed in the spec: issuing is separate from verifying (`contracts/cli.md` steps 2 to 7). The tests are in spec 199 (T018) and spec 200 (T013). |
 
 ## Left out on purpose
 

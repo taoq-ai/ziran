@@ -9,18 +9,29 @@ tasks on different files with no dependency between them. Base: `develop` at or 
 - [ ] T001 [P] Write `tests/unit/test_static_bench_schema.py`: a valid item loads; rejected are
   an unknown field, a missing licence, a binding with fewer than four role judgements, a tool
   or flow label with a missing original judgement, a disagreement with no adjudication reason,
-  a duplicate flow, a flow naming an unknown binding, `closed_world` with an incomplete
-  inventory, `model_assisted` or a non-uniform `sampling.kind` outside dev and challenge, a
-  constructed item with a parent outside dev, and a missing canary; `unsure` and an
-  unadjudicated disagreement both read as `unresolved`.
+  a duplicate flow, a flow naming an unknown binding, a duplicate binding id, a labelled
+  binding missing from the inventories or an inventory tool with no label, a tool label with
+  empty evidence, a real item with no `url` or `commit`, a generated one with no generator or
+  seed, `closed_world` with an incomplete inventory, `model_assisted` outside dev (challenge
+  included), a non-uniform `sampling.kind` outside dev and challenge, a constructed item
+  outside dev or with a parent outside dev, a challenge item linked to another split, and a
+  missing canary; an item with no family validates; a panel record validates on its own with
+  no agent-system item and follows the same label, sampling and provenance rules; `unsure` and
+  an unadjudicated disagreement both read as `unresolved`.
 - [ ] T002 [P] Write `tests/unit/test_static_bench_replay.py`: a Claude Code audit graph and
   one non-default adapter snapshot (the MCP fixture of `tests/integration/test_flow_adapters.py`)
   round-trip through JSON to the same evidenced and possible chains, with guards,
   `context_sets`, `flow_observations`, inventories, `trifecta_roles`, `blast_radius_config`,
   overrides and the cycle setting restored; a state with a node `import_state` skips, a dropped
-  observation or an invalid inventory fails to load; the exported `flow` key is ignored.
+  observation or an invalid inventory fails to load; the exported `flow` key is ignored; an
+  audit item with two agent units replays to the audit's own merged result, and marking one
+  unit incomplete makes the item incomplete.
 - [ ] T003 Write `tests/unit/test_static_bench_rows.py`: owners from `evidence.scope`, from
-  `evidence.agent` and from the one inventory holding both tools; no single answer gives an
+  `evidence.agent`, from an audit unit's agent and from the one inventory holding both tools;
+  two audit agents with identical end tools and different facts are two rows; an evidenced and
+  a possible chain of one identity are one evidenced row whose representative is the first
+  evidenced chain; row ids are unique across items that hold the same tools; no single answer
+  gives an
   `ambiguous` unresolved row; a unique owner that becomes shared keeps its row identity; a
   changed middle tool, two chain types for one policy pair and a pair displayed twice are one
   row with `collapsed` counted and the strongest tier; a chain with no policy, a cycle, a
@@ -37,11 +48,15 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   FR-012 and on every parent of a composed item; common tools are removed before the Jaccard
   test; two empty tool sets do not match; the component id is stable when an unrelated item is
   added; an addition that bridges two frozen components in different splits is quarantined and
-  both exposures are kept.
+  both exposures are kept; the draw function takes the frozen linkage and seeds only, and its
+  output is identical before and after pilot labels and agreement results are added.
 - [ ] T008 Write `tests/unit/test_static_bench_splits.py`: placement follows the order of
-  FR-013 (a component touching a hub or dev-only material is in dev whatever its hash;
-  constructed, quota and post-freeze items are in dev or challenge); system and provider
-  components use their own bands; no linked origin is in two splits; a fourth item of a
+  FR-013 (a component touching a hub or dev-only material is in dev whatever its hash; a
+  constructed child is in dev with its parents and never in challenge; a quota or post-freeze
+  item linked to dev is in dev, and one linked to a private component is quarantined;
+  challenge holds only whole unlinked components); system and provider components use their
+  own bands; role panels come from provider-only components and a provider inside a system
+  component is never a panel provider; no linked origin is in two splits; a fourth item of a
   component is left out by the seeded subsample; exclusions are listed.
 - [ ] T009 Add `benchmarks/static/linkage.py` (T007 green) and `benchmarks/static/splits.py`
   (T008 green).
@@ -66,18 +81,22 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   Wilson intervals for precision, recall and FPR and none for F1; `render_comment` output and
   every gate outcome are unchanged. Then change `benchmarks/detection_regression.py`.
 - [ ] T014 Write `tests/unit/test_static_bench_fixtures.py`: every item under
-  `benchmarks/static/items/dev/` and `items/challenge/` validates; each seeded mutant of FR-030
-  has at least one dev item whose labelled positive or benign status it changes.
+  `benchmarks/static/items/dev/` and `items/challenge/` validates; for each seeded mutant of
+  FR-030 the test applies the mutant for real (the same patch the `--mutants` command applies)
+  and asserts that at least one scored row of a dev item changes tier or disappears, naming the
+  mode (default or typed) in which it does.
 - [ ] T015 Write the rubric (`benchmarks/static/rubric.md`), the dataset card template
   (`benchmarks/static/README.md`), the labelled dev fixtures for each mutant and the converted
   `benchmarks/ground_truth/agents` items (labelled under the rubric, `fixture` sampling), an
   empty `accepted_changes.json`, and a dev-only `manifest.json` and `linkage.json` (T014 green).
 - [ ] T016 Write `tests/unit/test_static_bench_gate.py`: each verdict of FR-028 on constructed
   tables, and the precedence (a lost positive in a run with a sparse cell is `blocked`, not
-  `inconclusive`; a lost positive listed in `accepted_changes.json` passes); a digest or
-  row-schema mismatch and rows from another data version are errors; `no_base` runs the
-  deterministic checks; each mutant, including the `curl` one, gives `blocked` or `fail` on the
-  dev fixtures.
+  `inconclusive`; a lost positive listed in `accepted_changes.json` passes); the heuristic is
+  not evaluated on a cell under ten components; a digest or row-schema mismatch and rows from
+  another data version are errors; `no_base` runs each head-only check of FR-027 and fails on
+  an unlisted evidenced row of a benign item and on an unfound, unlisted dev positive; the
+  `--mutants` command itself, run on the dev fixtures in both modes, gives `blocked` or `fail`
+  for each mutant, including the `curl` one.
 - [ ] T017 Add `benchmarks/static/regression.py` (T016 green).
 - [ ] T018 Write `tests/unit/test_bench_cli.py`: the exit codes of `contracts/cli.md`; an
   output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is
@@ -89,7 +108,8 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   `ziran/interfaces/cli/main.py:_register_extra_commands` (T018 green).
 - [ ] T020 Write `tests/unit/test_static_bench_workflow.py`: the workflow file passes
   `--verdict-only` on every `ziran bench static` step, passes the head's `--data` to the base
-  step, has the `no_base` branch, lists every path of the contract in its filter, requests
+  step, has the `no_base` branch, lists every path of the contract in its filter (including
+  `ziran/interfaces/cli/main.py`), requests
   `contents: read` only and has no upload, comment or summary step.
 - [ ] T021 Add `.github/workflows/static-bench.yml` (T020 green); run `actionlint`.
 - [ ] T022 Document the command in `docs/reference/cli.md`.
@@ -106,12 +126,17 @@ tasks on different files with no dependency between them. Base: `develop` at or 
 
 ## Phase 5: data (US4; not code)
 
-- [ ] T025 Build the provider frame and the system frame, resolve owners and duplicates, draw
-  the panels and samples with registered seeds, build and freeze the linkage graph
-  (`linkage.json` digest in the manifest). Inputs: the public sources of `research.md`.
-  Outputs: the private frames, `providers.json`, the frozen linkage. No annotation before this.
-- [ ] T026 Pilot (50 systems, 100 providers), then stage 1 labelling under FR-009; report
-  agreement per FR-010. Outputs: private items per split, the agreement report.
-- [ ] T027 Freeze `static-1.0`: set the bands from `plan.md`, publish the manifest and linkage
-  digests and the dataset card, create the private look ledger, and define the private job
-  `static-bench-release` in the private data repository against `contracts/cli.md`.
+- [ ] T025 Build the provider frame and the system frame and resolve owners and duplicates;
+  list the exclusions; build the linkage graph over both frames; set the bands from `plan.md`
+  and the draw rules and seeds; freeze all of it together and publish the linkage digest.
+  Inputs: the public sources of `research.md`. Outputs: the private frames, `providers.json`,
+  `linkage.json`, the manifest with bands. No draw and no annotation before this.
+- [ ] T026 Pilot (50 systems, 100 providers) on dev material and a separate pilot draw that is
+  assigned to dev. Outputs: the agreement report, rubric changes. The pilot changes no band, no
+  seed and no draw rule.
+- [ ] T027 Draw the private system samples and the provider panels from the frozen linkage
+  (one provider per provider-only component, three bindings each), label them under FR-009,
+  report agreement per FR-010. Outputs: private items and panel records per split.
+- [ ] T028 Publish `static-1.0`: the split digests (panel records included) and the dataset
+  card; create the private look ledger; define the private job `static-bench-release` in the
+  private data repository against `contracts/cli.md`.

@@ -31,14 +31,15 @@ The command is new. No existing command, flag or exit code changes.
 - Trigger: every pull request and push to `main` and `develop`. Always reports. Skips the gate
   when the diff touches none of `ziran/domain/`, `ziran/application/knowledge_graph/`,
   `ziran/application/static_analysis/`, `ziran/application/calibration/`,
-  `ziran/application/stats.py`, `ziran/interfaces/cli/bench.py`, `benchmarks/static/`,
-  `benchmarks/intervals.py`, `.github/workflows/static-bench.yml`.
+  `ziran/application/stats.py`, `ziran/interfaces/cli/bench.py`, `ziran/interfaces/cli/main.py`,
+  `benchmarks/static/`, `benchmarks/intervals.py`, `.github/workflows/static-bench.yml`.
 - Steps:
   1. Check out the base revision in a second worktree.
   2. If the base has no `ziran bench static`, set `no_base` and skip step 3.
   3. In the base worktree: `ziran bench static --data <head>/benchmarks/static --rows-out … --verdict-only`.
-  4. On the head: `ziran bench static --compare … --verdict-only` (or without `--compare`
-     under `no_base`, which runs the deterministic checks only).
+  4. On the head: `ziran bench static --compare … --verdict-only`. Under `no_base` it runs
+     without `--compare` and performs the head-only checks of FR-027: items validate, no
+     unlisted evidenced row on a benign dev item, every dev positive found or listed.
   5. On the head: `ziran bench static --mutants --verdict-only`.
 - Both revisions read the head's manifest and items, so a label change cannot make the two
   sides score different data.
@@ -49,13 +50,22 @@ The command is new. No existing command, flag or exit code changes.
 Runs where the private splits are, against a release candidate tag. It is not defined in this
 repository. It is one job for specs 198, 199 and 200, in this order:
 
-1. Verify the split and linkage digests against the public manifest; refuse a mismatch.
-2. `python -m benchmarks.static.check_lock --release` (spec 199).
-3. Refit the role part on `cal_roles` if the lock says so; freeze it.
-4. Refit the flag part on `cal_flags` if the lock says so; freeze it.
+1. Validate the frozen inputs: the split, panel and linkage digests against the public
+   manifest, and the plan section hashes against `calibration_plan.json` at the tag. Refuse a
+   mismatch. No lock is needed for this step.
+2. Decide whether to issue. With no lock, or a lock whose code hash, plan hashes or manifest
+   digest differ from the tag, run `python -m benchmarks.static.issue` (steps 3 to 6). With a
+   lock that matches, skip to step 7.
+3. Fit the role part on the `cal_roles` panel; freeze it.
+4. Fit the flag part on `cal_flags`; freeze the pre-look artifact and record its digest.
 5. One look at the test split for the role report, the flag confirmation and the release
-   table together; append the ledger entry.
-6. Write the final lock and the artifact; post one commit status.
+   table together. The ledger entry is keyed by the pre-look digest and the components read;
+   a retry with the same key reads the cached outcome and not the test data.
+6. Write the issued artifact and, from it, the lock (`check_lock --write --artifact FILE`);
+   link the issued digest to the pre-look digest in the ledger; move superseded digests to the
+   lock's `withdrawn` list.
+7. Verify, fail-closed: `python -m benchmarks.static.check_lock --release --artifact FILE`.
+8. Post one commit status.
 
 | Input | Value |
 |---|---|
@@ -66,8 +76,9 @@ repository. It is one job for specs 198, 199 and 200, in this order:
 
 | Output | Value |
 |---|---|
-| one commit status on the tag | `pass`, `fail`, `inconclusive`; specs 199 and 200 add `stale-calibration`, `unconfirmed` and `contradicted` |
+| one commit status on the tag | the first that applies of `stale-calibration` (step 1 or 7 failed), `fail` (benchmark gate `fail`, `blocked` or `review`), `contradicted`, `unconfirmed`, `inconclusive`, `pass` |
 | private files | result JSON, the artifact, the ledger entry |
 | public files (by pull request) | the updated `calibration.lock` (hashes only) |
 
-Steps 1 to 4 produce no output derived from the test split.
+Steps 1 to 4 produce no output derived from the test split. Only step 2's issuance path may
+create or replace a lock; every other use of the lock is verification.
