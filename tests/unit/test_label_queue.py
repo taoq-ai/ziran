@@ -61,3 +61,22 @@ def test_ranking_once_per_family(tmp_path, monkeypatch):
     result = label_queue.queue(pool, 1, 199, path)
     assert result[0]["provider"] == "2" and "near_threshold:egress" in result[0]["reasons"]
     assert len(calls) == 1
+
+
+def test_seed_changes_random_picks(tmp_path):
+    for i in range(20):
+        data = panel(str(i), tools=("read_book",), votes=("yes",))
+        (tmp_path / f"{i}.json").write_text(
+            data.model_dump_json(exclude={"bindings": {"__all__": {"label"}}})
+        )
+
+    def picks(seed):
+        rows = label_queue.queue(tmp_path, 10, seed, None)
+        return {r["id"] for r in rows if r["random_sample"]}
+
+    assert len(picks(3)) == 2 and picks(3) != picks(4)
+
+
+def test_labelled_pool_is_skipped(tmp_path):
+    (tmp_path / "p.json").write_text(panel().model_dump_json())
+    assert label_queue.queue(tmp_path, 10, 3, None) == []
