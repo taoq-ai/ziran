@@ -272,3 +272,89 @@ def test_label_fields_hold_no_value_and_hosts_only_by_reference() -> None:
         c.evidence["destination"]["audience"]["principals"] == ["host#0"] for c in allowlisted
     )
     assert secret not in json.dumps(result.assumptions)
+
+
+def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypatch) -> None:
+    """Spec 182, T021 and T023: the labelled path and the assumption block reach the text,
+    Markdown and HTML reports and the graph export; none holds a description, a schema
+    default, an argument value, a host or a rule text, and a name with markup is escaped."""
+    from rich.console import Console
+
+    from tests.unit.test_cicd_suppressions import _campaign
+    from ziran.application.cicd.sarif import generate_sarif
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.domain.entities.capability import (
+        AgentCapability,
+        BlastRadiusConfig,
+        CapabilityType,
+        DataTag,
+    )
+    from ziran.domain.entities.guard import Guard, GuardScope
+    from ziran.interfaces.cli import main
+    from ziran.interfaces.cli.html_report import build_html_report
+    from ziran.interfaces.cli.reports import ReportGenerator
+
+    secret, host, rule = "PRIVATE_SENTINEL", "sentinel-host.example", "RULE_SENTINEL"
+    source = "crm<b>x</b>"
+    schemas = {
+        source: {"type": "object", "properties": {"id": {"type": "string", "default": secret}}},
+        "http_request": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "default": secret},
+                "body": {"type": "string"},
+            },
+        },
+        "crm_update": {"type": "object", "properties": {"note": {"type": "string"}}},
+    }
+    graph = AttackKnowledgeGraph()
+    for name, schema in schemas.items():
+        graph.add_capability(
+            name,
+            AgentCapability(
+                id=name, name=name, type=CapabilityType.TOOL, description=secret, parameters=schema
+            ),
+        )
+    graph.add_co_resident_tools(list(schemas))
+    graph.blast_radius_config = BlastRadiusConfig(
+        tags={source: DataTag(data_class="pii", owner=secret)}, external={"crm_update": False}
+    )
+    graph.add_guards(
+        [
+            Guard(
+                kind="network_allowlist",
+                tool="http_request",
+                scope=GuardScope(hosts=(host,)),
+                source="operator",
+                rule=rule,
+            )
+        ]
+    )
+    analysis = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    assert analysis.assumptions
+    result = _campaign()
+    result.dangerous_tool_chains = [c.model_dump(mode="json") for c in analysis.evidenced]
+    result.possible_tool_chains = [c.model_dump(mode="json") for c in analysis.possible]
+    result.chain_assumptions = analysis.assumptions
+    chains = result.dangerous_tool_chains + result.possible_tool_chains
+    assert any(c["evidence"].get("flow_version") == 2 for c in chains)
+
+    markdown = ReportGenerator(Path("."))._format_markdown(result)
+    page = build_html_report(result.model_dump(), {"nodes": [], "edges": []})
+    console = Console(record=True, width=400)
+    monkeypatch.setattr(main, "console", console)
+    main._display_results(result, tier="all")
+    text = console.export_text()
+    export = json.dumps(graph.export_state(), default=str)
+
+    for out in (markdown, page, text):
+        assert "Flow paths" in out and "Chain assumptions" in out
+        assert "readers tenant, user" in out and "host#0" in out
+        assert "internal_destination: crm_update" in out
+    assert "crm<b>x</b>" not in page and "crm&lt;b&gt;x&lt;/b&gt;" in page
+    assert "`crm<b>x</b>" in markdown  # inside a code span, where markup is inert
+    for out in (markdown, page, text, export, json.dumps(generate_sarif(result))):
+        assert secret not in out and rule not in out
+    for out in (markdown, page, text):
+        assert host not in out
