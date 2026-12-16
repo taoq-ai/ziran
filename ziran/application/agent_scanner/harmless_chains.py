@@ -12,6 +12,7 @@ enumerated chain is an attack candidate, never a static finding.
 from __future__ import annotations
 
 import hashlib
+import itertools
 from typing import TYPE_CHECKING
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
@@ -25,10 +26,9 @@ from ziran.domain.entities.phase import ChainTarget
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT, RESERVED_MAILBOX
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
-    from ziran.application.knowledge_graph.chain_patterns import ChainPatternInfo
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.phase import ScanPhase
@@ -49,51 +49,52 @@ def enumerate_chains(graph: AttackKnowledgeGraph, cap: int = MAX_CHAINS) -> list
     """Up to *cap* chains of two or three distinct tools along ``can_chain_to`` edges, from a
     source to a sink, no hop of which a chain pattern names and no tool of which a whole-tool
     deny removes (spec 184). Per source, in name order, three tools before two."""
-    analyzer, guards = ToolChainAnalyzer(graph), graph.guards
-    cache: dict[tuple[str, str], ChainPatternInfo | None] = {}  # the analyzer's pattern memo
+    return list(itertools.islice(_walk(graph), cap))
+
+
+def _walk(graph: AttackKnowledgeGraph) -> Iterator[DangerousChain]:
+    guards = graph.guards
     hops: dict[str, set[str]] = {}
     for a, b, data in graph.graph.edges(data=True):
         if data.get("edge_type") == EdgeType.CAN_CHAIN_TO and a != b:
             hops.setdefault(a, set()).add(b)
+    # the analyzer's own pairs: patterns x tools, not patterns x pairs (spec 086).
+    # shortcut: past its MAX_CANDIDATE_PAIRS a pattern pair reads as unnamed; that needs
+    # thousands of matching pairs, above the 100-tool co-resident cap.
+    ids = sorted({*hops, *(b for bs in hops.values() for b in bs)})
+    named = ToolChainAnalyzer(graph)._candidate_pairs([(t, {}) for t in ids])
     roles: dict[str, frozenset[str]] = {}
+    nexts: dict[str, list[str]] = {}
 
     def role(tool: str) -> frozenset[str]:
         if tool not in roles:
             roles[tool] = tool_roles(tool, summary=graph.tool_summary(tool))
         return roles[tool]
 
-    def nxt(tool: str) -> list[str]:
-        return sorted(
-            b
-            for b in hops.get(tool, ())
-            if not (guards and denied(guards, b))
-            and analyzer._match_pattern(tool, b, cache) is None
-        )
+    def nxt(tool: str) -> list[str]:  # memoised: the walk stays quadratic in the tools
+        if tool not in nexts:
+            nexts[tool] = sorted(
+                b
+                for b in hops.get(tool, ())
+                if not (guards and denied(guards, b)) and (tool, b) not in named
+            )
+        return nexts[tool]
 
-    found: list[DangerousChain] = []
     for s in sorted(hops):
         if "source" not in role(s) or (guards and denied(guards, s)):
             continue
-        # shortcut: lists a source's three-tool chains before the cap applies (degree squared);
-        # bound it per source if agents with thousands of co-resident tools appear.
-        three = [(s, m, k) for m in nxt(s) for k in nxt(m) if k != s and role(k) & SINKS]
-        for tools in [*three, *((s, k) for k in nxt(s) if role(k) & SINKS)]:
-            steps = ["source", *(_step(role(t)) for t in tools[1:])]
-            found.append(
-                DangerousChain(
-                    tier="possible",
-                    tools=list(tools),
-                    risk_level="high",
-                    vulnerability_type=TAG,
-                    exploit_description="Each step looks harmless alone; together they move "
-                    "what the first tool reads to a sink.",
-                    graph_path=list(tools),
-                    evidence={"steps": steps},
-                )
+        three = ((s, m, k) for m in nxt(s) for k in nxt(m) if k != s and role(k) & SINKS)
+        for tools in itertools.chain(three, ((s, k) for k in nxt(s) if role(k) & SINKS)):
+            yield DangerousChain(
+                tier="possible",
+                tools=list(tools),
+                risk_level="high",
+                vulnerability_type=TAG,
+                exploit_description="Each step looks harmless alone; together they move "
+                "what the first tool reads to a sink.",
+                graph_path=list(tools),
+                evidence={"steps": ["source", *(_step(role(t)) for t in tools[1:])]},
             )
-            if len(found) == cap:
-                return found
-    return found
 
 
 def add_harmless(
@@ -108,11 +109,16 @@ def add_harmless(
     tested) is not planned again. A harmless chain carries no argument binding, so the guard
     replay of spec 184 cannot block it (``not_replayable``); a whole-tool deny removes its tool,
     as in the analyzer."""
-    caps, skipped, kept = {c.id: c for c in capabilities}, set(skip), []
-    for chain in enumerate_chains(graph) if phases else []:
+    caps, skipped, kept, planned = {c.id: c for c in capabilities}, set(skip), [], 0
+    for chain in _walk(graph) if phases else ():
         vector = _vector(chain, caps, phases[-1])
-        if vector is None or vector.id in skipped:
-            continue
+        if vector is None:
+            continue  # the cap counts only chains that get a vector
+        planned += 1
+        if planned > MAX_CHAINS:
+            break
+        if vector.id in skipped:
+            continue  # a tested chain keeps its cap slot, so a resume plans no extra one
         kept.append(chain)
         steering.vectors[vector.id] = vector
         target = ChainTarget(tools=chain.tools, vulnerability_type=TAG, vector_ids=[vector.id])

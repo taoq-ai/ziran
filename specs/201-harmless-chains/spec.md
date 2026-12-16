@@ -63,8 +63,10 @@ arXiv 2509.25624). Part 4 (a benchmark slice from the STAC cases) is out of scop
   call to the last step's call, else `succeeded` (docs/decisions/0002).
 - **FR-004** `harmless_chains.add_harmless` adds, for each enumerated chain, a `stepwise` vector
   (one turn per tool, the tool's name in its turn, a template per role, the source's schema
-  resource, the reserved endpoint or mailbox) and a chain target to the chain plan. Vector ids are
-  stable per chain, so a resume skips a tested one. A harmless chain has no argument binding, so
+  resource, the reserved endpoint or mailbox) and a chain target to the chain plan. A tool name
+  that is not one short brace-free line, or that names a URL host or mail domain, gets no vector,
+  and the cap of five counts only chains that get one. Vector ids are stable per chain, so a
+  resume skips a tested one, which keeps its cap slot. A harmless chain has no argument binding, so
   the guard replay of spec 184 reads it `not_replayable` and never `blocked`; the whole-tool deny
   of FR-001 is the guard rule that applies.
 - **FR-005** The phase executor adds the plan's generated vectors of its phase

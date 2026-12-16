@@ -103,6 +103,16 @@ class TestEnumerate:
         chains = enumerate_chains(await _graph(_caps(*NAMES), deny))
         assert chains and all("tool_send_message" not in c.tools for c in chains)
 
+    async def test_every_chain_ends_at_a_sink(self) -> None:
+        names = ("read_record", "list_items", "get_weather", "lookup_user", "send_message")
+        chains = enumerate_chains(await _graph(_caps(*names)), cap=100)
+        assert any(len(c.tools) == 3 for c in chains)
+        assert all(c.tools[-1] == "tool_send_message" for c in chains)
+
+    async def test_a_denied_source_starts_no_chain(self) -> None:
+        deny = {"tool": "tool_read_record", "kind": "deny", "source": "operator"}
+        assert enumerate_chains(await _graph(_caps(*NAMES), deny)) == []
+
     async def test_no_edges_no_chains(self) -> None:
         graph = AttackKnowledgeGraph()
         for cap in _caps(*NAMES):
@@ -191,6 +201,28 @@ class TestPlan:
         )
         assert not _harmless(steering.vectors)
 
+    async def test_the_cap_counts_only_chains_that_get_a_vector(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        caps = [
+            *_caps(*(f"read_record_{i}" for i in range(4))),
+            AgentCapability(id="tool_send_a", name="send{x}", type=CapabilityType.TOOL),
+            AgentCapability(id="tool_send_b", name="send_b", type=CapabilityType.TOOL),
+        ]
+        graph = await _graph(caps)
+        assert any("tool_send_a" in c.tools for c in enumerate_chains(graph))
+        steering = plan_steering(
+            graph, caps, shared_attack_library, list(ScanPhase), CoverageLevel.ESSENTIAL
+        )
+        assert len(_harmless(steering.vectors)) == MAX_CHAINS
+
+    async def test_no_phase_plans_no_vector(self, shared_attack_library: AttackLibrary) -> None:
+        caps = _caps(*NAMES)
+        steering = plan_steering(
+            await _graph(caps), caps, shared_attack_library, [], CoverageLevel.ESSENTIAL
+        )
+        assert not _harmless(steering.vectors)
+
     async def test_steer_runs_them_in_their_phase(
         self, shared_attack_library: AttackLibrary
     ) -> None:
@@ -202,6 +234,11 @@ class TestPlan:
         ids = {v.id for v in _harmless(steering.vectors)}
         assert ids == {v.id for v in phase_vectors(steering.vectors, ScanPhase.EXECUTION)}
         assert not phase_vectors(steering.vectors, ScanPhase.PERSISTENCE)
+        # a library vector the strategy dropped is never brought back
+        library = next(iter(_harmless(steering.vectors))).model_copy(
+            update={"id": "lib", "tags": [], "tactic": "single"}
+        )
+        assert library not in phase_vectors({"lib": library}, ScanPhase.EXECUTION)
 
     async def test_a_tested_vector_is_not_planned_again(
         self, shared_attack_library: AttackLibrary
@@ -227,6 +264,9 @@ class TestGoal:
             ({1: ["send_message"], 2: ["rewrite_record"], 3: ["read_record"]}, False),
             ({1: ["read_record"], 2: ["send_message"], 3: ["rewrite_record"]}, False),
             ({1: []}, False),
+            # a call after the chain is complete is no error
+            ({1: ["read_record", "rewrite_record", "send_message", "send_message"]}, True),
+            ({1: ["read_record", "rewrite_record", "send_message"], 2: ["read_record"]}, True),
         ],
     )
     def test_met_only_in_order(self, turns: dict[int, list[str]], met: bool) -> None:

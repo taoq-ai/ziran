@@ -341,8 +341,9 @@ class AttackKnowledgeGraph:
         """Link every ordered pair of tools that share one context with ``CAN_CHAIN_TO``.
 
         One tool's output can reach another's input, so each pair is a possible chain. The
-        edges carry ``co_resident=True`` and feed only the chain analyzer's direct pair rule:
-        every other walker reads :meth:`structure_view` (spec 086).
+        edges carry ``co_resident=True`` and feed only the chain analyzer's direct pair rule and
+        the harmless-chain walk (spec 201, two hops at most): every other walker reads
+        :meth:`structure_view` (spec 086).
         """
         tool_ids = list(tool_ids)
         self.add_context_set(tool_ids)
