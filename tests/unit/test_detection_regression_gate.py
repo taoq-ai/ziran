@@ -206,3 +206,17 @@ def test_comment_selector_edits_only_the_bot_marker_comment() -> None:
         timeout=10,
     )
     assert out.stdout.split() == ["333"]
+
+
+def test_opt_in_wilson() -> None:
+    baseline, result = _baseline(), _result(BASE_PIPELINE)
+    failures = gate_failures(baseline, result)
+    kw = dict(failures=failures, fmt="table")
+    golden = "Detection-accuracy gate: OK\n  pipeline F1: 1.0 (baseline 1.0, delta +0.0, tolerance -0.02)\n  refusal F1: 0.8966 (baseline 0.8966, delta +0.0) [non-blocking]"
+    assert detection_regression._render(baseline, result, **kw) == golden
+    assert "--intervals" not in Path(".github/workflows/detection-accuracy.yml").read_text()
+    verbose = detection_regression._render(baseline, result, intervals=True, **kw)
+    assert verbose.startswith(golden)
+    assert all(f"{m} [" in verbose for m in ("precision", "recall", "FPR"))
+    assert "F1 [" not in verbose
+    assert gate_failures(baseline, result) == failures

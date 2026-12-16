@@ -78,11 +78,9 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   Add `benchmarks/static/linkage.py` (T007 green) and `benchmarks/static/splits.py`
   (T008 green).
 
-## Out of this PR
-
 ### Phase 3: scoring, gate, CLI and CI (US1, US2)
 
-- [ ] T010 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T010
   Write `tests/unit/test_static_bench_evaluate.py`: the candidate universe does not
   change when predictions change; an explicit `no` counts on an open item; an unlabelled pair
   is negative only under `closed_world`; a prediction outside the universe is false on a closed
@@ -90,21 +88,23 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   same unresolved row counted under the tier that flags it and as U_m under the other; an
   incomplete item that keeps some matches; benign eligibility; zero denominators give `null`
   with a reason; default and typed modes are separate cells.
-- [ ] T011 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T011 [P]
   Write `tests/unit/test_bench_intervals.py`: pooled ratio against mean of
   component ratios on a hand sample; components with a zero denominator are left out of the
   mean and counted; the bootstrap is deterministic under its seed; counts only from 10 to 29
   components; `inconclusive` under 10; a boundary sample (all hits) gives a degenerate interval
   that is labelled, not an error.
-- [ ] T012 (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T012
   Add `benchmarks/intervals.py` (T011 green) and `benchmarks/static/evaluate.py`
   (T010 green).
-- [ ] T013 [P] (built by plan item ZIRAN-STATIC-BENCH)
+- [x] T013 [P]
   Extend `tests/unit/test_detection_regression_gate.py`: with `--intervals` the
   table shows Wilson intervals for precision, recall and FPR and none for F1; without it the
   output is byte-identical to a golden taken before the change; `render_comment` output and
   every gate outcome are unchanged; `.github/workflows/detection-accuracy.yml` does not pass
   the flag. Then change `benchmarks/detection_regression.py`.
+## Out of this PR
+
 - [ ] T014 (built by plan item ZIRAN-STATIC-BENCH)
   Write `tests/unit/test_static_bench_fixtures.py`: every item under
   `benchmarks/static/items/dev/` and `items/challenge/` validates; for each seeded mutant of
