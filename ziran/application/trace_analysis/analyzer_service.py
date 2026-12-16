@@ -20,7 +20,7 @@ from ziran.application.knowledge_graph.chain_analyzer import (
 )
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.application.knowledge_graph.guards import denied
+from ziran.application.knowledge_graph.guards import call_host, denied
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
     RULE_ID,
@@ -314,6 +314,7 @@ class AnalyzerService:
         segment = 0
         position: list[tuple[int, int, str]] = []  # (segment, call index, tool) of allowed calls
         keys: dict[str, set[str]] = {}
+        hosts: dict[str, list[str]] = {}
         records: dict[str, ToolRecord] = {}
         for i, call in enumerate(session.tool_calls):
             if denied(self._guards, call.tool_name, call.arguments):
@@ -321,6 +322,8 @@ class AnalyzerService:
                 continue
             position.append((segment, i, call.tool_name))
             keys.setdefault(call.tool_name, set()).update(call.arguments or {})
+            if host := call_host(call.arguments or {}):
+                hosts.setdefault(call.tool_name, []).append(host)
             if call.tool_name in graph.graph:
                 continue
             if cap := self._tool_capabilities.get(call.tool_name):
@@ -332,6 +335,8 @@ class AnalyzerService:
         allowed_names = [name for _, _, name in position]
         for name, found in keys.items():
             graph.graph.nodes[name]["observed_keys"] = tuple(sorted(found))
+        for name, found_hosts in hosts.items():  # a delivery call's destination (FR-015)
+            graph.graph.nodes[name]["recorded_hosts"] = tuple(dict.fromkeys(found_hosts))
         graph.tool_inventories = (
             ToolInventory.from_records(
                 session.agent_name, records, "partial", _TRACE_REASON, reason_code="trace"

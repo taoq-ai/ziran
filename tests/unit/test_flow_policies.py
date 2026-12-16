@@ -149,7 +149,7 @@ def use(
         egress=egress,
         catalogue=catalogue,
         external=external,
-        recorded_host=host,
+        recorded_hosts=(host,) if host else (),
     )
 
 

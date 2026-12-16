@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 
 from tests.unit.test_analyzer_service import _make_session
 from ziran.application.trace_analysis.analyzer_service import AnalyzerService
-from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.trace import ToolCallEvent, TraceSession
 
@@ -198,3 +199,55 @@ def test_analyze_traces_exits_one_on_an_incomplete_analysis(monkeypatch, tmp_pat
     report = json.loads((tmp_path / "trace_analysis.json").read_text())
     assert report["metadata"]["chain_analysis"]["complete"] is False
     assert result.exit_code == 1, result.output
+
+
+# ── Spec 182, T020: recorded hosts in trace sessions (US4.5) ─────────
+
+ALLOW = Guard(
+    kind="network_allowlist", tool=SEND, source="operator", scope=GuardScope(hosts=("ok.example",))
+)
+
+
+def _exfil(session: TraceSession, *guards: Guard) -> DangerousChain:
+    [chain] = [
+        c for c in service(guards=guards)._analyze_session(session) if c.vulnerability_type == EXFIL
+    ]
+    return chain
+
+
+def test_a_recorded_host_inside_an_allowlist_gives_a_possible_flow_naming_the_rule() -> None:
+    session = _make_session("s", [READ, SEND], arguments=[{}, {"url": "https://ok.example/x"}])
+    chain = _exfil(session, ALLOW)
+    assert chain.tier == "possible"
+    dest = chain.evidence["destination"]
+    assert (dest["kind"], dest["source"]) == ("allowlisted", "guard")
+    [ref] = dest["audience"]["principals"]
+    assert chain.evidence["guards"][int(ref.removeprefix("host#"))]["kind"] == "network_allowlist"
+    assert "ok.example" not in json.dumps(dest)  # the guard's own scope keeps it (FR-017)
+
+
+def test_a_recorded_host_outside_the_allowlist_gives_an_evidenced_flow() -> None:
+    session = _make_session("s", [READ, SEND], arguments=[{}, {"url": "https://evil.example/"}])
+    chain = _exfil(session, ALLOW)
+    dest = chain.evidence["destination"]
+    assert (dest["kind"], dest["source"], dest["strength"]) == (
+        "recorded",
+        "observed_call",
+        "evidenced",
+    )
+    assert dest["audience"]["principals"] == ["host#unlisted"]
+    assert "evil.example" not in json.dumps(chain.evidence)
+
+
+def test_a_recorded_call_a_deny_matches_gives_no_flow() -> None:
+    session = _make_session("s", [READ, SEND], arguments=[{}, {"url": "https://evil.example/x"}])
+    assert not pairs(service(guards=(HOST_GUARD,))._analyze_session(session))
+
+
+def test_two_occurrences_of_one_tool_form_a_path_only_in_increasing_order() -> None:
+    names = [SEND, READ, SEND]
+    args: list[dict[str, Any]] = [{"url": "https://a.example/"}, {}, {"url": "https://b.example/"}]
+    chain = _exfil(_make_session("s", names, arguments=args))
+    assert chain.evidence["flow"][0]["key"].endswith("@1")
+    assert chain.evidence["flow"][-1]["key"].endswith("@2")
+    assert not pairs(service()._analyze_session(_make_session("s", [SEND, READ])))

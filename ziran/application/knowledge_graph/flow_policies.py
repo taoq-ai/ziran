@@ -313,7 +313,7 @@ def delivery_use(
     egress: FactSource | None,
     catalogue: bool,
     external: Mapping[str, bool] | None,
-    recorded_host: str | None = None,
+    recorded_hosts: tuple[str, ...] = (),
 ) -> Use | None:
     """The delivery use of a binding and its destination; None when it has none."""
     mark = external_mark(binding.node_id or binding.name, external)
@@ -345,9 +345,13 @@ def delivery_use(
         )
         return Use(dest, proof, fact="own_remote")
     allow = [g for g in binding.guards if g.kind == "network_allowlist"]
-    if recorded_host is not None:
+    if recorded_hosts:
         hosts = [h for g in allow for h in g.scope.hosts]
-        if allow and _host_in(recorded_host, hosts):
+        # shortcut: one destination per tool, not per occurrence; a host outside the
+        # allow-list wins, so a session with any such call is judged on it
+        outside = [h for h in recorded_hosts if not (allow and _host_in(h, hosts))]
+        recorded_host = outside[0] if outside else recorded_hosts[0]
+        if not outside:
             dest = Destination(
                 audience=principals(f"host:{recorded_host}"),
                 kind="allowlisted",

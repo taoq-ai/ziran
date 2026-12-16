@@ -140,11 +140,10 @@ Format: `[ID] [P?] [Story] description`.
   although both give the same readers, gives null for an untagged source, names the row of each
   dimension, and never holds `DataTag.owner` or `records`. Run red.
   Status: Partial: hop guards, trigger, ledger provenance and evidence.source are tested; the per-kind key table is not checked as a whole.
-- [ ] T020 [P] [US4] Tests in `tests/unit/test_trace_flow.py` (extend): a recorded host inside an
+- [x] T020 [P] [US4] Tests in `tests/unit/test_trace_flow.py` (extend): a recorded host inside an
   allow-list gives a possible flow; a recorded host outside it gives an evidenced one; a recorded
   call a deny matches gives none; two occurrences of one tool form a path only in increasing
   order. Run red.
-  Status: Not done: trace sessions do not pass recorded hosts to the destination table yet.
 - [ ] T021 [P] [US4] Leak test `tests/unit/test_chain_output_no_leak.py` (extend), before any
   serialisation code: sentinels planted in a description, a schema default, an argument value, a
   destination host, a field name, a tool id and a rule text, plus markup in a name; no new field
