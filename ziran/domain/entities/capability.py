@@ -276,6 +276,14 @@ class ExploitPrior(BaseModel):
     stages: dict[str, tuple[float, float]] = {}  # per-stage Beta, only when shape == "nested"
     fallback: str | None = None  # why the prior is Beta(1, 1)
 
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: Any) -> Any:
+        # one per chain of both tiers: fields at their default are left out and read back
+        data = handler(self)
+        fields = type(self).model_fields
+        keep = ("a", "b", "informed")
+        return {k: v for k, v in data.items() if k in keep or v != fields[k].default}
+
 
 class DangerousChain(BaseModel):
     """A dangerous tool combination found in an agent.

@@ -12,6 +12,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
 from ziran.application.agent_scanner.stage_summary import chain_measure
 from ziran.application.agent_scanner.stages import observe
@@ -31,6 +32,7 @@ from ziran.domain.entities.phase import (
 from ziran.domain.entities.tool_inventory import ToolInventory
 
 if TYPE_CHECKING:
+    from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.application.usage import CampaignBudget
@@ -145,8 +147,12 @@ class ResultBuilder:
         chain_targets: list[ChainTarget] | None = None,
         adapter: BaseAgentAdapter | None = None,
         attempts_unmeasured: dict[str, list[AttemptRecord]] | None = None,
+        steering: ChainSteering | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
         """Build the final campaign result.
+
+        *steering* is the campaign's chain plan: its targets stand for *chain_targets*, and its
+        exploit priors (spec 183) go on every chain of both tiers.
 
         Returns:
             A tuple of ``(campaign_result, dangerous_chains)``.
@@ -155,6 +161,8 @@ class ResultBuilder:
         # first-class finding on the graph (red VULNERABILITY node + EXPLOITS
         # edges) BEFORE attack-path enumeration, so a composition is reachable
         # as a finding — not just a side-list entry.
+        priors = steering.priors if steering is not None else ScanPriors()
+        chain_targets = steering.targets if steering is not None else chain_targets
         chain_analyzer = ToolChainAnalyzer(self._graph, typed=self._typed_chains)
         analysis = chain_analyzer.analyze_tiers()
         records = [a for r in attack_results for a in r.attempts]
@@ -171,7 +179,9 @@ class ResultBuilder:
         flows = record_flows(self._graph, attack_results, typed=self._typed_chains)
         shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
         radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
-        attempts(dangerous_chains, chain_targets or [], attack_results, shown)  # spec 163
+        attempts(dangerous_chains, chain_targets or [], attack_results, shown, priors)  # spec 163
+        for chain in [*dangerous_chains, *analysis.possible]:
+            chain.exploit_prior = priors.of(chain)
         replays = attach_replays([*dangerous_chains, *analysis.possible], chain_targets or [])
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
@@ -212,6 +222,16 @@ class ResultBuilder:
             "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
         }
+        if priors.snapshots:  # spec 183: local JSON only, never SARIF
+            complete = bool(analysis.status["complete"])
+            metadata["prior_snapshots"] = priors.dump(
+                chain_targets or [], attack_results, complete=complete
+            )
+        if priors.artifact is not None:
+            metadata["exploit_prior"] = {
+                "sha256": priors.artifact.sha256,
+                "version": priors.artifact.version,
+            }
         if replays:  # spec 184: every replay outcome, by chain key
             metadata["chain_replay"] = replays
         if chain_analyzer.denied_tools:  # spec 184: tools a whole-tool deny removed

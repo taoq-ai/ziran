@@ -175,7 +175,7 @@ class PhaseExecutor:
                 )
 
         # Rank the chains on the results so far before anyone reads their vectors (spec 145)
-        ranking = replan(steering, self._graph, attack_results) if steering is not None else []
+        ranking = replan(steering, self._graph, attack_results, steering.priors) if steering else []
         if ranking:
             logger.info(
                 "chain_ranking", phase=phase.value, ranking=[r.model_dump() for r in ranking]

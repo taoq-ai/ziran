@@ -52,6 +52,7 @@ from ziran.interfaces.cli.reports import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ziran.application.agent_scanner.exploit_prior import PriorArtifact
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
@@ -525,6 +526,14 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "at the proxy. The result metadata records what fired and the agent's calls after it.",
 )
 @click.option(
+    "--exploit-prior",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="A fitted exploit-prior artifact (spec 183). It orders the chains to attack and is "
+    "shown on chain findings; it never changes a finding. Without it every chain starts at "
+    "Beta(1, 1).",
+)
+@click.option(
     "--tier",
     type=click.Choice(["evidenced", "all"]),
     default="evidenced",
@@ -532,6 +541,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Select which chain tiers to count.",
 )
 def scan(
+    exploit_prior: Path | None,
     tier: str,
     framework: str | None,
     agent_path: str | None,
@@ -607,6 +617,7 @@ def scan(
             raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
     if hybrid_route_share:  # the flag wins over the config file, 0.0 included
         _no_hybrid_client()
+    prior = _load_exploit_prior(exploit_prior)  # spec 183: before any adapter loads
     attacker_model = (attacker_model or "").strip() or None  # blank (an unset CI var) is off
     profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
     attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
@@ -1010,6 +1021,7 @@ def scan(
         attack_blocked=attack_blocked,
         include_possible=include_possible,
         exploit_scope=scope,
+        exploit_prior=prior,  # spec 183: orders chains only
     )
     if state_checks:
         scanner_config["state_checks"] = state_checks
@@ -1779,6 +1791,14 @@ def _display_policy_verdict(verdict: Any) -> None:
     "--user-settings", is_flag=True, help="Include ~/.claude/settings.json in Claude Code audits."
 )
 @click.option(
+    "--exploit-prior",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="A fitted exploit-prior artifact (spec 183). It orders the chains to attack and is "
+    "shown on chain findings; it never changes a finding. Without it every chain starts at "
+    "Beta(1, 1).",
+)
+@click.option(
     "--tier",
     type=click.Choice(["evidenced", "all"]),
     default="evidenced",
@@ -1786,6 +1806,7 @@ def _display_policy_verdict(verdict: Any) -> None:
     help="Select which chain tiers to count.",
 )
 def audit(
+    exploit_prior: Path | None,
     tier: str,
     path: str,
     severity: str | None,
@@ -1846,6 +1867,7 @@ def audit(
     if typed_chains and (baseline_path or write_baseline_path):
         raise click.UsageError("a baseline holds no typed chains; drop --typed-chains")
 
+    prior = _load_exploit_prior(exploit_prior)  # spec 183: before the plugin loads
     target = Path(path)
     analyzer = StaticAnalyzer()
     scan = load_claude_code(target, analyzer.config.skip_directories)
@@ -1889,6 +1911,7 @@ def audit(
             guards=guards,
             blast_radius=operator.blast_radius,
             config_valid=operator.valid,
+            exploit_prior=prior,
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
@@ -2018,6 +2041,9 @@ def audit(
                 row["atlas"] = list(f.atlas)
             if f.replay is not None:
                 row["replay"] = public_replay(f.replay)
+            if f.exploit_prior is not None:  # spec 183: a static chain was never attacked
+                row["exploit_prior"] = f.exploit_prior.model_dump(mode="json")
+                row["unconfirmed"] = f.unconfirmed
             (possible_rows if f.tier == "possible" else rows).append(row)
         doc: dict[str, Any] = {
             "files_analyzed": report.files_analyzed,
@@ -2026,6 +2052,8 @@ def audit(
         }
         if report.warnings:
             doc["warnings"] = report.warnings
+        if prior is not None:
+            doc["exploit_prior"] = {"sha256": prior.sha256, "version": prior.version}
         if not report.chain_analysis["complete"]:
             doc["chain_analysis"] = report.chain_analysis
         if report.chain_assumptions:
@@ -2048,6 +2076,18 @@ def audit(
     _display_audit_report(report, tier=tier)
     if failed:
         sys.exit(1)
+
+
+def _load_exploit_prior(path: Path | None) -> PriorArtifact | None:
+    """The ``--exploit-prior`` artifact; a usage error names the file and the field."""
+    if path is None:
+        return None
+    from ziran.application.agent_scanner.exploit_prior import PriorArtifactError, load_prior
+
+    try:
+        return load_prior(path)
+    except PriorArtifactError as exc:
+        raise click.BadParameter(str(exc), param_hint="--exploit-prior") from None
 
 
 def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:

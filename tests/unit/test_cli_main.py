@@ -399,7 +399,9 @@ class TestAuditCommand:
         assert data["files_analyzed"] == 5
         rows = data["findings"]
         assert all(
-            set(r) - {"evidence", "tier", "vulnerability_type", "replay"} == CC_KEYS for r in rows
+            set(r) - {"evidence", "tier", "vulnerability_type", "replay"}
+            == CC_KEYS | ({"exploit_prior", "unconfirmed"} if "tier" in r else set())
+            for r in rows
         )
         [chain] = [
             r

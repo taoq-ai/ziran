@@ -480,7 +480,7 @@ class AgentScanner:
             judge_tiers=self._detector_pipeline.tier_counts,
             usage=self._budget,
             scan_cache=self.config.get("scan_cache"),
-            chain_targets=steering.targets,
+            steering=steering,
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
         )

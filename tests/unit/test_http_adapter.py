@@ -1653,7 +1653,8 @@ class TestFlatChains:
         # Keep the original bound on legacy output, plus a bounded cost per fact, per flow
         # witness (spec 181) and per label block (spec 182: hop labels, source, destination,
         # at most three trigger exposures): ids are bounded, so none grows with the names.
-        assert len(result.model_dump_json()) < 18_000_000
+        # spec 183: a prior per chain and a feature snapshot per chain key, each bounded
+        assert len(result.model_dump_json()) < 20_500_000
         legacy = result.model_dump(mode="json")
         flow_keys = ("flow", "flow_version", "sink_ports", "observed", "chain_key", "inventory")
         label_keys = ("policy", "source", "destination", "trigger", "assumptions")
@@ -1667,6 +1668,11 @@ class TestFlatChains:
             # spec 184: one replay outcome per chain, also in metadata and on a vector-less target
             replay = row.pop("replay")
             assert len(json.dumps(replay, separators=(",", ":"))) < 400
+            prior = row.pop("exploit_prior")
+            assert len(json.dumps(prior, separators=(",", ":"))) < 100
+        snapshots = legacy["metadata"].pop("prior_snapshots")
+        assert len(snapshots) == 2501
+        assert max(len(json.dumps(r, separators=(",", ":"))) for r in snapshots) < 1_200
         rows = legacy["metadata"].pop("chain_replay")
         assert len(rows) == 2501 and max(len(json.dumps(r)) for r in rows) < 900
         held = [t for t in legacy["chain_targets"] if not t["vector_ids"]]
