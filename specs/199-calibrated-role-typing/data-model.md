@@ -1,59 +1,61 @@
 # Data model: spec 199
 
 All models are frozen Pydantic models with `extra="forbid"`. New fields on existing models are
-optional and omitted from the dump when unset.
+optional and excluded from the dump when absent, with the `exclude_if` pattern `phase.py`
+already uses (a bare `None` default would write `null`).
 
 ## `ziran/domain/entities/calibration.py` (new)
 
 ```python
 Role = Literal["source", "egress", "exec", "high_impact"]
-Profile = Literal["rules", "hybrid"]
-RoleStatus = Literal["calibrated", "insufficient_support", "vacuous"]
-ArtifactStatus = Literal[
-    "applied", "stale_calibration", "unpinned_model", "unsupported_population", "disabled"
+Family = Literal["static_definition", "in_process", "black_box"]
+Profile = Literal["rules"]                      # the only supported profile
+RoleStatus = Literal["calibrated", "insufficient_support", "no_informative_threshold"]
+PartStatus = Literal[
+    "applied", "stale_calibration", "unsupported_profile", "unsupported_population", "disabled"
 ]
 
 class RoleEntry(BaseModel):
     status: RoleStatus
-    alpha: float
-    delta: float
-    threshold: float | None = None        # lambda_r; None unless calibrated
-    stratum: str = "pooled"
+    alpha: float                          # in (0, 1)
+    delta: float                          # in (0, 1)
+    threshold: float | None = None        # in (0, 1]; required iff status == "calibrated"
 
 class Scorer(BaseModel):
-    profile: Profile = "rules"
-    table: dict[Role, dict[str, float]]   # (role, evidence source) -> score
-    prompt_sha256: str | None = None      # hybrid only
-    model: str | None = None              # a pinned id, never an alias
-    samples: int = 0
+    profile: str                          # anything but "rules" gives unsupported_profile
+    table: dict[Role, dict[str, float]]   # (role, evidence source) -> score in [0, 1]
 
 class RoleCalibration(BaseModel):
+    population: str                       # the typing population sentence (FR-007)
+    plan_sha256: str                      # hash of the plan's typing section
+    budget: float                         # the registered typing budget; role deltas sum to at most it
     scorer: Scorer
-    roles: dict[str, dict[Role, RoleEntry]]   # stratum ("pooled" or a registered name) -> role -> entry
-    families: tuple[str, ...]                 # input families with calibration data
+    roles: dict[Role, RoleEntry]          # one pooled entry per role
+    families: tuple[Family, ...]          # families present in the calibration panel
 
 class CalibrationArtifact(BaseModel):
     schema_version: Literal[1] = 1
-    data_version: str                     # "static-1.0"
-    plan_sha256: str
+    data_version: str
+    manifest_sha256: str                  # spec 198 manifest at issuance
     code_hash: str
-    population: str                       # one sentence, printed in reports
     role_typing: RoleCalibration | None = None
     # spec 200 adds: flags
     record: dict[str, Any] = {}           # private measurements; never copied to a report
 
-class CalibrationBlock(BaseModel):        # what a report carries (FR-021)
-    artifact_digest: str                  # sha256 of the artifact file
+class CalibrationBlock(BaseModel):        # what a report carries; built from a whitelist
+    artifact_digest: str
     data_version: str
-    plan_sha256: str
     code_hash: str
-    status: ArtifactStatus
-    population: str
-    profile: Profile | None = None
-    roles: dict[Role, dict[str, Any]] = {}    # role -> {"status", "alpha", "delta"}
+    family: Family | None                 # FR-019
+    typed: bool                           # the run's mode
+    role_typing: dict[str, Any] | None = None
+    # {"status": PartStatus, "profile": str, "population": str, "plan_sha256": str,
+    #  "roles": {role: {"status": RoleStatus, "alpha": float, "delta": float}}}
 ```
 
-The artifact file is limited to 1 MiB and is rejected above it.
+Validators: a `calibrated` entry has a threshold above 0 and no other entry has one; α and δ are
+finite and inside (0, 1); the role deltas sum to at most `budget`; table values are inside
+[0, 1]; the file is at most 1 MiB.
 
 ## Changes to existing models
 
@@ -61,25 +63,37 @@ The artifact file is limited to 1 MiB and is rejected above it.
 |---|---|
 | `EvidenceSource` (`tool_summary.py`) | adds `"calibrated"` |
 | `FactSource`, `DemotionReason` (`chain_fact.py`) | add `"calibrated"` and `"calibrated_role"` |
-| `_reason` (`chain_fact.py`) | a role or leg fact with source `calibrated` returns `calibrated_role` |
-| `AttackKnowledgeGraph` | attribute `calibration: CalibrationArtifact \| None = None`; not exported in the state |
-| `CampaignResult`, `AnalysisReport` | `calibration: CalibrationBlock \| None = None` |
+| `_reason` (`chain_fact.py`) | a role fact with source `calibrated` returns `calibrated_role` |
+| `AttackKnowledgeGraph` | attributes `calibration: CalibrationArtifact \| None = None` and `added_role_scores: Mapping[str, Mapping[str, float]] \| None = None` (binding id to role to score; no producer in this release); neither is exported in the state |
+| `CampaignResult`, `AnalysisReport` | `calibration: CalibrationBlock \| None`, excluded when absent |
+| `campaign_from_sarif` (`sarif.py`) | keeps a `calibration` run property |
 
-## Pure functions
+## Functions
 
-| Function | Returns | Rule |
-|---|---|---|
-| `role_scores(summary, table, votes=None)` | `dict[Role, float]` | per role, the largest `table[role][e.source]` over the summary's evidence for the role, 0 with none; with `votes`, the larger of that and the vote share |
-| `role_set(scores, entries, today)` | `frozenset[Role]` | `today` united with each role whose entry is `calibrated` and whose score is at least its threshold |
-| `binom_cdf(k, n, p)` | `float` | P(Bin(n, p) ≤ k), exact sum; `ValueError` on bad counts or p outside [0, 1] |
-| `pac_index(n, alpha, delta)` (benchmarks) | `int \| None` | the largest k with `binom_cdf(k, n, alpha) <= delta`, or None |
-| `code_hash()` | `str` | FR-020; an unreadable source file gives a hash that matches nothing |
+| Function | Where | Returns | Rule |
+|---|---|---|---|
+| `role_scores(summary, table)` | `ziran/domain/role_calibration.py` | `dict[Role, float]` | per role, the largest `table[role][e.source]` over the summary's evidence for the role; 0 with none or with no summary |
+| `added_roles(final, scores, entries, removed)` | same | `dict[Role, float]` | roles not in `final`, not in `removed`, whose entry is `calibrated` and whose score is at least the threshold |
+| `input_family(...)` | `ziran/application/calibration/family.py` | `Family \| None` | the table of FR-019 |
+| `code_hash()` | `ziran/application/calibration/artifact.py` | `str` | FR-022; an unreadable source file gives a value that matches nothing |
+| `load_artifact(path, scanned_root)`, `block(artifact, family, typed)` | same | | the option table of `contracts/artifact.md`; `block` copies whitelisted fields only |
+| `binom_cdf(k, n, p)`, `binom_sf(k, n, p)` | `ziran/application/stats.py` | `float` | P(X ≤ k) and P(X ≥ k) for X ~ Bin(n, p), each computed directly through the regularised incomplete beta already in the module (`_ibeta`), with the endpoints handled exactly; neither is computed as one minus the other |
+| `pac_index(n, alpha, delta)` | `benchmarks/static/role_calibration.py` | `int \| None` | the largest k with `binom_cdf(k, n, alpha) <= delta`, or None |
 
 ## Files outside the package
 
 | File | Holds | Public |
 |---|---|---|
-| `benchmarks/static/calibration_plan.json` | targets, budgets, seed, strata, minimum counts, registered flag cells (spec 200) | yes |
-| `benchmarks/static/calibration.lock` | hashes only (FR-023) | yes |
-| `ziran_results/calibration/<data_version>.json` | the artifact, with its private `record` | no (git-ignored) |
+| `benchmarks/static/calibration_plan.json` | sections `typing` and (spec 200) `flags`, each hashed separately | yes |
+| `benchmarks/static/calibration.lock` | the bound hashes of FR-025 | yes |
+| `ziran_results/calibration/<data_version>.json` | the artifact with its private `record` | no (git-ignored) |
 | `ziran_results/label_queue/*.jsonl` | queue rows | no (git-ignored) |
+
+Plan, `typing` section:
+
+```json
+{"typing": {"budget": 0.10, "seed": 199, "profile": "rules",
+            "roles": {"source": {"alpha": 0.05, "delta": 0.025}, "egress": {"alpha": 0.05, "delta": 0.025},
+                      "exec": {"alpha": 0.05, "delta": 0.025}, "high_impact": {"alpha": 0.05, "delta": 0.025}},
+            "population": "uncatalogued tools of third-party providers in frame providers-1"}}
+```

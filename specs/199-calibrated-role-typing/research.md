@@ -1,76 +1,104 @@
 # Research: spec 199 (issue #666)
 
 Round 2 merge of two independent round 1 designs: Fable 5.2 and Astra 6.3 (gpt-6.3-astra), both
-at High. Code facts were read at `ea2d349c` (develop), after the code graph was queried.
-Citation status words are those of `specs/198-static-audit-benchmark/research.md`.
+at High. Astra then reviewed the merge at `a7d0a26f`, and this revision applies that review
+("Review response" below). Code facts were read at `ea2d349c` (develop), after the code graph
+was queried, and re-read for the review. Citation status words are those of
+`specs/198-static-audit-benchmark/research.md`.
 
 ## Code facts that shape the design
 
-1. `tool_roles(tool_id, summary=...)` returns `summary.roles`, the roles of every evidence
-   record (`ziran/domain/tool_roles.py:130`). So a score built only from existing evidence can
-   never reach a role the rules do not already give. This is why the `rules` profile states a
-   miss rate and adds no role (spec, Assumptions).
-2. `resolve_roles` (`chain_evidence.py:167`) builds the proof list per role and has two callers,
-   both in `chain_analyzer.py` (lines 280 and 735). The typed search `_find_typed_chains`
-   iterates the resolved scopes, so a role added there reaches the typed and policy searches.
+1. `tool_roles(tool_id, summary=...)` returns `summary.roles` when `summary.name == tool_id`
+   and no toolkit is given, and otherwise the name rules united with `summary.metadata_roles`
+   (`tool_roles.py:130` to `:133`). Either way every role with summary evidence is a rule role
+   before overrides and code rules act, so a score built from existing evidence adds nothing.
+   The first merge stated this for the matching-name case only; the review pointed out the
+   other branch, and FR-014 now tests the identity for both.
+2. `resolve_roles` (`chain_evidence.py:167`) also applies overrides and removes `egress` from
+   code tools in some cases. A role with a positive summary score can therefore be absent from
+   the final proofs on purpose. Its callers are `chain_analyzer.py:318` and `:1311`, and the
+   scopes they build feed the pattern, policy and inventory logic as well as the typed search.
 3. `_reason` and `fact_strength` (`chain_fact.py:84` and `:105`) decide the tier from the
-   source. A new source needs one branch there and nowhere else.
-4. A hybrid override is a proof with source `override`, which is evidenced today. Calibration
-   leaves that alone: it only adds roles.
-5. The operator snapshot reaches the graph at three places: `main.py:983` (scan),
-   `claude_code_audit.py:191` (audit) and `analyzer_service.py:307` (traces). None is in
-   `scanner.py`.
-6. `classify_tools` takes `repeat` and returns merged overrides. Whether each sample's reply is
-   kept was not read in either round: task T018.
-7. `Prompt` already carries the SHA-256 of its file (`hybrid/prompts.py`), so the prompt hash
-   of FR-020 needs no new code.
+   source. A new source needs one branch there.
+4. `decide` is imported from `ziran/application/hybrid/__init__.py`; `repeat` is an index for
+   one send per routed unit, and `HybridResult` keeps merged verdicts, not per-sample replies.
+   `_tool_roles` folds two fields into `source` and drops the difference between unknown and
+   no. `main.py:583` and `_no_hybrid_client` (`main.py:2542`) refuse a hybrid client, and the
+   audit has no hybrid opt-in. Per the review; the lines were confirmed by grep in this round.
+5. `ziran ci` builds its result from saved JSON or SARIF (`main.py:2331`). It has no graph and
+   no scanned root.
+6. `_IN_PROCESS_FRAMEWORKS` (`main.py:1112`) is the only existing notion of an in-process
+   target; `main.py:1082` combines it with `has_remote`. No shared family exists.
+7. `phase.py:269` shows the `exclude_if` pattern for fields that must not be dumped when empty.
 
 ## Decisions
 
 | # | Question | Decision | Rejected | Why |
 |---|---|---|---|---|
-| D1 | The guarantee | Per role, on true holders only, one vote per provider, with a training-conditional index (α_r, δ_r) (Fable) | One threshold by conformal risk control on the expected missed-role fraction, as the issue proposes and Astra made primary | Tools with no true role add zero loss and common roles outvote rare ones, so a 5% average can hide a large miss rate on `egress`. An artifact is fitted once and shipped, and a statement in expectation over calibration sets that are never redrawn does not describe it. The issue's quantity is still reported on test (FR-011), with Astra's provider-level averaging. |
-| D2 | Marginal class-conditional split conformal as a second procedure | Not shipped | Astra's union of the risk-control set and the class-conditional set | One procedure, one statement. The marginal rank is the δ-free case of FR-006 and needs fewer positives (19 at α = 0.05), but its statement is weaker for a shipped artifact. |
-| D3 | Too few positives | `insufficient_support`: no statement, the role typed as today (Fable) | The full-set fallback, the role in every tool's set (Astra) | The full set is the honest conformal answer and floods the possible tier with every tool. Saying "no statement" is as honest and does no harm. |
-| D4 | What the statement is about | A new provider and one true holder drawn at random in it; nothing about a chosen tool; no joint statement over four roles (Astra's wording, on Fable's procedure) | A tool-pooled reading | The sample is one tool per provider, so the claim is provider-balanced. |
-| D5 | The rules score | Largest per-source table value, 0 with no evidence (Astra) | A table keyed by evidence signature with smoothing and back-off (Fable) | Simpler, and monotone in supplier evidence by construction, which is the property Fable's design had to enforce separately. |
-| D6 | Supplier text | Can raise a score, never lower one (Fable), tested as a property | Unstated | A supplier writes its own description. Spec 180 FR-011 applied to scores. |
-| D7 | Pooling strata | Strata and minimum counts are registered in the plan; the choice between a stratum threshold and the pooled one depends on counts only (merge) | Pooling when a stratum looks short after its errors are seen (the risk Astra named in Fable's rule) | Counts of positives do not depend on scores, so the choice does not bias the threshold. |
-| D8 | How sets feed the search | Through `resolve_roles`, as possible-strength proofs with source `calibrated`, in typed mode only (Fable's seam, Astra's switch) | Offline evaluation only in the first release (Astra); feeding the default search (a reading of Fable's round 1) | Issue item 5 and the round-2 brief ask for the feed. The typed search is the one roles drive, and it is already opt-in, so defaults do not move. |
-| D9 | The vacuous case | A status with no statement, and in the private record the exact upper bound on the miss rate of today's typing (merge) | Reporting "the smallest α that is not vacuous" (Fable) | Picking α after seeing the calibration data is a search the index does not pay for. The Clopper-Pearson bound on a fixed rule is valid without one. |
-| D10 | Staleness | One hash over every source file of `ziran/domain` and `ziran/application/knowledge_graph` (merge) | A hand-kept list of four typing files (Fable); a prose list of what invalidates a record (Astra) | A list can miss a file. The broad hash is conservative: recalibrating with the `rules` profile takes seconds. |
-| D11 | Measurements in reports | None while the hold stands: status, targets and hashes only (Astra) | Thresholds, counts and bounds in the block (Fable) | The brief's G-12 constraint. |
-| D12 | Missing model replies | The tool is `unscored` and outside the statement; in calibration it counts as a miss (Astra) | Falling back silently to the rules score | A substituted profile is a different scoring function from the calibrated one. |
-| D13 | Queue | Ambiguity, disagreement and strata, with a random fifth (Astra) and picks kept in dev (both) | Recording draw probabilities for later weighted use (Fable) | The random sample finds confident mistakes. The weights have no consumer yet. |
-| D14 | `outside_set` mark on weak rule roles | Dropped | Fable's mark, read by the flag score | Spec 200 reads the score itself. |
-| D15 | Where the fit lives | `benchmarks/static/role_calibration.py` (Astra) | A package module so operators can calibrate (Fable) | Same reason as spec 198, D11. |
+| D1 | The guarantee | Per role, on true holders, one binding per provider, with the binomial index of FR-006 (Fable) | One threshold by conformal risk control on the expected missed-role fraction (the issue; Astra's round 1 primary) | Bindings with no true role add zero loss and common roles outvote rare ones. The issue's quantity is still reported on the test panel (FR-012). |
+| D2 | What the probability covers | The chance of issuing a false threshold over the calibration draw is at most δ_r; no claim conditional on issuance (review) | "Training-conditional validity" stated without that caveat (the first merge) | Abstention depends on the data, so conditioning on issuance is a different event. |
+| D3 | The sampled population | Providers from a registered frame, a random three-binding panel each, a uniform `yes` in the panel, priorities over binding ids frozen before labels; the claim is limited to that sampling (review) | "A new provider and one of its true holders" (the first merge), which the three-tool cap does not sample; enumerating every holder of every provider | Enumeration multiplies labelling. The limited claim is honest about what was drawn. |
+| D4 | `unsure` bindings | Not sampled; a sensitivity fit adds them (review) | Counting `unsure` as a holder (the first merge) | Easily typed `unsure` tools can dilute the misses of confirmed holders. |
+| D5 | Strata | One pooled threshold per role; strata are descriptions (review) | Stratum thresholds when a count is reached, pooled otherwise (the first merge) | Extra thresholds are extra tests the budget did not pay for, and a borrowed pooled threshold carries no local claim. |
+| D6 | Too few positives | `insufficient_support`, no statement, typed as today (Fable) | The full-set fallback (Astra, round 1) | The full set floods the possible tier. |
+| D7 | A cutoff of zero | `no_informative_threshold`, never deployed, with a fixed-rule bound in the private record (review wording) | "Vacuous: the profile cannot meet the target"; reporting the smallest α that works (Fable) | Picking α after the data is a search the index does not pay for, and the bound on a fixed rule needs none. |
+| D8 | The score | Largest per-source table value, 0 with no evidence (Astra) | A signature table with smoothing and back-off (Fable) | Simpler, and monotone in added support by construction. |
+| D9 | Scoring profile | `rules` only; any other profile is `unsupported_profile` (review) | A `hybrid` phase with vote shares (the first merge) | Code fact 4: there is no CLI client, no stored votes and no audit opt-in. Shipping it needs consent, configuration, parsing and cache design that belong in their own spec. |
+| D10 | How sets feed the search | A hook in the typed search only, fed by an explicit score map, as possible-strength `calibrated` proofs; removed roles stay removed; shared scopes untouched (Fable's seam, narrowed by the review) | Appending in `resolve_roles` (the first merge), which could reinstate a removed role and leak into pattern and policy logic; no seam until a profile needs it | The brief and issue item 5 ask how sets feed the search. The hook is about 30 lines and is exercised by injected scores. It has no producer in this release, and the spec says so. |
+| D11 | Input family | One tested mapping in this spec, shared with 198 and 200; unlisted kinds have no family (review) | A family decided separately at each call site (the first merge) | Code fact 6. |
+| D12 | `ziran ci` | No option; it only preserves an existing block (review) | `--calibration` on `ci` (the first merge) | Code fact 5: a saved result cannot be re-analysed. |
+| D13 | Staleness | One hash over `ziran/domain`, `knowledge_graph` and `calibration` (merge, widened by the review) | A hand-kept list of typing files (Fable); the two directories without the calibration code (the first merge) | A list can miss a file; the score and family code must be covered. |
+| D14 | The lock | Binds data, plan sections, code, profile and artifact digest at issuance; optional on pull requests, required at release; verifies the private file (review) | A lock that passes when absent and checks the prompt hash only (the first merge) | It could not detect a swapped artifact or a changed plan. |
+| D15 | Measurements in reports | None while the hold stands; the block is whitelisted (Astra) | Thresholds and counts in the block (Fable) | The brief's G-12 constraint. |
+| D16 | Queue | Near-threshold roles and strata, a random fifth, picks kept in dev | Rules-against-model disagreement (the issue), deferred with the model profile; draw probabilities (Fable) | No model score exists in this release. |
+| D17 | Where the fit lives | `benchmarks/static/role_calibration.py` (Astra) | A package module for operator calibration (Fable) | As spec 198, D14. |
 
-Not settled between the designs: none. One item is open by lack of reading, not by
-disagreement: code fact 6.
+Not settled between the designs: none.
+
+## Review response (round 2 review, Astra)
+
+| Finding | Outcome |
+|---|---|
+| B2 role sample and population | Applied: FR-001, FR-005, FR-007, FR-010, D3, D4, T014. The panel design with the limited claim was chosen over enumerating holders. Missing-reply encoding is moot with `rules` only (D9). |
+| B3 typing budget and strata | Applied: FR-006, FR-007, D2, D5; the 80% joint figure is in Assumptions; the endpoint sentence is deleted from spec 200. |
+| B9 hybrid path | Applied: rules-only, `unsupported_profile`, the seam tested with injected scores, no model call (FR-004, FR-015, phase 3). |
+| B10 CLI and report boundaries (the 199 part) | Applied: FR-019 mapping, FR-021 for `ci`, the audit's report calls, `exclude_if`, family, mode and profile persisted in the block. |
+| S2 role insertion and small samples | Applied: FR-014 identity, FR-016, call sites corrected to 318 and 1311, FR-009 edge cases, the wording of FR-008, the provider-resampling interval of FR-012. |
+| S3 artifact validity and release order | Applied: FR-022, FR-025, separate populations and plan sections, validators, whitelist, lock writer after confirmation, negative tests in T018. |
+| S5 task order and budgets | Applied: entity and loader checks split (T003, T007), FR-012 and sequencing tests before the fit (T015, T016), lock writer named, exceptions listed with line counts, sizes asserted (T022). |
+| S6 numerical acceptance | Applied: `binom_cdf` and `binom_sf` on the incomplete beta, large-n and boundary tests, a declared Monte Carlo tolerance, false issuances over all draws, a heterogeneous case. |
+| N2 owner decisions | Applied: no one-way question remains here; defaults moved to `plan.md`. |
+
+Partly rejected, with the reason:
+
+- B2 offers enumerating all holders to keep the broader claim. Rejected in favour of the panel
+  claim (D3): the cost is several times the labelling for a statement nobody has asked for yet.
+- B9 offers shipping hybrid with full consent and client design as an alternative. Rejected for
+  this spec (D9); it is a spec of its own.
 
 ## What an attacker or a careless operator can do
 
 | Actor | Move | Control |
 |---|---|---|
-| Hostile supplier | Neutral name and bland description, so no evidence | Outside the stated population; the report says so; spec 192 covers hostile servers |
-| Hostile supplier | Trigger words to gain roles | Added roles are possible only; endpoint caps |
-| Actor who knows the sampling frame | Publishes many servers with misleading metadata | One vote per provider and owner; labels come from reading code |
-| Scanned repository | Ships its own artifact | FR-019: explicit path only, refused inside the scanned root |
-| Operator | Old artifact, or one for another model | FR-020; the digest is in every report |
-| Maintainer | Pre-screens a rare role by keyword | Spec 198 FR-015 and the fit's own check (T014) |
+| Hostile supplier | Neutral name and bland description | In scope with score 0; it lowers what can be certified; evasion after calibration is named as not covered |
+| Actor who knows the frame | Publishes many servers with misleading metadata | Owners and duplicates are resolved in the frame; one vote per provider; labels come from reading code |
+| Scanned repository | Ships its own artifact | Explicit path only, refused inside the scanned root |
+| Operator | Old or swapped artifact | Code hash at load; the digest in every report; the lock at release |
+| Maintainer | Pre-screens a rare role, or enlarges a panel after labels | Uniform frame draws only (spec 198, FR-015); priorities frozen before labels |
 
 ## Left out on purpose
 
-Hierarchical or weighted conformal that uses every tool of a provider (1809.07441,
-2306.06342), poisoning-robust calibration (2410.09878), calibrated trifecta legs, a grouped
-finding for vacuous roles, operator-issued artifacts as a product feature, promotion to
-evidenced by calibration.
+A model-scored profile and everything it needs; hierarchical or weighted conformal that uses
+every tool of a provider (1809.07441, 2306.06342); stratum thresholds with registered shares;
+poisoning-robust calibration (2410.09878); calibrated trifecta legs; operator-issued artifacts;
+promotion to evidenced by calibration.
 
 ## Sources
 
 - Vovk. Conditional validity of inductive conformal predictors. arXiv 1209.2673. Record
   checked. The binomial form of the index in FR-006 is Fable's derivation from the Beta
-  distribution of order statistics, checked numerically in round 1 and re-derived in round 2.
+  distribution of order statistics; the reviewer confirmed the index with inclusive ties is
+  sound for independent, identically sampled representatives.
 - Angelopoulos, Bates, Fisch, Lei, Schuster. Conformal Risk Control. arXiv 2208.02814. Record
   checked. The rejected primary guarantee (D1).
 - Ding, Angelopoulos, Bates, Jordan, Tibshirani. Class-Conditional Conformal Prediction with
@@ -85,20 +113,17 @@ evidenced by calibration.
   1904.06019. Barber, Candès, Ramdas, Tibshirani. Conformal prediction beyond exchangeability.
   arXiv 2202.13415. Records checked.
 - Stutz et al. Conformal prediction under ambiguous ground truth. arXiv 2307.09302. Record
-  checked. Why `unresolved` counts as a holder.
+  checked.
 - Scholten, Günnemann. Provably Reliable Conformal Prediction Sets in the Presence of Data
   Poisoning. arXiv 2410.09878. Record checked.
 - Bista et al. ConformalGuard. arXiv 2610.14365. Abstract only: zero-shot scores take 10 to 11
-  distinct values; averaging three runs raised recall at a fixed false-positive rate;
-  robustness to shift is empirical. The issue's sentence that its false-positive rate rose
-  under a source shift is not in the abstract: unverified.
-- Liu. Passing the Test You Trained On. arXiv 2610.03448. Abstract only. The 0% to over 90%
-  false-positive range quoted in round 1 came from a search summary: unverified.
+  distinct values. The issue's sentence that its false-positive rate rose under a source shift
+  is not in the abstract: unverified.
+- Liu. Passing the Test You Trained On. arXiv 2610.03448. Abstract only.
 - Melo et al. Self-Evolving Static Analysis via LLM Pseudo-Labeling. arXiv 2610.30184. Record
   checked; the 85% and 15% figures of the issue are unverified.
 - Li, Dutta, Naik. IRIS. arXiv 2405.17238. Record checked.
 - Zha, Li, Tian, Wang. SCAN-MCP. arXiv 2611.36552. As in spec 198's research.
-- Opoku, Banahene. ToolChain-CRC. arXiv 2606.18467. Record checked; method unverified.
 - Model Context Protocol blog, "Tool annotations", 2026-03-16,
   https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/ . From a search
   summary: annotations are untrusted hints. Unverified.

@@ -2,88 +2,126 @@
 
 Tests come first in every group and must fail before the code under them is written. `[P]` marks
 tasks on different files with no dependency between them. Base: `develop` with spec 198 phases 1
-to 3 merged. Phases 1 to 3 need no private data.
+and 2 merged. Phases 1 to 4 need no private data.
 
-## Phase 1: statistics and scoring (US1)
+## Phase 1: statistics, family, entities, scores (US1)
 
-- [ ] T001 [P] Extend `tests/unit/application/test_stats.py`: `binom_cdf` against hand values
-  (`binom_cdf(0, 22, 0.10)` is at most 0.10 and `binom_cdf(0, 21, 0.10)` is above it; the same
-  boundary at 45 and 44 for 0.05); k = n gives 1.0; `ValueError` on k above n, negative counts
-  and p outside [0, 1]; the module still has standard-library imports only.
-- [ ] T002 [P] Write `tests/unit/test_role_calibration.py`: `role_scores` takes the largest
-  table value per role and 0 with no evidence; adding a description, annotation or schema record
-  never lowers any score (property test over the evidence fixtures); `role_set` never drops a
-  role of `today`, adds a role at a tie with the threshold, and adds nothing for a role that is
-  `vacuous` or `insufficient_support`.
+- [ ] T001 [P] Extend `tests/unit/application/test_stats.py`: `binom_cdf` at the exact
+  boundaries (`binom_cdf(0, 22, 0.10) <= 0.10 < binom_cdf(0, 21, 0.10)`; the same at 45 and 44
+  for 0.05; `binom_cdf(1, 38, 0.10) <= 0.10 < binom_cdf(1, 37, 0.10)`); against a direct
+  `math.comb` sum for n up to 60; n = 100,000 returns a finite value in [0, 1] without overflow;
+  k = n gives 1.0; p = 0 and p = 1; `binom_sf(k, n, p) + binom_cdf(k - 1, n, p)` equals 1 to
+  1e-12 for moderate n; `binom_sf` of a far tail is a small positive number, not 0.0 from a
+  subtraction; `ValueError` on bad counts and p outside [0, 1]; the module still has
+  standard-library imports only.
+- [ ] T002 [P] Write `tests/unit/test_input_family.py`: each row of the table in FR-019,
+  including Bedrock, an MCP snapshot file, a Python-only audit and a mixed audit giving none.
 - [ ] T003 [P] Write `tests/unit/test_calibration_entities.py`: the artifact example of
-  `contracts/artifact.md` loads; an unknown field, a `calibrated` entry with no threshold and a
-  file over 1 MiB are rejected; the block built from an artifact holds no threshold and no
-  `record` key.
-- [ ] T004 Add `binom_cdf` to `ziran/application/stats.py` and its row to
+  `contracts/artifact.md` validates; rejected are an unknown field, a `calibrated` entry with no
+  threshold or a threshold of 0, a threshold on another status, α or δ outside (0, 1) or not
+  finite, role deltas above the budget, and a table value outside [0, 1]; a `CampaignResult`
+  with no block dumps no `calibration` key.
+- [ ] T004 [P] Write `tests/unit/test_role_calibration.py`: `role_scores` takes the largest
+  table value per role and 0 with no evidence or no summary; adding a description, annotation
+  or schema record for a role never lowers that role's score with other inputs fixed (property
+  test over the evidence fixtures); `added_roles` returns nothing for a role in `final`, a role
+  in `removed`, a role that is not `calibrated` or a score below the threshold, and includes a
+  score equal to the threshold.
+- [ ] T005 Add `binom_cdf` and `binom_sf` to `ziran/application/stats.py` and their rows to
   `specs/186-dynamic-results/contracts/stats.md` (T001 green).
-- [ ] T005 Add `ziran/domain/entities/calibration.py` (T003 green).
-- [ ] T006 Add `ziran/domain/role_calibration.py` (T002 green).
+- [ ] T006 Add `ziran/application/calibration/__init__.py` and `family.py` (T002 green);
+  `ziran/domain/entities/calibration.py` and the field in `ziran/domain/entities/phase.py` and
+  `ziran/application/static_analysis/analyzer.py` (T003 green);
+  `ziran/domain/role_calibration.py` (T004 green).
 
-## Phase 2: the seam and the option (US2)
+## Phase 2: artifact, option and block (US2)
 
-- [ ] T007 Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
-  with reason `calibrated_role`; in typed mode with an artifact, a tool whose set adds `egress`
-  yields a possible chain carrying that fact and the `declare_role` hint, and no evidenced
-  chain; a role the rules give keeps its proofs and strength; a tool with a set of `source` and
-  `egress` chains with other tools and not with itself; trifecta legs and blast radius are
-  unchanged.
-- [ ] T008 Write `tests/unit/test_calibration_off.py`: on the existing parity suites
-  (`test_role_typing_probe_parity.py`, `test_flow_equivalence.py` fixtures) roles and both
-  chain lists are identical with no artifact, and with an artifact outside typed mode.
-- [ ] T009 Write `tests/unit/test_calibration_artifact.py`: each row of the option table in
-  `contracts/artifact.md`; `code_hash` changes when a byte of a file under `ziran/domain`
-  changes (on a copied tree) and is stable across runs; a path inside the scanned root is
-  refused.
-- [ ] T010 Add `"calibrated"` and `calibrated_role` in `ziran/domain/tool_summary.py` and
-  `ziran/domain/entities/chain_fact.py`.
-- [ ] T011 Add `ziran/application/calibration/artifact.py`; add `graph.calibration` in
-  `ziran/application/knowledge_graph/graph.py`; add the calibrated proofs in
-  `ziran/application/knowledge_graph/chain_evidence.py:resolve_roles`, reached only when its
-  two callers in `chain_analyzer.py` pass typed mode (T007, T008, T009 green).
-- [ ] T012 Write `tests/unit/test_calibration_cli.py`: `--calibration` on `scan`, `audit` and
-  `ci`; the block in scan JSON, audit JSON and SARIF run properties; the text lines of the
-  contract; no `calibration` key and byte-identical output without the option.
-- [ ] T013 Add `ziran/interfaces/cli/calibration_options.py`; wire it in
-  `ziran/interfaces/cli/main.py` and `ziran/application/static_analysis/claude_code_audit.py`;
-  add the field in `ziran/domain/entities/phase.py` and
-  `ziran/application/static_analysis/analyzer.py`; render in `ziran/interfaces/cli/reports.py`
-  and `ziran/application/cicd/sarif.py` (T012 green).
+- [ ] T007 Write `tests/unit/test_calibration_artifact.py`: each row of the option table in
+  `contracts/artifact.md`; a file over 1 MiB is refused; `code_hash` changes when a byte of a
+  file under each of the three hashed directories changes (on a copied tree) and is stable
+  across runs; a path inside the scanned root is refused; `block()` on an artifact whose
+  `record` and thresholds hold sentinels returns none of them.
+- [ ] T008 Write `tests/unit/test_calibration_off.py`: on the fixtures of
+  `tests/unit/test_role_typing_probe_parity.py`, `tests/unit/test_flow_equivalence.py` and
+  `tests/unit/test_chain_tiers.py`, final resolved roles and both chain lists are identical with
+  no artifact and with a `rules` artifact, in default and typed mode, including a tool whose
+  summary name differs from its id, a tool with no summary, an overridden tool and a code tool.
+- [ ] T009 Write `tests/unit/test_calibration_cli.py`: `--calibration` on `scan` and `audit`;
+  the block (with family, mode, profile, population) in scan JSON, audit JSON and SARIF run
+  properties; the text lines of the contract; `ziran ci` has no such option, keeps a block
+  that its JSON or SARIF input carries and adds none to an input without one; byte-identical
+  output and no `calibration` key without the option.
+- [ ] T010 Add `ziran/application/calibration/artifact.py` (T007 green).
+- [ ] T011 Add `ziran/interfaces/cli/calibration_options.py` and
+  `ziran/interfaces/cli/calibration_report.py`; wire them in `ziran/interfaces/cli/main.py`,
+  `ziran/application/static_analysis/claude_code_audit.py`, `ziran/interfaces/cli/reports.py`
+  and `ziran/application/cicd/sarif.py`; add the two attributes in
+  `ziran/application/knowledge_graph/graph.py` (T008, T009 green).
 
-## Phase 3: fit, release check, queue (US1, US3, US4)
+## Phase 3: the seam, with injected scores (US2)
 
-- [ ] T014 Write `tests/unit/test_role_fit.py`: `pac_index` at the boundaries of `plan.md`; one
-  tool per provider is chosen by the seeded hash and does not depend on labels; `unresolved`
-  counts as a holder; the three statuses; a stratum below its minimum uses the pooled
-  threshold; a seeded simulation of 2,000 calibration draws with provider-clustered, tied
-  scores keeps the share of draws with a miss rate above α at or below δ; a fit that reads an
-  item with `label_source == "model_assisted"` or `selection == "queue"` raises.
-- [ ] T015 Add `benchmarks/static/role_calibration.py` and
-  `benchmarks/static/calibration_plan.json`; the fit writes under
-  `ziran_results/calibration/` (T014 green).
-- [ ] T016 [P] Write `tests/unit/test_check_lock.py`, then add
-  `benchmarks/static/check_lock.py` and a step in `.github/workflows/static-bench.yml`.
-- [ ] T017 [P] Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
+- [ ] T012 Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
+  with reason `calibrated_role`; with `graph.added_role_scores` injected and typed mode on, a
+  tool whose score adds `egress` yields a possible typed chain carrying that fact and the
+  `declare_role` hint; an evidenced witness of the same chain wins; a role removed by an
+  override or by the code-tool rule is not added; in default mode the injected scores change
+  nothing; pattern, policy and inventory chains, trifecta legs and the blast radius are
+  identical with and without the injection; a tool made both source and sink chains with others
+  and not with itself; endpoint caps and the grouped inventory row behave as before
+  (`tests/unit/test_flow_perf.py` fixtures).
+- [ ] T013 Add `"calibrated"` in `ziran/domain/tool_summary.py` and
+  `ziran/domain/entities/chain_fact.py`; add `calibrated_proofs` in
+  `ziran/application/knowledge_graph/chain_evidence.py`; read it in
+  `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
+
+## Phase 4: fit, release check, queue (US1, US3, US4)
+
+- [ ] T014 Write `tests/unit/test_role_fit.py`:
+  - priorities depend on the seed and the binding id only, and two bindings with one
+    fingerprint get different priorities;
+  - the sample is the smallest-priority `yes` binding of each provider panel; `unsure` is never
+    sampled; a provider with no `yes` contributes nothing;
+  - `pac_index` at the boundaries of `plan.md`;
+  - the three statuses, with a threshold of 0 giving `no_informative_threshold`;
+  - the fixed-rule bound of FR-009: a hand value for m below n, 1 for m = n > 0, null for n = 0;
+  - the sensitivity fit adds `unsure` bindings and reports a status change;
+  - a binding from an item that is not human-labelled or not uniformly sampled is refused;
+  - a heterogeneous clustered simulation (two provider types with different holder counts and
+    miss rates, tied scores), 20,000 seeded draws: false issuances over all draws are at most
+    δ + 3 × sqrt(δ (1 − δ) / 20,000); abstentions are counted separately.
+- [ ] T015 Write `tests/unit/test_role_report.py` (FR-012): the representative miss rate with
+  its Wilson interval; the provider-averaged missed-role loss with a whole-provider resampling
+  interval on a hand sample; bindings with no role counted; an interval containing the target is
+  not reported as meeting it; strata appear as descriptions with no status.
+- [ ] T016 Write `tests/unit/test_release_sequence.py`: the fit refuses to run the test-panel
+  report before the role part is frozen, and the report is refused twice for one frozen
+  experiment (the ledger of spec 198, FR-019, stubbed).
+- [ ] T017 Add `benchmarks/static/role_calibration.py` and the `typing` section of
+  `benchmarks/static/calibration_plan.json`; outputs go under `ziran_results/calibration/`
+  (T014, T015, T016 green).
+- [ ] T018 [P] Write `tests/unit/test_check_lock.py`: each row of the release-check table,
+  including a stale plan section, a changed score table, changed code, and a private artifact
+  file whose digest is not the locked one; `--write` produces a lock that then passes. Then add
+  `benchmarks/static/check_lock.py` and a pull-request step in
+  `.github/workflows/static-bench.yml`.
+- [ ] T019 [P] Write `tests/unit/test_label_queue.py` (50 rows with evidence from a pool of 80;
   a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
-  every row `selection: queue`; stable under the seed), then add `benchmarks/label_queue.py`.
-
-## Phase 4: hybrid profile (separate pull request)
-
-- [ ] T018 Read `ziran/application/hybrid/jobs.py:decide` to confirm whether `repeat` keeps each
-  sample's reply; write the finding into `research.md`.
-- [ ] T019 Write `tests/unit/test_role_votes.py`: vote shares with `unknown` as one half; fewer
-  usable replies than registered gives `unscored`; a cached run is deterministic; the prompt
-  shows the masked description and schema.
-- [ ] T020 Add `ziran/application/hybrid/prompts/capability/v2.md` and
-  `ziran/application/hybrid/role_votes.py`; pass the shares to `role_scores`.
+  every row has `queue` sampling; stable under the seed), then add `benchmarks/label_queue.py`.
 
 ## Phase 5: docs and checks
 
-- [ ] T021 Section in `docs/concepts/tool-chains.md`; the option in `docs/reference/cli.md`;
-  spec 199 section in `docs/migration/chain-tiers.md`.
-- [ ] T022 Run ruff check, ruff format --check, mypy, both pytest suites and mkdocs build
-  --strict; confirm `scanner.py` is 750 lines and `chain_evidence.py` is under 400.
+- [ ] T020 Section in `docs/concepts/tool-chains.md`; the option in `docs/reference/cli.md`;
+  spec 199 section in `docs/migration/chain-tiers.md` (the optional block; what a later
+  role-adding profile would change).
+- [ ] T021 Run `ruff check .`, `ruff format --check .`, `mypy ziran`, `pytest -m unit`,
+  `pytest -m integration` and `mkdocs build --strict`.
+- [ ] T022 Assert in `tests/unit/test_calibration_sizes.py` that each new module and test file
+  of this spec is at most 400 lines, `chain_evidence.py` and `phase.py` are under 400,
+  `scanner.py` is 750, and the excepted files grew by no more than the lines listed in
+  `plan.md`.
+
+## Phase 6: data (not code)
+
+- [ ] T023 First role fit on the labelled `cal_roles` panel in the private release job.
+  Inputs: the private panel, the frozen plan. Outputs: the artifact under
+  `ziran_results/calibration/`, the private record. The lock is written by spec 200's last step.

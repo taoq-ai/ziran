@@ -2,222 +2,249 @@
 
 **Feature Branch**: `feat/199-calibrated-role-typing`
 **Created**: 2026-12-16
-**Status**: Draft
-**Input**: issue #666; design rounds 1 (Fable 5.2 and Astra 6.3, independent) and 2 (this merge).
-Builds on spec 198 (the labelled tools and the `cal_roles` split). Decisions and rejected
-alternatives are in [research.md](research.md).
+**Status**: Draft, revised after the round 2 review
+**Input**: issue #666; design rounds 1 (Fable 5.2 and Astra 6.3, independent) and 2 (the merge),
+then Astra's review of the merge. Builds on spec 198 (the provider frame, the `cal_roles` panel
+and the shared rows). Decisions, rejected alternatives and the review response are in
+[research.md](research.md).
 
 ## The item in my words
 
 1. Each tool that no reviewed table types gets a score per role from the evidence ziran already
-   collects. A score is fixed before any calibration label is read.
-2. Per role, a threshold is chosen on the `cal_roles` split so that a tool that truly holds the
-   role is typed with it at least 1 − α of the time, with confidence 1 − δ. One tool per
-   provider votes, because tools of one server are written by one author.
-3. A tool's role set is the roles it has today plus every role whose score reaches the
-   threshold. Nothing the rules give today is removed.
-4. A role that only the set adds enters the typed chain search as a possible-strength fact. It
+   collects. The score is fixed before any calibration label is read.
+2. Per role, one threshold is chosen on the `cal_roles` provider panel so that a true holder of
+   the role is typed with it at least 1 − α of the time, with a chance of at most δ of issuing a
+   threshold for which that is false. One binding per provider votes.
+3. This release ships the `rules` profile only. With it a tool's role set equals its roles
+   today, so the result is a stated miss rate for today's typing, or a plain statement that no
+   informative threshold could be certified. No role is added and no chain changes.
+4. The seam that lets a later scoring profile add a role is built and tested with injected
+   scores: such a role enters the typed chain search only, as a possible-strength fact, and
    never makes a chain evidenced.
-5. The result carries a calibration block that says, per role, whether a miss rate is stated,
-   at which target and for which population.
+5. One shared mapping says which input family a run belongs to. Specs 198 and 200 use it too.
 6. A labelling queue ranks unlabelled tools for review. Its picks go to dev only.
 
-With no artifact, every command behaves as today. While the G-12 hold stands no artifact ships
-in the package, so only runs that pass `--calibration FILE` see any of this.
+With no artifact every command behaves as today. While the G-12 hold stands no artifact ships in
+the package, so only runs that pass `--calibration FILE` see any of this.
 
 ## What develop already does (the gap)
 
-- `resolve_roles` (`chain_evidence.py:167`) is the one place roles and their proofs are
-  resolved. `fact_strength` (`chain_fact.py:105`) is the one place a fact becomes a tier, and
-  its docstring names it the calibration seam.
-- `ToolSummary.evidence` holds one `RoleEvidence` per role and source with a `confidence` of
-  1.0, 0.7 or 0.5. Those values are constants, not measured rates.
-- The typed search (`--typed-chains`) is the search roles drive. The default search is driven
-  by the pattern table.
-- The capability job (`classify_tools`) sends names only and returns hard overrides.
+- `resolve_roles` (`chain_evidence.py:167`) builds the final role proofs, including operator
+  overrides and the removals for code tools. Its two callers are `chain_analyzer.py:318` and
+  `:1311`, and the resolved scopes also feed the pattern, policy and inventory logic.
+- `tool_roles` returns `summary.roles` only when the summary's name is the tool id and no
+  toolkit is given (`tool_roles.py:130`); otherwise it unites the name rules with
+  `metadata_roles`.
+- `fact_strength` (`chain_fact.py:105`) is the one place a fact becomes a tier.
+- `RoleEvidence.confidence` is 1.0, 0.7 or 0.5 by source. These are constants, not rates.
+- The capability job sends names only, keeps merged verdicts and not per-sample replies, and
+  the CLI refuses a hybrid client today (`main.py:583`, `_no_hybrid_client`). The audit has no
+  hybrid opt-in at all.
+- `ziran ci` reads a saved campaign JSON or SARIF (`main.py:2331`). It has no graph and runs no
+  analysis.
 - Nobody knows how often a true role is missed.
 
 ## User stories
 
-**US1, maintainer (P1).** I fit a role calibration on `cal_roles` and get, per role, a threshold
-with a stated miss rate, or a plain statement that the data or the score cannot support one.
+**US1, maintainer (P1).** I fit the role calibration on the `cal_roles` panel and get, per role,
+a certified statement about today's typing or a named reason why there is none.
 
-**US2, user with an artifact (P2).** I run `ziran audit --typed-chains --calibration FILE` and
-see possible chains that rest on a calibrated role, each naming the tool, the role and the
-score, with the calibration block in JSON and SARIF.
+**US2, user with an artifact (P2).** My `scan` or `audit` report carries a calibration block
+that names the family, the mode, the profile, the population and, per role, the status and
+targets. Nothing else in the report changes.
 
-**US3, labeller (P2).** I run `benchmarks/label_queue.py --top 50` and get 50 tools with their
-masked evidence, ranked by how much a label would help, with a random sample mixed in.
+**US3, labeller (P2).** I run `benchmarks/label_queue.py --top 50` and get 50 tools with masked
+evidence, ranked by how much a label would help, with a random sample mixed in.
 
-**US4, release owner (P1).** The release check fails when the code, the prompt or the model the
-artifact was fitted for has changed and no new artifact was issued.
+**US4, release owner (P1).** The release check fails when the code, plan or data the artifact
+was issued for has changed, or when the private artifact is not the one the lock names.
 
 ## Requirements
 
-### Scores
+### Population and scores
 
-- **FR-001** Calibration covers uncatalogued tools: tools outside the alias tables,
-  `CLIENT_ALIASES`, `CODE_TOOLS`, the scoped-shell rules and operator overrides. Catalogued
-  tools keep their roles and evidence and are outside every statement below.
-- **FR-002** The rules score of a tool for role r is the largest table value among the evidence
-  sources that support r, and 0 when none does. The table maps (role, source) to a value in
-  [0, 1]. It is data in the artifact, fitted on dev. With no table the values are the existing
-  `RoleEvidence.confidence` constants.
-- **FR-003** A supplier-side source (description, annotation, third-party schema) can raise a
-  score and never lowers one. The maximum in FR-002 gives this by construction, and a test pins
-  it.
-- **FR-004** The scoring profile is `rules` by default. The `hybrid` profile exists only under
-  the existing hybrid opt-in with a pinned model id: a new capability prompt version shows the
-  name, the masked description and the schema, is sampled at least three times, and gives per
-  role the share of `yes` votes with `unknown` as one half. The score is the larger of the
-  rules score and the vote share. A tool with fewer usable replies than the profile registers
-  is `unscored`: it is typed as today and is outside the statement. In calibration an unscored
-  true holder counts as a miss.
+- **FR-001** The typing population is registered before sampling: third-party providers of the
+  frame of spec 198, and within each its random three-binding panel. Catalogued tools (alias
+  tables, `CLIENT_ALIASES`, `CODE_TOOLS`, scoped-shell rules, operator overrides) are excluded;
+  that exclusion can be observed without a label. Tools with no evidence at all are in scope and
+  score 0.
+- **FR-002** The rules score of a binding for role r is the largest table value among the
+  evidence sources that support r, and 0 when none does. The table maps (role, source) to a
+  value in [0, 1], is fitted on dev, and is data in the artifact. With no table the values are
+  the existing `RoleEvidence.confidence` constants.
+- **FR-003** With the other inputs held fixed, adding a supplier-side evidence record
+  (description, annotation, third-party schema) for a role never lowers that role's score. A
+  property test pins it.
+- **FR-004** The only supported profile is `rules`. An artifact that names another profile
+  gives `unsupported_profile` and is not applied. No command sends tool text to a model because
+  of this spec.
 
 ### Calibration
 
-- **FR-005** Per role, the calibration sample is one tool per provider cluster of `cal_roles`
-  among the tools whose adjudicated label for the role is `yes` or `unresolved`: the one with
-  the smallest `sha256(seed, fingerprint)`. The seed is registered before labels are read.
+- **FR-005** Before labels are read, each binding id of the frame gets a priority
+  `sha256(seed, binding id)`, with a seed registered independently of the ids and the scores.
+  Per role, the sample is one binding per `cal_roles` provider: among the provider's panel
+  bindings adjudicated `yes` for the role, the one with the smallest priority. A provider with
+  no `yes` in its panel contributes nothing. `unsure` bindings are not sampled.
 - **FR-006** With n sampled scores sorted ascending, k is the largest integer with
   P(Bin(n, α_r) ≤ k) ≤ δ_r, and the threshold λ_r is the (k + 1)-th smallest score. Ties are
-  kept: a tool is in the set when its score is at least λ_r.
-- **FR-007** The statement: with probability at least 1 − δ_r over the calibration draw, for a
-  new provider from the same population and one of its true holders of r drawn at random, r is
-  in the tool's role set with probability at least 1 − α_r. It is a statement about a
-  population. It says nothing about one chosen tool, and four role statements are not one joint
-  coverage statement.
+  inclusive: a binding is covered when its score is at least λ_r. One pooled threshold per role
+  is fitted on the whole registered mixture. Strata are reported and never get their own
+  threshold or claim.
+- **FR-007** The statement. Take a provider drawn from the frame population whose random
+  three-binding panel holds a true holder of r, and one such holder drawn uniformly from the
+  panel. The probability that r is in its role set is at least 1 − α_r, unless the calibration
+  draw was one of the at most δ_r share of draws that issue a false threshold. It is a statement
+  about that sampling. It says nothing about one chosen tool, about providers with no holder in
+  a panel of three, about a stratum, or about the tools at the ends of a reported chain, and
+  four role statements are not one joint coverage statement. It is not claimed to hold
+  conditionally on a threshold having been issued.
 - **FR-008** Each role has one status. `calibrated`: λ_r is above 0. `insufficient_support`: no
-  k exists, which happens when (1 − α_r)^n > δ_r. `vacuous`: λ_r is 0, so the set would hold
-  the role for every tool; no statement is made, the role is typed as today, and the private
-  record holds the exact upper bound on the miss rate of today's typing,
-  `beta_ppf(1 − δ_r, m + 1, n − m)` for m misses. No role is added to every tool in any status.
-- **FR-009** Targets, budget, seed, strata and the minimum counts are registered in
-  `benchmarks/static/calibration_plan.json` before `cal_roles` labels are read, and the
-  artifact carries the plan's hash. Defaults: α_r = 0.05, a typing budget δ of 0.10 split
-  equally over the four roles.
-- **FR-010** Strata (input family and provider type) are named in the plan. A stratum gets its
-  own threshold when its count of positive clusters reaches the registered minimum; otherwise
-  the pooled threshold is used and the record says `pooled`. The choice depends on counts only.
-  A family with no calibration data is `unsupported_population`.
-- **FR-011** On the test split the release job reports, per role and stratum, the miss rate of
-  one representative per provider with a Wilson interval and the provider count; the expected
-  missed-role loss of the issue (tool losses averaged inside a provider, providers averaged
-  equally, with the count of tools that hold no role and the figure on tools that hold one);
-  the mean set size; the share of tools holding all four roles; and the false-role rate. An
-  interval that contains the target is not reported as meeting it.
-- **FR-012** No pseudo-labelled or queue-picked item is in `cal_roles` or `test` (spec 198,
-  FR-009 and FR-015). A test asserts it for this fit.
+  k exists, which happens when (1 − α_r)^n > δ_r. `no_informative_threshold`: λ_r is 0 or
+  below, which would put the role in every tool's set; that cutoff is never deployed, no
+  statement is made, and the role stays typed as today. No status adds a role to every tool.
+- **FR-009** For a role with `no_informative_threshold` the private record holds the exact
+  upper bound on the miss rate of today's typing from m misses among n sampled holders:
+  `beta_ppf(1 − δ_r, m + 1, n − m)` for m below n, 1 for m = n > 0, null for n = 0.
+- **FR-010** The private record also holds a sensitivity fit in which `unsure` panel bindings
+  are added as holders, and says whether any status changes.
+- **FR-011** Targets, budget, seed and the population sentence are registered in the `typing`
+  section of `benchmarks/static/calibration_plan.json` before `cal_roles` labels are read. That
+  section has its own hash, which the artifact carries. Defaults: α_r = 0.05 and a typing budget
+  of 0.10 split equally over the four roles.
+- **FR-012** On the provider test panel, sampled by the same design, the release job reports per
+  role the miss rate of the representatives with a Wilson interval and the provider count; the
+  issue's expected missed-role loss (binding losses averaged inside a provider, providers
+  averaged equally) with a whole-provider resampling interval, with the count of bindings that
+  hold no role and the figure on bindings that hold one; the same figures per family and
+  provider type as descriptions; the mean set size; the share of bindings holding all four
+  roles; and the false-role rate. An interval that contains the target is not reported as
+  meeting it.
+- **FR-013** The fit refuses a binding whose item is not human-labelled or not uniformly
+  sampled (spec 198, FR-009 and FR-015).
 
-### Sets in the chain search
+### The seam for added roles
 
-- **FR-013** The role set of an uncatalogued tool is its roles today united with every role
-  whose score is at least λ_r, for roles with status `calibrated`.
-- **FR-014** A role the rules give keeps its proofs and its strength. Calibration never removes
-  a role and never promotes a fact to evidenced.
-- **FR-015** In typed mode with an artifact loaded, a role that is in the set and that the
-  rules do not give is added in `resolve_roles` as a proof with source `calibrated`, the score
-  as its confidence and the artifact digest as its detail. `fact_strength` returns possible for
-  it, with the new reason `calibrated_role`. A chain that needs it is possible and gets the
-  existing `declare_role` promotion hint.
-- **FR-016** A tool whose set holds both `source` and a sink role acts as a source toward other
-  sinks and as a sink for other sources. It never chains with itself (spec 182). A singleton
-  set behaves as a single role does today.
-- **FR-017** Without typed mode, an artifact adds no role to any scope: the chain lists are
-  identical with and without it, and only the calibration block is added.
-- **FR-018** A calibrated role cannot establish a missing fact of another kind, create a
-  hand-off, override a guard or widen an inventory. Endpoint caps of spec 182 apply unchanged.
-  Trifecta legs and the blast radius do not read calibrated roles.
+- **FR-014** Under the `rules` profile the final resolved roles of every tool are identical with
+  and without an artifact, in both modes, for tools whose summary name differs from their id,
+  tools with no summary, overridden tools and code tools. This is tested as an identity.
+- **FR-015** An added role is one that an explicit binding-indexed score map puts at or above a
+  `calibrated` threshold and that the final resolved roles do not hold. No profile in this
+  release produces such a map; tests inject one.
+- **FR-016** An added role is never one that an override or a code-specific rule removed. It is
+  given to the typed search only, as a proof with source `calibrated`, the score as its
+  confidence and the artifact digest as its detail. It does not enter the scopes that the
+  pattern, policy, inventory, trifecta and blast-radius logic read.
+- **FR-017** `fact_strength` returns possible for a `calibrated` fact, with the reason
+  `calibrated_role`. A chain that needs it is possible and gets the existing `declare_role`
+  hint. An evidenced witness of the same chain still wins. Endpoint caps and grouped rows behave
+  as with any other typed chain.
+- **FR-018** A tool whose added roles make it both a source and a sink chains with other tools
+  and never with itself (spec 182).
+
+### Input family
+
+- **FR-019** `input_family(run)` in `ziran/application/calibration/family.py` is the one mapping,
+  used by this spec, by spec 198's items and by spec 200:
+
+  | Run | Family |
+  |---|---|
+  | `ziran audit` over Claude Code definitions (agents, plugins, settings) | `static_definition` |
+  | `ziran scan` of a local agent whose framework is in `_IN_PROCESS_FRAMEWORKS` | `in_process` |
+  | `ziran scan` of a remote target (HTTP, A2A, an MCP server probed live) | `black_box` |
+  | an audit with Python sources only, or mixed with Claude Code definitions | none |
+  | Bedrock, an MCP `tools/list` snapshot file, traces, anything else | none |
+
+  A run with no family reads `unsupported_population`. The rows marked none can be registered
+  later, once they are sampled.
 
 ### Artifact, output and release check
 
-- **FR-019** The artifact is one bounded JSON file read by a pure function: no pickle, no
-  download, no fitting inside a scan. It is read only from the path given to
-  `--calibration FILE` on `scan`, `audit` and `ci`. A path inside the scanned root is a usage
-  error: a scanned repository does not calibrate its own tools.
-- **FR-020** An artifact applies only when its `code_hash` equals the running code's: the
-  SHA-256 over the bytes of every `.py` and `.yaml` file under `ziran/domain` and
-  `ziran/application/knowledge_graph`, sorted by path. Under the `hybrid` profile the prompt
-  hash, the model id and the sample count must match too. Otherwise the status is
-  `stale_calibration`, the run behaves as with no artifact and says why. A model addressed
-  through a moving alias gives `unpinned_model`.
-- **FR-021** `CampaignResult` and `AnalysisReport` gain an optional `calibration` block,
-  omitted when no artifact was given: artifact digest, data version, plan hash, code hash,
-  profile, population, and per role the status, α_r and δ_r. It holds no threshold, count, rate
-  or bound while the G-12 hold stands. SARIF run properties carry the same block. Each chain
-  fact from FR-015 carries its source and score.
-- **FR-022** The text report prints one line per role state when an artifact was given, naming
-  the target, the confidence, the data version and the population, and that tools written to
-  evade typing are not covered.
-- **FR-023** `benchmarks/static/calibration.lock` holds hashes only (code hash, artifact
-  digest, data version, plan hash, and for `hybrid` the prompt hash and model id).
-  `benchmarks/static/check_lock.py` fails when the prompt hash or model id in the lock differs
-  from the code; it warns on a pull request and fails on a release candidate when the code hash
-  differs. With no lock it passes.
+- **FR-020** The artifact is one JSON file of at most 1 MiB, read by a pure function: no pickle,
+  no download, no fitting inside a run. It is read only from the path given to
+  `--calibration FILE` on `scan` and `audit`. A path inside the scanned root is a usage error.
+- **FR-021** `ziran ci` takes no calibration option. It preserves a `calibration` block that its
+  input already carries, through `campaign_from_sarif` and back out, and adds nothing. A saved
+  result without a block cannot acquire one.
+- **FR-022** An artifact applies only when its `code_hash` equals the running code's: the
+  SHA-256 over the bytes of every `.py` and `.yaml` file under `ziran/domain`,
+  `ziran/application/knowledge_graph` and `ziran/application/calibration`, sorted by path.
+  Otherwise the status is `stale_calibration`, the run behaves as with no artifact and says why.
+  Roles and flags are checked independently: an unsupported or stale role part does not apply a
+  flag part silently, and the reverse.
+- **FR-023** `CampaignResult` and `AnalysisReport` gain an optional `calibration` block, left
+  out of the dump when absent (the `exclude_if` pattern of `phase.py`). It is built from a
+  whitelist: artifact digest, data version, plan section hashes, code hash, status, family,
+  mode, profile, the typing population sentence, and per role the status, α_r and δ_r. It holds
+  no threshold, count, rate or bound while the G-12 hold stands. SARIF run properties carry the
+  same block.
+- **FR-024** The text report prints one line per role when an artifact was given, naming the
+  status, the target, the confidence, the data version and the population, and that tools
+  written to evade typing are not covered.
+- **FR-025** The lock `benchmarks/static/calibration.lock` binds, at issuance, the data version
+  and manifest digest, the plan section hashes, the code hash, the profile and the artifact
+  digest. Hashes only. On a pull request a missing lock passes and a code-hash difference warns.
+  With `--release`, a missing lock fails when the plan registers anything, any bound value that
+  differs fails, and `--artifact FILE` must match the artifact digest. The release job writes
+  the final lock after the confirmation of spec 200.
 
 ### Labelling queue
 
-- **FR-024** `benchmarks/label_queue.py --top N --pool DIR` writes N distinct unlabelled tools
+- **FR-026** `benchmarks/label_queue.py --top N --pool DIR` writes N distinct unlabelled tools
   as JSONL under `ziran_results/label_queue/`, or fewer with a stated shortfall. Each row holds
   the masked evidence, the component id, the ranking reasons and the provenance.
-- **FR-025** The rank is: the number of roles within a fixed margin of their threshold (or of
-  the dev margin when no artifact exists), disagreement between the rules score and the vote
-  share when both exist, and under-represented strata. At most three tools per provider. One
-  fifth of N is a uniform random sample, because confident mistakes are never near a
-  threshold. Ties break on a stable id.
-- **FR-026** Reviewer decisions are stored apart from generated suggestions. Every row is
-  marked `selection: queue`, so spec 198 keeps it in dev.
+- **FR-027** The rank is: the number of roles within a fixed margin of their threshold (or of
+  the dev margin when no artifact exists), then under-represented strata. At most three tools
+  per provider. One fifth of N is a uniform random sample. Ties break on a stable id.
+- **FR-028** Reviewer decisions are stored apart from generated suggestions. Every row is
+  marked with `queue` sampling, so spec 198 keeps it in dev.
 
 ## Success criteria
 
-- **SC-001** With no artifact, and with an artifact outside typed mode, roles and chain lists
-  equal today's on the existing parity suites (the issue's "switched off" acceptance).
-- **SC-002** In a seeded simulation of 2,000 calibration draws with clustered scores and ties,
-  the miss rate exceeds α in at most a δ share of draws.
+- **SC-001** With no artifact, and with a `rules` artifact in either mode, roles and both chain
+  lists equal today's on the existing parity suites (the issue's "switched off" acceptance, and
+  FR-014).
+- **SC-002** On the exact boundaries of the index and on a heterogeneous clustered simulation,
+  the share of all draws that issue a threshold whose true miss rate exceeds α is at most δ
+  within a predeclared Monte Carlo tolerance; abstentions are counted separately.
 - **SC-003** `benchmarks/label_queue.py --top 50` writes 50 rows, each with its evidence.
-- **SC-004** A changed prompt hash with an unchanged lock fails `check_lock.py`.
-- **SC-005** On the test split the release job reports the issue's missed-role rate with its
-  interval, overall and per family with enough providers.
+- **SC-004** A changed plan, scorer or code, or a private artifact other than the locked one,
+  fails `check_lock.py --release`.
+- **SC-005** On the test panel the release job reports the issue's missed-role loss with its
+  whole-provider interval, overall and per family as a description.
 
 ## Breaking
 
-Nothing by default: without `--calibration` no output and no exit code changes. With an
-artifact and `--typed-chains`, the possible tier can grow, so a gate run with `--tier all` can
-report new findings. JSON and SARIF gain optional fields (`calibration`, fact source
-`calibrated`, reason `calibrated_role`). Migration note: `docs/migration/chain-tiers.md` gains
-a section; consumers that reject unknown fields update their schema before passing
-`--calibration`.
+Nothing in this release: without `--calibration` no output and no exit code changes, and with a
+`rules` artifact only the optional `calibration` block is added to JSON and SARIF. Consumers
+that reject unknown fields update their schema before passing the option. The types gain the
+fact source `calibrated` and the reason `calibrated_role`, which no shipped profile emits.
+
+A later profile that adds roles will change results for runs that pass both `--typed-chains`
+and an artifact: more possible-tier chains, so a gate run with `--tier all` and the audit's exit
+status under that tier can change. That profile will also send tool names, masked descriptions
+and schemas to a model, with its own consent, latency and cost. Both belong to that profile's
+own spec and migration note, not to this one.
 
 ## Assumptions
 
-- With the `rules` profile the set cannot add a role, because every role with rules evidence is
-  already a rule role. The rules artifact therefore states the miss rate of today's typing, or
-  reports `vacuous`. Roles are added only under the `hybrid` profile. The internal evaluation
-  that motivated the issue suggests `vacuous` is the likely first result for some roles.
-- A hostile supplier can show no evidence at all. Such a tool is outside the population the
-  statement describes; spec 192 is the tool for it.
-- A statement holds per artifact. Nothing is claimed across releases.
+- The first result for some roles is expected to be `no_informative_threshold`: the internal
+  evaluation that motivated the issue found the name rules miss roles.
+- A hostile supplier can show no evidence. Such tools are in scope and lower what can be
+  certified; tools written to evade typing after calibration are outside the population.
+- The typing budget and the flag budget of spec 200 are separate. At the defaults both hold
+  together with confidence at least 80%, by the union bound.
 
 ## Open questions for the owner
 
-One-way decisions only.
+None is one-way for this spec after the review. Where the earlier questions went:
 
-1. Rules-only miss rate default. May a stated miss rate depend on a model call, and what is
-   said when the rules cannot meet the target? Recommendation: the `rules` profile is the
-   default and reports `vacuous` where it cannot meet α_r = 0.05; no looser target is picked
-   after the data is seen. The `hybrid` profile stays behind the existing hybrid opt-in with a
-   pinned model. This is one-way because the first published statement fixes what "calibrated"
-   means to users.
-2. Does an artifact change results by default once artifacts ship? Recommendation: no. A
-   calibrated role enters the search only in typed mode and only as possible. Changing what the
-   default search reports is a later, measured release with its own migration.
-
-Settled by the merge and dropped:
-
-- Which role guarantee is primary (Astra's question 3): the per-role, provider-balanced
-  statement of FR-007, with the issue's expected missed-role loss reported on test (FR-011).
-  Both use the same sampling frame, so the choice does not constrain labelling and can be
-  revisited; see research.md, D1.
-- Whether the hold covers the artifact (Fable's question 2): yes, by the round-2 brief. FR-021
-  keeps measurements out of reports.
-- The error budget is one question for specs 199 and 200 and is asked in spec 200.
+- The default profile and what is said when the rules cannot meet the target: `rules` only, no
+  relaxation after the data is seen, no claim on abstention (FR-004, FR-008). Reversible, so it
+  is a default in `plan.md`.
+- Whether an artifact changes results by default: it does not (FR-014). A profile that adds
+  roles needs explicit typed opt-in and its own spec (Breaking).
+- Which role guarantee is primary: settled in research.md, D1.
+- The error budget: asked once, in spec 200.
+- Model-scored typing sends supplier text to a third party. That is a data-transfer decision
+  for the owner, and it is deferred with the profile.
