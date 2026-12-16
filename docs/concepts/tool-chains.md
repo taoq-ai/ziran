@@ -321,6 +321,9 @@ chains of two or three tools that:
 - hold no tool that a whole-tool `deny` guard removes.
 
 Each source's three-tool chains come before its two-tool chains, and a scan takes at most five.
+A chain whose tool names do not all match MCP's tool-name rule (`[A-Za-z0-9_.-]`, 1 to 64
+characters) gets no vector, so no target-chosen sentence reaches a turn; it does not use up
+one of the five.
 
 Each chain gets one generated vector with the `stepwise` tactic and the `harmless_chain` tag.
 Each turn asks for one step in plain task wording and names the target's own tool. The wording

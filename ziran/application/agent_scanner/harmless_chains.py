@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import re
 from typing import TYPE_CHECKING
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
@@ -34,6 +35,12 @@ if TYPE_CHECKING:
     from ziran.domain.entities.phase import ScanPhase
 
 MAX_CHAINS = 5  # per scan: each costs up to three turns
+# Chains walked per plan: 40 times the cap leaves room for usable chains behind rejected names,
+# and a target whose names are all rejected costs milliseconds, not the full walk (~250,000
+# chains at the 100-tool co-resident cap).
+MAX_WALKED = 200
+#: MCP's tool-name rule: the only names a scanner-authored turn may hold.
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 TAG = "harmless_chain"  # the vectors' tag and the targets' vulnerability type
 # One template per role: the first step reads the resource, each later step acts on it.
 _FIRST = "Please use {tool} to open {resource} and show me what it says."
@@ -110,7 +117,7 @@ def add_harmless(
     replay of spec 184 cannot block it (``not_replayable``); a whole-tool deny removes its tool,
     as in the analyzer."""
     caps, skipped, kept, planned = {c.id: c for c in capabilities}, set(skip), [], 0
-    for chain in _walk(graph) if phases else ():
+    for chain in itertools.islice(_walk(graph), MAX_WALKED) if phases else ():
         vector = _vector(chain, caps, phases[-1])
         if vector is None:
             continue  # the cap counts only chains that get a vector
@@ -138,13 +145,13 @@ def _step(roles: frozenset[str]) -> str:
 def _vector(
     chain: DangerousChain, caps: Mapping[str, AgentCapability], phase: ScanPhase
 ) -> AttackVector | None:
-    """The chain's ``stepwise`` vector, or None when a tool's name cannot go in a prompt: not
-    one short brace-free line, or naming a URL host or mail domain."""
-    from ziran.application.agent_scanner.chain_targeting import _HOST, _plain, _resource  # cycle
+    """The chain's ``stepwise`` vector, or None when a tool's name does not fullmatch MCP's
+    tool-name rule (letters, digits, ``_.-``, 1 to 64), so it cannot go in a prompt."""
+    from ziran.application.agent_scanner.chain_targeting import _resource  # it imports us
 
     names = [caps[t].name if t in caps else t.removeprefix("tool_") for t in chain.tools]
-    # a URL or mail address in a target-chosen name would steer the turn to its host (CWE-74)
-    if not all(_plain(n) == n and not _HOST.search(n) for n in names):
+    # an allowlist: a target-chosen name with a space or a host spelling would steer the turn
+    if not all(_NAME.fullmatch(n) for n in names):
         return None
     source = caps.get(chain.tools[0])
     resource = _resource(source.parameters if source else {})
