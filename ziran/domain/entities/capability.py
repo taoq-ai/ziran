@@ -20,6 +20,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     field_validator,
+    model_serializer,
 )
 
 from ziran.domain.entities.attack_profile import AttackerBudget
@@ -241,6 +242,18 @@ class ReplayOutcome(BaseModel):
     observations: list[HopObservation] = []
     snapshot: str | None = None
     stale: bool = False
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: Any) -> Any:
+        # a scan can hold thousands of outcomes in three places: fields at their default are
+        # left out and read back as the default
+        data = handler(self)
+        fields = type(self).model_fields
+        return {
+            k: v
+            for k, v in data.items()
+            if k in ("schema_version", "status") or v != fields[k].default
+        }
 
 
 class DangerousChain(BaseModel):

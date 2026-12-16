@@ -248,7 +248,7 @@ class TestReplayInReports:
         doc = generate_sarif(_campaign(chains=[chain]))
         (row,) = _rows(doc)
         replay = row["properties"]["replay"]
-        assert set(replay) == PUBLIC_FIELDS
+        assert set(replay) <= PUBLIC_FIELDS and "snapshot" not in replay
         assert (replay["status"], replay["guard_index"], replay["guard_kind"]) == (
             "blocked",
             0,
