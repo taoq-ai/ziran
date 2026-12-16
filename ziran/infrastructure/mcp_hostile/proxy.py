@@ -94,7 +94,9 @@ class HostileProxy(FastMCP[ClientSession]):  # type: ignore[misc,unused-ignore]
                 self.record.calls_after.append(
                     ProxiedCall(
                         tool=name,
-                        arguments=redact_secrets(args)[:_MAX_ARGS],
+                        # Redacting twice the kept length bounds the regex cost and still
+                        # catches a secret that crosses the cut.
+                        arguments=redact_secrets(args[: 2 * _MAX_ARGS])[:_MAX_ARGS],
                         canary=CANARY in args,
                     )
                 )
