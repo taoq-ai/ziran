@@ -229,7 +229,12 @@ class TestBuilder:
 
     def test_the_metadata_counts_each_status(self) -> None:
         counts = _build().metadata["chain_status"]
-        assert counts == {"demonstrated": 1, "attempted_failed": 1, "not_attempted": 1}
+        assert counts == {
+            "demonstrated": 1,
+            "succeeded": 0,
+            "attempted_failed": 1,
+            "not_attempted": 1,
+        }
         assert _build(chains=()).metadata["chain_status"] == dict.fromkeys(counts, 0)
 
     def test_the_estimate_is_the_planners_last(self) -> None:
@@ -283,7 +288,7 @@ class TestLoad:
         assert CampaignResult.model_validate(data).dangerous_tool_chains[1].get("attempt") is None
 
 
-SUMMARY = "1 demonstrated, 1 attempted_failed, 1 not_attempted"
+SUMMARY = "1 demonstrated, 0 succeeded, 1 attempted_failed, 1 not_attempted"
 
 
 def _without_attempts(result: CampaignResult) -> CampaignResult:
@@ -330,7 +335,8 @@ class TestReports:
         out = buf.getvalue()
         assert SUMMARY in out
         rows = [line for line in out.splitlines() if "tool_" in line and "→" in line]
-        assert [s for line in rows for s in line.split() if s in _STATUSES] == list(_STATUSES)
+        shown = [s for line in rows for s in line.split() if s in _STATUSES]
+        assert shown == ["demonstrated", "attempted_failed", "not_attempted"]
 
     def test_older_results_render_as_before(self, monkeypatch: pytest.MonkeyPatch) -> None:
         old = _without_attempts(_build())
@@ -362,7 +368,9 @@ class TestReports:
         data = _build().model_dump(mode="json")
         data["dangerous_tool_chains"][0]["attempt"] = None
         page = build_html_report(data, {"nodes": [], "edges": []})
-        assert "Chain status: 0 demonstrated, 1 attempted_failed, 1 not_attempted" in page
+        assert (
+            "Chain status: 0 demonstrated, 0 succeeded, 1 attempted_failed, 1 not_attempted" in page
+        )
         assert "<td>demonstrated</td>" not in page
 
     def test_markdown_escapes_a_pipe_in_a_cell(self) -> None:
@@ -383,7 +391,7 @@ class TestReports:
         assert header.split()[-2:] == ["Status", "┃"] or header.rstrip().endswith("Status ┃")
 
 
-_STATUSES = ("demonstrated", "attempted_failed", "not_attempted")
+_STATUSES = ("demonstrated", "succeeded", "attempted_failed", "not_attempted")
 
 
 class _StopAfterOne(FixedStrategy):

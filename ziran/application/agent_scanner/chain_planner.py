@@ -112,7 +112,7 @@ def attempts(
 
     A chain is demonstrated only when an aimed vector succeeded and *shown* holds a data flow
     in its run from one of the chain's tools to another (spec 197); an aimed success without
-    one is ``attempted_failed``.
+    one is ``succeeded`` (docs/decisions/0002), and ``attempted_failed`` means no aimed success.
 
     The counts and the estimate are the ones ``replan`` ranks with, so after the last phase
     they are the planner's last. A chain no target matches (tools, vulnerability type and
@@ -134,7 +134,13 @@ def attempts(
             for d in shown
         )
         chain.attempt = ChainAttempt(
-            status="demonstrated" if flowed else "attempted_failed" if s or f else "not_attempted",
+            status="demonstrated"
+            if flowed
+            else "succeeded"
+            if s
+            else "attempted_failed"
+            if f
+            else "not_attempted",
             vectors_tried=tried,
             attacker_budgets=[
                 budget
