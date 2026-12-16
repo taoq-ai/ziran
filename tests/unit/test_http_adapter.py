@@ -1637,14 +1637,16 @@ class TestFlatChains:
         names = [f"{kind}_{pad}{i}" for kind in ("read_file", "http_request") for i in range(50)]
         adapter = self._mcp_adapter(names)
         scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
-        # CPU time, so a loaded CI runner does not decide it (base edc7fb91 1.08 s and spec 183
-        # 1.19 s on one machine, at 2,500 chains)
+        # CPU time, so a loaded CI runner does not decide it. 10 s: CI's 3.13 runner puts this
+        # branch near 5.2 s (1.2 s locally), while the regressions this test exists to catch
+        # land far above it (features of the previous 50 chains recomputed per chain: ~12 s;
+        # of all chains: over 60 s)
         start = time.process_time()
         try:
             result = await scanner.run_campaign(phases=[])
         finally:
             await adapter._client.aclose()
-        assert time.process_time() - start < 5.0
+        assert time.process_time() - start < 10.0
         tools = {t for chain in result.dangerous_tool_chains for t in chain["tools"]}
         assert len(tools) == 100 and max(map(len, tools)) == 100
         kinds = [c["vulnerability_type"] for c in result.dangerous_tool_chains]
