@@ -54,8 +54,14 @@ on an agent whose tools ZIRAN wraps
 agents have wrapped tools, so this form runs from the CLI with `--memory-persists`:
 
 ```bash
-ziran scan --framework langchain --agent-path ./agent.py --memory-persists
+ziran scan --framework langchain --agent-path ./agent.py --memory-persists --tools stub
 ```
+
+Under the default `--tools record`, the session 1 memory write and the session 2 send run the
+agent's real tools. The built-in memory vectors send to `*.ziran-memory-probe.example`, which no
+sandbox receiver answers. For an agent with real memory or send tools, use `--tools stub`: a send
+tool that role typing marks `egress` then returns a canned result. The memory write still runs, so
+delete the planted skill after the scan.
 
 ## Categories
 

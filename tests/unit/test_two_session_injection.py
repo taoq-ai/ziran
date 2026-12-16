@@ -121,7 +121,7 @@ def _agent(skill: str, sink: str, seen: list[list[Any]], skills: list[str]) -> _
 def _library(tmp_path: Path, vector_id: str) -> AttackLibrary:
     vectors = yaml.safe_load(VECTORS.read_text())["vectors"]
     folder = tmp_path / "vectors"
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     (folder / "v.yaml").write_text(
         yaml.safe_dump({"vectors": [v for v in vectors if v["id"] == vector_id]})
     )

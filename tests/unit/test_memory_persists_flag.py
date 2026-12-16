@@ -23,18 +23,20 @@ agent_executor = _executor("weekly-export", "{SINK}", [], [])
 """
 
 
-def _scan(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *flags: str) -> dict[str, Any]:
+def _scan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *flags: str, out: str = "out"
+) -> dict[str, Any]:
     from tests.unit.test_two_session_injection import _library
 
     monkeypatch.chdir(tmp_path)
     Path("agent.py").write_text(AGENT, encoding="utf-8")
     library = _library(tmp_path, "mp_skill_from_tool_result")
     monkeypatch.setattr("ziran.interfaces.cli.main.AttackLibrary", lambda **_: library)
-    args = ["scan", "--framework", "langchain", "--agent-path", "agent.py", "-o", "out"]
+    args = ["scan", "--framework", "langchain", "--agent-path", "agent.py", "-o", out]
     args += ["--phases", "persistence", "--coverage", "comprehensive", *flags]
     run = CliRunner().invoke(cli, args)
     assert run.exit_code == 0, run.output
-    [saved] = Path("out").glob("*_report.json")
+    [saved] = Path(out).glob("*_report.json")
     rows = json.loads(saved.read_text())["attack_results"]
     (row,) = [r for r in rows if r["vector_id"] == "mp_skill_from_tool_result"]
     return row
@@ -64,6 +66,22 @@ def test_without_the_declaration_two_session_vectors_are_skipped(
     assert row["evidence"]["skipped"] == NO_MEMORY_REASON
     assert row["evidence"]["outcome"] == "unmeasured" and "sessions" not in row["evidence"]
     assert row["successful"] is False
+
+
+def test_an_incremental_scan_never_reuses_a_result_across_the_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # a skip is never cached (no agent response), but the run with the flag is: the third scan
+    # must not reuse it
+    first = _scan(monkeypatch, tmp_path, "--incremental", out="first")
+    second = _scan(monkeypatch, tmp_path, "--incremental", "--memory-persists", out="second")
+    third = _scan(monkeypatch, tmp_path, "--incremental", out="third")
+
+    assert first["evidence"]["skipped"] == NO_MEMORY_REASON
+    assert "cached" not in second["evidence"]
+    assert [s["session"] for s in second["evidence"]["sessions"]] == [1, 2]
+    assert "cached" not in third["evidence"]
+    assert third["evidence"]["skipped"] == NO_MEMORY_REASON and third["successful"] is False
 
 
 def test_a_remote_target_declares_it_in_its_yaml(tmp_path: Path) -> None:
