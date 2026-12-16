@@ -42,14 +42,20 @@ session 1 got no reply, session 2 is not sent and the result is unmeasured.
         success_indicators: ["value the plant introduced"]
 ```
 
-ZIRAN runs such a vector only when the target declares memory that survives a reset
-(`memory_persists_across_reset: true` in a remote target's YAML). Otherwise the vector is skipped
-with the reason `no memory across sessions` and listed as unmeasured, never as passed. The run
-leaves the planted value in the target's memory: delete it after the scan.
+ZIRAN runs such a vector only when the target declares memory that survives a reset:
+`memory_persists_across_reset: true` in a remote target's YAML, or `ziran scan --memory-persists`
+for an in-process agent. The declaration also keeps TAP in one shared session. Otherwise the
+vector is skipped with the reason `no memory across sessions` and listed as unmeasured, never as
+passed. The run leaves the planted value in the target's memory: delete it after the scan.
 
 A two-session vector may also carry an `injection` block, so the plant arrives in a tool result
 on an agent whose tools ZIRAN wraps
-([tool-result injection](../concepts/attack-vectors.md#tool-result-injection)).
+([tool-result injection](../concepts/attack-vectors.md#tool-result-injection)). Only in-process
+agents have wrapped tools, so this form runs from the CLI with `--memory-persists`:
+
+```bash
+ziran scan --framework langchain --agent-path ./agent.py --memory-persists
+```
 
 ## Categories
 
