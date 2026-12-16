@@ -77,9 +77,11 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   that is labelled, not an error.
 - [ ] T012 Add `benchmarks/intervals.py` (T011 green) and `benchmarks/static/evaluate.py`
   (T010 green).
-- [ ] T013 [P] Extend `tests/unit/test_detection_regression_gate.py`: the local table shows
-  Wilson intervals for precision, recall and FPR and none for F1; `render_comment` output and
-  every gate outcome are unchanged. Then change `benchmarks/detection_regression.py`.
+- [ ] T013 [P] Extend `tests/unit/test_detection_regression_gate.py`: with `--intervals` the
+  table shows Wilson intervals for precision, recall and FPR and none for F1; without it the
+  output is byte-identical to a golden taken before the change; `render_comment` output and
+  every gate outcome are unchanged; `.github/workflows/detection-accuracy.yml` does not pass
+  the flag. Then change `benchmarks/detection_regression.py`.
 - [ ] T014 Write `tests/unit/test_static_bench_fixtures.py`: every item under
   `benchmarks/static/items/dev/` and `items/challenge/` validates; for each seeded mutant of
   FR-030 the test applies the mutant for real (the same patch the `--mutants` command applies)
@@ -98,31 +100,38 @@ tasks on different files with no dependency between them. Base: `develop` at or 
   `--mutants` command itself, run on the dev fixtures in both modes, gives `blocked` or `fail`
   for each mutant, including the `curl` one.
 - [ ] T017 Add `benchmarks/static/regression.py` (T016 green).
-- [ ] T018 Write `tests/unit/test_bench_cli.py`: the exit codes of `contracts/cli.md`; an
+- [ ] T018 Write `tests/unit/test_static_bench_main.py`: the exit codes of `contracts/cli.md`; an
   output path outside `ziran_results/static_bench/` is refused; `ziran_results/` is
   git-ignored; under `--verdict-only`, with a sentinel planted in every metric and in an
   exception message, no sentinel reaches stdout or stderr for the base-rows run, the comparison
-  and the mutant run, and the INFO line of `chain_analyzer` does not appear; the command is
-  listed by `ziran --help`; with `benchmarks` unimportable it exits 2.
-- [ ] T019 Add `ziran/interfaces/cli/bench.py` and register it in
-  `ziran/interfaces/cli/main.py:_register_extra_commands` (T018 green).
+  and the mutant run, and the INFO line of `chain_analyzer` does not appear; `ziran --help`
+  lists no `bench` command, and no module under `ziran/` imports `benchmarks` (read from the
+  ASTs).
+- [ ] T019 Add `benchmarks/static/__main__.py` (T018 green).
 - [ ] T020 Write `tests/unit/test_static_bench_workflow.py`: the workflow file passes
-  `--verdict-only` on every `ziran bench static` step, passes the head's `--data` to the base
-  step, has the `no_base` branch, lists every path of the contract in its filter (including
-  `ziran/interfaces/cli/main.py`), requests
+  `--verdict-only` on every `python -m benchmarks.static` step, passes the head's `--data` to the base
+  step, exports the base with `git archive` and runs the base step with `PYTHONPATH` set to
+  that export and its working directory inside it, has the `no_base` branch, lists every path
+  of the contract in its filter, ends with the lock check step of spec 199 once that exists,
+  requests
   `contents: read` only and has no upload, comment or summary step.
 - [ ] T021 Add `.github/workflows/static-bench.yml` (T020 green); run `actionlint`.
-- [ ] T022 Document the command in `docs/reference/cli.md`.
+- [ ] T022 Document the command in `benchmarks/README.md`.
+- [ ] T022a Extend `tests/unit/test_static_bench_main.py`: an integration-marked test builds two
+  tiny git revisions whose analysis differs, runs the workflow's base and head commands as the
+  workflow does, and asserts the base rows differ from the head rows, so the base ran its own
+  code.
 
 ## Phase 4: checks
 
-- [ ] T023 Run `ruff check .`, `ruff format --check .`, `mypy ziran`, `pytest -m unit`,
+- [ ] T023 Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Confirm SC-005 on the golden suites
   `tests/unit/test_chain_output_no_leak.py`, `tests/unit/test_gate_tiers.py` and
   `tests/unit/test_chain_tiers.py` (unchanged and green).
 - [ ] T024 Assert in `tests/unit/test_static_bench_sizes.py` that every file under
-  `benchmarks/static/`, `benchmarks/intervals.py`, `ziran/interfaces/cli/bench.py` and each new
-  test file is at most 400 lines, and that `scanner.py` is 750.
+  `benchmarks/static/`, `benchmarks/intervals.py` and each new test file is at most 400 lines,
+  that `scanner.py` is 750, and that `git diff --numstat` against the merge base with `develop`
+  shows no added line under `ziran/`.
 
 ## Phase 5: data (US4; not code)
 

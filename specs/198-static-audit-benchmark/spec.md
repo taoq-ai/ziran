@@ -19,7 +19,7 @@ response are in [research.md](research.md).
    public. The other labels are not in this repository (open question 1).
 4. One normalisation turns ziran's chains into scoring rows. The same rows are used for
    matching, for reporting and for the sampling of spec 200.
-5. `ziran bench static` scores a split per tier, input family and stratum and writes JSON under
+5. `python -m benchmarks.static` scores a split per tier, input family and stratum and writes JSON under
    the git-ignored `ziran_results/static_bench/`.
 6. A CI job compares each pull request with its base on the dev split and returns a verdict.
    While the G-12 hold stands, no rate, interval or error count reaches a log, a comment, an
@@ -49,7 +49,7 @@ This is the measurement specs 199 and 200 calibrate on. It changes nothing in th
 positive was lost, whether a benign dev item gained an evidenced chain, and whether the
 regression heuristic fired, without printing a rate.
 
-**US2, maintainer (P1).** I run `ziran bench static` locally and read precision, recall, false
+**US2, maintainer (P1).** I run `python -m benchmarks.static` locally and read precision, recall, false
 flags per 100 agents and the benign-agent flag rate, per tier, input family and stratum, each
 with its formula's denominators and an interval where one is defined.
 
@@ -163,7 +163,12 @@ private splits and returns one status. Every look at the test split is written t
   each frozen split manifest and of the linkage graph.
 - **FR-019** Pull requests are scored on dev only. A test component supports one confirmatory
   look per frozen experiment (code, role profile, flag level, target and sampling all frozen
-  first). The look is keyed in the ledger by the digest of the frozen pre-look artifact and the
+  first). What makes two issuances the same experiment is fixed here: the same data version,
+  the same plan, and the same scoring rows with the same flag levels on the test components.
+  Rows and levels are computed from the replay inputs alone, with no label read, and their
+  digest is stored with the look. A reissue after a code change that reproduces that digest
+  carries the earlier outcome over without a new look; one that changes it is a new experiment.
+  The look is keyed in the ledger by the digest of the frozen pre-look artifact and the
   set of components read, and the entry links that digest to the digest of the artifact issued
   after the look. A rerun with the same key returns the cached result without reading test
   data. Any other reuse of test components is
@@ -218,14 +223,19 @@ private splits and returns one status. Every look at the test split is written t
   (seeded, 10,000 draws) is shown for every pooled metric and for the count rate from 30
   components up; from 10 to 29 components the counts are printed with no interval; below 10 the
   cell is `inconclusive`.
-- **FR-026** `benchmarks/detection_regression.py` gains Wilson intervals for precision, recall
-  and FPR in its local table only. F1 has no binomial denominator and gets none. The rendered
-  PR comment and the gate do not change.
+- **FR-026** `benchmarks/detection_regression.py` gains an `--intervals` flag, off by default,
+  that adds Wilson intervals for precision, recall and FPR to its table. F1 has no binomial
+  denominator and gets none. Without the flag its output is byte-identical to today's, so the
+  public `detection-accuracy` workflow, which prints that table into its log, shows no interval;
+  the workflow does not pass the flag. The rendered PR comment and the gate do not change.
 
 ### Gate and CI
 
-- **FR-027** The comparison runs the base revision and the head revision in isolation, both
-  against the head's dev manifest and data root, validates the manifest digests and the row
+- **FR-027** The comparison runs the base revision and the head revision in isolation: the base
+  is exported with `git archive` into its own directory and run with `PYTHONPATH` set to it, as
+  `detection-accuracy.yml` does, so the base rows come from the base's own `ziran` and
+  `benchmarks` code and not from the head's installed package. Both run against the head's dev
+  manifest and data root, validates the manifest digests and the row
   schema of both, and refuses rows from another data version. When the base revision has no
   harness (the first pull request) the comparison is skipped and the head-only checks run:
   every dev and challenge item validates; no benign dev item has an evidenced row that is not
@@ -248,7 +258,9 @@ private splits and returns one status. Every look at the test split is written t
   the gate scores. The gate's predeclared cells cover default and typed mode, because some rules
   act only in the typed search. The job runs each mutant for real and requires `blocked` or
   `fail`; both count as caught. A label that the mutant should affect is not enough.
-- **FR-031** `ziran bench static` prints the table and writes JSON under
+- **FR-031** The harness is a repository script, `python -m benchmarks.static`, like the other
+  benchmarks. It is not a `ziran` subcommand: the wheel packages `ziran` only, and no `ziran`
+  module may import the unpackaged `benchmarks` tree. It prints the table and writes JSON under
   `ziran_results/static_bench/`; an output path outside it is refused. With `--verdict-only` it
   prints the verdict, the failure category and the ids of lost dev positives, raises the
   analysis loggers above INFO, and replaces exception text with the exception type. CI passes
@@ -257,8 +269,9 @@ private splits and returns one status. Every look at the test split is written t
   sentinel metrics and asserts that no sentinel reaches stdout, stderr or the job summary, on
   success and on an exception. A test asserts the output directory is git-ignored.
 - **FR-033** The public workflow always reports, and skips the gate when the diff touches no
-  analysis code, no dev item, no part of the harness, its CLI and the CLI registration in
-  `main.py`, `stats.py`, the calibration modules or the workflow itself. It uploads nothing and comments on nothing.
+  analysis code, no dev item, no part of the harness, `stats.py`, the calibration modules, the
+  plan or lock files, or the workflow itself. Its last step is the pull-request lock check of
+  spec 199, which warns and never fails on a plan, manifest or code difference. It uploads nothing and comments on nothing.
 - **FR-034** One private release job runs the steps of specs 198, 199 and 200 in a fixed
   order: validate the frozen inputs, fit roles, freeze, fit flags, freeze, the single look at
   the test split for all three, write the artifact and the lock, then verify the issued pair.
@@ -285,8 +298,10 @@ private splits and returns one status. Every look at the test split is written t
 
 ## Breaking
 
-Nothing for users. Contributors get one new required check. The local table of
-`benchmarks/detection_regression.py` gains interval columns; its PR comment does not.
+Nothing for users. Contributors get one new required check. `benchmarks/detection_regression.py`
+gains an opt-in `--intervals` flag; its default output and its PR comment do not change. The
+issue asks for a `ziran bench static` command; this spec delivers the same harness as
+`python -m benchmarks.static` (research.md, D18).
 
 ## Assumptions
 
@@ -295,6 +310,10 @@ Nothing for users. Contributors get one new required check. The local table of
   stage 1 is expected to end in `insufficient_support` for spec 200. `plan.md` sizes stage 2.
 - Anyone can reproduce the dev numbers locally. The hold concerns what the project publishes.
 - Labelling cost in `plan.md` is an estimate to be replaced after the pilot.
+- The test split supports one confirmatory look. Most releases change the code hash and are
+  reissued, but only a release that changes the rows or flag levels on the test components
+  needs a new look (FR-019). Each such release consumes reserve components; `plan.md` sizes the
+  reserve for two, and after that a cell reads `untested` until a new data version.
 
 ## Open questions for the owner
 
@@ -323,4 +342,4 @@ results become public (when the owner lifts G-12; FR-035).
 
 ### Session 2026-12-16
 
-The owner approved every recommended answer to the open questions below (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).
+The owner approved every recommended answer to the open questions above (taoq-ai/ziran#776). They are recorded in `docs/decisions/0003-precision-benchmark-ground-rules.md`: private labels in a private taoq-ai data repository; a real chain is reviewer-confirmed reachability; a funded pilot of 50 systems and 100 providers first; public items only from permissive, attributed sources; component-balanced precision as the guarantee; stage 2 sized for one cell at 90% with separate 0.10 budgets (80% simultaneous confidence).

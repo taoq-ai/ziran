@@ -1,9 +1,11 @@
-# Contract: `ziran bench static` and the two CI jobs
+# Contract: `python -m benchmarks.static` and the two CI jobs
+
+The harness is a repository script. It is not part of the installed `ziran` CLI.
 
 ## Command
 
 ```
-ziran bench static [--data DIR] [--split dev|challenge|cal_roles|cal_flags|test]
+python -m benchmarks.static [--data DIR] [--split dev|challenge|cal_roles|cal_flags|test]
                    [--compare ROWS.json] [--rows-out FILE] [--mutants] [--verdict-only]
 ```
 
@@ -22,7 +24,7 @@ ziran bench static [--data DIR] [--split dev|challenge|cal_roles|cal_flags|test]
 |---|---|
 | 0 | scored; or verdict `pass`, `inconclusive` or `no_base` |
 | 1 | verdict `blocked`, `fail` or `review`; or a mutant that was not caught |
-| 2 | usage error: unknown split, missing data, a digest or row-schema mismatch, rows from another data version, an output path outside the results tree, or `benchmarks` not importable |
+| 2 | usage error: unknown split, missing data, a digest or row-schema mismatch, rows from another data version, or an output path outside the results tree |
 
 The command is new. No existing command, flag or exit code changes.
 
@@ -31,16 +33,23 @@ The command is new. No existing command, flag or exit code changes.
 - Trigger: every pull request and push to `main` and `develop`. Always reports. Skips the gate
   when the diff touches none of `ziran/domain/`, `ziran/application/knowledge_graph/`,
   `ziran/application/static_analysis/`, `ziran/application/calibration/`,
-  `ziran/application/stats.py`, `ziran/interfaces/cli/bench.py`, `ziran/interfaces/cli/main.py`,
-  `benchmarks/static/`, `benchmarks/intervals.py`, `.github/workflows/static-bench.yml`.
+  `ziran/application/stats.py`, every other path the code hash of spec 199 covers,
+  `benchmarks/static/` (the plan and the lock included), `benchmarks/intervals.py`,
+  `.github/workflows/static-bench.yml`.
 - Steps:
-  1. Check out the base revision in a second worktree.
-  2. If the base has no `ziran bench static`, set `no_base` and skip step 3.
-  3. In the base worktree: `ziran bench static --data <head>/benchmarks/static --rows-out … --verdict-only`.
-  4. On the head: `ziran bench static --compare … --verdict-only`. Under `no_base` it runs
+  1. Export the base revision with `git archive` into its own directory.
+  2. If the base has no `benchmarks/static/__main__.py`, set `no_base` and skip step 3.
+  3. In the base export, with `PYTHONPATH` set to it:
+     `python -m benchmarks.static --data <head>/benchmarks/static --rows-out … --verdict-only`.
+     The base's own `ziran` and `benchmarks` code runs, not the head's installed package.
+  4. On the head: `python -m benchmarks.static --compare … --verdict-only`. Under `no_base` it runs
      without `--compare` and performs the head-only checks of FR-027: items validate, no
      unlisted evidenced row on a benign dev item, every dev positive found or listed.
-  5. On the head: `ziran bench static --mutants --verdict-only`.
+  5. On the head: `python -m benchmarks.static --mutants --verdict-only`.
+  6. On the head: `python -m benchmarks.static.check_lock` (added by spec 199). On a pull
+     request it warns on a code, plan or manifest difference and exits 0, so a pull request
+     that registers a cell or publishes a data version can merge; the private job then reissues
+     at the tag.
 - Both revisions read the head's manifest and items, so a label change cannot make the two
   sides score different data.
 - Permissions: `contents: read`. No artifact upload, no comment, no job-summary write.
@@ -60,7 +69,10 @@ repository. It is one job for specs 198, 199 and 200, in this order:
 4. Fit the flag part on `cal_flags`; freeze the pre-look artifact and record its digest.
 5. One look at the test split for the role report, the flag confirmation and the release
    table together. The ledger entry is keyed by the pre-look digest and the components read;
-   a retry with the same key reads the cached outcome and not the test data.
+   a retry with the same key reads the cached outcome and not the test data. Before any label
+   is read, the job computes the digest of the rows and flag levels on the test components; if
+   it equals the digest stored with an earlier confirmed look for this data version and plan,
+   that outcome is carried over and no look is taken.
 6. Write the issued artifact and, from it, the lock (`check_lock --write --artifact FILE`);
    link the issued digest to the pre-look digest in the ledger; move superseded digests to the
    lock's `withdrawn` list.

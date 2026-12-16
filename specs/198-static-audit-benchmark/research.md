@@ -49,10 +49,13 @@ rests on it alone.
 | D11 | Deterministic gate rules and precedence | Lost positive blocks; benign gain fails; vanished rows need review; a sparse cell never overrides them | A statistical rule alone | At dev size the heuristic has little power. |
 | D12 | Gate reference | Base revision re-run on the head's data in the same job (Astra) | Stored rows of the previous release (Fable) | Stored rows go stale when a label is corrected. |
 | D13 | Power of the gate | Seeded mutants with labelled dev fixtures (Fable, fixtures from the review) | The single `curl` case; mutants on the existing 30 agents | Code fact 7. |
-| D14 | Where the scoring code lives | `benchmarks/static/` with a thin command (Astra) | Moving scoring into the package for operator calibration (Fable) | Smallest change. |
+| D14 | Where the scoring code lives | `benchmarks/static/` (Astra) | Moving scoring into the package for operator calibration (Fable) | Smallest change. |
 | D15 | Test-split reuse | One confirmatory look per frozen experiment, a ledger of every look, unseen components for a new experiment (review) | Retire after five failed looks (the first merge) | Successful looks leak too, and a fresh seed does not restore independence. |
 | D16 | Who labels | Two blind humans outside dev (review) | One human and one model seat on calibration (the first merge) | Lost independent judgements cannot be recovered later. |
 | D17 | Agreement | Kappa 0.6 on layers 1 and 2, undefined kappa defers the freeze, 20% audit of agreements everywhere | Kappa on derived chains; a 10% audit in one place and 20% in another | Derived chains are not independent judgements. |
+
+| D18 | The command | `python -m benchmarks.static`, a repository script (arch gate) | `ziran bench static`, as the issue words it, through a `ziran/interfaces/cli/bench.py` that imports `benchmarks` (all earlier revisions) | The wheel packages `ziran` only. A product module importing the unpackaged tree would show a command in every installed `ziran --help` that always exits 2. |
+| D19 | What is the same experiment | Same data version, same plan, and the same rows and flag levels on the test components, compared by a digest computed without labels (arch gate note) | Every reissue is a new experiment that needs unseen test components | The code hash is wide by design, so nearly every release reissues, and the test split holds one look. Comparing predictions reads no label, so carrying an outcome over is not adaptive reuse. |
 
 Not settled between the designs: none for this spec.
 
@@ -86,6 +89,18 @@ Nothing in the review was rejected for this spec.
 | S1 validation | Closed in the spec: unique ids, exact coverage, non-empty evidence, conditional provenance, model assistance in dev only (data-model, T001). |
 | S4 ten-component minimum | Closed: FR-029. |
 | New blocker 3, issuance order | Closed in the spec: issuing is separate from verifying (`contracts/cli.md` steps 2 to 7). The tests are in spec 199 (T018) and spec 200 (T013). |
+
+## Arch gate response (taoq-ai/ziran#776 at `13e1431e`)
+
+| Finding | Outcome |
+|---|---|
+| Lock check blocks plan and data pull requests | Fixed in spec 199; here the public job's contract names the step and its warn-only behaviour (`contracts/cli.md` step 6, FR-033). |
+| Test split exhausted after one look | Policy recorded: D19, FR-019, Assumptions, the reserve column of `plan.md`. |
+| `bench.py` imports an unpackaged tree | Fixed: D18, FR-031; no file under `ziran/` changes (T018, T024). |
+| Base revision may run the head's code | Fixed: FR-027, `contracts/cli.md` steps 1 to 3, T020, T022a. |
+| Intervals reach the public detection-accuracy log | Fixed: FR-026 makes them opt-in and the workflow does not opt in (T013). |
+| Growth measured against stale literals | Fixed: T024 measures added lines against the merge base. Line counts in `plan.md` were read at `ea2d349c` and are descriptions, not test inputs. |
+| `ruff check .` | Fixed: T023 names the folders. |
 
 ## Left out on purpose
 

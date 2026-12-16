@@ -5,9 +5,8 @@
 ## Summary
 
 A benchmark package under `benchmarks/static/` (schema, linkage and splits, replay, scoring
-rows, summaries, gate), one thin CLI command, one public workflow. The harness reuses
-`analyze_tiers()`, `wilson` and the ignored results tree. Nothing under `ziran/` changes except
-the command registration. Labelling runs beside the code and is not a code task.
+rows, summaries, gate) with its own command line, and one public workflow. The harness reuses
+`analyze_tiers()`, `wilson` and the ignored results tree. Nothing under `ziran/` changes. Labelling runs beside the code and is not a code task.
 
 ## Technical context
 
@@ -35,11 +34,11 @@ tests included, and T024 checks the actual lengths.
 | `benchmarks/static/regression.py` | new: paired comparison, verdict precedence, mutants | about 180 |
 | `benchmarks/intervals.py` | new: component Bayesian bootstrap, pooled and component-mean ratios | about 80 |
 | `benchmarks/static/rubric.md`, `README.md`, `manifest.json`, `linkage.json`, `providers.json`, `accepted_changes.json`, `items/dev/`, `items/challenge/` | new: data | data |
-| `benchmarks/detection_regression.py` | Wilson intervals in the local table for precision, recall and FPR | 328 to about 340 |
-| `ziran/interfaces/cli/bench.py` | new: `ziran bench static`; lazy import of `benchmarks.static`, exit 2 when it is not importable; the `--verdict-only` logging and exception handling | about 90 |
-| `ziran/interfaces/cli/main.py` | one `cli.add_command` in `_register_extra_commands` | 3,706, plus 2. Exception: already over 400; registration only |
+| `benchmarks/detection_regression.py` | `--intervals`, off by default: Wilson intervals for precision, recall and FPR | 328 to about 345 |
+| `benchmarks/static/__main__.py` | new: the command line of `contracts/cli.md`, with the `--verdict-only` logging and exception handling | about 90 |
+| `ziran/interfaces/cli/*` | not touched: no `ziran` module imports `benchmarks` | 0 |
 | `.github/workflows/static-bench.yml` | new, per `contracts/cli.md` | config |
-| `docs/reference/cli.md` | the command and its flags | docs |
+| `benchmarks/README.md` | the command and its flags, beside the other benchmark scripts | docs |
 | `benchmarks/chain_flows.py`, `ziran/application/knowledge_graph/*`, `ziran/application/agent_scanner/scanner.py` (750) | not touched | 0 |
 
 No spec index exists outside `specs/`, so no docs line is added for the spec itself.
@@ -81,8 +80,14 @@ Agent systems (for spec 200), assuming a flagged endpoint row in six of ten syst
 | Stage | dev | cal_flags | test | reserve | Flagged per private split | What it supports |
 |---|---|---|---|---|---|---|
 | 1: the issue's 150 systems, about 100 components | 30 | 30 | 30 | 10 | about 18 | the dev gate and descriptions; spec 200 reads `insufficient_support` |
-| 2: one 90% cell, one ladder level | 60 | 170 | 170 | 60 | about 100 | certify and confirm with a joint chance near 62% at a true error of 4% |
-| 2b: the same cell with comfort | 60 | 320 | 320 | 100 | about 190 | joint chance near 96% |
+| 2: one 90% cell, one ladder level | 60 | 170 | 170 | 340 | about 100 | certify and confirm with a joint chance near 62% at a true error of 4% |
+| 2b: the same cell with comfort | 60 | 320 | 320 | 640 | about 190 | joint chance near 96% |
+
+The reserve is sized for two further experiments per data version, each the size of `test`. A
+release needs one only when its rows or flag levels on the test components differ from the
+confirmed look (FR-019); a release that leaves them unchanged carries the confirmation over. If
+two is too many to fund, stage 2 can start with a reserve of one test split, and the cell then
+reads `untested` from the second row-changing release until the next data version.
 
 Every extra ladder level and every extra cell needs its own starting count. A 95% cell roughly
 doubles stage 2b. A 99% cell is not planned.
