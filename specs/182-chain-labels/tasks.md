@@ -185,9 +185,8 @@ Format: `[ID] [P?] [Story] description`.
 
 - [x] T029 Docs: labels, destinations, the two policies, how to tag data and mark tools external,
   the assumptions block, what a static label does not guarantee; `docs/migration/chain-tiers.md`.
-- [ ] T030 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
+- [x] T030 `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` at or above
   85%, on Python 3.11 to 3.13.
-  Status: Partial: ruff, format, mypy and the strict docs build pass on Python 3.14; coverage and 3.11 to 3.13 unmeasured.
 
 ## Not in this spec
 
