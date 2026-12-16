@@ -57,7 +57,7 @@ Format: `[ID] [P?] [Story] description`.
   keeps proven findings and separates the unknown remainder from the dropped count; a state cap
   hit in the evidenced pass marks later findings `tier_incomplete`; warnings, the status and the
   ledger are reset between two runs. Run red.
-- [ ] T007 [P] Tests in `tests/unit/test_flow_metamorphic.py` with seeded `random.Random`, each on
+- [x] T007 [P] Tests in `tests/unit/test_flow_differential.py` with seeded `random.Random`, each on
   raw endpoint sets before caps, grouping and de-duplication, changing exactly one relation:
   evidenced-pass findings are a subset of all-pass findings; adding a proven whole-tool deny never
   adds a finding; widening a source's readers never adds a disclosure finding and narrowing them
@@ -65,8 +65,9 @@ Format: `[ID] [P?] [Story] description`.
   fixed, never adds one; adding a tool never removes a finding between other endpoints. Not
   claimed, and tested as counter-examples: tightening `{user, tenant}` to `{user}` adds the CRM
   disclosure; adding a binding can turn a free destination into a different audience. Run red.
-  Status: Partial: every claimed relation and the CRM counter-example are tested in
-  `tests/unit/test_flow_differential.py`; the binding counter-example is not.
+  Status: Done: the relations and both counter-examples are in
+  `tests/unit/test_flow_differential.py`, beside the shared random agent graphs; the binding
+  counter-example is a `fixed_argument` guard on the url port (free to fixed, unknown audience).
 - [x] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
   `tests/unit/test_chain_identity.py`: 50 sources by 50 free senders under one second as the
   median of five in-memory runs with fresh graphs, 2,500 endpoints asserted, no truncation; a
