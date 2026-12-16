@@ -161,6 +161,12 @@ data.
   a shortfall from a pool of 30; at most three per provider; one fifth random; masked details;
   every row has `queue` sampling; stable under the seed), then add `benchmarks/label_queue.py`.
 
+### Phase 5: docs and checks
+
+- [x] T020
+  Section in `docs/concepts/tool-chains.md`; the option in `docs/reference/cli.md`;
+  spec 199 section in `docs/migration/chain-tiers.md` (the optional block; what a later
+  role-adding profile would change).
 ## Out of this PR
 
 - [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
@@ -206,12 +212,6 @@ Added in that round because nothing built or tested them: the roles digest and r
 in T016 and T017 (spec 198, FR-019), the catalogued-tool exclusion in T014 (FR-001), the
 no-model assertion in T009 (FR-004) and the recursive data-file case in T002 (FR-022).
 
-### Phase 5: docs and checks
-
-- [ ] T020 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Section in `docs/concepts/tool-chains.md`; the option in `docs/reference/cli.md`;
-  spec 199 section in `docs/migration/chain-tiers.md` (the optional block; what a later
-  role-adding profile would change).
 - [ ] T021 (built by plan item ZIRAN-ROLE-CALIBRATION)
   Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run

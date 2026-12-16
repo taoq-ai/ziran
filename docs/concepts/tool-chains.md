@@ -305,3 +305,26 @@ A sink is a tool whose name or typed roles say egress, exec or high impact, or o
 trifecta roles mark `egress`. An adapter that records no tool results gives no flows, so its
 chains read `succeeded`, not demonstrated.
 Two tools that both ran, with nothing moving between them, are reachable, not demonstrated.
+
+## Role typing calibration
+
+With `--calibration FILE`, scan and audit can report a target miss rate for
+each role under the existing `rules` profile. The profile leaves the assigned
+roles and all findings unchanged. It makes no model calls.
+
+The target applies to a particular draw. Choose a provider-only component
+from the registered frame, then one provider and a random panel of three
+uncatalogued tools. If that panel contains a true holder of the role, choose
+one such holder uniformly. Each component gets one vote, even when several
+providers share an owner. A missed holder stays in the sample with score zero.
+
+* `calibrated` means the draw supports a positive threshold. The confidence
+  limits how often calibration draws can issue a false claim. It does not
+  condition on a claim being issued.
+* `insufficient_support` means too few panels had a confirmed holder.
+* `no_informative_threshold` means the only qualifying cutoff was zero.
+  The report makes no claim in either of the last two cases.
+
+Each target stands alone. It gives no guarantee for a particular tool,
+a stratum, a chain endpoint, all roles together, or tools written to evade
+typing. The percentages are registered targets. Measurements stay private.
