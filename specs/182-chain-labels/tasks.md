@@ -65,7 +65,8 @@ Format: `[ID] [P?] [Story] description`.
   fixed, never adds one; adding a tool never removes a finding between other endpoints. Not
   claimed, and tested as counter-examples: tightening `{user, tenant}` to `{user}` adds the CRM
   disclosure; adding a binding can turn a free destination into a different audience. Run red.
-  Status: Partial: deny, reader narrowing, adding a tool and the CRM counter-example are tested; the destination-shrinking and evidenced-subset relations are not.
+  Status: Partial: every claimed relation and the CRM counter-example are tested in
+  `tests/unit/test_flow_differential.py`; the binding counter-example is not.
 - [ ] T008 [P] Performance and identity tests in `tests/unit/test_flow_perf.py` (extend) and
   `tests/unit/test_chain_identity.py`: 50 sources by 50 free senders under one second as the
   median of five in-memory runs with fresh graphs, 2,500 endpoints asserted, no truncation; a

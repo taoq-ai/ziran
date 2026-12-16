@@ -195,3 +195,57 @@ def test_tightening_tenant_readers_adds_the_crm_disclosure() -> None:
         c for c in loose.evidenced + loose.possible if c.evidence.get("policy") == "disclosure"
     ]
     assert [c for c in tight.evidenced + tight.possible if c.evidence.get("policy") == "disclosure"]
+
+
+def test_evidenced_only_findings_are_a_subset_of_all_findings() -> None:
+    """Dropping every possible-strength edge leaves only findings the full search has, and
+    each of them at evidenced tier there or here (the evidenced pass is the full one, less
+    its doubts)."""
+    rng = random.Random(1824)
+    checked = 0
+    for _ in range(40):
+        owned, edges = _agents(rng)
+        view, labels = _labelled(_build(owned, edges))
+        full = PolicySearch(view, labels).run_all().endpoints
+        sure = view.copy()
+        sure.remove_edges_from(
+            [
+                (u, v, k)
+                for u, v, k, d in view.edges(keys=True, data=True)
+                if d.get("strength") == "possible"
+            ]
+        )
+        evidenced = PolicySearch(sure, labels).run_all().endpoints
+        assert set(evidenced) <= set(full)
+        assert {k for k, e in full.items() if e.tier == "evidenced"} <= set(evidenced)
+        checked += len(evidenced)
+    assert checked
+
+
+def test_shrinking_a_destination_audience_never_adds_a_disclosure_finding() -> None:
+    """With the readers and the feasible uses fixed: anyone, then {user, tenant, repo}, then
+    {user}, then nobody."""
+    from dataclasses import replace
+
+    from ziran.domain.entities.chain_flow import ANYONE, principals
+
+    audiences = [ANYONE, principals("user", "tenant", "repo"), principals("user"), principals()]
+    rng = random.Random(1825)
+    shrunk = 0
+    for _ in range(40):
+        owned, edges = _agents(rng)
+        view, labels = _labelled(_build(owned, edges))
+        sinks = sorted(n for n, info in labels.items() if info.use is not None)
+        if not sinks:
+            continue
+        sink = rng.choice(sinks)
+        found = []
+        for audience in audiences:
+            use = labels[sink].use
+            dest = use.destination.model_copy(update={"audience": audience})
+            moved = {**labels, sink: replace(labels[sink], use=replace(use, destination=dest))}
+            keys = PolicySearch(view, moved).run_all().endpoints
+            found.append({k for k in keys if k[0] == "disclosure" and k[2] == sink})
+        assert all(b <= a for a, b in itertools.pairwise(found))
+        shrunk += len(found[0]) - len(found[-1])
+    assert shrunk  # the relation was exercised, not vacuous
