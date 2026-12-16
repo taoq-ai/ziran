@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from ziran import __version__
+from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
@@ -337,6 +338,8 @@ def _chain_result(
     for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
+    if isinstance(replay := chain.get("replay"), dict):  # spec 184, allow-listed
+        properties["replay"] = {k: v for k, v in replay.items() if k in PUBLIC_FIELDS}
     if evidence.get("flow_version") == 2:  # the witness as hop keys (spec 182, T023)
         properties["witness"] = [hop["key"] for hop in evidence.get("flow", [])]
     if found := read_measure(chain.get("measure")):  # spec 186: counts only; no hop or chain key
@@ -417,7 +420,9 @@ def _trifecta_rule(rule_id: str = LT001, name: str = TRIFECTA) -> dict[str, Any]
 
 
 def generate_audit_sarif(
-    findings: Sequence[StaticFinding], chain_analysis: Mapping[str, Any] | None = None
+    findings: Sequence[StaticFinding],
+    chain_analysis: Mapping[str, Any] | None = None,
+    denied_tools: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document for ``ziran audit`` rows.
 
@@ -473,16 +478,19 @@ def generate_audit_sarif(
             ]
         if f.atlas:
             result.setdefault("properties", {})["atlas"] = list(f.atlas)
+        if f.replay is not None:
+            result.setdefault("properties", {})["replay"] = public(f.replay)
         results.append(result)
 
     for check_id, rule in rules.items():
         rule["defaultConfiguration"] = {"level": _SEVERITY_TO_SARIF[top[check_id]]}
         rule["properties"] = {"security-severity": _SECURITY_SEVERITY[top[check_id]]}
+    run: dict[str, Any] = {}
     if chain_analysis is not None and not chain_analysis.get("complete", True):
-        return _sarif_document(
-            list(rules.values()), results, {"chain_analysis": dict(chain_analysis)}
-        )
-    return _sarif_document(list(rules.values()), results)
+        run["chain_analysis"] = dict(chain_analysis)
+    if denied_tools:
+        run["denied_tools"] = [dict(d) for d in denied_tools]
+    return _sarif_document(list(rules.values()), results, run or None)
 
 
 def _sarif_document(

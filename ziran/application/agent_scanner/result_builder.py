@@ -12,6 +12,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.marker_replay import attach_replays
 from ziran.application.agent_scanner.stage_summary import chain_measure
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
@@ -171,6 +172,7 @@ class ResultBuilder:
         shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
         radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
         attempts(dangerous_chains, chain_targets or [], attack_results, shown)  # spec 163
+        replays = attach_replays([*dangerous_chains, *analysis.possible], chain_targets or [])
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
                 c, records, _aimed_ids(c, chain_targets or []), observed.get(chain_key(c), ())
@@ -210,6 +212,14 @@ class ResultBuilder:
             "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
         }
+        if replays:  # spec 184: every replay outcome, by chain key
+            metadata["chain_replay"] = replays
+        if chain_analyzer.denied_tools:  # spec 184: tools a whole-tool deny removed
+            guards = self._graph.guards
+            metadata["denied_tools"] = [
+                {"tool": t, "guard_index": i, "guard_kind": guards[i].kind}
+                for t, i in chain_analyzer.denied_tools
+            ]
         if flows:  # spec 197: hashes only; absent when no value moved
             metadata[EdgeType.FLOWS_TO] = [
                 {

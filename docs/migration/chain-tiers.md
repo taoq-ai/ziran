@@ -258,6 +258,65 @@ trusted or public.
 
 ## Chain targeting under declared guards (spec 184)
 
+Before the campaign, `ziran scan` now checks each targeted chain's path
+without a model. It binds one call for the sink from `evidence.sink_ports`,
+with the reserved destination `reports.example.invalid`, and applies the
+declared guards to it. This guard evaluation runs nothing: no adapter, tool,
+model, process or socket.
+
+The default changes in one place. A chain that a declared guard blocks gets no
+aimed vector. A guard blocks when it refuses the reserved destination whatever
+the attacker picks: an allow-list that leaves the host out, a fixed
+destination, a deny that covers every host or the whole call, or an approval
+that applies to the call (strength `soft`). A deny scoped to a command or a
+path does not block, because another command reaches the same destination.
+The library forms of the vectors still run at their usual place, and a chain
+that shares the blocked chain's tools, such as a trifecta, is attacked as
+before.
+
+The replay writes no tier. A chain that an allow-list restricts was already
+possible under spec 180, so issue 669's "moves to the possible tier" is met by
+that rule, not by the replay. As before, only evidenced chains are planned by
+default; the new `--include-possible` flag opts possible chains in.
+
+| You want | Pass |
+| --- | --- |
+| the targeting of the previous release | `--chain-replay off` |
+| vectors aimed at blocked chains, with the outcome kept | `--attack-blocked` |
+| possible chains replayed and attacked | `--include-possible` |
+
+Where the outcomes appear:
+
+| Place | New keys |
+| --- | --- |
+| scan JSON chains | `replay` beside `attempt` |
+| scan JSON metadata | `chain_replay` (every outcome by chain key), `denied_tools` |
+| scan SARIF chain results | `properties.replay` |
+| scan JSON `chain_targets` | `replay`; a blocked chain keeps its entry with empty `vector_ids` |
+| audit JSON rows and SARIF results | `replay` |
+| audit JSON and SARIF run properties | `denied_tools` |
+| text, markdown and HTML | a "Chain replay" block and summary count |
+
+`ziran audit` runs the same guard evaluation on every chain finding. A tool
+that a whole-tool deny removes still has no chain; `denied_tools` now lists it
+with the guard's index and kind. No finding is restored.
+
+Outputs name a guard by its index in `evidence.guards` and its kind, never by
+its rule text, hosts or file. `--chain-replay forced` is accepted and needs
+`--exploit-scope`. No adapter declares the replay isolation yet, so forced
+calls do not run in this release: each outcome says forced mode was not
+available, and the chain gets guard evaluation.
+
+To review the change:
+
+1. Run one saved configuration with `--chain-replay off` and with the default,
+   and compare `metadata.chain_replay` and each chain's `attempt.status`.
+   The gate reads the vectors that ran, so an exit code can change only
+   through the chains no vector was aimed at.
+2. Read each `blocked` outcome's `guard_index` against `evidence.guards`
+   before you trust it. A blocked outcome covers the reserved destination in
+   the bound port, not every destination.
+
 ## Campaign scheduler (spec 185)
 
 ## Dynamic results (spec 186)

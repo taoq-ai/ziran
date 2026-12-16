@@ -21,6 +21,9 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
+from ziran.application.agent_scanner.replay_view import describe as describe_replay
+from ziran.application.agent_scanner.replay_view import public as public_replay
+from ziran.application.agent_scanner.replay_view import replay_lines
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
@@ -481,6 +484,26 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "the adapters guide for the tools it misses).",
 )
 @click.option(
+    "--chain-replay",
+    type=click.Choice(["off", "guards", "forced"]),
+    default="guards",
+    show_default=True,
+    help="Check each chain's path before the campaign, without a model (spec 184). guards "
+    "applies the declared guards to one synthesized call and runs nothing; forced also calls "
+    "the tools through the framework with the wrapper answering (needs --exploit-scope and an "
+    "adapter that declares replay isolation); off restores the targeting before spec 184.",
+)
+@click.option(
+    "--attack-blocked",
+    is_flag=True,
+    help="Aim vectors at chains the replay reports blocked; the outcome is kept.",
+)
+@click.option(
+    "--include-possible",
+    is_flag=True,
+    help="Replay and attack possible-tier chains as well as evidenced ones.",
+)
+@click.option(
     "--attest-authorized",
     is_flag=True,
     help="With --exploit-scope: you own the remote target or hold written permission to test "
@@ -556,6 +579,9 @@ def scan(
     include_payloads: bool,
     typed_chains: bool,
     exploit_scope: Path | None,
+    chain_replay: str,
+    attack_blocked: bool,
+    include_possible: bool,
     attest_authorized: bool,
     allow_live_tools: bool,
     hostile_mcp: HostileMcpMode | None,
@@ -647,6 +673,8 @@ def scan(
             "memory_persists_across_reset in its YAML"
         )
 
+    if chain_replay == "forced" and exploit_scope is None:
+        raise click.UsageError("--chain-replay forced needs --exploit-scope")
     scope, exploitation = _exploitation_start(
         exploit_scope,
         framework=framework,
@@ -977,6 +1005,12 @@ def scan(
             )
 
     scanner_config["typed_chains"] = typed_chains
+    scanner_config.update(  # spec 184; none of these changes a guard, a scope or an adapter
+        chain_replay=chain_replay,
+        attack_blocked=attack_blocked,
+        include_possible=include_possible,
+        exploit_scope=scope,
+    )
     if state_checks:
         scanner_config["state_checks"] = state_checks
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
@@ -1863,6 +1897,7 @@ def audit(
         report.tool_inventories.extend(cc.tool_inventories)
         report.chain_analysis = cc.chain_analysis
         report.chain_assumptions = cc.chain_assumptions
+        report.denied_tools = cc.denied_tools
 
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
@@ -1942,7 +1977,9 @@ def audit(
             Path(sarif_path).write_text(
                 json.dumps(
                     generate_audit_sarif(
-                        report.findings + report.possible_findings, report.chain_analysis
+                        report.findings + report.possible_findings,
+                        report.chain_analysis,
+                        report.denied_tools,
                     ),
                     indent=2,
                 )
@@ -1979,6 +2016,8 @@ def audit(
                 }
             if f.atlas:
                 row["atlas"] = list(f.atlas)
+            if f.replay is not None:
+                row["replay"] = public_replay(f.replay)
             (possible_rows if f.tier == "possible" else rows).append(row)
         doc: dict[str, Any] = {
             "files_analyzed": report.files_analyzed,
@@ -1991,6 +2030,8 @@ def audit(
             doc["chain_analysis"] = report.chain_analysis
         if report.chain_assumptions:
             doc["chain_assumptions"] = report.chain_assumptions
+        if report.denied_tools:
+            doc["denied_tools"] = report.denied_tools
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -2027,6 +2068,16 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     for warning in report.warnings:
         console.print(term(warning))
     _display_assumptions(getattr(report, "chain_assumptions", []))
+    if denied := getattr(report, "denied_tools", []):
+        console.print(
+            term(
+                "Denied tools: "
+                + ", ".join(
+                    f"{d['agent']} {d['tool']} ({d['guard_kind']} #{d['guard_index']})"
+                    for d in denied
+                )
+            )
+        )
     if not report.findings and not report.possible_findings:
         console.print(
             Panel(
@@ -2078,6 +2129,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             message += "\nGuards: " + ", ".join(
                 f"{g.kind} ({g.rule or g.source})" for g in f.guards
             )
+        if f.replay is not None:
+            message += "\n" + describe_replay(f.replay)
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",
@@ -2797,6 +2850,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
     chain_status = chain_status_summary(result.dangerous_tool_chains)
     if chain_status:  # spec 163; absent in older result files
         summary_table.add_row("Chain Status", chain_status)
+    if replay := replay_lines(result.metadata):  # spec 184
+        summary_table.add_row("Chain Replay", term(replay[0].removeprefix("Chain replay: ")))
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"

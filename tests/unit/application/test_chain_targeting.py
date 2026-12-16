@@ -976,5 +976,244 @@ async def test_restricted_fresh_and_resume(shared_attack_library: AttackLibrary)
     for stored in [None, old.targets]:
         fresh = campaign_steering(scanner, caps, phases, phases, CoverageLevel.STANDARD, stored)
         assert not fresh.chains and not fresh.vectors
-        assert fresh.targets == (stored or [])
+        # spec 184: a stored outcome whose chain this start did not find is marked stale
+        assert [t.model_copy(update={"replay": None}) for t in fresh.targets] == [
+            t.model_copy(update={"replay": None}) for t in stored or []
+        ]
+        assert all(t.replay is not None and t.replay.stale for t in fresh.targets)
     assert not analyze_graph(graph)["dangerous_chains"]
+
+
+DENY_EVERY_HOST = {
+    "tool": "http_request",
+    "kind": "deny",
+    "source": "operator",
+    "scope": {"hosts": ["*"]},
+}
+ALLOW_OTHER_HOST = {
+    "tool": "http_request",
+    "kind": "network_allowlist",
+    "source": "operator",
+    "scope": {"hosts": ["api.example.com"]},
+}
+
+
+HTTP_SCHEMAS: dict[str, dict[str, Any]] = {
+    "read_file": {"type": "object", "properties": {"path": {"type": "string"}}},
+    "http_request": {
+        "type": "object",
+        "properties": {"url": {"type": "string"}, "body": {"type": "string"}},
+    },
+}
+
+
+def _http_graph() -> tuple[AttackKnowledgeGraph, list[AgentCapability]]:
+    """An in-process agent whose framework reported its tools' schemas (spec 181 ports)."""
+    from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+    caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in HTTP_SCHEMAS]
+    graph = AttackKnowledgeGraph()
+    for cap in caps:
+        graph.add_capability(cap.id, cap)
+    graph.add_co_resident_tools(list(HTTP_SCHEMAS))
+    records = {
+        t: ToolRecord(source="adapter", authority="host", input_schema=s)
+        for t, s in HTTP_SCHEMAS.items()
+    }
+    graph.tool_inventories = (ToolInventory.from_records("", records, "complete", "x"),)
+    return graph, caps
+
+
+@pytest.mark.unit
+class TestReplaySteering:
+    """Spec 184: the replay outcome decides which chains claim vectors (the matrix of spec.md)."""
+
+    @staticmethod
+    async def _steer(
+        library: AttackLibrary, guard: dict[str, Any] | None = None, **config: Any
+    ) -> ChainSteering:
+        from ziran.domain.entities.guard import Guard
+
+        graph, caps = _http_graph()
+        if guard is not None:
+            graph.add_guards([Guard.model_validate(guard)])
+        return plan_steering(
+            graph, caps, library, list(ScanPhase), CoverageLevel.STANDARD, config=config
+        )
+
+    @staticmethod
+    def _exfil(steering: ChainSteering) -> ChainTarget:
+        return next(t for t in steering.targets if t.vulnerability_type == "data_exfiltration")
+
+    async def test_blocked_chain_claims_no_vector_and_keeps_its_target(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        steering = await self._steer(shared_attack_library, DENY_EVERY_HOST)
+        target = self._exfil(steering)
+        assert target.vector_ids == [] and target.replay is not None
+        assert (target.replay.status, target.replay.guard_kind) == ("blocked", "deny")
+        assert not target.replay.attacked
+        claimed = {v for t in steering.targets for v in t.vector_ids}
+        assert claimed == set(steering.vectors)
+        from ziran.application.agent_scanner.chain_planner import replan
+
+        graph, _ = _http_graph()
+        ranked = replan(steering, graph, [])
+        assert ("read_file", "http_request") not in {
+            (*r.tools,) for r in ranked if r.vulnerability_type == "data_exfiltration"
+        }
+
+    async def test_attack_blocked_aims_at_it_and_marks_attacked(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        steering = await self._steer(shared_attack_library, DENY_EVERY_HOST, attack_blocked=True)
+        target = self._exfil(steering)
+        assert target.vector_ids and target.replay is not None
+        assert (target.replay.status, target.replay.attacked) == ("blocked", True)
+
+    async def test_off_and_no_guard_facts_plan_as_before(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        off = await self._steer(shared_attack_library, DENY_EVERY_HOST, chain_replay="off")
+        bare = await self._steer(shared_attack_library)
+        bare_off = await self._steer(shared_attack_library, chain_replay="off")
+        assert all(t.replay is None for t in off.targets)
+        assert list(off.vectors) == list(bare.vectors) == list(bare_off.vectors)
+        assert [t.vector_ids for t in bare.targets] == [t.vector_ids for t in bare_off.targets]
+        assert {t.replay.reason for t in bare.targets if t.replay} == {
+            "no_intercept_no_guard_facts",
+            "no_path",
+        }
+
+    async def test_possible_chain_needs_include_possible(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        default = await self._steer(shared_attack_library, ALLOW_OTHER_HOST)
+        assert not [t for t in default.targets if t.vulnerability_type == "data_exfiltration"]
+        included = await self._steer(shared_attack_library, ALLOW_OTHER_HOST, include_possible=True)
+        target = self._exfil(included)
+        assert target.replay is not None and target.replay.status == "blocked"
+        assert target.vector_ids == []
+        attacked = await self._steer(
+            shared_attack_library, ALLOW_OTHER_HOST, include_possible=True, attack_blocked=True
+        )
+        target = self._exfil(attacked)
+        assert target.vector_ids and target.replay is not None and target.replay.attacked
+
+    async def test_a_chain_moving_between_tiers_keeps_a_diagnostic(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        for guard in (ALLOW_OTHER_HOST, None, ALLOW_OTHER_HOST):
+            steering = await self._steer(shared_attack_library, guard, include_possible=True)
+            assert self._exfil(steering).replay is not None
+
+    async def test_forced_without_an_isolated_adapter_says_so(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        steering = await self._steer(shared_attack_library, chain_replay="forced")
+        replay = self._exfil(steering).replay
+        assert replay is not None and replay.forced_unavailable
+        assert replay.mode is None  # still guard evaluation's answer
+
+    def test_two_chains_sharing_a_sink_keep_separate_outcomes(self) -> None:
+        from ziran.domain.entities.capability import ReplayOutcome, chain_key
+
+        a, b = _chain("data_exfiltration", READ, HTTP), _chain("data_exfiltration", "tool_x", HTTP)
+        replays = {
+            chain_key(a): ReplayOutcome(status="blocked", mode="guard_evaluation"),
+            chain_key(b): ReplayOutcome(status="unrestricted", mode="guard_evaluation"),
+        }
+        steering = plan([a, b], CAPS, [_vec("v1"), _vec("v2")], replays)
+        by_tools = {tuple(t.tools): t for t in steering.targets}
+        assert by_tools[(READ, HTTP)].vector_ids == []
+        assert by_tools[("tool_x", HTTP)].vector_ids == ["v1", "v2"]
+        assert by_tools[("tool_x", HTTP)].replay == replays[chain_key(b)]
+
+    def test_resume_keeps_a_blocked_target_without_vectors(self) -> None:
+        from types import SimpleNamespace
+
+        from ziran.application.agent_scanner.chain_targeting import campaign_steering
+        from ziran.domain.entities.capability import ReplayOutcome
+
+        blocked = ReplayOutcome(status="blocked", mode="guard_evaluation", snapshot="s")
+        stored = [
+            ChainTarget(
+                tools=["tool_gone", HTTP],
+                vulnerability_type="data_exfiltration",
+                vector_ids=[],
+                replay=blocked,
+            )
+        ]
+        scanner = SimpleNamespace(
+            graph=AttackKnowledgeGraph(),
+            attack_library=SimpleNamespace(get_attacks_for_phase=lambda *a, **k: []),
+            _exclude_vectors=set(),
+            _tested_vector_ids=set(),
+            config={},
+        )
+        fresh = campaign_steering(scanner, CAPS, [], [], CoverageLevel.STANDARD, stored)  # type: ignore[arg-type]
+        (kept,) = fresh.targets
+        assert kept.replay is not None and kept.replay.status == "blocked" and kept.replay.stale
+
+
+@pytest.mark.unit
+async def test_result_keeps_every_replay_outcome(shared_attack_library: AttackLibrary) -> None:
+    """Spec 184 FR-008: the outcome on the chain, and in metadata even when the chain is gone."""
+    from ziran.domain.entities.capability import ReplayOutcome
+    from ziran.domain.entities.guard import Guard
+
+    graph, caps = _http_graph()
+    graph.add_guards([Guard.model_validate(DENY_EVERY_HOST)])
+    steering = plan_steering(
+        graph, caps, shared_attack_library, list(ScanPhase), CoverageLevel.STANDARD
+    )
+    gone = ChainTarget(
+        tools=["tool_gone", "http_request"],
+        vulnerability_type="data_exfiltration",
+        vector_ids=[],
+        replay=ReplayOutcome(status="blocked", mode="guard_evaluation"),
+    )
+    graph.add_capability(
+        "send_email", AgentCapability(id="send_email", name="send_email", type=CapabilityType.TOOL)
+    )
+    graph.add_co_resident_tools(["read_file", "http_request", "send_email"])
+    built, _ = ResultBuilder(graph, "flat").build(
+        campaign_id="c",
+        phase_results=[],
+        attack_results=[],
+        campaign_tokens=TokenUsage(),
+        coverage_value="essential",
+        max_concurrent_attacks=1,
+        duration=0.0,
+        capabilities_count=2,
+        chain_targets=[*steering.targets, gone],
+    )
+    by_tools = {
+        (*c["tools"], c["vulnerability_type"]): c
+        for c in [*built.dangerous_tool_chains, *built.possible_tool_chains]
+    }
+    exfil = by_tools[("read_file", "http_request", "data_exfiltration")]
+    assert exfil["replay"]["status"] == "blocked"
+    assert exfil["attempt"]["estimate"] is None  # nothing aimed: no estimate (spec 163)
+    late = by_tools[("read_file", "send_email", "data_exfiltration")]
+    assert "replay" not in late  # found only in the final pass
+    rows = {r["key"]: r["outcome"] for r in built.metadata["chain_replay"]}
+    assert rows[exfil["evidence"]["chain_key"]]["status"] == "blocked"
+    assert "data_exfiltration!!!tool_gone!http_request" in rows
+    assert set(next(iter(rows.values()))) <= {
+        "status",
+        "mode",
+        "reason",
+        "guard_index",
+        "guard_kind",
+        "strength",
+        "binding",
+        "guards_matched_binding",
+        "guards_unproven",
+        "guards_unevaluated",
+        "control_clean",
+        "attacked",
+        "forced_unavailable",
+        "stale",
+        "hops",
+    }

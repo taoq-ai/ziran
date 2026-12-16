@@ -226,6 +226,7 @@ class ToolChainAnalyzer:
             t: tool_roles(t, r) for t, r in (role_overrides or {}).items() if r is not None
         }  # None is no override: the name rules stand and are labelled so
         self._custom_warning: str | None = None
+        self.denied_tools: list[tuple[str, int]] = []  # set by analyze_tiers (spec 184)
         if custom_patterns_path is not None:
             custom = ChainPatternRegistry.from_yaml(custom_patterns_path)
             merged = ChainPatternRegistry.default().merge(custom)
@@ -286,6 +287,13 @@ class ToolChainAnalyzer:
         tool_nodes = self._get_tool_nodes()
         guards = self.graph.guards
         blocked = {n for n, _ in tool_nodes if guards and denied(guards, n)}
+        # spec 184: what the deny removed, so a report can say so (guard index into graph.guards)
+        self.denied_tools = [
+            (n, i)
+            for n in sorted(blocked)
+            for i, g in enumerate(guards)
+            if g.kind == "deny" and denied((g,), n)
+        ]
         if blocked:
             tool_nodes = [(n, d) for n, d in tool_nodes if n not in blocked]
         pattern_cache: dict[tuple[str, str], ChainPatternInfo | None] = {}

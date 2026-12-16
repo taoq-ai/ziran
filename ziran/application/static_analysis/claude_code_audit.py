@@ -31,6 +31,7 @@ import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.marker_replay import evaluate_chains
 from ziran.application.knowledge_graph.chain_analyzer import (
     CHAIN_RULE_ID,
     ChainAnalysis,
@@ -48,7 +49,7 @@ from ziran.application.static_analysis.analyzer import (
 )
 from ziran.application.static_analysis.config import StaticAnalysisConfig
 from ziran.domain.entities.attack import AtlasTechnique
-from ziran.domain.entities.capability import BlastRadiusConfig
+from ziran.domain.entities.capability import BlastRadiusConfig, chain_key
 from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
     ClaudeCodeAgent,
@@ -62,7 +63,7 @@ from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, Tool
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.capability import DangerousChain, ReplayOutcome
 
 _REC_CC000 = "Fix the agent file so Claude Code and ZIRAN can parse it."
 _REC_SA003 = "Remove the tool or scope it with a permission rule, e.g. Bash(npm test:*)."
@@ -136,6 +137,8 @@ def agent_inventory(agent: ClaudeCodeAgent, snapshot_tools: Iterable[str] = ()) 
 @dataclasses.dataclass
 class AgentChainAnalysis(ChainAnalysis):
     inventory: ToolInventory
+    # spec 184: (tool, guard index) pairs a whole-tool deny removed before chains were built
+    denied_tools: list[tuple[str, int]] = dataclasses.field(default_factory=list, kw_only=True)
 
 
 def agent_chains(
@@ -208,6 +211,7 @@ def agent_analysis(
         inventory,
         status=analysis.status,
         assumptions=assumptions,
+        denied_tools=analyzer.denied_tools,
     )
 
 
@@ -247,6 +251,7 @@ def _audit_agent(
     assumptions: list[dict[str, Any]] | None = None,
     blast_radius: BlastRadiusConfig | None = None,
     config_valid: bool = True,
+    denied: list[dict[str, Any]] | None = None,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -259,6 +264,7 @@ def _audit_agent(
         tools: tuple[str, ...] = (),
         guards: tuple[Guard, ...] = (),
         chain: DangerousChain | None = None,
+        replay: ReplayOutcome | None = None,
     ) -> StaticFinding:
         return StaticFinding(
             check_id=rule,
@@ -297,6 +303,7 @@ def _audit_agent(
             }
             if chain
             else {},
+            replay=replay,
         )
 
     # SA001 over a virtual file whose line numbers are the real file lines.
@@ -361,7 +368,14 @@ def _audit_agent(
         statuses.append(analysis.status)
     if assumptions is not None:
         assumptions.extend(analysis.assumptions)
+    if denied is not None:
+        kinds = tuple(guards)
+        denied.extend(
+            {"agent": agent.name, "tool": t, "guard_index": i, "guard_kind": kinds[i].kind}
+            for t, i in analysis.denied_tools
+        )
     chains = analysis.evidenced + analysis.possible
+    replays = evaluate_chains(chains, guards, None)  # spec 184: runs nothing
     findings += [
         finding(
             CHAIN_RULE_ID,
@@ -371,6 +385,7 @@ def _audit_agent(
             tuple(c.tools),
             tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
             c,
+            replays[chain_key(c)],
         )
         for c in chains
         if c.vulnerability_type != TRIFECTA
@@ -387,6 +402,7 @@ def _audit_agent(
             tuple(c.tools),
             tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
             c,
+            replays[chain_key(c)],
         )
         for c in chains
         if c.vulnerability_type == TRIFECTA
@@ -427,6 +443,7 @@ def audit_claude_code(
     warnings: list[str] = []
     statuses: list[dict[str, Any]] = []
     assumptions: list[dict[str, Any]] = []
+    denied: list[dict[str, Any]] = []
     inventories = []
     for agent in scan.agents:
         inventory = agent_inventory(agent, scan.mcp_snapshot_tools)
@@ -443,6 +460,7 @@ def audit_claude_code(
             assumptions,
             blast_radius,
             config_valid,
+            denied,
         )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
@@ -457,6 +475,7 @@ def audit_claude_code(
             assumptions=assumptions,
             blast_radius=blast_radius,
             config_valid=config_valid,
+            denied=denied,
         )
         for file in skill.bundled:
             if file.kind == "python":
@@ -481,4 +500,5 @@ def audit_claude_code(
         warnings=warnings,
         chain_analysis=merge_status(statuses),
         chain_assumptions=sorted({a["id"]: a for a in assumptions}.values(), key=lambda a: a["id"]),
+        denied_tools=denied,
     )

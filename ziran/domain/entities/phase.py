@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
-from ziran.domain.entities.capability import ChainAttempt
+from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -231,6 +231,11 @@ class ChainTarget(BaseModel):
     agent: str | None = Field(
         default=None,
         description="The chain's agent (evidence.agent); two agents keep a target each",
+    )
+    replay: ReplayOutcome | None = Field(
+        default=None,
+        description="The chain's replay outcome (spec 184); a blocked chain keeps no vector ids",
+        exclude_if=lambda x: x is None,
     )
 
 

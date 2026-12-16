@@ -117,7 +117,7 @@ scope or an adapter capability.
 
 `properties.replay` holds: `status`, `mode`, `reason`, `guard_index`, `guard_kind`, `strength`,
 the binding's argument names, the index lists, `guards_unevaluated`, `control_clean`, `attacked`,
-`stale`, and per hop `tool`, `owner`, `hop_key`, `allowed`, `canary_out`, `canary_in`,
+`stale`, `forced_unavailable`, and per hop `tool`, `owner`, `hop_key`, `allowed`, `canary_out`, `canary_in`,
 `refused_by`. Nothing else. The test plants a sentinel in every text field of every `Guard` and
 in tool arguments, and finds it nowhere in scan or audit output, with and without
 `--include-payloads`.

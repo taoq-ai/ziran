@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -192,6 +192,8 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                             source="langgraph",
                             tool=target,
                             rule=f"interrupt_{when}: {name}",
+                            # the node has already run when an interrupt_after pauses
+                            scope=GuardScope(selector="after_call" if when == "after" else None),
                         )
                         for target in targets
                     )

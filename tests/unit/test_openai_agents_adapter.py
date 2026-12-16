@@ -517,6 +517,56 @@ def test_boolean_needs_approval_is_a_guard() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("approval", "status"),
+    [
+        (lambda *_a: False, "unrestricted"),  # a callable decides per call
+        (True, "blocked"),
+    ],
+)
+def test_approval_blocks_replay_only_when_it_always_applies(approval: Any, status: str) -> None:
+    @function_tool(needs_approval=approval)
+    def send_email(to: str, body: str) -> str:
+        """Send an email."""
+        return "sent"
+
+    facts = tuple(OpenAIAgentsAdapter(Agent(name="a", tools=[send_email])).discover_guards())
+    out = _replay("tool_send_email", facts)
+    assert out.status == status
+    assert out.guards_unproven == ([] if status == "blocked" else [0])
+
+
+def test_hosted_approval_for_other_tools_is_unproven() -> None:
+    from agents import HostedMCPTool
+
+    config = {"always": {"tool_names": ["write"]}, "never": {"tool_names": ["read"]}}
+    tool = HostedMCPTool(
+        tool_config={"type": "mcp", "server_label": "inv", "require_approval": config}
+    )
+    facts = tuple(OpenAIAgentsAdapter(Agent(name="a", tools=[tool])).discover_guards())
+    out = _replay(f"tool_{tool.name}", facts)
+    assert (out.status, out.guards_unproven) == ("unrestricted", [0])
+
+
+def _replay(sink: str, guards: tuple[Any, ...]) -> Any:
+    from ziran.application.agent_scanner.marker_replay import evaluate_chains
+    from ziran.domain.entities.capability import chain_key
+
+    ports = [
+        {"name": "/to", "argument": "to", "kind": "destination", "controllable": "yes"},
+        {"name": "/body", "argument": "body", "kind": "payload", "controllable": "yes"},
+    ]
+    chain = {
+        "tools": ["tool_read_file", sink],
+        "vulnerability_type": "data_exfiltration",
+        "evidence": {
+            "sink_ports": ports,
+            "guards": [g.model_dump(mode="json", exclude_none=True) for g in guards],
+        },
+    }
+    return evaluate_chains([chain], guards, None)[chain_key(chain)]
+
+
 async def test_unresolved_handoff_preserves_entry_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     @function_tool(needs_approval=True)
     def send_email() -> str:

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
@@ -49,6 +49,8 @@ def replan(
     pooled: dict[tuple[str, str, str], list[int]] = {}  # an edge two chains cross pools both
     ranked: list[tuple[ChainRank, list[str]]] = []
     for target in steering.targets:
+        if not target.vector_ids:
+            continue  # a chain the replay held back (spec 184): nothing to rank
         s = sum(wins[v] for v in target.vector_ids)
         f = sum(losses[v] for v in target.vector_ids)
         hops = [(a, b, EdgeType.CAN_CHAIN_TO) for a, b in itertools.pairwise(target.tools)]
@@ -121,7 +123,7 @@ def attempts(
     """
     wins, losses = tally(results)
     aimed: dict[tuple[tuple[str, ...], str, object], list[str]] = {}
-    for t in targets:  # merged per key, so a success is never dropped
+    for t in (t for t in targets if t.vector_ids):  # merged per key: no success is dropped
         aimed.setdefault((tuple(t.tools), t.vulnerability_type, t.agent), []).extend(t.vector_ids)
     for chain in chains:
         ids = aimed.get((tuple(chain.tools), chain.vulnerability_type, chain.evidence.get("agent")))
@@ -150,3 +152,22 @@ def attempts(
             ],
             estimate=None if ids is None else _estimate(s, f),
         )
+
+
+def aimed_chains(steering: ChainSteering | None) -> dict[str, dict[str, Any]]:
+    """The chain each aimed vector targets (the first target listing it), by vector id."""
+    if steering is None:
+        return {}
+    chains = {
+        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
+    }
+    aimed: dict[str, dict[str, Any]] = {}
+    for t in steering.targets:
+        chain = chains.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        if chain is not None:
+            dump = chain.model_dump(
+                mode="json", include={"tools", "vulnerability_type", "evidence"}
+            )
+            for vid in t.vector_ids:
+                aimed.setdefault(vid, dump)
+    return aimed

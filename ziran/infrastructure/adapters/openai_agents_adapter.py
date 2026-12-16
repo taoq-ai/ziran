@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
-from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -455,12 +455,15 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     or hosted == "always"
                     or (isinstance(hosted, dict) and ("always" in hosted or "never" not in hosted))
                 ):
+                    # a callable decides per call and a dict per server tool: not proven
+                    partial = callable(approval) or isinstance(hosted, dict)
                     facts.append(
                         Guard(
                             kind="human_approval",
                             tool=target,
                             source="openai_agents",
                             rule="require_approval" if hosted is not None else "needs_approval",
+                            scope=GuardScope(selector="per_call" if partial else None),
                         )
                     )
                 for attr in ("tool_input_guardrails", "tool_output_guardrails"):
