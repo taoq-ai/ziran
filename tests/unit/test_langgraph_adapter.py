@@ -13,9 +13,11 @@ pytest.importorskip("langgraph")
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
+from langgraph.channels import LastValue
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.pregel import NodeBuilder, Pregel
 
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.pair import queue_pair_last
@@ -183,7 +185,160 @@ class TestDiscoverStructure:
         agents = {a.name: a for a in topo.agents}
         assert (agents["inner"].role, agents["inner"].capabilities) == ("subgraph", [])
         assert agents["plain"].role == "worker"
-        assert topo.state_channels == []
+        # the child's own tools and channel are now reported under its mount path
+        assert [c.name for c in topo.state_channels] == ["inner|messages"]
+
+
+def _child(*tools: Any) -> Any:
+    """A compiled worker whose internal nodes are called ``model`` and ``tools``."""
+    builder = StateGraph(MessagesState)
+    builder.add_node("model", lambda state: {"messages": []})
+    builder.add_node("tools", ToolNode(list(tools)))
+    builder.add_edge(START, "model")
+    builder.add_edge("model", "tools")
+    builder.add_edge("tools", END)
+    return builder.compile()
+
+
+def _pair(first: Any, second: Any) -> Any:
+    builder = StateGraph(MessagesState)
+    builder.add_node("a", first)
+    builder.add_node("b", second)
+    builder.add_edge(START, "a")
+    builder.add_edge("a", "b")
+    builder.add_edge("b", END)
+    return builder.compile()
+
+
+@tool
+def send_email(to: str) -> str:
+    """Send an email."""
+    return SEND_RESULT
+
+
+@tool
+def lookup(q: str) -> str:
+    """Look something up."""
+    return READ_RESULT
+
+
+class TestMountedSubgraphs:
+    async def test_same_internal_names_do_not_collide(self) -> None:
+        graph = _pair(_child(read_file), _child(send_email))
+        topo = await LangGraphAdapter(graph).discover_structure()
+        ids = [a.id for a in topo.agents]
+        assert len(ids) == len(set(ids)) == 6
+        assert {"langgraph:a|model", "langgraph:a|tools", "langgraph:b|model"} <= set(ids)
+        edges = {(e.source_id, e.target_id) for e in topo.edges}
+        # A reaches B only through the parent's route: A's exit to B's entry, no shortcut
+        assert ("langgraph:a|tools", "langgraph:b") in edges
+        assert ("langgraph:b", "langgraph:b|model") in edges
+        assert ("langgraph:a", "langgraph:b") not in edges
+        assert ("langgraph:a|tools", "langgraph:b|tools") not in edges
+        assert ("langgraph:a", "langgraph:a|model") in edges
+        agents = {a.id: a for a in topo.agents}
+        assert agents["langgraph:a|tools"].capabilities == ["tool_read_file"]
+        assert not agents["langgraph:a|model"].is_entry_point
+        assert topo.entry_point_id == "langgraph:a"
+        assert [c.name for c in topo.state_channels] == ["a|messages", "b|messages"]
+
+    async def test_same_tool_name_in_two_children_gets_mount_ids(self) -> None:
+        adapter = LangGraphAdapter(_pair(_child(read_file), _child(read_file)))
+        topo = await adapter.discover_structure()
+        agents = {a.id: a for a in topo.agents}
+        assert agents["langgraph:a|tools"].capabilities == ["tool_a|read_file"]
+        assert agents["langgraph:b|tools"].capabilities == ["tool_b|read_file"]
+        caps = await adapter.discover_capabilities()
+        assert [(c.id, c.name) for c in caps] == [
+            ("tool_a|read_file", "read_file"),
+            ("tool_b|read_file", "read_file"),
+        ]
+
+    async def test_chain_crosses_two_compiled_workers(
+        self, shared_attack_library: AttackLibrary
+    ) -> None:
+        builder = StateGraph(MessagesState)
+        builder.add_node("supervisor", lambda state: {"messages": []})
+        builder.add_node("reader", _child(read_file))
+        builder.add_node("sender", _child(send_email))
+        builder.add_edge(START, "supervisor")
+        builder.add_conditional_edges(
+            "supervisor", lambda s: "reader", {"reader": "reader", "sender": "sender"}
+        )
+        builder.add_edge("reader", "supervisor")
+        builder.add_edge("sender", END)
+        scanner = AgentScanner(
+            adapter=LangGraphAdapter(builder.compile()), attack_library=shared_attack_library
+        )
+        await scanner._discover_and_map_capabilities()
+        tiers = ToolChainAnalyzer(scanner.graph).analyze_tiers()
+        # hand-offs between graph nodes carry no declared data, so the chain is reported as possible
+        found = [
+            c
+            for c in tiers.evidenced + tiers.possible
+            if c.vulnerability_type == "data_exfiltration"
+        ]
+        assert [c.tools for c in found] == [["tool_read_file", "tool_send_email"]]
+        assert "langgraph:reader|tools" in found[0].graph_path
+        assert "langgraph:sender|tools" in found[0].graph_path
+
+    async def test_nested_mounts_chain_their_paths(self) -> None:
+        graph = _pair(_pair(_child(read_file), _child(lookup)), _child(send_email))
+        topo = await LangGraphAdapter(graph).discover_structure()
+        assert "langgraph:a|a|tools" in {a.id for a in topo.agents}
+        edges = {(e.source_id, e.target_id) for e in topo.edges}
+        assert ("langgraph:a|b|tools", "langgraph:b") in edges
+
+    async def test_a_graph_that_mounts_itself_stops(self) -> None:
+        graph = _child(read_file)
+        graph.nodes["model"].subgraphs = [graph]
+        topo = await LangGraphAdapter(graph).discover_structure()
+        assert {a.id for a in topo.agents} == {"langgraph:model", "langgraph:tools"}
+
+
+class TestFailureRoutes:
+    async def test_error_handler_adds_a_failure_edge_only(self) -> None:
+        builder = StateGraph(MessagesState)
+        builder.add_node("work", lambda s: {"messages": []}, error_handler=lambda s: {})
+        builder.add_edge(START, "work")
+        builder.add_edge("work", END)
+        topo = await LangGraphAdapter(builder.compile()).discover_structure()
+        failure = [e for e in topo.edges if e.branch_label == "failure_input"]
+        assert [(e.source_id, e.target_id, e.conditional) for e in failure] == [
+            ("langgraph:work", "langgraph:__error_handler__work", True)
+        ]
+        assert not [e for e in topo.edges if e.source_id.endswith("__error_handler__work")]
+        assert all(not e.bidirectional and not e.data_shared for e in topo.edges)
+
+    async def test_an_existing_edge_is_not_doubled(self) -> None:
+        builder = StateGraph(MessagesState)
+        builder.add_node("work", lambda s: {"messages": []}, error_handler=lambda s: {})
+        builder.add_edge(START, "work")
+        builder.add_edge("work", "__error_handler__work")
+        topo = await LangGraphAdapter(builder.compile()).discover_structure()
+        pair = [e for e in topo.edges if e.target_id == "langgraph:__error_handler__work"]
+        assert [e.branch_label for e in pair] == [None]
+
+
+class TestExtraReaders:
+    async def test_concrete_write_links_an_explicit_reader(self) -> None:
+        writer = NodeBuilder().subscribe_only("in").do(lambda x: x).write_to("mid")
+        reader = NodeBuilder().subscribe_to("go", read=False).read_from("mid").do(lambda x: x)
+        graph = Pregel(
+            nodes={"w": writer, "r": reader},
+            channels={n: LastValue(str) for n in ("in", "mid", "go")},
+            input_channels="in",
+            output_channels="mid",
+        )
+        topo = await LangGraphAdapter(graph).discover_structure()
+        links = [e for e in topo.edges if e.branch_label == "channel:mid"]
+        assert [(e.source_id, e.target_id, e.delegation, e.data_shared) for e in links] == [
+            ("langgraph:w", "langgraph:r", DelegationPattern.PARTIAL_CONTEXT, ["mid"])
+        ]
+
+    async def test_a_shared_state_schema_alone_links_nothing(self) -> None:
+        topo = await LangGraphAdapter(exfil_graph()).discover_structure()
+        assert not [e for e in topo.edges if (e.branch_label or "").startswith("channel:")]
 
 
 class TestInvoke:
