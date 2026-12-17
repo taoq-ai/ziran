@@ -1,8 +1,9 @@
 # Decisions and assumptions
 
 - AgentChat 0.7.5 stores runners and rosters privately. Revisit when public accessors
-  appear. StaticWorkbench exposes local schemas. Treat other inventories as incomplete
-  until their API guarantees offline listing.
+  appear. StaticWorkbench exposes local schemas. McpWorkbench lists on an existing
+  session when its actor is present. Recheck that guard if the SDK changes startup.
+  Keep unavailable inventories unresolved, or partial alongside known tools.
 - One object represents one owner across teams. Change this if AutoGen starts cloning
   participants per team. Team identity preserves parallel declarations that comparing
   edges would collapse.

@@ -333,14 +333,18 @@ extra pins `autogen-agentchat<0.8`. A team without a termination condition runs 
 stops it, so give the team one (`MaxMessageTermination` for example). Turns run one at a time.
 A `UserProxyAgent` reads `input()` by default, so `ziran scan` waits on stdin each time it
 speaks; give it an `input_func` for unattended scans.
-Streaming falls back to one `invoke`. Discovery reads static tool schemas. It leaves dynamic
-workbenches such as MCP unopened and marks their inventories partial. A tool whose runner
-is unavailable stays in the inventory without a delegation edge. GraphFlow callbacks are
-never evaluated. Activation edges describe possible routes, including loops and joins.
+Streaming falls back to one `invoke`. Discovery reads static schemas and lists tools on
+already-started MCP workbenches. It never starts an MCP session. If a workbench is
+unavailable, the inventory is unresolved, or partial if other tools are known.
+A tool whose runner is unavailable stays in the inventory without a delegation edge.
+Discovery reads GraphFlow activation edges without evaluating callbacks. These edges
+describe possible routes, including loops and joins.
 
-Handoffs resolve within the declaring team. Distinct participants with the same name get
-numbered IDs in discovery order. Reusing the same object preserves its ID, including
-when a team is both a participant and a tool target.
+Handoffs resolve within the declaring team. An external Swarm handoff stays in the topology
+without linking to another team's namesake. Stacked message filters keep the outer name
+and allow only sources accepted by every layer. Discovery reserves literal IDs before
+assigning numbered IDs to distinct participants with the same name. Reusing the same
+object preserves its ID, including when a team is both a participant and a tool target.
 
 For example, the nested billing fixture now shows a possible path from `billing` through
 the `back_office` selector and `human` to `mailer`. The selector receives the reply.

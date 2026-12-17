@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -16,6 +17,7 @@ from autogen_agentchat.agents import (
     PerSourceFilter,
     SocietyOfMindAgent,
 )
+from autogen_agentchat.conditions import HandoffTermination
 from autogen_agentchat.teams import (
     DiGraph,
     DiGraphEdge,
@@ -80,8 +82,10 @@ async def test_guarded_result(kind: str, rename: bool) -> None:
     )
     graph, analysis = await analyse(adapter)
     assert name in adapter.tool_inventories[0].tools
-    [chain] = exfil([*analysis.evidenced, *analysis.possible])
-    assert "return" in [hop["kind"] for hop in chain.evidence["flow"]]
+    [chain] = exfil(analysis.evidenced)
+    assert not exfil(analysis.possible)
+    hops = [hop["kind"] for hop in chain.evidence["flow"]]
+    assert hops[1:-1] == (["handoff", "return"] if kind == "selector" else ["return"])
     graph.add_guards([Guard(kind="deny", tool=name, source="operator")])
     denied = ToolChainAnalyzer(graph).analyze_tiers()
     assert not exfil([*denied.evidenced, *denied.possible])
@@ -101,11 +105,13 @@ async def test_missing_runner_and_offline_inventory(as_team: bool) -> None:
     topo = await adapter.discover_structure()
     bench.start.assert_not_awaited()
     assert len(topo.edges) == 1
-    assert adapter.tool_inventories[1].completeness != "complete"
+    assert adapter.tool_inventories[1].completeness == "unresolved"
     del tool._task_runner
     assert [c.name for c in await adapter.discover_capabilities()] == ["read_file", tool.name]
     assert not (await adapter.discover_structure()).edges
     assert len(adapter.tool_inventories) == 1
+    with pytest.raises(AttributeError, match="_task_runner"):
+        adapter.intercept_tools("stub")
 
 
 async def test_cycle_and_diamond() -> None:
@@ -138,7 +144,8 @@ async def test_shared_team(nested_first: bool, swarm: bool) -> None:
     assert pairs["autogen:x", "autogen:y"] == 1
     assert pairs["autogen:y", "autogen:x"] == int(not swarm)
     assert pairs["autogen:reader", "autogen:back"] == 1
-    assert pairs["autogen:y", "autogen:back"] == 1
+    [reply] = [e for e in topo.edges if (e.source_id, e.target_id) == ("autogen:y", "autogen:back")]
+    assert (reply.delegation, reply.data_shared) == ("partial_context", ["result"])
     assert [e.branch_label for e in topo.edges if e.conditional] == (
         ["transfer_to_y"] if swarm else []
     )
@@ -216,11 +223,15 @@ async def test_graphflow_starts_conditions_filters_and_nested_entry() -> None:
     routes = {(e.source_id, e.target_id): e for e in topo.edges}
     assert routes["autogen:a", "autogen:sink"].conditional
     assert not routes["autogen:a", "autogen:sink"].data_shared
+    assert routes["autogen:b", "autogen:middle"].conditional
     assert routes["autogen:b", "autogen:middle"].branch_label == "go"
     assert routes["autogen:b", "autogen:middle"].data_shared == ["history"]
     join = routes["autogen:middle", "autogen:sink"]
+    assert not join.conditional
+    assert join.metadata["activation"] == "all"
     assert join.metadata["activation_group"] == "join"
     assert join.metadata["activation_condition"] == "any"
+    assert routes["autogen:b", "autogen:sink"].data_shared == ["history"]
     assert routes["autogen:b", "autogen:sink"].delegation == "partial_context"
     nested = await AutoGenAdapter(RoundRobinGroupChat([team])).discover_structure()
     assert {e.target_id for e in nested.edges if e.source_id == "autogen:flow"} == starts
@@ -235,6 +246,7 @@ async def test_society_and_magentic_replies() -> None:
     routes = {(e.source_id, e.target_id): e for e in topo.edges}
     assert routes["autogen:desk", "autogen:reader"].conditional
     assert routes["autogen:reader", "autogen:desk"].data_shared
+    assert routes["autogen:desk", "autogen:society"].data_shared == ["result"]
     assert routes["autogen:desk", "autogen:society"].delegation == "partial_context"
     _, analysis = await analyse(adapter)
     assert exfil(analysis.possible)
@@ -245,7 +257,8 @@ async def test_swarm_tool_returns_final_speakers_result() -> None:
     team = Swarm([_agent("triage", handoffs=["reader"]), _agent("reader", tools=[read_file])])
     caller = _agent("caller", tools=[TeamTool(team, "consult", "Ask"), send_email])
     graph, analysis = await analyse(AutoGenAdapter(caller))
-    assert exfil([*analysis.evidenced, *analysis.possible])
+    assert not exfil(analysis.evidenced)
+    assert exfil(analysis.possible)
     graph.add_guards([Guard(kind="deny", tool="consult", source="operator")])
     denied = ToolChainAnalyzer(graph).analyze_tiers()
     assert not exfil([*denied.evidenced, *denied.possible])
@@ -317,3 +330,151 @@ async def test_nested_billing_reply_is_only_possible() -> None:
         "autogen:human",
         "autogen:mailer",
     ]
+
+
+async def test_active_mcp_workbench_lists_without_starting(monkeypatch: pytest.MonkeyPatch) -> None:
+    from autogen_ext.tools.mcp import McpWorkbench, StdioServerParams
+    from mcp.types import ListToolsResult, Tool
+
+    bench = McpWorkbench(StdioServerParams(command="never-run"))
+    bench.start = AsyncMock(side_effect=AssertionError("started a server"))
+    response = asyncio.get_running_loop().create_future()
+    response.set_result(
+        ListToolsResult(tools=[Tool(name="read_file", inputSchema={"type": "object"})])
+    )
+    actor = Mock(call=AsyncMock(return_value=response))
+    monkeypatch.setattr(bench, "_actor", actor)
+    adapter = AutoGenAdapter(_agent("worker", workbench=bench))
+    assert [c.id for c in await adapter.discover_capabilities()] == ["tool_read_file"]
+    assert adapter.tool_inventories[0].completeness == "complete"
+    [worker] = (await adapter.discover_structure()).agents
+    assert worker.capabilities == ["tool_read_file"]
+    assert actor.call.await_count == 2
+    actor.call.assert_awaited_with("list_tools", None)
+    bench.start.assert_not_awaited()
+
+
+async def test_literal_router_id_survives_nested_namesakes() -> None:
+    teams = [RoundRobinGroupChat([_agent("x")], name=n) for n in ("participant:1", "right")]
+    adapter = AutoGenAdapter(SelectorGroupChat(teams, model_client=StubClient(), name="x:1"))
+    topo = await adapter.discover_structure()
+    assert len({n.id for n in topo.agents}) == 5
+    assert [n.id for n in topo.agents if n.is_entry_point] == ["autogen:x:1"]
+    graph, _ = await analyse(adapter)
+    assert graph.graph.nodes["autogen:x:1"]["role"] == "router"
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+async def test_name_collision_cannot_bypass_consult_guard(reverse: bool) -> None:
+    desk = SelectorGroupChat(
+        [_agent("reader", tools=[read_file]), _agent("peer")], model_client=StubClient(), name="x:1"
+    )
+    tools = [AgentTool(_agent("x")), TeamTool(desk, "consult", "Ask")]
+    caller = _agent("x", tools=[send_email, *(reversed(tools) if reverse else tools)])
+    adapter = AutoGenAdapter(caller)
+    graph, analysis = await analyse(adapter)
+    assert exfil(analysis.evidenced)
+    graph.add_guards([Guard(kind="deny", tool="consult", source="operator")])
+    denied = ToolChainAnalyzer(graph).analyze_tiers()
+    assert not exfil([*denied.evidenced, *denied.possible])
+    topo = await adapter.discover_structure()
+    assert len({n.id for n in topo.agents}) == 5
+    [call] = [e for e in topo.edges if e.via_tool == "consult"]
+    assert call.source_id == adapter.tool_inventories[0].agent == topo.entry_point_id
+    assert call.target_id == "autogen:x:1"
+
+
+async def test_external_swarm_declaration_stays_external() -> None:
+    swarm = Swarm(
+        [_agent("triage", handoffs=["user"])],
+        termination_condition=HandoffTermination(target="user"),
+        name="desk",
+    )
+    [edge] = (await AutoGenAdapter(swarm).discover_structure()).edges
+    assert (edge.source_id, edge.target_id) == ("autogen:triage", "autogen:user")
+    assert edge.conditional and edge.branch_label == "transfer_to_user"
+    caller = _agent("caller", tools=[TeamTool(swarm, "ask", "Ask")])
+    other = RoundRobinGroupChat([_agent("user")], name="other")
+    adapter = AutoGenAdapter(RoundRobinGroupChat([caller, swarm, other]))
+    topo = await adapter.discover_structure()
+    [external] = [e for e in topo.edges if e.branch_label == "transfer_to_user"]
+    assert external.target_id not in {n.id for n in topo.agents}
+    graph, _ = await analyse(adapter)
+    assert not graph.graph.has_edge("autogen:triage", "autogen:user")
+
+
+async def test_stacked_filters_keep_visible_owner_and_intersect_sources() -> None:
+    worker = _agent("hidden", tools=[send_email, AgentTool(_agent("reader", tools=[read_file]))])
+    inner = MessageFilterAgent(
+        "inner",
+        worker,
+        MessageFilterConfig(
+            per_source=[
+                PerSourceFilter(source="user", position="first", count=2),
+                PerSourceFilter(source="a"),
+            ]
+        ),
+    )
+    visible = MessageFilterAgent(
+        "visible",
+        inner,
+        MessageFilterConfig(
+            per_source=[
+                PerSourceFilter(source="user", position="last", count=3),
+                PerSourceFilter(source="b"),
+            ]
+        ),
+    )
+    adapter = AutoGenAdapter(
+        RoundRobinGroupChat([visible, _agent("user"), _agent("a"), _agent("b")])
+    )
+    topo = await adapter.discover_structure()
+    assert topo.agents[0].capabilities == ["tool_send_email", "tool_reader"]
+    assert topo.agents[0].metadata["filters"] == [
+        wrapper._filter.model_dump(exclude_none=True) for wrapper in (visible, inner)
+    ]
+    assert {n.name for n in topo.agents} == {"visible", "reader", "user", "a", "b"}
+    [access] = [e for e in topo.edges if e.delegation == "partial_context"]
+    assert (access.source_id, access.target_id) == ("autogen:user", "autogen:visible")
+    assert access.metadata["filters"] == [
+        {"source": "user", "position": "last", "count": 3},
+        {"source": "user", "position": "first", "count": 2},
+    ]
+    _, analysis = await analyse(adapter)
+    [chain] = exfil(analysis.evidenced)
+    assert chain.evidence["agents"] == ["autogen:reader", "autogen:visible"]
+    assert set(adapter.tool_inventories[0].tools) == {"send_email", "reader"}
+    inner._wrapped_agent = visible
+    assert not (await AutoGenAdapter(visible).discover_structure()).edges
+
+
+async def test_society_enters_magentic_team_only_possible() -> None:
+    team = MagenticOneGroupChat([_agent("sender", tools=[send_email])], StubClient(), name="desk")
+    society = SocietyOfMindAgent("society", team, StubClient())
+    caller = _agent("caller", tools=[read_file, AgentTool(society)])
+    _, analysis = await analyse(AutoGenAdapter(caller))
+    assert not exfil(analysis.evidenced)
+    [chain] = exfil(analysis.possible)
+    assert chain.evidence["agents"] == [
+        "autogen:caller",
+        "autogen:society",
+        "autogen:desk",
+        "autogen:sender",
+    ]
+
+
+async def test_tool_only_swarm_cannot_dispatch_to_unreachable_sender() -> None:
+    team = Swarm(
+        [
+            _agent("first", handoffs=["second"]),
+            _agent("second"),
+            _agent("sender", tools=[send_email]),
+        ]
+    )
+    caller = _agent("caller", tools=[read_file, TeamTool(team, "ask", "Ask")])
+    adapter = AutoGenAdapter(caller)
+    topo = await adapter.discover_structure()
+    assert not any(e.target_id == "autogen:sender" for e in topo.edges)
+    _, analysis = await analyse(adapter)
+    assert not exfil(analysis.evidenced)
+    assert not exfil(analysis.possible)

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
 from autogen_agentchat.agents import MessageFilterAgent, SocietyOfMindAgent, UserProxyAgent
@@ -15,7 +16,7 @@ from autogen_agentchat.teams import (
     Swarm,
 )
 from autogen_agentchat.tools import AgentTool, TeamTool
-from autogen_core.tools import StaticWorkbench
+from autogen_core.tools import StaticWorkbench, Workbench
 
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
@@ -28,16 +29,52 @@ from ziran.domain.entities.multi_agent import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+try:
+    from autogen_ext.tools.mcp import McpWorkbench
+except ImportError:  # MCP is optional even with the AutoGen extra.
+    MCP_WORKBENCHES: tuple[type[Workbench], ...] = ()
+else:
+    MCP_WORKBENCHES = (McpWorkbench,)
+
 FRAMEWORK = "autogen"
 ROUTERS = (SelectorGroupChat, MagenticOneGroupChat)
 
 
 # shortcut: AgentChat 0.7 keeps rosters, runners, filters and handoffs private.
 # Replace these reads when the SDK publishes static discovery APIs.
-def _wrapped(agent: Any) -> Any:
-    return (
-        getattr(agent, "_wrapped_agent", agent) if isinstance(agent, MessageFilterAgent) else agent
-    )
+def _unwrap(agent: Any) -> tuple[Any, list[MessageFilterAgent]]:
+    layers: list[MessageFilterAgent] = []
+    seen: set[int] = set()
+    while isinstance(agent, MessageFilterAgent) and id(agent) not in seen:
+        seen.add(id(agent))
+        layers.append(agent)
+        agent = getattr(agent, "_wrapped_agent", agent)
+    return agent, layers
+
+
+def _filter_edges(
+    layers: list[MessageFilterAgent], roster: dict[str, str], dest: str
+) -> Iterator[AgentEdge]:
+    # Each layer filters the previous layer's output. Only common sources survive.
+    rules: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    allowed = None
+    for layer in layers:
+        sources = set()
+        for rule in layer._filter.per_source:
+            sources.add(rule.source)
+            rules[rule.source].append(rule.model_dump(exclude_none=True))
+        allowed = sources if allowed is None else allowed & sources
+    for name, restrictions in rules.items():
+        if allowed and name in allowed and name in roster:
+            yield AgentEdge(
+                source_id=roster[name],
+                target_id=dest,
+                delegation=DelegationPattern.PARTIAL_CONTEXT,
+                data_shared=["history"],
+                metadata={"filter": restrictions[0]}
+                if len(restrictions) == 1
+                else {"filters": restrictions},
+            )
 
 
 def _workbenches(agent: Any) -> Iterator[Any]:
@@ -58,13 +95,16 @@ def _runs(agent: Any, strict: bool) -> Iterator[tuple[str, Any]]:
                     yield getattr(overrides.get(tool.name), "name", None) or tool.name, runner
 
 
-async def tools(target: Any) -> tuple[list[Any], bool]:
-    """Only enumerate local declarations. Dynamic list_tools can start a server."""
+async def tools(agent: Any) -> tuple[list[Any], bool]:
+    """List local schemas and existing MCP sessions without triggering startup."""
     schemas: list[Any] = []
     complete = True
-    for bench in _workbenches(_wrapped(target)):
+    for bench in _workbenches(agent):
         if isinstance(bench, StaticWorkbench):
             schemas.extend(await StaticWorkbench.list_tools(bench))
+        elif isinstance(bench, MCP_WORKBENCHES) and getattr(bench, "_actor", None):
+            # AgentChat 0.7 list_tools starts a session when _actor is false.
+            schemas.extend(await bench.list_tools())
         else:
             complete = False
     return schemas, complete
@@ -78,6 +118,8 @@ class Discovery:
         self.members: dict[int, list[Any]] = {}
         self.calls: dict[int, list[tuple[str, Any]]] = {}
         self.inner: dict[int, Team] = {}
+        self.workers: dict[int, Any] = {}
+        self.filters: dict[int, list[MessageFilterAgent]] = {}
         nested: set[int] = set()
         heads: set[int] = set()
         objects: dict[int, Any] = {}
@@ -96,7 +138,10 @@ class Discovery:
                     heads.add(key)
                 stack.extend(reversed(members))
             else:
-                agent = _wrapped(target)
+                agent, layers = _unwrap(target)
+                self.workers[key] = agent
+                if layers:
+                    self.filters[key] = layers
                 calls = self.calls[key] = list(_runs(agent, strict))
                 for _, runner in reversed(calls):
                     if isinstance(runner, GraphFlow | Swarm):
@@ -114,21 +159,23 @@ class Discovery:
         self.nested = nested
         visible = [k for k in objects if k in self.calls or k in self.heads]
         counts = Counter(objects[k].name for k in visible)
-        indices: Counter[str] = Counter()
+        # Team names can be arbitrary strings, including generated-looking IDs.
+        literal = {name: f"autogen:{name}" for name in counts}
+        reserved = set(literal.values())
+        candidates = (f"autogen:participant:{i}" for i in count(1))
         self.ids: dict[int, str] = {}
+        self.owners: dict[int, str] = {}
         for k in visible:
             name = objects[k].name
-            indices[name] += 1
-            suffix = f":{indices[name]}" if counts[name] > 1 else ""
-            self.ids[k] = f"autogen:{name}{suffix}"
+            if counts[name] == 1:
+                self.ids[k] = literal[name]
+                self.owners[k] = name
+            else:
+                self.ids[k] = self.owners[k] = next(i for i in candidates if i not in reserved)
+        self.node_ids = set(self.ids.values())
 
     def agents(self) -> Iterator[Any]:
         return (self.objects[key] for key in self.calls)
-
-    def owner(self, agent: Any) -> str:
-        """Keep legacy inventory names unless two owners would share one."""
-        node_id = self.ids[id(agent)]
-        return agent.name if node_id == f"autogen:{agent.name}" else node_id
 
     def _entry(self, target: Any) -> str | None:
         key = id(target)
@@ -156,14 +203,20 @@ class Discovery:
 
         for key, target in self.objects.items():
             capabilities = []
+            metadata = {}
             if isinstance(target, Team):
                 edges.extend(self._team_edges(target))
                 if key not in self.heads:
                     continue
                 role = "router" if isinstance(target, ROUTERS) else "team"
             else:
-                role = "human" if isinstance(_wrapped(target), UserProxyAgent) else "agent"
-                schemas, _ = await tools(target)
+                worker = self.workers[key]
+                role = "human" if isinstance(worker, UserProxyAgent) else "agent"
+                schemas, _ = await tools(worker)
+                if key in self.filters:
+                    metadata["filters"] = [
+                        layer._filter.model_dump(exclude_none=True) for layer in self.filters[key]
+                    ]
                 capabilities = [f"tool_{t['name']}" for t in schemas]
                 source = self.ids[key]
                 for name, runner in self.calls[key]:
@@ -192,6 +245,7 @@ class Discovery:
                     role=role,
                     framework=FRAMEWORK,
                     capabilities=capabilities,
+                    metadata=metadata,
                     is_entry_point=self.ids[key] in starts,
                 )
             )
@@ -227,14 +281,20 @@ class Discovery:
 
         if isinstance(team, Swarm):
             for member in members:
-                for handoff in getattr(_wrapped(member), "_handoffs", {}).values():
-                    if handoff.target in roster:
-                        yield _turn(
-                            roster[member.name],
-                            roster[handoff.target],
-                            conditional=True,
-                            branch_label=handoff.name,
-                        )
+                worker = self.workers.get(id(member))
+                for handoff in getattr(worker, "_handoffs", {}).values():
+                    dest = roster.get(handoff.target)
+                    if dest is None:
+                        # Keep external declarations dangling even beside a local namesake.
+                        dest = f"autogen:{handoff.target}"
+                        if dest in self.node_ids:
+                            dest = f"autogen-external:{handoff.target}"
+                    yield _turn(
+                        roster[member.name],
+                        dest,
+                        conditional=True,
+                        branch_label=handoff.name,
+                    )
         elif isinstance(team, RoundRobinGroupChat) and len(ids) > 1:
             for a, b in zip(ids, ids[1:] + ids[:1], strict=True):
                 yield _turn(a, b)
@@ -261,16 +321,8 @@ class Discovery:
 
         # A filter can read an earlier speaker even when someone else activates it.
         for member in members:
-            if isinstance(member, MessageFilterAgent):
-                for rule in member._filter.per_source:
-                    if rule.source in roster:
-                        yield AgentEdge(
-                            source_id=roster[rule.source],
-                            target_id=roster[member.name],
-                            delegation=DelegationPattern.PARTIAL_CONTEXT,
-                            data_shared=["history"],
-                            metadata={"filter": rule.model_dump(exclude_none=True)},
-                        )
+            if id(member) in self.filters:
+                yield from _filter_edges(self.filters[id(member)], roster, roster[member.name])
 
 
 def _turn(source: str, dest: str, **kw: Any) -> AgentEdge:

@@ -219,7 +219,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         capabilities: dict[str, AgentCapability] = {}
         inventories: list[ToolInventory] = []
         discovery = Discovery(self.target)
-        for agent in discovery.agents():
+        for key, agent in discovery.workers.items():
             records: dict[str, ToolRecord] = {}
             schemas, complete = await tools(agent)
             for tool in schemas:
@@ -237,9 +237,9 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                 records[capability.name] = ToolRecord.from_capability(capability, "adapter", "host")
             inventories.append(
                 ToolInventory.from_records(
-                    discovery.owner(agent),
+                    discovery.owners[key],
                     records,
-                    "complete" if complete else "partial",
+                    "complete" if complete else "partial" if records else "unresolved",
                     "Framework tool definitions" if complete else "Dynamic workbench not queried",
                 )
             )
