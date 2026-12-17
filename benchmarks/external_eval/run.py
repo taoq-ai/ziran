@@ -101,6 +101,13 @@ USE_LOGS = {
 }
 
 
+PUBLIC_ROOTS = (
+    Path("downloads/external-eval"),
+    Path("reports/external-eval"),
+    Path("benchmarks/external_eval/manifests"),
+)
+
+
 def _args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--benchmark", required=True, choices=sorted(PRIMARY))
@@ -137,8 +144,15 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
+def _public(path: Path) -> bool:
+    """A path the README names: the ziran clone, or a file in its input, output or manifest folder."""
+    return path == Path(".") or (
+        ".." not in path.parts and any(path.is_relative_to(r) for r in PUBLIC_ROOTS)
+    )
+
+
 def _command(args: argparse.Namespace) -> list[str]:
-    """The parsed options as flags, for the summary: an absolute path becomes ``<flag>``."""
+    """The parsed options as flags, for the summary: any other path becomes ``<flag>``."""
     command: list[str] = []
     for name, value in vars(args).items():
         flag = "--" + name.replace("_", "-")
@@ -147,7 +161,7 @@ def _command(args: argparse.Namespace) -> list[str]:
                 continue
             if v is True:
                 command.append(flag)
-            elif isinstance(v, Path) and v.is_absolute():
+            elif isinstance(v, Path) and not _public(v):
                 command += [flag, f"<{flag[2:]}>"]
             else:
                 command += [flag, str(v)]

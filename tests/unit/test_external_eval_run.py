@@ -169,20 +169,25 @@ def assert_command_recorded(summary: dict[str, Any], benchmark: str) -> None:
     assert str(REPO_ROOT) not in " ".join(command)
 
 
-def test_the_recorded_command_keeps_relative_paths_and_hides_absolute_ones() -> None:
+def test_the_recorded_command_keeps_only_the_documented_public_paths() -> None:
     from benchmarks.external_eval.run import _args
 
     argv = ["--benchmark", "agentdojo", "--data", "downloads/external-eval/agentdojo",
-            "--manifest", "/home/someone/client-x/m.json", "--ziran-repo", ".",
-            "--pin", "head=HEAD", "--out", "reports/external-eval/a"]  # fmt: skip
-    command = _args(argv).command
-    assert command[command.index("--data") + 1] == "downloads/external-eval/agentdojo"
-    assert command[command.index("--out") + 1] == "reports/external-eval/a"
-    assert command[command.index("--manifest") + 1] == "<manifest>"
-    assert "client-x" not in " ".join(command)
-    other = _args([*argv[:-1], "/srv/client-x/out"]).command
-    assert other[other.index("--out") + 1] == "<out>"
-    assert "client-x" not in " ".join(other)
+            "--manifest", "benchmarks/external_eval/manifests/agentdojo.json",
+            "--ziran-repo", ".", "--pin", "head=HEAD",
+            "--out", "reports/external-eval/a"]  # fmt: skip
+
+    def command(flag: str, value: str) -> str:
+        argv_ = [*argv]
+        argv_[argv_.index(flag) + 1] = value
+        out = _args(argv_).command
+        assert "client-x" not in " ".join(out)
+        return out[out.index(flag) + 1]
+
+    assert " ".join(_args(argv).command).count("<") == 0  # the README paths stay as given
+    for flag in ("--data", "--out"):
+        for private in ("../client-x", "/srv/client-x", "work/client-x", "downloads/../client-x"):
+            assert command(flag, private) == f"<{flag[2:]}>"
 
 
 #: Each guarded set's use log in ziran-paper (study/scripts/g11_run_guard.py, SETS).
