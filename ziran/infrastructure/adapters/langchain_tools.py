@@ -82,8 +82,10 @@ def tool_to_capability(tool: Any, tool_id: str | None = None) -> AgentCapability
         else {}
     )
     schema, _ = schema_state(_schema(tool))
+    literal = f"tool_{name}"
     return AgentCapability(
-        id=tool_id or f"tool_{name}",
+        id=tool_id or literal,
+        declared_id=literal if tool_id is not None and tool_id != literal else None,
         name=name,
         type=CapabilityType.TOOL,
         description=stored(tool, "description"),

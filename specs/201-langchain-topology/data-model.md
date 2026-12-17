@@ -10,3 +10,8 @@ to those IDs. A capability belongs to one (owner, tool name) pair and mounted
 channel participants use its allocated ID. Tool-call edges still imply a
 return for a single target. A pipeline uses directed task edges for its
 input and terminal result, marked `tool_input` and `tool_result`.
+
+When a collision requires a fresh graph ID, the capability carries the
+original operation ID in `declared_id`. This optional field is absent from
+ordinary capability dumps. Classification uses it when present. Bindings
+always use the graph ID. A display name does not override either identifier.
