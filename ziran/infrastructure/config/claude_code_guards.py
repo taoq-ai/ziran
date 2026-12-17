@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
+from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
+from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
 if TYPE_CHECKING:
     from yaml import Node
@@ -20,6 +22,11 @@ if TYPE_CHECKING:
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
+_MCP_TOOL = re.compile(r"mcp__[A-Za-z0-9-]+(?:__[A-Za-z0-9_*-]+)?")
+_MAX_MCP_NAME = 64
+_MAX_MCP_WORD = 20
+_SECRET_WORD = re.compile(r"(?i)(?:^|[_-])(?:sk|pk|ghp|gho|ghs|xox[a-z]|akia|eyj)[-_]?[a-z0-9]")
+_RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
 def _mapping(node: Node | None) -> dict[str, Node]:
@@ -256,8 +263,30 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
-def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
-    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
+def _tool_name(rule: str) -> str:
+    """The tool name of an allow rule when it has the shape of one, else ``*`` (unknown).
+
+    A known client tool, or ``mcp__<server>__<tool>`` of plain words that holds nothing
+    shaped like a secret. The selector of a rule is never kept.
+    """
+    match = _PERMISSION.fullmatch(rule)
+    name = match[1] if match else ""
+    name = _RENAMED.get(name, name)
+    if name in CLAUDE_CODE_BUILTIN_TOOLS or name in KNOWN_CLIENT_TOOLS:
+        return name
+    return name if _plain_mcp(name) else "*"
+
+
+def _plain_mcp(name: str) -> bool:
+    if len(name) > _MAX_MCP_NAME or not _MCP_TOOL.fullmatch(name):
+        return False
+    words = re.split(r"[_*-]+", name.removeprefix("mcp__"))
+    return not any(
+        len(w) > _MAX_MCP_WORD or (len(w) >= 8 and any(c.isdigit() for c in w)) for w in words
+    ) and not _SECRET_WORD.search(name)
+
+
+def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
     plugin_root = claude_code_plugin_root(scan)
     files = []
     # A plugin's project settings do not govern installations of that plugin.
@@ -270,12 +299,33 @@ def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = Fa
             plugin_root.resolve()
         ):
             files.insert(0, user_file)
+    return [p for p in files if not (p.is_symlink() or p.parent.is_symlink())]
 
+
+def extract_claude_code_parent_tools(
+    scan: ClaudeCodeScan, *, user_settings: bool = False
+) -> list[str] | None:
+    """The tool names of ``permissions.allow`` in the settings: the parent session's tools (#663).
+
+    A rule's selector stays in the settings: a scoped rule counts as its whole tool. An entry
+    that is not a known tool name (with an optional selector) is never echoed: it is the
+    unknown tool ``*``, which leaves the session's set unknown.
+
+    None when no settings file lists any, so the parent's tool set is unknown.
+    """
+    allowed = [
+        _tool_name(_string(node))
+        for path in _settings_files(scan, user_settings)
+        for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
+    ]
+    return list(dict.fromkeys(allowed)) or None
+
+
+def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
+    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
     facts: list[Guard] = []
     sandbox: list[tuple[str, dict[str, Node], Node | None]] = []
-    for path in files:
-        if path.is_symlink() or path.parent.is_symlink():
-            continue
+    for path in _settings_files(scan, user_settings):
         file = str(path)
         fields = _settings(path)
         permissions = fields.get("permissions")
