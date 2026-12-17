@@ -6,6 +6,8 @@ import random
 import pytest
 
 from benchmarks.static import learn_then_test as ltt
+from benchmarks.static import ledger
+from benchmarks.static.ledger import Outcome
 from benchmarks.static.linkage import priority
 from benchmarks.static.schema import Item, Row
 from tests.unit.test_calibration_entities import example, flags
@@ -195,8 +197,6 @@ def test_confirmation(n, c, outcome):
 
 
 def test_withdrawal_is_local():
-    from benchmarks.static.ledger import Outcome
-
     part = flags()
     first = part["cells"][0]
     first["delta"] = 0.05
@@ -216,8 +216,6 @@ def test_withdrawal_is_local():
 
 
 def test_exposure(tmp_path):
-    from benchmarks.static import ledger
-
     path = tmp_path / "ledger"
     frozen = CalibrationArtifact.model_validate(example() | {"flags": flags()})
     cell = frozen.flags.cells[0]
@@ -353,8 +351,6 @@ def test_job_status():
 
 
 def test_failed_flag_retry_does_not_spend_reserve(tmp_path):
-    from benchmarks.static import ledger
-
     kw = dict(
         path=tmp_path / "ledger",
         code_hash="c",
@@ -372,3 +368,28 @@ def test_failed_flag_retry_does_not_spend_reserve(tmp_path):
     kw["pre_look_digest"] = "new"
     with pytest.raises(ValueError, match="previous look failed"):
         ledger.issue(**kw, look=lambda keys: pytest.fail("reopened labels"))
+
+
+def test_fit_counts_linked_items_once(monkeypatch):
+    items = systems(22)
+    ids = {k: str(int(k) // 2) for k in items}
+    positive = chain(facts=[dict(kind="role", confidence=1)])
+    monkeypatch.setattr(ltt, "run", lambda *_: [("a", ChainAnalysis([positive], [], []))])
+    part, record = ltt.fit(plan(), items, ids, dict.fromkeys(items, "cal_flags"))
+    [cell] = part.cells
+    assert record[ltt.key(cell)][0]["n"] == 11
+    assert cell.status == "insufficient_support"
+
+
+def test_issued_uses_independent_seed(monkeypatch):
+    items = systems(3)
+    del items["1"]  # For 0 and 2, the independent seed selects integrity, the fit seed disclosure.
+    rows = [
+        chain(policy=p, facts=[dict(kind="role", confidence=1)])
+        for p in ("disclosure", "integrity")
+    ]
+    monkeypatch.setattr(ltt, "run", lambda *_: [("a", ChainAnalysis(rows, [], []))])
+    frozen = CalibrationArtifact.model_validate(example() | {"flags": flags()})
+    result = ltt.look(frozen.flags, items, {k: k for k in items})
+    outcomes = {k: Outcome(status="looked", outcome=v) for k, v in result.items()}
+    assert ltt.issued(frozen, outcomes).flags.cells[0].status == "withdrawn"
