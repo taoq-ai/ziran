@@ -14,6 +14,7 @@ Requires the ``langchain`` extra (LangGraph rides with it)::
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 from uuid import uuid4
 
 from ziran.domain.entities.guard import Guard, GuardScope
@@ -35,6 +36,8 @@ from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChai
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
 
@@ -64,14 +67,14 @@ FAILURE_INPUT = "failure_input"  # branch label of an error-handler edge
 _Path = tuple[str, ...]
 
 
-def _esc(name: str) -> str:
-    """A name with ``\\`` and ``|`` escaped, so a joined mount path cannot equal a plain name."""
-    return name.replace("\\", "\\\\").replace("|", "\\|")
-
-
-def _qualify(path: _Path, name: str) -> str:
-    """The name of a node, tool key or channel under a mount path: ``worker|tools``."""
-    return "|".join(_esc(part) for part in (*path, name))
+def _nested(head: str, path: _Path, name: str, taken: set[str]) -> str:
+    """The id of *name* under the mount *path*: each part percent-encoded (so a part holds no
+    ``|``, ``~`` or glob character) and joined by ``|``. A root id is never rewritten; a nested
+    id that equals one gets ``~`` appended."""
+    out = head + "|".join(quote(p, safe="").replace("~", "%7E") for p in (*path, name))
+    while out in taken:
+        out += "~"
+    return out
 
 
 class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
@@ -175,13 +178,24 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         walk(self.graph, (), frozenset({id(self.graph)}))
         return found
 
+    def _node_ids(self) -> Callable[[_Path, str], str]:
+        """``(mount path, node name) -> agent id``: ``langgraph:<name>`` at the root, unchanged."""
+        taken = {NODE_ID_PREFIX + n for n in self.graph.nodes}
+
+        def ident(path: _Path, name: str) -> str:
+            if not path:
+                return NODE_ID_PREFIX + name
+            return _nested(NODE_ID_PREFIX, path, name, taken)
+
+        return ident
+
     def _mounted_tools(
         self, mounts: list[tuple[_Path, Pregel[Any, Any, Any, Any]]] | None = None
     ) -> list[tuple[_Path, str, Any, dict[str, str]]]:
         """``(mount path, node name, ToolNode, {tool name: tool id})`` for every ``ToolNode``.
 
-        A tool is ``tool_<name>``, unless graphs at several mount paths hold a tool of that name:
-        then those below the root are told apart by their path (``tool_a|<name>``)."""
+        A root tool is ``tool_<name>``, as is a nested tool no other mount path holds. A nested
+        tool whose name is held at several paths is told apart by its path (``tool_a|<name>``)."""
         nodes = [
             (path, name, node.bound)
             for path, graph in mounts or self._mounts()
@@ -192,15 +206,16 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         for path, _, tool_node in nodes:
             for tool in tool_node.tools_by_name:
                 holders.setdefault(tool, set()).add(path)
+        plain = {f"tool_{t}" for t, paths in holders.items() if () in paths or len(paths) == 1}
         return [
             (
                 path,
                 name,
                 tool_node,
                 {
-                    t: f"tool_{_qualify(path, t)}"
-                    if path and len(holders[t]) > 1
-                    else f"tool_{_esc(t)}"
+                    t: f"tool_{t}"
+                    if not path or len(holders[t]) == 1
+                    else _nested("tool_", path, t, plain)
                     for t in tool_node.tools_by_name
                 },
             )
@@ -211,18 +226,15 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         """Capabilities for the tools of every ``ToolNode`` (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
         records: dict[str, ToolRecord] = {}
-        mounted = self._mounted_tools()
-        holders: dict[str, set[_Path]] = {}
-        for path, _, tool_node, _ in mounted:
-            for t in tool_node.tools_by_name:
-                holders.setdefault(t, set()).add(path)
-        shared = {t for t, paths in holders.items() if len(paths) > 1}
-        for _, _, tool_node, ids in mounted:
-            for name, tool in tool_node.tools_by_name.items():
+        ident = self._node_ids()
+        owned: dict[str, dict[str, ToolRecord]] = {}
+        for path, name, tool_node, ids in self._mounted_tools():
+            # the root tools share one record per name; a nested ToolNode's are its own
+            own = records if not path else owned.setdefault(ident(path, name), {})
+            for tool_name, tool in tool_node.tools_by_name.items():
                 cap = tool_to_capability(tool)
-                # a name held at several mount paths keeps one record per owner, keyed by tool id
-                records.setdefault(ids[name] if name in shared else name, tool_record(tool, cap))
-                cap = cap.model_copy(update={"id": ids[name]})
+                own.setdefault(tool_name, tool_record(tool, cap))
+                cap = cap.model_copy(update={"id": ids[tool_name]})
                 capabilities.setdefault(cap.id, cap)
 
         result = list(capabilities.values())
@@ -231,8 +243,9 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             tool_count=len(result),
             dangerous_count=sum(1 for c in result if c.dangerous),
         )
-        self.tool_inventories = (
-            ToolInventory.from_records("langgraph", records, "complete", "ToolNode definitions"),
+        self.tool_inventories = tuple(
+            ToolInventory.from_records(agent, recs, "complete", "ToolNode definitions")
+            for agent, recs in [("langgraph", records), *owned.items()]
         )
         return result
 
@@ -246,6 +259,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             for g in injected_guards(tool, source="langgraph")
         ]
         mounted = {(path, name): ids for path, name, _, ids in found}
+        ident = self._node_ids()
         for path, graph in self._mounts():
             for when, nodes in (
                 ("before", graph.interrupt_before_nodes),
@@ -257,7 +271,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                     targets = (
                         list(mounted[path, name].values())
                         if (path, name) in mounted
-                        else [NODE_ID_PREFIX + _qualify(path, name)]
+                        else [ident(path, name)]
                     )
                     facts.extend(
                         Guard(
@@ -290,8 +304,8 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         tool_ids = {(path, name): ids for path, name, _, ids in mounted}
         drawn = {path: graph.get_graph().edges for path, graph in mounts}
 
-        def ident(path: _Path, name: str) -> str:
-            return NODE_ID_PREFIX + _qualify(path, name)
+        ident = self._node_ids()
+        root_keys = {getattr(n, "_messages_key", "messages") for p, _, n, _ in mounted if not p}
 
         # a mounted graph's exits, deepest mounts first so a nested mount resolves through
         exits: dict[_Path, list[str]] = {}
@@ -300,7 +314,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 x
                 for e in drawn[path]
                 if e.target == _END and e.source != _START
-                for x in exits.get((*path, e.source)) or [ident(path, e.source)]
+                for x in exits.get((*path, e.source), [ident(path, e.source)])
             ]
 
         agents: list[AgentNode] = []
@@ -323,7 +337,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 agents.append(
                     AgentNode(
                         id=ident(path, name),
-                        name=_qualify(path, name),
+                        name=ident(path, name).removeprefix(NODE_ID_PREFIX),
                         role=role,
                         framework=FRAMEWORK,
                         capabilities=sorted(tool_ids.get((path, name), {}).values()),
@@ -351,12 +365,14 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 )
         seen = {(e.source_id, e.target_id) for e in edges}
         for path, graph in mounts:
-            edges.extend(self._failure_and_reader_edges(path, graph, exits, seen))
+            edges.extend(self._failure_and_reader_edges(path, graph, exits, seen, ident))
 
         channel_tools: dict[str, set[str]] = {}
         for path, _, tool_node, ids in mounted:
             # ponytail: private attribute behind ToolNode(messages_key=...); "messages" default.
-            key = _qualify(path, getattr(tool_node, "_messages_key", "messages"))
+            key = getattr(tool_node, "_messages_key", "messages")
+            if path:
+                key = _nested("", path, key, root_keys)
             channel_tools.setdefault(key, set()).update(ids.values())
 
         return MultiAgentTopology(
@@ -394,6 +410,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         graph: Pregel[Any, Any, Any, Any],
         exits: dict[_Path, list[str]],
         seen: set[tuple[str, str]],
+        node_id: Callable[[_Path, str], str],
     ) -> list[AgentEdge]:
         """Edges the drawn graph lacks: a node to its error handler (the handler gets the failed
         input, no success output and no way back), and a node with a concrete write to a channel
@@ -401,7 +418,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         its child's exits. A pair already in *seen* is not added again."""
 
         def ident(name: str) -> str:
-            return NODE_ID_PREFIX + _qualify(path, name)
+            return node_id(path, name)
 
         new: list[AgentEdge] = []
 
@@ -427,7 +444,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 for writer in writers.get(channel, ()):
                     if writer == name:
                         continue
-                    for source in exits.get((*path, writer)) or [ident(writer)]:
+                    for source in exits.get((*path, writer), [ident(writer)]):
                         add(
                             self._edge(
                                 source,

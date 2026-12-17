@@ -203,6 +203,20 @@ def _child(*tools: Any) -> Any:
     return builder.compile()
 
 
+def _stuck() -> Any:
+    """A compiled graph whose two nodes loop on themselves and never reach END."""
+    nodes = {
+        n: NodeBuilder().subscribe_to("in", f"c{n}").do(lambda x: x).write_to(f"c{n}")
+        for n in ("x", "y")
+    }
+    return Pregel(
+        nodes=nodes,
+        channels={k: LastValue(str) for k in ("in", "cx", "cy", "out")},
+        input_channels="in",
+        output_channels="out",
+    )
+
+
 def _pair(first: Any, second: Any) -> Any:
     builder = StateGraph(MessagesState)
     builder.add_node("a", first)
@@ -305,7 +319,28 @@ class TestMountedSubgraphs:
         topo = await LangGraphAdapter(graph).discover_structure()
         ids = [a.id for a in topo.agents]
         assert len(ids) == len(set(ids)) == 4
-        assert "langgraph:a\\|model" in ids and "langgraph:a|model" in ids
+        assert "langgraph:a|model" in ids  # the root node keeps its id; the nested one moves
+
+    async def test_root_names_are_never_rewritten(self) -> None:
+        raw = Pregel(
+            nodes={
+                "in\\ner": NodeBuilder().subscribe_only("in").do(exfil_graph()).write_to("mid"),
+                "plain": NodeBuilder().subscribe_only("mid").do(lambda x: x).write_to("out"),
+            },
+            channels={n: LastValue(str) for n in ("in", "mid", "out")},
+            input_channels="in",
+            output_channels="out",
+        )
+        topo = await LangGraphAdapter(raw).discover_structure()
+        edges = {(e.source_id, e.target_id) for e in topo.edges}
+        assert ("langgraph:in\\ner", "langgraph:in%5Cner|planner") in edges
+        piped = tool("a|read_file")(read_file.func)
+        graph = StateGraph(MessagesState)
+        graph.add_node("t", ToolNode([piped], messages_key="a|messages"))
+        graph.add_edge(START, "t")
+        topo = await LangGraphAdapter(graph.compile()).discover_structure()
+        assert [a.capabilities for a in topo.agents] == [["tool_a|read_file"]]
+        assert [c.name for c in topo.state_channels] == ["a|messages"]
 
     async def test_literal_pipe_tool_and_channel_names_stay_apart(self) -> None:
         piped = tool("a|read_file")(read_file.func)
@@ -315,18 +350,52 @@ class TestMountedSubgraphs:
         topo = await adapter.discover_structure()
         agents = {a.id: a for a in topo.agents}
         assert len(set(agents["langgraph:b|tools"].capabilities)) == 2
-        assert "tool_a|read_file" not in agents["langgraph:b|tools"].capabilities
+        assert set(agents["langgraph:a|tools"].capabilities).isdisjoint(
+            agents["langgraph:b|tools"].capabilities
+        )
 
     async def test_colliding_tool_names_keep_a_record_per_owner(self) -> None:
         direct = tool("read_file", return_direct=True)(read_file.func)
         adapter = LangGraphAdapter(_pair(_child(read_file), _child(direct)))
         await adapter.discover_capabilities()
-        records = adapter.tool_inventories[0].records
-        assert {k: r.output_route for k, r in records.items()} == {
-            "tool_a|read_file": records["tool_a|read_file"].output_route,
-            "tool_b|read_file": records["tool_b|read_file"].output_route,
+        routes = {
+            i.agent: i.records["read_file"].output_route for i in adapter.tool_inventories[1:]
         }
-        assert records["tool_a|read_file"].output_route != records["tool_b|read_file"].output_route
+        assert routes["langgraph:a|tools"] != routes["langgraph:b|tools"]
+
+    async def test_a_literal_tool_named_like_an_id_shares_no_record(self) -> None:
+        direct = tool("tool_read_file", return_direct=True)(read_file.func)
+        for tools in ([read_file, direct], [direct, read_file]):
+            builder = StateGraph(MessagesState)
+            builder.add_node("root", ToolNode(tools))
+            builder.add_node("w", _child(read_file, send_email))
+            builder.add_edge(START, "root")
+            builder.add_edge("root", "w")
+            adapter = LangGraphAdapter(builder.compile())
+            caps = await adapter.discover_capabilities()
+            assert len({c.id for c in caps}) == 4
+            root, worker = adapter.tool_inventories
+            assert root.records["tool_read_file"].output_route == "caller"
+            assert root.records["read_file"].output_route != "caller"
+            assert worker.records["read_file"].output_route != "caller"
+
+    async def test_mount_names_with_glob_characters_keep_their_guards(self) -> None:
+        def send(body: str, to: Annotated[str, InjectedToolArg]) -> str:
+            """Send an email to a recipient the host binds."""
+            return ""
+
+        builder = StateGraph(MessagesState)
+        builder.add_node("team[1]", _child(tool("send_email")(send)))
+        builder.add_node("team1", _child(send_email))
+        builder.add_edge(START, "team[1]")
+        builder.add_edge("team[1]", "team1")
+        adapter = LangGraphAdapter(builder.compile())
+        caps = await adapter.discover_capabilities()
+        guards = [g for g in adapter.discover_guards() if g.kind == "fixed_argument"]
+        assert len(guards) == 1
+        assert guards[0].tool in {c.id for c in caps}
+        assert not any(ch in guards[0].tool for ch in "[]*?")
+        assert guards[0].tool != next(c.id for c in caps if c.id != guards[0].tool)
 
     async def test_injected_argument_guard_survives_mounting(self) -> None:
         def send(body: str, to: Annotated[str, InjectedToolArg]) -> str:
@@ -353,6 +422,34 @@ class TestMountedSubgraphs:
         assert ("langgraph:a", "langgraph:a|loop") in edges
         assert ("langgraph:a|loop", "langgraph:b") in edges
         assert ("langgraph:a|loop", "langgraph:b|tools") not in edges
+
+    async def test_a_child_with_no_exit_contributes_no_outward_route(self) -> None:
+        topo = await LangGraphAdapter(_pair(_stuck(), _child(read_file))).discover_structure()
+        edges = {(e.source_id, e.target_id) for e in topo.edges}
+        assert ("langgraph:a", "langgraph:b") in edges
+        assert {("langgraph:a", "langgraph:a|x"), ("langgraph:a", "langgraph:a|y")} <= edges
+        assert not [
+            e for e in edges if e[0].startswith("langgraph:a|") and e[1].startswith("langgraph:b")
+        ]
+
+    async def test_a_nested_mount_with_no_exit_adds_no_route_to_the_outer_successor(self) -> None:
+        inner = StateGraph(MessagesState)
+        inner.add_node("b", _stuck())
+        inner.add_edge(START, "b")
+        inner.add_edge("b", END)
+        outer = StateGraph(MessagesState)
+        outer.add_node("nested", inner.compile())
+        outer.add_node("sender", _child(send_email))
+        outer.add_edge(START, "nested")
+        outer.add_edge("nested", "sender")
+        topo = await LangGraphAdapter(outer.compile()).discover_structure()
+        edges = {(e.source_id, e.target_id) for e in topo.edges}
+        assert ("langgraph:nested", "langgraph:sender") in edges
+        assert not [
+            e
+            for e in edges
+            if e[0].startswith("langgraph:nested|") and e[1].startswith("langgraph:sender")
+        ]
 
     async def test_conditional_start_routes_of_a_child_keep_their_condition(self) -> None:
         builder = StateGraph(MessagesState)
@@ -430,6 +527,18 @@ class TestExtraReaders:
         topo = await LangGraphAdapter(graph).discover_structure()
         links = [(e.source_id, e.target_id) for e in topo.edges if e.branch_label == "channel:mid"]
         assert links == [("langgraph:w|tools", "langgraph:r")]
+
+    async def test_a_mounted_writer_with_no_exit_writes_nothing(self) -> None:
+        writer = NodeBuilder().subscribe_only("in").do(_stuck()).write_to("mid")
+        reader = NodeBuilder().subscribe_to("go", read=False).read_from("mid").do(lambda x: x)
+        graph = Pregel(
+            nodes={"w": writer, "r": reader},
+            channels={n: LastValue(str) for n in ("in", "mid", "go")},
+            input_channels="in",
+            output_channels="mid",
+        )
+        topo = await LangGraphAdapter(graph).discover_structure()
+        assert not [e for e in topo.edges if e.branch_label == "channel:mid"]
 
     async def test_a_literal_branch_prefixed_channel_still_links(self) -> None:
         writer = NodeBuilder().subscribe_only("in").do(lambda x: x).write_to("branch:notes")
