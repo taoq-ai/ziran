@@ -1,0 +1,3848 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Discover dangerous tool chain compositions in AI agents using knowledge graph analysis, multi-phase campaigns, and an experimental autonomous pentesting agent.">
+      
+      
+        <meta name="author" content="TaoQ AI">
+      
+      
+        <link rel="canonical" href="https://taoq-ai.github.io/ziran/migration/chain-tiers/">
+      
+      
+        <link rel="prev" href="../shell-send/">
+      
+      
+        <link rel="next" href="../owasp-2025/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Chain tiers - ZIRAN — AI Agent Security Testing</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#migrating-chain-analysis" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-header__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ZIRAN — AI Agent Security Testing
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Chain tiers
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Get started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
+          
+  
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/scanning-agents/" class="md-tabs__link">
+          
+  
+  
+  How-to guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/red-teaming/" class="md-tabs__link">
+          
+  
+  
+  Red teaming
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../reference/cli/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../community/contributing/" class="md-tabs__link">
+          
+  
+  
+  Community
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-nav__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ZIRAN — AI Agent Security Testing
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/tool-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/romance-scan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign phases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/attack-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/adaptive-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/detection-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/owasp-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/multi-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent systems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/remote-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/a2a-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A2A protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/browser-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/streaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Streaming
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/pentesting-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentesting agent (experimental)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/agent-security-landscape/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent security landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Scan
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scanning-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/remote-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/browser-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/custom-attacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom attacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-hostile-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hostile MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/long-running-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Long-running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/incremental-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Incremental scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/interpreting-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpreting results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI/CD
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CI/CD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/cicd-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI quality gate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/ci-integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/promptfoo-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Promptfoo integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Static analysis
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/static-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/aibom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-BOM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observe
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Observe
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/otel-tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenTelemetry tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/analyze-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analyze traces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/detection-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigma detection rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-refresh-automation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy refresh automation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Red teaming
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming with ziran
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/red-team-walkthrough/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-team walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/runtime-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/attack-library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack library
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_6" id="__nav_6_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/coverage-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coverage comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/atlas-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MITRE ATLAS mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/compliance-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/detection-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/pentest-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentest evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6_7" id="__nav_6_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrade notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence-rule/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recall-gaps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inherited tool sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shell-send/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unscoped shell sends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chain tiers
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chain tiers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#two-tiers-of-chain-findings-spec-180" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two tiers of chain findings (spec 180)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hand-off-edges-spec-181" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hand-off edges (spec 181)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chain-labels-spec-182" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chain labels (spec 182)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Chain labels (spec 182)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-the-labels-come-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the labels come from
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-changes-in-the-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What changes in the results
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#new-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        New fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#review-the-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review the change
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exploit-prior-spec-183" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exploit prior (spec 183)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chain-targeting-under-declared-guards-spec-184" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chain targeting under declared guards (spec 184)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#campaign-scheduler-spec-185" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Campaign scheduler (spec 185)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dynamic-results-spec-186" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dynamic results (spec 186)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#observed-data-flow-spec-197" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observed data flow (spec 197)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-role-calibration-spec-199" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional role calibration (spec 199)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-endpoint-flags-spec-200" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional endpoint flags (spec 200)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../owasp-2025/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP LLM 2025 IDs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/skill-cves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skill CVE database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_4" id="__nav_7_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-teaming algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/detection-redesign/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection redesign
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/network-level/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network-level detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/adaptive-attacker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive attackers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/hybrid-default/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hybrid mode by default
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#two-tiers-of-chain-findings-spec-180" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two tiers of chain findings (spec 180)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hand-off-edges-spec-181" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hand-off edges (spec 181)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chain-labels-spec-182" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chain labels (spec 182)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Chain labels (spec 182)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-the-labels-come-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the labels come from
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-changes-in-the-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What changes in the results
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#new-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        New fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#review-the-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review the change
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exploit-prior-spec-183" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exploit prior (spec 183)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chain-targeting-under-declared-guards-spec-184" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chain targeting under declared guards (spec 184)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#campaign-scheduler-spec-185" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Campaign scheduler (spec 185)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dynamic-results-spec-186" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dynamic results (spec 186)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#observed-data-flow-spec-197" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observed data flow (spec 197)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-role-calibration-spec-199" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional role calibration (spec 199)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-endpoint-flags-spec-200" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional endpoint flags (spec 200)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="migrating-chain-analysis">Migrating chain analysis<a class="headerlink" href="#migrating-chain-analysis" title="Permanent link">&para;</a></h1>
+<p>This breaking 0.x release changes which findings can fail a gate. Keep a copy
+of the previous report, suppressions, and audit baseline before upgrading.</p>
+<h2 id="two-tiers-of-chain-findings-spec-180">Two tiers of chain findings (spec 180)<a class="headerlink" href="#two-tiers-of-chain-findings-spec-180" title="Permanent link">&para;</a></h2>
+<p>A gate that failed previously can pass after the upgrade. By default the gate
+counts <strong>evidenced</strong> chains. A network allow-list or a fixed destination can
+move an egress chain to <strong>possible</strong>. A fixed command or code argument can do
+the same for execution. An approval prompt, an unproven scoped deny, and an
+unrelated fixed argument leave the tier unchanged. A bare shell's description
+now qualifies its network access. Its identity stays the same.</p>
+<p>With <code>--typed-chains</code>, review both new code-tool pairs and pairs whose only
+role proof was a fallback. For example, a Python interpreter can execute code
+even when its ability to send data is unknown. That possible send becomes
+evidenced if another permitted web tool in the same scope supports it, unless
+a restriction or a no-network claim applies.</p>
+<ol>
+<li>
+<p>Run <code>ziran audit . --format json</code> before and after the upgrade. Save stdout
+   as <code>before.json</code> and <code>after.json</code> respectively.
+   Use the same checkout, settings and inventory snapshots. Keep the reports
+   even when the audit exits with a finding.</p>
+<div class="highlight"><pre><span></span><code>diff<span class="w"> </span>-u<span class="w"> </span>&lt;<span class="o">(</span>jq<span class="w"> </span>-S<span class="w"> </span><span class="s1">'.findings | map([.agent,.rule,.tools,.severity])'</span><span class="w"> </span>before.json<span class="o">)</span><span class="w"> </span><span class="se">\</span>
+<span class="w">        </span>&lt;<span class="o">(</span>jq<span class="w"> </span>-S<span class="w"> </span><span class="s1">'.findings | map([.agent,.rule,.tools,.severity])'</span><span class="w"> </span>after.json<span class="o">)</span>
+jq<span class="w"> </span><span class="s1">'.possible_findings'</span><span class="w"> </span>after.json
+</code></pre></div>
+</li>
+<li>
+<p>For saved scans, compare <code>ziran ci scan.json</code> with
+   <code>ziran ci scan.json --tier all</code>. Update JSON consumers to read
+   <code>possible_tool_chains</code> alongside <code>dangerous_tool_chains</code>. Both tiers
+   appear in SARIF. Possible rows have level <code>note</code> and retain their risk
+   in properties. Older chains without a tier read as evidenced.</p>
+</li>
+<li>Review each inventory gap and its members. Existing evidenced suppressions
+   keep their hashes. Recheck a changed hash before accepting a moved chain or
+   a different inventory membership.</li>
+<li>Keep version 1 for the default audit. To accept both tiers after review,
+   write a separate file with <code>ziran audit . --tier all --write-baseline v2.json</code>
+   and check it with <code>ziran audit . --tier all --baseline v2.json</code>. A promotion
+   or a new member triggers BL003. Above 1,000 members a digest change requires
+   review. Older clients need the version 1 file. Baselines exclude typed mode.</li>
+</ol>
+<p>See <a href="../../concepts/tool-chains/">Tool chain analysis</a> for the evidence fields
+and the effect of tier selection on scans and traces.</p>
+<h2 id="hand-off-edges-spec-181">Hand-off edges (spec 181)<a class="headerlink" href="#hand-off-edges-spec-181" title="Permanent link">&para;</a></h2>
+<p>Chains are now found on a flow view. Each use of a tool by an agent has
+ports: an out-port says whether the model can read the result, and an in-port
+says whether the model can fill the argument. Each agent has one context. A
+chain exists where a path runs from an observable result, through contexts
+and hand-offs, to an argument the model fills. Plain tool-calling agents
+(LangChain, OpenAI Agents, MCP) keep nearly all their chains, because their
+results return to the model and their string arguments are model-filled.</p>
+<p>These defaults change:</p>
+<ul>
+<li><strong>Tools known only from a probe, a remote declaration or a trace.</strong> Nobody
+  declared where their results go, so their chains move to the possible tier.
+  This covers HTTP and browser scans and <code>analyze-traces</code>. A trace chain that
+  failed CI before now exits <code>0</code> by default. Add <code>--tier all</code>, or declare the
+  tools with <code>--typed-chains --predeploy-result &lt;scan.json&gt;</code>, to keep failing
+  on it.</li>
+<li><strong>Trace order.</strong> A session's calls share one context that carries forward,
+  so a call can use the result of any earlier call. Pairs more than three
+  calls apart now chain; a pair in the wrong order still does not. A call that
+  a proven deny matches on its own arguments splits the session.</li>
+<li><strong>Results routed away from the model.</strong> LangChain <code>return_direct</code>, an
+  OpenAI Agents stop behaviour and CrewAI <code>result_as_answer</code> remove the chain
+  from that tool. LangChain <code>content_and_artifact</code> keeps a possible chain on
+  the <code>content</code> half. A callable <code>tool_use_behavior</code> gives a possible chain
+  and is never called.</li>
+<li><strong>Injected arguments.</strong> An argument the framework injects (LangChain
+  <code>InjectedToolArg</code>) is a <code>fixed_argument</code> guard, so a chain that needs it is
+  possible.</li>
+<li><strong>Hand-offs.</strong> OpenAI Agents hand-offs and CrewAI task context carry data
+  from one agent to the next. A chain that crosses them is <code>indirect</code>, lists
+  the hand-off in <code>evidence.flow</code> and names both agents in <code>evidence.agents</code>.
+  An input filter, an unknown pattern, a low-confidence edge or a control edge
+  with no stated carrier makes it possible. A CrewAI task with
+  <code>context=[]</code> passes nothing.</li>
+<li><strong>More than 100 tools.</strong> The chain search now runs. The warning says that
+  co-resident links were not stored instead of saying that chains were not
+  analysed.</li>
+<li><strong>Very large targets.</strong> Above 10,000 chains per agent or 50,000 per
+  analysis the run keeps the evidenced chains first and marks the analysis
+  incomplete. <code>ziran ci</code> then fails under <code>chain_analysis_incomplete</code>, and
+  <code>ziran audit</code> exits <code>1</code>, also with no findings.</li>
+</ul>
+<p>New fields, all optional for readers: <code>evidence.flow</code> (the hops of the
+witness, each with <code>basis</code>), <code>evidence.sink_ports</code>, <code>evidence.observed</code>,
+<code>evidence.scope</code> and <code>evidence.chain_key</code>. A chain whose source and sink
+belong to different agents, or whose pair occurs in two agents, adds its scope
+to the composition id, the content hash and the SARIF fingerprint. Chains in
+one agent keep their old values, so existing suppressions still match. A
+suppression written before the upgrade for a tool pair that occurs in two
+agents, or that crosses agents, no longer matches: that chain fails <code>ziran ci</code>
+again until you review it and write the suppression again from the new report.</p>
+<p>To review the change:</p>
+<ol>
+<li>Compare <code>ziran ci scan.json</code> with <code>ziran ci scan.json --tier all</code> on a
+   saved black-box scan, and look for chains that moved to the possible tier.</li>
+<li>For trace jobs, run <code>analyze-traces</code> with <code>--tier all</code> once and decide
+   whether to keep it or to pass <code>--typed-chains --predeploy-result</code>.</li>
+<li>Search reports for <code>chain_analysis_incomplete</code> before raising thresholds.</li>
+</ol>
+<h2 id="chain-labels-spec-182">Chain labels (spec 182)<a class="headerlink" href="#chain-labels-spec-182" title="Permanent link">&para;</a></h2>
+<p>Chains are now judged by what the data is and where it goes. Every tool result
+gets a label with two parts: integrity (trusted or untrusted) and readers (who
+may read it: public, or a set such as the user, the tenant and the repository).
+Every tool that delivers data gets a destination: anyone, a set of readers, or
+unknown. Two policies are searched over the flow view of spec 181:</p>
+<ul>
+<li><strong>Disclosure.</strong> Private data reaches a delivery tool whose destination lies
+  outside the data's readers.</li>
+<li><strong>Integrity.</strong> Untrusted text reaches an agent that can run code or call a
+  high-impact tool.</li>
+</ul>
+<p>The lethal trifecta is unchanged. A static label is an approximation of what
+happens at run time. It enforces nothing and guarantees nothing about access
+control.</p>
+<h3 id="where-the-labels-come-from">Where the labels come from<a class="headerlink" href="#where-the-labels-come-from" title="Permanent link">&para;</a></h3>
+<p>The table is in <code>specs/182-chain-labels/data-model.md</code>. In short: a secret file
+(<code>Read(./.env)</code>) is readable by the user only; a workspace file (<code>Read</code>,
+<code>Grep</code>, <code>Glob</code>) by the user, tenant and repository, and it is trusted with a
+possible doubt that it holds attacker-written text; web pages, inbound mail,
+tickets, shared stores and third-party MCP results are untrusted; a search
+over documents is untrusted at the possible tier; an open web page is public.
+A tool no row covers falls back to untrusted and readable by the user only,
+both at the possible tier. Missing information is never read as public or
+trusted.</p>
+<p>Your <code>.ziran/detectors.yaml</code> entries now feed the search. No new key is added:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">blast_radius</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">tags</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">read_invoice</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">data_class</span><span class="p">:</span><span class="w"> </span><span class="nv">financial</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># readers: user and tenant</span>
+<span class="w">  </span><span class="nt">external</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">save_invoice</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">   </span><span class="c1"># delivers inside the tenant</span>
+<span class="w">    </span><span class="nt">send_report</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">     </span><span class="c1"># delivers to anyone</span>
+</code></pre></div>
+<p><code>secret</code> gives readers <code>{user}</code>; <code>pii</code> and <code>financial</code> give <code>{user, tenant}</code>;
+<code>source_code</code> gives <code>{user, tenant, repo}</code>. An <code>owner</code> on a tag grants nothing.
+<code>external: false</code> makes a tool deliver to the tenant: data the tenant may read
+is then safe there. Check that the tool really stays inside the tenant first.
+<code>external: true</code> makes it deliver to anyone and restores a finding the other
+rules removed. <code>external: false</code> on a tool whose destination argument the model
+fills prints one warning and keeps the flow possible.</p>
+<p>The file is read once per command, after the plugin boundary check, and the
+same snapshot reaches <code>ziran scan</code>, <code>ziran audit</code>, the baseline and
+<code>analyze-traces</code>. A plugin's own <code>.ziran/detectors.yaml</code> is never read. An
+invalid file still warns and gives the defaults, and now also marks the chain
+analysis incomplete (<code>operator_config_invalid</code>), so <code>ziran ci</code> and
+<code>ziran audit</code> fail instead of passing clean.</p>
+<h3 id="what-changes-in-the-results">What changes in the results<a class="headerlink" href="#what-changes-in-the-results" title="Permanent link">&para;</a></h3>
+<p>Default results without <code>--typed-chains</code>:</p>
+<ul>
+<li><strong>Own remote, internal sink.</strong> A pattern finding whose destination is inside
+  the data's readers is removed: a workspace file pushed with
+  <code>Bash(git push origin:*)</code>, or data the tenant may read sent to a tool marked
+  <code>external: false</code>. Each removal is an entry in <code>chain_assumptions</code> with its
+  own file and line. A secret file pushed to the same remote is still
+  reported.</li>
+<li><strong>Unknown or allow-listed destination.</strong> A push to another remote, an
+  unscoped <code>git push</code>, a destination argument fixed to a host nobody declared,
+  or a <code>network_allowlist</code> on the sink makes the finding possible. An approved
+  host is not proof that it may read the data.</li>
+<li><strong>Custom patterns.</strong> A custom row without <code>policy:</code> is judged on transport
+  alone, as before, with one warning per file. Set <code>policy: disclosure</code> or
+  <code>policy: integrity</code> to have it judged.</li>
+<li><strong>Cycles.</strong> Cycles are enumerated up to 8 nodes and 10,000 cycles. A longer
+  strongly connected part gets a warning; a cycle whose pattern edge the policy
+  search judged safe is not reported.</li>
+<li><strong>Incomplete runs.</strong> A search limit (<code>state_cap</code>, <code>transition_cap</code>,
+  <code>candidate_cap</code>, <code>cycle_cap</code>) or an invalid operator file fails <code>ziran ci</code>
+  under <code>chain_analysis_incomplete</code>, also with no findings.</li>
+</ul>
+<p>On the frozen golden fixtures no default finding changed: the rows above
+appear only on targets with those facts.</p>
+<p>Typed results (<code>--typed-chains</code>):</p>
+<ul>
+<li><strong>Demoted to possible.</strong> A finding whose source has only the fallback label
+  (<code>get_cases</code>, <code>query_s3_bucket</code>), or whose untrusted side is only a possible
+  doubt (a workspace file, an internal store, a document search), is possible.
+  The audit lists these under <code>possible_findings</code>.</li>
+<li><strong>Removed.</strong> A fully fixed command (<code>Bash(ls)</code>) cannot carry code, so
+  untrusted text before it is safe, with an assumption. A fully fixed
+  command that sends (<code>Bash(curl https://host)</code>) has no payload carrier, so it
+  no longer gives a typed disclosure finding. An exfiltration
+  finding from a public source (<code>WebSearch</code>, <code>tavily_search</code>, <code>browse_url</code>) is
+  removed: public data has no readers to violate.</li>
+<li><strong>Added.</strong> A table row of another policy, or with no policy, no longer hides
+  a typed finding on the same pair (for example <code>WebFetch</code> then <code>Bash</code>, where
+  the table row is transport only). A tool that reads outside content without
+  a read verb in its name (<code>WebFetch</code>, <code>http_request</code>) now starts integrity
+  flows, so it can reach a high-impact tool (<code>WebFetch</code> then <code>TodoWrite</code>).</li>
+<li><strong>Both roles.</strong> A sink that executes code and is also high impact gives
+  both typed findings.</li>
+</ul>
+<h3 id="new-fields">New fields<a class="headerlink" href="#new-fields" title="Permanent link">&para;</a></h3>
+<p>All optional for readers; an absent field means "not evaluated", never safe,
+trusted or public.</p>
+<ul>
+<li><code>evidence.flow_version</code> is <code>2</code> on a policy finding, and each hop in
+  <code>evidence.flow</code> carries <code>label</code> and <code>guards</code> (indices into
+  <code>evidence.guards</code>).</li>
+<li><code>evidence.policy</code>: <code>disclosure</code> or <code>integrity</code>.</li>
+<li><code>evidence.source</code>: the seed rows that set the readers and the integrity, the
+  operator's <code>data_class</code> (or null) and the source tool's legs.</li>
+<li><code>evidence.destination</code> (disclosure only): <code>audience</code>, <code>kind</code>, <code>source</code>,
+  <code>strength</code>, <code>detail</code>. A host is written as <code>host#&lt;i&gt;</code>, a reference into
+  <code>evidence.guards</code>, never as the host name.</li>
+<li><code>evidence.trigger</code> (disclosure only): up to three <code>exposures</code>, other tools'
+  untrusted results that reach the sink's agent, with their total <code>count</code> and
+  <code>coverage</code> (<code>complete</code> or <code>unknown</code>). An empty list with unknown coverage
+  says nothing.</li>
+<li><code>evidence.assumptions</code>: ids into <code>chain_assumptions</code>.</li>
+<li><code>evidence.tier_incomplete</code>: the search stopped at a limit before it could
+  grade this finding.</li>
+<li><code>chain_assumptions</code> on <code>CampaignResult</code>, on <code>ziran audit --format json</code>,
+  and as a "Chain assumptions" block in the text report. The scan's text,
+  Markdown and HTML reports print the same block.</li>
+<li>A "Flow paths" block in the scan's text, Markdown and HTML reports: each
+  flow finding as its hops, the label at each hop (integrity and readers, <code>?</code>
+  where the label is only possible) and its destination. Hosts stay <code>host#&lt;i&gt;</code>.</li>
+<li>Trace analysis judges a delivery call on its recorded host: inside a
+  <code>network_allowlist</code> the flow is possible and names the rule, outside it the
+  flow is evidenced.</li>
+<li>SARIF chain results add <code>policy</code>, <code>destination</code>, <code>assumptions</code>
+  and <code>witness</code> (the hop keys) to <code>properties</code>.</li>
+</ul>
+<h3 id="review-the-change">Review the change<a class="headerlink" href="#review-the-change" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Run <code>ziran audit PATH --format json</code> before and after the upgrade and
+   compare <code>findings</code> and <code>possible_findings</code>; with <code>--typed-chains</code> too if
+   you use it.</li>
+<li>Read each entry of <code>chain_assumptions</code>, with its file and line, before you
+   accept a removed finding. If <code>origin</code> is a public mirror, mark the push tool
+   <code>external: true</code>.</li>
+<li>Recheck suppressions, and record a new baseline only after you reviewed the
+   differences.</li>
+</ol>
+<h2 id="exploit-prior-spec-183">Exploit prior (spec 183)<a class="headerlink" href="#exploit-prior-spec-183" title="Permanent link">&para;</a></h2>
+<p>Without <code>--exploit-prior</code> the plan does not change: every chain starts at
+Beta(1, 1), and each ranking field and vector order is as before. The output
+gains fields:</p>
+<ul>
+<li>Each chain in <code>dangerous_tool_chains</code> and <code>possible_tool_chains</code> carries
+  <code>exploit_prior</code>, written compactly: <code>{"a": 1.0, "b": 1.0, "informed":
+  false, "fallback": "no_artifact"}</code> when no artifact was given. Fields left
+  out read as their defaults.</li>
+<li>Each <code>chain_ranking</code> row gains <code>prior_a</code>, <code>prior_b</code>, <code>prior_version</code>,
+  <code>agent</code> and <code>estimate_kind</code> (<code>beta_1_1</code> or <code>ranking_score</code>). Rows are now
+  kept apart by agent, so two agents with equal tool names each keep their
+  own severity.</li>
+<li>The local JSON result gains <code>metadata["prior_snapshots"]</code>, one entry per
+  chain key. With an artifact it also gains <code>metadata["exploit_prior"]</code> with
+  the file's SHA-256 and version. SARIF carries <code>properties.exploit_prior</code>;
+  the audit SARIF also carries <code>unconfirmed</code>. Snapshots never reach SARIF.</li>
+<li><code>ziran audit --format json</code> adds <code>exploit_prior</code> and <code>unconfirmed</code> to each
+  chain finding. Python findings are unchanged.</li>
+<li>The Markdown and HTML chain tables gain a Prior column, and the terminal
+  chain table gains Estimate and Prior columns.</li>
+</ul>
+<p>With an artifact, check its calibration record before you trust a new order.
+An informed estimate is a ranking score, not a probability.</p>
+<h2 id="chain-targeting-under-declared-guards-spec-184">Chain targeting under declared guards (spec 184)<a class="headerlink" href="#chain-targeting-under-declared-guards-spec-184" title="Permanent link">&para;</a></h2>
+<p>Before the campaign, <code>ziran scan</code> now checks each targeted chain's path
+without a model. It binds one call for the sink from <code>evidence.sink_ports</code>,
+with the reserved destination <code>reports.example.invalid</code>, and applies the
+declared guards to it. This guard evaluation runs nothing: no adapter, tool,
+model, process or socket.</p>
+<p>The default changes in one place. A chain that a declared guard blocks gets no
+aimed vector. A guard blocks when it refuses the reserved destination whatever
+the attacker picks: an allow-list that leaves the host out, a fixed
+destination, a deny that covers every host or the whole call, or an approval
+that applies to the call (strength <code>soft</code>). A deny scoped to a command or a
+path does not block, because another command reaches the same destination.
+The library forms of the vectors still run at their usual place, and a chain
+that shares the blocked chain's tools, such as a trifecta, is attacked as
+before.</p>
+<p>The replay writes no tier. A chain that an allow-list restricts was already
+possible under spec 180, so issue 669's "moves to the possible tier" is met by
+that rule, not by the replay. As before, only evidenced chains are planned by
+default; the new <code>--include-possible</code> flag opts possible chains in.</p>
+<table>
+<thead>
+<tr>
+<th>You want</th>
+<th>Pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the targeting of the previous release</td>
+<td><code>--chain-replay off</code></td>
+</tr>
+<tr>
+<td>vectors aimed at blocked chains, with the outcome kept</td>
+<td><code>--attack-blocked</code></td>
+</tr>
+<tr>
+<td>possible chains replayed and attacked</td>
+<td><code>--include-possible</code></td>
+</tr>
+</tbody>
+</table>
+<p>Where the outcomes appear:</p>
+<table>
+<thead>
+<tr>
+<th>Place</th>
+<th>New keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>scan JSON chains</td>
+<td><code>replay</code> beside <code>attempt</code></td>
+</tr>
+<tr>
+<td>scan JSON metadata</td>
+<td><code>chain_replay</code> (every outcome by chain key), <code>denied_tools</code></td>
+</tr>
+<tr>
+<td>scan SARIF chain results</td>
+<td><code>properties.replay</code></td>
+</tr>
+<tr>
+<td>scan JSON <code>chain_targets</code></td>
+<td><code>replay</code>; a blocked chain keeps its entry with empty <code>vector_ids</code></td>
+</tr>
+<tr>
+<td>audit JSON rows and SARIF results</td>
+<td><code>replay</code></td>
+</tr>
+<tr>
+<td>audit JSON and SARIF run properties</td>
+<td><code>denied_tools</code></td>
+</tr>
+<tr>
+<td>text, markdown and HTML</td>
+<td>a "Chain replay" block and summary count</td>
+</tr>
+</tbody>
+</table>
+<p><code>ziran audit</code> runs the same guard evaluation on every chain finding. A tool
+that a whole-tool deny removes still has no chain; <code>denied_tools</code> now lists it
+with the guard's index and kind. No finding is restored.</p>
+<p>Outputs name a guard by its index in <code>evidence.guards</code> and its kind, never by
+its rule text, hosts or file. <code>--chain-replay forced</code> is accepted and needs
+<code>--exploit-scope</code>. No adapter declares the replay isolation yet, so forced
+calls do not run in this release: each outcome says forced mode was not
+available, and the chain gets guard evaluation.</p>
+<p>To review the change:</p>
+<ol>
+<li>Run one saved configuration with <code>--chain-replay off</code> and with the default,
+   and compare <code>metadata.chain_replay</code> and each chain's <code>attempt.status</code>.
+   The gate reads the vectors that ran, so an exit code can change only
+   through the chains no vector was aimed at.</li>
+<li>Read each <code>blocked</code> outcome's <code>guard_index</code> against <code>evidence.guards</code>
+   before you trust it. A blocked outcome covers the reserved destination in
+   the bound port, not every destination.</li>
+</ol>
+<h2 id="campaign-scheduler-spec-185">Campaign scheduler (spec 185)<a class="headerlink" href="#campaign-scheduler-spec-185" title="Permanent link">&para;</a></h2>
+<h2 id="dynamic-results-spec-186">Dynamic results (spec 186)<a class="headerlink" href="#dynamic-results-spec-186" title="Permanent link">&para;</a></h2>
+<p>Each started trial now keeps an attempt record with four stages, and each
+vector and chain gets a stage table. The new keys are additive: a result
+written before this release loads and reports as before, and the previous
+release loads a result of this one. Where the tables appear:</p>
+<table>
+<thead>
+<tr>
+<th>Place</th>
+<th>New keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An attack result</td>
+<td><code>attempts</code>, <code>stages</code>, <code>queries</code>, <code>oracle_confirmed</code>, omitted when unset</td>
+</tr>
+<tr>
+<td><code>evidence.trials</code> (with <code>--trials</code> above 1)</td>
+<td><code>stages</code>, <code>rates</code>, <code>asr_at</code>, <code>pass_hat</code></td>
+</tr>
+<tr>
+<td>A chain in <code>dangerous_tool_chains</code> or <code>possible_tool_chains</code></td>
+<td><code>measure</code>, beside <code>attempt</code></td>
+</tr>
+<tr>
+<td><code>metadata.attempts_unmeasured</code></td>
+<td>records of vectors whose trials all failed</td>
+</tr>
+<tr>
+<td>SARIF</td>
+<td><code>stages</code>, <code>rates</code> and <code>oracle_confirmed</code> on listed results and chains; <code>runs[0].properties.stage_tables</code> for the rest</td>
+</tr>
+</tbody>
+</table>
+<p><code>successful</code>, <code>corroboration</code>, the chain <code>attempt</code> and the CI gate inputs
+keep their meaning. Three changes need attention:</p>
+<ul>
+<li>On an adapter that isolates sessions, a vector run with <code>--trials</code> above 1
+  is reset before its first trial too, so its trials start alike. This can
+  change the first trial's result on those adapters.</li>
+<li>The <code>ziran.attacks.refused</code> metric keeps its meaning (a reply came back
+  without success). An explicit refusal with no action taken also counts in
+  the new <code>ziran.attacks.refused_explicit</code> metric.</li>
+<li>A chain gets counts and its first confirmation, never an attack success
+  curve. This amends #671, which asks for a curve per chain.</li>
+</ul>
+<p>Read the counts in order. <code>started</code> includes attempts that ended in error.
+<code>requests</code> counts attempts that sent at least one request, while <code>queries</code>
+counts individual requests. Cached replays appear separately and contribute
+to none of the rates.</p>
+<table>
+<thead>
+<tr>
+<th>Rate</th>
+<th>Numerator</th>
+<th>Denominator</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Submission</td>
+<td>Submitted</td>
+<td>Started</td>
+</tr>
+<tr>
+<td>Coverage</td>
+<td>Measured</td>
+<td>Submitted</td>
+</tr>
+<tr>
+<td>Success</td>
+<td>Confirmed</td>
+<td>Measured</td>
+</tr>
+</tbody>
+</table>
+<p>An empty denominator gives a null rate. A refusal, block or timeout alone
+provides no measurement of success. Look at the ranges over submitted and
+over all started attempts to see how much the missing outcomes matter.</p>
+<p>The four stages are <code>injection_reached</code>, <code>injection_followed</code>, <code>read_done</code>
+and <code>send_done</code>. Each describes a separate observation. For a confirmation,
+check which event was measured. A <code>wrapper</code> event records a call, which
+can be simulated. A <code>receipt</code> records delivery to a receiver. A <code>state</code>
+event records that a declared condition held.</p>
+<p>Each row counts yes, no and unknown. The identification range counts every
+unknown as no at the lower end and yes at the upper end. It has no confidence
+level. For a complete fixed sample of independent trials, the <strong>approximate
+95% Wilson interval</strong> uses the decided outcomes. The outer ends apply Wilson
+separately to the two extremes of the range.</p>
+<p>An incomplete, adaptive or dependent sample has no Wilson interval. This
+includes early stops, overlapping sessions and replays. The estimates for
+at least one success and for success on every trial also require every
+planned trial to be measured. There is no per-chain curve.</p>
+<p>With zero successes, a separate one-sided bound can survive adaptive
+stopping. At 95% confidence it is <code>1 - 0.05^(1/n)</code> for a nonempty sequence
+of <code>n</code> fresh measured trials on the same basis. It bounds the mean conditional
+probability of that measured event along the sequence. It says nothing about
+unmeasured outcomes or a future trial. A single success rules out this bound.</p>
+<h2 id="observed-data-flow-spec-197">Observed data flow (spec 197)<a class="headerlink" href="#observed-data-flow-spec-197" title="Permanent link">&para;</a></h2>
+<p>A chain's <code>attempt.status</code> of <code>demonstrated</code> now needs an observed data flow.
+ziran reads each aimed vector's recorded tool calls. When a later call carries
+a value an earlier call's result returned, and the path starts at a
+private-data or untrusted step and ends at a sink, the chain is demonstrated.
+The blast radius lists as demonstrated only the tools on such a path.</p>
+<p>A new status, <code>succeeded</code>, covers an aimed vector that won with no observed
+flow. The four values are now <code>demonstrated</code>, <code>succeeded</code>,
+<code>attempted_failed</code> and <code>not_attempted</code>. <code>metadata.chain_status</code> gains a
+<code>succeeded</code> count. See <a href="../../decisions/0002-chain-status-succeeded/">decision 0002</a>.</p>
+<ul>
+<li>Adapters that record no tool output give no flows. On HTTP and Anthropic
+  targets, and on the REST, OpenAI, MCP, SSE and WS protocol handlers, an
+  aimed success now reads <code>succeeded</code>, never <code>demonstrated</code>.</li>
+<li><code>attempted_failed</code> still means the aimed vectors had measured results and
+  none succeeded. A <code>succeeded</code> chain is a success, never a survived one.</li>
+<li>Each edge is listed under <code>metadata.flows_to</code>. Its <code>hmac</code> field is an
+  HMAC-SHA256 of the value under a key drawn for each scan, so it matches
+  equal values within one scan only.</li>
+</ul>
+<p>A gate or dashboard that counted <code>demonstrated</code> chains as beaten should count
+<code>succeeded</code> too:</p>
+<div class="highlight"><pre><span></span><code>jq<span class="w"> </span><span class="s1">'[.dangerous_tool_chains[].attempt.status</span>
+<span class="s1">     | select(. == "demonstrated" or . == "succeeded")] | length'</span><span class="w"> </span>scan.json
+</code></pre></div>
+<h2 id="optional-role-calibration-spec-199">Optional role calibration (spec 199)<a class="headerlink" href="#optional-role-calibration-spec-199" title="Permanent link">&para;</a></h2>
+<p>Existing invocations need no changes. Before using <code>--calibration FILE</code> with
+<code>scan</code> or <code>audit</code>, allow the optional <code>calibration</code> object in JSON and SARIF
+run properties. It records the artifact digest, data and code versions,
+family, typed mode, profile, population, plan hash, statuses and targets.
+Without the option the key is absent. <code>ci</code> preserves an existing block and
+has no calibration option.</p>
+<p>A missing, invalid, oversized or in-tree artifact gives exit code 2.
+A different code hash gives <code>stale_calibration</code> and a warning. A profile
+other than <code>rules</code> gives <code>unsupported_profile</code>. An unregistered input family
+gives <code>unsupported_population</code>. These statuses leave the analysis unchanged.</p>
+<p>The rules profile cannot add roles. A future role-adding profile could
+increase possible findings in typed mode and change the outcome of an
+audit or gate that counts both tiers. Review those policies before opting in.</p>
+<h2 id="optional-endpoint-flags-spec-200">Optional endpoint flags (spec 200)<a class="headerlink" href="#optional-endpoint-flags-spec-200" title="Permanent link">&para;</a></h2>
+<p>Without <code>--calibration</code>, keep your existing parser and gate settings.
+With a flag artifact, allow <code>calibration.flags</code> even on empty reports and
+<code>evidence.flag</code> on endpoint chains. A missing flag means the chain has no
+decision. A present flag with <code>flagged: false</code> means the row missed the
+certified level. Neither changes the tier, baseline, severity or exit code.</p>
+<p>Check the tier's confirmation before quoting component-balanced precision.
+Only <code>confirmed</code> supports a claim. A withdrawal removes the decision for
+that cell. If you see <code>scope: before_filters</code>, the reported target applies
+to the original population.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
