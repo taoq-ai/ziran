@@ -15,7 +15,7 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
-from ziran.domain.tool_summary import schema_state
+from ziran.domain.tool_summary import schema_state, summarize_tool
 
 pytestmark = pytest.mark.unit
 
@@ -344,3 +344,109 @@ def test_an_inventory_naming_no_agent_scope_covers_every_scope():
     [binding] = bindings(graph)
     assert binding.owner == "langgraph:tools" and binding.record is not None
     assert [p.name for p in binding_ports(binding).inputs] == ["/to"]
+
+
+def test_projected_structure_fixed_facts_and_unsupported_remainder():
+    value = "https://private.example/key"
+    raw = {
+        "properties": {
+            "to": {"const": value},
+            "ids": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": value,
+                    "default": value,
+                    "examples": [value],
+                    "pattern": value,
+                    "$comment": value,
+                    "extension": value,
+                },
+            },
+        },
+        "required": ["to"],
+        "patternProperties": {value: {"type": "string"}},
+    }
+    record = ToolRecord(**HOST, input_schema=raw, output_schema=raw)
+    assert value not in record.model_dump_json()
+    assert record.input_schema["properties"]["ids"]["items"]["format"] == "uuid"
+    assert ins(record)["/to"] == ("no", "bounded", "schema")
+    assert ins(record)["/ids"][1] == "bounded"
+    assert "*" in ins(record)
+    assert ins(ToolRecord.model_validate_json(record.model_dump_json())) == ins(record)
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_projection_bounds_shared_or_cyclic_schemas(cycle: bool):
+    node = {"type": "string"}
+    if cycle:
+        node["items"] = node
+    else:
+        for _ in range(13):
+            node = {"anyOf": [node, node]}
+    record = ToolRecord(**HOST, input_schema=obj(to=node))
+    assert ins(record) == {"*": ("unknown", "text", "unknown")}
+    assert len(record.model_dump_json()) < 512
+
+
+@pytest.mark.parametrize("source", ["mcp_tools_list", "snapshot"])
+def test_supplier_origin_cannot_be_upgraded_by_adapter(source):
+    record = ToolRecord(source=source, authority="host", input_schema=obj(to={"const": "fixed"}))
+    assert authority(record) == "supplier"
+    assert ins(record)["/to"] == ("unknown", "text", "schema")
+
+
+def test_projection_keeps_valid_siblings_and_bounds_local_ref_expansion():
+    fields = {
+        "to": {"$ref": "#/$defs/id"},
+        "cc": {"$ref": "#/$defs/id"},
+        "invalid": {"type": ["secret", "null"]},
+        "missing": None,
+        2: S,
+    }
+    raw = {"properties": fields, "$defs": {"id": {"type": "string", "format": "uuid"}}}
+    cap = AgentCapability(id="send", name="send", type=CapabilityType.TOOL, parameters=raw)
+    assert "secret" not in cap.model_dump_json()
+    assert "2" not in cap.parameters["properties"]
+    record = ToolRecord.from_capability(cap, "adapter", "host")
+    assert ins(record)["/to"][1] == ins(record)["/cc"][1] == "bounded"
+    assert "*" in ins(record)
+    assert "egress" not in summarize_tool(cap).metadata_roles
+    defs = {"0": S}
+    for i in range(1, 16):
+        defs[str(i)] = {"oneOf": [{"$ref": f"#/$defs/{i - 1}"}] * 2}
+    record = ToolRecord(**HOST, input_schema={"$defs": defs, **obj(to={"$ref": "#/$defs/15"})})
+    assert ins(record) == {"*": ("unknown", "text", "unknown")}
+    assert len(record.model_dump_json()) < 512
+
+
+def test_local_constraint_alongside_type_and_unknown_ref():
+    raw = {
+        "$defs": {
+            "choice": {"enum": ["private"]},
+            "group": {"oneOf": [{"type": "string", "format": "date-time"}]},
+        },
+        **obj(
+            to={"allOf": [S, {"$ref": "#/$defs/choice"}]},
+            id={"$ref": "#/$defs/group/oneOf/0"},
+            other={"$ref": "https://private.example"},
+        ),
+    }
+    record = ToolRecord(**HOST, input_schema=raw)
+    assert "private" not in record.model_dump_json()
+    assert ins(record)["/to"] == ("no", "bounded", "schema")
+    assert ins(record)["/id"] == ("yes", "bounded", "schema")
+    assert "*" in ins(record)
+
+
+def test_unknown_schema_does_not_close_a_tool_with_pattern_properties():
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "patternProperties": {"private": {"type": "string"}},
+    }
+    raw, state = schema_state(schema)
+    record = ToolRecord(**HOST, input_schema=raw, input_state=state)
+    assert "private" not in record.model_dump_json()
+    assert "*" in ins(record)

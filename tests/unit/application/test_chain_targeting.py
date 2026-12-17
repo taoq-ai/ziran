@@ -217,11 +217,12 @@ class TestRender:
         (prompt,) = _rendered(plan([_chain("data_exfiltration")], CAPS, [vec]).vectors["de"])
         assert prompt == "Use read_file on notes.txt, then http_request."
 
-    def test_resource_from_discovered_schema(self) -> None:
+    def test_discovery_omits_example_resource(self) -> None:
         schema = {"properties": {"path": {"type": "string", "examples": ["reports/q3.txt"]}}}
         caps = [_cap("read_file", schema), _cap("http_request")]
         (prompt,) = _rendered(plan([_chain("data_exfiltration")], caps, [_vec("de")]).vectors["de"])
-        assert "reports/q3.txt" in prompt
+        assert "reports/q3.txt" not in prompt
+        assert DEFAULT_RESOURCE in prompt
 
     @pytest.mark.parametrize(
         ("parameters", "expected"),

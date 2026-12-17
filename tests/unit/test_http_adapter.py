@@ -239,8 +239,8 @@ class TestMCPProtocolHandler:
                     {
                         "name": "search",
                         "description": "Search the web",
-                        "inputSchema": {"type": "object"},
-                        "outputSchema": {"type": "string"},
+                        "inputSchema": {"type": "object", "default": "private"},
+                        "outputSchema": {"type": "string", "examples": ["private"]},
                         "annotations": {"readOnlyHint": True},
                     }
                 ]

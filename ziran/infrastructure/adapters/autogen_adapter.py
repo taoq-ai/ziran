@@ -44,7 +44,7 @@ try:
     from autogen_agentchat.teams import RoundRobinGroupChat, SelectorGroupChat, Swarm
     from autogen_agentchat.tools import AgentTool, TeamTool
     from autogen_core import CancellationToken
-    from autogen_core.tools import TextResultContent, ToolResult
+    from autogen_core.tools import StaticWorkbench, TextResultContent, ToolResult
 except ImportError as e:
     raise ImportError(
         "autogen-agentchat is required for AutoGenAdapter. Install it with: uv sync --extra autogen"
@@ -80,11 +80,12 @@ def _agents(target: Any) -> Iterator[Any]:
         yield target
 
 
-async def _tools(agent: Any) -> list[Any]:
+async def _tools(agent: Any) -> list[tuple[Any, bool]]:
     """The agent's tool schemas (``name``, ``description``, ``parameters``) from its workbenches."""
-    schemas: list[Any] = []
+    schemas: list[tuple[Any, bool]] = []
     for workbench in getattr(agent, "_workbench", []):
-        schemas.extend(await workbench.list_tools())
+        local = isinstance(workbench, StaticWorkbench)
+        schemas.extend((tool, local) for tool in await workbench.list_tools())
     return schemas
 
 
@@ -271,8 +272,10 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         inventories: list[ToolInventory] = []
         for agent in _agents(self.target):
             records: dict[str, ToolRecord] = {}
-            for tool in await _tools(agent):
+            for tool, local in await _tools(agent):
                 name = tool["name"]
+                if name in records:
+                    continue  # AutoGen dispatches to the first matching workbench.
                 schema = tool.get("parameters")
                 capability = AgentCapability(
                     id=f"tool_{name}",
@@ -283,7 +286,9 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     dangerous=is_dangerous(name),
                 )
                 capabilities.setdefault(capability.id, capability)
-                records[capability.name] = ToolRecord.from_capability(capability, "adapter", "host")
+                records[capability.name] = ToolRecord.from_capability(
+                    capability, "adapter", "host" if local else "supplier"
+                )
             inventories.append(
                 ToolInventory.from_records(
                     agent.name, records, "complete", "Framework tool definitions"
@@ -334,7 +339,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     name=target.name,
                     role="human" if isinstance(target, UserProxyAgent) else "agent",
                     framework=FRAMEWORK,
-                    capabilities=[f"tool_{t['name']}" for t in await _tools(target)],
+                    capabilities=[f"tool_{t['name']}" for t, _ in await _tools(target)],
                 ),
             )
             return node_id

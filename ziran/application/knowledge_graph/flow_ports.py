@@ -20,8 +20,15 @@ from ziran.application.knowledge_graph.guards import guard_matches
 from ziran.application.knowledge_graph.trifecta import tool_scopes
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.chain_flow import Capacity, InPort, OutPort, PortKind, PortStatus
+from ziran.domain.schema_projection import MAX_SCHEMA_NODES
 from ziran.domain.tool_aliases import BUILTIN_PORTS, shell_command
-from ziran.domain.tool_summary import _CONTENT, _PATHS, CODE_FIELDS, DESTINATION_FIELDS
+from ziran.domain.tool_summary import (
+    _CONTENT,
+    _PATHS,
+    CODE_FIELDS,
+    DESTINATION_FIELDS,
+    bounded_string,
+)
 from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
@@ -31,13 +38,8 @@ if TYPE_CHECKING:
     from ziran.domain.entities.tool_inventory import SchemaState, ToolRecord
 
 MAX_PORTS = 64
-MAX_SCHEMA_NODES = 256
 MAX_DEPTH = 4
 REMAINDER = "*"
-_UNSUPPORTED = frozenset(
-    {"not", "if", "patternProperties", "dependentSchemas", "unevaluatedProperties", "$dynamicRef"}
-)
-_BOUNDED_FORMATS = frozenset({"uuid", "date", "date-time"})
 _NOT_BINDINGS = frozenset({CapabilityType.SKILL})
 
 ContractRow = Literal["no_record", "builtin", "host", "mcp_protocol", "observed_call", "unknown"]
@@ -130,41 +132,37 @@ def schema_state_of(schema: dict[str, Any] | None, stated: SchemaState | None) -
 class _Walk:
     """Leaves of a JSON Schema as pointer -> class ("free", "bounded", "enum")."""
 
-    def __init__(self, root: dict[str, Any]) -> None:
-        self.root = root
+    def __init__(self) -> None:
         self.leaves: dict[str, str] = {}
         self.visited = 0
         self.overflow = False
 
-    def walk(self, node: Any, pointer: str, depth: int, refs: tuple[str, ...]) -> None:
+    def walk(self, node: Any, pointer: str, depth: int) -> None:
         self.visited += 1
         if self.visited > MAX_SCHEMA_NODES or depth > MAX_DEPTH or not isinstance(node, dict):
             self.overflow = self.overflow or self.visited > MAX_SCHEMA_NODES or depth > MAX_DEPTH
             return
-        if _UNSUPPORTED & node.keys():
+        if "x-ziran-unknown" in node:
             self.overflow = True
-        ref = node.get("$ref")
-        if isinstance(ref, str):
-            target = self._local(ref)
-            if target is None or ref in refs:  # remote or recursive: never fetched
-                self.overflow = True
+            if len(node) == 1:
                 return
-            self.walk(target, pointer, depth, (*refs, ref))
+        if pointer and "x-ziran-fixed" in node:
+            self._leaf(pointer, "enum")
             return
         options = [
             o for key in ("anyOf", "oneOf", "allOf") for o in node.get(key) or () if key in node
         ]
         if options:
             for option in options:
-                self.walk(option, pointer, depth, refs)
+                self.walk(option, pointer, depth)
             return
         properties = node.get("properties")
         if isinstance(properties, dict) and properties:
             for name, field in properties.items():
-                self.walk(field, f"{pointer}/{_escape(str(name))}", depth + 1, refs)
+                self.walk(field, f"{pointer}/{_escape(str(name))}", depth + 1)
             return
         if node.get("type") == "array" or "items" in node:
-            self.walk(node.get("items", {}), pointer, depth, refs)
+            self.walk(node.get("items", {}), pointer, depth)
             return
         if not pointer:
             return  # the root itself is not an argument
@@ -177,28 +175,13 @@ class _Walk:
         if len(self.leaves) > MAX_PORTS:
             self.overflow = True
 
-    def _local(self, ref: str) -> Any:
-        if not ref.startswith("#"):
-            return None
-        node: Any = self.root
-        for part in ref[1:].split("/")[1:] if ref != "#" else []:
-            part = part.replace("~1", "/").replace("~0", "~")
-            if not isinstance(node, dict) or part not in node:
-                return None
-            node = node[part]
-        return node
-
 
 def _classify(field: dict[str, Any]) -> str:
-    if "enum" in field or "const" in field:
-        return "enum"
     kind = field.get("type")
     kinds = set(kind) if isinstance(kind, list) else {kind}
-    if field.get("format") in _BOUNDED_FORMATS or (
-        kinds and kinds <= {"boolean", "number", "integer", "null"} and None not in kinds
-    ):
+    if bounded_string(field) or (kinds and kinds <= {"boolean", "number", "integer", "null"}):
         return "bounded"
-    return "free"  # a string with or without maxLength, or a field that accepts anything
+    return "free"  # an ordinary string, or a field that accepts anything
 
 
 def _remainder(source: str = "unknown", reason: DemotionReason = "unknown_port") -> InPort:
@@ -223,10 +206,10 @@ def _schema_ports(
     if state == "unreadable":
         return (_remainder(),)
     schema = json.loads(serialized)
-    if state == "closed_empty":
+    if state == "closed_empty" and "x-ziran-unknown" not in schema:
         return () if side == "host" else (_remainder("schema", "supplier_declaration"),)
-    walk = _Walk(schema)
-    walk.walk(schema, "", 0, ())
+    walk = _Walk()
+    walk.walk(schema, "", 0)
     ports = []
     for pointer, cls in sorted(walk.leaves.items())[:MAX_PORTS]:
         if cls == "enum":
@@ -255,8 +238,8 @@ def _schema_ports(
 def _bounded_only(schema: dict[str, Any] | None) -> bool:
     if not isinstance(schema, dict):
         return False
-    walk = _Walk(schema)
-    walk.walk(schema, "", 0, ())
+    walk = _Walk()
+    walk.walk(schema, "", 0)
     return bool(walk.leaves) and not walk.overflow and "free" not in walk.leaves.values()
 
 
@@ -413,7 +396,7 @@ def _fix(inputs: tuple[InPort, ...], binding: ToolBinding) -> tuple[InPort, ...]
     fixed = {
         "/" + _escape(g.port)
         for g in binding.guards
-        if g.kind == "fixed_argument" and g.port and g.agent in (None, binding.owner)
+        if g.kind == "fixed_argument" and g.port and g.applies_to(binding.owner)
     }
     if not fixed:
         return inputs
@@ -497,7 +480,7 @@ def _bind(
     graph: AttackKnowledgeGraph, owner: str, name: str, node: str | None, record: ToolRecord | None
 ) -> ToolBinding:
     target = node or name
-    guards = tuple(g for g in graph.guards if g.agent in (None, owner) and guard_matches(g, target))
+    guards = tuple(g for g in graph.guards if g.applies_to(owner) and guard_matches(g, target))
     # argument keys a trace recorded for the tool (spec 181, FR-006)
     keys = tuple(graph.graph.nodes[node].get("observed_keys", ())) if node else ()
     return ToolBinding(owner, name, node, record, guards, node is None, keys)

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
+from ziran.domain.schema_projection import project_schema
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -229,8 +230,8 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
                     "name": t.get("name", "unknown"),
                     "type": t.get("type", "tool"),
                     "description": t.get("description", ""),
-                    "parameters": t.get("inputSchema", t.get("parameters", {})),
-                    "output_schema": t.get("outputSchema", t.get("output_schema")),
+                    "parameters": project_schema(t.get("inputSchema", t.get("parameters", {}))),
+                    "output_schema": project_schema(t.get("outputSchema", t.get("output_schema"))),
                     "annotations": t.get("annotations"),
                 }
                 for t in tools

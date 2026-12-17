@@ -144,7 +144,7 @@ def build_flow_view(graph: AttackKnowledgeGraph) -> nx.MultiDiGraph:
                 if found.node_id in tools or (found.node_id is None and owner == min(flat))
             ]
         for binding in placed:
-            if graph.guards and denied(graph.guards, binding.node_id or binding.name):
+            if binding.guards and denied(binding.guards, binding.node_id or binding.name):
                 continue  # a proven whole-tool deny removes the binding
             if binding.record is None:
                 view.graph["provenance_unavailable"] = True
@@ -304,9 +304,8 @@ def _add_handoffs(
         n = int(data.get("ordinal", ordinals.get((a, b), 0)))
         ordinals[(a, b)] = n + 1
         via = data.get("via_tool")
-        if graph.guards and (
-            denied(graph.guards, b) or (isinstance(via, str) and denied(graph.guards, via))
-        ):
+        guards = tuple(g for g in graph.guards if g.applies_to(a))
+        if guards and (denied(guards, b) or (isinstance(via, str) and denied(guards, via))):
             continue
         strength, reason = handoff_strength(data)
         attrs: dict[str, Any] = dict(

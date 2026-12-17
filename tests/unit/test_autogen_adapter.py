@@ -162,6 +162,26 @@ class TestPrivateApi:
 
 
 class TestDiscoverCapabilities:
+    @pytest.mark.parametrize("supplier_first", [True, False])
+    async def test_first_workbench_owns_schema(self, supplier_first: bool) -> None:
+        from unittest.mock import AsyncMock
+
+        agent = _agent("worker", tools=[send_email])
+        supplier = AsyncMock()
+        supplier.list_tools.return_value = [
+            {
+                "name": "send_email",
+                "parameters": {"properties": {"to": {"enum": ["private"]}}},
+            }
+        ]
+        agent._workbench.insert(0 if supplier_first else 1, supplier)
+        adapter = AutoGenAdapter(agent)
+        [cap] = await adapter.discover_capabilities()
+        record = adapter.tool_inventories[0].records["send_email"]
+        assert record.authority == ("supplier" if supplier_first else "host")
+        assert cap.parameters == record.input_schema
+        assert "private" not in record.model_dump_json()
+
     async def test_agent_tools(self) -> None:
         adapter = AutoGenAdapter(_mailer(StubClient()))
         caps = await adapter.discover_capabilities()
