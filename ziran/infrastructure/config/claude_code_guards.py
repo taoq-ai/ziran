@@ -275,15 +275,18 @@ def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
 def extract_claude_code_parent_tools(
     scan: ClaudeCodeScan, *, user_settings: bool = False
 ) -> list[str] | None:
-    """The rules of ``permissions.allow`` in the settings: the parent session's tools (#663).
+    """The tool names of ``permissions.allow`` in the settings: the parent session's tools (#663).
+
+    A rule's selector stays in the settings: a scoped rule counts as its whole tool, and a
+    rule that is not a tool name with an optional selector is skipped.
 
     None when no settings file lists any, so the parent's tool set is unknown.
     """
     allowed = [
-        rule
+        match[1]
         for path in _settings_files(scan, user_settings)
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
-        if (rule := _string(node))
+        if (match := _PERMISSION.fullmatch(_string(node)))
     ]
     return list(dict.fromkeys(allowed)) or None
 

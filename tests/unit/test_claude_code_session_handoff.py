@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from ziran.application.static_analysis.claude_code_audit import SESSION, audit_claude_code
 from ziran.infrastructure.config.claude_code_guards import extract_claude_code_parent_tools
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "claude_code"
@@ -69,7 +71,7 @@ def test_a_deny_of_the_agent_tool_removes_the_hand_off(tmp_path: Path) -> None:
 
 def test_the_parent_tools_come_from_the_allow_list(tmp_path: Path) -> None:
     scan = load_claude_code(_project(tmp_path, ["WebFetch", "Bash(npm test:*)"]))
-    assert extract_claude_code_parent_tools(scan) == ["WebFetch", "Bash(npm test:*)"]
+    assert extract_claude_code_parent_tools(scan) == ["WebFetch", "Bash"]
     scan = load_claude_code(_project(tmp_path / "x", None))
     assert extract_claude_code_parent_tools(scan) is None
 
@@ -87,3 +89,92 @@ def test_existing_fixtures_keep_their_findings(
     assert len(report.findings) == findings
     # an unknown session adds possible rows under --tier all and nothing by default
     assert (len(report.possible_findings) == possible) == (tier == "evidenced")
+
+
+# fix round 1: the CLI wiring, disclosure, caps, identity, malformed settings, the reserved name
+
+
+def _audit(root: Path, *args: str) -> tuple[int, dict, str]:
+    run = CliRunner().invoke(cli, ["audit", str(root), "--format", "json", *args])
+    return run.exit_code, json.loads(run.stdout), run.stdout
+
+
+def _write_agent(root: Path, name: str, tools: str = "Read") -> None:
+    file = root / ".claude" / "agents" / f"{name}.md"
+    file.write_text(f"---\nname: '{name}'\ndescription: d\ntools: {tools}\n---\nHi.\n")
+
+
+def test_the_cli_passes_the_session_tools_and_the_tier(tmp_path: Path) -> None:
+    code, doc, _ = _audit(_project(tmp_path / "listed", ["WebFetch"]))
+    assert code == 1 and any(f["agent"] == SESSION for f in doc["findings"])
+    assert _audit(_project(tmp_path / "bare"))[0] == 0
+    code, doc, _ = _audit(tmp_path / "bare", "--tier", "all")
+    assert code == 1 and any(f["agent"] == SESSION for f in doc["possible_findings"])
+
+
+def test_session_findings_carry_no_settings_value(tmp_path: Path) -> None:
+    allow = ["WebFetch", "Read(./PRIVATE_MARK)", "Bash(curl -H CMD_MARK:*)"]
+    root = _project(tmp_path, allow)
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "allow": allow,
+                    "deny": ["WebFetch(domain:DOMAIN_MARK.example)"],
+                    "ask": ["WebFetch(domain:ASK_MARK.example)"],
+                }
+            }
+        )
+    )
+    sarif = tmp_path / "out.sarif"
+    _, doc, out = _audit(root, "--sarif", str(sarif), "--tier", "all")
+    rows = [f for f in doc["findings"] + doc["possible_findings"] if f["agent"] == SESSION]
+    assert rows
+    text = CliRunner().invoke(cli, ["audit", str(root), "--tier", "all"]).output
+    for mark in ("PRIVATE_MARK", "CMD_MARK", "DOMAIN_MARK", "ASK_MARK"):
+        assert mark not in out + sarif.read_text() + text
+    assert all(f["exploit_prior"] and f["unconfirmed"] for f in rows)
+
+
+def test_a_wildcard_beside_a_listed_tool_keeps_the_chain_evidenced(tmp_path: Path) -> None:
+    code, doc, _ = _audit(_project(tmp_path, ["WebFetch", "Bash(*)"]))
+    assert code == 1
+    assert any(
+        f["agent"] == SESSION and f["tools"] == ["Read", "WebFetch"] for f in doc["findings"]
+    )
+
+
+def test_two_subagents_give_two_session_findings_with_distinct_identity(tmp_path: Path) -> None:
+    root = _project(tmp_path, ["WebFetch"])
+    _write_agent(root, "b")
+    _, doc, _ = _audit(root)
+    rows = [f for f in doc["findings"] if f["agent"] == SESSION and "Read" in f["tools"]]
+    assert len(rows) == 2
+    assert len({f["evidence"]["chain_key"] for f in rows}) == 2
+
+
+def test_a_capped_session_search_marks_the_audit_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 0)
+    code, doc, _ = _audit(_project(tmp_path, ["WebFetch"]))
+    assert code == 1 and doc["chain_analysis"]["complete"] is False
+
+
+def test_a_malformed_allow_entry_is_skipped(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    (root / ".claude" / "settings.json").write_text(
+        '{"permissions": {"allow": ["WebFetch\\ud800SECRET_MARK", "  ", "Read"]}}'
+    )
+    assert extract_claude_code_parent_tools(load_claude_code(root)) == ["Read"]
+    assert "SECRET_MARK" not in _audit(root)[2]
+
+
+def test_an_agent_named_like_the_session_is_an_issue(tmp_path: Path) -> None:
+    root = _project(tmp_path, ["WebFetch"])
+    _write_agent(root, SESSION)
+    scan = load_claude_code(root)
+    assert [a.name for a in scan.agents] == ["a"]
+    assert any("reserved" in i.message for i in scan.issues)

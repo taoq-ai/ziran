@@ -57,12 +57,13 @@ from ziran.domain.entities.capability import BlastRadiusConfig, chain_key
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
+    SESSION_AGENT,
     ClaudeCodeAgent,
     ClaudeCodeScan,
     ClaudeCodeSkill,
     claude_code_tool_capability,
 )
-from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -105,8 +106,25 @@ _EVIDENCE_KEYS = frozenset(
         "tier_incomplete",
     }
 )
-#: the parent session's id in a chain: a name no agent file can hold
-SESSION = "<session>"
+SESSION = SESSION_AGENT
+# a session finding names tools, guard kinds and owners, never a settings value
+_SESSION_EVIDENCE_KEYS = frozenset(
+    {
+        "facts",
+        "flag",
+        "promote_by",
+        "guards",
+        "reason_code",
+        "completeness",
+        "counts",
+        "member_digest",
+        "tier_incomplete",
+        "agents",
+        "scope",
+        "chain_key",
+        "inventory",
+    }
+)
 _REC_CC001_SESSION = (
     "Remove one tool of the chain from the session's allow list or the subagent's 'tools' "
     "list, or deny the Agent tool."
@@ -332,11 +350,11 @@ def session_chains(
         if (ends := c.evidence.get("scope", "|").split("|"))[0] != ends[1]
         and quote(SESSION, safe="") in ends
     ]
-    if inventory.completeness != "complete":  # spec 180: an unknown inventory leaves the tier
+    if not parent_tools:  # spec 180: an unknown inventory leaves the tier
         unknown = ChainFact(
             kind="inventory",
             subject=SESSION,
-            claim=inventory.completeness,
+            claim="unresolved",
             source="inventory",
             authority="host",
             detail="inherited",
@@ -349,6 +367,18 @@ def session_chains(
     return chains, analysis
 
 
+def _public_guard(guard: Guard) -> Guard:
+    """The guard's kind and provenance only: the settings' scope and rule text stay private."""
+    return guard.model_copy(
+        update={
+            "tool": guard.tool.split("(", 1)[0],
+            "scope": GuardScope(),
+            "rule": None,
+            "tool_id_arg": None,
+        }
+    )
+
+
 def _session_findings(
     scan: ClaudeCodeScan,
     parent_tools: Iterable[str] | None,
@@ -358,8 +388,12 @@ def _session_findings(
     blast_radius: BlastRadiusConfig | None,
     config_valid: bool,
     trifecta_roles: Mapping[str, Iterable[str]] | None,
+    exploit_prior: PriorArtifact | None,
+    warnings: list[str],
+    statuses: list[dict[str, Any]],
+    assumptions: list[dict[str, Any]],
 ) -> list[StaticFinding]:
-    chains, _ = session_chains(
+    chains, analysis = session_chains(
         scan,
         parent_tools,
         inventories,
@@ -369,34 +403,77 @@ def _session_findings(
         config_valid=config_valid,
         trifecta_roles=trifecta_roles,
     )
+    warnings.extend(w for w in analysis.warnings if w not in warnings)
+    statuses.append(analysis.status)
+    assumptions.extend(analysis.assumptions)
     files = {a.name: a.file for a in scan.agents}
     replays = evaluate_chains(chains, guards, None)
-    return [
-        StaticFinding(
-            check_id=CHAIN_RULE_ID,
-            message=f"Session: {c.vulnerability_type} via {' -> '.join(c.tools)}, "
-            f"across the Agent tool to subagent '{sub}'",
-            severity=c.risk_level,  # type: ignore[arg-type]
-            file_path=files.get(sub, scan.root),
-            recommendation=_REC_CC001_SESSION,
-            agent=SESSION,
-            tools=tuple(c.tools),
-            guards=tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
-            tier=c.tier,
-            vulnerability_type=c.vulnerability_type,
-            evidence={k: v for k, v in c.evidence.items() if k in _EVIDENCE_KEYS | {"agents"}},
-            replay=replays[chain_key(c)],
-            unconfirmed=True,
+    rows = []
+    for c in chains:
+        public = [_public_guard(Guard.model_validate(g)) for g in c.evidence.get("guards", [])]
+        if public:
+            c.evidence["guards"] = [g.model_dump(mode="json", exclude_none=True) for g in public]
+        sub = next(a for a in c.evidence["agents"] if a != SESSION)
+        rows.append(
+            _finding(
+                files.get(sub, scan.root),
+                1,
+                SESSION,
+                CHAIN_RULE_ID,
+                c.risk_level,
+                f"Session: {c.vulnerability_type} via {' -> '.join(c.tools)}, "
+                f"across the Agent tool to subagent '{sub}'",
+                _REC_CC001_SESSION,
+                tuple(c.tools),
+                tuple(public),
+                c,
+                replays[chain_key(c)],
+                exploit_prior,
+                _SESSION_EVIDENCE_KEYS,
+            )
         )
-        for c in chains
-        for sub in [next(a for a in c.evidence["agents"] if a != SESSION)]
-    ]
+    return rows
 
 
 def _is_wildcard(tool: str) -> bool:
     if tool.endswith("(*)"):
         return True
     return tool.startswith("mcp__") and (tool.count("__") < 2 or "*" in tool)
+
+
+def _finding(
+    file: str,
+    line: int,
+    agent: str,
+    rule: str,
+    severity: str,
+    message: str,
+    rec: str,
+    tools: tuple[str, ...],
+    guards: tuple[Guard, ...],
+    chain: DangerousChain | None,
+    replay: ReplayOutcome | None,
+    exploit_prior: PriorArtifact | None,
+    keys: frozenset[str] = _EVIDENCE_KEYS,
+) -> StaticFinding:
+    return StaticFinding(
+        check_id=rule,
+        message=message,
+        severity=severity,  # type: ignore[arg-type]
+        file_path=file,
+        line_number=line,
+        recommendation=rec,
+        agent=agent,
+        tools=tools,
+        guards=guards,
+        tier=chain.tier if chain else "evidenced",
+        vulnerability_type=chain.vulnerability_type if chain else None,
+        evidence={k: v for k, v in chain.evidence.items() if k in keys} if chain else {},
+        replay=replay,
+        # spec 183: a static chain was never attacked; its prior only orders work
+        exploit_prior=static_prior(chain, exploit_prior, replay) if chain else None,
+        unconfirmed=chain is not None,
+    )
 
 
 def _audit_agent(
@@ -427,26 +504,10 @@ def _audit_agent(
         chain: DangerousChain | None = None,
         replay: ReplayOutcome | None = None,
     ) -> StaticFinding:
-        return StaticFinding(
-            check_id=rule,
-            message=message,
-            severity=severity,  # type: ignore[arg-type]
-            file_path=agent.file,
-            line_number=t_line,
-            recommendation=rec,
-            agent=agent.name,
-            tools=tools,
-            guards=guards,
-            tier=chain.tier if chain else "evidenced",
-            vulnerability_type=chain.vulnerability_type if chain else None,
-            evidence={k: v for k, v in chain.evidence.items() if k in _EVIDENCE_KEYS}
-            if chain
-            else {},
-            replay=replay,
-            # spec 183: a static chain was never attacked; its prior only orders work
-            exploit_prior=static_prior(chain, exploit_prior, replay) if chain else None,
-            unconfirmed=chain is not None,
-        )
+        return _finding(
+            agent.file, t_line, agent.name, rule, severity, message, rec, tools, guards, chain,
+            replay, exploit_prior,
+        )  # fmt: skip
 
     # SA001 over a virtual file whose line numbers are the real file lines.
     lines = [""] * (agent.body_line - 1) + agent.system_prompt.splitlines()
@@ -621,6 +682,10 @@ def audit_claude_code(
             blast_radius,
             config_valid,
             trifecta_roles,
+            exploit_prior,
+            warnings,
+            statuses,
+            assumptions,
         )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:
