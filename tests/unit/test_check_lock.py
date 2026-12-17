@@ -107,3 +107,13 @@ def test_flag_plan_and_withdrawn(tmp_path, monkeypatch):
     raw["flags"]["seed"] += 1
     file.write_text(json.dumps(raw))
     assert check_lock.main(["--release", *args]) == 1
+
+
+def test_registered_stage_one():
+    from benchmarks.static.learn_then_test import register
+
+    flags = register(check_lock.plan()["flags"])
+    [cell] = flags.cells
+    assert (cell.tier, cell.family, cell.typed) == ("evidenced", "static_definition", False)
+    assert flags.budget == cell.alpha == cell.delta == 0.1
+    assert [level.key for level in flags.ladders[cell.tier]] == [(0, 0.0)]

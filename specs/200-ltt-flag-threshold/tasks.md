@@ -146,19 +146,19 @@ Checked FR by FR in the last gate round. This table is the index from requiremen
 
 Added in that round because nothing tested it: the record assertion in T010 (FR-013).
 
-## Out of this PR
-
 ### Phase 4: plan, docs, checks
 
-- [ ] T014 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T014
   Freeze the evidenced ladder on dev (the single level unless dev shows discrimination
   with a populous first level); register the `flags` section in
   `benchmarks/static/calibration_plan.json`. The lock is not edited by hand: it is written by
   `python -m benchmarks.static.check_lock --write` in the release job.
-- [ ] T015 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T015
   Section in `docs/concepts/tool-chains.md` (what a flag is and is not, which chains
   are covered); spec 200 section in `docs/migration/chain-tiers.md`; the fields in
   `docs/reference/cli.md`; the release statuses in `benchmarks/static/README.md`.
+## Out of this PR
+
 - [ ] T016 (built by plan item ZIRAN-LTT-FLAGS)
   Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run

@@ -44,7 +44,7 @@ ziran scan [OPTIONS]
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
 | `--tier` | No | `evidenced` | Choose `evidenced` or `all` for the printed summary. Both tiers are saved in JSON. This option leaves the scan plan, success and exit code unchanged. |
-| `--calibration FILE` | No | omitted | Add role typing targets from a local rules artifact outside the scanned root (1 MiB maximum) |
+| `--calibration FILE` | No | omitted | Add role typing targets and endpoint flags from a local rules artifact outside the scanned root (1 MiB maximum) |
 | `--typed-chains` | No | `false` | Detect typed chains using tool names, schemas, descriptions and annotations |
 | `--phases` | No | all core | Specific phases to run |
 | `--coverage` | No | `standard` | Coverage level: `essential`, `standard`, `comprehensive` |
@@ -116,6 +116,26 @@ blast_radius:
   external:
     upload_report: true
 ```
+
+### Endpoint flag fields for scan and audit
+
+When the artifact registers flags, JSON and SARIF run properties include
+`calibration.flags` with `status`, `plan_sha256`, `population` and `tiers`.
+The parent block identifies the artifact digest, data version, family and
+typed mode. A registered tier lists `alpha` (target error) and `delta`
+(budget share). A certified tier adds its one-based `level` and
+`confirmation`. Only `confirmed` supports a component-balanced precision
+claim. The states `untested`, `empty` and `pending` still show flags.
+
+Other tier statuses are `insufficient_support`, `no_threshold_passed`,
+`withdrawn`, `unsupported_population`, `stale_calibration` and
+`incomplete_analysis`. They issue no flags.
+
+The chain's `evidence.flag` contains its first matching `level` (one past
+the ladder if none matches) and `flagged`, true at or below the certified
+level. Scan SARIF stores `flag` in result properties. The CI command
+preserves decisions. When severity, baseline or suppression removes chains,
+`calibration.scope` reads `before_filters`.
 
 ### Guard evidence
 
@@ -403,7 +423,7 @@ ziran audit PATH [OPTIONS]
 | `--write-baseline FILE` | Record each Claude Code agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
-| `--calibration FILE` | Report role typing targets for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
+| `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
 | `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
 | `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |

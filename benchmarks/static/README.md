@@ -61,3 +61,38 @@ fit, reconcile it manually before removing the issuance lock.
 For dev review, `python -m benchmarks.label_queue --pool DIR --top 50` reads
 unlabelled panel JSON files. Without a fitted artifact the dev reference
 score is 0.5. Keep reviewer decisions separate from the generated queue.
+
+## Endpoint flag release
+
+Freeze the ladder on dev before opening calibration labels. The flag plan
+registers one evidenced level for default Claude Code audits. The fit starts
+at level 1 and stops at the first failure. Each component contributes one
+row per level, chosen by the smallest SHA-256 of UTF-8 `seed:row_id`.
+The claim concerns component-balanced precision. Keep pooled precision,
+recall, bootstrap intervals and look diagnostics in the private record.
+
+Use the system draw with the flag seed and freeze the labelled items under
+`items/{cal_flags,test,reserve}`. For test and reserve, write the matching
+`id`, `family` and `replay` fields alone to `item_inputs/<split>/*.json`.
+Freeze `item_inputs_sha256` in linkage exactly as for `panel_inputs_sha256`,
+and include the `item_hashes` described above. These allow independent
+system and panel looks. Run the same issuance command after restoring the
+ledger. A new private nonce changes the public digest on every issuance.
+It does not grant another look.
+
+The ledger links the frozen and issued digests. With unchanged data, flag
+plan and test rows and levels, carry the prior outcome. A changed experiment
+needs unseen components. After reserve exhaustion, certified cells remain
+`untested`. If feedback informed tuning, collect fresh calibration data too.
+
+The private job calls `release_status` with the benchmark verdict, issued
+cells and verification state. Post only the first applicable status, in order.
+
+1. `stale-calibration` for invalid inputs or failed verification.
+2. `fail` for a failed, blocked or review gate.
+3. `contradicted` if any cell was withdrawn.
+4. `unconfirmed` for a pending or empty look.
+5. `inconclusive` for an inconclusive gate, otherwise `pass`.
+
+Only the verified lock belongs in the public checkout. Keep the nonce,
+labels, measurements and ledger private.
