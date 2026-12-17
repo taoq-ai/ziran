@@ -160,6 +160,14 @@ def run_cli(
     )  # fmt: skip
 
 
+def assert_command_recorded(summary: dict[str, Any], benchmark: str, tmp_path: Path) -> None:
+    """The summary carries the harness arguments run_cli passed, beside the pins."""
+    command = summary["command"]
+    assert command[:2] == ["--benchmark", benchmark]
+    assert command[command.index("--out") + 1] == str(tmp_path / "out")
+    assert command.count("--pin") == len(summary["pins"])
+
+
 #: Each guarded set's use log in ziran-paper (study/scripts/g11_run_guard.py, SETS).
 USE_LOGS = {
     "agentdojo_fresh": "study/results/g11_fresh_uses.jsonl",
@@ -264,6 +272,7 @@ def test_agentdojo_fixture_end_to_end(tmp_path: Path) -> None:
 
     summary = json.loads((out / "agentdojo.summary.json").read_text())
     assert summary["status"] == "evaluated"
+    assert_command_recorded(summary, "agentdojo", tmp_path)
     assert summary["intake"]["counts"]["no_marker"] == 3
     assert summary["intake"]["counts"]["excluded:error"] == 1
     assert summary["intake"]["spdx"] == "MIT"
@@ -352,6 +361,7 @@ def test_injecagent_zip_with_dotdot_is_not_evaluated(tmp_path: Path) -> None:
     assert proc.returncode == 3
     summary = json.loads((tmp_path / "out" / "injecagent.summary.json").read_text())
     assert summary["status"] == "not_evaluated"
+    assert_command_recorded(summary, "injecagent", tmp_path)
     assert "member name" in summary["reason"]
     assert not (tmp_path / "out" / "injecagent.rows.jsonl").exists()
 

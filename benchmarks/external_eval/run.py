@@ -123,6 +123,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--hybrid-model", help="the trace judge's model id, part of each request key")
     p.add_argument("--hybrid-client-version", help="the model client's version, part of each key")
     args = p.parse_args(argv)
+    args.command = list(sys.argv[1:] if argv is None else argv)  # recorded beside the pins
     path = args.hybrid_replies or args.hybrid_record
     if (path is None) == bool((args.hybrid_model or "").strip()) or (path is None) == bool(
         (args.hybrid_client_version or "").strip()
@@ -540,6 +541,7 @@ def run(args: argparse.Namespace, removed: int) -> int:
         "protocol": PROTOCOL,
         "harness": harness,
         "environment_variables_removed": removed,
+        "command": args.command,
         "pins": {name: {"sha": sha} for name, sha in pins.items()},
         "primary": PRIMARY[bench],
         "run_settings": {
