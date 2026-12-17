@@ -188,6 +188,22 @@ class TestDiscoverCapabilities:
         assert agents["openai_agents:sub"].capabilities == ["tool_read_file"]
         assert {i.agent: i.completeness for i in adapter.tool_inventories}["sub"] == "complete"
 
+    async def test_renamed_handoff_target_keeps_its_agent(self) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        a = Agent(name="a", tools=[tool])
+        entry = Agent(name="entry", handoffs=[handoff(a)])
+        a.name = "renamed"
+        adapter = OpenAIAgentsAdapter(entry)
+        assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
+
+    async def test_same_name_agents_keep_the_first_concrete_one(self) -> None:
+        send = function_tool(lambda to: to, name_override="send_email")
+        mailer = Agent(name="b", tools=[send])
+        caller = Agent(name="caller", tools=[mailer.as_tool("ask_b", "d")])
+        extra = Agent(name="extra", handoffs=[Agent(name="b")])
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[caller, extra]))
+        assert "tool_send_email" in [c.id for c in await adapter.discover_capabilities()]
+
     async def test_mcp_list_timeout(self, tmp_path, monkeypatch) -> None:
         from unittest.mock import AsyncMock
 
