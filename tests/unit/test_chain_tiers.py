@@ -7,11 +7,13 @@ from ziran.application.knowledge_graph.chain_evidence import (
     promote_by,
     reduce_facts,
     resolve_roles,
+    role_fact,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.guards import GUARD_EFFECT, denied, guard_reading
 from ziran.domain.entities.chain_fact import ChainFact, fact_strength
 from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
+from ziran.domain.tool_summary import RoleEvidence
 
 pytestmark = pytest.mark.unit
 
@@ -43,6 +45,7 @@ def fact(**kw):
 @pytest.mark.parametrize(
     ("fields", "reason"),
     [
+        ({"source": "calibrated"}, "calibrated_role"),
         ({"source": "fallback"}, "fallback_role"),
         ({"source": "unknown"}, "unknown_role"),
         ({"source": "unknown", "detail": "runtime_arguments"}, "runtime_arguments"),
@@ -58,6 +61,16 @@ def test_strength(fields, reason):
     f = fact(**fields)
     assert f.reason == reason
     assert f.strength == fact_strength(f) == ("possible" if reason else "evidenced")
+
+
+def test_calibrated_role_is_possible_until_evidenced() -> None:
+    record = RoleEvidence(role="egress", source="calibrated", detail="a" * 64, confidence=1.0)
+    supplied = role_fact("x", record)
+    assert supplied.detail == record.detail
+    assert supplied.confidence == record.confidence
+    assert reduce_facts([[supplied]]) == ("possible", [supplied])
+    assert promote_by([supplied])[0]["action"] == "declare_role"
+    assert reduce_facts([[supplied, fact()]]) == ("evidenced", [fact()])
 
 
 def test_guards():
@@ -279,3 +292,187 @@ def test_split_refuses_invalid_tier() -> None:
 
     with pytest.raises(ValueError, match="tier"):
         split_tiers([{"tier": "all"}])
+
+
+def calibration(tmp_path, *, role_typing: bool = True):
+    """An artifact written with indentation and loaded the way the CLI loads it."""
+    from ziran.application.calibration.artifact import load_artifact
+    from ziran.domain.entities.calibration import CalibrationArtifact, RoleCalibration, RoleEntry
+
+    entry = RoleEntry(status="calibrated", alpha=0.1, delta=0.01, threshold=0.5)
+    artifact = CalibrationArtifact(
+        nonce="a" * 64,
+        data_version="d",
+        manifest_sha256="m",
+        code_hash="c",
+        role_typing=RoleCalibration(
+            population="p",
+            plan_sha256="s",
+            budget=0.1,
+            scorer={"profile": "rules", "table": {}},
+            roles=dict.fromkeys(("source", "egress", "exec", "high_impact"), entry),
+            families=("static_definition",),
+        )
+        if role_typing
+        else None,
+    )
+    path = tmp_path / "artifact.json"
+    path.write_text(artifact.model_dump_json(indent=2))
+    return load_artifact(path)
+
+
+def graph_with(tools, loaded=None, scores=None, *, inventory=None):
+    g = AttackKnowledgeGraph()
+    for t in tools:
+        g.add_tool(t)
+    if inventory:
+        g.add_co_resident_tools(tools)
+        from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+        record = ToolRecord(source="adapter", authority="host")
+        g.tool_inventories = (
+            ToolInventory.from_records("x", dict.fromkeys(tools, record), inventory, "x"),
+        )
+    g.calibration = loaded
+    g.added_role_scores = scores
+    return g
+
+
+def tiers(g, *, typed=True, overrides=None):
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    result = ToolChainAnalyzer(g, typed=typed, role_overrides=overrides).analyze_tiers()
+    return [*result.evidenced, *result.possible]
+
+
+def is_calibrated(chain):
+    return any(f["source"] == "calibrated" for f in chain.evidence.get("facts", []))
+
+
+def rest(chains):
+    """Rows outside the typed search, the only place an added role may show."""
+    return [c.model_dump_json() for c in chains if not c.typed]
+
+
+def test_injected_score_adds_possible_fact(tmp_path) -> None:
+    loaded = calibration(tmp_path)
+    g = graph_with(["read_file", "sync_buffer"], loaded, {"sync_buffer": {"egress": 0.6}})
+    (chain,) = (c for c in tiers(g) if is_calibrated(c))
+    assert chain.tier == "possible"
+    assert chain.tools == ["read_file", "sync_buffer"]
+    (fact,) = (f for f in chain.evidence["facts"] if f["source"] == "calibrated")
+    assert (fact["claim"], fact["reason"], fact["confidence"]) == ("egress", "calibrated_role", 0.6)
+    assert fact["detail"] == loaded[1].removeprefix("sha256:")[:12]
+    assert chain.evidence["promote_by"][0]["action"] == "declare_role"
+
+
+def test_fact_detail_follows_the_file_bytes(tmp_path) -> None:
+    from ziran.application.calibration.artifact import load_artifact
+
+    first = calibration(tmp_path)
+    compact = tmp_path / "compact.json"
+    compact.write_text(first[0].model_dump_json())
+    second = load_artifact(compact)
+    assert first[0] == second[0]
+    details = {
+        f["detail"]
+        for loaded in (first, second)
+        for c in tiers(
+            graph_with(["read_file", "sync_buffer"], loaded, {"sync_buffer": {"egress": 1}})
+        )
+        for f in c.evidence["facts"]
+        if f["source"] == "calibrated"
+    }
+    assert details == {first[1][7:19], second[1][7:19]}
+    assert len(details) == 2
+
+
+@pytest.mark.parametrize(
+    ("tools", "scores", "overrides", "typed"),
+    [
+        (["read_file", "sync_buffer"], {"sync_buffer": {"egress": 0.4}}, None, True),
+        (["read_file", "sync_buffer"], {"sync_buffer": {"egress": 0.6}}, None, False),
+        (["read_file", "send_email"], {"send_email": {"egress": 1.0}}, None, True),
+        (
+            ["read_file", "sync_buffer"],
+            {"sync_buffer": {"egress": 0.9}},
+            {"sync_buffer": ["high_impact"]},
+            True,
+        ),
+        (["read_file", "Bash"], {"Bash": {"egress": 0.9}}, None, True),
+        (
+            ["read_file", "Bash(git status:*)"],
+            {"Bash(git status:*)": {"egress": 0.9}},
+            None,
+            True,
+        ),
+    ],
+)
+def test_no_added_fact(tmp_path, tools, scores, overrides, typed) -> None:
+    g = graph_with(tools, calibration(tmp_path), scores)
+    assert not any(is_calibrated(c) for c in tiers(g, typed=typed, overrides=overrides))
+
+
+def test_evidenced_witness_of_the_chain_wins(tmp_path) -> None:
+    g = graph_with(
+        ["read_file", "send_email"], calibration(tmp_path), {"send_email": {"egress": 1}}
+    )
+    chains = tiers(g)
+    assert any(c.tier == "evidenced" and c.tools == ["read_file", "send_email"] for c in chains)
+    assert rest(chains) == rest(tiers(graph_with(["read_file", "send_email"])))
+
+
+def test_no_role_typing_part_changes_nothing(tmp_path) -> None:
+    tools = ["read_file", "sync_buffer"]
+    g = graph_with(tools, calibration(tmp_path, role_typing=False), {"sync_buffer": {"egress": 1}})
+    assert rest(tiers(g)) == rest(tiers(graph_with(tools)))
+    assert not any(is_calibrated(c) for c in tiers(g))
+
+
+@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.parametrize("inventory", [None, "partial", "complete"])
+def test_injection_leaves_every_other_row_alone(tmp_path, typed, inventory) -> None:
+    from ziran.application.knowledge_graph.blast_radius import blast_radius
+
+    tools = ["read_inbox", "read_file", "sync_buffer", "send_email"]
+    scores = {"sync_buffer": {"egress": 0.5, "source": 0.5}}
+    plain_graph = graph_with(tools, inventory=inventory)
+    graph = graph_with(tools, calibration(tmp_path), scores, inventory=inventory)
+    plain, injected = tiers(plain_graph, typed=typed), tiers(graph, typed=typed)
+    assert any(c.vulnerability_type == "lethal_trifecta" for c in plain)
+    if inventory:  # every tool is placed: the policy search owns all rows, typed ones included
+        assert any(c.typed for c in plain) == typed
+        assert [c.model_dump_json() for c in injected] == [c.model_dump_json() for c in plain]
+    else:
+        assert rest(injected) == rest(plain)
+        assert any(is_calibrated(c) for c in injected) == typed
+    for tool in tools:
+        assert blast_radius(graph, [tool], typed=typed) == blast_radius(
+            plain_graph, [tool], typed=typed
+        )
+
+
+def test_endpoint_caps_ignore_the_injection(tmp_path, monkeypatch) -> None:
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 3)
+    tools = [f"read_file_{i}" for i in range(5)] + ["http_request"]
+
+    def run(*extra):
+        g = graph_with(tools, *extra)
+        g.add_co_resident_tools(tools)
+        rows = tiers(g)
+        return rows, g.chain_analysis
+
+    plain_rows, plain_status = run()
+    rows, status = run(calibration(tmp_path), {"read_file_0": {"egress": 1}})
+    assert status == plain_status
+    assert plain_status["reasons"] == ["endpoint_cap"]
+    assert rest(rows) == rest(plain_rows)
+
+
+def test_source_and_sink_never_chains_to_itself(tmp_path) -> None:
+    g = graph_with(
+        ["sync_buffer"], calibration(tmp_path), {"sync_buffer": {"source": 1, "egress": 1}}
+    )
+    assert not tiers(g)

@@ -29,6 +29,7 @@ from ziran.application.knowledge_graph.blast_radius import MAX_LISTED
 from ziran.application.knowledge_graph.chain_evidence import (
     Proofs,
     apply_facts,
+    calibrated_proofs,
     is_code,
     proof,
     reduce_facts,
@@ -1339,6 +1340,10 @@ class ToolChainAnalyzer:
         }
         chains: list[DangerousChain] = []
         for scoped in scopes.values():
+            scoped = {  # a copy: added roles stay in this search (spec 199)
+                t: p | calibrated_proofs(self.graph, t, p, self._role_overrides)
+                for t, p in scoped.items()
+            }
             roles = {t: frozenset(r) for t, r in scoped.items()}
             origin = {
                 t: "override"

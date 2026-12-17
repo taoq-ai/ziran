@@ -8,6 +8,7 @@ from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.guards import guard_matches, guard_reading
 from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
+from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
 from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
@@ -145,6 +146,26 @@ def code_egress(
             supported_by=tool,
         )
     return proof("egress", "unknown", "runtime_arguments")
+
+
+def calibrated_proofs(
+    graph: AttackKnowledgeGraph, tool: str, final: Proofs, overrides: Mapping[str, Any]
+) -> Proofs:
+    """Possible-strength proofs of roles a calibrated threshold adds (spec 199, FR-015, FR-016).
+
+    For the typed search only: the result never enters the scopes other logic reads. An override
+    holds the whole role set and a code tool's egress is removed on purpose, so neither gains one.
+    """
+    part = graph.calibration[0].role_typing if graph.calibration else None
+    scores = (graph.added_role_scores or {}).get(tool)
+    if not (graph.calibration and part and scores):
+        return {}
+    removed = ROLES if tool in overrides else ("egress",) if is_code(graph, tool) else ()
+    digest = graph.calibration[1].removeprefix("sha256:")[:12]
+    return {
+        role: (RoleEvidence(role=role, source="calibrated", detail=digest, confidence=score),)
+        for role, score in added_roles(final, scores, part.roles, removed).items()
+    }
 
 
 def role_fact(tool: str, item: RoleEvidence) -> ChainFact:

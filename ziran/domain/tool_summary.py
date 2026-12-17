@@ -25,6 +25,7 @@ EvidenceSource = Literal[
     "description",
     "annotation",
     "catalogue",
+    "calibrated",
     "override",
     "fallback",
     "unknown",

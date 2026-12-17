@@ -23,9 +23,10 @@ from ziran.domain.entities.guard import Guard
 from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from ziran.application.knowledge_graph.flows import Flow
+    from ziran.domain.entities.calibration import CalibrationArtifact
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -119,6 +120,10 @@ class AttackKnowledgeGraph:
         # data tags and external overrides, from .ziran/detectors.yaml (spec 091)
         self.blast_radius_config = BlastRadiusConfig()
         self._guards: tuple[Guard, ...] = ()
+        # Spec 199: a calibration artifact and binding id -> role -> score. Only the typed search
+        # reads them; no profile produces scores yet, and neither is exported in the state.
+        self.calibration: tuple[CalibrationArtifact, str] | None = None  # as load_artifact returns
+        self.added_role_scores: Mapping[str, Mapping[str, float]] | None = None
         self.flows: tuple[Flow, ...] = ()  # rebuilt from the results by each result build
 
     @property

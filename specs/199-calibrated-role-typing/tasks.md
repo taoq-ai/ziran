@@ -10,6 +10,29 @@ data.
 - [x] D001 Write `spec.md`, `plan.md`, `research.md`, `data-model.md`, the contract and this task list.
 - [x] D002 Record the owner's answers in the Clarifications section of `spec.md` and in ADR 0003.
 - [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`, `checklists/requirements.md`).
+- [x] T004b, T006b
+  Test and implement the `added_roles` filter for injected scores, including removals and
+  inclusive thresholds (`tests/unit/test_role_calibration.py`, `ziran/domain/role_calibration.py`).
+- [x] T011b
+  Add `calibration` and `added_role_scores` to `AttackKnowledgeGraph`; tests inject them. No
+  producer exists under the `rules` profile.
+- [x] T012 (search tests)
+  `tests/unit/test_chain_tiers.py`: with `graph.added_role_scores` injected and typed mode on, a
+  tool whose score adds `egress` yields a possible typed chain carrying that fact, with the
+  12-hex file digest of the loaded artifact as detail, and the `declare_role` hint; an
+  evidenced witness of the same chain wins; a role removed by an override or by the code-tool
+  rule (`Bash`, `Bash(git status:*)`) is not added; an artifact with no role-typing part adds
+  nothing; in default mode the injected scores change nothing. With and without the injection,
+  in both modes, for no inventory, a partial and a complete inventory (tools `read_inbox`,
+  `read_file`, `sync_buffer`, `send_email`): the lethal trifecta row (its legs, in the full dump)
+  is present; with an inventory every tool is placed, so the complete tier lists including typed
+  policy rows are equal; without one, all rows outside the typed search are equal; and
+  `blast_radius` is equal for each tool. A tool made both source and sink chains with others
+  and not with itself; the endpoint caps and their status behave as before (the `_flat` fixture
+  of `tests/unit/test_flow_perf.py`).
+- [x] T013 (search integration)
+  `calibrated_proofs` in `ziran/application/knowledge_graph/chain_evidence.py`, read by
+  `chain_analyzer.py:_find_typed_chains` on a per-scope copy, so shared scopes are untouched.
 
 ### Phase 1: statistics, family, entities, scores (US1)
 
@@ -89,6 +112,16 @@ data.
   Add `ziran/interfaces/cli/calibration_options.py` and
   `ziran/interfaces/cli/calibration_report.py`; wire them in `ziran/interfaces/cli/main.py`,
   `ziran/interfaces/cli/reports.py` and `ziran/application/cicd/sarif.py` (T008, T009 green).
+
+### Phase 3: calibrated facts (US2)
+
+- [x] T012 (fact tests)
+  Extend `tests/unit/test_chain_tiers.py` to check that a supplied calibrated role stays
+  possible with reason `calibrated_role`, retains its detail and confidence, gets the
+  `declare_role` hint and yields to an evidenced proof.
+- [x] T013 (fact model)
+  Accept `calibrated` in `ziran/domain/tool_summary.py` and
+  `ziran/domain/entities/chain_fact.py` and assign the demotion reason in `_reason`.
 
 ### Phase 4: fit, release check, queue (US1, US3, US4)
 
@@ -179,29 +212,6 @@ data.
 
 ## Out of this PR
 
-### Phase 3: the seam, with injected scores (US2)
-
-- [ ] T004b, T006b (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Test and implement the `added_roles` filter for injected scores, including removals and
-  inclusive thresholds.
-- [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Wire injected scores and the artifact into the graph for phase 3.
-- [ ] T012 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
-  with reason `calibrated_role`; with `graph.added_role_scores` injected and typed mode on, a
-  tool whose score adds `egress` yields a possible typed chain carrying that fact and the
-  `declare_role` hint; an evidenced witness of the same chain wins; a role removed by an
-  override or by the code-tool rule is not added; in default mode the injected scores change
-  nothing; pattern, policy and inventory chains, trifecta legs and the blast radius are
-  identical with and without the injection; a tool made both source and sink chains with others
-  and not with itself; endpoint caps and the grouped inventory row behave as before
-  (`tests/unit/test_flow_perf.py` fixtures).
-- [ ] T013 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Add `"calibrated"` in `ziran/domain/tool_summary.py` and
-  `ziran/domain/entities/chain_fact.py`; add `calibrated_proofs` in
-  `ziran/application/knowledge_graph/chain_evidence.py`; read it in
-  `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
-
 ### Phase 6: data (not code)
 
 - [ ] T023 (built by plan item ZIRAN-ROLE-CALIBRATION)
@@ -212,11 +222,11 @@ data.
 
 ## Requirement coverage
 
-The unchecked tasks cover the deferred search change and private issuance.
+The unchecked task is the private issuance (T023).
 
 | FR | Tasks | FR | Tasks |
 |---|---|---|---|
-| 001 | T014, T017 | 015 to 018 (deferred) | T004b, T006b, T011b, T012, T013 |
+| 001 | T014, T017 | 015 to 018 | T004b, T006b, T011b, T012, T013 |
 | 002, 003 | T004, T006 | 019 | T002, T006, T011 |
 | 004 | T007, T009 | 020 | T007, T010 |
 | 005, 006 | T014, T017 | 021 | T009, T011 |
