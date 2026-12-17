@@ -41,7 +41,7 @@ def _visible_name(name: str) -> str:
         from crewai.utilities.string_utils import sanitize_tool_name
     except ImportError:
         return name  # Duck-typed tools already supply their display names.
-    return sanitize_tool_name(name)
+    return str(sanitize_tool_name(name))
 
 
 def _named_tools(tools: Any) -> dict[str, Any]:
