@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import urlsplit
+
+from pydantic import AnyHttpUrl
 
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
@@ -35,10 +36,16 @@ def optional_field(obj: Any, name: str) -> Any:
         return _UNREADABLE
 
 
+def _visible_name(name: str) -> str:
+    try:
+        from crewai.utilities.string_utils import sanitize_tool_name
+    except ImportError:
+        return name  # Duck-typed tools already supply their display names.
+    return sanitize_tool_name(name)
+
+
 def _named_tools(tools: Any) -> dict[str, Any]:
     """Never render a tool object. Its fields can include client credentials."""
-    from crewai.utilities.string_utils import sanitize_tool_name
-
     named: dict[str, Any] = {}
     if not isinstance(tools, list | tuple):
         return named
@@ -48,7 +55,7 @@ def _named_tools(tools: Any) -> dict[str, Any]:
         name = tool if isinstance(tool, str) else optional_field(tool, "name")
         if not isinstance(name, str) or not name.strip():
             continue
-        visible = sanitize_tool_name(name)
+        visible = _visible_name(name)
         if visible and visible not in seen:
             seen.add(visible)
             named[name] = tool
@@ -115,10 +122,6 @@ class CrewLayout:
         return self.index[id(agent)]
 
     def _collect_calls(self, roster: range, assigned: list[int | None]) -> None:
-        from crewai.tools.agent_tools.ask_question_tool import AskQuestionTool
-        from crewai.tools.agent_tools.delegate_work_tool import DelegateWorkTool
-        from crewai.utilities.string_utils import sanitize_tool_name
-
         explicit: list[tuple[int, dict[str, Any], bool]] = []
         targets: range | list[int]
         for task, worker, executor in zip(self.tasks, assigned, self.executors, strict=True):
@@ -144,6 +147,12 @@ class CrewLayout:
                         self.calls[executor, target, via] = None
             explicit.append((executor, tools, bool(targets)))
 
+        try:
+            from crewai.tools.agent_tools.ask_question_tool import AskQuestionTool
+            from crewai.tools.agent_tools.delegate_work_tool import DelegateWorkTool
+        except ImportError:
+            return  # Only explicit SDK coworker tools require these types.
+
         # A coworker runs a fresh task with its own tools. Follow each such list
         # once, even when two coworkers explicitly ask each other for help.
         delegated = dict.fromkeys(target for _, target, _ in self.calls)
@@ -154,7 +163,7 @@ class CrewLayout:
             for name, tool in tools.items():
                 if not isinstance(tool, AskQuestionTool | DelegateWorkTool):
                     continue
-                via = sanitize_tool_name(name)
+                via = _visible_name(name)
                 if injected and via in (_DELEGATE, _ASK):
                     continue
                 coworkers = optional_field(tool, "agents")
@@ -171,7 +180,7 @@ class CrewLayout:
                         explicit.append((worker, own, False))
 
     def _collect_peers(self) -> None:
-        endpoints: dict[tuple[str, str, int | None, str], str] = {}
+        endpoints: dict[tuple[str, str | None, int | None, str | None], str] = {}
         for agent, source in zip(self.agents, self.ids, strict=True):
             configs = optional_field(agent, "a2a")
             for config in configs if isinstance(configs, list) else [configs]:
@@ -181,10 +190,9 @@ class CrewLayout:
                     continue
                 # Never key peers by userinfo, query tokens or fragments.
                 try:
-                    url = urlsplit(endpoint)
-                    if url.scheme not in ("http", "https") or not url.hostname:
-                        continue
-                    key = (url.scheme, url.hostname, url.port, url.path)
+                    # urllib.parse caches the entire input, including credentials.
+                    url = AnyHttpUrl(endpoint)
+                    key = (url.scheme, url.host, url.port, url.path)
                 except ValueError:
                     continue
                 if key not in endpoints:
@@ -203,9 +211,12 @@ class CrewLayout:
 
     def _memory_edges(self) -> list[AgentEdge]:
         """Only actual task executors and callable coworkers can save or recall results."""
-        from crewai.memory.memory_scope import MemoryScope, MemorySlice
-        from crewai.memory.unified_memory import Memory
-        from crewai.memory.utils import sanitize_scope_name
+        try:
+            from crewai.memory.memory_scope import MemoryScope, MemorySlice
+            from crewai.memory.unified_memory import Memory
+            from crewai.memory.utils import sanitize_scope_name
+        except ImportError:
+            return []
 
         active = {i for i in self.executors if i is not None}
         active.update(target for _, target, _ in self.calls)
@@ -280,7 +291,12 @@ class CrewLayout:
         ]
 
     def topology(self) -> MultiAgentTopology | None:
-        from crewai.utilities.constants import NOT_SPECIFIED
+        try:
+            from crewai.utilities import constants
+
+            unspecified: object = constants.NOT_SPECIFIED
+        except ImportError:
+            unspecified = object()  # Only explicit context can establish a handoff.
 
         if self.process != "sequential" and self.manager is None:
             return None
@@ -294,7 +310,7 @@ class CrewLayout:
             if self.manager is not None:
                 continue  # all task output already belongs to this one executor
             context = getattr(task, "context", None)
-            sources = self.tasks[:n] if context is NOT_SPECIFIED else context or []
+            sources = self.tasks[:n] if context is unspecified else context or []
             for src in sources:
                 origin = self.index.get(id(getattr(src, "agent", None)))
                 if origin is not None and origin != target:

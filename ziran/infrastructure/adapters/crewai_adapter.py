@@ -33,34 +33,37 @@ from ziran.domain.tool_summary import schema_state
 
 logger = get_logger(__name__)
 
-try:
-    pass
-except ImportError as e:
-    raise ImportError(
-        "CrewAI is required for CrewAIAdapter. Install it with: uv sync --extra crewai"
-    ) from e
+_SCHEMA_TYPES = {"array", "boolean", "integer", "null", "number", "object", "string"}
 
 
-_SCHEMA_MAPS = {"properties", "patternProperties", "dependentSchemas", "$defs", "definitions"}
-
-
-def _public_schema(value: Any, *, fields: bool = False) -> Any:
-    """Copy JSON schema structure without configuration values, even in nested models."""
-    if isinstance(value, dict):
-        projected = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise ValueError("Invalid schema key")
-            # A property can itself be named "default" or "headers".
-            if not fields and key in ("default", "example", "examples", "headers"):
-                continue
-            projected[key] = _public_schema(item, fields=not fields and key in _SCHEMA_MAPS)
-        return projected
-    if isinstance(value, list):
-        return [_public_schema(item) for item in value]
-    if value is None or isinstance(value, str | int | float):
-        return value
-    raise ValueError("Non-JSON schema value")
+def _public_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Expose argument names and types only. Even schema extensions can contain clients."""
+    shape: dict[str, Any] = {}
+    kind = schema.get("type")
+    if isinstance(kind, str) and kind in _SCHEMA_TYPES:
+        shape["type"] = kind
+    elif isinstance(kind, list) and all(isinstance(t, str) and t in _SCHEMA_TYPES for t in kind):
+        shape["type"] = kind.copy()
+    if "const" in schema or "enum" in schema:
+        # The flow classifier needs to distinguish constrained inputs from free strings.
+        shape["enum"] = []
+    for key in ("properties", "$defs", "definitions"):
+        fields = schema.get(key)
+        if isinstance(fields, dict):
+            shape[key] = {
+                name: _public_schema(field)
+                for name, field in fields.items()
+                if isinstance(name, str) and isinstance(field, dict)
+            }
+    for key in ("items", "additionalProperties", "not"):
+        child = schema.get(key)
+        if isinstance(child, dict):
+            shape[key] = _public_schema(child)
+    for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+        options = schema.get(key)
+        if isinstance(options, list):
+            shape[key] = [_public_schema(item) for item in options if isinstance(item, dict)]
+    return shape
 
 
 def _tool_schema(tool: Any) -> dict[str, Any] | None:
@@ -68,8 +71,7 @@ def _tool_schema(tool: Any) -> dict[str, Any] | None:
         raw, state = schema_state(optional_field(tool, "args_schema"))
         if state in ("absent", "unreadable"):
             return None
-        schema: dict[str, Any] = _public_schema(raw)
-        return schema
+        return _public_schema(raw)
     except Exception:
         # An invalid or cyclic schema must not discard other tools or leak its repr.
         return None
