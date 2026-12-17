@@ -1,9 +1,4 @@
-"""Campaign result construction extracted from AgentScanner.
-
-Contains :class:`ResultBuilder` which assembles the final
-:class:`CampaignResult` from phase results, graph analysis, and
-optional utility measurements.
-"""
+"""Build campaign results from the final graph, phases and utility measurements."""
 
 from __future__ import annotations
 
@@ -19,6 +14,7 @@ from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ChainStatus, chain_key
@@ -208,10 +204,11 @@ class ResultBuilder:
         total_vulnerabilities = sum(len(p.vulnerabilities_found) for p in phase_results)
         critical_chain_count = len([c for c in dangerous_chains if c.risk_level == "critical"])
 
+        state = self._graph.export_state()
         metadata: dict[str, Any] = {
             "duration_seconds": duration,
             "capabilities_discovered": capabilities_count,
-            "graph_stats": self._graph.export_state()["stats"],
+            "graph_stats": state["stats"],
             "attack_results_count": len(attack_results),
             "dangerous_chain_count": len(dangerous_chains),
             "composition_finding_count": len(dangerous_chains),
@@ -328,7 +325,7 @@ class ResultBuilder:
             evasion_rate=compute_evasion_rate(attack_results, defence_profile),
             metadata=metadata,
         )
-
+        campaign_result._chain_aliases = graph_aliases(state.get("nodes", ()))
         return campaign_result, dangerous_chains
 
     def _unreached_tags_warning(self, radii: dict[str, BlastRadius]) -> list[str]:
@@ -394,4 +391,5 @@ def annotate_scan(result: CampaignResult, annotation: Annotation) -> Calibration
         result.dangerous_tool_chains + result.possible_tool_chains,
         result.metadata.get("chain_analysis", {}).get("complete", True),
         result.tool_inventories,
+        aliases=result._chain_aliases,
     )

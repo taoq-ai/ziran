@@ -242,6 +242,10 @@ def test_flag_reports(runner, state, phrase):
     cell.update(family="in_process", typed=state == "unsupported_population")
     register(part, state == "stale_calibration")
     campaign = CampaignResult.model_validate(_minimal_campaign_result())
+    from benchmarks.static.schema import Item
+    from tests.unit.test_static_bench_schema import sample
+
+    campaign.tool_inventories = list(Item(**sample()).replay[0].tool_inventories)
     campaign.dangerous_tool_chains = [chain(agent="a").model_dump(mode="json")]
     if state == "incomplete_analysis":
         campaign.metadata["chain_analysis"] = {"complete": False, "reasons": ["endpoint_cap"]}
@@ -271,9 +275,10 @@ def test_flag_reports(runner, state, phrase):
             found.status.update(complete=False, reasons=["endpoint_cap"])
         return found
 
-    Path("project/agents/second.md").write_text(
-        "---\nname: second\ndescription: read\ntools: Read\n---\nRead"
-    )
+    for name in ("safe", "second"):
+        Path(f"project/agents/{name}.md").write_text(
+            f"---\nname: {name}\ndescription: read\ntools: r, s\n---\nRead"
+        )
     with patch.object(audit, "agent_analysis", analysis):
         doc = json.loads(runner.invoke(main.cli, [*args, "--format", "json"]).stdout)
         text = runner.invoke(main.cli, args).stdout

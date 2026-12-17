@@ -132,6 +132,7 @@ class Annotation(NamedTuple):
         complete: bool,
         inventories: Sequence[ToolInventory],
         owners: Sequence[str | None] | None = None,
+        aliases: dict[str, str] | None = None,
     ) -> CalibrationBlock | None:
         info = self.info
         if not info or not info.flags or not self.part:
@@ -151,6 +152,7 @@ class Annotation(NamedTuple):
                 complete,
                 {i.agent: i.tools for i in inventories},
                 owners,
+                aliases=aliases,
             )
         return info
 

@@ -1,6 +1,7 @@
 from collections import Counter
 
 from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis, merge_status
+from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.chain_flag import row_identity as endpoint
 from ziran.domain.entities.capability import DangerousChain, chain_key
 
@@ -10,20 +11,13 @@ from .schema import Inputs, Item, Mode, Projection, Resolved, Row, identity, res
 def row_identity(c: DangerousChain, item: Inputs, unit: str = "") -> tuple[str, str, str, str]:
     a, b = c.tools[0], c.tools[-1]
     owners = {i.agent: i.tools for u in item.replay for i in u.tool_inventories}
-    aliases = {
-        n["id"]: (n.get("data") or {}).get("name", n.get("name", n["id"]))
-        for u in item.replay
-        if not unit or unit == u.unit
-        for n in u.state.get("nodes", ())
-        if isinstance(n.get("data", {}), dict)
-    }
-
+    aliases = graph_aliases(
+        n for u in item.replay if not unit or unit == u.unit for n in u.state.get("nodes", ())
+    )
     row = endpoint(c, owners, unit, aliases=aliases)
     x = y = "?"
     if isinstance(row, tuple):
         x, y, a, b, _ = row
-        if a not in owners.get(x, {}) or b not in owners.get(y, {}):
-            x = y = "?"
     return item.id, f"{item.id}:{x}:{a}", f"{item.id}:{y}:{b}", c.evidence["policy"]
 
 

@@ -8,6 +8,7 @@ from benchmarks.static.replay import restore, run, snapshot
 from benchmarks.static.rows import scoring_rows
 from benchmarks.static.schema import Inputs
 from benchmarks.static.splits import load
+from tests.unit.chain_search_oracle import flat_graph
 from tests.unit.test_calibration_cli import register, scan
 from tests.unit.test_calibration_cli import runner as runner
 from tests.unit.test_calibration_entities import flags
@@ -192,3 +193,48 @@ def test_other_dev_replays_in_scan_json(runner):
         assert path.exists(), result.output
         doc = json.loads(path.read_bytes())
         compare(item, part, doc["dangerous_tool_chains"] + doc["possible_tool_chains"])
+
+
+def test_scan_and_replay_bind_graph_ids_to_inventory_names(runner):
+    from ziran.application.agent_scanner.result_builder import ResultBuilder
+    from ziran.domain.entities.attack import TokenUsage
+    from ziran.domain.entities.capability import AgentCapability, CapabilityType
+    from ziran.domain.entities.tool_inventory import ToolInventory
+
+    part = setup_part("in_process")
+    tools = ["Read", "WebFetch"]
+    graph = flat_graph(tools)
+    for tool in tools:
+        graph.add_capability(
+            tool, AgentCapability(id=tool, name=f"display_{tool}", type=CapabilityType.TOOL)
+        )
+    graph.tool_inventories = (
+        ToolInventory(
+            agent="mock",
+            tools={f"display_{t}": "adapter" for t in tools},
+            completeness="complete",
+            reason="fixture",
+        ),
+    )
+    item = Inputs(id="scan", replay=[snapshot(graph)])
+    [row] = scoring_rows(run(item.replay), item).rows
+    assert (row.source, row.sink) == ("scan:mock:display_Read", "scan:mock:display_WebFetch")
+    level = flag_level(flag_key(row.facts), part.ladders[row.tier])
+    campaign, _ = ResultBuilder(graph, "MockAgentAdapter").build(
+        campaign_id="alias",
+        phase_results=[],
+        attack_results=[],
+        campaign_tokens=TokenUsage(),
+        coverage_value="standard",
+        max_concurrent_attacks=1,
+        duration=1.0,
+        capabilities_count=2,
+    )
+    result = scan(runner, "--calibration", "art", campaign=campaign)
+    assert result.exit_code == 0, result.output
+    doc = json.loads(Path("out/alias_report.json").read_bytes())
+    [chain] = [
+        c for c in doc["dangerous_tool_chains"] if c["evidence"].get("policy") == "disclosure"
+    ]
+    assert chain["tools"] == tools
+    assert chain["evidence"]["flag"] == {"level": level, "flagged": True}

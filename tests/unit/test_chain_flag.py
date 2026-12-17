@@ -89,3 +89,29 @@ def test_apply():
         "incomplete_analysis"
     }
     assert "flag" not in c.evidence
+
+
+def test_missing_binding_is_ambiguous():
+    c = chain(agent="a")
+    inventory = {"a": {"s"}}
+    part = FlagCalibration.model_validate(flags())
+    apply_flags([c], part, "static_definition", False, True, inventory)
+    assert "flag" not in c.evidence
+    assert row_identity(c, inventory) == AMBIGUOUS
+
+
+def test_aliases_share_the_representative():
+    first = chain(scope="agent-id|agent-id", facts=[ROLE])
+    first.tools[0] = "cap-r"
+    second = chain()
+    part = FlagCalibration.model_validate(flags())
+    apply_flags(
+        [first, second],
+        part,
+        "static_definition",
+        False,
+        True,
+        A,
+        aliases={"agent-id": "a", "cap-r": "r"},
+    )
+    assert first.evidence["flag"] == second.evidence["flag"] == dict(level=1, flagged=True)

@@ -13,6 +13,18 @@ Inventories = Mapping[str, Collection[str]]
 AMBIGUOUS: Literal["ambiguous"] = "ambiguous"
 
 
+def graph_aliases(nodes: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """Inventory names for graph IDs that differ from their displayed names."""
+    aliases = {}
+    for node in nodes:
+        data = node.get("data")
+        name = data.get("name") if isinstance(data, dict) else None
+        name = name or node.get("name")
+        if isinstance(name, str) and name != node["id"]:
+            aliases[node["id"]] = name
+    return aliases
+
+
 def row_identity(
     chain: Chain,
     inventories: Inventories,
@@ -50,7 +62,10 @@ def row_identity(
     if len(pair) != 2:
         return AMBIGUOUS
     x, y = (o if o in inventories else names.get(o, o) for o in pair)
-    return x, y, mapped(a, x), mapped(b, y), policy
+    a, b = mapped(a, x), mapped(b, y)
+    if a not in inventories.get(x, ()) or b not in inventories.get(y, ()):
+        return AMBIGUOUS
+    return x, y, a, b, policy
 
 
 def flag_key(facts: Iterable[Mapping[str, Any]]) -> tuple[int, float]:
@@ -78,6 +93,8 @@ def apply_flags(
     complete: bool,
     inventories: Inventories,
     owners: Sequence[str | None] | None = None,
+    *,
+    aliases: Mapping[str, str] | None = None,
 ) -> dict[Tier, FlagStatus]:
     statuses: dict[Tier, FlagStatus] = dict.fromkeys(
         get_args(Tier), "unsupported_population" if complete else "incomplete_analysis"
@@ -88,7 +105,7 @@ def apply_flags(
     statuses.update({t: c.status for t, c in cells.items()})
     rows: dict[Identity, dict[Tier, list[dict[str, Any]]]] = {}
     for i, chain in enumerate(chains):
-        identity = row_identity(chain, inventories, owners[i] if owners else None)
+        identity = row_identity(chain, inventories, owners[i] if owners else None, aliases=aliases)
         if not isinstance(identity, tuple):
             continue
         data = vars(chain) if isinstance(chain, DangerousChain) else chain
