@@ -27,6 +27,7 @@ from ziran.application.agent_scanner.replay_view import replay_lines
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
+from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_family
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
@@ -39,6 +40,7 @@ from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
+from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
@@ -543,7 +545,9 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     show_default=True,
     help="Select which chain tiers to count.",
 )
+@calibration_cli.option
 def scan(
+    calibration: Path | None,
     exploit_prior: Path | None,
     tier: str,
     framework: str | None,
@@ -656,6 +660,9 @@ def scan(
     # Validate mutually exclusive options
     has_local = framework is not None or agent_path is not None
     has_remote = target is not None
+    info = calibration_cli.read(
+        calibration, agent_path or target, input_family(framework, remote=has_remote), typed_chains
+    )
 
     if has_local and has_remote:
         console.print(
@@ -1102,7 +1109,9 @@ def scan(
     result.metadata["control_replay"] = control_replay  # spec 189
 
     # Display results
+    result.calibration = info
     _display_results(result, tier=tier)
+    calibration_cli.display(info)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
             f"[yellow]Budget reached; checkpoint kept in {output_dir}. "
@@ -1128,7 +1137,7 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
-            in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
+            in_process=not has_remote and framework in IN_PROCESS_FRAMEWORKS,
         )
 
 
@@ -1154,13 +1163,6 @@ def _start_hostile_mcp(
         f"upstream {config.upstream}[/dim]"
     )
     return started
-
-
-# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
-# agent's (spec 164). bedrock is built from a config and runs on AWS.
-_IN_PROCESS_FRAMEWORKS = frozenset(
-    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
-)
 
 
 def _write_scan_aibom(
@@ -1808,7 +1810,9 @@ def _display_policy_verdict(verdict: Any) -> None:
     show_default=True,
     help="Select which chain tiers to count.",
 )
+@calibration_cli.option
 def audit(
+    calibration: Path | None,
     exploit_prior: Path | None,
     tier: str,
     path: str,
@@ -1890,14 +1894,16 @@ def audit(
             ) from None
         click.echo(f"AI-BOM written to {aibom_path}", err=True)
 
+    bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
     if target.is_file() and scan.detected:
         report = AnalysisReport()
     elif target.is_file():
         report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
-        bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
+    kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
+    report.calibration = calibration_cli.read(calibration, target, kind, typed_chains)
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
     operator = (
         load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
@@ -2006,6 +2012,7 @@ def audit(
                         report.findings + report.possible_findings,
                         report.chain_analysis,
                         report.denied_tools,
+                        report.calibration,
                     ),
                     indent=2,
                 )
@@ -2053,6 +2060,8 @@ def audit(
             "findings": rows,
             "possible_findings": possible_rows,
         }
+        if report.calibration:
+            doc["calibration"] = report.calibration.model_dump(mode="json")
         if report.warnings:
             doc["warnings"] = report.warnings
         if prior is not None:
@@ -2077,6 +2086,7 @@ def audit(
         lines.append("Re-record with --write-baseline to lock in the narrowing.")
         console.print(Panel("\n".join(lines), title="Baseline narrowed", expand=False))
     _display_audit_report(report, tier=tier)
+    calibration_cli.display(report.calibration)
     if failed:
         sys.exit(1)
 
@@ -3109,7 +3119,7 @@ def _exploitation_start(
                 "--attest-authorized and --allow-live-tools need --exploit-scope"
             )
         return None, None
-    if framework is not None and framework not in _IN_PROCESS_FRAMEWORKS:
+    if framework is not None and framework not in IN_PROCESS_FRAMEWORKS:
         raise click.ClickException(  # Bedrock runs on AWS: neither stub nor request guard applies
             f"--exploit-scope cannot scan a {framework} agent: ziran can neither stub its tools "
             "nor check where its requests go"

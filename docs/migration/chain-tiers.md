@@ -437,3 +437,21 @@ A gate or dashboard that counted `demonstrated` chains as beaten should count
 jq '[.dangerous_tool_chains[].attempt.status
      | select(. == "demonstrated" or . == "succeeded")] | length' scan.json
 ```
+
+## Optional role calibration (spec 199)
+
+Existing invocations need no changes. Before using `--calibration FILE` with
+`scan` or `audit`, allow the optional `calibration` object in JSON and SARIF
+run properties. It records the artifact digest, data and code versions,
+family, typed mode, profile, population, plan hash, statuses and targets.
+Without the option the key is absent. `ci` preserves an existing block and
+has no calibration option.
+
+A missing, invalid, oversized or in-tree artifact gives exit code 2.
+A different code hash gives `stale_calibration` and a warning. A profile
+other than `rules` gives `unsupported_profile`. An unregistered input family
+gives `unsupported_population`. These statuses leave the analysis unchanged.
+
+The rules profile cannot add roles. A future role-adding profile could
+increase possible findings in typed mode and change the outcome of an
+audit or gate that counts both tiers. Review those policies before opting in.

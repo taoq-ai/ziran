@@ -59,3 +59,6 @@ jobs:
         run: |
           source .venv/bin/activate
           python -m benchmarks.static --mutants --verdict-only
+      - name: Check calibration freshness
+        if: steps.paths.outputs.run && github.event_name == 'pull_request'
+        run: .venv/bin/python -m benchmarks.static.check_lock

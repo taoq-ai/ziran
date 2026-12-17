@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from tests.unit.test_cli_main import _minimal_campaign_result
+from ziran.application.static_analysis.analyzer import AnalysisReport
+from ziran.domain.entities.calibration import CalibrationArtifact
+from ziran.domain.entities.phase import CampaignResult
+
+pytestmark = pytest.mark.unit
+
+
+def example():
+    return json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "specs/199-calibrated-role-typing/contracts/artifact.md"
+        )
+        .read_text()
+        .split("```json")[1]
+        .split("```")[0]
+    )
+
+
+def test_example():
+    part = CalibrationArtifact.model_validate(example()).role_typing
+    assert "uniform true holder" in part.population
+    assert AnalysisReport().calibration is None
+    assert (
+        "calibration" not in CampaignResult.model_validate(_minimal_campaign_result()).model_dump()
+    )
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("extra", 1),
+        ("threshold", None),
+        ("threshold", 0),
+        ("alpha", 0),
+        ("delta", 1),
+        ("alpha", float("nan")),
+        ("delta", float("inf")),
+        ("delta", 0.04),
+        ("status", "insufficient_support"),
+        ("table", -1),
+        ("table", 1.01),
+    ],
+)
+def test_invalid(key, value):
+    raw = example()
+    part = raw["role_typing"]
+    if key == "table":
+        part["scorer"]["table"]["egress"]["schema"] = value
+    else:
+        part["roles"]["egress"][key] = value
+    with pytest.raises(ValidationError):
+        CalibrationArtifact.model_validate(raw)
+
+
+def test_valid_high_alpha():
+    raw = example()
+    raw["role_typing"]["roles"]["source"]["alpha"] = 0.95
+    assert CalibrationArtifact.model_validate(raw).role_typing.roles["source"].alpha == 0.95
+
+
+@pytest.mark.parametrize("nonce", [None, "", "0" * 63, "X" * 64, "a" * 65])
+def test_private_nonce_required(nonce):
+    raw = example()
+    if nonce is None:
+        raw.pop("nonce", None)
+    else:
+        raw["nonce"] = nonce
+    with pytest.raises(ValidationError):
+        CalibrationArtifact.model_validate(raw)

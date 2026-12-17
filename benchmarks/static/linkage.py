@@ -22,6 +22,14 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def priority(seed: int, key: str) -> str:
+    return sha(f"{seed}:{key}".encode())
+
+
 def components(frame: dict[str, Origin], common: tuple[str, ...] = ()) -> dict[str, str]:
     graph = nx.Graph()
     graph.add_nodes_from(frame)

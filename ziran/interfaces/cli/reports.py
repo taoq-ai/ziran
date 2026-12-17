@@ -52,6 +52,7 @@ from ziran.domain.entities.stage import STAGES
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
+from ziran.interfaces.cli import calibration_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -602,6 +603,7 @@ class ReportGenerator:
         lines.append(f"**Target Agent:** `{result.target_agent}`")
         lines.append(f"**Generated:** {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append("")
+        lines.extend(map(_md_text, calibration_report.lines(result.calibration)))
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
             lines.extend([f"> **Warning:** {printable(warning)}", ""])
 

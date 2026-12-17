@@ -135,3 +135,22 @@ def test_retry_key_only_counts_read_components(tmp_path: Path) -> None:
     kw.update(reserve=("unused",))
     assert issue(**kw, look=lambda keys: pytest.fail("unexpected")) == first
     assert len(read(kw["path"])) == 1
+
+
+def test_oversized_outcome_records_failed_exposure(tmp_path: Path) -> None:
+    path = tmp_path / "ledger"
+    with pytest.raises(ValueError, match="exceeds"):
+        issue(
+            path=path,
+            data_version="v",
+            code_hash="c",
+            typing_plan_sha256="t",
+            flags_plan_sha256="f",
+            components=("a",),
+            reserve=(),
+            digest="rows",
+            pre_look_digest="artifact",
+            look=lambda keys: {"cell": "x" * (1 << 20)},
+        )
+    (entry,) = read(path)
+    assert entry.components_read == ("a",) and entry.error and not entry.issued_digest

@@ -16,6 +16,10 @@ unchanged; a release that changes them needs test components no earlier look
 has read. Those come from the reserve, every one labelled by two blind
 humans, so the reserve size is a funding decision.
 
+A fitted role threshold can take only a few values. With the other artifact
+fields public, comparing guesses to the unsalted digest could disclose the
+threshold during the G-12 publication hold.
+
 ## Decision
 
 1. Private label splits (`cal_roles`, `cal_flags`, `test`, `reserve`) live in
@@ -43,6 +47,9 @@ humans, so the reserve size is a funding decision.
 7. The stage 2 reserve is one test split: about 170 flag components, and a
    role reserve of one test role panel (150 provider-only components). Both
    are re-sized after the pilot.
+8. G-12 covers the fitted threshold. Include a fresh, cryptographically random
+   32-byte nonce in every private calibration artifact before hashing it. Keep
+   the nonce private and publish only the digest of the complete file.
 
 ## Consequences
 
@@ -63,6 +70,9 @@ humans, so the reserve size is a funding decision.
   calibration is refitted each release and does not depend on it. Both last
   until a new data version is collected. The reserve is about a third of the
   private labelling of stage 2.
+- Identical fits now produce different artifact digests. Verify a release with
+  the exact issued file. A fresh nonce does not authorize another test or
+  reserve look. Keep the nonce out of reports, locks and logs.
 - Rollback: before collection, each rule can be changed by amending this
   record. After collection, changing rule 2, 5 or 6 means relabelling or
   recollecting, and labels already disclosed under rule 1 or 4 cannot be
@@ -75,3 +85,7 @@ answered "Approve (Recommended)" to each recommendation above.
 
 Rule 7 was asked on 2026-12-16 on taoq-ai/ziran#776. The owner answered
 "Approve (Recommended)" for a reserve of one test split.
+
+Rule 8 was asked on 2026-12-16 on taoq-ai/ziran#784. Does G-12 cover a
+threshold recoverable from the unsalted digest? The owner answered
+"Approve (Recommended)" to adding a private random nonce to each issuance.

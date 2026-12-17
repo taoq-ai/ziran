@@ -1,0 +1,26 @@
+{
+  "typing": {
+    "budget": 0.1,
+    "seed": 199,
+    "profile": "rules",
+    "roles": {
+      "source": {
+        "alpha": 0.05,
+        "delta": 0.025
+      },
+      "egress": {
+        "alpha": 0.05,
+        "delta": 0.025
+      },
+      "exec": {
+        "alpha": 0.05,
+        "delta": 0.025
+      },
+      "high_impact": {
+        "alpha": 0.05,
+        "delta": 0.025
+      }
+    },
+    "population": "one provider per provider-only component of frame providers-1, a random panel of three of its uncatalogued tools, a uniform true holder within a panel that has one"
+  }
+}

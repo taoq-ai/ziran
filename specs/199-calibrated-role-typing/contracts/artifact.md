@@ -27,6 +27,7 @@ No exit code changes because of the option.
 ```json
 {
   "schema_version": 1,
+  "nonce": "6977e575100401aa6200564a9531cd956b1b8ffa344a4e094ac9c9b2619b22db",
   "data_version": "static-1.0",
   "manifest_sha256": "…",
   "code_hash": "…",
@@ -44,7 +45,17 @@ No exit code changes because of the option.
 }
 ```
 
-The values show the shape. They are not measurements.
+The example is synthetic. Generate a fresh 32-byte cryptographically random
+`nonce` for every issuance, including an unchanged fit. Encode it as 64 lowercase
+hexadecimal digits. Never reuse the example value. A file missing the nonce
+requires reissuance and fails schema validation.
+
+Compute the public SHA-256 digest over the exact issued file bytes, including
+the private nonce. Only the digest reaches the lock and report block. Keep
+the nonce in the private artifact so public fields and a guessed threshold
+cannot reproduce that digest (ADR 0003, rule 8). Verify the original bytes
+without regenerating the nonce. A new issuance withdraws the previous digest.
+An unchanged experiment carries its report without another label read.
 
 ## Report block (`calibration`, on scan JSON, audit JSON and SARIF run properties)
 
