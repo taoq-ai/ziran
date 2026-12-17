@@ -123,7 +123,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--hybrid-model", help="the trace judge's model id, part of each request key")
     p.add_argument("--hybrid-client-version", help="the model client's version, part of each key")
     args = p.parse_args(argv)
-    args.command = list(sys.argv[1:] if argv is None else argv)  # recorded beside the pins
+    args.command = _command(args)
     path = args.hybrid_replies or args.hybrid_record
     if (path is None) == bool((args.hybrid_model or "").strip()) or (path is None) == bool(
         (args.hybrid_client_version or "").strip()
@@ -135,6 +135,23 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     if args.hybrid_replies is not None and not args.hybrid_replies.is_file():
         p.error("--hybrid-replies is not a file")
     return args
+
+
+def _command(args: argparse.Namespace) -> list[str]:
+    """The parsed options as flags, for the summary: an absolute path becomes ``<flag>``."""
+    command: list[str] = []
+    for name, value in vars(args).items():
+        flag = "--" + name.replace("_", "-")
+        for v in value if isinstance(value, list) else [value]:
+            if v is None or v is False:
+                continue
+            if v is True:
+                command.append(flag)
+            elif isinstance(v, Path) and v.is_absolute():
+                command += [flag, f"<{flag[2:]}>"]
+            else:
+                command += [flag, str(v)]
+    return command
 
 
 def _hybrid_argv(args: argparse.Namespace) -> list[str]:
