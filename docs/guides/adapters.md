@@ -281,6 +281,7 @@ the handoff tree:
 |---|---|
 | agent `billing` | agent node `openai_agents:billing` (the wrapped agent is the entry point) |
 | handoff `support -> billing` | `delegates_to` edge, `partial_context` when the handoff has an `input_filter`, else `full_context` |
+| `Agent.as_tool` sub-agent `support -> billing` | `delegates_to` edge, `tool_call` pattern with the tool as `via_tool`, sharing the task only; the flow view adds the return edge |
 | tools of an agent | capabilities `tool_<name>` with description and JSON schema, linked with `uses_tool` |
 
 **Limits.** Tools from `mcp_servers`, guardrails, realtime and voice agents are not read.
