@@ -209,7 +209,11 @@ async def test_tool_pipeline_and_opaque_step() -> None:
     host = executor("host", pipeline.as_tool(name="go", arg_types={"q": str}))
     topology = await LangChainAdapter(host).discover_structure()
     assert topology is not None
-    assert links(topology) == [("host", "a", "tool_call", "go"), ("a", "b", "task_only", None)]
+    assert sorted(links(topology)) == [
+        ("a", "b", "task_only", None),
+        ("b", "host", "task_only", "go"),
+        ("host", "a", "task_only", "go"),
+    ]
     opaque = executor("before") | RunnableLambda(forbidden) | executor("after")
     topology = await LangChainAdapter(opaque).discover_structure()
     assert topology is not None

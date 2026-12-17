@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from itertools import count, pairwise
 from types import FunctionType, MethodType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
@@ -11,14 +12,28 @@ from ziran.domain.entities.multi_agent import (
     DelegationPattern,
     MultiAgentTopology,
 )
+from ziran.infrastructure.adapters.langchain_tools import injected_guards, stored
 
 if TYPE_CHECKING:
+    from ziran.domain.entities.guard import Guard
     from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 
 
 def _target(fn: Any) -> Any:
     """Only inspect the runnable cell of LangChain's two conversion factories."""
-    if isinstance(fn, MethodType):
+    if isinstance(fn, MethodType) and fn.__func__.__name__ in {
+        "invoke",
+        "ainvoke",
+        "run",
+        "arun",
+        "plan",
+        "aplan",
+        "stream",
+        "astream",
+        "batch",
+        "abatch",
+        "__call__",
+    }:
         return fn.__self__
     if not isinstance(fn, FunctionType) or fn.__module__ != "langchain_core.tools.convert":
         return None
@@ -34,37 +49,85 @@ def _target(fn: Any) -> Any:
     return None
 
 
+class _Input(NamedTuple):
+    owner: str
+    label: str | None = None
+    retry: bool = False
+
+
+class _Ports(NamedTuple):
+    inputs: list[_Input]
+    outputs: list[str]
+
+
+_EMPTY = _Ports([], [])
+
+
 class LangChainTopology:
-    """A fresh walk per discovery so changes to the executor's tools remain visible."""
+    """Summarize each object once. Use encounter order for stable, local owner IDs."""
 
     def __init__(self, root: Any) -> None:
         self.topology = MultiAgentTopology(metadata={"framework": "langchain"})
-        self.active: set[int] = set()
-        self.entries: set[str] = set()
-        self.ids: dict[int, str] = {}
+        self.tools: dict[str, list[Any]] = {}
         self.graphs: dict[str, LangGraphAdapter] = {}
-        self.tools: list[tuple[str, list[Any]]] = []
+        self.nodes: dict[str, dict[str, str]] = {}
+        self.parts: dict[int, _Ports] = {}
+        self.pending: list[tuple[str, Any, Any]] = []
+        self.serial = count()
+        self.entries: set[str] = set()
+        self.mounted: set[str] = set()
         try:
             from langchain_core.runnables import Runnable
         except ImportError:
-            pass
+            runnable = False
         else:
-            if isinstance(root, Runnable):
-                self._walk(root, [])
-                return
-        self.tools.append(
-            (str(getattr(root, "name", None) or "langchain"), list(getattr(root, "tools", [])))
-        )
+            runnable = isinstance(root, Runnable)
+        if runnable:
+            self.entries.update(i.owner for i in self._walk(root).inputs)
+            # Tool references start fresh calls. Draining a queue handles cycles without recursion.
+            for owner, target, tool in self.pending:
+                # Emit the call before the edges inside its newly discovered body.
+                edges = self.topology.edges
+                offset = len(edges)
+                part = self._walk(target)
+                body = edges[offset:]
+                del edges[offset:]
+                self._connect([owner], part, tool)
+                edges.extend(body)
+        else:
+            self.tools[""] = list(stored(root, "tools", []))
 
-    def _walk(
-        self,
-        obj: Any,
-        parents: list[str],
-        tool: Any = None,
-        label: str | None = None,
-        retry: bool = False,
-    ) -> list[str]:
-        """Return the agents whose outputs reach the next step on this path."""
+        self.flat = not self.graphs and len(self.tools) <= 1 and not self.topology.edges
+        self.tool_ids = self._allocate_tools()
+        # A standalone graph can keep native discovery unless it would merge distinct owners.
+        self.native = None
+        if (
+            len(self.graphs) == 1
+            and not self.topology.agents
+            and not self.topology.edges
+            and len({name for _, name in self.tool_ids}) == len(self.tool_ids)
+        ):
+            self.native = next(iter(self.graphs.values()))
+
+    def _allocate_tools(self) -> dict[tuple[str, str], str]:
+        # Keep the canonical capability ID on first use. A later literal may look
+        # exactly like an allocated ID, so reserve every literal before allocating.
+        literals = {
+            (owner, stored(tool, "name")): f"tool_{stored(tool, 'name')}"
+            for owner, tools in self.tools.items()
+            for tool in tools
+        }
+        reserved = set(literals.values())
+        available = (key for i in count() if (key := f"tool_{i}") not in reserved)
+        seen: set[str] = set()
+        for pair, literal in literals.items():
+            if literal in seen:
+                literals[pair] = next(available)
+            seen.add(literal)
+        return literals
+
+    def _walk(self, root: Any) -> _Ports:
+        """Iterative postorder. An unfinished back edge has no known output."""
         from langchain_core.runnables import (
             RunnableBranch,
             RunnableParallel,
@@ -73,158 +136,199 @@ class LangChainTopology:
         )
         from langchain_core.runnables.base import RunnableBindingBase
         from langchain_core.runnables.router import RouterRunnable
-        from langgraph.pregel import Pregel
 
-        if isinstance(obj, Pregel) or id(obj) in self.ids:
-            return self._agent(obj, parents, tool, label, retry)
-        if id(obj) in self.active:
-            return []
-        self.active.add(id(obj))
-        try:
+        stack: list[tuple[Any, list[tuple[Any, str | None, bool]] | None]] = [(root, None)]
+        while stack:
+            obj, routes = stack.pop()
+            key = id(obj)
+            if routes is not None:
+                if isinstance(obj, RunnableSequence):
+                    steps = [self.parts[id(step)] for step, _, _ in routes]
+                    for prev, following in pairwise(steps):
+                        self._connect(prev.outputs, following)
+                    self.parts[key] = _Ports(steps[0].inputs, steps[-1].outputs)
+                else:
+                    inputs: dict[_Input, None] = {}
+                    outputs: dict[str, None] = {}
+                    for arm, label, retry in routes:
+                        part = self.parts[id(arm)]
+                        for start in part.inputs:
+                            inputs[
+                                _Input(
+                                    start.owner,
+                                    start.label if start.label is not None else label,
+                                    retry or start.retry,
+                                )
+                            ] = None
+                        outputs.update(dict.fromkeys(part.outputs))
+                    self.parts[key] = _Ports(list(inputs), list(outputs))
+                continue
+
+            if key in self.parts:
+                continue
+            self.parts[key] = _EMPTY
             if isinstance(obj, RunnableBindingBase):
-                return self._walk(obj.bound, parents, tool, label, retry)
-            if isinstance(obj, RunnableSequence):
-                for step in obj.steps:
-                    parents = self._walk(step, parents, tool, label, retry)
-                    tool = label = None
-                    retry = False
-                return parents
-            routes: list[tuple[str | None, Any, bool]]
-            if isinstance(obj, RunnableParallel):
-                routes = [(label, step, retry) for step in obj.steps__.values()]
+                routes = [(stored(obj, "bound"), None, False)]
+            elif isinstance(obj, RunnableSequence):
+                steps_raw = [stored(obj, "first"), *stored(obj, "middle"), stored(obj, "last")]
+                routes = [(step, None, False) for step in steps_raw]
+            elif isinstance(obj, RunnableParallel):
+                routes = [(arm, None, False) for arm in stored(obj, "steps__").values()]
             elif isinstance(obj, RunnableBranch):
-                routes = [(str(i), arm, retry) for i, (_, arm) in enumerate(obj.branches)]
-                routes.append(("default", obj.default, retry))
-            elif isinstance(obj, RouterRunnable):
-                routes = [(key, arm, retry) for key, arm in obj.runnables.items()]
-            elif isinstance(obj, RunnableWithFallbacks):
                 routes = [
-                    (label, obj.runnable, retry),
-                    *(("fallback", arm, True) for arm in obj.fallbacks),
+                    (arm, str(i), False) for i, (_, arm) in enumerate(stored(obj, "branches"))
                 ]
+                routes.append((stored(obj, "default"), "default", False))
+            elif isinstance(obj, RouterRunnable):
+                routes = [(arm, name, False) for name, arm in stored(obj, "runnables").items()]
+            elif isinstance(obj, RunnableWithFallbacks):
+                routes = [(stored(obj, "runnable"), None, False)]
+                routes.extend((arm, "fallback", True) for arm in stored(obj, "fallbacks"))
             else:
-                from langchain_classic.agents.agent import (
-                    AgentExecutor,
-                    RunnableAgent,
-                    RunnableMultiActionAgent,
+                self.parts[key] = self._agent(obj)
+                continue
+            stack.append((obj, routes))
+            stack.extend((arm, None) for arm, _, _ in reversed(routes))
+        return self.parts[id(root)]
+
+    def _connect(self, parents: list[str], part: _Ports, tool: Any = None) -> None:
+        returns = tool is not None and not stored(tool, "return_direct")
+        via = stored(tool, "name")
+        # A TOOL_CALL implies a return from its target. A pipeline instead
+        # returns from its terminal owners, which need their own directed edges.
+        implicit = returns and {i.owner for i in part.inputs} == set(part.outputs)
+        for parent in parents:
+            for start in part.inputs:
+                shared = "tool_input" if tool is not None else "output"
+                self.topology.edges.append(
+                    AgentEdge(
+                        source_id=parent,
+                        target_id=start.owner,
+                        delegation=DelegationPattern.TOOL_CALL
+                        if implicit
+                        else DelegationPattern.TASK_ONLY,
+                        via_tool=via,
+                        conditional=start.label is not None,
+                        branch_label=start.label,
+                        data_shared=["fallback_input" if start.retry else shared],
+                    )
+                )
+            if returns and not implicit:
+                self.topology.edges.extend(
+                    AgentEdge(
+                        source_id=end,
+                        target_id=parent,
+                        delegation=DelegationPattern.TASK_ONLY,
+                        via_tool=via,
+                        data_shared=["tool_result"],
+                    )
+                    for end in part.outputs
                 )
 
-                if isinstance(obj, AgentExecutor | RunnableAgent | RunnableMultiActionAgent):
-                    return self._agent(obj, parents, tool, label, retry)
-                return []
-            ends = [
-                end
-                for route, arm, fallback in routes
-                for end in self._walk(arm, parents, tool, route, fallback)
-            ]
-            return list(dict.fromkeys(ends))
-        finally:
-            self.active.remove(id(obj))
-
-    def _agent(
-        self, obj: Any, parents: list[str], tool: Any, label: str | None, retry: bool
-    ) -> list[str]:
+    def _agent(self, obj: Any) -> _Ports:
         from langgraph.pregel import Pregel
 
-        new = id(obj) not in self.ids
-        key = self.ids.setdefault(id(obj), f"langchain:{len(self.ids)}")
-        if not parents:
-            self.entries.add(key)
-        for parent in parents:
-            returns = tool is not None and not tool.return_direct
-            shared = "tool_input" if tool is not None else "output"
-            self.topology.edges.append(
-                AgentEdge(
-                    source_id=parent,
-                    target_id=key,
-                    # Spec 181 synthesizes a return to the model for every TOOL_CALL.
-                    delegation=DelegationPattern.TOOL_CALL
-                    if returns
-                    else DelegationPattern.TASK_ONLY,
-                    via_tool=tool.name if tool is not None else None,
-                    conditional=label is not None,
-                    branch_label=label,
-                    data_shared=["fallback_input" if retry else shared],
-                )
-            )
-        if new and isinstance(obj, Pregel):
+        owner = f"langchain:{next(self.serial)}"
+        if isinstance(obj, Pregel):
             from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 
-            self.graphs[key] = LangGraphAdapter(obj)
-        elif new:
-            from langchain_classic.agents.agent import (
-                AgentExecutor,
-                RunnableAgent,
-                RunnableMultiActionAgent,
-            )
+            graph = self.graphs[owner] = LangGraphAdapter(obj)
+            ids = self.nodes[owner] = {
+                name: f"langchain:{next(self.serial)}"
+                for name in stored(obj, "nodes")
+                if name != "__start__"
+            }
+            for name, node in graph._tool_nodes():
+                self.tools[ids[name]] = list(stored(node, "_tools_by_name").values())
+                self.mounted.add(ids[name])
+            return _Ports([_Input(owner)], [owner])
 
-            name = (
-                (obj.name or "langchain") if isinstance(obj, AgentExecutor) else type(obj).__name__
+        from langchain_classic.agents.agent import (
+            AgentExecutor,
+            RunnableAgent,
+            RunnableMultiActionAgent,
+        )
+
+        if not isinstance(obj, AgentExecutor | RunnableAgent | RunnableMultiActionAgent):
+            return _EMPTY
+        name = (
+            (stored(obj, "name") or "langchain")
+            if isinstance(obj, AgentExecutor)
+            else type(obj).__name__
+        )
+        tools = self.tools[owner] = list(stored(obj, "tools", []))
+        self.topology.agents.append(AgentNode(id=owner, name=name, framework="langchain"))
+        for tool in tools:
+            sync = _target(stored(tool, "func"))
+            asynchronous = _target(stored(tool, "coroutine"))
+            if sync is not None:
+                self.pending.append((owner, sync, tool))
+            if asynchronous is not None and asynchronous is not sync:
+                self.pending.append((owner, asynchronous, tool))
+        planner = stored(obj, "agent") if isinstance(obj, AgentExecutor) else obj
+        if isinstance(planner, RunnableAgent | RunnableMultiActionAgent):
+            self.pending.append((owner, stored(planner, "runnable"), None))
+        return _Ports([_Input(owner)], [owner])
+
+    def _capabilities(self, owner: str) -> list[str]:
+        return [self.tool_ids[owner, stored(t, "name")] for t in self.tools[owner]]
+
+    def _graph_tools(self, key: str) -> dict[str, list[str]]:
+        return {
+            name: self._capabilities(owner)
+            for name, owner in self.nodes[key].items()
+            if owner in self.tools
+        }
+
+    def guards(self) -> list[Guard]:
+        if self.native:
+            return self.native.discover_guards()
+        guards = [
+            guard
+            for owner, tools in self.tools.items()
+            for tool in tools
+            for guard in injected_guards(
+                tool,
+                None if self.flat else owner,
+                "langgraph" if owner in self.mounted else "adapter",
+                self.tool_ids[owner, stored(tool, "name")],
             )
-            tools = list(obj.tools) if isinstance(obj, AgentExecutor) else []
-            self.tools.append((name, tools))
-            self.topology.agents.append(
-                AgentNode(
-                    id=key,
-                    name=name,
-                    framework="langchain",
-                    capabilities=[f"tool_{t.name}" for t in tools],
-                )
-            )
-            for child in tools:
-                sync = _target(vars(child).get("func"))
-                asynchronous = _target(vars(child).get("coroutine"))
-                if sync is not None:
-                    self._walk(sync, [key], child)
-                if asynchronous is not None and asynchronous is not sync:
-                    self._walk(asynchronous, [key], child)
-            planner = obj.agent if isinstance(obj, AgentExecutor) else obj
-            if isinstance(planner, RunnableAgent | RunnableMultiActionAgent):
-                self._walk(planner.runnable, [key])
-        return [key]
+        ]
+        for key, adapter in self.graphs.items():
+            from ziran.infrastructure.adapters.langgraph_adapter import interrupt_guards
+
+            guards.extend(interrupt_guards(adapter.graph, self.nodes[key], self._graph_tools(key)))
+        return guards
 
     async def structure(self) -> MultiAgentTopology | None:
+        if self.native:
+            return await self.native.discover_structure()
+        if self.flat:
+            return None
         topology = self.topology
-        if self.graphs and len(self.ids) == 1 and not topology.edges:
-            return await next(iter(self.graphs.values())).discover_structure()
         for agent in topology.agents:
             agent.is_entry_point = agent.id in self.entries
+            agent.capabilities = self._capabilities(agent.id)
         if self.graphs:
-            await self._mount_graphs()
+            self._mount_graphs()
         topology.entry_point_id = next((a.id for a in topology.agents if a.is_entry_point), None)
-        return topology if self.graphs or topology.edges or len(topology.agents) > 1 else None
+        return topology
 
-    async def _mount_graphs(self) -> None:
-        from ziran.infrastructure.adapters.langgraph_adapter import NODE_ID_PREFIX
-
+    def _mount_graphs(self) -> None:
         topology = self.topology
         starts: dict[str, list[str]] = {}
         ends: dict[str, list[str]] = {}
         links = topology.edges
         topology.edges = []
         for key, adapter in self.graphs.items():
-            graph = await adapter.discover_structure()
-            # Keep each mount's local node and channel names distinct.
-            prefix = key + "/"
-            starts[key] = []
+            graph, ends[key] = adapter.describe(self.nodes[key], self._graph_tools(key))
+            starts[key] = [node.id for node in graph.agents if node.is_entry_point]
             for node in graph.agents:
-                node.id = prefix + node.id
-                if node.is_entry_point:
-                    starts[key].append(node.id)
-                    node.is_entry_point = key in self.entries
-                topology.agents.append(node)
-            if any(e.source_id == key for e in links):
-                ends[key] = [
-                    prefix + NODE_ID_PREFIX + e.source
-                    for e in adapter.graph.get_graph().edges
-                    if e.target == "__end__"
-                ]
-            for edge in graph.edges:
-                edge.source_id = prefix + edge.source_id
-                edge.target_id = prefix + edge.target_id
-                topology.edges.append(edge)
+                node.is_entry_point &= key in self.entries
+            topology.agents.extend(graph.agents)
+            topology.edges.extend(graph.edges)
             for channel in graph.state_channels:
-                channel.name = prefix + channel.name
+                channel.name = f"channel:{len(topology.state_channels)}"
                 topology.state_channels.append(channel)
         for link in links:
             for source in ends.get(link.source_id, [link.source_id]):

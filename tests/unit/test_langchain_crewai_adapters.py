@@ -82,9 +82,8 @@ class TestLangChainAdapter:
     async def test_discover_with_args_schema(self, mock_agent: MagicMock) -> None:
         from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 
-        schema_mock = MagicMock()
-        schema_mock.model_json_schema.return_value = {"type": "object"}
-        mock_agent.tools[0].args_schema = schema_mock
+        # A stored schema needs no call to an arbitrary object's renderer.
+        mock_agent.tools[0].args_schema = {"type": "object"}
         adapter = LangChainAdapter(mock_agent)
         caps = await adapter.discover_capabilities()
         assert caps[0].parameters == {"type": "object"}

@@ -14,3 +14,10 @@ unless the walk discovers a hand-off or multiple owners.
 The adapter depends on existing domain models. No new dependency, I/O, persistence
 or public interface. Check strict types, formatting, unit tests and real SDK
 integration tests after implementation.
+
+## Review round 1
+
+Use an explicit stack and memoize each runnable's input and output owners.
+Resolve tool and graph IDs once per walk before projecting capabilities,
+channels, inventories and guards. Read stored fields and test the scanner's
+imported bindings as well as adapter outputs.

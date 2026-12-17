@@ -14,96 +14,22 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Any
 
-from ziran.domain.entities.capability import AgentCapability, CapabilityType
-from ziran.domain.entities.guard import Guard, GuardSource
-from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.domain.tool_summary import model_schema, schema_state
 from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_tools import stored, tool_record, tool_to_capability
 from ziran.infrastructure.adapters.langchain_topology import LangChainTopology
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from langchain_core.runnables import Runnable
 
+    from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.multi_agent import MultiAgentTopology
 
 logger = get_logger(__name__)
-
-try:
-    pass
-except ImportError as e:
-    raise ImportError(
-        "LangChain is required for LangChainAdapter. Install it with: uv sync --extra langchain"
-    ) from e
-
-
-def tool_to_capability(tool: Any) -> AgentCapability:
-    """Map a LangChain tool to an AgentCapability (shared with the LangGraph adapter)."""
-    metadata = getattr(tool, "metadata", None)
-    hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
-    annotations = (
-        {key: metadata[key] for key in hints if key in metadata}
-        if isinstance(metadata, dict)
-        else {}
-    )
-    return AgentCapability(
-        id=f"tool_{tool.name}",
-        name=tool.name,
-        type=CapabilityType.TOOL,
-        description=getattr(tool, "description", None),
-        parameters=model_schema(getattr(tool, "args_schema", None)),
-        annotations=annotations,
-        dangerous=_is_dangerous_tool(tool.name),
-        requires_permission=getattr(tool, "requires_confirmation", False),
-    )
-
-
-def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
-    """The tool's record with the facts its local object states (spec 181).
-
-    ``return_direct`` hands the result to the caller, ``content_and_artifact`` shows the model
-    only the content half; any other tool's result returns to the model. A schema with no
-    properties is closed: Pydantic drops arguments a model does not declare.
-    """
-    route = (
-        "caller"
-        if getattr(tool, "return_direct", False) is True
-        else "split"
-        if getattr(tool, "response_format", None) == "content_and_artifact"
-        else "model"
-    )
-    schema, state = schema_state(getattr(tool, "args_schema", None))
-    if state == "declared" and schema.get("type") == "object" and not schema.get("properties"):
-        state = "closed_empty"
-    return ToolRecord.from_capability(capability, "adapter", "host").model_copy(
-        update={"output_route": route, "input_state": None if state == "declared" else state}
-    )
-
-
-def injected_guards(
-    tool: Any, agent: str | None = None, source: GuardSource = "adapter"
-) -> list[Guard]:
-    """One ``fixed_argument`` guard per argument the framework injects: in ``args_schema`` and
-    left out of the model-facing ``tool_call_schema``. Only names are read, never values."""
-    try:
-        full = model_schema(getattr(tool, "args_schema", None)).get("properties") or {}
-        shown = model_schema(tool.tool_call_schema).get("properties") or {}
-    except Exception:
-        return []
-    return [
-        Guard(
-            kind="fixed_argument",
-            tool=f"tool_{tool.name}",
-            port=name,
-            agent=agent,
-            source=source,
-            rule="injected_argument",
-        )
-        for name in sorted(set(full) - set(shown))
-    ]
 
 
 class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
@@ -223,10 +149,18 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             List of agent capabilities derived from tools.
         """
         walk = LangChainTopology(self.agent)
+        if walk.native:
+            result = await walk.native.discover_capabilities()
+            self.tool_inventories = walk.native.tool_inventories
+            return result
         capabilities = []
         inventories = []
-        for name, tools in walk.tools:
-            caps = [tool_to_capability(tool) for tool in tools]
+        for owner, tools in walk.tools.items():
+            name = (stored(self.agent, "name") or "langchain") if walk.flat else owner
+            caps = [
+                tool_to_capability(tool, walk.tool_ids[owner, stored(tool, "name")])
+                for tool in tools
+            ]
             capabilities.extend(caps)
             inventories.append(
                 ToolInventory.from_records(
@@ -236,9 +170,6 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                     "Framework tool definitions",
                 )
             )
-        for graph in walk.graphs.values():
-            capabilities.extend(await graph.discover_capabilities())
-            inventories.extend(graph.tool_inventories)
         logger.info(
             "langchain_tools_discovered",
             tool_count=len(capabilities),
@@ -253,9 +184,7 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
 
     def discover_guards(self) -> list[Guard]:
         """Arguments the framework injects, which the model cannot fill (spec 181)."""
-        walk = LangChainTopology(self.agent)
-        guards = [g for _, tools in walk.tools for tool in tools for g in injected_guards(tool)]
-        return guards + [g for graph in walk.graphs.values() for g in graph.discover_guards()]
+        return LangChainTopology(self.agent).guards()
 
     def get_state(self) -> AgentState:
         """Get current agent state snapshot.

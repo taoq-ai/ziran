@@ -454,8 +454,15 @@ class ToolChainAnalyzer:
         and not patterns x pairs: a co-resident set of n tools has n^2 pairs (spec 086).
         """
         tool_ids = [tid for tid, _ in tool_nodes]
-        tool_lower = {tid: canonical_tool_name(tid).lower() for tid in tool_ids}
-        tool_kw = {tid: self._to_keywords(canonical_tool_name(tid)) for tid in tool_ids}
+        # Owner-local capability IDs may be opaque. Use the declared operation when available.
+        names = {
+            tid: canonical_tool_name(
+                summary.name if (summary := self.graph.tool_summary(tid)) else tid
+            )
+            for tid in tool_ids
+        }
+        tool_lower = {tid: name.lower() for tid, name in names.items()}
+        tool_kw = {tid: self._to_keywords(name) for tid, name in names.items()}
 
         # Several catalogue entries use the same operation on either side.
         @cache

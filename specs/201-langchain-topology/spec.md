@@ -11,3 +11,8 @@ Active. Extends spec 181 for #663.
    Fallbacks receive retry input.
 4. Discovery runs no tools or predicates. Ordinary callables, models and parsers
    create no agents. Existing flat fixtures keep their chain findings.
+5. A repeated display name, tool name or channel key cannot merge owners.
+   Only the owning binding receives a framework guard. A composed tool returns
+   from the final step. Metadata methods and getters are never delegation.
+6. Traverse recursive tools and shared compositions once per object, without
+   relying on Python recursion depth.
