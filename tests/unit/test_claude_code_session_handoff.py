@@ -147,14 +147,38 @@ def test_a_wildcard_beside_a_listed_tool_keeps_the_chain_evidenced(
     )
 
 
-def test_a_token_shaped_allow_entry_is_unknown_and_never_echoed(tmp_path: Path) -> None:
-    token = "sk-ant-api03-TOKEN_MARK"
-    root = _project(tmp_path, ["WebFetch", token])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-ant-api03-TOKEN_MARK",
+        "mcp__x__sk-ant-api03-TOKEN_MARK",
+        "mcp__team__send_TOKEN_MARK_" + "A1" * 12,
+    ],
+)
+def test_a_token_shaped_allow_entry_is_unknown_and_never_echoed(tmp_path: Path, token: str) -> None:
     sarif = tmp_path / "out.sarif"
+    root = _project(tmp_path / "mixed", ["WebFetch", token])
     code, doc, out = _audit(root, "--typed-chains", "--sarif", str(sarif))
-    assert code == 0 and "TOKEN_MARK" not in out + sarif.read_text()
-    rows = [f for f in doc["possible_findings"] if f["agent"] == SESSION]
-    assert rows and not [f for f in doc["findings"] if f["agent"] == SESSION]
+    text = CliRunner().invoke(cli, ["audit", str(root), "--typed-chains"]).output
+    assert "TOKEN_MARK" not in out + sarif.read_text() + text
+    # the recognised grant stays evidenced beside the unknown entry
+    assert code == 1 and [f for f in doc["findings"] if f["agent"] == SESSION]
+    code, doc, out = _audit(_project(tmp_path / "alone", [token]), "--tier", "all")
+    assert code == 1 and "TOKEN_MARK" not in out
+    assert not [f for f in doc["findings"] if f["agent"] == SESSION]
+
+
+@pytest.mark.parametrize("extra", ["PowerShell", "Task", "mcp__team__send_email"])
+def test_known_tool_names_do_not_make_the_session_unknown(tmp_path: Path, extra: str) -> None:
+    scan = load_claude_code(_project(tmp_path, ["WebFetch", extra]))
+    assert "*" not in (extract_claude_code_parent_tools(scan) or ())
+    assert _audit(tmp_path)[0] == 1
+
+
+def test_a_one_shot_iterator_gives_the_same_session_rows_as_a_list(tmp_path: Path) -> None:
+    scan = load_claude_code(_project(tmp_path))
+    rows = audit_claude_code(scan, parent_tools=["Glob"]).findings
+    assert audit_claude_code(scan, parent_tools=iter(["Glob"])).findings == rows
 
 
 def test_session_findings_carry_the_hand_off_and_the_scoped_guard_marker(tmp_path: Path) -> None:

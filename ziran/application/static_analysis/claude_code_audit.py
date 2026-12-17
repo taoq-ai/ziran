@@ -312,14 +312,21 @@ def session_chains(
     inventory (spec 180), so its chains are possible. Chains between two subagents through the
     session are not reported: only those that use a session tool or its unknown remainder.
     """
-    unlisted = not parent_tools or "*" in parent_tools  # "*": an entry that named no tool
+    tools = tuple(parent_tools or ())
+    known = [t for t in tools if t != "*"]  # "*": an entry that named no known tool
+    unlisted = not known
     parent = ClaudeCodeAgent(
-        name=SESSION,
-        tools=None if unlisted else list(parent_tools or ()),
-        file=scan.root,
-        body_line=1,
+        name=SESSION, tools=None if unlisted else known, file=scan.root, body_line=1
     )
     inventory = agent_inventory(parent, scan.mcp_snapshot_tools)
+    if known and "*" in tools:  # some grants are unknown: keep the known ones, mark the set partial
+        inventory = inventory.model_copy(
+            update={
+                "completeness": "unresolved",
+                "reason": "Some of the session's allowed tools are unknown.",
+                "reason_code": "inherited",
+            }
+        )
     invs = [inventory, *inventories]
     graph = AttackKnowledgeGraph()
     graph.tool_inventories = tuple(invs)
@@ -641,6 +648,11 @@ def audit_claude_code(
     chains are then possible, so they are searched only with ``tier="all"``.
     """
     config = config or StaticAnalysisConfig.default()
+    # one-shot iterables are read once, so every consumer sees the same sets
+    parent_tools = None if parent_tools is None else tuple(parent_tools)
+    trifecta_roles = (
+        None if trifecta_roles is None else {t: tuple(legs) for t, legs in trifecta_roles.items()}
+    )
     findings = [
         StaticFinding(
             check_id="CC000",
