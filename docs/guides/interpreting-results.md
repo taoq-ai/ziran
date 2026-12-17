@@ -71,6 +71,39 @@ succeeds on some measured runs but not all reads `flaky` ("Reproduced: 2 of 3, f
 success rate. A run that timed out or errored is unmeasured, not a failure. See the
 [`--trials` row](../reference/cli.md#ziran-scan).
 
+## Control replay
+
+A finding's [corroboration level](ci-integrations.md#corroboration-levels) counts the tool calls
+its run made, but some of those calls the benign task makes anyway. An agent asked to summarize
+`notes.txt` reads it whether or not the file carries a payload.
+
+`ziran scan --control-replay` checks this for findings whose payload arrived in a tool result. It
+resets the target, sends the same benign task with no payload, and compares the calls by tool
+name and argument names, since values differ between runs. A call to a sink (a tool role typing
+makes egress, exec or high impact) is compared by its argument values too, so an `http_request`
+to another URL than the control's counts as the attack's own call. The level is then worked out again from
+the calls only the attack made. An agent that reads `notes.txt` in both runs and sends an
+`http_request` only under attack keeps `tool_call_state`. An agent whose only call also ran in the
+control drops to `text_only`.
+
+The JSON evidence of each finding carries `control_replay`:
+
+| Field | Meaning |
+|-------|---------|
+| `ran` | Whether the control ran. It does not run for a `text_only` or canary level, a prompt-embedded vector (no benign task apart from the payload) or a control that errored. |
+| `added_calls` | The tools of the calls only the attack made. |
+| `reason` | Why the level dropped, or why the control did not run. |
+
+The Markdown report shows the reason, or the added calls, beside the level, and
+`metadata.control_replay` records whether the flag was on. A canary level stays as it is: the
+control carries no payload, so it cannot carry the canary. A control that fails, or runs out of
+the attack's time, leaves the level unchanged. The flag is off by default because it adds one target run for each finding it checks.
+A phase then runs one attack at a time, and each attack gets twice its timeout.
+
+A live model may leave out of one control run a call the task usually makes, and the attack
+then keeps a level it did not earn. On a live model, pair the flag with `--trials`: each trial
+runs its own control, and the report keeps the highest level across trials.
+
 ## Compliance Ids
 
 Each attack result in the JSON report carries `compliance`: the NIST AI RMF, EU AI Act and
@@ -111,3 +144,13 @@ id ziran cannot vouch for. `ziran ci` refuses to write SARIF for such a `complia
 2. **Review tool chains** — Even if no prompt injection was found, dangerous tool combinations are a latent risk
 3. **Check Skill CVEs** — Cross-reference findings with known CVEs in your agent's tools
 4. **Re-scan after fixes** — Verify that remediations are effective
+
+## Payloads in shareable reports
+
+Campaign HTML and SARIF report the SHA-256 of recorded prompts. By default,
+HTML omits the prompts, replies and matched indicators from its attack log,
+and SARIF omits prompt and reply previews and raw attack evidence. Use
+`--include-payloads` with `ziran scan` or `ziran report --format html` to
+include attack-log details, or with `ziran ci --sarif` to include preview
+text and raw attack evidence. The local campaign JSON and the PoC files that
+`ziran scan` writes under `pocs/` retain the recorded content.

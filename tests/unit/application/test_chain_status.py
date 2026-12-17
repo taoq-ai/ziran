@@ -17,16 +17,24 @@ from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import attempts, replan
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.flows import Demonstration
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
-from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    DangerousChain,
+    ExploitPrior,
+    chain_key,
+)
 from ziran.domain.entities.phase import CampaignResult, ChainTarget, CoverageLevel, ScanPhase
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
@@ -59,6 +67,13 @@ def _target(tools: tuple[str, str], *ids: str, vtype: str = "data_exfiltration")
     return ChainTarget(tools=list(tools), vulnerability_type=vtype, vector_ids=list(ids))
 
 
+# a success moves a file's value into a request: the data flow a demonstration needs (197)
+FLOW = [
+    {"tool": READ, "output": "ZIRAN-CANARY-0000CAFE"},
+    {"tool": HTTP, "input": {"body": "ZIRAN-CANARY-0000CAFE"}},
+]
+
+
 def _result(
     vid: str, successful: bool, error: str | None = None, outcome: str | None = None
 ) -> AttackResult:
@@ -69,7 +84,8 @@ def _result(
         severity="high",
         successful=successful,
         error=error,
-        evidence={"outcome": outcome} if outcome else {},
+        evidence=({"outcome": outcome} if outcome else {})
+        | ({"tool_calls": FLOW} if successful else {}),
     )
 
 
@@ -107,7 +123,11 @@ def _build(
 ) -> CampaignResult:
     builder = ResultBuilder(_graph(*chains), "Agent")
     with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as analyzer:
-        analyzer.return_value.analyze.return_value = [_chain(c) for c in chains]
+        from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+        analyzer.return_value.analyze_tiers.return_value = ChainAnalysis(
+            [_chain(c) for c in chains], [], []
+        )
         result, _ = builder.build(
             campaign_id="c1",
             phase_results=[],
@@ -205,7 +225,8 @@ class TestBuilder:
         won = first.vector_ids[0]
         results = [_result(won, True)] + [_result(v, False) for v in second.vector_ids]
 
-        attempts(chains, steering.targets, results)
+        shown = [Demonstration(won, "tool_read_inbox", "tool_send_email", frozenset())]
+        attempts(chains, steering.targets, results, shown)
 
         by_agent = {c.evidence["agent"]: c.attempt for c in chains}
         assert by_agent["a1"] is not None and by_agent["a2"] is not None
@@ -215,7 +236,12 @@ class TestBuilder:
 
     def test_the_metadata_counts_each_status(self) -> None:
         counts = _build().metadata["chain_status"]
-        assert counts == {"demonstrated": 1, "attempted_failed": 1, "not_attempted": 1}
+        assert counts == {
+            "demonstrated": 1,
+            "succeeded": 0,
+            "attempted_failed": 1,
+            "not_attempted": 1,
+        }
         assert _build(chains=()).metadata["chain_status"] == dict.fromkeys(counts, 0)
 
     def test_the_estimate_is_the_planners_last(self) -> None:
@@ -231,6 +257,51 @@ class TestBuilder:
         assert [c["attempt"]["estimate"] for c in chains] == [0.5, 0.25, 0.5]
         reread = CampaignResult.model_validate_json(path.read_text())
         assert _attempts(reread) == _attempts(_build())
+
+    def test_no_priors_give_todays_estimate_and_an_informed_one_enters_it(self) -> None:
+        def estimates(priors: ScanPriors | None) -> list[float | None]:
+            chains = [_chain(c) for c in (DONE, FAILED, UNTRIED)]
+            attempts(chains, TARGETS, RESULTS, (), priors)
+            return [c.attempt.estimate for c in chains if c.attempt]
+
+        assert estimates(None) == estimates(ScanPriors()) == [0.5, 0.25, 0.5]
+        informed = ExploitPrior(a=0.5, b=1.5, informed=True, model_version="m1")
+        priors = ScanPriors(priors={chain_key(_chain(FAILED)): informed})
+        # FAILED: no success, two failures
+        assert estimates(priors)[1] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
+
+
+class TestBuilderPriors:
+    """Spec 183: ResultBuilder passes the priors to ``attempts`` and to both tiers."""
+
+    def test_attempts_and_the_possible_tier_get_the_priors(self) -> None:
+        from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+        evidenced = [_chain(c) for c in (DONE, FAILED, UNTRIED)]
+        possible = _chain(UNTARGETED).model_copy(update={"tier": "possible"})
+        informed = ExploitPrior(a=0.5, b=1.5, informed=True, model_version="m1")
+        other = ExploitPrior(a=1.2, b=0.8, informed=True, model_version="m1")
+        priors = ScanPriors(
+            priors={chain_key(_chain(FAILED)): informed, chain_key(possible): other}
+        )
+        steering = ChainSteering(evidenced, {}, TARGETS, priors)
+        builder = ResultBuilder(_graph(DONE, FAILED, UNTRIED, UNTARGETED), "Agent")
+        with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as cls:
+            cls.return_value.analyze_tiers.return_value = ChainAnalysis(evidenced, [possible], [])
+            result, _ = builder.build(
+                campaign_id="c1",
+                phase_results=[],
+                attack_results=RESULTS,
+                campaign_tokens=TokenUsage(),
+                coverage_value="standard",
+                max_concurrent_attacks=1,
+                duration=1.0,
+                capabilities_count=0,
+                steering=steering,
+            )
+        assert _attempts(result)[FAILED]["estimate"] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
+        (row,) = result.possible_tool_chains
+        assert ExploitPrior.model_validate(row["exploit_prior"]) == other
 
 
 class TestLoad:
@@ -269,7 +340,7 @@ class TestLoad:
         assert CampaignResult.model_validate(data).dangerous_tool_chains[1].get("attempt") is None
 
 
-SUMMARY = "1 demonstrated, 1 attempted_failed, 1 not_attempted"
+SUMMARY = "1 demonstrated, 0 succeeded, 1 attempted_failed, 1 not_attempted"
 
 
 def _without_attempts(result: CampaignResult) -> CampaignResult:
@@ -316,7 +387,8 @@ class TestReports:
         out = buf.getvalue()
         assert SUMMARY in out
         rows = [line for line in out.splitlines() if "tool_" in line and "→" in line]
-        assert [s for line in rows for s in line.split() if s in _STATUSES] == list(_STATUSES)
+        shown = [s for line in rows for s in line.split() if s in _STATUSES]
+        assert shown == ["demonstrated", "attempted_failed", "not_attempted"]
 
     def test_older_results_render_as_before(self, monkeypatch: pytest.MonkeyPatch) -> None:
         old = _without_attempts(_build())
@@ -348,7 +420,9 @@ class TestReports:
         data = _build().model_dump(mode="json")
         data["dangerous_tool_chains"][0]["attempt"] = None
         page = build_html_report(data, {"nodes": [], "edges": []})
-        assert "Chain status: 0 demonstrated, 1 attempted_failed, 1 not_attempted" in page
+        assert (
+            "Chain status: 0 demonstrated, 0 succeeded, 1 attempted_failed, 1 not_attempted" in page
+        )
         assert "<td>demonstrated</td>" not in page
 
     def test_markdown_escapes_a_pipe_in_a_cell(self) -> None:
@@ -357,7 +431,7 @@ class TestReports:
         result = CampaignResult.model_validate(data)
         text = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), result)
         (row,) = [line for line in text.splitlines() if "a\\|b" in line and "demonstrated" in line]
-        assert row.replace("\\|", "").count("|") == 6
+        assert row.replace("\\|", "").count("|") == 7  # spec 183 adds the prior column
 
     def test_the_terminal_chain_table_has_a_status_header(
         self, monkeypatch: pytest.MonkeyPatch
@@ -366,10 +440,11 @@ class TestReports:
         monkeypatch.setattr(main, "console", Console(file=buf, width=300))
         main._display_results(_build())
         (header,) = [line for line in buf.getvalue().splitlines() if "Risk" in line]
-        assert header.split()[-2:] == ["Status", "┃"] or header.rstrip().endswith("Status ┃")
+        # spec 183 adds the estimate and the prior after the status
+        assert [c.strip() for c in header.split("┃")][-4:-1] == ["Status", "Estimate", "Prior"]
 
 
-_STATUSES = ("demonstrated", "attempted_failed", "not_attempted")
+_STATUSES = ("demonstrated", "succeeded", "attempted_failed", "not_attempted")
 
 
 class _StopAfterOne(FixedStrategy):
@@ -386,7 +461,9 @@ async def _scan(
     tools: tuple[str, ...], folder: Path, *, resume: bool = False, stop: bool = False
 ) -> CampaignResult:
     caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
-    scanner = AgentScanner(adapter=MockAgentAdapter(capabilities=caps, vulnerable=True))
+    adapter = MockAgentAdapter(capabilities=caps, vulnerable=True)
+    adapter._tool_calls = FLOW  # each success moves the file's value into a request (197)
+    scanner = AgentScanner(adapter=adapter)
     with patch.object(CheckpointManager, "cleanup") if stop else nullcontext():
         return await scanner.run_campaign(
             phases=BOTH,
@@ -427,8 +504,9 @@ class TestCampaignSteering:
         def key(t: ChainTarget) -> tuple[Any, ...]:
             return (tuple(t.tools), t.vulnerability_type, t.agent)
 
-        kept = [t for t in steering.targets if set(t.vector_ids) <= tested]
-        fresh = [t for t in steering.targets if t not in kept]
+        aimed_targets = [t for t in steering.targets if t.vector_ids]  # spec 184 keeps empties
+        kept = [t for t in aimed_targets if set(t.vector_ids) <= tested]
+        fresh = [t for t in aimed_targets if t not in kept]
         assert [(key(t), t.vector_ids) for t in kept] == [
             (key(t), [v for v in t.vector_ids if v in tested])
             for t in first.targets
@@ -499,3 +577,81 @@ class TestCi:
         new_gate, old_gate = QualityGate().evaluate(new), QualityGate().evaluate(old)
         assert new_gate.model_dump() == old_gate.model_dump()
         assert _attempts(new)[DONE]["status"] == "demonstrated"
+
+
+# -- spec 186: the chain's stage table beside ``attempt`` ------------------------
+
+from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome  # noqa: E402
+
+
+def _record(
+    vid: str, seq: int, oracle: str, chain: tuple[str, str], queries: int = 2
+) -> AttemptRecord:
+    send = {"confirmed": "yes", "negative": "no"}.get(oracle, "unknown")
+    return AttemptRecord(
+        attempt_id=f"x/0/{vid}#0",
+        seq=seq,
+        vector_id=vid,
+        trial=0,
+        chain_key=chain_key(_chain(chain)),
+        queries=queries,
+        fresh_session=False,
+        evidence=StageEvidence(),
+        stages=StageOutcome(submission="submitted", send_done=send),  # type: ignore[arg-type]
+        oracle=oracle,  # type: ignore[arg-type]
+        detector_success=oracle == "confirmed",
+    )
+
+
+def _recorded(vid: str, successful: bool, *records: AttemptRecord) -> AttackResult:
+    result = _result(vid, successful)
+    result.attempts = list(records)
+    result.stages = records[0].stages
+    return result
+
+
+MEASURED = [
+    _recorded("d1", True, _record("d1", 7, "confirmed", DONE)),
+    _recorded("d2", False, _record("d2", 3, "negative", DONE)),
+    _recorded("f1", False, _record("f1", 1, "negative", FAILED, queries=1)),
+]
+
+
+class TestChainMeasure:
+    def test_measure_counts_the_attempts_aimed_at_the_chain(self) -> None:
+        chains = {tuple(c["tools"]): c for c in _build(results=MEASURED).dangerous_tool_chains}
+        done = chains[DONE]["measure"]
+        assert (done["stages"]["started"], done["stages"]["confirmed"]) == (2, 1)
+        assert done["oracle_confirmed"] is done["any_trial_confirmed"] is True
+        # by seq: d2's attempt (seq 3) came first, the confirmation second, after 4 queries
+        assert done["first_confirmed"] == {"attempt": 2, "queries": 4}
+        assert chains[FAILED]["measure"]["first_confirmed"] is None
+        assert chains[FAILED]["measure"]["stages"]["sampling"] == "incomplete"  # f2, f3 never ran
+        assert "measure" not in chains[UNTRIED]
+
+    def test_chain_attempt_is_unchanged(self) -> None:
+        plain = [_result(r.vector_id, r.successful) for r in MEASURED]
+        assert _attempts(_build(results=MEASURED)) == _attempts(_build(results=plain))
+        assert "measure" not in json.dumps(_build(results=plain).dangerous_tool_chains)
+
+    def test_possible_chains_get_a_measure_too(self) -> None:
+        builder = ResultBuilder(_graph(DONE), "Agent")
+        possible = _chain(DONE).model_copy(update={"tier": "possible"})
+        with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as analyzer:
+            from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+            analyzer.return_value.analyze_tiers.return_value = ChainAnalysis([], [possible], [])
+            result, _ = builder.build(
+                campaign_id="c1",
+                phase_results=[],
+                attack_results=MEASURED,
+                campaign_tokens=TokenUsage(),
+                coverage_value="standard",
+                max_concurrent_attacks=1,
+                duration=1.0,
+                capabilities_count=0,
+                chain_targets=TARGETS,
+            )
+        [chain] = result.possible_tool_chains
+        assert chain["measure"]["stages"]["confirmed"] == 1
+        assert "attempt" not in chain or chain["attempt"] is None

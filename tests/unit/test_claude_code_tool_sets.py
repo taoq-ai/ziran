@@ -10,6 +10,7 @@ import pytest
 from ziran.application.knowledge_graph.role_typing import tool_roles
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.static_analysis.claude_code_audit import (
+    agent_analysis,
     agent_chains,
     audit_claude_code,
     declared_tools,
@@ -198,7 +199,8 @@ def test_webfetch_confined_to_a_domain_gives_no_chain(tmp_path: Path) -> None:
 )
 def test_an_open_sink_still_gives_its_chain(tmp_path: Path, sink: str) -> None:
     agent = _agent(tmp_path, f"tools: Read, {sink}\n")
-    assert any(c.tools == ["Read", sink] for c in agent_chains(agent, typed=True))
+    found = agent_analysis(agent, typed=True)  # spec 182: an unknown remote or Read's doubt
+    assert any(c.tools == ["Read", sink] for c in found.evidenced + found.possible)
 
 
 # ── Change 4: egress means sending to someone else ───────────────────

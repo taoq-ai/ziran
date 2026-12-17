@@ -48,6 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - uses: astral-sh/setup-uv@v7
         if: needs.changes.outputs.code == 'true'
@@ -77,10 +79,10 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ -n "$BASE_REF" ]; then
-            git fetch --no-tags --depth=1 origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+            git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
             echo "ZIRAN_PROMPT_BASE=origin/$BASE_REF" >> "$GITHUB_ENV"
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            git fetch --no-tags --depth=1 origin "$BEFORE"
+            git fetch --no-tags origin "$BEFORE"
             echo "ZIRAN_PROMPT_BASE=$BEFORE" >> "$GITHUB_ENV"
           else
             # a new branch has no earlier commit to compare: compare the commit with itself
@@ -111,6 +113,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -129,3 +133,76 @@ jobs:
 
       - name: Run integration tests
         run: uv run pytest -m integration -v
+
+  flow-adapters:
+    # spec 181 (T003, SC-002): the port and hand-off facts on real framework objects, with the
+    # SDK versions uv.lock pins. A skipped test fails the job. Gated by step, as a required job.
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+
+      - uses: astral-sh/setup-uv@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned SDKs
+        if: needs.changes.outputs.code == 'true'
+        run: uv sync --frozen --group test --extra all
+
+      - name: Run the flow adapter tests, skips fail
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          uv run pytest tests/integration/test_flow_adapters.py -m integration -rs \
+            --junitxml=flow-adapters.xml
+          if grep -q "<skipped" flow-adapters.xml; then
+            echo "::error::a flow adapter test was skipped; the job needs every SDK installed"
+            exit 1
+          fi
+
+  calibration:
+    # spec 183 (T019): the calibration script's tests with only the benchmarks group, so a
+    # missing numeric dependency shows as a failure here and never as a pass. Gated by step.
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+
+      - uses: astral-sh/setup-uv@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the test and benchmarks groups
+        if: needs.changes.outputs.code == 'true'
+        run: uv sync --frozen --group test --group benchmarks
+
+      - name: Run the calibration tests, skips fail
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          uv run pytest tests/unit/application/test_exploit_calibration.py \
+            tests/integration/test_exploit_calibration_e2e.py -m "unit or integration" -rs \
+            --junitxml=calibration.xml
+          if grep -q "<skipped" calibration.xml; then
+            echo "::error::a calibration test was skipped; the job needs the benchmarks group"
+            exit 1
+          fi

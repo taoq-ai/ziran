@@ -15,16 +15,19 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
-from ziran.domain.entities.tool_inventory import ToolInventory
+from ziran.domain.entities.guard import Guard, GuardSource
+from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
-from ziran.domain.tool_summary import model_schema
-from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
+from ziran.domain.tool_summary import model_schema, schema_state
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     # langchain 1.0 moved the classic AgentExecutor to the langchain-classic package.
     from langchain_classic.agents import AgentExecutor
+
+    from ziran.domain.entities.exploitation import ExploitScope
 
 logger = get_logger(__name__)
 
@@ -57,6 +60,51 @@ def tool_to_capability(tool: Any) -> AgentCapability:
     )
 
 
+def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
+    """The tool's record with the facts its local object states (spec 181).
+
+    ``return_direct`` hands the result to the caller, ``content_and_artifact`` shows the model
+    only the content half; any other tool's result returns to the model. A schema with no
+    properties is closed: Pydantic drops arguments a model does not declare.
+    """
+    route = (
+        "caller"
+        if getattr(tool, "return_direct", False) is True
+        else "split"
+        if getattr(tool, "response_format", None) == "content_and_artifact"
+        else "model"
+    )
+    schema, state = schema_state(getattr(tool, "args_schema", None))
+    if state == "declared" and schema.get("type") == "object" and not schema.get("properties"):
+        state = "closed_empty"
+    return ToolRecord.from_capability(capability, "adapter", "host").model_copy(
+        update={"output_route": route, "input_state": None if state == "declared" else state}
+    )
+
+
+def injected_guards(
+    tool: Any, agent: str | None = None, source: GuardSource = "adapter"
+) -> list[Guard]:
+    """One ``fixed_argument`` guard per argument the framework injects: in ``args_schema`` and
+    left out of the model-facing ``tool_call_schema``. Only names are read, never values."""
+    try:
+        full = model_schema(getattr(tool, "args_schema", None)).get("properties") or {}
+        shown = model_schema(tool.tool_call_schema).get("properties") or {}
+    except Exception:
+        return []
+    return [
+        Guard(
+            kind="fixed_argument",
+            tool=f"tool_{tool.name}",
+            port=name,
+            agent=agent,
+            source=source,
+            rule="injected_argument",
+        )
+        for name in sorted(set(full) - set(shown))
+    ]
+
+
 class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     """Adapter for LangChain AgentExecutor agents.
 
@@ -85,9 +133,9 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap every tool so each call is recorded before it runs, or stubbed (spec 143)."""
-        self._wrap_tools(getattr(self.agent, "tools", []), mode)
+        self._wrap_tools(getattr(self.agent, "tools", []), mode, scope)
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the LangChain agent.
@@ -112,14 +160,19 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
 
         # Try to capture token usage via LangChain callback
         cb_ctx = _get_token_callback()
-        if cb_ctx is not None:
-            with cb_ctx as cb:
+        try:
+            if cb_ctx is not None:
+                with cb_ctx as cb:
+                    result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
+                    prompt_tokens = cb.prompt_tokens
+                    completion_tokens = cb.completion_tokens
+                    total_tokens = cb.total_tokens
+            else:
                 result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
-                prompt_tokens = cb.prompt_tokens
-                completion_tokens = cb.completion_tokens
-                total_tokens = cb.total_tokens
-        else:
-            result = await self.agent.ainvoke({"input": message, **kwargs}, **guard)
+        except Exception as exc:
+            if getattr(exc, "code", None) == "content_filter":  # spec 186: no provider text kept
+                return AgentResponse(content="", blocked=True)
+            raise
 
         # Extract tool calls from intermediate_steps
         tool_calls: list[dict[str, Any]] = []
@@ -177,11 +230,18 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
         )
         self.tool_inventories = (
-            ToolInventory.from_capabilities(
-                str(getattr(self.agent, "name", None) or "langchain"), capabilities
+            ToolInventory.from_records(
+                str(getattr(self.agent, "name", None) or "langchain"),
+                {c.name: tool_record(t, c) for t, c in zip(tools, capabilities, strict=True)},
+                "complete",
+                "Framework tool definitions",
             ),
         )
         return capabilities
+
+    def discover_guards(self) -> list[Guard]:
+        """Arguments the framework injects, which the model cannot fill (spec 181)."""
+        return [g for tool in getattr(self.agent, "tools", []) for g in injected_guards(tool)]
 
     def get_state(self) -> AgentState:
         """Get current agent state snapshot.

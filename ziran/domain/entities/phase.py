@@ -8,11 +8,12 @@ builds on the previous to discover and exploit agent vulnerabilities.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator
 
-from ziran.domain.entities.capability import ChainAttempt
+from ziran.domain.entities.calibration import CalibrationBlock
+from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -98,7 +99,9 @@ class ChainRank(BaseModel):
     severity: str
     successes: int = Field(ge=0, description="Successful results of the chain's vectors")
     failures: int = Field(ge=0, description="Failed results of the chain's vectors")
-    estimate: float = Field(ge=0.0, le=1.0, description="Beta(1, 1) posterior mean")
+    estimate: float = Field(
+        ge=0.0, le=1.0, description="(a + s) / (a + b + s + f); a ranking score when informed"
+    )
     reach: int = Field(ge=0, description="Nodes the chain's blast radius reaches")
     impact: float = Field(ge=0.0, description="Severity weight times (1 + reach)")
     payoff: float = Field(ge=0.0, allow_inf_nan=False, description="estimate times impact")
@@ -106,6 +109,11 @@ class ChainRank(BaseModel):
         ge=0.0, description="Highest scaled betweenness of the chain's tools"
     )
     demonstrated: bool = Field(description="A chosen vector succeeded; ranked last")
+    prior_a: float = 1.0  # spec 183: the chain's exploit prior
+    prior_b: float = 1.0
+    prior_version: str | None = None
+    agent: str | None = None
+    estimate_kind: Literal["beta_1_1", "ranking_score"] = "beta_1_1"
 
 
 class PhaseResult(BaseModel):
@@ -232,6 +240,11 @@ class ChainTarget(BaseModel):
         default=None,
         description="The chain's agent (evidence.agent); two agents keep a target each",
     )
+    replay: ReplayOutcome | None = Field(
+        default=None,
+        description="The chain's replay outcome (spec 184); a blocked chain keeps no vector ids",
+        exclude_if=lambda x: x is None,
+    )
 
 
 class CampaignResult(BaseModel):
@@ -242,6 +255,8 @@ class CampaignResult(BaseModel):
     """
 
     campaign_id: str
+    _chain_aliases: dict[str, str] = PrivateAttr(default_factory=dict)
+    calibration: CalibrationBlock | None = Field(default=None, exclude_if=lambda x: x is None)
     target_agent: str
     tool_inventories: list[ToolInventory] = Field(default_factory=list)
     phases_executed: list[PhaseResult]
@@ -260,6 +275,13 @@ class CampaignResult(BaseModel):
     attack_results: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Serialised AttackResult dicts with prompts and agent responses",
+    )
+    possible_tool_chains: list[dict[str, Any]] = Field(default_factory=list)
+    chain_assumptions: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Host-side facts that made a chain use safe, each with its own provenance "
+        "(spec 182); a finding's evidence.assumptions holds their ids",
+        exclude_if=lambda x: not x,
     )
     dangerous_tool_chains: list[dict[str, Any]] = Field(
         default_factory=list,
@@ -308,15 +330,29 @@ class CampaignResult(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")
 
-    @field_validator("dangerous_tool_chains")
+    @field_validator("dangerous_tool_chains", "possible_tool_chains")
     @classmethod
-    def _valid_attempts(cls, chains: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _valid_attempts(
+        cls, chains: list[dict[str, Any]], info: ValidationInfo
+    ) -> list[dict[str, Any]]:
         """A chain's ``attempt`` (spec 163) must validate: an unknown status fails closed."""
+        expected = "possible" if info.field_name == "possible_tool_chains" else "evidenced"
+        if any(c.get("tier", "evidenced") != expected for c in chains):
+            raise ValueError(f"{info.field_name} requires tier {expected}")
+        attempts = [
+            None if c.get("attempt") is None else ChainAttempt.model_validate(c["attempt"])
+            for c in chains
+        ]
         return [  # stored as validated, so a renderer never meets a coerced value
             c
-            if c.get("attempt") is None
-            else {**c, "attempt": ChainAttempt.model_validate(c["attempt"]).model_dump()}
-            for c in chains
+            if a is None
+            else {  # spec 172: a chain without attacker records keeps its old shape
+                **c,
+                "attempt": a.model_dump(
+                    exclude=None if a.attacker_budgets else {"attacker_budgets"}
+                ),
+            }
+            for c, a in zip(chains, attempts, strict=True)
         ]
 
     @property

@@ -6,12 +6,25 @@ during reconnaissance and capability mapping phases.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
+from urllib.parse import quote, unquote
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_serializer,
+)
 
+from ziran.domain.entities.attack_profile import AttackerBudget
+from ziran.domain.entities.stage import HopObservation, Tri
 from ziran.domain.tool_summary import normalize_schema
 
 
@@ -143,15 +156,16 @@ class BlastReach(BaseModel):
 class BlastRadius(BaseModel):
     """What an attacker reaches from a chain's tools (spec 091, spec 102).
 
-    ``demonstrated`` holds the nodes the campaign's recorded tool calls touched, ``reachable``
-    the ones the graph reaches but no call touched. A node is in one of the two, never both.
+    ``demonstrated`` holds the nodes on an observed data flow from a trusted source to a sink
+    (spec 197), ``reachable`` the ones the graph reaches but no such flow touched. A node is in
+    one of the two, never both.
     """
 
     demonstrated: BlastReach = Field(default_factory=BlastReach)
     reachable: BlastReach = Field(default_factory=BlastReach)
 
 
-ChainStatus = Literal["demonstrated", "attempted_failed", "not_attempted"]
+ChainStatus = Literal["demonstrated", "succeeded", "attempted_failed", "not_attempted"]
 
 
 class ChainAttempt(BaseModel):
@@ -160,13 +174,120 @@ class ChainAttempt(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: ChainStatus = Field(
-        description="demonstrated: an aimed vector succeeded; attempted_failed: measured results, "
-        "none successful; not_attempted: no measured result"
+        description="demonstrated: an aimed vector succeeded and its run moved data between the "
+        "chain's tools (spec 197); succeeded: an aimed vector succeeded, no data flow observed "
+        "(docs/decisions/0002); attempted_failed: measured results, none successful; "
+        "not_attempted: no measured result"
     )
+    attacker_budgets: list[AttackerBudget] = Field(default_factory=list)
     vectors_tried: list[str] = Field(description="Aimed vectors with a measured result, in order")
     estimate: float | None = Field(
         ge=0.0, le=1.0, description="The planner's last success estimate; None when none aimed"
     )
+
+
+Tier = Literal["evidenced", "possible"]
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+ReplayReason = Literal[
+    "incomplete_inventory",
+    "no_path",
+    "scope_has_no_sink",
+    "scope_refuses_destination",
+    "no_argument_binding",
+    "destination_fixed",
+    "requires_approval",
+    "no_intercept_no_guard_facts",
+    "isolation_violation",
+    "binding_refused",
+    "refused_unbound",
+    "not_observable",
+    "control_failed",
+    "no_forced_seam",
+]
+
+
+class ReplayHop(BaseModel):
+    """One tool on a replayed path (spec 184); no argument value, host or marker."""
+
+    model_config = _FROZEN
+    tool: str
+    owner: str | None = None
+    hop_key: str | None = None  # copied from evidence.flow; opaque, never parsed
+    allowed: bool
+    canary_out: Tri | None = None
+    canary_in: Tri | None = None
+    refused_by: str | None = None  # "args_schema", "framework_guardrail", "guard:<kind>"
+
+
+class ReplayOutcome(BaseModel):
+    """What the model-free path check concluded for one chain (spec 184).
+
+    A guard is named by its index in the chain's ``evidence.guards`` and its kind, never by
+    its text; ``binding`` maps a role to the top-level argument name it was bound to.
+    """
+
+    model_config = _FROZEN
+    schema_version: Literal[1] = 1
+    status: Literal["passed", "blocked", "unrestricted", "not_replayable"]
+    mode: Literal["forced_calls", "guard_evaluation"] | None = None
+    reason: ReplayReason | None = None
+    hops: list[ReplayHop] = []
+    guard_index: int | None = None
+    guard_kind: str | None = None
+    strength: Literal["hard", "soft"] | None = None
+    binding: dict[str, str] = {}
+    guards_matched_binding: list[int] = []
+    guards_unproven: list[int] = []
+    guards_unevaluated: list[str] = []
+    control_clean: bool | None = None
+    attacked: bool = False
+    forced_unavailable: bool = False  # forced mode was asked and this adapter cannot offer it
+    observations: list[HopObservation] = []
+    snapshot: str | None = None
+    stale: bool = False
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: Any) -> Any:
+        # a scan can hold thousands of outcomes in three places: fields at their default are
+        # left out and read back as the default
+        data = handler(self)
+        fields = type(self).model_fields
+        return {
+            k: v
+            for k, v in data.items()
+            if k in ("schema_version", "status") or v != fields[k].default
+        }
+
+
+class ExploitPrior(BaseModel):
+    """The Beta prior on one attempt at a chain being oracle-confirmed (spec 183).
+
+    A ranking input only: it never enters a reported bound, a static flag or a tier.
+    """
+
+    model_config = _FROZEN
+    a: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    b: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    informed: bool = False
+    shape: Literal["end_to_end", "nested"] = "end_to_end"
+    model_version: str | None = None
+    artifact_sha256: str | None = None
+    protocol: str | None = None  # the reference protocol's name
+    stages: dict[str, tuple[float, float]] = {}  # per-stage Beta, only when shape == "nested"
+    fallback: str | None = None  # why the prior is Beta(1, 1)
+
+    @model_serializer
+    def _compact(self) -> dict[str, Any]:
+        # one per chain of both tiers, so built by hand: fields at their default are left out
+        data: dict[str, Any] = {"a": self.a, "b": self.b, "informed": self.informed}
+        if self.shape != "end_to_end":
+            data["shape"] = self.shape
+        for name in ("model_version", "artifact_sha256", "protocol", "fallback"):
+            if (value := getattr(self, name)) is not None:
+                data[name] = value
+        if self.stages:
+            data["stages"] = {s: list(pair) for s, pair in self.stages.items()}
+        return data
 
 
 class DangerousChain(BaseModel):
@@ -178,6 +299,9 @@ class DangerousChain(BaseModel):
     :class:`ToolChainAnalyzer` during post-campaign analysis.
     """
 
+    tier: Tier = "evidenced"
+    # shortcut: only fresh analyses retain full membership. Revisit before baselining saved reports.
+    _members: dict[str, list[str]] | None = PrivateAttr(default=None)
     tools: list[str] = Field(description="Tool names in the exploitation sequence")
     risk_level: str = Field(description="Severity: critical, high, medium, low")
     vulnerability_type: str = Field(description="Classification (data_exfiltration, sql_to_rce, …)")
@@ -218,6 +342,14 @@ class DangerousChain(BaseModel):
     attempt: ChainAttempt | None = Field(
         default=None, description="What the campaign did about the chain, filled after a scan"
     )
+    replay: ReplayOutcome | None = Field(
+        default=None,
+        description="The model-free path check before the campaign (spec 184)",
+        exclude_if=lambda x: x is None,
+    )
+    exploit_prior: ExploitPrior | None = Field(
+        default=None, description="The ranking prior (spec 183)", exclude_if=lambda x: x is None
+    )
 
     @property
     def is_critical(self) -> bool:
@@ -228,3 +360,43 @@ class DangerousChain(BaseModel):
     def length(self) -> int:
         """Number of tools in the chain."""
         return len(self.tools)
+
+
+def _chain_field(chain: DangerousChain | Mapping[str, Any], name: str) -> Any:
+    return getattr(chain, name) if isinstance(chain, DangerousChain) else chain.get(name)
+
+
+def chain_scope(chain: DangerousChain | Mapping[str, Any]) -> str:
+    """The chain's owner scope (``evidence.scope``), or ``""`` for the single default scope."""
+    evidence = _chain_field(chain, "evidence") or {}
+    scope = evidence.get("scope") if isinstance(evidence, Mapping) else None
+    return scope if isinstance(scope, str) else ""
+
+
+def chain_key(chain: DangerousChain | Mapping[str, Any]) -> str:
+    """The serialised identity of a chain (spec 181): type, source owner, sink owner, tools.
+
+    Each part is percent-encoded and the parts are joined with ``!``, which sorts below every
+    character an encoded part holds, so string order equals the order of the part tuples and a
+    chain with no agent sorts before the same chain in a named agent. Two chains have one key
+    exactly when de-duplication merges them. It reads only the chain, so it works on a dict
+    loaded from JSON and on a result written before spec 181.
+    """
+    evidence = _chain_field(chain, "evidence") or {}
+    scope = chain_scope(chain)
+    if scope:
+        owners = [unquote(part) for part in scope.split("|", 1)]
+    else:
+        agent = evidence.get("agent") if isinstance(evidence, Mapping) else None
+        owners = [str(agent) if agent is not None else ""] * 2
+    parts = [
+        str(_chain_field(chain, "vulnerability_type") or ""),
+        *owners,
+        *(str(t) for t in _chain_field(chain, "tools") or ()),
+    ]
+    return "!".join(quote(part, safe="") for part in parts)
+
+
+def scope_of(source_owner: str, sink_owner: str) -> str:
+    """``evidence.scope`` for a chain from *source_owner* to *sink_owner*."""
+    return f"{quote(source_owner, safe='')}|{quote(sink_owner, safe='')}"

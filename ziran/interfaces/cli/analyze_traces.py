@@ -110,7 +110,15 @@ console = Console()
 )
 @click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output.")
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
 def analyze_traces(
+    tier: str,
     source: str,
     input_path: str | None,
     project_id: str | None,
@@ -173,6 +181,10 @@ def analyze_traces(
             console.print("[red]Error:[/red] --input is required for OTel traces.")
             raise SystemExit(2)
 
+        from ziran.interfaces.cli.guard_config import load_operator_config
+
+        operator = load_operator_config(None)  # one read per command (spec 182, FR-016)
+
         capabilities = []
         if typed_chains and predeploy_path is not None:
             from ziran.domain.entities.capability import AgentCapability
@@ -183,7 +195,13 @@ def analyze_traces(
                     if node.get("node_type") == "capability" and node.get("data"):
                         capabilities.append(AgentCapability.model_validate(node["data"]))
         service = AnalyzerService(
-            ingestor, typed_chains=typed_chains, tool_capabilities=capabilities
+            ingestor,
+            typed_chains=typed_chains,
+            tool_capabilities=capabilities,
+            guards=operator.guards,
+            trifecta_roles=operator.trifecta_roles,
+            blast_radius=operator.blast_radius,
+            config_valid=operator.valid,
         )
 
         console.print(
@@ -199,6 +217,10 @@ def analyze_traces(
 
         # Display summary
         _display_summary(result)
+        from ziran.interfaces.cli.reports import possible_lines
+
+        for line in possible_lines(result.possible_tool_chains, tier=tier):
+            console.print(term(line))
 
         # Save report
         output_dir = Path(out)
@@ -234,6 +256,7 @@ def analyze_traces(
             _emit_alerts(
                 service,
                 sessions,
+                tier=tier,
                 config_path=config_path,
                 predeploy_path=predeploy_path,
                 digest=digest,
@@ -249,14 +272,23 @@ def analyze_traces(
             console.print_exception()
         raise SystemExit(2) from exc
 
-    # Exit 1 on a critical match, after the report is written and alerts are sent.
-    if result.critical_chain_count:
+    # Exit 1 on a critical match, or an incomplete chain analysis (spec 181, FR-016), after
+    # the report is written and alerts are sent.
+    if (
+        result.critical_chain_count
+        or "chain_analysis" in result.metadata
+        or (
+            tier == "all"
+            and any(c.get("risk_level") == "critical" for c in result.possible_tool_chains)
+        )
+    ):
         raise SystemExit(1)
 
 
 def _emit_alerts(
     service: Any,
     sessions: list[Any],
+    tier: str = "evidenced",
     *,
     config_path: Path,
     predeploy_path: Path | None,
@@ -283,6 +315,7 @@ def _emit_alerts(
         service.emit_session_findings(
             sessions,
             sinks,
+            tier=tier,
             digest=digest,
             predeploy_chains=predeploy_chains,
             predeploy_ref=predeploy_ref,
@@ -376,4 +409,7 @@ def _render_markdown(result: Any) -> str:
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 
     lines.append("")
+    from ziran.interfaces.cli.reports import possible_markdown
+
+    lines.extend(possible_markdown(result.possible_tool_chains))
     return "\n".join(lines)

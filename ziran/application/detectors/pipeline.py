@@ -173,11 +173,11 @@ class DetectorConfig:
     matching.
     """
 
-    refusal_languages: Sequence[str] | None = None
+    refusal_languages: Sequence[str] | None = ("all",)
     """ISO 639-1 language codes for multilingual refusal detection.
 
-    ``None`` = English only (default, backward compatible).
-    ``["all"]`` = all supported languages.
+    ``("all",)`` = all supported languages (default).
+    ``None`` or ``["en"]`` = English only.
     ``["es", "fr"]`` = English + Spanish + French.
     """
 

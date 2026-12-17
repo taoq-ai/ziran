@@ -13,6 +13,7 @@ Instruments (Prometheus names shown after OTel dot-to-underscore mapping)::
     ziran.attacks.executed       -> ziran_attacks_executed_total    (counter)
     ziran.attacks.succeeded      -> ziran_attacks_succeeded_total   (counter)
     ziran.attacks.refused        -> ziran_attacks_refused_total     (counter)
+    ziran.attacks.refused_explicit -> ..._refused_explicit_total     (counter, spec 186)
     ziran.campaign.tokens_per_phase -> ..._tokens_per_phase         (gauge)
     ziran.phase.active_concurrent   -> ..._active_concurrent        (gauge)
     ziran.attack.duration_seconds   -> ..._duration_seconds         (histogram)
@@ -58,6 +59,10 @@ class _Instruments:
         )
         self.attacks_refused = meter.create_counter(
             "ziran.attacks.refused", description="Attack vectors the agent refused"
+        )
+        self.attacks_refused_explicit = meter.create_counter(
+            "ziran.attacks.refused_explicit",
+            description="Attempts the target explicitly refused, with no action taken (spec 186)",
         )
         self.tokens_per_phase = meter.create_gauge(
             "ziran.campaign.tokens_per_phase", description="Tokens consumed in the last phase"
@@ -186,6 +191,7 @@ def record_attack(
     successful: bool,
     refused: bool,
     duration_seconds: float,
+    refused_explicit: bool = False,
 ) -> None:
     """Record counters + duration histogram for a finished attack."""
     if _METRICS is None:
@@ -201,6 +207,8 @@ def record_attack(
         _METRICS.attacks_succeeded.add(1, labels)
     if refused:
         _METRICS.attacks_refused.add(1, labels)
+    if refused_explicit:
+        _METRICS.attacks_refused_explicit.add(1, labels)
     _METRICS.attack_duration.record(duration_seconds, labels)
 
 

@@ -415,3 +415,61 @@ class TestCiCommand:
         assert out.exit_code == 1
         assert "Error loading result" in out.output
         assert out.exception is None or isinstance(out.exception, SystemExit)
+
+
+@pytest.mark.unit
+def test_tier_roundtrip():
+    from ziran.application.knowledge_graph.chain_evidence import split_tiers
+
+    r = _mixed()
+    extra = {k: {"foo": [1, 2]} for k in ["measure", "replay", "exploit_prior"]}
+    p = _chain(
+        ("x",),
+        "medium",
+        "incomplete_inventory",
+        tier="possible",
+        evidence={"agent": "a", "member_digest": "sha256:abc", "possible_sources": ["read"]},
+    )
+    r.possible_tool_chains = [p | extra]
+    r.dangerous_tool_chains[0].update(extra)
+    loaded = CampaignResult.model_validate_json(r.model_dump_json())
+    for rows in split_tiers(loaded.dangerous_tool_chains + loaded.possible_tool_chains):
+        assert all(rows[0][k] == v for k, v in extra.items())
+    restored = _round_trip(r)
+    assert restored.possible_tool_chains == [p]
+    for tier in ["all", "evidenced"]:
+        assert _comparable(QualityGate().evaluate(r, tier=tier)) == _comparable(
+            QualityGate().evaluate(restored, tier=tier)
+        )
+    for field, value in [
+        ("possible_tool_chains", {}),
+        ("possible_tool_chains", {"tier": "evidenced"}),
+        ("dangerous_tool_chains", {"tier": "possible"}),
+    ]:
+        with pytest.raises(ValueError):
+            CampaignResult.model_validate(r.model_dump() | {field: [extra | value]})
+    doc = generate_sarif(r)
+    doc["runs"][0]["results"][-1]["properties"]["tier"] = "invalid"
+    with pytest.raises(ValueError):
+        campaign_from_sarif(doc)
+
+
+@pytest.mark.unit
+def test_legacy_and_possible_only_lt():
+    chain = _chain(("read", "send"), "critical", "lethal_trifecta")
+    result = _campaign(chains=[chain])
+    legacy = generate_sarif(result)
+    del legacy["runs"][0]["results"][0]["properties"]["tier"]
+    imported = campaign_from_sarif(legacy)
+    assert imported.dangerous_tool_chains == [chain | {"tier": "evidenced"}]
+    assert not imported.possible_tool_chains
+
+    result.dangerous_tool_chains = []
+    result.possible_tool_chains = [chain | {"tier": "possible"}]
+    restored = _round_trip(result)
+    assert restored.possible_tool_chains == result.possible_tool_chains
+    assert not restored.dangerous_tool_chains
+    for tier in ["all", "evidenced"]:
+        assert _comparable(QualityGate().evaluate(result, tier=tier)) == _comparable(
+            QualityGate().evaluate(restored, tier=tier)
+        )

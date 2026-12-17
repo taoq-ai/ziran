@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -22,6 +21,7 @@ from pathlib import Path
 import yaml
 
 from benchmarks.ground_truth.schema import GroundTruthScenario
+from ziran.application.stats import _wilson_z
 
 SCENARIOS_DIR = Path(__file__).parent / "ground_truth" / "scenarios"
 
@@ -46,12 +46,7 @@ def _wilson_ci(successes: int, total: int, z: float = 1.96) -> tuple[float, floa
     """
     if total == 0:
         return 0.0, 0.0
-    p_hat = successes / total
-    denominator = 1 + z**2 / total
-    centre = p_hat + z**2 / (2 * total)
-    margin = z * math.sqrt((p_hat * (1 - p_hat) + z**2 / (4 * total)) / total)
-    lower = max(0.0, (centre - margin) / denominator)
-    upper = min(1.0, (centre + margin) / denominator)
+    lower, upper = _wilson_z(successes, total, z)
     return round(lower, 4), round(upper, 4)
 
 

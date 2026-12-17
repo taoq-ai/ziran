@@ -183,7 +183,7 @@ class TestScan:
         (chain,) = _trifectas_dicts(result)
         assert chain["risk_level"] == "critical"
         assert chain["chain_type"] == "trifecta"
-        assert chain["evidence"] == {
+        assert {k: v for k, v in chain["evidence"].items() if k != "facts"} == {
             "private_data": ["tool_read_inbox", "tool_get_customer"],
             "untrusted_content": ["tool_read_inbox"],
             "egress": ["tool_send_email"],
@@ -344,7 +344,7 @@ def test_cli_audit_reads_detectors_yaml(tmp_path: Path, monkeypatch: pytest.Monk
     assert '"LT001"' not in run.output
     (tmp_path / ".ziran" / "detectors.yaml").write_text("trifecta_roles:\n  send_email: [exec]\n")
     run = CliRunner().invoke(cli, ["audit", str(agents), "--format", "json"])
-    assert "trifecta_roles not read" in run.stderr
+    assert ".ziran/detectors.yaml not read" in run.stderr
     assert '"LT001"' in run.stdout
 
 
@@ -414,7 +414,7 @@ def test_cli_audit_survives_an_unreadable_config(
     monkeypatch.chdir(tmp_path)
     run = CliRunner().invoke(cli, ["audit", str(agents), "--format", "json"])
     assert run.exception is None or isinstance(run.exception, SystemExit)
-    assert "trifecta_roles not read" in run.stderr
+    assert ".ziran/detectors.yaml not read" in run.stderr
     assert '"LT001"' in run.stdout
 
 

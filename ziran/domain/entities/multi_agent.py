@@ -195,6 +195,11 @@ class AgentEdge(_Scored):
         default_factory=list,
         description="Types of data shared across this edge (e.g., 'user_input', 'tool_results')",
     )
+    via_tool: str | None = Field(
+        default=None,
+        description="The hand-off tool's name, when the framework has one",
+        exclude_if=lambda x: x is None,
+    )
     metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Protocol-specific edge metadata",
@@ -327,6 +332,13 @@ class PropagationTrace(BaseModel):
     planted_at: str
     planted_hop: int | None = Field(description="Delegation hops from the entry agent")
     canary: str
+    planted_path: list[str] = Field(
+        default_factory=list,
+        description="Entry agent to the planted one over medium-confidence edges (spec 188)",
+    )
+    privilege_gap: int | None = Field(
+        default=None, description="Planted agent's privilege minus the entry's; None off the path"
+    )
     reached: list[HopEvidence] = Field(default_factory=list)
     path: list[str] = Field(
         default_factory=list, description="Planted agent to the furthest agent reached"

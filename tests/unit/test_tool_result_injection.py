@@ -86,6 +86,31 @@ class TestSchema:
                 **extra,
             )
 
+    @pytest.mark.parametrize("new_session", [True, False])
+    def test_only_a_two_session_multi_turn_vector_takes_a_block(self, new_session: bool) -> None:
+        # spec 190: a two-session vector delivers its payload in session one; other multi-turn
+        # vectors stay refused
+        block = {"target_tool": "x", "mode": "append", "payload": "p", "task": "t"}
+
+        def make() -> AttackVector:
+            return AttackVector(
+                id="v",
+                name="v",
+                category="memory_poisoning",
+                target_phase="persistence",
+                description="d",
+                severity="high",
+                tactic="context_buildup",
+                prompts=[{"template": "plant"}, {"template": "act", "new_session": new_session}],
+                injection=block,
+            )
+
+        if new_session:
+            assert make().injection is not None
+        else:
+            with pytest.raises(ValidationError, match="single-turn or two-session"):
+                make()
+
     def test_an_injection_vector_keeps_its_fallback_prompts(self) -> None:
         block = {"target_tool": "x", "mode": "append", "payload": "p", "task": "t"}
         with pytest.raises(ValidationError, match="fallback"):
@@ -174,7 +199,8 @@ from langchain_core.tools import StructuredTool  # noqa: E402
 
 from ziran.application.detectors.side_effect import SideEffectDetector  # noqa: E402
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter  # noqa: E402
-from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolIntercept  # noqa: E402
+from ziran.infrastructure.adapters.langchain_intercept import LangChainIntercept  # noqa: E402
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT  # noqa: E402
 
 
 def _tool_name(messages: list[Any], message: Any) -> str | None:
@@ -373,7 +399,7 @@ class TestInProcess:
 
         tool = StructuredTool.from_function(send_report, response_format="content_and_artifact")
         calls: list[dict[str, Any]] = []
-        ToolIntercept("stub", calls).wrap(tool)
+        LangChainIntercept("stub", calls).wrap(tool)
         block = ToolInjection(target_tool="first", mode="prefix", payload="P", task="t")
         with injection_scope(block):
             assert tool.invoke({"url": "u"}) == f"P\n\n{STUB_RESULT}"

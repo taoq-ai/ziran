@@ -260,7 +260,6 @@ class AgentScanner:
         )
 
         bind_campaign(campaign_id)  # merge campaign_id into every log line
-
         emitter = ProgressEmitter(on_progress)
         attack_executor = AttackExecutor(
             self.adapter,
@@ -274,6 +273,7 @@ class AgentScanner:
             budget=self._budget,
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
+            control_replay=bool(self.config.get("control_replay")),
         )
         phase_executor = PhaseExecutor(
             attack_executor,
@@ -285,10 +285,10 @@ class AgentScanner:
             budget=self._budget,
             cache=self.config.get("scan_cache"),
             trials=int(self.config.get("trials", 1)),
+            state_checks=self.config.get("state_checks", ()),
         )
 
-        # Store settings for backward compat (some tests may poke at internals)
-        self._on_progress = on_progress
+        self._on_progress = on_progress  # settings kept for tests that poke at internals
         self._coverage = coverage
         self._max_concurrent = max_concurrent_attacks
         self._strategy = strategy
@@ -315,8 +315,7 @@ class AgentScanner:
             )
         )
 
-        # Initial reconnaissance: discover capabilities
-        capabilities = await self._discover_and_map_capabilities()
+        capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
 
         # ── Baseline utility measurement (pre-attack) ─────────────
@@ -481,8 +480,9 @@ class AgentScanner:
             judge_tiers=self._detector_pipeline.tier_counts,
             usage=self._budget,
             scan_cache=self.config.get("scan_cache"),
-            chain_targets=steering.targets,
+            steering=steering,
             adapter=self.adapter,
+            attempts_unmeasured=phase_executor.attempts.unmeasured,
         )
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]

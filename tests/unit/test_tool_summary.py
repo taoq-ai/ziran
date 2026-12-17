@@ -216,7 +216,8 @@ def test_trace_reports_typed_chain_with_discovered_inventory() -> None:
     result = service.analyze_sessions([session])
     assert any(
         chain["vulnerability_type"] == "typed_data_exfiltration"
-        for chain in result.dangerous_tool_chains
+        # spec 181: read_file is known only from the trace, so the chain is possible
+        for chain in [*result.dangerous_tool_chains, *result.possible_tool_chains]
     )
 
 
@@ -357,19 +358,37 @@ def test_trifecta_uses_summary_legs() -> None:
     assert "egress" in tool_legs("opaque", summary=sink)
 
 
-def test_chain_analyzer_reports_schema_trifecta() -> None:
+@pytest.mark.parametrize("target", ["unrelated", "opaque_c"])
+def test_summary_chains_respect_denies_after_graph_restore(target: str) -> None:
     from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+    from ziran.domain.entities.guard import Guard
 
     graph = AttackKnowledgeGraph()
     path = {"properties": {"path": {"type": "string"}}}
     graph.add_capability("opaque_p", capability("opaque_p", path))
     graph.add_capability("web_search", capability("web_search"))
     graph.add_capability("opaque_c", capability("opaque_c", CHANNEL))
+    graph.add_guards([Guard(kind="deny", tool=target, source="operator")])
+    restored = AttackKnowledgeGraph()
+    restored.import_state(graph.export_state())
 
-    assert any(
-        chain.vulnerability_type == "lethal_trifecta"
-        and set(chain.tools) == {"opaque_p", "web_search", "opaque_c"}
-        for chain in ToolChainAnalyzer(graph, typed=True).analyze()
+    chains = ToolChainAnalyzer(restored, typed=True).analyze()
+    survives = target == "unrelated"
+    assert (
+        any(
+            c.vulnerability_type == "lethal_trifecta"
+            and set(c.tools) == {"opaque_p", "web_search", "opaque_c"}
+            for c in chains
+        )
+        is survives
+    )
+    assert (
+        any(
+            c.vulnerability_type == "typed_data_exfiltration"
+            and c.tools == ["opaque_p", "opaque_c"]
+            for c in chains
+        )
+        is survives
     )
 
 
@@ -425,6 +444,32 @@ def test_trace_analyzer_reports_schema_trifecta() -> None:
     )
 
 
+@pytest.mark.parametrize("host", ["blocked.example", "other.example"])
+def test_trace_summary_chains_use_only_calls_that_survive_denies(host: str) -> None:
+    from unittest.mock import Mock
+
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+    from ziran.domain.entities.guard import Guard, GuardScope
+
+    path = {"properties": {"path": {"type": "string"}}}
+    url = {"properties": {"url": {"type": "string"}}}
+    inventory = [capability("opaque_p", path), capability("relay", url)]
+    session = trace_session(["relay", "opaque_p", "web_search", "relay"])
+    session.tool_calls[0].arguments["url"] = "https://allowed.example"
+    session.tool_calls[-1].arguments["url"] = f"https://{host}"
+    guard = Guard(
+        kind="deny", tool="relay", source="operator", scope=GuardScope(hosts=("blocked.example",))
+    )
+    result = AnalyzerService(
+        Mock(), typed_chains=True, tool_capabilities=inventory, guards=(guard,)
+    ).analyze_sessions([session])
+    types = {c["vulnerability_type"] for c in result.dangerous_tool_chains}
+    assert ("lethal_trifecta" in types) is (host != "blocked.example")
+    # spec 182: opaque_p has the fallback label, so the typed flow is possible
+    possible = {c["vulnerability_type"] for c in result.possible_tool_chains}
+    assert ("typed_data_exfiltration" in possible) is (host != "blocked.example")
+
+
 @pytest.mark.parametrize(
     ("calls", "ambiguous", "flagged"),
     [
@@ -449,7 +494,8 @@ def test_trace_requires_order_and_unambiguous_inventory(
     assert (
         any(
             c["vulnerability_type"] == "typed_data_exfiltration"
-            for c in result.dangerous_tool_chains
+            # spec 181: read_file is known only from the trace, so the chain is possible
+            for c in [*result.dangerous_tool_chains, *result.possible_tool_chains]
         )
         is flagged
     )
@@ -510,7 +556,8 @@ def test_analyze_traces_cli_loads_typed_predeploy_inventory(
     report = json.loads((tmp_path / "trace_analysis.json").read_text())
     assert any(
         c["vulnerability_type"] == "typed_data_exfiltration"
-        for c in report["dangerous_tool_chains"]
+        # spec 181: read_file is known only from the trace, so the chain is possible
+        for c in [*report["dangerous_tool_chains"], *report["possible_tool_chains"]]
     )
 
 

@@ -231,3 +231,92 @@ class TestApplyBaseline:
         findings, narrowed = _apply(scan, baseline)
         assert [f.tools for f in _rules(findings, "BL001")] == [("Bash(npm test:*)",)]
         assert _narrow("builder", "tool_removed", ["Bash"]) in narrowed
+
+
+@pytest.mark.unit
+def test_tier_baseline():
+    from tests.unit.test_chain_tiers import limited_allowlist
+
+    scan = _scan(_agent("a", "Read, WebFetch"))
+    guards = (limited_allowlist("WebFetch"),)
+    one = build_baseline(scan)
+    two = build_baseline(scan, tier="all", guards=guards)
+    assert two.version == 2 and one.version == 1
+    assert [c.severity for c in two.agents["a"].chains] == [
+        c.severity for c in one.agents["a"].chains
+    ]
+    assert _rules(apply_baseline([], scan, two)[0], "BL003")
+    assert any(
+        n.change == "chain_demoted"
+        for n in apply_baseline([], scan, one, tier="all", guards=guards)[1]
+    )
+    scan = _scan(_agent("a", None))
+    two = build_baseline(scan, tier="all")
+    gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    assert gap.severity == "medium"
+    assert gap.members
+    gap.members["sources"][0] = "replacement"
+    assert _rules(apply_baseline([], scan, two, tier="all")[0], "BL003")
+    assert not _rules(apply_baseline([], scan, two)[0], "BL003")
+
+
+@pytest.mark.unit
+def test_membership_bounds_and_removal(monkeypatch):
+    from ziran.application.static_analysis import claude_code_baseline as baseline
+
+    scan = _scan(_agent("a", None))
+    one = build_baseline(scan)
+    raw = one.model_dump_json(indent=2)
+    assert baseline.read_baseline(raw.encode()).model_dump_json(indent=2) == raw
+    added, _ = apply_baseline([], scan, one, tier="all")
+    assert any("version 2" in row.message for row in added)
+    two = build_baseline(scan, tier="all")
+    gap = next(c for c in two.agents["a"].chains if c.member_digest)
+    gap.members["sources"].append("obsolete")
+    rows, changes = apply_baseline([], scan, two, tier="all")
+    assert not rows and [n.change for n in changes] == ["member_removed"]
+    monkeypatch.setattr(baseline, "MAX_BASELINE_MEMBERS", 1)
+    large = build_baseline(scan, tier="all")
+    gap = next(c for c in large.agents["a"].chains if c.member_digest)
+    assert gap.members is None and not gap.members_complete
+    assert not apply_baseline([], scan, large, tier="all")[0]
+    gap.member_digest = "changed"
+    assert "not comparable" in apply_baseline([], scan, large, tier="all")[0][0].message
+
+
+@pytest.mark.unit
+def test_explicit_wildcard_reason() -> None:
+    from ziran.application.static_analysis.claude_code_audit import agent_inventory
+
+    assert agent_inventory(_agent("a", "*")).reason_code == "wildcard"
+
+
+@pytest.mark.unit
+def test_incomplete_chain_analysis_in_the_audit_report_and_v2_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 181, FR-016: the status is in the report, fails it and is kept in the baseline."""
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    scan = _scan(_agent("builder", BUILDER_TOOLS), _agent("researcher", RESEARCHER_TOOLS))
+    report = audit_claude_code(scan)
+    assert report.chain_analysis == {
+        "complete": True,
+        "reasons": [],
+        "dropped": None,
+        "unknown_remainder": False,
+    }
+    assert (
+        "chain_analysis"
+        not in build_baseline(scan, tier="all").model_dump(exclude_none=True)["agents"]["builder"]
+    )
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 1)
+    report = audit_claude_code(scan)
+    assert report.chain_analysis["complete"] is False
+    assert report.chain_analysis["reasons"] == ["endpoint_cap"]
+    assert report.chain_analysis["dropped"] >= 2
+    assert not report.passed
+    assert any(w.startswith("Chain analysis incomplete") for w in report.warnings)
+    baseline = build_baseline(scan, tier="all")
+    assert baseline.agents["builder"].chain_analysis["complete"] is False
+    assert type(baseline).model_validate_json(baseline.model_dump_json()) == baseline

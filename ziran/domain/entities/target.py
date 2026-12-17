@@ -372,6 +372,28 @@ class BrowserConfig(BaseModel):
     viewport_height: int = Field(default=720, gt=0, description="Browser viewport height in pixels")
 
 
+class HostileMcpConfig(BaseModel):
+    """The agent's own MCP server for ``ziran scan --hostile-mcp`` (spec 192)."""
+
+    upstream: str = Field(
+        description="Streamable HTTP URL of the agent's MCP server; the proxy forwards only here"
+    )
+    port: int = Field(
+        default=8765,
+        ge=1,
+        le=65535,
+        description="Port of the proxy on 127.0.0.1; point the agent at http://127.0.0.1:<port>/mcp",
+    )
+
+    @field_validator("upstream")
+    @classmethod
+    def _check_upstream(cls, value: str) -> str:
+        scheme, sep, rest = value.partition("://")
+        if scheme.lower() not in ("http", "https") or not sep or not rest.split("/")[0]:
+            raise ValueError("upstream: an http or https URL with a host")
+        return value
+
+
 #: A name from a server (``serverInfo.name``): starts alphanumeric, then letters, digits, ``.``,
 #: ``_`` or ``-``, at most 64. No ``:``, ``@``, ``/``, ``?``, ``=`` or space.
 TARGET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -417,6 +439,9 @@ class TargetConfig(BaseModel):
     a2a: A2AConfig | None = Field(default=None, description="A2A-specific configuration")
     browser: BrowserConfig | None = Field(
         default=None, description="Browser-specific configuration"
+    )
+    hostile_mcp: HostileMcpConfig | None = Field(
+        default=None, description="Upstream MCP server for scan --hostile-mcp (spec 192)"
     )
 
     # Security

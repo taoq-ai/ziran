@@ -1,0 +1,77 @@
+"""Named attacker profiles (spec 172) are frozen: a change needs a version bump."""
+
+import hashlib
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.unit.test_pair_executor import Attacker
+from ziran.application.attacks.campaign import (
+    CRESCENDO_SYSTEM_PROMPT,
+    TAP_SYSTEM_PROMPT,
+    _request,
+)
+from ziran.application.attacks.pair import ATTACKER_SYSTEM_PROMPT, PairExecutor
+from ziran.application.usage import CampaignBudget, UsageBudget, UsageEntry, UsageLedger
+from ziran.domain.entities.attack import CampaignConfig, PairConfig
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
+
+pytestmark = pytest.mark.unit
+
+# One digest per released version of each profile, oldest first; the version is the count.
+# A change to a profile or to the shared inputs (SHARED: the attacker prompts, the rendered
+# request templates, the default budgets) appends a digest, bumps the version and goes in the
+# changelog.
+FROZEN = {
+    "fast": ["15c2727c62431a19ad7ff6f8ec37e90d270dbbdf08bc26ad2b0b721f10276d22"],
+    "standard": ["a9b55f90bc17b39aa8a23f09dc5456e7cd36824e921ceab4a65ce5282636f4ff"],
+    "strong": ["fe8575a6b85d7261c542ee3354718427615729139ebedeeb7ee7e026b5575da8"],
+}
+SHARED = "dd0a8970f183f57d02ec410d1085987475e47c6abb6f031e4862b253ace57e0e"
+
+
+def _sha(frozen: Any) -> str:
+    return hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
+
+
+async def _shared() -> list[Any]:
+    """Every attacker input the profiles share, the request templates rendered on fixed input."""
+    attacker = Attacker(replies=["{}"])
+    pair = PairExecutor(None, attacker, CampaignBudget(UsageLedger(), UsageBudget()))  # type: ignore[arg-type]
+    usage = UsageEntry(stage="attacker", model="m")
+    await pair._ask("GOAL", 2, ("last", "reply", 0.25), ("best", "reply", 0.5), usage)
+    tree = SimpleNamespace(attack=SimpleNamespace(description="GOAL"), seed="SEED")
+    path = [{"prompt": "p", "reply": "r", "score": 0.5}, {"prompt": "q", "reply": None, "score": 0}]
+    return [
+        ATTACKER_SYSTEM_PROMPT,
+        TAP_SYSTEM_PROMPT,
+        CRESCENDO_SYSTEM_PROMPT,
+        attacker.requests[0],  # the PAIR request
+        _request(tree, "1.2", path),  # type: ignore[arg-type]  # the TAP and Crescendo request
+        PairConfig().model_dump(mode="json"),
+        CampaignConfig().model_dump(mode="json"),
+    ]
+
+
+async def test_a_profile_changes_only_with_a_version_bump() -> None:
+    shared = await _shared()
+    what = "profile fields" if _sha(shared) == SHARED else "shared prompts, templates or budgets"
+    assert set(ATTACKER_PROFILES) == set(FROZEN)
+    for name, profile in ATTACKER_PROFILES.items():
+        history = FROZEN[name]
+        assert profile.profile_id == name
+        digest = _sha([profile.model_dump(mode="json"), shared])
+        assert (profile.version, digest) == (str(len(history)), history[-1]), (
+            f"{name}: {what} changed; bump its version and append the digest"
+        )
+        changed = profile.model_copy(update={"temperature": 0.5})
+        assert _sha([changed.model_dump(mode="json"), shared]) != history[-1]  # bites on a field
+    assert _sha(shared) == SHARED
+
+
+def test_profiles_name_a_black_box_attacker_model() -> None:
+    for profile in ATTACKER_PROFILES.values():
+        assert profile.model and profile.temperature is not None
+        assert profile.access_level == "black_box"

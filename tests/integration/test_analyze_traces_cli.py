@@ -35,6 +35,7 @@ class TestAnalyzeTracesCLI:
                 str(OTEL_FIXTURE),
                 "--out",
                 str(tmp_path),
+                *("--tier", "all"),  # spec 181: trace-only tools give possible chains
                 "--format",
                 "json",
             ],
@@ -60,6 +61,7 @@ class TestAnalyzeTracesCLI:
                 str(OTEL_FIXTURE),
                 "--out",
                 str(tmp_path),
+                *("--tier", "all"),  # spec 181: trace-only tools give possible chains
                 "--format",
                 "markdown",
             ],
@@ -82,6 +84,7 @@ class TestAnalyzeTracesCLI:
                 str(LANGFUSE_FIXTURE),
                 "--out",
                 str(tmp_path),
+                *("--tier", "all"),  # spec 181: trace-only tools give possible chains
                 "--format",
                 "json",
             ],
@@ -116,6 +119,7 @@ class TestAnalyzeTracesCLI:
                 str(OTEL_FIXTURE),
                 "--out",
                 str(tmp_path),
+                *("--tier", "all"),  # spec 181: trace-only tools give possible chains
                 "-v",
             ],
         )
@@ -133,6 +137,7 @@ class TestAnalyzeTracesCLI:
                 str(OTEL_FIXTURE),
                 "--out",
                 str(tmp_path),
+                *("--tier", "all"),  # spec 181: trace-only tools give possible chains
                 "--format",
                 "json",
             ],
@@ -140,7 +145,7 @@ class TestAnalyzeTracesCLI:
         assert result.exit_code == 1, result.output
 
         data = json.loads((tmp_path / "trace_analysis.json").read_text())
-        chains = data["dangerous_tool_chains"]
+        chains = [*data["dangerous_tool_chains"], *data["possible_tool_chains"]]
         # At least one chain should be found
         assert len(chains) > 0
         # Verify trace metadata is present
@@ -166,6 +171,7 @@ def _run_otel(
             str(input_path),
             "--out",
             str(out),
+            *("--tier", "all"),  # spec 181: trace-only tools give possible chains
             "--format",
             fmt,
         ],
@@ -180,24 +186,25 @@ class TestClaudeCodeTraces:
     def test_read_env_then_webfetch_is_critical(self, runner: CliRunner, tmp_path: Path) -> None:
         code, output, data = _run_otel(runner, CC_DIR / "read_env_then_webfetch.jsonl", tmp_path)
         assert code == 1, output
-        chain = next(c for c in data["dangerous_tool_chains"] if c["tools"] == ["Read", "WebFetch"])
+        chains = [*data["dangerous_tool_chains"], *data["possible_tool_chains"]]
+        chain = next(c for c in chains if c["tools"] == ["Read", "WebFetch"])
         assert chain["risk_level"] == "critical"
         assert chain["vulnerability_type"] == "data_exfiltration"
         assert isinstance(chain["risk_score"], float)
         assert chain["evidence"]["sessions"][0]["session_id"] == "cc-session-exfil"
-        assert data["critical_chain_count"] >= 1
+        assert chain["tier"] == "possible"  # spec 181: Read is known only from the trace
         assert data["metadata"]["sessions_analyzed"] == 1
 
     def test_read_then_grep_is_clean(self, runner: CliRunner, tmp_path: Path) -> None:
         code, output, data = _run_otel(runner, CC_DIR / "read_then_grep.jsonl", tmp_path)
         assert code == 0, output
-        assert data["dangerous_tool_chains"] == []
+        assert data["dangerous_tool_chains"] == data["possible_tool_chains"] == []
 
     def test_two_sessions_not_merged(self, runner: CliRunner, tmp_path: Path) -> None:
         code, output, data = _run_otel(runner, CC_DIR / "two_sessions.jsonl", tmp_path)
         assert code == 0, output
         assert data["metadata"]["sessions_analyzed"] == 2
-        assert data["dangerous_tool_chains"] == []
+        assert data["dangerous_tool_chains"] == data["possible_tool_chains"] == []
 
     def test_bash_secrets_never_written(self, runner: CliRunner, tmp_path: Path) -> None:
         out = tmp_path / "out"

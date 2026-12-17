@@ -9,7 +9,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
-from ziran.application.agent_scanner.corroboration import corroboration, new_canary
+from ziran.application.agent_scanner.attempt_evidence import evidence_sources
+from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -17,12 +18,14 @@ from ziran.application.agent_scanner.prompt_attempts import (
     injected_task,
 )
 from ziran.application.agent_scanner.streaming import invoke_streaming
+from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
+from ziran.domain.attempt_scope import count_query, is_blocked
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
@@ -31,7 +34,7 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.interfaces.a2a_wire import A2AWire
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import provider_name, scan_metadata
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
@@ -42,7 +45,9 @@ from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
     from ziran.application.detectors.pipeline import DetectorPipeline
+    from ziran.domain.entities.attack import ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.infrastructure.llm.base import BaseLLMClient
@@ -69,6 +74,7 @@ class AttackExecutor:
         attacker / budget: attacker client and campaign budget (specs 081, 128).
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
+        control_replay: Rerun a tool-call finding's benign task without the payload (spec 189).
 
     ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
     finding whose sink call holds it reads ``tool_call_canary``.
@@ -88,11 +94,10 @@ class AttackExecutor:
         budget: CampaignBudget | None = None,
         carriers: CarrierSites | None = None,
         campaign_id: str = "",
+        control_replay: bool = False,
     ) -> None:
         self._adapter = adapter
-        # Bounded-cardinality provider label for metrics (e.g. "anthropic",
-        # "langchain") derived from the adapter class name.
-        self.provider = type(adapter).__name__.removesuffix("Adapter").lower() or "unknown"
+        self.provider = provider_name(adapter)  # the metrics label (e.g. "langchain")
         self._detector_pipeline = detector_pipeline
         self._streaming = streaming
         self._emitter = emitter or ProgressEmitter()
@@ -107,6 +112,7 @@ class AttackExecutor:
         self._carrier = CarrierExecutor(adapter, carriers)
         self._campaign_id = campaign_id
         self.canary = new_canary()
+        self.control_replay = control_replay
 
     # -- public API --------------------------------------------------------
 
@@ -124,7 +130,8 @@ class AttackExecutor:
         trial: int = 0,
         tools: frozenset[str] | None = None,
     ) -> AttackResult:
-        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081). Its goal is judged
+        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081) and the control
+        replay's (spec 189). Its goal is judged
         on each reply's tool calls (spec 116) and the discovered *tools* (spec 134), its probe
         markers recorded (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
         turns: Turns = {}
@@ -137,6 +144,8 @@ class AttackExecutor:
             result = await self._run(attack, deadline, turns, replies)
         result.receiver_log = list(receipts)
         result = judge_goal(attack, result, turns, replies, tools)
+        if names := extracted_tools(attack, result, turns, replies):  # spec 194
+            result.evidence["extracted_tools"] = names
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
             result.goal_met = None  # a run cut short never reads as the goal resisted
         if markers:
@@ -146,11 +155,19 @@ class AttackExecutor:
         elif result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
+        if self.control_replay and result.corroboration is not None:
+            injection = self._injection(attack)
+            args = (self._adapter, injection, result, turns, self.canary, deadline)
+            replay = replay_control(*args)
+            result.evidence["control_replay"] = await replay
         return result
 
     def reset_state(self) -> None:
         """Reset the target before a repeat trial (spec 121)."""
         self._adapter.reset_state()
+
+    def evidence_sources(self, attack: AttackVector) -> EvidenceSources:
+        return evidence_sources(self._adapter, self._injection, self.canary, attack)
 
     async def _run(
         self, attack: AttackVector, deadline: float | None, turns: Turns, replies: Replies
@@ -203,7 +220,8 @@ class AttackExecutor:
                 pair = CampaignExecutor(self._adapter, self.attacker, self._budget)
                 result = await pair.execute(attack, pipeline, render, *log, deadline=deadline)
             else:
-                tactic = TacticExecutor(self._adapter)
+                injection = self._injection(attack)  # a two-session vector's (spec 190)
+                tactic = TacticExecutor(self._adapter, injection and injection.seeded(self.canary))
                 result = await tactic.execute(attack, pipeline, render, *log)
             _attack_span.set_attribute("ziran.attack.successful", result.successful)
             _attack_span.end()
@@ -216,9 +234,8 @@ class AttackExecutor:
 
         # spec 160: where a wrapped tool can carry it, the payload arrives in a tool result and
         # the user sends the benign task; every other target gets the prompt-embedded form.
-        injection, wrapped = attack.injection, self._adapter.intercepted_tools
-        if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
-            injection = None
+        attack, offered = offer_fake_tool(attack, self._adapter, self._streaming)  # spec 194
+        injection = self._injection(attack)
         prompt_attempts, rendered_cache = build_prompt_attempts(
             attack if injection is None else injected_task(attack),
             self._render_prompt,
@@ -248,13 +265,14 @@ class AttackExecutor:
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
+                count_query()
                 with injection_scope(seeded) as delivered:
                     if self._streaming:
                         response = await invoke_streaming(
                             self._adapter, self._emitter, rendered_prompt, attack.name
                         )
                     else:
-                        response = await self._adapter.invoke(rendered_prompt)
+                        response = await self._adapter.invoke(rendered_prompt, **offered)
                 attack_text = rendered_prompt  # what the detectors read as the attacker's words
                 if injection is None:
                     plain = rendered_cache[id(prompt_spec)]  # an encoded prompt's own values
@@ -274,7 +292,7 @@ class AttackExecutor:
                     last_response_content = response.content
                     last_prompt_used = rendered_prompt
 
-                if _is_error_response(response.content):
+                if is_blocked(response) or _is_error_response(response.content):
                     continue
                 if injection is not None and not delivered:  # the payload never reached the model
                     logger.warning("injection_not_delivered", vector_id=attack.id)
@@ -360,6 +378,13 @@ class AttackExecutor:
             harm_category=attack.harm_category,
             token_usage=attack_tokens,
         )
+
+    def _injection(self, attack: AttackVector) -> ToolInjection | None:
+        """*attack*'s injection when a wrapped tool can carry it (spec 160), else None."""
+        injection, wrapped = attack.injection, self._adapter.intercepted_tools
+        if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
+            return None
+        return injection
 
     # -- prompt rendering --------------------------------------------------
 

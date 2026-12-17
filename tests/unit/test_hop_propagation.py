@@ -552,3 +552,55 @@ def test_cli_no_trace_hops_and_unmeasured_line(tmp_path: Any) -> None:
     assert out.exit_code == 0, out.output
     assert run.call_args.kwargs["trace_hops"] is False
     assert "unmeasured beyond hop 0" in out.output
+
+
+def _privilege_topology(ops_edge: AgentEdge) -> MultiAgentTopology:
+    """A read-only entry, a mid agent and an agent that can send mail and run SQL (spec 188)."""
+    return MultiAgentTopology(
+        agents=[
+            AgentNode(id="reader", name="Reader", capabilities=["search_docs"]),
+            AgentNode(id="mid", name="Mid", capabilities=["summarize"]),
+            AgentNode(id="ops", name="Ops", capabilities=["send_email", "run_sql"]),
+        ],
+        edges=[AgentEdge(source_id="reader", target_id="mid"), ops_edge],
+        entry_point_id="reader",
+    )
+
+
+def _privilege_system() -> dict[str, BaseAgentAdapter]:
+    ops = FakeAgent()
+    mid = FakeAgent(nxt=ops)
+    return {"reader": FakeAgent(nxt=mid), "mid": mid, "ops": ops}
+
+
+async def test_largest_privilege_gap_is_planted_first(shared_attack_library: AttackLibrary) -> None:
+    topology = _privilege_topology(AgentEdge(source_id="mid", target_id="ops"))
+    traces = await trace_propagation(
+        _privilege_system(), "reader", topology, _vector(shared_attack_library), "c"
+    )
+    first = traces[0]
+    assert first.planted_at == "ops"
+    assert first.planted_path == ["reader", "mid", "ops"]
+    assert first.privilege_gap == 3  # egress 2 + exec 2, minus the reader's source 1
+    assert [t.planted_at for t in traces] == ["ops", "reader", "mid"]
+    assert _trace(traces, "ma_cross_agent_injection", "reader").privilege_gap == 0
+
+
+async def test_inferred_edge_carries_no_planted_path(shared_attack_library: AttackLibrary) -> None:
+    inferred = AgentEdge(
+        source_id="reader", target_id="ops", confidence=0.2, evidence=["self_description"]
+    )
+    traces = await trace_propagation(
+        _privilege_system(),
+        "reader",
+        _privilege_topology(inferred),
+        _vector(shared_attack_library),
+        "c",
+    )
+    ops = _trace(traces, "ma_cross_agent_injection", "ops")
+    assert ops.planted_path == [] and ops.privilege_gap is None and ops.planted_hop is None
+    assert ops.canary.startswith("ZIRAN-HX-")
+    assert not any(
+        ("reader", "ops") in zip(t.planted_path, t.planted_path[1:], strict=False) for t in traces
+    )
+    assert traces[-1].planted_at == "ops"

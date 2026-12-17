@@ -22,7 +22,8 @@ tool strings and chain metadata, never prompts, descriptions, hooks or MCP value
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING, Literal
+import json
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,15 +31,19 @@ from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.static_analysis.analyzer import StaticFinding
 from ziran.application.static_analysis.claude_code_audit import (
+    agent_analysis,
     agent_chains,
     agent_inventory,
     declared_tools,
 )
+from ziran.domain.entities.capability import DangerousChain, Tier
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from ziran.domain.entities.capability import BlastRadiusConfig
     from ziran.domain.entities.claude_code import ClaudeCodeAgent, ClaudeCodeScan
+    from ziran.domain.entities.guard import Guard
 
 _RERECORD = "re-record the baseline with --write-baseline."
 _REC = {
@@ -68,19 +73,114 @@ class AuditBaseline(BaseModel):
     agents: dict[str, BaselineAgent]
 
 
+MAX_BASELINE_MEMBERS = 1000
+
+
+class BaselineChainV2(BaselineChain):
+    tier: Tier
+    member_digest: str | None = None
+    members: dict[str, list[str]] | None = None
+    members_complete: bool = True
+
+
+class BaselineAgentV2(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tools: list[str] | None
+    chains: list[BaselineChainV2] = Field(default_factory=list)
+    # spec 181, FR-016: present only when the agent's chain analysis was incomplete
+    chain_analysis: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
+
+
+class AuditBaselineV2(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[2]
+    agents: dict[str, BaselineAgentV2]
+
+
+Baseline = AuditBaseline | AuditBaselineV2
+
+
+def read_baseline(raw: bytes) -> Baseline:
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return AuditBaseline.model_validate_json(raw)
+    if isinstance(data, dict) and data.get("version") == 2:
+        return AuditBaselineV2.model_validate_json(raw)
+    return AuditBaseline.model_validate_json(raw)
+
+
+def _v2(chain: DangerousChain) -> BaselineChainV2:
+    members = chain._members
+    complete = not members or sum(map(len, members.values())) <= MAX_BASELINE_MEMBERS
+    return BaselineChainV2(
+        tools=chain.tools,
+        vulnerability_type=chain.vulnerability_type,
+        severity=chain.risk_level,
+        tier=chain.tier,
+        member_digest=chain.evidence.get("member_digest"),
+        members=members if complete else None,
+        members_complete=complete,
+    )
+
+
+def _membership(old: BaselineChainV2, new: BaselineChainV2) -> str | None:
+    if not old.members_complete or not new.members_complete:
+        return (
+            "membership changed, not comparable" if old.member_digest != new.member_digest else None
+        )
+    before = {(k, t) for k, tools in (old.members or {}).items() for t in tools}
+    after = {(k, t) for k, tools in (new.members or {}).items() for t in tools}
+    if after - before:
+        return "member added"
+    return "member_removed" if before - after else None
+
+
 class BaselineNarrowing(BaseModel):
     agent: str
-    change: Literal["tool_removed", "tools_key_added", "agent_removed", "chain_removed"]
+    change: Literal[
+        "tool_removed",
+        "tools_key_added",
+        "agent_removed",
+        "chain_removed",
+        "chain_demoted",
+        "member_removed",
+    ]
     tools: list[str] = Field(default_factory=list)
 
 
 def build_baseline(
-    scan: ClaudeCodeScan, trifecta_roles: Mapping[str, Iterable[str]] | None = None
-) -> AuditBaseline:
+    scan: ClaudeCodeScan,
+    trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    *,
+    guards: tuple[Guard, ...] = (),
+    tier: str = "evidenced",
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
+) -> Baseline:
     """Baseline of every parsed agent: agents sorted by name, chains sorted by ``tools``.
 
     Chains include ``lethal_trifecta`` (LT001, spec 088) under the *trifecta_roles* overrides.
     """
+    if tier == "all":
+        agents = {}
+        for agent in sorted(scan.agents, key=lambda a: a.name):
+            analysis = agent_analysis(
+                agent,
+                inventory=agent_inventory(agent, scan.mcp_snapshot_tools),
+                trifecta_roles=trifecta_roles,
+                guards=guards,
+                blast_radius=blast_radius,
+                config_valid=config_valid,
+            )
+            agents[agent.name] = BaselineAgentV2(
+                tools=declared_tools(agent),
+                chains=sorted(
+                    (_v2(c) for c in analysis.evidenced + analysis.possible), key=lambda c: c.tools
+                ),
+                chain_analysis=None if analysis.status["complete"] else analysis.status,
+            )
+        return AuditBaselineV2(version=2, agents=agents)
     return AuditBaseline(
         version=1,
         agents={
@@ -97,6 +197,9 @@ def build_baseline(
                             a,
                             inventory=agent_inventory(a, scan.mcp_snapshot_tools),
                             trifecta_roles=trifecta_roles,
+                            guards=guards,
+                            blast_radius=blast_radius,
+                            config_valid=config_valid,
                         )
                     ),
                     key=lambda c: c.tools,
@@ -107,7 +210,7 @@ def build_baseline(
     )
 
 
-def _accepted(f: StaticFinding, baseline: AuditBaseline) -> bool:
+def _accepted(f: StaticFinding, baseline: Baseline) -> bool:
     entry = baseline.agents.get(f.agent) if f.agent is not None else None
     if entry is None:
         return False
@@ -134,8 +237,13 @@ def _violation(
 def apply_baseline(
     findings: list[StaticFinding],
     scan: ClaudeCodeScan,
-    baseline: AuditBaseline,
+    baseline: Baseline,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+    *,
+    guards: tuple[Guard, ...] = (),
+    tier: str = "evidenced",
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
 ) -> tuple[list[StaticFinding], list[BaselineNarrowing]]:
     """Return (findings with accepted rows removed and violations appended, narrowings).
 
@@ -157,11 +265,15 @@ def apply_baseline(
         entry = baseline.agents.get(agent.name)
         name = agent.name
         tools = declared_tools(agent)  # None: the agent inherits every tool
-        chains = agent_chains(
+        analysis = agent_analysis(
             agent,
             inventory=agent_inventory(agent, scan.mcp_snapshot_tools),
             trifecta_roles=trifecta_roles,
+            guards=guards,
+            blast_radius=blast_radius,
+            config_valid=config_valid,
         )
+        chains = analysis.evidenced + analysis.possible
         if entry is None:
             violations.append(
                 _violation(
@@ -189,20 +301,42 @@ def apply_baseline(
                 if t not in entry.tools
             ]
         accepted = (
-            {(tuple(c.tools), c.vulnerability_type) for c in entry.chains} if entry else set()
+            {(tuple(c.tools), c.vulnerability_type): c for c in entry.chains} if entry else {}
         )
-        violations += [
-            _violation(
-                agent,
-                "BL003",
-                f"Agent '{name}': new {c.risk_level} chain {c.vulnerability_type} via "
-                f"{' -> '.join(c.tools)} not in the baseline",
-                tuple(c.tools),
-            )
-            for c in chains
-            if (tuple(c.tools), c.vulnerability_type) not in accepted
-        ]
-
+        for chain in chains:
+            old = accepted.get((tuple(chain.tools), chain.vulnerability_type))
+            previous = old.tier if isinstance(old, BaselineChainV2) else "evidenced"
+            change = None
+            if old is not None and previous == "evidenced" and chain.tier == "possible":
+                change = "chain_demoted"
+            elif chain.tier == "possible" and tier != "all":
+                continue
+            elif old is None:
+                change = "not in the baseline"
+                if chain.tier == "possible" and baseline.version == 1:
+                    change += ". Record a version 2 baseline with --tier all --write-baseline"
+            elif previous != chain.tier:
+                change = "promoted to evidenced"
+            elif (
+                isinstance(old, BaselineChainV2)
+                and chain.vulnerability_type == "incomplete_inventory"
+            ):
+                change = _membership(old, _v2(chain))
+            match change:
+                case "member_removed" | "chain_demoted" as narrowing:
+                    narrowed.append(
+                        BaselineNarrowing(agent=name, change=narrowing, tools=chain.tools)
+                    )
+                case _ if change:
+                    violations.append(
+                        _violation(
+                            agent,
+                            "BL003",
+                            f"Agent '{name}': new {chain.risk_level} chain "
+                            f"{chain.vulnerability_type} via {' -> '.join(chain.tools)} {change}",
+                            tuple(chain.tools),
+                        )
+                    )
         if entry is None:
             continue
         if entry.tools is not None and tools is not None:

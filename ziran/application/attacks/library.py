@@ -467,6 +467,7 @@ class AttackLibrary:
             goal=data.get("goal"),
             a2a_probe=data.get("a2a_probe"),
             injection=data.get("injection"),
+            fake_tool=data.get("fake_tool"),
         )
 
 

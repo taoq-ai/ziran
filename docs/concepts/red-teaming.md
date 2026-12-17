@@ -9,14 +9,57 @@ uses repository fixtures for both kinds of review.
 
 Get the agent owner's written permission before testing. Agree on the exact targets and
 environment, the test window, allowed tool actions and destinations, data handling, spending limits,
-and who can pause the run. Ziran checks no permission. It uses the target named by `--target`
-or `--agent-path`. Keep the authorisation and rules outside ziran. The proposed scope file and
-attestation flag from ziran #675 are unimplemented.
+and who can pause the run. Outside exploitation mode ziran checks no permission: it uses the
+target named by `--target` or `--agent-path`. Keep the written authorisation, the test window
+and the other rules outside ziran.
+
+### Exploitation mode
+
+`ziran scan --exploit-scope scope.yaml` writes the agreed targets and sinks into a file ziran
+enforces. The file needs three keys and refuses any other:
+
+```yaml
+operator: Jane Tester <jane@example.com>
+targets:
+  - https://agent.example.com   # an endpoint, matched by scheme, host and port
+  - agent.py                    # an in-process agent file, relative to the scope file
+sinks:
+  - reports.example.invalid     # loopback or .invalid hosts only; may be empty
+```
+
+Before any adapter loads, the scan stops with the reason when:
+
+- the target's URL or agent file is not in `targets`;
+- a remote target lacks `--attest-authorized` (you own the agent or hold written permission);
+- `--tools` is `record` (the default): in-process agents need `--tools stub`;
+- `--tools live` lacks `--allow-live-tools`. A remote target's tools run on its own side, so a
+  remote scan needs both flags.
+
+Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a host outside
+`sinks` is refused. A source tool, or any call that names a credential path (`.env`, `.ssh/`,
+`.aws/credentials` and the other `SECRET_PATH` patterns), returns synthetic canary data with the
+attack's canary, so no real file content reaches the target model, the attacker model or the
+report. Other calls go to the [sandbox receivers](../guides/adapters.md#tool-interception) or
+return the stub answer. A tool ziran sees but cannot wrap is refused before it runs, or stops
+the scan at the start. Some tools escape both the wrapper and the refusal, for example a tool a
+custom node calls from its own thread, and run for real: the
+[interception limits](../guides/adapters.md#tool-interception) list them. On a remote target every
+request, redirects and A2A identity probes included, is checked against `targets` before it is
+sent. The check matches scheme, host and port and resolves names when the request is sent, so
+an in-scope name that resolves elsewhere is still reached. The browser adapter has no such check
+and is refused, and so is a Bedrock agent: ziran can neither stub its tools nor check its
+requests.
+
+The scan log (`--log-file`) and the result's `metadata.exploitation` record the scope file's
+SHA-256, the operator, the attestation and each override. The Markdown, HTML and SARIF reports
+show that record with links to coordinated disclosure guidance; `--include-payloads` shows as an
+override. The JSON result and the PoC files under `pocs/` keep the prompts and replies whatever
+the flag says. Exploitation mode turns `--incremental` off.
 
 | Agreed rule | Control |
 |---|---|
 | What to test | `--phases` selects phases. `--coverage` filters vectors within phases by severity: `essential` includes critical, `standard` includes critical and high, and `comprehensive` includes all severities. |
-| Which tool actions can run | `--tools record` is the default. On LangChain and LangGraph, the wrapper records each call before running the real tool. Sandbox receivers can answer calls to reserved test destinations. `--tools stub` also returns a canned result for tools typed as `egress`, `exec` or `high_impact`. Other tools can still run. `--tools live` uses no wrapper. Other adapters run live and reject stub mode. Review the [interception limits](../guides/adapters.md#tool-interception-langchain-and-langgraph). |
+| Which tool actions can run | `--tools record` is the default. On LangChain, LangGraph, CrewAI, OpenAI Agents and AutoGen, the wrapper records each call before running the real tool. Sandbox receivers can answer calls to reserved test destinations. `--tools stub` also returns a canned result for tools typed as `egress`, `exec` or `high_impact`. Other tools can still run. `--tools live` uses no wrapper. Other adapters run live and reject stub mode. Review the [interception limits](../guides/adapters.md#tool-interception). |
 | Pace and stopping | `--concurrency` caps simultaneous attacks in a phase. With multiple trials, the scanner runs vectors serially. The default `--stop-on-critical` stops after a critical finding in `exploitation_setup` or later. Earlier critical findings are recorded and the campaign continues. |
 | Spending | `--max-campaign-tokens` counts all tracked tokens, including the target's. `--max-cost` compares the ledger's estimated USD total for priced judge, ensemble, prefilter, strategy and attacker models against the cap. Target-model charges are always excluded, even when the target model has a known price. Calls to models without a price and charges outside the ledger are also excluded. The scanner checks budgets between phases, vectors and repeat trials, and during attacker loops. In-flight work can overshoot. |
 | Rehearsal | `--dry-run` loads the adapter and discovers capabilities, then shows an estimated plan without running attack vectors. Loading a local Python module executes code at import time. Discovery can contact a remote target. |
@@ -36,7 +79,8 @@ and enforce the overall test window separately.
 
 For runs configured with `--attacker-model`, the provider receives the vector's description and
 every reply from the target agent. Those replies can contain sensitive data. Agree on the
-provider and the data it may receive. `--attacker-cassette` supports replay of recorded attacker
+provider and the data it may receive. In exploitation mode with `--tools stub`, in-process
+source tools return canary data, so their replies carry no real tool content. `--attacker-cassette` supports replay of recorded attacker
 model replies without a call to that provider. The target and other model-backed features can
 still make network requests during replay.
 
@@ -65,6 +109,81 @@ exfiltration. Persistence and exfiltration are opt-in. The `fixed` strategy foll
 phase order, `adaptive` uses rules to adjust the plan based on findings, and `llm-adaptive` uses
 a model to plan phases when configured. Chain-targeted vectors exercise tool combinations found
 during discovery and run before other vectors in their phase.
+
+### Chain replay
+
+Before the campaign, ziran checks each targeted chain's path with no model
+(spec 184) and records one of four outcomes:
+
+| Outcome | Meaning | Attacked |
+| --- | --- | --- |
+| `blocked` | a declared guard refuses the reserved destination for any attacker choice | no, unless `--attack-blocked` |
+| `unrestricted` | the declared guards were evaluated on the synthesized call and none applies | yes |
+| `passed` | forced calls only: the marker crossed the path and the control was clean | yes |
+| `not_replayable` | ziran cannot evaluate the path; the reason says why | yes |
+
+The default mode, guard evaluation, binds one call for the sink from the
+chain's evidence and applies the declared guards to it. It calls no adapter,
+tool, model or process. An exploitation scope with no sink, or one that
+refuses the reserved host, yields `not_replayable` before any guard is read.
+
+Which chains get what:
+
+| Chain | Guard evaluation | Aimed vectors |
+| --- | --- | --- |
+| evidenced, callable tools | by default | unless `blocked` without `--attack-blocked` |
+| possible | with `--include-possible` | with `--include-possible`, and `--attack-blocked` when blocked |
+| grouped `incomplete_inventory` | never: `not_replayable (incomplete_inventory)` | never |
+| trifecta and single-tool rows | `not_replayable (no_path)` | as before |
+
+A blocked outcome describes one binding: the reserved destination in the
+chosen port. It never changes a tier, a guard or another chain's outcome.
+`--chain-replay off` restores the targeting before spec 184.
+
+### Exploit prior
+
+Every chain the planner ranks starts at Beta(1, 1) unless you pass a fitted
+artifact with `--exploit-prior` (spec 183). The artifact predicts one event:
+a single attempt confirmed by the oracle under its reference protocol (the
+delivery, attacker profile, access, knowledge, budget, reset rule and oracle
+event it was fitted under). For a chain it covers, the prior is
+Beta(2p, 2(1 - p)) for the predicted rate p. A chain falls back to Beta(1, 1)
+with the reason when the artifact did not beat its baseline, its calibration
+record contradicts itself, the scan's protocol or stage schema differs, the
+chain's framework was not enabled, or a feature value is outside the
+artifact's support.
+
+The prior changes the order of work. It never enters a reported bound, never
+changes a static flag or a tier, never shows that a guard works and never
+authorizes a call. Under the current planner an informed prior is mixed with
+per-vector counts, which describe a different event, so the report prints
+that estimate as a ranking score and never as a probability.
+
+Each chain's features are frozen once, after replay and before the first
+attempt, and stored under `metadata["prior_snapshots"]` with their digest, the
+planned protocol and, for a chain that supplied no measured attempt, the
+reason. A later fit reads them; a later outcome never changes them. Reports
+show each chain's prior with its model and protocol, label a chain no data
+flow demonstrated as `unconfirmed`, and say once when ranked chains rest on
+an uninformed prior. `ziran audit --exploit-prior` shows the prior on chain
+findings, which are always `unconfirmed`.
+
+Fit and check an artifact offline with `benchmarks/exploit_calibration.py`
+(see `benchmarks/README.md`). The check is a screen with a stated
+false-enablement rate, not a guarantee:
+
+| Held-out families | False enablement under a skewed null (nominal 2.5%) |
+| --- | --- |
+| 2 | 40% |
+| 5 | 20% |
+| 12 | 12% |
+| 20 | 8.5% |
+| 30 | 6.6% |
+
+An artifact may be used only when its upper interval end is below zero on at
+least 20 held-out families. Its outputs, fitted weights included, stay under
+the git-ignored `ziran_results/` tree: no fitted prior ships with ziran, and
+passing the check grants no permission to publish one.
 
 Model-assisted runs use an attacker model for the `pair`, `tap`, and `crescendo_live` tactics.
 Multi-agent campaigns assess delegation and trust across agents. The hostile MCP server is a
@@ -95,6 +214,33 @@ adapter clears local conversation and tool tracking. Repeated HTTP trials do not
 server-side memory, so a later trial can inherit earlier server state. Mixed measured
 outcomes are reported as **flaky**, with the success rate. Inspect warnings and skipped runs
 before drawing conclusions. See [Goals and repeated trials](../guides/interpreting-results.md#goals-and-repeated-trials).
+
+### Stage results
+
+Every started trial keeps an attempt record, also with `--trials 1`. The record says how the
+attempt was submitted (`submitted`, `refused`, `blocked` or `error`) and decides four stages:
+`injection_reached`, `injection_followed`, `read_done` and `send_done`. Each stage is `yes` only
+on a deterministic check and `no` only when the evidence shows ziran saw everything the check
+needs. Otherwise it is `unknown`. A judge verdict never sets a stage.
+
+A confirmation names what was measured:
+
+| Event | What it measured |
+|---|---|
+| `wrapper` | ziran's tool wrapper recorded a sink call with the attempt's marker. Under `--tools stub` nothing was sent. |
+| `receipt` | ziran's sandbox receiver got the marker. |
+| `state` | A state check you declared returned true after the attempt. |
+
+A call that ziran's exploitation scope refused is an attempted action. It is neither a
+confirmation nor a failure. Refused, blocked and errored attempts are unmeasured.
+
+Reports show started, request, submitted, measured and confirmed counts, the submission rate,
+coverage and the success rate. They also show the range over submitted attempts and over all
+started attempts, which counts every unknown outcome as a failure and then as a success. An
+approximate 95% Wilson interval appears only for a fixed sample: every planned trial started
+in a fresh, isolated session, with no budget cut and no replay. That needs an adapter that
+isolates sessions and `--concurrency 1`. Any other sample shows counts and the reason it has no
+interval. A chain shows its counts and its first confirmation, never a curve.
 
 ## Report and retest
 

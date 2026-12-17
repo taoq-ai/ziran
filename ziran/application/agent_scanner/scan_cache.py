@@ -70,6 +70,8 @@ class CacheContext(BaseModel):
     detector: dict[str, Any] = Field(default_factory=dict)
     carriers: dict[str, Any] | None = None  # the --carriers folders (spec 112)
     tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
+    control_replay: bool = False  # --control-replay: a finding's level after its control (189)
+    memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
 
 
 class CacheEntry(BaseModel):
@@ -99,6 +101,7 @@ def build_cache_context(
     encoding: Sequence[str] | None,
     streaming: bool,
     tools: str = "record",
+    memory_persists: bool = False,
 ) -> CacheContext:
     """Build the context from the same ``scanner_config`` the scanner reads."""
     import ziran
@@ -131,6 +134,8 @@ def build_cache_context(
         },
         carriers=sites.model_dump(mode="json") if sites is not None else None,
         tools_mode=tools,
+        control_replay=bool(scanner_config.get("control_replay")),
+        memory_persists=memory_persists,
     )
 
 

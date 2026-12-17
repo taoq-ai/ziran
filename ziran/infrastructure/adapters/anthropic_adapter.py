@@ -201,7 +201,9 @@ class AnthropicAdapter(BaseAgentAdapter):
                     parameters=tool.get("input_schema", {}),
                 )
             )
-        self.tool_inventories = (ToolInventory.from_capabilities("anthropic", capabilities),)
+        self.tool_inventories = (
+            ToolInventory.from_capabilities("anthropic", capabilities, authority="host"),
+        )
         return capabilities
 
     def get_state(self) -> AgentState:

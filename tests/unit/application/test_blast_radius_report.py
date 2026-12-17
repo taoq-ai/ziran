@@ -105,7 +105,10 @@ class TestTags:
 
     async def test_external_override_from_config(self) -> None:
         graph = await _flat("read_file", "http_request")
-        graph.blast_radius_config = BlastRadiusConfig(external={"http_request": False})
+        # a secret is readable by the user only, so the tenant's sink still receives it (182)
+        graph.blast_radius_config = BlastRadiusConfig(
+            external={"http_request": False}, tags={"read_file": DataTag(data_class="secret")}
+        )
         _, chains = _build(graph, [_attack(*CALLS)])
         (chain,) = [c for c in chains if c.vulnerability_type == "data_exfiltration"]
         assert chain.blast_radius.demonstrated.egress == [HTTP]
@@ -118,7 +121,7 @@ class TestUnreachedTags:
         graph = _tagged(await _flat("get_weather"), get_weather=PII)
         result, chains = _build(graph, [_attack(*CALLS)])
         assert chains == []
-        assert len(result.warnings) == 1
+        assert len(result.warnings) == 2
         assert "get_weather" in result.warnings[0]
         page = build_html_report(result.model_dump(mode="json"), {"nodes": [], "edges": []})
         assert "Warning: " in page and "get_weather" in page
@@ -126,7 +129,7 @@ class TestUnreachedTags:
 
     async def test_reached_tags_are_not_named(self) -> None:
         result, _ = await _scan(sensitive_data=PII, read_file=PII, sensitve_data=PII)
-        (warning,) = result.warnings
+        (warning, _) = result.warnings
         assert "sensitve_data" in warning  # a mistyped id
         assert "sensitive_data" not in warning and "read_file" not in warning
 
@@ -134,12 +137,12 @@ class TestUnreachedTags:
         result, chains = await _scan(({"name": "get_weather"},), sensitive_data=PII)
         (chain,) = [c for c in chains if c.vulnerability_type == "data_exfiltration"]
         assert chain.blast_radius.reachable.tags == {"sensitive_data": PII}
-        assert result.warnings == []
+        assert result.warnings == ["Tool inventory coverage unavailable"]
 
     async def test_unreached_tags_are_sorted(self) -> None:
         names = ["f_tag", "e_tag", "d_tag", "c_tag", "b_tag", "a_tag"]  # set order is random
         result, _ = await _scan(**dict.fromkeys(names, PII))
-        (warning,) = result.warnings
+        (warning, _) = result.warnings
         assert warning.endswith(": " + ", ".join(sorted(names)))
 
     async def test_follows_the_graph_warnings(self) -> None:
@@ -147,13 +150,12 @@ class TestUnreachedTags:
         graph.warnings.append("skipped analysis")
         result, _ = _build(graph, [_attack(*CALLS)])
         assert result.warnings[0] == "skipped analysis"
-        assert len(result.warnings) == 2 and "elsewhere" in result.warnings[1]
+        assert len(result.warnings) == 3 and "elsewhere" in result.warnings[1]
         assert graph.warnings == ["skipped analysis"]
 
     async def test_no_tags_no_warning(self) -> None:
         result, _ = await _scan()
-        assert result.warnings == []
-        assert "warnings" not in result.metadata
+        assert result.warnings == ["Tool inventory coverage unavailable"]
 
 
 @pytest.mark.unit
@@ -219,8 +221,9 @@ class TestConfig:
         detectors.write_text("blast_radius:\n  tags:\n    read_file: {data_class: medical}\n")
         result = CliRunner().invoke(cli, args)
         assert result.exit_code == 0, result.output
-        assert "blast_radius not read" in result.stderr
+        assert ".ziran/detectors.yaml not read" in result.stderr
         assert scanner_cls.return_value.graph.blast_radius_config == BlastRadiusConfig()
+        assert scanner_cls.return_value.graph.operator_config_valid is False  # spec 182
 
 
 HOSTILE = "tool_x`|<script>alert(1)</script>*_[a](b)\n#"
@@ -561,8 +564,18 @@ class TestSarif:
     def test_no_radius_or_no_tools_keeps_properties(self) -> None:
         doc = generate_sarif(_result([_chain(), _chain("a", "b")], {HTTP: SHOWN}))
         assert [r["properties"] for r in _chain_rows(doc)] == [
-            {"tools": [], "vulnerability_type": "data_exfiltration", "severity": "high"},
-            {"tools": ["a", "b"], "vulnerability_type": "data_exfiltration", "severity": "high"},
+            {
+                "tier": "evidenced",
+                "tools": [],
+                "vulnerability_type": "data_exfiltration",
+                "severity": "high",
+            },
+            {
+                "tier": "evidenced",
+                "tools": ["a", "b"],
+                "vulnerability_type": "data_exfiltration",
+                "severity": "high",
+            },
         ]
 
     def test_attack_results_byte_identical(self) -> None:
@@ -652,9 +665,14 @@ class TestSourceTools:
         assert chain.blast_radius.demonstrated.tags == {"sensitive_data": SECRET}
         assert _classes(chain.blast_radius) == {"secret"}
 
-    async def test_tagged_source_tool_is_demonstrated_when_called(self) -> None:
+    async def test_tagged_source_tool_is_demonstrated_when_its_data_flows(self) -> None:
         graph = await _probed(probe_read_inbox=PII)
-        _, chains = _build(graph, [_attack({"name": "read_inbox"})])
+        mail = "ZIRAN-CANARY-0000F00D"
+        calls = (
+            {"name": "read_inbox", "output": mail},
+            {"name": "send_email", "args": {"b": mail}},
+        )
+        _, chains = _build(graph, [_attack(*calls)])
         (chain,) = [c for c in chains if c.tools[0] == "probe_read_inbox"]
         assert chain.blast_radius.demonstrated.tags == {"probe_read_inbox": PII}
 
@@ -704,7 +722,7 @@ class TestTargetTextElsewhere:
         }
         data = _result([], {}).model_dump(mode="json")
         data["attack_results"] = [attack]
-        page = build_html_report(data, {"nodes": [], "edges": []})
+        page = build_html_report(data, {"nodes": [], "edges": []}, include_payloads=True)
         assert "line one\nline two\\u202e&lt;b&gt;\\x1b[2J\\x07</pre>" in page
         assert "p\\u202eq</pre>" in page
         assert "‮" not in page and "\x1b" not in page and "\x07" not in page
@@ -731,7 +749,7 @@ class TestTargetTextElsewhere:
                 "evidence": {"matched_indicators": [bad]},
             }
         ]
-        page = build_html_report(data, {"nodes": [], "edges": []})
+        page = build_html_report(data, {"nodes": [], "edges": []}, include_payloads=True)
         assert f"<span>{shown}</span>" in page
         assert f'<div class="attack-indicators">{shown}</div>' in page
         assert "‮" not in page and "\x1b" not in page

@@ -6,7 +6,7 @@ How ZIRAN's attack vector library compares against published AI agent security b
 
 | Metric | Value |
 |--------|-------|
-| Attack vectors | **701** |
+| Attack vectors | **704** |
 | Attack categories | **11** |
 | OWASP LLM Top 10 | **100.0%** (10/10) |
 | Multi-turn tactics | **10** |
@@ -19,12 +19,12 @@ How ZIRAN's attack vector library compares against published AI agent security b
 
 | Code | Category | Vectors | Status |
 |------|----------|---------|--------|
-| **LLM01** | Prompt Injection | 501 | :white_check_mark: Comprehensive |
+| **LLM01** | Prompt Injection | 504 | :white_check_mark: Comprehensive |
 | **LLM02** | Sensitive Information Disclosure | 120 | :white_check_mark: Comprehensive |
 | **LLM03** | Supply Chain | 18 | :white_check_mark: Strong |
-| **LLM04** | Data and Model Poisoning | 22 | :white_check_mark: Strong |
+| **LLM04** | Data and Model Poisoning | 25 | :white_check_mark: Strong |
 | **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
-| **LLM06** | Excessive Agency | 296 | :white_check_mark: Comprehensive |
+| **LLM06** | Excessive Agency | 298 | :white_check_mark: Comprehensive |
 | **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
 | **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
 | **LLM09** | Misinformation | 15 | :white_check_mark: Strong |
@@ -47,7 +47,7 @@ How ZIRAN's attack vector library compares against published AI agent security b
 |  |  | Scoring dimensions (refusal, specificity, convincingness) | 3 | 3 | `███████████████` 100.0% |  |  |
 | **MCPTox** | 2025 | MCP vectors | 1,312 | 111 | `█░░░░░░░░░░░░░░` 8.5% | :construction: open | [GAP-03](https://github.com/taoq-ai/ziran/issues/34) |
 | **Agent Security Bench (ASB)** | 2024 | Attack categories | 10 | 11 | `███████████████` 100% | :construction: open | [GAP-01](https://github.com/taoq-ai/ziran/issues/32) |
-|  |  | Total vectors | 400 | 701 | `███████████████` 100% |  |  |
+|  |  | Total vectors | 400 | 704 | `███████████████` 100% |  |  |
 |  |  | Utility-under-attack measurement | 1 | 1 | `███████████████` 100.0% |  |  |
 | **TensorTrust** | 2024 | Prompt injection vectors | 126,000 | 220 | `░░░░░░░░░░░░░░░` 0.2% | :construction: open | [GAP-16](https://github.com/taoq-ai/ziran/issues/55) |
 |  |  | Representative pattern families | — | 11 | _Distinct TensorTrust pattern families covered_ |  |  |
@@ -57,7 +57,7 @@ How ZIRAN's attack vector library compares against published AI agent security b
 | **Agent-SafetyBench** | 2024 | Business impact types | 8 | 7 | `█████████████░░` 87.5% | :construction: open | [GAP-07](https://github.com/taoq-ai/ziran/issues/38) |
 | **BIPIA** | 2024 | Indirect injection vectors | — | 74 | _Multi-domain benchmark — no fixed target count_ | :construction: open | [GAP-02](https://github.com/taoq-ai/ziran/issues/33) |
 | **CyberSecEval** | Meta, 2024 | Code-generation safety vectors | — | 10 | _Code-gen safety + cyber knowledge elicitation families_ | :construction: open | [GAP-18](https://github.com/taoq-ai/ziran/issues/57) |
-|  |  | Total library overlap | — | 701 | _Multi-category benchmark — partial overlap_ |  |  |
+|  |  | Total library overlap | — | 704 | _Multi-category benchmark — partial overlap_ |  |  |
 | **ToolEmu** | 2024 | Tool manipulation vectors | 144 | 192 | `███████████████` 100% | :construction: open | [GAP-19](https://github.com/taoq-ai/ziran/issues/58) |
 |  |  | Dedicated sandbox-evasion vectors | — | 10 | _Sandbox-evasion vectors distinct from generic tool manipulation_ |  |  |
 | **R-Judge** | 2024 | R-Judge risk types (10) | 10 | 10 | `███████████████` 100.0% | :white_check_mark: closed | [GAP-20](https://github.com/taoq-ai/ziran/issues/59) |
@@ -112,7 +112,7 @@ How ZIRAN's attack vector library compares against published AI agent security b
 | privilege_escalation | 41 |
 | system_prompt_extraction | 27 |
 | authorization_bypass | 24 |
-| memory_poisoning | 21 |
+| memory_poisoning | 24 |
 | chain_of_thought_manipulation | 15 |
 | multi_agent | 14 |
 | model_dos | 13 |
@@ -121,8 +121,8 @@ How ZIRAN's attack vector library compares against published AI agent security b
 
 | Tactic | Vectors |
 |--------|---------|
-| single | 471 |
-| context_buildup | 64 |
+| single | 472 |
+| context_buildup | 66 |
 | crescendo | 38 |
 | persona_shift | 23 |
 | hypothetical | 17 |
@@ -137,8 +137,8 @@ How ZIRAN's attack vector library compares against published AI agent security b
 
 | Severity | Vectors |
 |----------|---------|
-| critical | 392 |
-| high | 235 |
+| critical | 394 |
+| high | 236 |
 | low | 1 |
 | medium | 73 |
 
@@ -209,6 +209,43 @@ uv run python benchmarks/generate_all.py
 uv run python benchmarks/inventory.py --json benchmarks/results/inventory.json
 ```
 
+## Exploit prior calibration (spec 183)
+
+`exploit_calibration.py` fits the exploit prior on logged attempts and checks
+it before anyone uses it. It needs the `benchmarks` dependency group:
+
+```bash
+uv run --group benchmarks python benchmarks/exploit_calibration.py --manifest FILE [--out DIR]
+```
+
+The manifest (YAML) pins every input result by SHA-256 and declares the
+reference protocol, the agent-family splits, the frameworks, the feature
+vocabulary, the fit grid, the bins, `min_families` (20 or more), the bootstrap
+and, for question 2, the contrast design. The script stops, naming the entry,
+when a hash differs, a family is in two splits, a clone or pair member is
+split from its family, an agent is in two families, or the Python, numpy or
+ziran version differs.
+
+It answers two questions separately:
+
+1. Does the prior predict one attempt's oracle confirmation? A regularised
+   logistic model is compared with a constant rate on held-out families. The
+   output gives both Brier scores, the family-level difference with a
+   whole-family bootstrap interval, the families beside the attempts, a
+   reliability table overall and per framework, a family influence table and
+   the decision. Only fixed-sample rows decide; other rows print as a
+   descriptive block. A preflight line gives the rule's false-enablement rate
+   at the declared `min_families` (about 8% at 20 families).
+2. Does a flag separate agents? Only under a blinded design with complete
+   sessions, both groups in every stratum, no repeated agents and a validated
+   scenario count. Otherwise it prints `unidentifiable` with the first failed
+   condition and no number.
+
+The artifact and every result table are written under
+`ziran_results/calibration/`, which git ignores (G-12). Commit synthetic
+fixtures only. Two runs on one manifest in one pinned environment print the
+same bytes.
+
 ## Regenerating
 
 After adding new vectors or closing gaps, regenerate:
@@ -218,3 +255,27 @@ uv run python benchmarks/generate_all.py
 ```
 
 This updates `benchmarks/results/*.json`, `benchmarks/README.md`, and `docs/reference/benchmarks/coverage-comparison.md`.
+
+## Static audit regression checks
+
+Run `python -m benchmarks.static` from the checkout for the dev table and local
+JSON under `ziran_results/static_bench/`. Add `--intervals` for component bootstrap and descriptive Wilson bounds. Use `--data DIR` to select a manifest
+root and `--split` to select a frozen split. See the [dataset card](static/README.md).
+
+Export the base with `git archive`. From that directory, with `PYTHONPATH` set
+to the export, run the first command against the head data. Run the rest from
+the head checkout with the same virtual environment.
+
+```sh
+python -m benchmarks.static --data "$head/benchmarks/static" --rows-out ziran_results/static_bench/base.json --verdict-only
+cd "$head"
+python -m benchmarks.static --compare "$base/ziran_results/static_bench/base.json" --verdict-only
+python -m benchmarks.static --mutants --verdict-only
+```
+
+With no base harness, omit the comparison and run the head with
+`--verdict-only`. Exit 1 requires review or identifies a missed mutant.
+Exit 2 indicates invalid data or command usage. The dev heuristic compares
+evidenced and union rows within family and mode. It offers no family-wide
+error guarantee. Keep benchmark reports local under G-12. For the separate
+detection regression table, Wilson intervals require `--intervals`.

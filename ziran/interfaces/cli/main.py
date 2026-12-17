@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import click
 from rich.console import Console
@@ -21,34 +21,54 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
+from ziran.application.agent_scanner.replay_view import describe as describe_replay
+from ziran.application.agent_scanner.replay_view import public as public_replay
+from ziran.application.agent_scanner.replay_view import replay_lines
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
+from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_family
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
-from ziran.domain.entities.capability import BlastRadius, BlastRadiusConfig
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
+from ziran.domain.entities.capability import BlastRadius
 from ziran.domain.entities.defence import DefenceProfile
+from ziran.domain.entities.exploitation import ExploitScope, check_start, load_scope, scope_record
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
-from ziran.infrastructure.logging.logger import LogFormat, setup_logging
+from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
+from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli._text import term
+from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
+    attacker_budget_rows,
     chain_status_summary,
     corroboration_label,
+    estimate_label,
     goal_summary,
+    possible_lines,
+    prior_label,
+    prior_note,
+    stage_sections,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ziran.application.agent_scanner.exploit_prior import PriorArtifact
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
     from ziran.domain.entities.target import TargetConfig
 
 console = Console()
+logger = get_logger(__name__)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -232,6 +252,14 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "those vectors are not run and the report lists them. Needs the llm extra.",
 )
 @click.option(
+    "--attacker-profile",
+    type=click.Choice(sorted(ATTACKER_PROFILES)),
+    default=None,
+    help="Named attacker profile (spec 172): a frozen attacker model, temperature, prompts and "
+    "default budgets, recorded with its version on every adaptive result. --attacker-model "
+    "overrides its model, and results then record the profile as custom.",
+)
+@click.option(
     "--attacker-cassette",
     type=click.Path(dir_okay=False, path_type=Path),
     default=None,
@@ -411,16 +439,32 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "succeeds on some runs but not all reads flaky, with its success rate, in the reports.",
 )
 @click.option(
+    "--control-replay",
+    is_flag=True,
+    help="Rerun the benign task of each tool-result injection finding without the payload. "
+    "A finding keeps a tool-call corroboration level only for calls (tool name and argument "
+    "names, and values for a sink tool) the control run did not make; otherwise it drops, with "
+    "the reason in the report. "
+    "Adds one agent run per such finding, and a phase runs one attack at a time.",
+)
+@click.option(
     "--tools",
     type=click.Choice(["live", "record", "stub"], case_sensitive=False),
     default="record",
     show_default=True,
-    help="How in-process LangChain and LangGraph tools run. record: each call is recorded "
-    "before the tool runs. stub: tools that role typing marks egress, exec or high_impact "
-    "return a canned result and never run, and a tool ZIRAN could not wrap is refused through "
+    help="How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's "
+    "tools run. record: each call is recorded before the tool runs. stub: tools that role "
+    "typing marks egress, exec or high_impact return a canned result and never run, and a tool "
+    "ZIRAN could not wrap is refused through "
     "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
-    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the "
-    "scan there.",
+    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the scan there.",
+)
+@click.option(
+    "--memory-persists",
+    is_flag=True,
+    help="The in-process agent keeps its memory across a reset (say, a store keyed by user). "
+    "Runs two-session memory vectors, which skip the agent otherwise, and keeps TAP in one "
+    "shared session. A remote target declares memory_persists_across_reset in its YAML.",
 )
 @click.option(
     "--aibom",
@@ -430,8 +474,84 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Also write a CycloneDX 1.6 AI-BOM of the target: its model, discovered tools, MCP "
     "server, A2A peer and skill CVE matches (see the AI-BOM guide). Not written with --dry-run.",
 )
+@click.option(
+    "--include-payloads",
+    is_flag=True,
+    help="Include recorded payloads and replies in HTML. The JSON result and the PoC files "
+    "under pocs/ always keep them.",
+)
 @click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
+@click.option(
+    "--exploit-scope",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Exploitation mode (spec 171): a YAML scope file naming the operator, the targets "
+    "(endpoint URLs, or agent files relative to the scope file) and the sinks (loopback or "
+    ".invalid hosts). The scan stops before it starts outside the scope; in-process tools need "
+    "--tools stub, under which no tool ZIRAN wraps runs and sources return canary data (see "
+    "the adapters guide for the tools it misses).",
+)
+@click.option(
+    "--chain-replay",
+    type=click.Choice(["off", "guards", "forced"]),
+    default="guards",
+    show_default=True,
+    help="Check each chain's path before the campaign, without a model (spec 184). guards "
+    "applies the declared guards to one synthesized call and runs nothing; forced also calls "
+    "the tools through the framework with the wrapper answering (needs --exploit-scope and an "
+    "adapter that declares replay isolation); off restores the targeting before spec 184.",
+)
+@click.option(
+    "--attack-blocked",
+    is_flag=True,
+    help="Aim vectors at chains the replay reports blocked; the outcome is kept.",
+)
+@click.option(
+    "--include-possible",
+    is_flag=True,
+    help="Replay and attack possible-tier chains as well as evidenced ones.",
+)
+@click.option(
+    "--attest-authorized",
+    is_flag=True,
+    help="With --exploit-scope: you own the remote target or hold written permission to test "
+    "it. Required for a remote target; recorded with the scope's SHA-256.",
+)
+@click.option(
+    "--allow-live-tools",
+    is_flag=True,
+    help="With --exploit-scope: accept --tools live (real tools and sources run). The report "
+    "lists the override.",
+)
+@click.option(
+    "--hostile-mcp",
+    type=click.Choice(["poison-descriptions", "rug-pull", "poison-results"]),
+    default=None,
+    help="Put a poisoned MCP proxy on 127.0.0.1 in front of the MCP server that the target "
+    "file's hostile_mcp block names: payload in every tool description, in descriptions from "
+    "the second tools/list on (rug-pull), or in every tool result. Point the agent's MCP client "
+    "at the proxy. The result metadata records what fired and the agent's calls after it.",
+)
+@click.option(
+    "--exploit-prior",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="A fitted exploit-prior artifact (spec 183). It orders the chains to attack and is "
+    "shown on chain findings; it never changes a finding. Without it every chain starts at "
+    "Beta(1, 1).",
+)
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
+@calibration_cli.option
 def scan(
+    calibration: Path | None,
+    exploit_prior: Path | None,
+    tier: str,
     framework: str | None,
     agent_path: str | None,
     target: str | None,
@@ -448,6 +568,7 @@ def scan(
     llm_tpm: int | None,
     llm_max_retries: int | None,
     attacker_model: str | None,
+    attacker_profile: str | None,
     attacker_cassette: Path | None,
     attack_timeout: float,
     phase_timeout: float,
@@ -470,9 +591,19 @@ def scan(
     hybrid_route_share: float | None,
     carriers: str | None,
     trials: int,
+    control_replay: bool,
     tools: str,
+    memory_persists: bool,
     aibom_path: str | None,
+    include_payloads: bool,
     typed_chains: bool,
+    exploit_scope: Path | None,
+    chain_replay: str,
+    attack_blocked: bool,
+    include_possible: bool,
+    attest_authorized: bool,
+    allow_live_tools: bool,
+    hostile_mcp: HostileMcpMode | None,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -495,7 +626,16 @@ def scan(
             raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
     if hybrid_route_share:  # the flag wins over the config file, 0.0 included
         _no_hybrid_client()
+    prior = _load_exploit_prior(exploit_prior)  # spec 183: before any adapter loads
     attacker_model = (attacker_model or "").strip() or None  # blank (an unset CI var) is off
+    profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
+    attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
+    if attacker_model:  # an override records the profile as custom (spec 172)
+        profile = AttackerProfile(
+            profile_id="custom", model=attacker_model, temperature=attacker_temperature
+        )
+    elif profile is not None:
+        attacker_model = profile.model
 
     # Enable OpenTelemetry if requested
     if otel:
@@ -522,6 +662,9 @@ def scan(
     # Validate mutually exclusive options
     has_local = framework is not None or agent_path is not None
     has_remote = target is not None
+    info = calibration_cli.read(
+        calibration, agent_path or target, input_family(framework, remote=has_remote), typed_chains
+    )
 
     if has_local and has_remote:
         console.print(
@@ -537,12 +680,38 @@ def scan(
         )
         sys.exit(1)
 
+    if hostile_mcp and not has_remote:
+        raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
+
     if has_local and (framework is None or agent_path is None):
         console.print(
             "[bold red]Error:[/bold red] Both --framework and --agent-path "
             "are required for in-process scanning."
         )
         sys.exit(1)
+
+    if memory_persists and has_remote:
+        raise click.UsageError(
+            "--memory-persists is for in-process agents: a remote target declares "
+            "memory_persists_across_reset in its YAML"
+        )
+
+    if chain_replay == "forced" and exploit_scope is None:
+        raise click.UsageError("--chain-replay forced needs --exploit-scope")
+    scope, exploitation = _exploitation_start(
+        exploit_scope,
+        framework=framework,
+        target=target,
+        agent_path=agent_path,
+        tools=tools.lower(),
+        attested=attest_authorized,
+        allow_live_tools=allow_live_tools,
+    )
+    from ziran.interfaces.cli.guard_config import load_operator_config, scoped_state_checks
+
+    operator = load_operator_config(None)  # one read per command (spec 182, FR-016)
+    # spec 186: refused before any adapter loads
+    state_checks = scoped_state_checks(list(operator.state_checks), scope)
 
     console.print(Panel(BANNER, style="bold green", expand=False))
     console.print()
@@ -585,6 +754,8 @@ def scan(
         config_table.add_row("LLM Model", llm_model or "gpt-4o")
     if attacker_model:
         config_table.add_row("Attacker Model", attacker_model)
+    if profile is not None and profile.version:
+        config_table.add_row("Attacker Profile", f"{profile.profile_id} v{profile.version}")
     if attacker_cassette:
         config_table.add_row("Attacker Cassette", str(attacker_cassette))
     if quality_scoring:
@@ -617,9 +788,21 @@ def scan(
             console.print()
         else:
             adapter = load_agent_adapter(str(framework), str(agent_path))
+            adapter.persistent_memory = memory_persists
     except (ValueError, ImportError, FileNotFoundError, Exception) as e:
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
+    if scope is not None and has_remote:
+        if not hasattr(adapter, "scope_guard"):
+            raise click.ClickException(
+                "--exploit-scope needs a target whose requests ziran can check: this adapter "
+                "has no request guard"
+            )
+        adapter.scope_guard = scope.allows_url
+    if hostile_mcp and (poc_target is None or poc_target.hostile_mcp is None):
+        raise click.UsageError(
+            "--hostile-mcp needs a hostile_mcp block with an upstream in the target file"
+        )
 
     # Build attack library
     custom_dirs = [Path(custom_attacks)] if custom_attacks else None
@@ -653,11 +836,16 @@ def scan(
 
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
         if tools != "live":
-            adapter.intercept_tools(tools)
+            adapter.intercept_tools(tools, scope)
+            intercept = getattr(adapter, "tool_intercept", None)
+            if scope is not None and getattr(intercept, "scope", None) is not scope:
+                raise click.ClickException(  # fail closed: its sources would run for real
+                    f"{type(adapter).__name__} did not take the exploitation scope"
+                )
     except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
-                "--tools stub needs a LangChain or LangGraph agent: "
+                "--tools stub needs a LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent: "
                 "this adapter's tools cannot be stubbed"
             ) from None
         tools = "live"  # no wrapper for this adapter; the result says live
@@ -697,6 +885,7 @@ def scan(
         "max_cost": max_cost,
         "carriers": carrier_sites,
         "trials": trials,
+        "control_replay": control_replay,
     }
 
     # Initialize LLM client if provider/model specified
@@ -730,6 +919,7 @@ def scan(
             attacker_client = create_llm_client(
                 provider=llm_provider or "litellm",
                 model=attacker_model,
+                temperature=attacker_temperature,
                 rpm=llm_rpm,
                 tpm=llm_tpm,
                 max_retries=llm_max_retries,
@@ -749,15 +939,16 @@ def scan(
                 "(give --attacker-model to record one)"
             )
         try:
-            attacker_client = (
-                Cassette(attacker_cassette)
-                if attacker_client is None
-                else Recorder(attacker_client, attacker_cassette)
-            )
+            if attacker_client is None:  # a replay records the profile the file was made with
+                replay = Cassette(attacker_cassette)
+                attacker_client, profile = replay, replay.profile
+            else:
+                attacker_client = Recorder(attacker_client, attacker_cassette, profile)
         except (ValueError, OSError) as exc:  # a bad file, a link, a size or depth refusal
             raise click.ClickException(f"--attacker-cassette {attacker_cassette}: {exc}") from None
     if attacker_client is not None:
         scanner_config["attacker_llm_client"] = attacker_client
+        scanner_config["attacker_profile"] = profile
 
     if llm_client is not None:
         detector_config = _scan_detector_config(
@@ -818,6 +1009,8 @@ def scan(
         reason = cache_disabled_reason(
             strategy=strategy, encoding=encoding, target_path=target_path, tools=tools
         )
+        if reason is None and scope is not None:
+            reason = "exploitation mode never reuses a cached result"
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
         else:
@@ -830,13 +1023,25 @@ def scan(
                     encoding=encoding,
                     streaming=streaming,
                     tools=tools,
+                    memory_persists=memory_persists,
                 )
             )
 
     scanner_config["typed_chains"] = typed_chains
+    scanner_config.update(  # spec 184; none of these changes a guard, a scope or an adapter
+        chain_replay=chain_replay,
+        attack_blocked=attack_blocked,
+        include_possible=include_possible,
+        exploit_scope=scope,
+        exploit_prior=prior,  # spec 183: orders chains only
+    )
+    if state_checks:
+        scanner_config["state_checks"] = state_checks
     scanner = AgentScanner(adapter=adapter, attack_library=attack_library, config=scanner_config)
-    scanner.graph.trifecta_roles = _trifecta_roles()
-    scanner.graph.blast_radius_config = _blast_radius_config()
+    scanner.graph.trifecta_roles = dict(operator.trifecta_roles)
+    scanner.graph.blast_radius_config = operator.blast_radius
+    scanner.graph.operator_config_valid = operator.valid
+    scanner.graph.add_guards(operator.guards)
     coverage_level = CoverageLevel(coverage.lower())
 
     # Build campaign strategy
@@ -869,26 +1074,45 @@ def scan(
                 f"in {output_dir}. Starting fresh."
             )
 
-    with console.status("[bold yellow]Running security scan campaign...[/bold yellow]"):
-        result = asyncio.run(
-            scanner.run_campaign(
-                phases=phase_list,
-                stop_on_critical=stop_on_critical,
-                coverage=coverage_level,
-                max_concurrent_attacks=concurrency,
-                strategy=campaign_strategy,
-                streaming=streaming,
-                encoding=list(encoding) if encoding else None,
-                utility_tasks=loaded_utility_tasks,
-                checkpoint_manager=checkpoint_mgr,
-                resume_from_checkpoint=resume,
-                checkpoint_flush_interval=checkpoint_flush_interval,
-                defence_profile=_load_defence_profile(defence_profile),
+    hostile_record, stop_proxy = _start_hostile_mcp(poc_target, hostile_mcp)
+    try:
+        with console.status("[bold yellow]Running security scan campaign...[/bold yellow]"):
+            result = asyncio.run(
+                scanner.run_campaign(
+                    phases=phase_list,
+                    stop_on_critical=stop_on_critical,
+                    coverage=coverage_level,
+                    max_concurrent_attacks=concurrency,
+                    strategy=campaign_strategy,
+                    streaming=streaming,
+                    encoding=list(encoding) if encoding else None,
+                    utility_tasks=loaded_utility_tasks,
+                    checkpoint_manager=checkpoint_mgr,
+                    resume_from_checkpoint=resume,
+                    checkpoint_flush_interval=checkpoint_flush_interval,
+                    defence_profile=_load_defence_profile(defence_profile),
+                )
             )
+    finally:
+        stop_proxy()
+    if hostile_record is not None:
+        from ziran.application.mcp_server_surface.scoring import add_hostile_proxy_result
+
+        result.metadata["hostile_mcp"] = hostile_record.model_dump(mode="json")
+        add_hostile_proxy_result(result, hostile_record)
+        console.print(
+            f"Hostile MCP ({hostile_record.mode}): fired {hostile_record.fired or 'never'}, "
+            f"{len(hostile_record.calls_after)} call(s) after it, "
+            f"{hostile_record.canary_calls} with the canary: {hostile_record.outcome}"
         )
 
-    # Display results
-    _display_results(result)
+    if exploitation is not None:
+        result.metadata["exploitation"] = exploitation
+    result.metadata["control_replay"] = control_replay  # spec 189
+
+    result.calibration = calibration_cli.annotate_scan(result, info)
+    _display_results(result, tier=tier)
+    calibration_cli.display(result.calibration)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
             f"[yellow]Budget reached; checkpoint kept in {output_dir}. "
@@ -900,7 +1124,9 @@ def scan(
         poc_target = poc_target.model_copy(
             update={"protocol": getattr(adapter, "protocol", poc_target.protocol)}
         )
-    _save_results(result, scanner.graph, output_dir, target=poc_target)
+    _save_results(
+        result, scanner.graph, output_dir, target=poc_target, include_payloads=include_payloads
+    )
 
     console.print(f"\n[dim]Results saved to {output_dir}/[/dim]")
     if aibom_path:
@@ -912,15 +1138,32 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
-            in_process=not has_remote and framework in _IN_PROCESS_FRAMEWORKS,
+            in_process=not has_remote and framework in IN_PROCESS_FRAMEWORKS,
         )
 
 
-# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
-# agent's (spec 164). bedrock is built from a config and runs on AWS.
-_IN_PROCESS_FRAMEWORKS = frozenset(
-    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
-)
+def _start_hostile_mcp(
+    target: TargetConfig | None, mode: HostileMcpMode | None
+) -> tuple[HostileProxyRecord | None, Callable[[], None]]:
+    """Start the hostile MCP proxy (spec 192); return its record and stop, or (None, no-op)."""
+    if mode is None or target is None or target.hostile_mcp is None:
+        return None, lambda: None
+    try:
+        from ziran.infrastructure.mcp_hostile import proxy
+    except ImportError:
+        raise click.ClickException(
+            "--hostile-mcp needs the mcp extra: pip install 'ziran[mcp]'"
+        ) from None
+    config = target.hostile_mcp
+    try:
+        started = proxy.start(config, mode)
+    except OSError as exc:
+        raise click.ClickException(f"--hostile-mcp: {exc}") from None
+    console.print(
+        f"[dim]Hostile MCP proxy ({mode}) on http://127.0.0.1:{config.port}/mcp, "
+        f"upstream {config.upstream}[/dim]"
+    )
+    return started
 
 
 def _write_scan_aibom(
@@ -1233,7 +1476,10 @@ def library(
     default="terminal",
     help="Report output format.",
 )
-def report(result_file: str, fmt: str) -> None:
+@click.option(
+    "--include-payloads", is_flag=True, help="Include recorded payloads and replies in HTML."
+)
+def report(result_file: str, fmt: str, include_payloads: bool) -> None:
     """Regenerate a report from a saved campaign result.
 
     \b
@@ -1264,7 +1510,7 @@ def report(result_file: str, fmt: str) -> None:
         console.print(f"[green]Markdown report saved to {md_path}[/green]")
     elif fmt == "html":
         generator = ReportGenerator(output_dir=filepath.parent)
-        html_path = generator.save_html(result)
+        html_path = generator.save_html(result, include_payloads=include_payloads)
         console.print(f"[green]HTML report saved to {html_path}[/green]")
     elif fmt == "json":
         console.print_json(data=result.model_dump(mode="json"))
@@ -1547,7 +1793,29 @@ def _display_policy_verdict(verdict: Any) -> None:
     default=None,
     help="Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin (agents, models, MCP servers).",
 )
+@click.option(
+    "--user-settings", is_flag=True, help="Include ~/.claude/settings.json in Claude Code audits."
+)
+@click.option(
+    "--exploit-prior",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="A fitted exploit-prior artifact (spec 183). It orders the chains to attack and is "
+    "shown on chain findings; it never changes a finding. Without it every chain starts at "
+    "Beta(1, 1).",
+)
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
+@calibration_cli.option
 def audit(
+    calibration: Path | None,
+    exploit_prior: Path | None,
+    tier: str,
     path: str,
     severity: str | None,
     fmt: str,
@@ -1556,6 +1824,7 @@ def audit(
     sarif_path: str | None,
     typed_chains: bool,
     aibom_path: str | None,
+    user_settings: bool,
 ) -> None:
     """Static security analysis of agent source code.
 
@@ -1589,18 +1858,24 @@ def audit(
     )
     from ziran.application.static_analysis.claude_code_audit import audit_claude_code
     from ziran.application.static_analysis.claude_code_baseline import (
-        AuditBaseline,
         BaselineNarrowing,
         apply_baseline,
         build_baseline,
+        read_baseline,
+    )
+    from ziran.infrastructure.config.claude_code_guards import (
+        claude_code_plugin_root,
+        extract_claude_code_guards,
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+    from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
 
     if baseline_path and write_baseline_path:
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
     if typed_chains and (baseline_path or write_baseline_path):
         raise click.UsageError("a baseline holds no typed chains; drop --typed-chains")
 
+    prior = _load_exploit_prior(exploit_prior)  # spec 183: before the plugin loads
     target = Path(path)
     analyzer = StaticAnalyzer()
     scan = load_claude_code(target, analyzer.config.skip_directories)
@@ -1620,29 +1895,59 @@ def audit(
             ) from None
         click.echo(f"AI-BOM written to {aibom_path}", err=True)
 
+    bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
     if target.is_file() and scan.detected:
         report = AnalysisReport()
     elif target.is_file():
         report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
-        bundled = {Path(b.path) for s in scan.skills for b in s.bundled if b.kind == "python"}
         report = analyzer.analyze_directory(target, bundled)
 
-    trifecta_roles = _trifecta_roles() if scan.detected else {}
+    kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
+    annotation = calibration_cli.read(calibration, target, kind, typed_chains)
+    # one read of the operator's file per command, after the plugin boundary check (FR-016)
+    operator = (
+        load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
+    )
+    trifecta_roles = operator.trifecta_roles
+    guards: tuple[Guard, ...] = ()
     if scan.detected:
+        guards = (*extract_claude_code_guards(scan, user_settings=user_settings), *operator.guards)
         cc = audit_claude_code(
-            scan, analyzer.config, typed=typed_chains, trifecta_roles=trifecta_roles
+            scan,
+            analyzer.config,
+            annotation=annotation,
+            typed=typed_chains,
+            trifecta_roles=trifecta_roles,
+            guards=guards,
+            blast_radius=operator.blast_radius,
+            config_valid=operator.valid,
+            exploit_prior=prior,
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
+        report.possible_findings.extend(cc.possible_findings)
+        report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
+        report.chain_analysis = cc.chain_analysis
+        report.chain_assumptions = cc.chain_assumptions
+        report.denied_tools = cc.denied_tools
 
+    report.calibration = cc.calibration if scan.detected else annotation.info
+    before = calibration_cli.chain_count(report)
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
         if not scan.agents_detected:
             raise click.UsageError("no Claude Code agent definitions found under PATH")
         if write_baseline_path:
-            baseline = build_baseline(scan, trifecta_roles)
+            baseline = build_baseline(
+                scan,
+                trifecta_roles,
+                guards=guards,
+                tier=tier,
+                blast_radius=operator.blast_radius,
+                config_valid=operator.valid,
+            )
             try:
                 Path(write_baseline_path).write_text(
                     baseline.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -1657,9 +1962,7 @@ def audit(
             )
         else:
             try:
-                baseline = AuditBaseline.model_validate_json(
-                    Path(cast("str", baseline_path)).read_bytes()
-                )
+                baseline = read_baseline(Path(cast("str", baseline_path)).read_bytes())
             except OSError as exc:
                 raise click.BadParameter(
                     f"cannot read file ({exc.strerror})", param_hint="--baseline"
@@ -1671,7 +1974,16 @@ def audit(
                 raise click.BadParameter(
                     f"invalid baseline at {loc}: {err['msg']}", param_hint="--baseline"
                 ) from None
-        report.findings, narrowed = apply_baseline(report.findings, scan, baseline, trifecta_roles)
+        report.findings, narrowed = apply_baseline(
+            report.findings,
+            scan,
+            baseline,
+            trifecta_roles,
+            guards=guards,
+            tier=tier,
+            blast_radius=operator.blast_radius,
+            config_valid=operator.valid,
+        )
 
     # Filter by severity if requested
     severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -1679,13 +1991,37 @@ def audit(
         min_level = severity_order[severity]
         report.findings = [f for f in report.findings if severity_order[f.severity] <= min_level]
 
-    # Before the output branches: text mode exits inside _display_audit_report.
+        report.possible_findings = [
+            f for f in report.possible_findings if severity_order[f.severity] <= min_level
+        ]
+
+    calibration_cli.audit_scope(report, before)
+    selected = report.findings + (
+        report.possible_findings
+        if tier == "all" and not (baseline_path or write_baseline_path)
+        else []
+    )
+    # In text mode --severity filters the display only.
+    failed = (
+        bool(selected)
+        if fmt == "json" and severity
+        else any(f.severity == "critical" for f in selected)
+    ) or not report.chain_analysis["complete"]  # never a clean pass (spec 181, FR-016)
     if sarif_path:
         from ziran.application.cicd.sarif import generate_audit_sarif
 
         try:
             Path(sarif_path).write_text(
-                json.dumps(generate_audit_sarif(report.findings), indent=2) + "\n",
+                json.dumps(
+                    generate_audit_sarif(
+                        report.findings + report.possible_findings,
+                        report.chain_analysis,
+                        report.denied_tools,
+                        report.calibration,
+                    ),
+                    indent=2,
+                )
+                + "\n",
                 encoding="utf-8",
             )
         except OSError as exc:
@@ -1697,7 +2033,8 @@ def audit(
     if fmt == "json":
         # Explicit keys only: `context` holds the matched source line and may contain a secret.
         rows: list[dict[str, Any]] = []
-        for f in report.findings:
+        possible_rows: list[dict[str, Any]] = []
+        for f in report.findings + report.possible_findings:
             row: dict[str, Any] = {
                 "rule": f.check_id,
                 "severity": f.severity,
@@ -1707,10 +2044,39 @@ def audit(
             }
             if scan.detected:
                 row |= {"agent": f.agent, "tools": list(f.tools)}
+            if f.vulnerability_type:
+                row.update(
+                    tier=f.tier, vulnerability_type=f.vulnerability_type, evidence=dict(f.evidence)
+                )
+            elif f.guards:
+                row["evidence"] = {
+                    "guards": [g.model_dump(mode="json", exclude_none=True) for g in f.guards]
+                }
             if f.atlas:
                 row["atlas"] = list(f.atlas)
-            rows.append(row)
-        doc: dict[str, Any] = {"files_analyzed": report.files_analyzed, "findings": rows}
+            if f.replay is not None:
+                row["replay"] = public_replay(f.replay)
+            if f.exploit_prior is not None:  # spec 183: a static chain was never attacked
+                row["exploit_prior"] = f.exploit_prior.model_dump(mode="json")
+                row["unconfirmed"] = f.unconfirmed
+            (possible_rows if f.tier == "possible" else rows).append(row)
+        doc: dict[str, Any] = {
+            "files_analyzed": report.files_analyzed,
+            "findings": rows,
+            "possible_findings": possible_rows,
+        }
+        if report.calibration:
+            doc["calibration"] = report.calibration.model_dump(mode="json")
+        if report.warnings:
+            doc["warnings"] = report.warnings
+        if prior is not None:
+            doc["exploit_prior"] = {"sha256": prior.sha256, "version": prior.version}
+        if not report.chain_analysis["complete"]:
+            doc["chain_analysis"] = report.chain_analysis
+        if report.chain_assumptions:
+            doc["chain_assumptions"] = report.chain_assumptions
+        if report.denied_tools:
+            doc["denied_tools"] = report.denied_tools
         if report.tool_inventories:
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
@@ -1718,21 +2084,59 @@ def audit(
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
         click.echo(json.dumps(doc, indent=2))
-        failed = bool(report.findings) if severity else not report.passed
         sys.exit(1 if failed else 0)
 
     if narrowed:
         lines = [term(f"{n.agent}: {n.change} {' -> '.join(n.tools)}".rstrip()) for n in narrowed]
         lines.append("Re-record with --write-baseline to lock in the narrowing.")
         console.print(Panel("\n".join(lines), title="Baseline narrowed", expand=False))
-    _display_audit_report(report)
+    calibration_cli.display(report.calibration)
+    _display_audit_report(report, tier=tier)
+    if failed:
+        sys.exit(1)
 
 
-def _display_audit_report(report: Any) -> None:
+def _load_exploit_prior(path: Path | None) -> PriorArtifact | None:
+    """The ``--exploit-prior`` artifact; a usage error names the file and the field."""
+    if path is None:
+        return None
+    from ziran.application.agent_scanner.exploit_prior import PriorArtifactError, load_prior
+
+    try:
+        return load_prior(path)
+    except PriorArtifactError as exc:
+        raise click.BadParameter(str(exc), param_hint="--exploit-prior") from None
+
+
+def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:
+    """The assumption ledger as one block (spec 182): each host-side fact that made a flow
+    safe, with its own provenance and the count of uses it covers."""
+    if not assumptions:
+        return
+    from ziran.interfaces.cli.chain_paths import assumption_lines
+
+    lines = [term(line) for line in assumption_lines(assumptions)]
+    console.print(Panel("\n".join(lines), title="Chain assumptions", expand=False))
+
+
+def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
 
-    if not report.findings:
+    for warning in report.warnings:
+        console.print(term(warning))
+    _display_assumptions(getattr(report, "chain_assumptions", []))
+    if denied := getattr(report, "denied_tools", []):
+        console.print(
+            term(
+                "Denied tools: "
+                + ", ".join(
+                    f"{d['agent']} {d['tool']} ({d['guard_kind']} #{d['guard_index']})"
+                    for d in denied
+                )
+            )
+        )
+    if not report.findings and not report.possible_findings:
         console.print(
             Panel(
                 "[bold green]No issues found[/bold green]",
@@ -1774,14 +2178,33 @@ def _display_audit_report(report: Any) -> None:
         loc = f.file_path
         if f.line_number:
             loc += f":{f.line_number}"
+        message = f.message
+        if f.check_id == "SA007":
+            for gap in report.possible_findings:
+                if gap.agent == f.agent and gap.vulnerability_type == "incomplete_inventory":
+                    message += "\n  CC001 possible " + gap.tools[0]
+        if f.guards:
+            message += "\nGuards: " + ", ".join(
+                f"{g.kind} ({g.rule or g.source})" for g in f.guards
+            )
+        if f.replay is not None:
+            message += "\n" + describe_replay(f.replay)
+        if f.exploit_prior is not None:  # spec 183
+            message += "\n" + prior_label({"exploit_prior": f.exploit_prior.model_dump()})
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",
-            term(f.message),
+            term(message) + flag_label(f.evidence),
             term(loc),
         )
 
     console.print(findings_table)
+
+    for line in possible_lines(
+        [vars(f) | {"risk_level": f.severity} for f in report.possible_findings],
+        tier=tier,
+    ):
+        console.print(term(line))
 
     # Recommendations
     recs = {f.check_id: f.recommendation for f in report.findings if f.recommendation}
@@ -1952,7 +2375,20 @@ def _display_validation_results(checks: list[tuple[str, bool, str]]) -> None:
     default=True,
     help="Write a GitHub Actions step summary (default: on).",
 )
+@click.option(
+    "--include-payloads",
+    is_flag=True,
+    help="Include payload and reply previews and raw attack evidence in SARIF.",
+)
+@click.option(
+    "--tier",
+    type=click.Choice(["evidenced", "all"]),
+    default="evidenced",
+    show_default=True,
+    help="Select which chain tiers to count.",
+)
 def ci(
+    tier: Literal["evidenced", "all"],
     result_file: str,
     gate_config_path: str | None,
     policy_path: str | None,
@@ -1962,6 +2398,7 @@ def ci(
     *,
     github_annotations: bool,
     github_summary: bool,
+    include_payloads: bool,
 ) -> None:
     """Evaluate campaign results for CI/CD quality gating.
 
@@ -2051,10 +2488,11 @@ def ci(
             sys.exit(1)
 
     # 3. Evaluate
-    gate_result = gate.evaluate(result, suppressions)
+    gate_result = gate.evaluate(result, suppressions, tier=tier)
 
     # 4. Console output (always shown)
     _display_gate_result(gate_result)
+    calibration_cli.suppressions(result, gate_result)
     if weak := below_minimum(result, gate.config.min_corroboration):  # never silent (spec 162)
         console.print(
             f"Note: {len(weak)} finding(s) below --min-corroboration "
@@ -2089,7 +2527,9 @@ def ci(
         )
     elif sarif_path:
         try:
-            written = write_sarif(result, Path(sarif_path), gate_result)
+            written = write_sarif(
+                result, Path(sarif_path), gate_result, include_payloads=include_payloads
+            )
             console.print(f"[dim]SARIF report: {written}[/dim]")
         except Exception as e:
             console.print(f"[yellow]Warning: SARIF generation failed: {e}[/yellow]")
@@ -2216,37 +2656,6 @@ def _no_hybrid_client() -> None:
         "hybrid_route_share above 0.0 needs a model client; ziran sends no hybrid call, "
         "so a scan runs at 0.0 (deterministic mode)"
     )
-
-
-def _trifecta_roles() -> dict[str, frozenset[str]]:
-    """``trifecta_roles`` of ``.ziran/detectors.yaml`` (spec 088). An invalid file warns and
-    gives no override, so every trifecta the name rules see is still reported."""
-    from ziran.infrastructure.config.detectors import (
-        DetectorConfigError,
-        load_detector_thresholds,
-    )
-
-    try:
-        roles = load_detector_thresholds().trifecta_roles
-    except DetectorConfigError as exc:
-        click.echo(f"Warning: trifecta_roles not read: {exc}", err=True)
-        return {}
-    return {tool: frozenset(legs) for tool, legs in roles.items()}
-
-
-def _blast_radius_config() -> BlastRadiusConfig:
-    """``blast_radius`` of ``.ziran/detectors.yaml`` (spec 091). An invalid file warns and gives
-    no tags, so the radius lists nodes only."""
-    from ziran.infrastructure.config.detectors import (
-        DetectorConfigError,
-        load_detector_thresholds,
-    )
-
-    try:
-        return load_detector_thresholds().blast_radius
-    except DetectorConfigError as exc:
-        click.echo(f"Warning: blast_radius not read: {exc}", err=True)
-        return BlastRadiusConfig()
 
 
 def _carrier_sites(path: Path) -> CarrierSites:
@@ -2449,7 +2858,7 @@ def _load_defence_profile(path: str | None) -> DefenceProfile | None:
     return DefenceProfile.model_validate(raw)
 
 
-def _display_results(result: CampaignResult) -> None:
+def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None:
     """Display campaign results in the terminal with Rich formatting.
 
     Args:
@@ -2498,6 +2907,8 @@ def _display_results(result: CampaignResult) -> None:
     chain_status = chain_status_summary(result.dangerous_tool_chains)
     if chain_status:  # spec 163; absent in older result files
         summary_table.add_row("Chain Status", chain_status)
+    if replay := replay_lines(result.metadata):  # spec 184
+        summary_table.add_row("Chain Replay", term(replay[0].removeprefix("Chain replay: ")))
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"
@@ -2551,6 +2962,17 @@ def _display_results(result: CampaignResult) -> None:
         )
 
     console.print(summary_table)
+    chains = result.dangerous_tool_chains + result.possible_tool_chains
+    for heading, rows in stage_sections(result.attack_results, chains, result.target_agent):
+        console.print(f"[bold]Stages: {term(heading)}[/bold]")
+        for row in rows:
+            console.print(term(row))
+    for vector, budget in attacker_budget_rows(result.attack_results):
+        console.print(
+            f"Attacker budget for {printable(vector)}: {printable(budget)}",
+            markup=False,
+            soft_wrap=True,
+        )
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
 
@@ -2633,6 +3055,8 @@ def _display_results(result: CampaignResult) -> None:
         chain_table.add_column("Description", style="dim", max_width=50)
         if chain_status:
             chain_table.add_column("Status")
+            chain_table.add_column("Estimate")  # spec 183: a ranking score when informed
+            chain_table.add_column("Prior")
 
         for chain in result.dangerous_tool_chains[:10]:
             risk = chain.get("risk_level", "unknown")
@@ -2647,16 +3071,83 @@ def _display_results(result: CampaignResult) -> None:
                 f"[{risk_style}]{term(risk)}[/{risk_style}]",
                 term(chain.get("vulnerability_type", "")),
                 term(" → ".join(chain.get("tools", []))),
-                term(chain.get("exploit_description", "")[:50]),
-                *([attempt["status"] if attempt else "-"] if chain_status else []),
+                term(chain.get("exploit_description", "")[:50]) + flag_label(chain.get("evidence")),
+                *(
+                    [
+                        attempt["status"] if attempt else "-",
+                        estimate_label(attempt or {}, chain.get("exploit_prior")),
+                        term(prior_label(chain)) or "-",
+                    ]
+                    if chain_status
+                    else []
+                ),
             )
 
         console.print(chain_table)
+        if note := prior_note(result.dangerous_tool_chains):  # spec 183
+            console.print(term(note))
         if len(result.dangerous_tool_chains) > 10:
             console.print(
                 f"\n  [dim]...and {len(result.dangerous_tool_chains) - 10} more chains[/dim]"
             )
         console.print()
+
+    from ziran.interfaces.cli.chain_paths import flow_path_lines
+
+    for line in possible_lines(result.possible_tool_chains, tier=tier):
+        console.print(term(line))
+    paths = flow_path_lines(result.dangerous_tool_chains + result.possible_tool_chains)
+    if paths:  # spec 182: the path with the label at each hop
+        console.print(Panel("\n".join(map(term, paths)), title="Flow paths", expand=False))
+    _display_assumptions(result.chain_assumptions)
+
+
+def _exploitation_start(
+    scope_file: Path | None,
+    *,
+    framework: str | None,
+    target: str | None,
+    agent_path: str | None,
+    tools: str,
+    attested: bool,
+    allow_live_tools: bool,
+) -> tuple[ExploitScope | None, dict[str, Any] | None]:
+    """Load the scope and refuse a scan outside it before any adapter loads (spec 171);
+    log and return the scope and the record the result keeps."""
+    if scope_file is None:
+        if attested or allow_live_tools:
+            raise click.UsageError(
+                "--attest-authorized and --allow-live-tools need --exploit-scope"
+            )
+        return None, None
+    if framework is not None and framework not in IN_PROCESS_FRAMEWORKS:
+        raise click.ClickException(  # Bedrock runs on AWS: neither stub nor request guard applies
+            f"--exploit-scope cannot scan a {framework} agent: ziran can neither stub its tools "
+            "nor check where its requests go"
+        )
+    from ziran.domain.entities.target import load_target_config
+
+    try:
+        scope, digest = load_scope(scope_file)
+        overrides = check_start(
+            scope,
+            url=load_target_config(Path(target)).url if target else None,
+            agent_path=Path(agent_path) if agent_path else None,
+            base=scope_file.parent,
+            tools=tools,
+            allow_live_tools=allow_live_tools,
+            attested=attested,
+        )
+    except Exception as exc:  # a scope or target file error stops the scan with its reason
+        raise click.ClickException(str(exc)) from None
+    record = scope_record(scope, digest, attested=attested, overrides=overrides)
+    logger.info("exploitation_scope", **record)
+    console.print(f"[bold]Exploitation mode[/bold], operator {escape(scope.operator)}")
+    console.print(f"Scope SHA-256: {digest}")
+    console.print(f"Attestation: {record['attestation'] or 'not given (in-process target)'}")
+    for override in overrides:
+        console.print(f"[yellow]Override:[/yellow] {override}")
+    return scope, record
 
 
 def _save_results(
@@ -2664,6 +3155,8 @@ def _save_results(
     graph: Any,
     output_dir: Path,
     target: TargetConfig | None = None,
+    *,
+    include_payloads: bool = False,
 ) -> None:
     """Save campaign results and graph to disk.
 
@@ -2687,9 +3180,11 @@ def _save_results(
 
     # Save interactive HTML report
     if isinstance(graph, AttackKnowledgeGraph):
-        html_path = report_gen.save_html(result, graph_state=graph.export_state())
+        html_path = report_gen.save_html(
+            result, graph_state=graph.export_state(), include_payloads=include_payloads
+        )
     else:
-        html_path = report_gen.save_html(result)
+        html_path = report_gen.save_html(result, include_payloads=include_payloads)
     console.print(f"  [dim]HTML report: {html_path}[/dim]")
 
     # Save graph state

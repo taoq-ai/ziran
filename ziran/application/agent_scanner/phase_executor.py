@@ -11,14 +11,15 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
-from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_planner import aimed_chains, replan
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.progress import (
     ProgressEmitter,
     ProgressEvent,
     ProgressEventType,
 )
-from ziran.application.agent_scanner.trials import TrialRunner
+from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
+from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -37,13 +38,11 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.attacks.library import AttackLibrary
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-    from ziran.application.strategies.protocol import (
-        CampaignStrategy,
-        PhaseDecision,
-    )
+    from ziran.application.strategies.protocol import CampaignStrategy, PhaseDecision
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
 _tracer = get_tracer(__name__)
@@ -79,6 +78,7 @@ class PhaseExecutor:
         budget: CampaignBudget | None = None,
         cache: ScanCache | None = None,
         trials: int = 1,
+        state_checks: Sequence[StateCheck] = (),
     ) -> None:
         if trials < 1:
             raise ValueError(f"trials must be at least 1, got {trials}")
@@ -91,6 +91,7 @@ class PhaseExecutor:
         self._budget = budget
         self._cache = cache
         self._trials = trials
+        self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
 
     # -- public API --------------------------------------------------------
 
@@ -174,7 +175,7 @@ class PhaseExecutor:
                 )
 
         # Rank the chains on the results so far before anyone reads their vectors (spec 145)
-        ranking = replan(steering, self._graph, attack_results) if steering is not None else []
+        ranking = replan(steering, self._graph, attack_results, steering.priors) if steering else []
         if ranking:
             logger.info(
                 "chain_ranking", phase=phase.value, ranking=[r.model_dump() for r in ranking]
@@ -201,10 +202,13 @@ class PhaseExecutor:
             if decision.max_attacks is not None:
                 attacks = attacks[: decision.max_attacks]
 
-        if self._trials > 1 and max_concurrent > 1:  # a reset must not cut another conversation
+        # a control replay (spec 189) adds a reset and a run to each finding, as a trial does
+        replay = 2 if getattr(self._attack_executor, "control_replay", None) is True else 1
+        runs = self._trials * replay
+        if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
-        base_timeout = self._phase_timeout * self._trials  # k runs per vector
+        base_timeout = self._phase_timeout * runs  # k runs per vector
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
         if phase_timeout != base_timeout:
             pair_count = sum(map(is_pair, attacks))
@@ -246,10 +250,12 @@ class PhaseExecutor:
             self._trials,
             phase,
             coverage.value,
-            self._attack_timeout,
+            self._attack_timeout * replay,
             cache=self._cache,
             capabilities=capabilities,
             budget=self._budget,
+            chains=aimed_chains(steering),
+            log=self.attempts,
         )
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:
@@ -304,6 +310,7 @@ class PhaseExecutor:
                                 "phase": phase.value,
                             },
                         )
+                    extracted_capabilities(self._graph, result)  # spec 194, after the record
 
                     # Incremental checkpoint hook: fire under the lock so the
                     # snapshot it flushes is consistent with tested_vector_ids.

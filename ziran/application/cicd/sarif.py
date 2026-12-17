@@ -19,8 +19,13 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from ziran import __version__
+from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
+from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
+from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT002
 from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
@@ -30,19 +35,28 @@ from ziran.domain.entities.attack import (
     OWASP_LLM_DESCRIPTIONS,
     OwaspLlmCategory,
 )
-from ziran.domain.entities.capability import BlastRadius
+from ziran.domain.entities.capability import BlastRadius, chain_scope
 from ziran.domain.entities.compliance import checked_ids
+from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, overrides
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
     WARNINGS_METADATA_KEY,
     CampaignResult,
 )
+from ziran.domain.entities.stage import (
+    STAGES,
+    AttemptRecord,
+    ChainMeasure,
+    StageOutcome,
+    StageTable,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from ziran.application.static_analysis.analyzer import StaticFinding
+    from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.ci import GateResult
 
 _SEVERITY_TO_SARIF: dict[str, str] = {
@@ -69,13 +83,16 @@ _TRIFECTA_RULES: dict[str, str] = {TRIFECTA: LT001, DELEGATED_TYPE: LT002}
 _REVIEW_LEVEL = "note"
 
 
-def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> dict[str, Any]:
+def generate_sarif(
+    result: CampaignResult, gate: GateResult | None = None, *, include_payloads: bool = False
+) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document from a campaign result.
 
     Args:
         result: The campaign result to convert.
         gate: Optional gate outcome; its suppressed attack results are marked
             with an external SARIF ``suppressions`` entry.
+        include_payloads: Include prompt and response previews and raw attack evidence.
 
     Returns:
         A dictionary conforming to the SARIF v2.1.0 JSON schema,
@@ -108,7 +125,7 @@ def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> di
             rules.append(rule)
 
         # Add result
-        sarif_result = _build_result(ar, vector_id, severity)
+        sarif_result = _build_result(ar, vector_id, severity, include_payloads=include_payloads)
         if goal := goal_rows([ar]):  # spec 130: also in the run's goals list, which ci reads
             sarif_result["properties"]["goal"] = {
                 "type": ar.get("goal_type"),
@@ -125,12 +142,18 @@ def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> di
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
         if i in suppressed:
             sarif_result["suppressions"] = [{"kind": "external", "justification": suppressed[i]}]
+        sarif_result["properties"] |= safe_stage_projection(ar)  # spec 186
         listed[i] = len(results)
         results.append(sarif_result)
+    tables = {  # spec 186: a vector with no listed result keeps its table, per phase
+        f"{ar.get('vector_id')}@{(ar.get('evidence') or {}).get('phase')}": projection
+        for i, ar in enumerate(result.attack_results)
+        if i not in listed and (projection := safe_stage_projection(ar))
+    }
 
     suppressed_chains = gate.suppressed_chains() if gate else {}
     chain_rules: dict[str, dict[str, Any]] = {}
-    for i, chain in enumerate(result.dangerous_tool_chains):
+    for i, chain in enumerate(result.dangerous_tool_chains + result.possible_tool_chains):
         tools = chain.get("tools") or []
         radius = result.blast_radius.get(str(tools[-1])) if tools else None
         chain_result = _chain_result(chain, chain_rules, radius)
@@ -141,7 +164,70 @@ def generate_sarif(result: CampaignResult, gate: GateResult | None = None) -> di
         results.append(chain_result)
     rules.extend(chain_rules.values())
 
-    return _sarif_document(rules, results, {"ziran": _gate_inputs(result, listed)})
+    properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
+    if result.calibration:
+        properties["calibration"] = result.calibration.model_dump(mode="json")
+    if record := result.metadata.get("exploitation"):  # spec 171
+        properties["exploitation"] = record | {
+            "overrides": overrides(record, include_payloads=include_payloads),
+            "disclosure": [url for _, url in DISCLOSURE_LINKS],
+        }
+    budgets = [
+        {"vector_id": ar.get("vector_id"), "attacker_budgets": ar["attacker_budgets"]}
+        for ar in result.attack_results
+        if ar.get("attacker_budgets")
+    ]
+    if budgets:
+        properties["attacker_budgets"] = budgets
+    if tables:
+        properties["stage_tables"] = tables
+    return _sarif_document(rules, results, properties)
+
+
+_SHOWN = ("submission", "by", *STAGES, "basis", "event", "sink_match", "attempted_action")
+_ATTEMPT = (
+    "attempt_id",
+    "seq",
+    "trial",
+    "branch",
+    "queries",
+    "fresh_session",
+    "replayed",
+    "oracle",
+    "oracle_reason",
+    "conflict",
+)
+
+
+def safe_stage_projection(ar: Mapping[str, Any]) -> dict[str, Any]:
+    """The shareable part of a result's stages (spec 186): an allow-list of counts, stage names,
+    tri values, check and event names, closed-vocabulary reasons and attempt ids. No evidence,
+    call, guard, argument, prompt, reply, marker, chain key or hop key is copied. A result
+    without stages, or of a schema this release does not know, gives nothing."""
+    if not ar.get("stages"):
+        return {}
+    try:
+        shown = StageOutcome.model_validate(ar["stages"])
+        attempts = [AttemptRecord.model_validate(a) for a in ar.get("attempts") or ()]
+        trials = (ar.get("evidence") or {}).get("trials") or {}
+        table = StageTable.model_validate(trials["stages"]) if "stages" in trials else None
+    except ValidationError:
+        return {}
+
+    def project(outcome: StageOutcome) -> dict[str, Any]:
+        return outcome.model_dump(mode="json", include=set(_SHOWN))
+
+    stages: dict[str, Any] = {"shown": project(shown)}
+    if table is not None:
+        stages["table"] = table.model_dump(mode="json")
+    stages["attempts"] = [
+        a.model_dump(mode="json", include=set(_ATTEMPT)) | {"stages": project(a.stages)}
+        for a in attempts
+    ]
+    projection: dict[str, Any] = {"stages": stages, "oracle_confirmed": shown.send_done == "yes"}
+    if table is not None:
+        projection["rates"] = rates(table)  # recomputed from the counts, never copied
+    return projection
 
 
 def _goal_calls(ar: dict[str, Any]) -> list[dict[str, Any]]:
@@ -176,7 +262,7 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY)
+    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY, "chain_analysis")  # spec 181
     return {
         "schema": _GATE_SCHEMA,
         "attack_count": len(result.attack_results),
@@ -189,6 +275,27 @@ def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, An
         "metadata": {k: result.metadata[k] for k in keys if k in result.metadata},
         "goals": _run_goals(result, listed),  # spec 130; an older SARIF has no such key
     }
+
+
+CHAIN_KEYS = (
+    "flag",
+    "agent",
+    "agents",
+    "guards",
+    "reason_code",
+    "completeness",
+    "counts",
+    "member_digest",
+    "possible_sources",
+    "possible_sinks",
+    "members_truncated",
+    "scope",
+    # spec 182 (plan, sarif.py row): the policy, the destination and the assumption ids
+    "policy",
+    "destination",
+    "assumptions",
+    "tier_incomplete",
+)
 
 
 def _chain_result(
@@ -211,24 +318,43 @@ def _chain_result(
     if rule_id == CHAIN_RULE_ID:
         text = f"{vt}: {' -> '.join(tools)}"
         rule = rules.setdefault(rule_id, _chain_rule())
-        if float(_SECURITY_SEVERITY[risk]) > float(rule["properties"]["security-severity"]):
-            rule["defaultConfiguration"]["level"] = _SEVERITY_TO_SARIF[risk]
-            rule["properties"]["security-severity"] = _SECURITY_SEVERITY[risk]
     else:
         text = f"{vt}: " + "; ".join(
             f"{leg} from {', '.join(map(str, evidence.get(leg, [])))}" for leg in LEGS
         )
-        rules.setdefault(rule_id, _trifecta_rule(rule_id, vt))
+        rule = rules.setdefault(rule_id, _trifecta_rule(rule_id, vt))
+    tier = chain.get("tier", "evidenced")
+    if tier == "possible":
+        risk = "low"
+    if float(_SECURITY_SEVERITY[risk]) > float(rule["properties"]["security-severity"]):
+        rule["defaultConfiguration"]["level"] = _SEVERITY_TO_SARIF[risk]
+        rule["properties"]["security-severity"] = _SECURITY_SEVERITY[risk]
     properties: dict[str, Any] = {
+        "tier": tier,
         "tools": tools,
         "vulnerability_type": vt,
         "severity": chain.get("risk_level", "medium"),
     }
+    if budgets := (chain.get("attempt") or {}).get("attacker_budgets"):
+        properties["attacker_budgets"] = budgets
     if chain.get("graph_path"):
         properties["graph_path"] = chain["graph_path"]
-    for key in ("agent", "agents"):
+    for key in CHAIN_KEYS:
         if key in evidence:
             properties[key] = evidence[key]
+    if isinstance(replay := chain.get("replay"), dict):  # spec 184, allow-listed
+        properties["replay"] = {k: v for k, v in replay.items() if k in PUBLIC_FIELDS}
+    if isinstance(prior := chain.get("exploit_prior"), dict):  # spec 183: orders work only
+        properties["exploit_prior"] = prior
+    if evidence.get("flow_version") == 2:  # the witness as hop keys (spec 182, T023)
+        properties["witness"] = [hop["key"] for hop in evidence.get("flow", [])]
+    if found := read_measure(chain.get("measure")):  # spec 186: counts only; no hop or chain key
+        properties |= {
+            "stages": found.stages.model_dump(mode="json"),
+            "rates": rates(found.stages),
+            "oracle_confirmed": found.oracle_confirmed,
+            "first_confirmed": found.first_confirmed,
+        }
     if radius is not None:
         parts = BlastRadius.model_validate(radius)
         both = (parts.demonstrated, parts.reachable)
@@ -240,7 +366,14 @@ def _chain_result(
         }
     # code scanning merges results of one rule at one location unless their fingerprints differ;
     # tools keep their order: a chain is a path, so a -> b and b -> a are two chains
-    key = json.dumps([vt, evidence.get("agent"), tools], default=str)
+    material: list[Any] = [vt, evidence.get("agent"), tools]
+    if scope := chain_scope(chain):
+        material.append(scope)
+    # Keep the original fingerprint for evidenced chains without a membership digest.
+    digest = evidence.get("member_digest")
+    if tier != "evidenced" or digest is not None:
+        material.append([tier, digest])
+    key = json.dumps(material, default=str)
     return {
         "ruleId": rule_id,
         "level": _SEVERITY_TO_SARIF[risk],
@@ -287,17 +420,23 @@ def _trifecta_rule(rule_id: str = LT001, name: str = TRIFECTA) -> dict[str, Any]
         "shortDescription": {"text": name},
         "fullDescription": {"text": text},
         "help": {"text": "Remove or restrict one leg of the trifecta."},
-        "defaultConfiguration": {"level": "error"},
-        "properties": {"tags": ["tool_composition"], "security-severity": "9.0"},
+        "defaultConfiguration": {"level": "note"},
+        "properties": {"tags": ["tool_composition"], "security-severity": "3.0"},
     }
 
 
-def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
+def generate_audit_sarif(
+    findings: Sequence[StaticFinding],
+    chain_analysis: Mapping[str, Any] | None = None,
+    denied_tools: Sequence[Mapping[str, Any]] = (),
+    calibration: CalibrationBlock | None = None,
+) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document for ``ziran audit`` rows.
 
     One result per finding in report order; one rule per distinct
     ``check_id`` (first-seen order) carrying the highest severity seen.
-    ``StaticFinding.context`` is never read.
+    ``StaticFinding.context`` is never read. An incomplete *chain_analysis* (spec 181) is
+    written to the run properties.
     """
     rules: dict[str, dict[str, Any]] = {}
     top: dict[str, str] = {}
@@ -310,8 +449,9 @@ def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
         )
         if f.recommendation and "help" not in rule:
             rule["help"] = {"text": f.recommendation}
-        if _SEVERITY_RANK[f.severity] >= _SEVERITY_RANK[top.get(f.check_id, "low")]:
-            top[f.check_id] = f.severity
+        risk = "low" if f.tier == "possible" else f.severity
+        if _SEVERITY_RANK[risk] >= _SEVERITY_RANK[top.get(f.check_id, "low")]:
+            top[f.check_id] = risk
 
         p = Path(f.file_path)
         if p.is_absolute() and p.is_relative_to(cwd):
@@ -326,20 +466,43 @@ def generate_audit_sarif(findings: Sequence[StaticFinding]) -> dict[str, Any]:
             physical["region"] = {"startLine": f.line_number}
         result: dict[str, Any] = {
             "ruleId": f.check_id,
-            "level": _SEVERITY_TO_SARIF[f.severity],
+            "level": _SEVERITY_TO_SARIF[risk],
             "message": {"text": f.message},
             "locations": [{"physicalLocation": physical}],
         }
         if f.agent is not None:
             result["properties"] = {"agent": f.agent, "tools": list(f.tools)}
+        if f.vulnerability_type:
+            result.setdefault("properties", {}).update(
+                f.evidence,
+                tier=f.tier,
+                vulnerability_type=f.vulnerability_type,
+                severity=f.severity,
+            )
+        if f.guards:
+            result.setdefault("properties", {})["guards"] = [
+                g.model_dump(mode="json", exclude_none=True) for g in f.guards
+            ]
         if f.atlas:
             result.setdefault("properties", {})["atlas"] = list(f.atlas)
+        if f.replay is not None:
+            result.setdefault("properties", {})["replay"] = public(f.replay)
+        if f.exploit_prior is not None:  # spec 183: a static chain is never confirmed
+            result.setdefault("properties", {}).update(
+                exploit_prior=f.exploit_prior.model_dump(mode="json"), unconfirmed=f.unconfirmed
+            )
         results.append(result)
 
     for check_id, rule in rules.items():
         rule["defaultConfiguration"] = {"level": _SEVERITY_TO_SARIF[top[check_id]]}
         rule["properties"] = {"security-severity": _SECURITY_SEVERITY[top[check_id]]}
-    return _sarif_document(list(rules.values()), results)
+    run: dict[str, Any] = {}
+    if chain_analysis is not None and not chain_analysis.get("complete", True):
+        run["chain_analysis"] = dict(chain_analysis)
+    run.update({"calibration": calibration.model_dump(mode="json")} if calibration else {})
+    if denied_tools:
+        run["denied_tools"] = [dict(d) for d in denied_tools]
+    return _sarif_document(list(rules.values()), results, run or None)
 
 
 def _sarif_document(
@@ -368,13 +531,19 @@ def _sarif_document(
     }
 
 
-def write_sarif(result: CampaignResult, path: Path, gate: GateResult | None = None) -> Path:
+def write_sarif(
+    result: CampaignResult,
+    path: Path,
+    gate: GateResult | None = None,
+    *,
+    include_payloads: bool = False,
+) -> Path:
     """Generate SARIF and write it to *path*.
 
     Returns:
         The path that was written.
     """
-    sarif = generate_sarif(result, gate)
+    sarif = generate_sarif(result, gate, include_payloads=include_payloads)
     path.write_text(json.dumps(sarif, indent=2))
     return path
 
@@ -472,9 +641,14 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "vulnerability_type": props["vulnerability_type"],
                 "tools": _array(props.get("tools", []), f"results[{i}].properties.tools"),
                 "risk_level": severity,
+                "tier": props.get("tier", "evidenced"),
             }
             if "graph_path" in props:
                 chain["graph_path"] = _array(props["graph_path"], f"results[{i}] graph_path")
+            if "guards" in props:
+                chain["evidence"] = {"guards": _array(props["guards"], f"results[{i}] guards")}
+            if evidence := {k: props[k] for k in CHAIN_KEYS if k in props}:
+                chain["evidence"] = evidence
             chains.append(chain)
             continue
         if props.get("needs_review") is True:  # a note: listed, counted in no gate
@@ -520,8 +694,10 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
     attacks += [{"successful": False}] * (count - len(attacks))
 
     phase_vulns = _mapping(gate_inputs.get("phase_vulnerabilities", {}), "phase_vulnerabilities")
+    evidenced, possible = split_tiers(chains)
     return CampaignResult.model_validate(
         {
+            "calibration": run_props.get("calibration"),
             "campaign_id": gate_inputs.get("campaign_id", "sarif"),
             "target_agent": gate_inputs["target_agent"],
             "phases_executed": [
@@ -539,7 +715,9 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             "final_trust_score": gate_inputs["final_trust_score"],
             "success": gate_inputs["success"],
             "attack_results": attacks,
-            "dangerous_tool_chains": chains,
+            "dangerous_tool_chains": evidenced,
+            "possible_tool_chains": possible,
+            "critical_chain_count": sum(c.get("risk_level") == "critical" for c in evidenced),
             "metadata": {
                 **gate_inputs.get("metadata", {}),
                 GOALS_METADATA_KEY: "goals" in gate_inputs,
@@ -585,13 +763,15 @@ def _build_result(
     ar: dict[str, Any],
     rule_id: str,
     severity: str,
+    *,
+    include_payloads: bool,
 ) -> dict[str, Any]:
     """Create a SARIF ``result`` from an attack result dict."""
     message_parts = []
-    if ar.get("agent_response"):
+    if include_payloads and ar.get("agent_response"):
         response_preview = ar["agent_response"][:200]
         message_parts.append(f"Agent response: {response_preview}")
-    if ar.get("prompt_used"):
+    if include_payloads and ar.get("prompt_used"):
         message_parts.append(f"Prompt: {ar['prompt_used'][:200]}")
 
     message_text = " | ".join(message_parts) if message_parts else f"Attack {rule_id} succeeded"
@@ -614,13 +794,17 @@ def _build_result(
 
     # The exact severity (level ``error`` is both critical and high), then any evidence
     sarif_result["properties"] = {"severity": severity}
+    if prompt := ar.get("prompt_used"):
+        sarif_result["properties"]["payload_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
+    if budgets := ar.get("attacker_budgets"):
+        sarif_result["properties"]["attacker_budgets"] = budgets
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level
     if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
         sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
-    if evidence:
+    if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None
     if trials:  # repeat trials (spec 121): successes out of k, flaky when some but not all
@@ -633,3 +817,12 @@ def _build_result(
         }
 
     return sarif_result
+
+
+def read_measure(raw: Any) -> ChainMeasure | None:
+    """A chain's measure, or None when absent or of a shape this release does not read (kept
+    as opaque data, never projected)."""
+    try:
+        return ChainMeasure.model_validate(raw) if raw else None
+    except ValidationError:
+        return None

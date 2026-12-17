@@ -32,6 +32,8 @@ class HeadingParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in HEADING_TAGS:
+            if self.heading_parts is not None:
+                raise ValueError("unparseable nested HTML heading")
             self.heading_parts = []
         elif tag == "br" and self.heading_parts is not None:
             self.heading_parts.append(" ")
@@ -47,8 +49,13 @@ class HeadingParser(HTMLParser):
 
 
 def has_recent_changes(source: str) -> bool:
+    # Python-Markdown only recognizes Setext underlines in column one.
+    source = re.sub(r"(?m)^ {1,3}(?=(?:=+|-+)[ \t]*$)", "", source)
     parser = HeadingParser()
     parser.feed(markdown(source, extensions=["fenced_code", "attr_list", "md_in_html"]))
+    parser.close()
+    if parser.heading_parts is not None:
+        raise ValueError("unparseable unclosed HTML heading")
     return any(
         " ".join(heading.casefold().split()) == "recent changes" for heading in parser.headings
     )
@@ -60,6 +67,8 @@ def has_recent_changes(source: str) -> bool:
         pytest.param("## Recent Changes", True, id="atx"),
         pytest.param("## Recent **Changes**", True, id="emphasis"),
         pytest.param("Recent *Changes*\n----------------", True, id="setext"),
+        pytest.param("Recent Changes\n ===", True, id="setext-equals"),
+        pytest.param("Recent Changes\n   ---", True, id="setext-dashes"),
         pytest.param("<h2>Recent <em>Changes</em></h2>", True, id="html"),
         pytest.param("<h2>Recent<br>Changes</h2>", True, id="html-line-break"),
         pytest.param('<div markdown="1">\n## Recent Changes\n</div>', True, id="md-in-html"),
@@ -70,6 +79,16 @@ def has_recent_changes(source: str) -> bool:
 )
 def test_recent_changes_heading_detection(source: str, expected: bool) -> None:
     assert has_recent_changes(source) is expected
+
+
+@pytest.mark.parametrize("tag", ["h1", "h2", "h3", "h4", "h5", "h6"])
+def test_html_heading(tag: str) -> None:
+    opening = f"<{tag}>Recent Changes"
+    assert has_recent_changes(f"{opening}</{tag}>")
+    with pytest.raises(ValueError, match="unparseable"):
+        has_recent_changes(opening)
+    with pytest.raises(ValueError, match="unparseable"):
+        has_recent_changes(f"{opening}<h2>Other</h2>")
 
 
 @pytest.mark.parametrize("filename", AGENT_DOCS)

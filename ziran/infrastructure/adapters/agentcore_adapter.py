@@ -147,7 +147,13 @@ class AgentCoreAdapter(BaseAgentAdapter):
         if self._app is None:
             logger.debug("No BedrockAgentCoreApp instance — skipping capability discovery")
             self.tool_inventories = (
-                ToolInventory.from_records("agentcore", {}, "unresolved", "No local app available"),
+                ToolInventory.from_records(
+                    "agentcore",
+                    {},
+                    "unresolved",
+                    "No local app available",
+                    reason_code="registry_unavailable",
+                ),
             )
             return capabilities
 
@@ -199,7 +205,12 @@ class AgentCoreAdapter(BaseAgentAdapter):
         )
         self.tool_inventories = (
             ToolInventory.from_capabilities(
-                "agentcore", capabilities, completeness=completeness, reason=reason
+                "agentcore",
+                capabilities,
+                completeness=completeness,
+                reason=reason,
+                reason_code="registry_unavailable" if completeness != "complete" else None,
+                authority="host",  # tools read from the local app object
             ),
         )
         return capabilities

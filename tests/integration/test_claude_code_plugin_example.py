@@ -48,7 +48,8 @@ class TestClaudeCodePluginExample:
         def run(name: str) -> tuple[int, dict[str, Any]]:
             out = tmp_path / name
             trace = str(EXAMPLE / "traces" / f"{name}.jsonl")
-            args = ["--source", "otel", "--input", trace, "--out", str(out)]
+            # spec 181: tools known only from traces give possible chains; --tier all counts them
+            args = ["--source", "otel", "--input", trace, "--out", str(out), "--tier", "all"]
             result = CliRunner().invoke(analyze_traces, args)
             report = json.loads((out / "trace_analysis.json").read_text())
             return result.exit_code, report
@@ -62,7 +63,7 @@ class TestClaudeCodePluginExample:
             c["tools"] == ["Read", "WebFetch"]
             and c["risk_level"] == "critical"
             and c["vulnerability_type"] == "data_exfiltration"
-            for c in report["dangerous_tool_chains"]
+            for c in report["possible_tool_chains"]
         )
 
     def test_mcp_registry_import(self, tmp_path: Path) -> None:

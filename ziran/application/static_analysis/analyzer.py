@@ -37,7 +37,7 @@ Example::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from ziran.application.static_analysis.config import (
     CheckDefinition,
@@ -47,9 +47,12 @@ from ziran.application.static_analysis.config import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from ziran.domain.entities.calibration import CalibrationBlock
+    from ziran.domain.entities.capability import ExploitPrior, ReplayOutcome, Tier
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.tool_inventory import ToolInventory
 
 
@@ -66,7 +69,14 @@ class StaticFinding:
     recommendation: str = ""
     agent: str | None = None  # Claude Code agent name; None for Python findings and CC000
     tools: tuple[str, ...] = ()  # verbatim Claude Code tool strings (chain order for CC001)
+    guards: tuple[Guard, ...] = ()
+    tier: Tier = "evidenced"
+    vulnerability_type: str | None = None
+    evidence: Mapping[str, Any] = field(default_factory=dict)
     atlas: tuple[str, ...] = ()  # MITRE ATLAS technique ids (Agent Skills rows, spec 125)
+    replay: ReplayOutcome | None = None  # spec 184: guard evaluation of a chain finding
+    exploit_prior: ExploitPrior | None = None  # spec 183: chain findings only
+    unconfirmed: bool = False  # spec 183: a static chain finding no attack confirmed
 
 
 @dataclass
@@ -75,7 +85,23 @@ class AnalysisReport:
 
     files_analyzed: int = 0
     findings: list[StaticFinding] = field(default_factory=list)
+    possible_findings: list[StaticFinding] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     tool_inventories: list[ToolInventory] = field(default_factory=list)
+    # spec 181, FR-016: an incomplete chain analysis is never a clean pass
+    chain_analysis: dict[str, Any] = field(
+        default_factory=lambda: {
+            "complete": True,
+            "reasons": [],
+            "dropped": None,
+            "unknown_remainder": False,
+        }
+    )
+    # spec 182: host-side facts that made a use safe, each with its own provenance
+    chain_assumptions: list[dict[str, Any]] = field(default_factory=list)
+    # spec 184: tools a proven deny removed before chains were built, by guard index and kind
+    denied_tools: list[dict[str, Any]] = field(default_factory=list)
+    calibration: CalibrationBlock | None = None
 
     @property
     def critical_count(self) -> int:
@@ -91,7 +117,7 @@ class AnalysisReport:
 
     @property
     def passed(self) -> bool:
-        return self.critical_count == 0
+        return self.critical_count == 0 and self.chain_analysis.get("complete", True)
 
 
 # ── Analyzer ─────────────────────────────────────────────────────────

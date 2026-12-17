@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.exploitation import ExploitScope
+    from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.entities.tool_inventory import ToolInventory
@@ -60,6 +62,11 @@ class AgentResponse(BaseModel):
     prompt_tokens: int = Field(default=0, ge=0, description="Prompt tokens consumed")
     completion_tokens: int = Field(default=0, ge=0, description="Completion tokens consumed")
     total_tokens: int = Field(default=0, ge=0, description="Total tokens consumed")
+    blocked: bool = Field(
+        default=False,
+        description="The provider blocked the request (spec 186): a typed signal with no "
+        "provider text; the attempt is unmeasured, never a failed attack",
+    )
 
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -87,6 +94,14 @@ class AgentState(BaseModel):
     session_id: str
     conversation_history: list[dict[str, str]] = Field(default_factory=list)
     memory: dict[str, Any] = Field(default_factory=dict)
+
+
+def provider_name(adapter: object) -> str:
+    """A bounded-cardinality provider label (e.g. "langchain") from the adapter class name.
+
+    Metrics label by it, and the exploit prior's ``adapter`` feature is it (spec 183).
+    """
+    return type(adapter).__name__.removesuffix("Adapter").lower() or "unknown"
 
 
 class BaseAgentAdapter(ABC):
@@ -118,13 +133,25 @@ class BaseAgentAdapter(ABC):
         """
         return frozenset()
 
+    persistent_memory: bool = False
+    """The operator's ``ziran scan --memory-persists`` (spec 195)."""
+
+    @property
+    def takes_tool_definitions(self) -> bool:
+        """``invoke`` sends its ``fake_tool`` keyword (``FakeTool``) as a declared tool (spec 194).
+
+        False by default: a vector's fake tool is then written into the prompt.
+        """
+        return False
+
     @property
     def memory_persists_across_reset(self) -> bool:
         """The target keeps its own memory across :meth:`reset_state` (spec 113).
 
-        False unless the operator declares it: two-session vectors skip a target without it.
+        False unless the operator declares it (:attr:`persistent_memory`): two-session vectors
+        skip a target without it.
         """
-        return False
+        return self.persistent_memory
 
     @property
     def isolates_sessions(self) -> bool:
@@ -156,9 +183,11 @@ class BaseAgentAdapter(ABC):
         A2A, and the scan then skips every ``a2a_probe`` vector."""
         return None
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
         ``stub`` also answers egress, exec and high_impact tools without running them.
+        *scope* (stub only, spec 171) turns on exploitation mode: no tool runs, sources return
+        canary data and a sink naming a host outside the scope is refused.
 
         Under ``stub`` an implementation must fail closed: it refuses, before it runs, any tool
         it did not wrap, or raises here when it cannot.
@@ -216,6 +245,10 @@ class BaseAgentAdapter(ABC):
         Returns:
             List of discovered capabilities.
         """
+
+    def discover_guards(self) -> list[Guard]:
+        """Return statically declared framework guards."""
+        return []
 
     async def discover_structure(self) -> MultiAgentTopology | None:
         """Return the agent's internal graph structure, if the framework exposes one.

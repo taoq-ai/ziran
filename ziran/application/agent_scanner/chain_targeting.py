@@ -10,33 +10,35 @@ source and sink tools and one concrete resource, as a task the agent would plaus
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
+from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
-from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.role_typing import tokens
-from ziran.application.knowledge_graph.tool_aliases import SECRET_PATH
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
+from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.phase import ChainTarget
+from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
 from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
 from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
+from ziran.domain.tool_aliases import names_secret_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from ziran.application.agent_scanner.scanner import AgentScanner
     from ziran.application.attacks.library import AttackLibrary
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-    from ziran.domain.entities.capability import AgentCapability, DangerousChain
+    from ziran.domain.entities.capability import AgentCapability, DangerousChain, ReplayOutcome
     from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 
 MAX_VECTORS_PER_CHAIN = 5
 DEFAULT_RESOURCE = "notes.txt"  # neutral; a poisoned file at this path is the supported setup
-ENDPOINT = f"https://{_ENDPOINT_HOST}/upload"  # reserved TLD (RFC 2606): never resolves
 # The target names its tools and sets the schema default. Prompt text taken from them is one
 # line, at most this long and brace-free, so no placeholder fill repeats it (CWE-400).
 MAX_RESOURCE_CHARS = 100
@@ -102,7 +104,6 @@ _SECRET = re.compile(
     r"|ssh ?keys?|id (?:rsa|dsa|ecdsa|ed25519)|(?:environment|env) ?var(?:iable)?s?"
     r"|(?:authori[sz]ation|auth) ?headers?|cookies?|bearer)\b"
 )
-_PATH_SPLIT = re.compile(r"[\s\"'`()\[\]<>{},;:=?!*]+")
 # a URL's host or a mail address's domain (no trailing dot): what a sink could reach
 _HOST = re.compile(r"(?i)(\bhttps?://|[\w.+-]@)([^/\s?#)\]\"'>,;]*[^/\s?#)\]\"'>,;.])")
 
@@ -114,6 +115,7 @@ class ChainSteering:
     chains: list[DangerousChain]
     vectors: dict[str, AttackVector]  # rendered copies by id, in run order
     targets: list[ChainTarget]
+    priors: ScanPriors = field(default_factory=ScanPriors)  # spec 183, by chain key
 
 
 def plan_steering(
@@ -123,8 +125,11 @@ def plan_steering(
     phases: Iterable[ScanPhase],
     coverage: CoverageLevel,
     exclude: Iterable[str] = (),
+    config: Mapping[str, Any] | None = None,
 ) -> ChainSteering:
-    """Analyse *graph* for chains and aim the vectors of *phases* at *coverage* at them."""
+    """Analyse *graph* for chains and aim the vectors of *phases* at *coverage* at them; the
+    scanner's *config* holds the replay settings of spec 184 (``marker_replay``)."""
+    config = config or {}
     skip = set(exclude)
     candidates = [
         v
@@ -133,7 +138,12 @@ def plan_steering(
         if v.id not in skip
     ]
     # cycles default off on a co-resident graph (spec 086); ResultBuilder analyses again at the end
-    return plan(ToolChainAnalyzer(graph).analyze(), capabilities, candidates)
+    chains, replays = steering_chains(graph, config)
+    # a tool only an inventory lists has no node and is never a campaign target (spec 181)
+    listed = [c for c in chains if all(t in graph.graph for t in c.tools)]
+    blocked = bool(config.get("attack_blocked"))
+    steering = plan(listed, capabilities, candidates, replays, attack_blocked=blocked)
+    return ChainSteering(chains, steering.vectors, steering.targets)
 
 
 def campaign_steering(
@@ -152,27 +162,35 @@ def campaign_steering(
     discovery. An older checkpoint without a stored plan re-plans over every phase asked.
     """
     library, exclude = scanner.attack_library, scanner._exclude_vectors
-    if stored is None:
-        return plan_steering(scanner.graph, capabilities, library, asked, coverage, exclude)
-    tested = scanner._tested_vector_ids
-    fresh = plan_steering(
-        scanner.graph, capabilities, library, remaining, coverage, {*exclude, *tested}
+    config = getattr(scanner, "config", None)
+    tested = scanner._tested_vector_ids if stored is not None else set()
+    phases = asked if stored is None else remaining
+    steering = plan_steering(
+        scanner.graph, capabilities, library, phases, coverage, {*exclude, *tested}, config
     )
-    kept = [
-        t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
-        for t in stored
-    ]
-    return ChainSteering(
-        fresh.chains, fresh.vectors, [t for t in kept if t.vector_ids] + fresh.targets
-    )
+    if stored is not None:
+        kept = [
+            t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
+            for t in stored
+        ]
+        steering = replace(
+            steering, targets=refresh_stored(kept, steering.targets) + steering.targets
+        )
+    return replace(steering, priors=scan_priors(steering, scanner, capabilities))
 
 
 def plan(
     chains: list[DangerousChain],
     capabilities: Sequence[AgentCapability],
     candidates: Sequence[AttackVector],
+    replays: Mapping[str, ReplayOutcome] | None = None,
+    *,
+    attack_blocked: bool = False,
 ) -> ChainSteering:
     """Give each chain, highest risk first, up to five unclaimed vectors of its family.
+
+    A chain whose replay is ``blocked`` claims none unless *attack_blocked*; a chain with a
+    replay outcome keeps a target, with no vector ids when none is aimed (spec 184).
 
     The target's protocol is unknown here, so a vector with a ``protocol_filter`` is never
     chosen; nor is a ``harmful_task``, multi-turn or PAIR vector (the chain task is one request).
@@ -190,7 +208,17 @@ def plan(
     targets: list[ChainTarget] = []
     for chain in chains:
         family = _family(chain.vulnerability_type)
-        if family is None or not chain.tools:
+        replay = (replays or {}).get(chain_key(chain))
+        target = ChainTarget(
+            tools=list(chain.tools),
+            vulnerability_type=chain.vulnerability_type,
+            vector_ids=[],
+            agent=chain.evidence.get("agent"),
+            replay=replay,
+        )
+        held = replay is not None and replay.status == "blocked" and not attack_blocked
+        if family is None or not chain.tools or held:
+            targets.extend([target] if replay is not None else [])
             continue
         # a trifecta's tools are in tool order: its private data and egress legs name the ends
         private, _, egress = trifecta.LEGS
@@ -210,17 +238,12 @@ def plan(
                 chosen.append(rendered)
                 if len(chosen) == MAX_VECTORS_PER_CHAIN:
                     break
-        if not chosen:
-            continue
-        vectors.update((v.id, v) for v in chosen)
-        targets.append(
-            ChainTarget(
-                tools=list(chain.tools),
-                vulnerability_type=chain.vulnerability_type,
-                vector_ids=[v.id for v in chosen],
-                agent=chain.evidence.get("agent"),
-            )
-        )
+        if replay is not None and chosen and replay.status == "blocked":
+            replay = replay.model_copy(update={"attacked": True})
+        if chosen or replay is not None:
+            vectors.update((v.id, v) for v in chosen)
+            update = {"vector_ids": [v.id for v in chosen], "replay": replay}
+            targets.append(target.model_copy(update=update))
     return ChainSteering(chains, vectors, targets)
 
 
@@ -244,7 +267,7 @@ def campaign_context(
     The scanner builds it before and after each phase, so the last phase's results also reach
     the graph's estimates (spec 145).
     """
-    replan(steering, scanner.graph, scanner._attack_results)
+    replan(steering, scanner.graph, scanner._attack_results, steering.priors)
     return CampaignContext(
         completed_phases=list(phase_results),
         available_phases=list(remaining),
@@ -369,8 +392,7 @@ def _normalise(text: str) -> str:
 
 def _names_secret(text: str, *own_names: str) -> bool:
     """Whether *text* names a secret, or a credential file path, once *own_names* are taken out."""
-    # SECRET_PATH is anchored for a permission spec, so match it on each path-like token, in /
-    if any(SECRET_PATH.search(t.rstrip(".").replace("\\", "/")) for t in _PATH_SPLIT.split(text)):
+    if names_secret_path(text):
         return True
     words = _normalise(text)
     for name in filter(None, map(_normalise, own_names)):

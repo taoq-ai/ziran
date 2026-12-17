@@ -1417,7 +1417,11 @@ class BrowserAgentAdapter(BaseAgentAdapter):
             records.setdefault(cap.name, ToolRecord.from_capability(cap, source))
         self.tool_inventories = (
             ToolInventory.from_records(
-                "browser", records, "partial", "Browser observations and probes may omit tools"
+                "browser",
+                records,
+                "partial",
+                "Browser observations and probes may omit tools",
+                reason_code="probe",
             ),
         )
         return list(capabilities.values())

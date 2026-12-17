@@ -1,0 +1,80 @@
+# Contract: scheduler flags, records and report lines
+
+## Flags on `ziran scan`
+
+| Flag | Type | Default | Behaviour |
+|---|---|---|---|
+| `--chain-scheduler` | `legacy`, `mean`, `thompson` | `legacy` | `legacy` is today's `replan`. The other two use per-attempt counts, posteriors, rungs and stop reasons |
+| `--scheduler-seed` | int | drawn and recorded | fixes every draw for given results; never seeds a canary; ignored under `legacy` and `mean` except for recording |
+| `--stop-below` | float in (0, 1) | unset | futility stop; needs a non-legacy scheduler; serialises bound-eligible attempts on the adapter |
+| `--chain-queries` | positive int | unset | cap on target queries per chain; needs a non-legacy scheduler |
+
+Rejected before the adapter loads: `--stop-below` or `--chain-queries` with `legacy`;
+`--stop-below` outside (0, 1); a non-positive `--chain-queries`; a resume whose scheduler record
+differs from the flags.
+
+`--exploit-prior` (spec 183) with `legacy` is allowed and ranks with a mixed score that is
+labelled as one; with `mean` or `thompson` the prior and the counts describe the same event.
+
+## Planner signatures
+
+```python
+def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
+           phase_occurrence=0, stop_below=None, chain_queries=None) -> list[ChainRank]
+def should_run(vector_id: str, steering, results, reserved: Mapping[str, int], *,
+               stop_below: float | None, chain_queries: int | None) -> tuple[bool, str | None]
+def attempts(chains, targets, results, *, priors=None, policy="legacy",
+             stop_below=None) -> None        # sets chain.attempt in place, as today
+```
+
+With the defaults `replan` and `attempts` are today's functions, field for field. `replan`
+writes edge estimates and reorders `steering.vectors`; the same arguments give the same ranking,
+so the calls in `phase_executor.py:177` and `chain_targeting.py:246` agree. `should_run` reads
+and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`.
+FR-007 and this signature are the same thing.
+
+## Plan preview at scan start
+
+```text
+scheduler thompson v1, seed 670, model shape end_to_end
+7 chains targeted (analysis complete); basis oracle for 5, judge for 2
+--chain-queries 200 guarantees 12 attempts per chain at the largest vector's maximum;
+  tightest 95% bound 0.221 if all 12 are measured in fresh sessions with no success
+--stop-below 0.05 needs 59 measured attempts per chain: it will not be reached at this budget
+assumes: every chain stays eligible, every attempt is measurable, the adapter stays available,
+  and the campaign budget is not spent first; 2 chains cannot earn a bound (sessions_not_isolated)
+```
+
+## Report lines
+
+```text
+attempted_failed · survived 29 measured attempts (31 started, 212 queries) by attacker standard
+  v1, openai/gpt-4o, black_box, knowledge schema; 95% upper bound 0.098 on the mean per-attempt
+  success rate of the measured attempts (oracle, fresh sessions); stopped: futile
+attempted_failed · 9 measured attempts (30 started, 9 queries) by library templates; no bound:
+  sessions_not_isolated; 21 refused by target
+attempted_failed · survived 14 measured attempts by library templates; 95% upper bound 0.193 on
+  the judge-positive event; no effect was verified (judge basis)
+demonstrated · data flow observed; not oracle-confirmed; no bound: unverified_success
+succeeded · no data flow observed; not oracle-confirmed; no bound: unverified_success
+not_attempted · 14 queries sent, no measurable outcome (11 refused by target, 3 errors)
+tier evidenced · observed 2 of 3 hops (by replay) · attempt: survived
+Each bound was computed for its own chain, named before the scan. It is not a statement about
+the survived chains as a group, where the share of wrong bounds can be higher.
+```
+
+The model id in the first line is an example. The wording never says a chain is safe. A
+`succeeded` chain (spec 197: an aimed success with no observed flow) is a success and never reads
+survived. Tier,
+observed hops and attempt outcome are printed as three facts. No line gives an expected number
+of wrong statements: at most 5% of prespecified chains are expected to have a wrong bound, the
+actual number can be zero, and among chains selected for having no success the share can be
+much higher.
+
+## SARIF
+
+`_chain_result` adds `properties.attempts`, `requests`, `measured`, `queries`, `attacker`,
+`upper_bound`, `bound_basis`, `bound_reason`, `outcome`, `stop`, `stop_also` and `rungs`; run
+properties add `scheduler` without the per-chain basis map's keys being anything but chain keys.
+Existing `attacker_budgets` rows are unchanged. All of it goes through the allow-listed
+projection of spec 186.

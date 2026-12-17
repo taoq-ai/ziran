@@ -99,7 +99,7 @@ Anthropic adapters (ZIRAN-INTERCEPT-ADAPTERS), README wording (ZIRAN-README-CLAI
   over. Overturn: resumed stub scans need the full list.
 - Under `stub` the guard refuses every unwrapped tool, sinks or not, so only wrapped tools run.
   Overturn: unwrapped readers should run under stub.
-- Tools are identified by name: the guard lets a call through when a tool of that name was
+- Superseded by spec 187, which matches a per-tool tag. Was: tools are identified by name, the guard lets a call through when a tool of that name was
   wrapped, so a second, unwrapped tool object with the same name runs under stub. The guard also
   misses a tool called from a thread or executor of its own or with its own `callbacks` config,
   and a tool class that overrides `invoke` or `ainvoke`. The docs list these. Overturn: such

@@ -32,10 +32,12 @@ from ziran.domain.entities.multi_agent import (
     DelegationPattern,
     MultiAgentTopology,
     StateChannel,
+    TrustBoundaryType,
 )
 
 if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
+    from ziran.domain.entities.guard import Guard
 
 pytestmark = pytest.mark.unit
 
@@ -217,10 +219,60 @@ class TestImportStructure:
         start = time.perf_counter()
         chains = ToolChainAnalyzer(graph).analyze()
         assert time.perf_counter() - start < 2.0
+        # spec 181: both tools sit in the context of n:tools, so the chain is direct there
         assert any(
-            c.vulnerability_type == "data_exfiltration" and c.chain_type == "indirect"
-            for c in chains
+            c.vulnerability_type == "data_exfiltration" and c.chain_type == "direct" for c in chains
         )
+
+
+class TestHandoffMetadata:
+    """Spec 181, FR-009: DELEGATES_TO edges keep the facts the flow view reads."""
+
+    def test_delegation_edges_keep_the_handoff_facts(self) -> None:
+        graph = _graph()
+        import_structure(
+            graph,
+            MultiAgentTopology(
+                agents=[
+                    AgentNode(id="n:a", name="a", capabilities=[READ]),
+                    AgentNode(id="n:b", name="b", capabilities=[SEND]),
+                ],
+                edges=[
+                    AgentEdge(
+                        source_id="n:a",
+                        target_id="n:b",
+                        delegation=DelegationPattern.TOOL_CALL,
+                        confidence=0.4,
+                        bidirectional=True,
+                        trust_boundary=TrustBoundaryType.CROSS_ORGANIZATION,
+                        data_shared=["history"],
+                        via_tool="transfer_to_b",
+                    ),
+                    AgentEdge(source_id="n:a", target_id="n:b"),
+                ],
+            ),
+        )
+        rows = sorted((e for e in _edges(graph, "delegates_to")), key=lambda e: e["ordinal"])
+        first, second = rows
+        assert (first["confidence"], first["bidirectional"]) == (0.4, True)
+        assert first["trust_boundary"] == "cross_organization"
+        assert first["data_shared"] == ["history"]
+        assert first["via_tool"] == "transfer_to_b"
+        assert (first["ordinal"], second["ordinal"]) == (0, 1)
+        assert second["data_shared"] == [] and second["via_tool"] is None
+
+    async def test_over_cap_sets_are_recorded_and_the_warning_says_links_were_not_stored(
+        self,
+    ) -> None:
+        caps = [_cap(f"tool_read_file_{i}") for i in range(MAX_CO_RESIDENT_TOOLS)]
+        caps.append(_cap(SEND))
+        graph = _graph(*caps)
+        await import_adapter_structure(MockAgentAdapter(), graph, caps)
+        assert _edges(graph, "can_chain_to") == []
+        assert graph.context_sets == (tuple(c.id for c in caps),)
+        [warning] = graph.warnings
+        assert warning.startswith("Co-resident links between tools of one agent were not stored")
+        assert "not analysed" not in warning
 
 
 class _StructureAdapter(MockAgentAdapter):
@@ -244,6 +296,14 @@ class TestImportAdapterStructure:
         before = (graph.node_count, graph.edge_count)
         assert await import_adapter_structure(MockAgentAdapter(), graph, []) is None
         assert (graph.node_count, graph.edge_count) == before
+
+    async def test_requires_permission_is_an_ask_guard(self) -> None:
+        graph = _graph()
+        cap = _cap(READ).model_copy(update={"requires_permission": True})
+        await import_adapter_structure(MockAgentAdapter(), graph, [cap])
+        assert [(g.tool, g.kind, g.rule) for g in graph.guards] == [
+            (cap.id, "ask", "requires_permission")
+        ]
 
     async def test_failure_is_logged_not_raised(self) -> None:
         graph = _graph()
@@ -273,6 +333,19 @@ class TestImportAdapterStructure:
         assert "state:messages" in graph.graph
         hits = [e for e in logs if e["event"] == "structure_imported"]
         assert hits and (hits[0]["agents"], hits[0]["edges"], hits[0]["channels"]) == (2, 2, 1)
+
+
+async def test_guard_discovery_failure_logs_and_imports_topology() -> None:
+    class BrokenGuardAdapter(_StructureAdapter):
+        def discover_guards(self) -> list[Guard]:
+            raise RuntimeError("guard introspection failed")
+
+    graph = _graph()
+    topology = _topology()
+    with capture_logs() as logs:
+        assert await import_adapter_structure(BrokenGuardAdapter(topology), graph, []) is topology
+    assert "state:messages" in graph.graph
+    assert any(entry["event"] == "guard_discovery_failed" for entry in logs)
 
 
 def _build(graph: AttackKnowledgeGraph) -> tuple[Any, list[Any]]:
@@ -396,9 +469,11 @@ class TestCoResidentTools:
         hits = [e for e in logs if e["event"] == "co_resident_tools_skipped"]
         assert hits and (hits[0]["tools"], hits[0]["cap"]) == (101, MAX_CO_RESIDENT_TOOLS)
         # the result builder carries the skip into the result, once
-        [warning] = _build(graph)[0].warnings
+        [warning, _] = _build(graph)[0].warnings
         assert "101 tools" in warning and f"cap of {MAX_CO_RESIDENT_TOOLS}" in warning
-        assert _build(_graph())[0].model_dump()["metadata"].get("warnings") is None
+        assert _build(_graph())[0].model_dump()["metadata"].get("warnings") == [
+            "Tool inventory coverage unavailable"
+        ]
 
     async def test_id_budget_skips_edges_and_warns(self) -> None:
         # each edge and finding copies both ids, so output grows with tools^2 x id length
@@ -480,16 +555,22 @@ class TestCoResidentTools:
         )
         real_path = [READ, "state:m", SEND]
 
-        chains = ToolChainAnalyzer(graph).analyze(include_cycles=True)
+        analysis = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        chains = [*analysis.evidenced, *analysis.possible]
         exfil = [c for c in _exfil(chains) if c.tools == [READ, SEND]]
         assert [c.graph_path for c in exfil] == [real_path]  # never read -> shared -> send
+        # spec 181: the two sets are two contexts with no hand-off between them, so the
+        # state read has no directed route and the chain is possible
+        assert [c.tier for c in exfil] == ["possible"]
+        assert exfil[0].evidence["flow"][1]["reason"] == "inferred_sharing"
         assert graph.find_attack_paths(READ, SEND) == [real_path]
         assert {tuple(p) for p in graph.get_cross_agent_attack_paths()} == {("n:a", "n:b")}
         assert graph.get_critical_nodes()
         graph.export_state()
         _build(graph)
         assert analyze_graph(graph)["dangerous_chains"]  # it swallows a failed chain analysis
-        assert all(walker_guard.values()), walker_guard
+        # has_path served the old pair search in contexts; the flow view replaced it (spec 181)
+        assert all(v for k, v in walker_guard.items() if k != "has_path"), walker_guard
 
     async def test_two_agents_sharing_a_tool_stay_fast(self, walker_guard: dict[str, int]) -> None:
         # 50 tools each (the cap, counted per set), joined by one shared tool: indirect search
@@ -512,7 +593,8 @@ class TestCoResidentTools:
         start = time.perf_counter()
         _, chains = _build(graph)
         assert time.perf_counter() - start < 5.0
-        assert walker_guard["has_path"]  # the cross-agent pairs were searched, on the view
+        # spec 181: tools in an agent's context are searched on the flow view, not by paths
+        assert all("flow" in c.evidence for c in _exfil(chains))
         for s in sets:
             assert any(c.chain_type == "direct" and set(c.tools) <= set(s) for c in _exfil(chains))
         assert all(any(set(c.tools) <= set(s) for s in sets) for c in chains)  # none crosses
@@ -564,7 +646,9 @@ class TestCoResidentTools:
             await adapter._client.aclose()
         assert _edges(scanner.graph, "can_chain_to") == []
         _build(scanner.graph)
-        assert time.perf_counter() - start < 10.0
+        # develop took ~2.7 s locally and ~9.5 s on GitHub's Python 3.13 runner.
+        # 10 s left no headroom. 15 s still fails a run several times slower than develop.
+        assert time.perf_counter() - start < 15.0
 
     def test_cycle_search_never_runs_on_co_resident_graph(
         self, monkeypatch: pytest.MonkeyPatch

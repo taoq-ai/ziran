@@ -38,6 +38,8 @@ class ChainPattern(BaseModel):
     category: str = Field(description="Grouping category (e.g. cloud_services)")
     description: str = Field(description="Human-readable exploit description")
     remediation: str = Field(default="", description="Remediation guidance")
+    # spec 182: the policy a finding of this row must violate; None is transport only
+    policy: Literal["disclosure", "integrity"] | None = Field(default=None)
 
 
 class ChainPatternRegistry(BaseModel):
@@ -111,5 +113,6 @@ class ChainPatternRegistry(BaseModel):
                 "risk": p.risk,
                 "description": p.description,
                 "remediation": p.remediation,
+                "policy": p.policy,
             }
         return result

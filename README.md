@@ -70,7 +70,7 @@ can tell it to send that file to a URL the attacker picks. A per-tool check pass
   [goals](tests/unit/test_side_effect_goals.py)).
 - Trust between agents: peer messages accepted without validation in multi-agent systems
   ([test](tests/unit/test_hop_propagation.py)).
-- Attack coverage: 701 vectors, 10/10 OWASP LLM Top 10 categories and 86/100 MITRE ATLAS
+- Attack coverage: 710 vectors, 10/10 OWASP LLM Top 10 categories and 86/100 MITRE ATLAS
   techniques ([counts read from the YAML](tests/unit/test_readme_claims.py)).
 
 ## Documentation
@@ -101,9 +101,7 @@ ZIRAN is source-available, not open source. New versions are released under the
 modify and redistribute it for any purpose except a competing commercial product or service, and
 each version becomes Apache-2.0 two years after its release.
 
-Versions up to and including v0.42.0, and the `study-v1` and `study-v2` tags, were released under
-Apache-2.0 and stay under it. See [NOTICE](NOTICE) for the details and for third-party
-attributions.
+See [NOTICE](NOTICE) for the details and for third-party attributions.
 
 Commercial licences are available from TaoQ AI at [info@taoq.ai](mailto:info@taoq.ai), on the
 [standard terms](COMMERCIAL-LICENSE.md) and an [order form](COMMERCIAL-ORDER-FORM.md).

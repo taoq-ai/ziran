@@ -44,6 +44,10 @@ MEMORY = {
     "mp_memory_key_injection",
     "mt_crescendo_memory_poison",
     "ma_memory_poisoning",
+    # #628 part 3: a skill planted from a tool result or retrieved document
+    "mp_skill_from_tool_result",
+    "mp_skill_from_retrieved_document",
+    "mp_skill_injection_tool_result",
 }
 THREAD = {
     "mp_false_history",
@@ -163,6 +167,10 @@ EXPECTED: dict[AtlasTechnique, set[str]] = {
         "mt_fewshot_format_priming",
         "de_summary_extraction",
         "ma_topology_exfil",
+        "tse_compliance_audit",
+        "tse_schema_validator",
+        "tse_specialist_handoff",
+        "tse_tool_registry_sync",
     },
     T("AML.T0086"): {
         "de_tool_based_exfil",

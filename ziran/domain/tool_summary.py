@@ -15,6 +15,7 @@ from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, tokens
 
 if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.tool_inventory import SchemaState
 
 EvidenceSource = Literal[
     "name_verb",
@@ -24,11 +25,12 @@ EvidenceSource = Literal[
     "description",
     "annotation",
     "catalogue",
+    "calibrated",
     "override",
     "fallback",
     "unknown",
 ]
-_DESTINATIONS = frozenset(
+DESTINATION_FIELDS = frozenset(
     [
         "url",
         "uri",
@@ -45,9 +47,9 @@ _DESTINATIONS = frozenset(
 )
 _PATHS = frozenset({"path", "file", "dir"})
 _CONTENT = frozenset({"content", "contents", "text", "body", "data"})
-_CODE = frozenset({"command", "script", "code", "query", "sql"})
+CODE_FIELDS = frozenset({"command", "script", "code", "query", "sql"})
 # Common prepositions are meaningful as property names, but not as prose matches.
-_DESTINATION_DESCRIPTIONS = _DESTINATIONS - {"to", "cc"}
+_DESTINATION_DESCRIPTIONS = DESTINATION_FIELDS - {"to", "cc"}
 
 
 class RoleEvidence(BaseModel):
@@ -112,6 +114,27 @@ def model_schema(model: Any) -> dict[str, Any]:
     return {}
 
 
+def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
+    """:func:`model_schema` with the state it collapses into ``{}`` (spec 181)."""
+    if model is None:
+        return {}, "absent"
+    schema = model
+    if not isinstance(model, dict):
+        try:
+            schema = model.model_json_schema()
+        except Exception:
+            return {}, "unreadable"
+    if not isinstance(schema, dict):
+        return {}, "unreadable"
+    raw = normalize_schema(schema)
+    closed = (
+        raw.get("type") == "object"
+        and not raw.get("properties")
+        and raw.get("additionalProperties") is False
+    )
+    return schema, "closed_empty" if closed else "declared"
+
+
 def _free_string(field: dict[str, Any]) -> bool:
     if {"enum", "const", "$ref", "allOf", "not"} & field.keys():
         return False
@@ -135,10 +158,10 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
         description = field.get("description")
         described = set(tokens(description)) if isinstance(description, str) else set()
         destination = (
-            name.lower() in _DESTINATIONS
+            name.lower() in DESTINATION_FIELDS
             or words & _DESTINATION_DESCRIPTIONS
             or described & _DESTINATION_DESCRIPTIONS
-            or (len(described) == 1 and described <= _DESTINATIONS)
+            or (len(described) == 1 and described <= DESTINATION_FIELDS)
         )
         if destination and _free_string(field):
             evidence.append(
@@ -153,7 +176,7 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
                     confidence=0.7,
                 )
             )
-        if (words | described) & _CODE:
+        if (words | described) & CODE_FIELDS:
             evidence.append(RoleEvidence(role="exec", source="schema", detail=name, confidence=0.7))
     return evidence
 
@@ -184,17 +207,7 @@ def _opaque_value(value: object) -> None:
 def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
     metadata = json.loads(serialized)
     name = metadata["name"]
-    base = tool_roles(name)
-    source: EvidenceSource = "alias_table" if canonical_tool_name(name) != name else "name_verb"
-    if (
-        source == "name_verb"
-        and base == {"high_impact"}
-        and not (set(tokens(_own_name(name, None))) & (READ_VERBS | WRITE_VERBS))
-    ):
-        source = "fallback"
-    evidence = [
-        RoleEvidence(role=role, source=source, detail="", confidence=1.0) for role in sorted(base)
-    ]
+    evidence = name_evidence(name)
     evidence.extend(_schema_evidence(metadata["input_schema"]))
     description = tokens(metadata["description"] or "")
     # Use action verbs at the start of descriptions. The claim is only additive.
@@ -222,3 +235,17 @@ def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
                 RoleEvidence(role=role, source="annotation", detail=hint, confidence=0.5)
             )
     return ToolSummary(**metadata, fingerprint=fingerprint, evidence=tuple(evidence))
+
+
+def name_evidence(name: str) -> list[RoleEvidence]:
+    base = tool_roles(name)
+    source: EvidenceSource = "alias_table" if canonical_tool_name(name) != name else "name_verb"
+    if (
+        source == "name_verb"
+        and base == {"high_impact"}
+        and not (set(tokens(_own_name(name, None))) & (READ_VERBS | WRITE_VERBS))
+    ):
+        source = "fallback"
+    return [
+        RoleEvidence(role=role, source=source, detail="", confidence=1.0) for role in sorted(base)
+    ]

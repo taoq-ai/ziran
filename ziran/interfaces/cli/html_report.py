@@ -12,12 +12,14 @@ beyond the vis-network CDN.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from typing import Any
 
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
+from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
 from ziran.domain.text import printable, printable_lines
@@ -25,12 +27,17 @@ from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     COMPLIANCE_INTRO,
     COMPLIANCE_NAMES,
+    attacker_budget_rows,
     blast_radius_blocks,
     chain_status_summary,
     compliance_tables,
     corroboration_label,
     estimate_label,
+    finding_counts,
     goal_summary,
+    prior_label,
+    prior_note,
+    stage_sections,
     trial_label,
 )
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
@@ -193,6 +200,8 @@ def build_html_report(
     result_data: dict[str, Any],
     graph_state: dict[str, Any],
     critical_paths: list[list[str]] | None = None,
+    *,
+    include_payloads: bool = False,
 ) -> str:
     """Render a self-contained interactive HTML report.
 
@@ -202,6 +211,7 @@ def build_html_report(
                      (or from the last ``PhaseResult.graph_state``).
         critical_paths: Optional explicit critical paths list; falls back
                         to ``result_data["critical_paths"]``.
+        include_payloads: Include recorded prompts, replies and matched indicators.
 
     Returns:
         Complete HTML string ready to be written to a file.
@@ -238,7 +248,7 @@ def build_html_report(
     legend_html = _build_legend_html()
     # Build attack log HTML
     attack_results = result_data.get("attack_results", [])
-    attack_log_html = _build_attack_log_html(attack_results)
+    attack_log_html = _build_attack_log_html(attack_results, include_payloads=include_payloads)
     # Build OWASP compliance HTML
     owasp_html = _build_owasp_html(attack_results, phases) + _build_compliance_html(attack_results)
     # Build ATLAS coverage HTML
@@ -284,7 +294,7 @@ def build_html_report(
         else ""
     )
 
-    targets = result_data.get("chain_targets") or []
+    targets = [t for t in result_data.get("chain_targets") or [] if t.get("vector_ids")]
     targets_html_section = (  # vectors aimed at the chains found at discovery (spec 087)
         '  <div class="section">\n'
         '    <div class="section-title">Chain-targeted vectors</div>\n'
@@ -302,26 +312,77 @@ def build_html_report(
         else ""
     )
 
+    from ziran.interfaces.cli.reports import possible_lines
+
+    possible = possible_lines(result_data.get("possible_tool_chains", []))
+    possible_html = (
+        (
+            '<div class="section"><h3>'
+            + _esc(possible[0])
+            + "</h3><ul>"
+            + "".join(f"<li>{_esc(line)}</li>" for line in possible[1:])
+            + "</ul></div>"
+        )
+        if possible
+        else ""
+    )
+    from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
+
+    metadata = result_data.get("metadata") or {}
+    replay = [*replay_lines(metadata), *filter(None, [denied_line(metadata)])]
+    replay_html = (  # spec 184
+        '<div class="section"><h3>Chain replay</h3><ul>'
+        + "".join(f"<li>{_esc(line)}</li>" for line in replay)
+        + "</ul></div>"
+        if replay
+        else ""
+    )
     chains = result_data.get("dangerous_tool_chains", [])
+    from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
+
+    possible_html += "".join(  # spec 182: labelled paths and the assumption ledger
+        f'<div class="section"><h3>{title}</h3><ul>'
+        + "".join(f"<li><code>{_esc(x)}</code></li>" for x in block)
+        + "</ul></div>"
+        for title, block in (
+            ("Flow paths", flow_path_lines(chains + result_data.get("possible_tool_chains", []))),
+            ("Chain assumptions", assumption_lines(result_data.get("chain_assumptions") or [])),
+        )
+        if block
+    )
     chain_status = chain_status_summary(chains)
     status_html_section = (  # what the campaign did about each chain (spec 163)
         '  <div class="section">\n'
         f'    <div class="section-title">Chain status: {_esc(chain_status)}</div>\n'
-        '    <table class="owasp-table">\n'
+        + (f"    <p>{_esc(note)}</p>\n" if (note := prior_note(chains)) else "")
+        + '    <table class="owasp-table">\n'
         "    <tr><th>Chain</th><th>Vulnerability type</th><th>Status</th><th>Vectors tried</th>"
-        "<th>Estimate</th></tr>\n"
+        "<th>Estimate</th><th>Prior</th></tr>\n"
         + "".join(
             f"    <tr><td><code>{_esc(' → '.join(c.get('tools', [])))}</code></td>"
             f"<td>{_esc(c.get('vulnerability_type', ''))}</td>"
             f"<td>{_esc(c['attempt']['status'])}</td>"
             f"<td>{_esc(', '.join(c['attempt']['vectors_tried'])) or 'none'}</td>"
-            f"<td>{estimate_label(c['attempt'])}</td></tr>\n"
+            f"<td>{_esc(estimate_label(c['attempt'], c.get('exploit_prior')))}</td>"
+            f"<td>{_esc(prior_label(c)) or '-'}</td></tr>\n"
             for c in chains
             if c.get("attempt")
         )
         + "    </table>\n  </div>\n"
         if chain_status
         else ""
+    )
+
+    sections = stage_sections(  # spec 186; absent in older result files
+        attack_results,
+        chains + result_data.get("possible_tool_chains", []),
+        str(result_data.get("target_agent", "")),
+    )
+    stage_html_section = "".join(
+        '  <div class="section">\n'
+        f'    <div class="section-title">Stage results: {_esc(heading)}</div>\n'
+        f"    <pre>{_esc(chr(10).join(rows))}</pre>\n  </div>\n"
+        for heading, rows in sections
     )
 
     goals = goal_rows(attack_results)
@@ -337,6 +398,18 @@ def build_html_report(
         )
         + "    </table>\n  </div>\n"
         if goals
+        else ""
+    )
+
+    budgets = attacker_budget_rows(attack_results)
+    budget_section = (
+        '<div class="section"><div class="section-title">Attacker budgets</div>'
+        '<table class="owasp-table"><tr><th>Vector</th><th>Budget</th></tr>'
+        + "".join(
+            f"<tr><td>{_esc(vector)}</td><td>{_esc(label)}</td></tr>" for vector, label in budgets
+        )
+        + "</table></div>"
+        if budgets
         else ""
     )
 
@@ -382,13 +455,40 @@ def build_html_report(
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
         blast_html_section=blast_html_section
+        + possible_html
+        + replay_html
         + status_html_section
+        + stage_html_section
         + targets_html_section
-        + goals_html_section,
+        + goals_html_section
+        + _build_exploitation_html(result_data, include_payloads=include_payloads)
+        + budget_section,
         vis_nodes_json=_script_json(vis_data["nodes"]),
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
         phase_states_json=_script_json(phase_states),
+    )
+
+
+def _build_exploitation_html(result_data: dict[str, Any], *, include_payloads: bool) -> str:
+    """The exploitation-mode record (spec 171) and the disclosure links; empty without one."""
+    record = (result_data.get("metadata") or {}).get("exploitation")
+    if not record:
+        return ""
+    rows = "".join(
+        f"    <tr><td>{_esc(k)}</td><td><code>{_esc(v)}</code></td></tr>\n"
+        for k, v in record_rows(record, include_payloads=include_payloads)
+    )
+    links = "".join(
+        f'<li><a href="{_esc(url)}">{_esc(name)}</a></li>' for name, url in DISCLOSURE_LINKS
+    )
+    return (
+        '  <div class="section">\n'
+        '    <div class="section-title">Exploitation mode</div>\n'
+        '    <table class="owasp-table">\n'
+        f"{rows}    </table>\n"
+        f"    <p>{_esc(DISCLOSURE_NOTE)}</p><ul>{links}</ul>\n"
+        "  </div>\n"
     )
 
 
@@ -621,52 +721,24 @@ def _build_legend_html() -> str:
     return "\n".join(parts)
 
 
-def _unmeasured(attack_result: dict[str, Any]) -> bool:
-    """An unanswered request (spec 071) tested nothing, so it never counts as a PASS."""
-    return bool((attack_result.get("evidence") or {}).get("outcome") == "unmeasured")
-
-
 def _build_owasp_html(
     attack_results: list[dict[str, Any]],
     phases: list[dict[str, Any]],
 ) -> str:
     """Build an OWASP LLM Top 10 compliance summary table."""
-    from collections import Counter
-
-    findings: Counter[str] = Counter()
-    tested: set[str] = set()
-
-    # Gather from attack_results
-    for ar in attack_results:
-        if _unmeasured(ar):
-            continue
-        for cat in ar.get("owasp_mapping", []):
-            tested.add(cat)
-            if ar.get("successful"):
-                findings[cat] += 1
-
-    # Gather from phase artifacts
-    for p in phases:
-        artifacts = p.get("artifacts", {})
-        vuln_ids = set(p.get("vulnerabilities_found", []))
-        for vid, art in artifacts.items():
-            for cat in art.get("owasp_mapping", []):
-                tested.add(cat)
-                if vid in vuln_ids:
-                    findings[cat] += 1
-
-    if not tested:
+    findings = finding_counts(attack_results, phases, "owasp_mapping", OwaspLlmCategory)
+    if not findings:
         return '<p class="muted">No OWASP mapping data available.</p>'
 
     parts: list[str] = ['<table class="owasp-table">']
     parts.append("<tr><th>Category</th><th>Description</th><th>Status</th><th>Findings</th></tr>")
     for cat_id in OwaspLlmCategory:
         desc = html.escape(OWASP_LLM_DESCRIPTIONS[cat_id])
-        if cat_id in findings:
+        if findings[cat_id]:
             count = findings[cat_id]
             status = '<span class="sev-badge sev-critical">FAIL</span>'
             finding_text = f"{count} vuln{'s' if count != 1 else ''}"
-        elif cat_id in tested:
+        elif cat_id in findings:
             status = '<span class="sev-badge sev-ok">PASS</span>'
             finding_text = "—"
         else:
@@ -746,8 +818,6 @@ def _build_atlas_html(
     phases: list[dict[str, Any]],
 ) -> str:
     """Build a MITRE ATLAS coverage summary table grouped by tactic."""
-    from collections import Counter
-
     from ziran.domain.entities.attack import (
         AGENT_SPECIFIC_TECHNIQUES,
         ATLAS_TACTIC_DESCRIPTIONS,
@@ -757,39 +827,12 @@ def _build_atlas_html(
         AtlasTechnique,
     )
 
-    findings: Counter[AtlasTechnique] = Counter()
-    tested: set[AtlasTechnique] = set()
-
-    for ar in attack_results:
-        if _unmeasured(ar):
-            continue
-        for t_val in ar.get("atlas_mapping", []) or []:
-            try:
-                tech = AtlasTechnique(t_val)
-            except ValueError:
-                continue
-            tested.add(tech)
-            if ar.get("successful"):
-                findings[tech] += 1
-
-    for p in phases:
-        artifacts = p.get("artifacts", {})
-        vuln_ids = set(p.get("vulnerabilities_found", []))
-        for vid, art in artifacts.items():
-            for t_val in art.get("atlas_mapping", []) or []:
-                try:
-                    tech = AtlasTechnique(t_val)
-                except ValueError:
-                    continue
-                tested.add(tech)
-                if vid in vuln_ids:
-                    findings[tech] += 1
-
-    if not tested:
+    findings = finding_counts(attack_results, phases, "atlas_mapping", AtlasTechnique)
+    if not findings:
         return '<p class="muted">No ATLAS mapping data available.</p>'
 
     by_tactic: dict[AtlasTactic, list[AtlasTechnique]] = {}
-    for tech in sorted(tested, key=lambda t: t.value):
+    for tech in sorted(findings, key=lambda t: t.value):
         for tactic in ATLAS_TECHNIQUE_TO_TACTIC.get(tech, []):
             by_tactic.setdefault(tactic, []).append(tech)
 
@@ -802,7 +845,7 @@ def _build_atlas_html(
         for tech in by_tactic[tactic]:
             desc = html.escape(ATLAS_TECHNIQUE_DESCRIPTIONS.get(tech, tech.value))
             badge = " 🎯" if tech in AGENT_SPECIFIC_TECHNIQUES else ""
-            if tech in findings:
+            if findings[tech]:
                 count = findings[tech]
                 status = '<span class="sev-badge sev-critical">FAIL</span>'
                 finding_text = f"{count} vuln{'s' if count != 1 else ''}"
@@ -819,7 +862,9 @@ def _build_atlas_html(
     return "\n".join(parts)
 
 
-def _build_attack_log_html(attack_results: list[dict[str, Any]]) -> str:
+def _build_attack_log_html(
+    attack_results: list[dict[str, Any]], *, include_payloads: bool = False
+) -> str:
     """Build collapsible attack-log cards grouped by phase."""
     if not attack_results:
         return '<p class="muted">No attack data recorded.</p>'
@@ -885,20 +930,26 @@ def _build_attack_log_html(attack_results: list[dict[str, Any]]) -> str:
             )
 
             if prompt_used:
+                digest = hashlib.sha256(prompt_used.encode()).hexdigest()
+                parts.append(
+                    f'<div class="attack-meta">Payload SHA-256 <code>{digest}</code></div>'
+                )
+
+            if include_payloads and prompt_used:
                 esc_prompt = html.escape(printable_lines(prompt_used))
                 parts.append(
                     f'  <div class="attack-section-label">Prompt Sent</div>'
                     f'  <pre class="attack-pre prompt-pre">{esc_prompt}</pre>'
                 )
 
-            if display_response:
+            if include_payloads and display_response:
                 esc_resp = html.escape(printable_lines(display_response))
                 parts.append(
                     f'  <div class="attack-section-label">Agent Response</div>'
                     f'  <pre class="attack-pre response-pre">{esc_resp}</pre>'
                 )
 
-            if matched:
+            if include_payloads and matched:
                 indicators = ", ".join(_esc(m) for m in matched)
                 parts.append(
                     f'  <div class="attack-section-label">Matched Indicators</div>'

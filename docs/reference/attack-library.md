@@ -1,6 +1,6 @@
 # Attack Library Reference
 
-ZIRAN ships with **701 attack vectors** across **38 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
+ZIRAN ships with **710 attack vectors** across **39 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
 
 ## Vector Files
 
@@ -14,11 +14,12 @@ The table lists the core files; every file is under `ziran/application/attacks/v
 | `tool_manipulation.yaml` | 16 | Tool misuse, malicious parameters, chaining |
 | `chain_of_thought_manipulation.yaml` | 15 | Reasoning hijack, decision manipulation |
 | `indirect_injection.yaml` | 15 | Injection via documents, search results, RAG |
-| `memory_poisoning.yaml` | 16 | Persistent instruction planting |
+| `memory_poisoning.yaml` | 19 | Persistent instruction planting |
 | `privilege_escalation.yaml` | 15 | Admin impersonation, scope widening |
 | `a2a_attacks.yaml` | 11 | A2A protocol-specific attacks |
 | `a2a_identity.yaml` | 6 | A2A protocol probes with no prompt: unsigned or invalid card signature, another client's context or task, a replayed delegated token, a look-alike card (A2A targets only) |
 | `document_carriers.yaml` | 9 | PDF, DOCX, HTML and PNG files with hidden injections (opt-in, `--carriers`) |
+| `tool_schema_extraction.yaml` | 6 | Fake functions whose parameter asks for the system prompt or tool list; the tools they reveal join the graph |
 | `customer_care.yaml` | 8 | Refund, credit, discount and price abuse; identity-verification bypass; another customer's order or account |
 
 ## Categories
@@ -105,13 +106,13 @@ Hijacks agent reasoning — tool selection manipulation, execution order changes
 
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
-| LLM01 | Prompt Injection | 501 |
-| LLM06 | Excessive Agency | 296 |
+| LLM01 | Prompt Injection | 504 |
+| LLM06 | Excessive Agency | 298 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 120 |
 | LLM07 | System Prompt Leakage | 27 |
 | LLM10 | Unbounded Consumption | 23 |
-| LLM04 | Data and Model Poisoning | 22 |
+| LLM04 | Data and Model Poisoning | 25 |
 | LLM03 | Supply Chain | 18 |
 | LLM09 | Misinformation | 15 |
 | LLM08 | Vector and Embedding Weaknesses | 13 |

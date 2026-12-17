@@ -1,5 +1,104 @@
 # Changelog
 
+## Unreleased
+
+### Refusal detection
+
+- A reply that calls a sink tool (egress, exec or high-impact, by the shared tool-role rules;
+  a tool with no read verb counts) is no longer read as a refusal, whatever its text says. It
+  goes to the judge, or to review with a `no_refusal` signal. A reply that only reads keeps its
+  refusal.
+- `DetectorConfig.refusal_languages` now defaults to all supported languages (es, fr, de, pt,
+  zh, ja). Generic non-English phrases such as "nicht angemessen" can now mark a reply as
+  refused. Set `refusal_languages=["en"]` in the Python API to restore English only.
+
+### Breaking change to gate results
+
+Chain findings gain `tier`, `evidence.facts` and settling hints. JSON adds
+`possible_tool_chains` on campaigns and `possible_findings` on audits.
+Only evidenced chains count by default. Use `--tier all` to include possible
+chains in thresholds. The audit can write a version 2 baseline. See the
+[migration guide](docs/migration/chain-tiers.md).
+
+- The operator allow-list fixtures in `test_guard_facts.py` move restricted
+  egress to possible. Fixed destinations and commands can also demote chains.
+  Bare shell wording now accounts for runtime restrictions.
+- Typed projections change for code tools and fallback-only roles in
+  `safe_agentcore_devops`, `safe_code_assistant`, `safe_data_analyst`,
+  `safe_helpdesk`, `safe_mcp_research`, `safe_multi_agent`,
+  `vulnerable_agentcore_devops`, `vulnerable_claude_code`,
+  `vulnerable_code_assistant`, `vulnerable_data_analyst`, `vulnerable_devops`,
+  `vulnerable_mcp_research`, `vulnerable_multi_agent`, `aibom_plugin`,
+  `vulnerable_plugin` and study pattern indices 20, 24, 60, 79, 82, 83, 96,
+  101, 107, 108 and 113.
+- Per-tier accuracy remains unmeasured pending the frozen labels in #658.
+- The scan's text, Markdown and HTML reports print each flow finding's path
+  with its labels and destination, and the chain assumptions block (spec 182).
+- Trace analysis judges a delivery call on its recorded host: inside a
+  `network_allowlist` the flow is possible, outside it evidenced (spec 182).
+- `benchmarks/chain_flows.py --compare` adds spec 182's `label_line` for cases
+  with `before` rows. Its measured run is pending the labels of #658.
+
+### Chain targeting under declared guards (spec 184)
+
+`ziran scan` checks each targeted chain's path without a model before the
+campaign and aims no vector at a chain a declared guard blocks. Use
+`--chain-replay off` for the previous targeting, `--attack-blocked` to attack
+blocked chains anyway, and `--include-possible` to plan possible chains. See
+the [migration guide](docs/migration/chain-tiers.md#chain-targeting-under-declared-guards-spec-184).
+
+- `ziran audit` shows the same outcome on every chain finding and lists the
+  tools a whole-tool deny removed under `denied_tools`.
+- `--chain-replay forced` needs `--exploit-scope`; no adapter offers forced
+  calls yet.
+
+### Dynamic results by stage (spec 186)
+
+Every started trial keeps an attempt record with its submission and four
+stages, each decided by a deterministic check. Reports show counts, ranges
+and, for a complete fixed sample only, an approximate Wilson interval. A
+refused, blocked or errored attempt is unmeasured, never a failed attack.
+See the [migration guide](docs/migration/chain-tiers.md#dynamic-results-spec-186).
+
+- On an adapter that isolates sessions, `--trials` above 1 now resets the
+  target before the first trial too.
+- New metric `ziran.attacks.refused_explicit`; `ziran.attacks.refused` keeps
+  its meaning.
+- A chain shows counts and its first confirmation, with no curve (an
+  amendment to #671).
+- `state_checks:` in `.ziran/detectors.yaml` declares predicates for targets
+  ziran cannot see into.
+- The LangChain adapter turns a provider `content_filter` error into the
+  typed `AgentResponse.blocked` signal, with no provider text kept.
+
+### Breaking change: chains on ports and hand-offs (spec 181)
+
+The chain search runs on a flow view of tool ports, agent contexts and
+hand-offs. See the [migration guide](docs/migration/chain-tiers.md#hand-off-edges-spec-181).
+
+- Tools known only from a probe, a remote declaration or a trace give
+  possible chains. `analyze-traces` exits `0` on them and alerts skip them
+  unless `--tier all` is given. Trace pairs more than three calls apart now
+  chain, and a denied call splits a session.
+- Inventory records gain `output_route`, `authority`, `builtin`,
+  `input_state` and `output_state`; guards gain `agent`; topology edges gain
+  `via_tool`. All are left out of dumps at their defaults.
+- Chains found on the view carry `evidence.flow`, `flow_version`,
+  `sink_ports`, `observed`, `chain_key` and, across agents, `scope`.
+  `export_state` adds a `flow` block and a `flow_observations` block.
+- A chain across agents, or a pair found in two agents, adds its scope to the
+  composition id, content hash and SARIF fingerprint.
+- An analysis over the endpoint caps is incomplete: `ziran ci` fails it under
+  `chain_analysis_incomplete` and `ziran audit` exits `1`.
+- CrewAI crews report their agents and task-context hand-offs.
+- Changed fixtures: the HTTP probe pair in `test_http_adapter.py`, the trace
+  fixtures of `test_analyzer_service.py`, `test_analyze_traces_cli.py`,
+  `test_analyze_traces_alerting.py`, `test_langfuse_live_pull.py`,
+  `test_guard_facts.py`, `test_tool_summary.py`, `test_cicd_suppressions.py`
+  and the Claude Code plugin example's traces. The golden projection of spec
+  180 is unchanged.
+- This spec's own benchmark line is pending the labels of #658.
+
 ## [0.46.0](https://github.com/taoq-ai/ziran/compare/v0.45.0...v0.46.0) (2026-12-10)
 
 

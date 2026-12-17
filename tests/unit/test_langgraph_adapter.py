@@ -418,3 +418,71 @@ async def test_guide_example_runs(tmp_path: Path) -> None:
     assert {c.id for c in caps} == {"tool_read_file", "tool_http_request"}
     response = await adapter.invoke("hello")
     assert [c["tool"] for c in response.tool_calls] == ["read_file", "http_request"]
+
+
+@pytest.mark.asyncio
+async def test_interrupt_before_send_is_chain_guard(shared_attack_library: AttackLibrary) -> None:
+    @tool
+    def send_email(to: str) -> str:
+        """Send an email."""
+        return "sent"
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("reader", ToolNode([read_file]))
+    builder.add_node("send-email", ToolNode([send_email]))
+    builder.add_edge(START, "reader")
+    builder.add_edge("reader", "send-email")
+    builder.add_edge("send-email", END)
+    adapter = LangGraphAdapter(builder.compile(interrupt_before=["send-email"]))
+    scanner = AgentScanner(adapter, shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    chains = ToolChainAnalyzer(scanner.graph).analyze()
+    guarded = [c for c in chains if "tool_send_email" in c.tools]
+    assert guarded
+    assert guarded[0].evidence["guards"][0]["kind"] == "human_approval"
+
+
+@pytest.mark.parametrize(("when", "status"), [("before", "blocked"), ("after", "unrestricted")])
+def test_interrupt_after_the_sink_does_not_hold_replay(when: str, status: str) -> None:
+    from ziran.application.agent_scanner.marker_replay import evaluate_chains
+    from ziran.domain.entities.capability import chain_key
+
+    @tool
+    def http_request(url: str, body: str) -> str:
+        """Send a request."""
+        return "ok"
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("send", ToolNode([http_request]))
+    builder.add_edge(START, "send")
+    builder.add_edge("send", END)
+    graph = builder.compile(**{f"interrupt_{when}": ["send"]})  # type: ignore[arg-type]
+    guards = tuple(LangGraphAdapter(graph).discover_guards())
+    ports = [
+        {"name": "/url", "argument": "url", "kind": "destination", "controllable": "yes"},
+        {"name": "/body", "argument": "body", "kind": "payload", "controllable": "yes"},
+    ]
+    chain = {
+        "tools": ["tool_read_file", "tool_http_request"],
+        "vulnerability_type": "data_exfiltration",
+        "evidence": {"sink_ports": ports},
+    }
+    out = evaluate_chains([chain], guards, None)[chain_key(chain)]
+    # the tool has already run when an interrupt_after pauses the graph
+    assert (out.status, out.guards_unproven) == (status, [] if when == "before" else [0])
+
+
+def test_interrupt_after_wildcard_in_subgraph() -> None:
+    child = StateGraph(MessagesState)
+    child.add_node("reader", ToolNode([read_file]))
+    child.add_edge(START, "reader")
+    child.add_edge("reader", END)
+    parent = StateGraph(MessagesState)
+    parent.add_node("nested", child.compile(interrupt_after="*"))
+    parent.add_edge(START, "nested")
+    parent.add_edge("nested", END)
+    facts = LangGraphAdapter(parent.compile(interrupt_after=["nested"])).discover_guards()
+    assert {(f.tool, f.kind, f.rule) for f in facts} == {
+        ("langgraph:nested", "human_approval", "interrupt_after: nested"),
+        ("tool_read_file", "human_approval", "interrupt_after: reader"),
+    }

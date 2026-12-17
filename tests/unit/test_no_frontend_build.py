@@ -23,8 +23,8 @@ def test_frontend_sources_and_build_hook_are_gone() -> None:
     assert not (ROOT / "ui").exists()
     assert not (ROOT / "hatch_build.py").exists()
     assert not (ROOT / "docker-compose.yml").exists()
-    hooks = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["hatch"]["build"]["hooks"]
-    assert "custom" not in hooks
+    build = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["hatch"]["build"]
+    assert "custom" not in build.get("hooks", {})
 
 
 @pytest.mark.unit

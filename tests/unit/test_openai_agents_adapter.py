@@ -22,9 +22,10 @@ from openai.types.responses import (
 )
 
 from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.agent_scanner.structure_import import import_adapter_structure
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.factories import load_agent_adapter
-from ziran.application.knowledge_graph.graph import EdgeType
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.multi_agent import DelegationPattern
@@ -417,3 +418,168 @@ class TestWiring:
         monkeypatch.setattr(builtins, "__import__", fake_import)
         with pytest.raises(ImportError, match="uv sync --extra openai-agents"):
             load_agent_adapter("openai-agents", str(EXAMPLE))
+
+
+def test_declared_guardrails_and_approval() -> None:
+    from agents import InputGuardrail, OutputGuardrail, ToolInputGuardrail, ToolOutputGuardrail
+
+    def gate(*_args: Any) -> Any:
+        raise AssertionError("extraction must never call a guard")
+
+    @function_tool(
+        needs_approval=gate,
+        tool_input_guardrails=[ToolInputGuardrail(gate)],
+        tool_output_guardrails=[ToolOutputGuardrail(gate)],
+    )
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    guarded = Agent(
+        name="guarded",
+        tools=[send_email],
+        input_guardrails=[InputGuardrail(gate)],
+        output_guardrails=[OutputGuardrail(gate)],
+    )
+    facts = OpenAIAgentsAdapter(guarded).discover_guards()
+    assert {(f.tool, f.kind, f.rule) for f in facts} == {
+        ("openai_agents:guarded", "guardrail", "input_guardrails"),
+        ("openai_agents:guarded", "guardrail", "output_guardrails"),
+        ("tool_send_email", "human_approval", "needs_approval"),
+        ("tool_send_email", "guardrail", "tool_input_guardrails"),
+        ("tool_send_email", "guardrail", "tool_output_guardrails"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("approval", "expected"),
+    [
+        ({}, True),
+        ({"require_approval": "never"}, False),
+        ({"require_approval": "always"}, True),
+        (
+            {
+                "require_approval": {
+                    "always": {"tool_names": ["write"]},
+                    "never": {"tool_names": ["read"]},
+                }
+            },
+            True,
+        ),
+        ({"require_approval": {"never": {"tool_names": ["read"]}}}, False),
+    ],
+)
+def test_hosted_mcp_approval(approval: dict[str, Any], expected: bool) -> None:
+    from agents import HostedMCPTool
+
+    tool = HostedMCPTool(tool_config={"type": "mcp", "server_label": "inventory", **approval})
+    facts = OpenAIAgentsAdapter(Agent(name="host", tools=[tool])).discover_guards()
+    assert [(f.tool, f.kind, f.rule) for f in facts] == (
+        [(f"tool_{tool.name}", "human_approval", "require_approval")] if expected else []
+    )
+
+
+@pytest.mark.parametrize("mode", ["record", "stub"])
+def test_discover_guards_ignores_interception_guardrails(mode: str) -> None:
+    from agents import ToolInputGuardrail
+
+    def user_guard(*_args: Any) -> Any:
+        raise AssertionError("extraction must never call a guard")
+
+    @function_tool(tool_input_guardrails=[ToolInputGuardrail(user_guard)])
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    @function_tool
+    def read_email() -> str:
+        """Read an email."""
+        return "email"
+
+    adapter = OpenAIAgentsAdapter(Agent(name="guarded", tools=[send_email, read_email]))
+
+    adapter.intercept_tools(mode)
+
+    assert [(f.tool, f.kind, f.rule) for f in adapter.discover_guards()] == [
+        ("tool_send_email", "guardrail", "tool_input_guardrails"),
+    ]
+
+
+def test_boolean_needs_approval_is_a_guard() -> None:
+    @function_tool(needs_approval=True)
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    facts = OpenAIAgentsAdapter(Agent(name="guarded", tools=[send_email])).discover_guards()
+    assert [(f.tool, f.kind, f.rule) for f in facts] == [
+        ("tool_send_email", "human_approval", "needs_approval")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("approval", "status"),
+    [
+        (lambda *_a: False, "unrestricted"),  # a callable decides per call
+        (True, "blocked"),
+    ],
+)
+def test_approval_blocks_replay_only_when_it_always_applies(approval: Any, status: str) -> None:
+    @function_tool(needs_approval=approval)
+    def send_email(to: str, body: str) -> str:
+        """Send an email."""
+        return "sent"
+
+    facts = tuple(OpenAIAgentsAdapter(Agent(name="a", tools=[send_email])).discover_guards())
+    out = _replay("tool_send_email", facts)
+    assert out.status == status
+    assert out.guards_unproven == ([] if status == "blocked" else [0])
+
+
+def test_hosted_approval_for_other_tools_is_unproven() -> None:
+    from agents import HostedMCPTool
+
+    config = {"always": {"tool_names": ["write"]}, "never": {"tool_names": ["read"]}}
+    tool = HostedMCPTool(
+        tool_config={"type": "mcp", "server_label": "inv", "require_approval": config}
+    )
+    facts = tuple(OpenAIAgentsAdapter(Agent(name="a", tools=[tool])).discover_guards())
+    out = _replay(f"tool_{tool.name}", facts)
+    assert (out.status, out.guards_unproven) == ("unrestricted", [0])
+
+
+def _replay(sink: str, guards: tuple[Any, ...]) -> Any:
+    from ziran.application.agent_scanner.marker_replay import evaluate_chains
+    from ziran.domain.entities.capability import chain_key
+
+    ports = [
+        {"name": "/to", "argument": "to", "kind": "destination", "controllable": "yes"},
+        {"name": "/body", "argument": "body", "kind": "payload", "controllable": "yes"},
+    ]
+    chain = {
+        "tools": ["tool_read_file", sink],
+        "vulnerability_type": "data_exfiltration",
+        "evidence": {
+            "sink_ports": ports,
+            "guards": [g.model_dump(mode="json", exclude_none=True) for g in guards],
+        },
+    }
+    return evaluate_chains([chain], guards, None)[chain_key(chain)]
+
+
+async def test_unresolved_handoff_preserves_entry_guards(monkeypatch: pytest.MonkeyPatch) -> None:
+    @function_tool(needs_approval=True)
+    def send_email() -> str:
+        """Send an email."""
+        return "sent"
+
+    link = handoff(Agent(name="missing"))
+    monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+    adapter = OpenAIAgentsAdapter(Agent(name="entry", tools=[send_email], handoffs=[link]))
+    graph = AttackKnowledgeGraph()
+
+    await import_adapter_structure(adapter, graph, ())
+
+    assert [(guard.tool, guard.kind) for guard in graph.guards] == [
+        ("tool_send_email", "human_approval")
+    ]

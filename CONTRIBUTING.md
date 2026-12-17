@@ -175,7 +175,7 @@ Types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`
 
 ## Code of Conduct
 
-Be respectful, inclusive, and constructive. We're building something to make AI safer — let's do it together.
+Everyone taking part in ziran follows our [Code of Conduct](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1). Report unacceptable behaviour to info@taoq.ai.
 
 ## Questions?
 

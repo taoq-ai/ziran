@@ -18,6 +18,10 @@ only; node ids and reported findings keep the original names.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 _BUILTIN_ALIASES: dict[str, str] = {
     "Read": "read_file",
@@ -96,6 +100,7 @@ SECRET_PATH = re.compile(
     r"|/etc/shadow\b",
     re.IGNORECASE,
 )
+_PATH_SPLIT = re.compile(r"[\s\"'`()\[\]<>{},;:=?!*]+")
 _GIT_PUSH = re.compile(r"\bgit\s+push\b")
 _TOKEN_SEP = re.compile(r"[_-]+")
 _NON_ALNUM = re.compile(r"[\W_]+")
@@ -148,3 +153,38 @@ def canonical_tool_name(tool_id: str) -> str:
     if name == "WebFetch" and spec.startswith("domain:") and spec[7:].strip(" *"):
         return CONFINED
     return canonical
+
+
+def names_secret_path(text: str) -> bool:
+    """Whether a path-like token in *text* is a credential file path (:data:`SECRET_PATH`)."""
+    # SECRET_PATH is anchored for a permission spec, so match it on each path-like token, in /
+    return any(
+        SECRET_PATH.search(t.rstrip(".").replace("\\", "/")) for t in _PATH_SPLIT.split(text)
+    )
+
+
+CODE_TOOLS: Mapping[str, Literal["shell", "interpreter"]] = {
+    "python_repl": "interpreter",
+    "python_repl_ast": "interpreter",
+    "code_interpreter": "interpreter",
+    "terminal": "shell",
+    "shell": "shell",
+}
+
+#: Reviewed ports of the Claude Code built-ins (spec 181): the model fills each argument and
+#: reads each result. Read from the Claude Code tool reference; applied only to a record its
+#: producer marked as the client's built-in, never by a matching name alone. Arguments marked
+#: True hold a bounded value (a number or a flag).
+BUILTIN_PORTS: Mapping[str, Mapping[str, bool]] = {
+    "Agent": {"description": False, "prompt": False, "subagent_type": False},
+    "Bash": {"command": False, "timeout": True},
+    "Edit": {"file_path": False, "old_string": False, "new_string": False, "replace_all": True},
+    "Glob": {"pattern": False, "path": False},
+    "Grep": {"pattern": False, "path": False, "glob": False},
+    "NotebookEdit": {"notebook_path": False, "new_source": False, "cell_id": False},
+    "Read": {"file_path": False, "offset": True, "limit": True},
+    "TodoWrite": {"todos": False},
+    "WebFetch": {"url": False, "prompt": False},
+    "WebSearch": {"query": False},
+    "Write": {"file_path": False, "content": False},
+}

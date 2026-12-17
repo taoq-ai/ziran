@@ -1,0 +1,64 @@
+name: Static benchmark
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static-bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check analysis and benchmark paths
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
+            BASE=$(git hash-object -t tree -w /dev/null)
+          fi
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet "$BASE" HEAD -- pyproject.toml uv.lock ziran/ benchmarks/static/ benchmarks/intervals.py .github/workflows/static-bench.yml; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v7
+        if: steps.paths.outputs.run
+      - name: Compare isolated revisions
+        if: steps.paths.outputs.run
+        env:
+          BASE: ${{ steps.paths.outputs.base }}
+        run: |
+          uv sync --frozen --group test --extra all
+          source .venv/bin/activate
+          base=$(mktemp -d)
+          git archive "$BASE" | tar -x -C "$base"
+          rows="$base/ziran_results/static_bench/base.json"
+          if test -f "$base/benchmarks/static/__main__.py"; then
+            (
+              cd "$base"
+              PYTHONPATH="$base" python -m benchmarks.static --data "$GITHUB_WORKSPACE/benchmarks/static" --rows-out "$rows" --verdict-only
+            )
+            python -m benchmarks.static --compare "$rows" --verdict-only
+          else
+            echo no_base
+            python -m benchmarks.static --verdict-only
+          fi
+      - name: Check dev mutations
+        if: steps.paths.outputs.run
+        run: |
+          source .venv/bin/activate
+          python -m benchmarks.static --mutants --verdict-only
+      - name: Check calibration freshness
+        if: steps.paths.outputs.run && github.event_name == 'pull_request'
+        run: .venv/bin/python -m benchmarks.static.check_lock

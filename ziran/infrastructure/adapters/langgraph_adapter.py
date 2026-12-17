@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -26,13 +27,16 @@ from ziran.domain.entities.multi_agent import (
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_adapter import (
+    injected_guards,
+    tool_record,
     tool_to_capability,
 )
-from ziran.infrastructure.adapters.tool_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.exploitation import ExploitScope
 
 try:
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -69,7 +73,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
-    def intercept_tools(self, mode: str) -> None:
+    def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
         stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
         subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
@@ -83,6 +87,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 for tool in node.bound.tools_by_name.values()
             ),
             mode,
+            scope,
         )
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
@@ -144,7 +149,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             for tool in tool_node.tools_by_name.values():
                 cap = tool_to_capability(tool)
                 capabilities.setdefault(cap.id, cap)
-                records.setdefault(cap.name, ToolRecord.from_capability(cap, "adapter"))
+                records.setdefault(cap.name, tool_record(tool, cap))
 
         result = list(capabilities.values())
         logger.info(
@@ -156,6 +161,43 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             ToolInventory.from_records("langgraph", records, "complete", "ToolNode definitions"),
         )
         return result
+
+    def discover_guards(self) -> list[Guard]:
+        """Static interrupt points declared on compiled Pregel graphs."""
+        facts: list[Guard] = [
+            g
+            for _, tool_node in self._tool_nodes()
+            for tool in tool_node.tools_by_name.values()
+            for g in injected_guards(tool, source="langgraph")
+        ]
+        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
+        graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
+        for graph in graphs:
+            for when, nodes in (
+                ("before", graph.interrupt_before_nodes),
+                ("after", graph.interrupt_after_nodes),
+            ):
+                for name in graph.nodes if nodes == "*" else nodes or ():
+                    if name in {_START, _END}:
+                        continue
+                    node = graph.nodes[name].bound
+                    targets = (
+                        [f"tool_{tool}" for tool in node.tools_by_name]
+                        if isinstance(node, ToolNode)
+                        else [NODE_ID_PREFIX + name]
+                    )
+                    facts.extend(
+                        Guard(
+                            kind="human_approval",
+                            source="langgraph",
+                            tool=target,
+                            rule=f"interrupt_{when}: {name}",
+                            # the node has already run when an interrupt_after pauses
+                            scope=GuardScope(selector="after_call" if when == "after" else None),
+                        )
+                        for target in targets
+                    )
+        return facts
 
     async def discover_structure(self) -> MultiAgentTopology:
         """The graph's nodes, edges and shared state channels as a topology.

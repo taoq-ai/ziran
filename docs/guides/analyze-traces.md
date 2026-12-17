@@ -92,6 +92,7 @@ With `--format json` (the default), the report is written to `<--out>/trace_anal
 | `dangerous_tool_chains[].risk_level` | `critical`, `high`, `medium` or `low`. |
 | `dangerous_tool_chains[].vulnerability_type` | e.g. `data_exfiltration`, `unrestricted_execution`. |
 | `dangerous_tool_chains[].risk_score` | Float score. |
+| `dangerous_tool_chains[].evidence.guards` | Matching declared guards with their scope and provenance, included when available. |
 | `dangerous_tool_chains[].evidence.sessions[].session_id` | Each session the chain was seen in. |
 | `dangerous_tool_chains[].evidence.sessions[].commands` | Redacted shell commands from that session (may be empty). |
 
@@ -113,6 +114,16 @@ With `--format json` (the default), the report is written to `<--out>/trace_anal
   ]
 }
 ```
+
+## Operator guards
+
+`ziran analyze-traces` reads the top-level `guards` section of
+`.ziran/detectors.yaml` in the current directory. Each entry declares a guard
+kind and tool, with optional scope and rule text. The
+[CLI configuration reference](../reference/cli.md) describes the format.
+An invalid entry is skipped with a warning. A deny whose scope can be proven
+excludes the matching call from chain construction even if the trace shows
+that it ran.
 
 ## Alerting
 
@@ -161,10 +172,15 @@ Pass `--predeploy-result scan.json` (a prior `CampaignResult`) to correlate prod
 | Code | Meaning |
 |---|---|
 | `0` | Input was read and no critical chain matched. |
-| `1` | At least one critical chain matched. The report is written and alerts are sent first. |
+| `1` | At least one critical chain matched, or the chain analysis was incomplete (`metadata.chain_analysis` in the report). The report is written and alerts are sent first. |
 | `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
 
 When several apply, `2` wins over `1`, and `1` wins over `0`.
+
+A tool known only from a trace has no declaration of where its result goes, so
+its chains are in the possible tier and do not set exit code `1` by default.
+Pass `--tier all` to count them, or declare the tools with `--typed-chains
+--predeploy-result <scan-report.json>`.
 
 !!! warning "Changed in this release"
     Earlier versions exited `0` when critical chains matched, and `1` on usage errors. CI jobs that run `analyze-traces` now fail on critical matches.

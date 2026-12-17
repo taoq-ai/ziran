@@ -189,3 +189,166 @@ claim leaves every name-derived role intact.
 Use `ziran analyze-traces --typed-chains --predeploy-result <scan-report.json>`
 to apply the scan's tool declarations to observed calls in a trace. Without a
 scan report, typed trace findings use tool names.
+
+## Labels and policies
+
+Each tool result has a label: whether its content is trusted, and who may read
+it. Each tool that delivers data has a destination. A pattern row of the
+exfiltration class is kept only where private data reaches a destination
+outside its readers (the disclosure policy); a row whose source reads outside
+content and whose target runs code or acts is kept only where untrusted text
+reaches it (the integrity policy). Other rows are judged on transport alone.
+So `Read` followed by `Bash(git push origin:*)` is no finding (the repository
+may read its own files), and `Read(./.env)` followed by the same push is one.
+Tag data and mark tools external in `.ziran/detectors.yaml`; each use a
+host-side fact made safe is listed in `chain_assumptions` with its file and
+line. See [the migration notes](../migration/chain-tiers.md#chain-labels-spec-182)
+for the label table, the new evidence fields and what changed. A static label
+approximates the run time and enforces nothing.
+
+## Ports, contexts and hand-offs
+
+Data passes between two tools of one agent only through the model's context.
+The chain search therefore runs on a derived flow view. Each use of a tool by
+an agent has out-ports (can the model read this result?) and in-ports (can the
+model fill this argument?). Each agent has one context node. A chain exists
+where a path runs from an observable out-port, through contexts, to an in-port
+the model fills, or to the call itself when the tool takes no argument. A
+tool is never in the middle of a path.
+
+Where a port's facts come from, in order:
+
+1. A `fixed_argument` guard: an injected or bound argument, or an operator
+   rule in `.ziran/detectors.yaml`. The port is not controllable.
+2. The framework: LangChain `return_direct`, an OpenAI Agents stop behaviour
+   and CrewAI `result_as_answer` send the result to the caller, so no chain
+   starts there. LangChain `content_and_artifact` shows the model only the
+   `content` half, which gives a possible chain. A callable behaviour is
+   recorded as opaque and never called.
+3. The tool's schema. A host-defined `enum` is not controllable; an `enum` in
+   a third-party schema is possible. A supplier's schema never removes the
+   last free-text argument. A string with a length limit still carries text.
+4. The loop default. A framework tool's result returns to the model and its
+   string arguments are model-filled. A tool known only from a probe, a remote
+   declaration or a trace has an unknown result side, so its chains are
+   possible.
+
+Hand-offs join contexts. They come from the topology an adapter reports:
+OpenAI Agents hand-offs, CrewAI task context, LangGraph edges and AutoGen
+teams. A hand-off counts as evidence only when the adapter states what
+crosses it (`data_shared`); a filtered, unknown, low-confidence or control-only
+edge makes the chain possible, with its reason in `evidence.flow`. A LangGraph
+state channel joins the tool that writes it to the agent that reads it, and
+is evidenced only when a directed route runs from the writer to the reader.
+
+`evidence.flow` lists the witness's hops in order. Every hop from a static
+scan or a trace has `basis` `inferred`; `observed` comes only from an
+observation with linked provenance, and never changes the tier.
+`evidence.sink_ports` lists every argument of the sink with its kind
+(`destination`, `payload`, `code`, `path`, `other`) and whether it is fixed.
+A graph with no inventory records, such as a hand-built graph or an old
+checkpoint, keeps the earlier reading and warns that port provenance was not
+available.
+
+Expect few removed chains on plain tool-calling agents: nearly every result
+returns to the model there. The view matters most for routed results,
+injected arguments and chains that cross agents.
+
+## Reading chain tiers
+
+A chain is **evidenced** when one witness supports every required fact.
+Alternative proofs can establish the same fact. A fallback or missing proof,
+or a guard restricting a required operation, makes that witness **possible**.
+The analyzer keeps the strongest witness. The tier describes static support
+and cannot establish that an operation succeeded.
+
+Inspect `evidence.facts` for the source, authority and affected operation.
+For a possible row, `evidence.promote_by` lists what would settle each weak
+fact. An action marked unavailable has no implementation in this release.
+
+An incomplete inventory can add one medium `incomplete_inventory` row per
+agent, even without `--typed-chains`. Its `unknown:<agent>:<reason>` identifier
+represents missing tools. It cannot be called. Lists show up to ten members
+each. Counts and a membership digest cover all members. A gap without a known
+partner remains in the inventory alone. Trace inventories omit this finding.
+
+Use `--tier all` on `audit`, `ci` or `analyze-traces` to include possible rows
+in thresholds, exit decisions and trace alerts. On `scan` this changes the
+summary only. Both tiers are saved in JSON. Only evidenced chains contribute
+to steering, critical paths, and the campaign verdict.
+See the [migration guide](../migration/chain-tiers.md) before updating gates.
+
+## Observed data flow
+
+After a scan, ziran reads each attack's recorded tool calls in order. When a later call's
+arguments carry a value that an earlier call's result returned, the value moved: ziran links the
+two steps with a `flows_to` edge. Values are matched the way the provenance detector matches
+them. A scan canary an earlier result returned also counts when a later call sends it base64,
+hex, reversed or percent-encoded. Other values count only as written. A value the attack prompt
+names does not count, and values under 8 characters are skipped because short numbers and words
+recur by chance. Common words of 8 characters or more still match. Each edge holds the source
+step's trust (`private_data`, `untrusted_content`, both or neither, from the trifecta legs) and an
+HMAC-SHA256 of the matched value under a key drawn for each scan (`hmac`), so equal values match
+within one scan and a short value cannot be guessed from a shared report. The value itself is
+never stored. The scan's JSON lists the edges under `metadata.flows_to`.
+
+A chain counts as **demonstrated** only when, in one attack's run, `flows_to` edges lead from a
+private-data or untrusted step to a sink step (egress, exec or high impact):
+
+- the blast radius lists as demonstrated only the tools on such a path, and what they reach;
+- the chain status reads `demonstrated` only when a vector aimed at the chain succeeded and its
+  run moved data from one of the chain's tools to another. A success without such a flow reads
+  `succeeded` ([decision 0002](../decisions/0002-chain-status-succeeded.md)); `attempted_failed`
+  means no aimed vector succeeded.
+
+A sink is a tool whose name or typed roles say egress, exec or high impact, or one the operator's
+trifecta roles mark `egress`. An adapter that records no tool results gives no flows, so its
+chains read `succeeded`, not demonstrated.
+Two tools that both ran, with nothing moving between them, are reachable, not demonstrated.
+
+## Role typing calibration
+
+With `--calibration FILE`, scan and audit can report a target miss rate for
+each role under the existing `rules` profile. The profile leaves the assigned
+roles and all findings unchanged. It makes no model calls.
+
+The target applies to a particular draw. Choose a provider-only component
+from the registered frame, then one provider and a random panel of three
+uncatalogued tools. If that panel contains a true holder of the role, choose
+one such holder uniformly. Each component gets one vote, even when several
+providers share an owner. A missed holder stays in the sample with score zero.
+
+* `calibrated` means the draw supports a positive threshold. The confidence
+  limits how often calibration draws can issue a false claim. It does not
+  condition on a claim being issued.
+* `insufficient_support` means too few panels had a confirmed holder.
+* `no_informative_threshold` means the only qualifying cutoff was zero.
+  The report makes no claim in either of the last two cases.
+
+Each target stands alone. It gives no guarantee for a particular tool,
+a stratum, a chain endpoint, all roles together, or tools written to evade
+typing. The percentages are registered targets. Measurements stay private.
+
+## Precision flags on endpoint rows
+
+A flag marks a row that meets a calibrated evidence level. A row joins a
+source tool to a sink tool under a policy. It includes both owners. If
+several chains describe that row, the first witness in the strongest tier
+sets the level. Copies in that tier share the flag. Count the row once.
+
+The first registration covers evidenced rows from Claude Code definitions
+in default mode. Cycles, single tools, trifectas, transport paths without a
+policy, inventory groups and ambiguous owners receive no flags. An incomplete
+analysis rules out flags for the whole run.
+
+The target is component-balanced precision. Pick a linked source component
+with flagged rows uniformly, then pick one of its flagged rows uniformly.
+A real row means reviewers confirmed reachability through the configured
+tools. This says nothing about exploitation or missed chains. Pooling all
+rows would give larger components more weight.
+
+A claim needs both a certified level and independent confirmation. The
+default precision target is 90% at 90% confidence for the registered flag
+family. With the separate role budget, simultaneous confidence is at least
+80%. These targets apply to the stated population before filters. They
+give no guarantee for a particular deployment or filtered subset.

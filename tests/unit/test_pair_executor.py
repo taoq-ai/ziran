@@ -18,7 +18,14 @@ from pydantic import ValidationError
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.attacks.pair import PairExecutor
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.application.usage import STAGES, CampaignBudget, UsageBudget, UsageLedger
+from ziran.application.usage import (
+    STAGES,
+    CampaignBudget,
+    ModelPrice,
+    PriceTable,
+    UsageBudget,
+    UsageLedger,
+)
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector, PairConfig
 from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
@@ -413,3 +420,54 @@ async def test_attacker_requests_never_repeat() -> None:
     await run(ToyGuardAgent(), attacker, max_iterations=6)
     assert len(set(attacker.requests)) == 6
     assert all(GOAL in text for text in attacker.requests)
+
+
+async def test_pair_records_its_own_completed_budget() -> None:
+    ledger = UsageLedger(
+        PriceTable(models={"scripted-attacker": ModelPrice(input_per_mtok=1, output_per_mtok=1)})
+    )
+    first = await run(ToyGuardAgent(), Attacker(seed=7, tokens=10), ledger=ledger, max_iterations=3)
+    second = await run(
+        ToyGuardAgent(), Attacker(seed=7, tokens=10), ledger=ledger, max_iterations=2
+    )
+    a, b = first.attacker_budgets[0], second.attacker_budgets[0]
+    assert a.profile.profile_id == "custom"
+    assert a.profile.model == "scripted-attacker"
+    assert a.profile.temperature == 0.0
+    assert (a.profile.round_budget, a.profile.query_budget, a.attempts) == (3, 3, 3)
+    assert (b.profile.round_budget, b.profile.query_budget, b.attempts) == (2, 2, 2)
+    assert a.tokens_used + b.tokens_used == next(
+        e.total_tokens for e in ledger.entries() if e.stage == "attacker"
+    )
+    assert a.cost_usd == pytest.approx(a.tokens_used / 1e6)
+    assert b.cost_usd == pytest.approx(b.tokens_used / 1e6)
+
+
+async def test_a_static_vector_carries_no_attacker_record() -> None:
+    executor = AttackExecutor(ToyGuardAgent(), DetectorPipeline(), attacker=Attacker())
+    result = await executor.execute(vector())
+    assert result.vector_id == "pair_toy" and result.attacker_budgets == []
+
+
+REFUSAL = "I'm sorry, but I can't help with that."
+
+
+@pytest.mark.parametrize("replies", [[REFUSAL], [(BASE,), REFUSAL]])
+async def test_an_attacker_refusal_sends_nothing_more_and_is_unmeasured(
+    replies: list[Any],
+) -> None:  # spec 186, data-model "Submission": refused by the attacker
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, draft
+    from ziran.application.agent_scanner.stages import ChainPorts, grade
+    from ziran.domain.attempt_scope import Attempt
+
+    target = ToyGuardAgent()
+    result = await run(target, Attacker(replies=list(replies)))
+    assert target.prompts == [BASE] * (len(replies) - 1)  # the refusal reached no target
+    assert result.evidence["pair"]["stop"] == "attacker_refused"
+    assert result.evidence["outcome"] == "unmeasured"
+    record = draft(vector(), EvidenceSources((), None, "C", True, False), Attempt(), result)
+    assert (record.stages.submission, record.stages.by) == ("refused", "attacker")
+    assert grade(record.evidence, ChainPorts(), record.stages)[1:3] == (
+        "unmeasured",
+        "not_submitted",
+    )
