@@ -252,14 +252,16 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def discover_guards(self) -> list[Guard]:
         """Static interrupt points declared on compiled Pregel graphs."""
         found = self._mounted_tools()
+        ident = self._node_ids()
+        # A guard on a nested tool names its ToolNode as the agent: the flow view then applies it
+        # to that owner only, whatever other tool id the pattern would also match.
         facts: list[Guard] = [
-            g.model_copy(update={"tool": ids[name]})
-            for _, _, tool_node, ids in found
+            g.model_copy(update={"tool": ids[name], "agent": ident(path, node) if path else None})
+            for path, node, tool_node, ids in found
             for name, tool in tool_node.tools_by_name.items()
             for g in injected_guards(tool, source="langgraph")
         ]
         mounted = {(path, name): ids for path, name, _, ids in found}
-        ident = self._node_ids()
         for path, graph in self._mounts():
             for when, nodes in (
                 ("before", graph.interrupt_before_nodes),
@@ -278,6 +280,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                             kind="human_approval",
                             source="langgraph",
                             tool=target,
+                            agent=ident(path, name) if path and (path, name) in mounted else None,
                             rule=f"interrupt_{when}: {name}",
                             # the node has already run when an interrupt_after pauses
                             scope=GuardScope(selector="after_call" if when == "after" else None),
