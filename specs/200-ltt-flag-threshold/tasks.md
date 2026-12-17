@@ -11,20 +11,15 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
 - [x] D002 Record the owner's answers in the Clarifications section of `spec.md` and in ADR 0003.
 - [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`, `checklists/requirements.md`).
 
-## Out of this PR
-
-This pull request delivers the design only. Every task below is built by plan item ZIRAN-LTT-FLAGS,
-test first, in the order given.
-
 ### Phase 1: identity, key and level (US2)
 
-- [ ] T001 [P] (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T001 [P]
   Extend `tests/unit/test_calibration_entities.py`: an artifact with a `flags`
   part validates; rejected are more than eight levels, an empty ladder, a ladder that is not
   strictly nested, a `certified` cell with no level or no confirmation, a level or confirmation
   on another status, a level outside the ladder, two cells for one tier, family and mode,
   shares above the budget, non-finite or out-of-range numbers, and `test_seed == seed`.
-- [ ] T002 [P] (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T002 [P]
   Write `tests/unit/test_chain_flag.py`:
   - `row_identity` from a scoped chain, from `evidence.agent`, from the passed owner (an audit
     finding's agent, absent from the evidence), from the one inventory holding both tools, and
@@ -43,12 +38,14 @@ test first, in the order given.
     their own levels; an ambiguous chain gets none; it leaves `chain_key`, `risk_score` and
     order unchanged, writes nothing for `withdrawn` and returns `incomplete_analysis` for every tier
     when `complete` is false.
-- [ ] T003 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T003
   Extend `ziran/domain/entities/calibration.py` (T001 green).
-- [ ] T004 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T004
   Add `ziran/application/knowledge_graph/chain_flag.py` (T002 green); change
   `benchmarks/static/rows.py` to call `row_identity`, with `tests/unit/test_static_bench_rows.py`
   still green.
+
+## Out of this PR
 
 ### Phase 2: reports (US2)
 

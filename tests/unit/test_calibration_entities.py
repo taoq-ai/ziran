@@ -75,3 +75,75 @@ def test_private_nonce_required(nonce):
         raw["nonce"] = nonce
     with pytest.raises(ValidationError):
         CalibrationArtifact.model_validate(raw)
+
+
+def flags():
+    return dict(
+        population="synthetic endpoints",
+        plan_sha256="b" * 64,
+        budget=0.1,
+        seed=200,
+        test_seed=201,
+        ladders={
+            "evidenced": [
+                dict(max_demoted=0, min_confidence=0.8),
+                dict(max_demoted=0, min_confidence=0.0),
+            ]
+        },
+        cells=[
+            dict(
+                tier="evidenced",
+                family="static_definition",
+                alpha=0.1,
+                delta=0.1,
+                status="certified",
+                level=1,
+                confirmation="untested",
+            )
+        ],
+    )
+
+
+def test_flags():
+    raw = example() | {"flags": flags()}
+    assert CalibrationArtifact.model_validate(raw).flags.cells[0].level == 1
+    assert "flags" not in CalibrationArtifact.model_validate(example()).model_dump()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"test_seed": 200},
+        {"budget": 0.09},
+        {"duplicate": True},
+        {"ladder": []},
+        {"ladder": [0.9, 0.9]},
+        {"ladder": [0.7, 0.8]},
+        {"ladder": [1 - i / 10 for i in range(9)]},
+        {"ladder": [float("nan")]},
+        {"ladder": [1.1]},
+        {"level": None},
+        {"level": 3},
+        {"level": 0},
+        {"confirmation": None},
+        {"status": "withdrawn", "level": None},
+        {"status": "withdrawn", "confirmation": None},
+        {"alpha": float("inf")},
+        {"delta": 0},
+    ],
+)
+def test_bad_flags(bad):
+    part = flags()
+    if "ladder" in bad:
+        part["ladders"]["evidenced"] = [
+            dict(max_demoted=0, min_confidence=c) for c in bad["ladder"]
+        ]
+    elif "duplicate" in bad:
+        part["cells"][0]["delta"] = 0.05
+        part["cells"] *= 2
+    elif bad.keys() & part.keys():
+        part.update(bad)
+    else:
+        part["cells"][0].update(bad)
+    with pytest.raises(ValidationError):
+        CalibrationArtifact.model_validate(example() | {"flags": part})
