@@ -117,6 +117,7 @@ def test_flags():
         {"budget": 0.09},
         {"duplicate": True},
         {"ladder": []},
+        {"ladders": flags()["ladders"] | {"possible": []}},
         {"ladder": [0.9, 0.9]},
         {"ladder": [0.7, 0.8]},
         {"ladder": [1 - i / 10 for i in range(9)]},
