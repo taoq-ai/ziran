@@ -45,15 +45,13 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   `benchmarks/static/rows.py` to call `row_identity`, with `tests/unit/test_static_bench_rows.py`
   still green.
 
-## Out of this PR
-
 ### Phase 2: reports (US2)
 
-- [ ] T005 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T005
   Write `tests/unit/test_flag_record_private.py`: `block()` on an artifact whose
   ladders and thresholds hold sentinels returns none of them, for every status, and the record
   file is never opened by `load_artifact` or `block()`.
-- [ ] T006 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T006
   Extend `tests/unit/test_calibration_cli.py`: each row of the status table in
   `contracts/report.md` for scan JSON, audit JSON, scan SARIF and text; the block on an empty
   result; `scope: before_filters` and its sentence when a suppression, a severity filter or a
@@ -63,7 +61,7 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   `campaign_from_sarif` and `ziran ci`, and `ci` adds none; the gate's result and exit code
   are equal with and without flags on the fixtures of `tests/unit/test_gate_tiers.py`; no
   `flag` key and byte-identical output without `--calibration`.
-- [ ] T007 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T007
   Write `tests/unit/test_flag_projection.py` (SC-007): under a test artifact with a
   three-level evidenced ladder and a different two-level possible ladder, for each dev item of
   spec 198 the set of row identities, the number of chains collapsed into each, each row's tier
@@ -71,14 +69,16 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   Code items, including one with two agents that share end tools) and the scan JSON (one
   mock-adapter item); marking one agent's unit incomplete removes every flag of that item both
   offline and in the audit.
-- [ ] T008 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T008
   Extend `block()` in `ziran/application/calibration/artifact.py` and the sentences in
   `ziran/interfaces/cli/calibration_report.py` (T005 green).
-- [ ] T009 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T009
   Call `apply_flags` in `ziran/application/agent_scanner/result_builder.py` (after the
   last analysis) and `ziran/application/static_analysis/claude_code_audit.py` (after the merge;
   `flag` in the allowlist); add `flag` to `CHAIN_KEYS` in `ziran/application/cicd/sarif.py`;
   pass the filter state in `ziran/interfaces/cli/main.py` (T006, T007 green).
+
+## Out of this PR
 
 ### Phase 3: fit and confirmation (US1, US3)
 

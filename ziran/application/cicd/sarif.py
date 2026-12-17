@@ -278,6 +278,7 @@ def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, An
 
 
 CHAIN_KEYS = (
+    "flag",
     "agent",
     "agents",
     "guards",

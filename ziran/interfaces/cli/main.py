@@ -1108,10 +1108,9 @@ def scan(
         result.metadata["exploitation"] = exploitation
     result.metadata["control_replay"] = control_replay  # spec 189
 
-    # Display results
-    result.calibration = info
+    result.calibration = calibration_cli.annotate_scan(result, info)
     _display_results(result, tier=tier)
-    calibration_cli.display(info)
+    calibration_cli.display(result.calibration)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
             f"[yellow]Budget reached; checkpoint kept in {output_dir}. "
@@ -1903,7 +1902,7 @@ def audit(
         report = analyzer.analyze_directory(target, bundled)
 
     kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
-    report.calibration = calibration_cli.read(calibration, target, kind, typed_chains)
+    annotation = calibration_cli.read(calibration, target, kind, typed_chains)
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
     operator = (
         load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
@@ -1915,6 +1914,7 @@ def audit(
         cc = audit_claude_code(
             scan,
             analyzer.config,
+            annotation=annotation,
             typed=typed_chains,
             trifecta_roles=trifecta_roles,
             guards=guards,
@@ -1931,6 +1931,8 @@ def audit(
         report.chain_assumptions = cc.chain_assumptions
         report.denied_tools = cc.denied_tools
 
+    report.calibration = cc.calibration if scan.detected else annotation.info
+    before = calibration_cli.chain_count(report)
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
         if not scan.agents_detected:
@@ -1991,6 +1993,7 @@ def audit(
             f for f in report.possible_findings if severity_order[f.severity] <= min_level
         ]
 
+    calibration_cli.audit_scope(report, before)
     selected = report.findings + (
         report.possible_findings
         if tier == "all" and not (baseline_path or write_baseline_path)
@@ -2085,8 +2088,8 @@ def audit(
         lines = [term(f"{n.agent}: {n.change} {' -> '.join(n.tools)}".rstrip()) for n in narrowed]
         lines.append("Re-record with --write-baseline to lock in the narrowing.")
         console.print(Panel("\n".join(lines), title="Baseline narrowed", expand=False))
-    _display_audit_report(report, tier=tier)
     calibration_cli.display(report.calibration)
+    _display_audit_report(report, tier=tier)
     if failed:
         sys.exit(1)
 
@@ -2491,6 +2494,7 @@ def ci(
 
     # 4. Console output (always shown)
     _display_gate_result(gate_result)
+    calibration_cli.suppressions(result, gate_result)
     if weak := below_minimum(result, gate.config.min_corroboration):  # never silent (spec 162)
         console.print(
             f"Note: {len(weak)} finding(s) below --min-corroboration "
