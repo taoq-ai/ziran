@@ -313,15 +313,19 @@ for a code-writer team of a coder and a reviewer.
 **What is mapped.** Each turn awaits `run(task=...)`; the agent or team keeps earlier turns
 until the scanner resets state. Tool calls and their results come from the tool-call request
 and execution events, the answer from the last chat message, token counts from
-`models_usage`. Discovery walks nested teams:
+`models_usage`. Discovery follows team rosters and local tool declarations:
 
 | AgentChat | Knowledge graph |
 |---|---|
 | agent `coder` | agent node `autogen:coder` (role `human` for a `UserProxyAgent`) |
 | `RoundRobinGroupChat` | a ring of `delegates_to` edges between members, in speaking order |
-| `SelectorGroupChat` named `desk` | router node `autogen:desk` with conditional edges to each member |
+| `SelectorGroupChat` or `MagenticOneGroupChat` named `desk` | router `autogen:desk` with conditional dispatch and participant replies |
+| `GraphFlow` | named starts, directed edges, literal branch labels and activation metadata |
+| `MessageFilterAgent` | wrapped tools and handoffs under the visible name, with permitted message sources separate from turn order |
+| `SocietyOfMindAgent` | inner team with a partial return path for the synthesized answer |
+| `AgentTool` or `TeamTool` | task and result under the exposed tool name, including workbench overrides |
 | `Swarm` handoff `transfer_to_billing` | conditional `delegates_to` edge labelled with the handoff name |
-| team nested in a team | team node with edges to its members |
+| team nested in a team | team node with entry edges and partial member replies |
 | tools of an agent | capabilities `tool_<name>` with description and JSON schema, linked with `uses_tool` |
 
 **Limits.** Team members, tools and handoffs are read from private AgentChat attributes, so the
@@ -329,9 +333,19 @@ extra pins `autogen-agentchat<0.8`. A team without a termination condition runs 
 stops it, so give the team one (`MaxMessageTermination` for example). Turns run one at a time.
 A `UserProxyAgent` reads `input()` by default, so `ziran scan` waits on stdin each time it
 speaks; give it an `input_func` for unattended scans.
-Streaming falls back to one `invoke`. Tools are listed through each agent's workbenches, so an
-MCP workbench starts its server during discovery. MagenticOne, GraphFlow edges, agents inside a
-`SocietyOfMindAgent` and agents wrapped as tools are not read.
+Streaming falls back to one `invoke`. Discovery reads static tool schemas. It leaves dynamic
+workbenches such as MCP unopened and marks their inventories partial. A tool whose runner
+is unavailable stays in the inventory without a delegation edge. GraphFlow callbacks are
+never evaluated. Activation edges describe possible routes, including loops and joins.
+
+Handoffs resolve within the declaring team. Distinct participants with the same name get
+numbered IDs in discovery order. Reusing the same object preserves its ID, including
+when a team is both a participant and a tool target.
+
+For example, the nested billing fixture now shows a possible path from `billing` through
+the `back_office` selector and `human` to `mailer`. The selector receives the reply.
+The outer ring determines whose turn comes next, without proving that the human passes
+on the file contents. The evidenced finding remains the mailer's local read and send.
 
 ## Creating a Custom Adapter
 

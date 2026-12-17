@@ -237,6 +237,8 @@ class TestDiscoverStructure:
         assert [(e.source_id, e.target_id, e.conditional) for e in topo.edges] == [
             ("autogen:desk", "autogen:planner", True),
             ("autogen:desk", "autogen:human", True),
+            ("autogen:planner", "autogen:desk", False),
+            ("autogen:human", "autogen:desk", False),
         ]
 
     async def test_nested_team_node(self) -> None:
