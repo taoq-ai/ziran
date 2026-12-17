@@ -89,16 +89,17 @@ def _commands() -> list[list[str]]:
     return [shlex.split(c, comments=True) for c in "\n".join(lines).replace("\\\n", "").split("\n")]
 
 
-def test_the_readme_writes_only_into_the_git_ignored_downloads_folder() -> None:
+def test_the_readme_writes_only_into_git_ignored_folders() -> None:
     targets = [
-        argv[i + 1]
+        (flag, argv[i + 1])
         for argv in _commands()
-        for i, arg in enumerate(argv[:-1])
-        if arg in ("-o", "--out", "--data")
+        for i, flag in enumerate(argv[:-1])
+        if flag in ("-o", "--out", "--data")
     ]
     assert len(targets) >= 6  # agentdojo and injecagent: fetch targets, --data and --out
-    for target in targets:
-        assert target.startswith("downloads/external-eval/"), target
+    for flag, target in targets:
+        root = "reports/external-eval/" if flag == "--out" else "downloads/external-eval/"
+        assert target.startswith(root), target
         require_outside_or_ignored(REPO_ROOT, REPO_ROOT / target.replace("{}", "x"))
 
 
