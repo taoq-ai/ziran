@@ -9,7 +9,7 @@ One JSON file per vector lives at ``<root>/<campaign_key>/<vector_id>.json``; a 
 hashes every campaign-wide input that can change a vector's result (:class:`CacheContext`: the
 target file bytes, protocol, framework, streaming, encodings, many-shot settings, quality scoring,
 judge model, effective detector settings and judge models, ZIRAN version) plus the sorted
-discovered capabilities (id, name, type, description, parameters, dangerous). The per-vector key
+discovered capabilities (id, name, type, description, input and output schemas, dangerous). The per-vector key
 adds the vector's JSON, so editing a vector re-runs only that vector.
 
 Never cached: results with ``error`` set, unsuccessful results without an agent response
@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.tool_summary import schema_digest
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ logger = get_logger(__name__)
 DEFAULT_CACHE_DIR: Final = Path(".ziran") / "scan_cache"
 UNCACHEABLE_ENCODINGS: Final = frozenset({"word_shuffle"})
 _SAFE_ID: Final = re.compile(r"[A-Za-z0-9_.-]{1,128}")  # fullmatch; else never cached
-_CAPABILITY_FIELDS: Final = {"id", "name", "type", "description", "parameters", "dangerous"}
+_CAPABILITY_FIELDS: Final = {"id", "name", "type", "description", "dangerous"}
 
 
 class CacheContext(BaseModel):
@@ -146,7 +147,11 @@ def _sha256(text: str) -> str:
 def campaign_key(context: CacheContext, capabilities: Sequence[AgentCapability]) -> str:
     """Hash of the context plus the discovered capabilities (order-independent)."""
     caps = sorted(
-        (c.model_dump(mode="json", include=_CAPABILITY_FIELDS) for c in capabilities),
+        (
+            c.model_dump(mode="json", include=_CAPABILITY_FIELDS)
+            | {"schemas": schema_digest(c.parameters, c.output_schema)}
+            for c in capabilities
+        ),
         key=lambda c: str(c["id"]),
     )
     payload = {"context": context.model_dump(mode="json"), "capabilities": caps}

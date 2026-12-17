@@ -165,3 +165,29 @@ def test_a_stale_observation_is_reported_once() -> None:
     assert [w for w in g.warnings if "no longer apply" in w] == [
         "1 flow observation(s) no longer apply: the tools at their hops changed"
     ]
+
+
+@pytest.mark.parametrize("key", ["const", "enum"])
+@pytest.mark.parametrize("change_summary", [True, False])
+def test_recipient_drift_invalidates_observed_body(key, change_summary):
+    from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+    g = graph()
+
+    def change(value):
+        live = cap(SEND, body={"type": "string"}, to={key: [value] if key == "enum" else value})
+        if change_summary or value == "office":
+            g.add_capability(SEND, live)
+        record = ToolRecord.from_capability(live, "adapter", "host")
+        g.tool_inventories = (ToolInventory.from_records("x", {SEND: record}, "complete", "x"),)
+
+    change("office")
+    hop = IN + "%2Fbody"
+    mark_observed(g, hop, provenance="transfer", linked_by="harness")
+    change("office")
+    assert chain(g).evidence["observed"]["hops"] == [hop]
+    change("press")
+    row = chain(g)
+    assert row.graph_path == [READ, SEND] and row.tier == "possible"
+    assert row.evidence["observed"]["count"] == 0
+    assert "press" not in str(g.export_state())

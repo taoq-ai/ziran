@@ -354,3 +354,22 @@ class TestFirstRegistrationToolPoisoning:
         redirect = next(f for f in poison if f.tool_name == "search_codebase")
         assert "(sibling_redirect)" in redirect.message
         assert all(f.previous_value is None for f in poison)
+
+
+def test_snapshot_and_drift_do_not_publish_schema_values():
+    from ziran.application.registry_watch.watcher_service import _raw_to_snapshot
+
+    def snapshot(value):
+        return _raw_to_snapshot(
+            "s",
+            {"tools": [{"name": "send", "inputSchema": {"properties": {"to": {"const": value}}}}]},
+        )
+
+    old = snapshot("office")
+    data = old.model_dump_json()
+    assert "office" not in data
+    restored = ManifestSnapshot.model_validate_json(data)
+    assert not _diff_manifests("s", restored, old)
+    [change] = _diff_manifests("s", restored, snapshot("press"))
+    assert change.drift_type == "schema_changed"
+    assert "office" not in str(change) and "press" not in str(change)

@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
 from ziran.domain.entities.chain_flow import FlowObservation, FlowObservationError
 from ziran.domain.entities.guard import Guard
+from ziran.domain.schema_projection import project_schema
 from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
@@ -714,6 +715,12 @@ class AttackKnowledgeGraph:
                         skipped.add(node_data["id"])
                         continue
                     self._tool_summaries[node_data["id"]] = summarize_tool(capability)
+                if isinstance(data, dict):
+                    # Older checkpoints may contain the original schema literals.
+                    node_attrs["data"] = {
+                        k: project_schema(v) if k in ("parameters", "output_schema") else v
+                        for k, v in data.items()
+                    }
             self.graph.add_node(node_data["id"], **node_attrs)
 
         for i, edge_data in enumerate(state.get("edges", [])):

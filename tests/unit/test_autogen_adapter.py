@@ -440,3 +440,49 @@ class TestWiring:
         monkeypatch.setattr(builtins, "__import__", fake_import)
         with pytest.raises(ImportError, match="uv sync --extra autogen"):
             load_agent_adapter("autogen", str(EXAMPLE))
+
+
+async def test_read_only_workbench_schema_remains_valid_but_reports_are_safe() -> None:
+    from types import MappingProxyType
+    from unittest.mock import AsyncMock
+
+    from jsonschema import Draft202012Validator
+
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+
+    raw = {
+        "type": "object",
+        "properties": {
+            "to": {"oneOf": [{"const": "office"}, {"const": "press"}]},
+            "category": {
+                "enum": ["work", "home"],
+                "default": "work",
+                "examples": ["work"],
+                "pattern": "work",
+                "description": "https://work.example",
+            },
+        },
+        "required": ["to", "category"],
+    }
+    agent = _agent("worker", tools=[send_email])
+    bench = AsyncMock()
+    bench.list_tools.return_value = [{"name": "send_email", "parameters": MappingProxyType(raw)}]
+    agent._workbench = [bench]
+    adapter = AutoGenAdapter(agent)
+    [cap] = await adapter.discover_capabilities()
+    record = adapter.tool_inventories[0].records["send_email"]
+    for schema in (cap.parameters, record.input_schema):
+        assert schema == raw
+        validator = Draft202012Validator(schema)
+        assert validator.is_valid({"to": "office", "category": "work"})
+        assert not validator.is_valid({"to": "other", "category": "work"})
+        assert not validator.is_valid({"to": "press", "category": "other"})
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(cap.id, cap)
+    for output in (
+        cap.model_dump_json(),
+        record.model_dump_json(),
+        graph.tool_summary(cap.id).model_dump_json(),
+        str(graph.export_state()),
+    ):
+        assert all(value not in output for value in ("office", "press", "work.example", '"work"'))

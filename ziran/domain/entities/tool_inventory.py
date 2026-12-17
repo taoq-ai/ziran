@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_serializer, field_validator
 
 from ziran.domain.schema_projection import project_schema
 
@@ -46,9 +46,8 @@ class ToolRecord(BaseModel):
             return "supplier"
         return value
 
-    @field_validator("input_schema", "output_schema", mode="before")
-    @classmethod
-    def _project_schema(cls, schema: Any) -> Any:
+    @field_serializer("input_schema", "output_schema")
+    def _report_schema(self, schema: Any) -> Any:
         return project_schema(schema)
 
     @classmethod

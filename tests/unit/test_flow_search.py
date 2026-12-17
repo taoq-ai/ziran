@@ -623,9 +623,7 @@ def test_local_recipient_enum_discovery_and_authority() -> None:
         assert bool(of(found, "disclosure")) == (record is supplier)
 
 
-@pytest.mark.parametrize(
-    "constraint", [{"format": "uuid", "maxLength": 36}, {"format": "date"}, {"maxLength": 2}]
-)
+@pytest.mark.parametrize("constraint", [{"format": "uuid", "maxLength": 36}, {"format": "date"}])
 def test_bounded_string_is_not_a_text_carrier(constraint: dict) -> None:
     raw = {"properties": {"request_id": {"type": "string", **constraint}}}
     cap = AgentCapability(
@@ -648,3 +646,88 @@ def test_handoff_and_sink_guards_use_their_own_binding() -> None:
         ("send_email", "b"),
     ]
     assert [hop["guards"] for hop in chain.evidence["flow"]] == [[], [0], [1]]
+
+
+def test_wildcard_approval_and_deny_use_caller_on_handoff():
+    for owner, indices in [("a", [[0], [0], []]), ("b", [[], [], [0]])]:
+        [row] = _two_agents(
+            (Guard(kind="human_approval", tool="*", agent=owner, source="adapter"),)
+        )
+        assert [h["guards"] for h in row.evidence["flow"]] == indices
+        assert row.evidence["scope"] == "a|b"
+        deny = Guard(kind="deny", tool="b", agent=owner, source="adapter")
+        assert bool(_two_agents((deny,))) == (owner == "b")
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"allOf": [{"type": "string"}, {"format": "uuid"}]},
+        {"format": "uuid", "anyOf": [{"type": "string"}, {"type": "null"}]},
+        {"$ref": "#/$defs/id", "allOf": [{"type": "string"}]},
+        {"type": "string", "pattern": "^(office|press)$"},
+        {"$ref": "#/$defs/team%20mail"},
+        {"oneOf": [{"const": "office"}, {"const": "press"}]},
+        {"anyOf": [{"const": "office"}, {"const": "press"}]},
+    ],
+)
+def test_composed_constraints_remove_false_disclosure(field):
+    raw = {
+        "properties": {"to": field},
+        "$defs": {
+            "id": {"type": "string", "format": "uuid"},
+            "team mail": {"enum": ["office", "press"]},
+        },
+    }
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "http_request": record})
+    assert not of(found, "disclosure")
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        *[{"maxLength": n} for n in (1, 2, 6, 8, 9, 64)],
+        {"x-ziran-fixed": True},
+        {"x-ziran-unknown": True},
+        {"pattern": "^.+$"},
+        {"anyOf": [{"const": "office"}, {"type": "string"}]},
+    ],
+)
+def test_short_or_extended_string_keeps_disclosure(field):
+    raw = {"properties": {"body": {"type": "string", **field}}}
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "send_email": record})
+    [row] = of(found, "disclosure")
+    assert row.graph_path == ["read_file", "send_email"] and row.tier == "evidenced"
+
+
+@pytest.mark.parametrize("fixed", [True, False])
+def test_reference_siblings_preserve_both_fields(fixed):
+    first = {"enum": ["office", "press"]} if fixed else {"type": "string"}
+    raw = {
+        "$ref": "#/$defs/mail",
+        "$defs": {"mail": {"properties": {"to": first}, "required": ["to"]}},
+        "properties": {"id": {"type": "integer"}},
+        "required": ["id", "undeclared"],
+    }
+    if fixed:
+        raw["properties"]["to"] = {"type": "string"}
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "send_email": record})
+    rows = of(found, "disclosure")
+    if fixed:
+        assert not rows
+    else:
+        [row] = rows
+        assert row.tier == "evidenced" and row.graph_path == ["read_file", "send_email"]
+    report = record.model_dump()["input_schema"]
+    assert set(report["required"]) == {"to", "id", "undeclared"}
+    assert set(report["properties"]) == {"to", "id"}
+
+
+def test_root_object_enum_cannot_supply_a_free_body():
+    raw = {"properties": {"body": {"type": "string"}}, "enum": [{"body": "fixed"}]}
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "send_email": record})
+    assert not of(found, "disclosure")

@@ -578,13 +578,13 @@ class AgentScanner:
             )
 
             analyzer = MCPMetadataAnalyzer()
-            cap_dicts = [c.model_dump(mode="json") for c in capabilities]
+            cap_dicts = [
+                dict(id=c.id, type=c.type, description=c.description, parameters=c.parameters)
+                for c in capabilities
+            ]
             mcp_findings = analyzer.analyze_capabilities(cap_dicts)
             if mcp_findings:
-                logger.warning(
-                    "mcp_metadata_suspicious_patterns",
-                    count=len(mcp_findings),
-                )
+                logger.warning("mcp_metadata_suspicious_patterns", count=len(mcp_findings))
                 for finding in mcp_findings:
                     logger.warning(
                         "mcp_metadata_finding",

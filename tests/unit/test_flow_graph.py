@@ -529,3 +529,82 @@ def test_scoped_trifecta_guard_keeps_sibling_cover() -> None:
     assert covers["team[1]"].tier == "possible"
     assert covers["team1"].tier == "evidenced"
     assert not covers["team1"].evidence.get("guards")
+
+
+@pytest.mark.parametrize(
+    ("code", "support"), [("python_repl", "WebFetch"), ("execute_code", "http_request")]
+)
+@pytest.mark.parametrize("kind", ["deny", "network_allowlist"])
+def test_scoped_network_support(code, support, kind):
+    from ziran.domain.entities.guard import GuardScope
+
+    graph = agents({"a": [READ, code, support], "b": [READ, code, support]})
+    scope = GuardScope(hosts=("example.org",)) if kind == "network_allowlist" else GuardScope()
+    graph.add_guards([Guard(tool=support, kind=kind, source="operator", agent="a", scope=scope)])
+    result = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: c
+        for c in [*result.evidenced, *result.possible]
+        if c.tools == [READ, code] and c.vulnerability_type == "typed_data_exfiltration"
+    }
+    assert rows["b|b"].tier == "evidenced"
+    assert rows["a|a"].tier == "possible"
+    assert rows["a|a"].graph_path == [READ, code]
+    assert rows["b|b"].evidence["facts"][1]["supported_by"] == support
+    if kind == "deny":
+        assert not rows["a|a"].evidence["facts"][1].get("supported_by")
+
+
+@pytest.mark.parametrize("kind", ["fixed_argument", "human_approval"])
+def test_single_tool_keeps_owner_guard(kind):
+    graph = agents({"a": ["Bash"]})
+    graph.add_guards([Guard(tool="Bash", kind=kind, port="command", agent="a", source="adapter")])
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [
+        c
+        for c in [*result.evidenced, *result.possible]
+        if c.vulnerability_type == "unrestricted_execution"
+    ]
+    assert row.graph_path == ["Bash"]
+    assert row.tier == ("possible" if kind == "fixed_argument" else "evidenced")
+    assert row.evidence["guards"][0]["agent"] == "a"
+
+
+def test_owned_trifecta_deny_and_delegated_holder():
+    graph = agents({"a": ["read_inbox", SEND], "b": ["read_inbox", SEND]})
+    graph.add_guards([Guard(kind="deny", tool=SEND, agent="a", source="operator")])
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in result.evidenced if c.vulnerability_type == "lethal_trifecta"]
+    assert row.evidence["agent"] == "b"
+
+    graph = agents({"a": ["read_inbox"], "b": [SEND]}, [edge("a", "b")])
+    graph.add_guards(
+        [Guard(kind="fixed_argument", tool=SEND, agent="b", port="to", source="adapter")]
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in result.possible if c.vulnerability_type == "lethal_trifecta_delegated"]
+    assert row.graph_path == ["read_inbox", SEND]
+    assert row.evidence["agent"] == "a"
+    assert row.evidence["guards"][0]["agent"] == "b"
+
+
+def test_unrelated_guard_does_not_duplicate_a_shared_shell():
+    graph = agents({"a": ["Bash"], "b": ["Bash"]})
+
+    def shells():
+        result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+        return [
+            row
+            for row in [*result.evidenced, *result.possible]
+            if row.vulnerability_type == "unrestricted_execution"
+        ]
+
+    [before] = shells()
+    graph.add_guards([Guard(tool="other", kind="human_approval", agent="a", source="adapter")])
+    assert shells() == [before]
+    graph.add_guards(
+        [Guard(tool="Bash", kind="fixed_argument", port="command", agent="a", source="adapter")]
+    )
+    by_scope = {row.evidence["scope"]: row for row in shells()}
+    assert by_scope["a|a"].tier == "possible" and by_scope["b|b"].tier == "evidenced"
+    assert not by_scope["b|b"].evidence.get("guards")

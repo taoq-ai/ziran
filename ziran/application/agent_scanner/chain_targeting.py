@@ -203,7 +203,7 @@ def plan(
     # one ranked pool per family (families share no category): each vector renders at most once
     pools = {id(f): iter(_rank(f, usable)) for f in _FAMILIES}
     names = {c.id: c.name for c in capabilities}
-    params = {c.id: c.parameters for c in capabilities}
+    params = {c.id: c.model_dump()["parameters"] for c in capabilities}
     vectors: dict[str, AttackVector] = {}
     targets: list[ChainTarget] = []
     for chain in chains:

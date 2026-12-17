@@ -68,7 +68,7 @@ from ziran.application.knowledge_graph.flow_search import (
     PolicySearch,
 )
 from ziran.application.knowledge_graph.graph import MAX_CENTRALITY_NODES, NodeType
-from ziran.application.knowledge_graph.guards import denied, hop_guard_reading
+from ziran.application.knowledge_graph.guards import denied, guard_matches, hop_guard_reading
 from ziran.application.knowledge_graph.role_typing import (
     SINKS,
     TYPED_VULNERABILITY_TYPES,
@@ -350,7 +350,7 @@ class ToolChainAnalyzer:
         chains.extend(self._find_flow_chains(view, search, pairs, placed, flow))
         if include_cycles:
             chains.extend(self._find_chain_cycles(tool_nodes, pattern_cache, flow, placed))
-        chains.extend(self._find_unrestricted_execution(tool_nodes))
+        chains.extend(self._find_unrestricted_execution(tool_nodes, scopes))
         if blocked:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
 
@@ -1301,12 +1301,13 @@ class ToolChainAnalyzer:
 
     # ── Single-tool findings ───────────────────────────────────────
 
-    @staticmethod
     def _find_unrestricted_execution(
+        self,
         tool_nodes: list[tuple[str, dict[str, Any]]],
+        scopes: dict[str | None, dict[str, Proofs]],
     ) -> list[DangerousChain]:
         """Flag unscoped shell tools (bare ``Bash`` / ``Bash(*)``) on their own."""
-        return [
+        chains = [
             DangerousChain(
                 tools=[tid],
                 risk_level="high",
@@ -1326,11 +1327,32 @@ class ToolChainAnalyzer:
             if tid in UNRESTRICTED_EXEC_TOOLS
         ]
 
+        scoped = []
+        for chain in chains:
+            tool = chain.tools[0]
+            holders = [owner for owner, tools in scopes.items() if tool in tools]
+            if not any(
+                g.agent is not None and g.agent in holders and guard_matches(g, tool)
+                for g in self.graph.guards
+            ):
+                scoped.append(chain)
+                continue
+            for owner in holders:
+                evidence: dict[str, Any] = {"_guard_owners": {tool: owner}}
+                if len(holders) > 1:
+                    evidence["scope"] = scope_of(owner or "", owner or "")
+                scoped.append(chain.model_copy(update={"evidence": evidence}))
+        return scoped
+
     # ── Typed chains (spec 066) ────────────────────────────────────
 
     def _resolve_scopes(self, tool_ids: list[str]) -> dict[str | None, dict[str, Proofs]]:
         scopes: dict[str | None, dict[str, Proofs]] = {}
         for owner, tools in tool_scopes(self.graph, tool_ids):
+            # A shared graph node can survive a deny in just one binding.
+            rules = tuple(g for g in self.graph.guards if g.kind == "deny" and g.applies_to(owner))
+            if rules:
+                tools = [t for t in tools if not denied(rules, t)]
             names = {
                 t: summary.name
                 if (summary := self.graph.tool_summary(t))

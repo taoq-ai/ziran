@@ -1,10 +1,13 @@
 """Bounded, literal-free JSON Schema facts for discovery and port analysis.
 
-Project before serializing or caching. Re-projecting a capability into an inventory
-preserves the same facts. Authority belongs to the record, never to the schema.
+Only live declarations are inputs. Extension keys in those declarations are
+untrusted. The derived flags are internal facts, never validation rules.
 """
 
+import re
+from collections.abc import Mapping
 from typing import Any
+from urllib.parse import unquote
 
 from ziran.domain.tool_summary import normalize_schema, schema_hints
 
@@ -18,16 +21,37 @@ _UNSUPPORTED = (
     "dependentSchemas",
     "unevaluatedProperties",
     "$dynamicRef",
-    "x-ziran-unknown",
 )
+
+
+def _intersect(out: dict[str, Any], other: dict[str, Any]) -> None:
+    """Combine facts from a reference, its siblings and allOf conjuncts."""
+    for key, value in other.items():
+        if key == "properties":
+            fields = out.setdefault(key, {})
+            for name, child in value.items():
+                _intersect(fields.setdefault(name, {}), child)
+        elif key == "required":
+            out[key] = list(dict.fromkeys([*out.get(key, ()), *value]))
+        elif key == "items" and key in out:
+            _intersect(out[key], value)
+        elif key in ("anyOf", "oneOf") and key in out:
+            out["x-ziran-unknown"] = True
+        else:
+            out[key] = value
+
+
+# Recognize only fully anchored literals, literal choices and fixed digit codes.
+# Never compile or evaluate a declaration's regular expression.
+_CODE = re.compile(r"\^(?:[\w -]+|\((?:\?:)?[\w -]+(?:\|[\w -]+)+\)|(?:\\d|\[0-9\])\{[0-9]+\})\$")
 
 
 def _local(root: dict[str, Any], ref: object) -> Any:
     if not isinstance(ref, str) or len(ref) > 4096 or not ref.startswith("#/"):
         return None
     node: Any = root
-    for part in ref[2:].split("/"):
-        if isinstance(node, dict):
+    for part in unquote(ref[2:]).split("/"):
+        if isinstance(node, Mapping):
             node = node.get(part.replace("~1", "/").replace("~0", "~"))
         elif (
             isinstance(node, list) and part.isdecimal() and len(part) <= 8 and int(part) < len(node)
@@ -42,7 +66,7 @@ def project_schema(schema: Any) -> Any:
     """Inline local references. Count repeated subtrees against the expansion budget."""
     if schema is None or isinstance(schema, bool):
         return schema
-    if not isinstance(schema, dict):
+    if not isinstance(schema, Mapping):
         return {"x-ziran-unknown": True}
     root = normalize_schema(schema)
     # Legacy capabilities also use a flat mapping of argument names to Python types.
@@ -64,16 +88,17 @@ def project_schema(schema: Any) -> Any:
         remaining -= 1
         if remaining < 0 or len(active) >= 32:
             raise OverflowError
-        if not isinstance(node, dict) or id(node) in active:
+        if not isinstance(node, Mapping) or id(node) in active:
             return {"x-ziran-unknown": True}
         active.add(id(node))
         out: dict[str, Any] = {}
-        if "$ref" in node:
-            out = visit(_local(root, node["$ref"]))
         if any(key in node for key in _UNSUPPORTED):
             out["x-ziran-unknown"] = True
-        if "enum" in node or "const" in node or node.get("x-ziran-fixed") is True:
+        if "enum" in node or "const" in node:
             out["x-ziran-fixed"] = True
+        pattern = node.get("pattern")
+        if isinstance(pattern, str) and len(pattern) <= 4096 and _CODE.fullmatch(pattern):
+            out["x-ziran-bounded"] = True
         kind = node.get("type")
         if isinstance(kind, str) and kind in _TYPES:
             out["type"] = kind
@@ -93,7 +118,7 @@ def project_schema(schema: Any) -> Any:
         if hints := schema_hints(node):
             out["x-ziran-hints"] = hints
         props = node.get("properties")
-        if isinstance(props, dict):
+        if isinstance(props, Mapping):
             if len(props) > remaining:
                 raise OverflowError
             out["properties"] = {
@@ -108,21 +133,23 @@ def project_schema(schema: Any) -> Any:
             if len(required) > MAX_SCHEMA_NODES:
                 raise OverflowError
             out["required"] = list(
-                dict.fromkeys(
-                    k for k in required if isinstance(k, str) and k in out.get("properties", {})
-                )
+                dict.fromkeys(k for k in required if isinstance(k, str) and len(k) <= 256)
             )
         if isinstance(node.get("additionalProperties"), bool):
             out["additionalProperties"] = node["additionalProperties"]
         if "items" in node:
             out["items"] = visit(node["items"])
-        for key in ("anyOf", "oneOf", "allOf"):
+        for key in ("anyOf", "oneOf"):
             options = node.get(key)
-            if isinstance(options, list):
+            if isinstance(options, list) and options:
                 out[key] = [visit(option) for option in options]
-        # A constraint in an intersection holds in every valid instance.
-        if any(branch.get("x-ziran-fixed") for branch in out.get("allOf", ())):
-            out["x-ziran-fixed"] = True
+                if all(branch.get("x-ziran-fixed") for branch in out[key]):
+                    out["x-ziran-fixed"] = True
+        if "$ref" in node:
+            _intersect(out, visit(_local(root, node["$ref"])))
+        if isinstance(branches := node.get("allOf"), list):
+            for branch in branches:
+                _intersect(out, visit(branch))
         active.remove(id(node))
         return out
 

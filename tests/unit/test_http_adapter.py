@@ -253,8 +253,8 @@ class TestMCPProtocolHandler:
         caps = await handler.discover()
 
         assert caps[0]["description"] == "Search the web"
-        assert caps[0]["parameters"] == {"type": "object"}
-        assert caps[0]["output_schema"] == {"type": "string"}
+        assert caps[0]["parameters"] == {"type": "object", "default": "private"}
+        assert caps[0]["output_schema"] == {"type": "string", "examples": ["private"]}
         assert caps[0]["annotations"] == {"readOnlyHint": True}
 
     @pytest.mark.asyncio()

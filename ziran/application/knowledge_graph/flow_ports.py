@@ -20,7 +20,7 @@ from ziran.application.knowledge_graph.guards import guard_matches
 from ziran.application.knowledge_graph.trifecta import tool_scopes
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.chain_flow import Capacity, InPort, OutPort, PortKind, PortStatus
-from ziran.domain.schema_projection import MAX_SCHEMA_NODES
+from ziran.domain.schema_projection import MAX_SCHEMA_NODES, project_schema
 from ziran.domain.tool_aliases import BUILTIN_PORTS, shell_command
 from ziran.domain.tool_summary import (
     _CONTENT,
@@ -146,8 +146,11 @@ class _Walk:
             self.overflow = True
             if len(node) == 1:
                 return
-        if pointer and "x-ziran-fixed" in node:
+        if "x-ziran-fixed" in node:
             self._leaf(pointer, "enum")
+            return
+        if pointer and bounded_string(node):
+            self._leaf(pointer, "bounded")
             return
         options = [
             o for key in ("anyOf", "oneOf", "allOf") for o in node.get(key) or () if key in node
@@ -239,7 +242,7 @@ def _bounded_only(schema: dict[str, Any] | None) -> bool:
     if not isinstance(schema, dict):
         return False
     walk = _Walk()
-    walk.walk(schema, "", 0)
+    walk.walk(project_schema(schema), "", 0)
     return bool(walk.leaves) and not walk.overflow and "free" not in walk.leaves.values()
 
 
@@ -382,7 +385,7 @@ def binding_ports(binding: ToolBinding) -> BindingPorts:
     if inputs is None and record is not None:
         state = schema_state_of(record.input_schema, record.input_state)
         inputs = _schema_ports(
-            json.dumps(record.input_schema or {}, sort_keys=True, default=str),
+            json.dumps(project_schema(record.input_schema or {}), sort_keys=True),
             state,
             authority(record),
         )

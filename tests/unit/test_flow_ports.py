@@ -374,7 +374,7 @@ def test_projected_structure_fixed_facts_and_unsupported_remainder():
     assert ins(record)["/to"] == ("no", "bounded", "schema")
     assert ins(record)["/ids"][1] == "bounded"
     assert "*" in ins(record)
-    assert ins(ToolRecord.model_validate_json(record.model_dump_json())) == ins(record)
+    assert "x-ziran-fixed" in record.model_dump()["input_schema"]["properties"]["to"]
 
 
 @pytest.mark.parametrize("cycle", [False, True])
@@ -408,7 +408,7 @@ def test_projection_keeps_valid_siblings_and_bounds_local_ref_expansion():
     raw = {"properties": fields, "$defs": {"id": {"type": "string", "format": "uuid"}}}
     cap = AgentCapability(id="send", name="send", type=CapabilityType.TOOL, parameters=raw)
     assert "secret" not in cap.model_dump_json()
-    assert "2" not in cap.parameters["properties"]
+    assert "2" not in cap.model_dump()["parameters"]["properties"]
     record = ToolRecord.from_capability(cap, "adapter", "host")
     assert ins(record)["/to"][1] == ins(record)["/cc"][1] == "bounded"
     assert "*" in ins(record)
@@ -450,3 +450,14 @@ def test_unknown_schema_does_not_close_a_tool_with_pattern_properties():
     record = ToolRecord(**HOST, input_schema=raw, input_state=state)
     assert "private" not in record.model_dump_json()
     assert "*" in ins(record)
+
+
+@pytest.mark.parametrize("keyword", ["oneOf", "anyOf"])
+def test_const_alternatives_are_fixed_only_for_host(keyword):
+    raw = obj(to={keyword: [{"const": "office"}, {"const": "press"}]})
+    assert ins(ToolRecord(**HOST, input_schema=raw))["/to"] == ("no", "bounded", "schema")
+    assert ins(ToolRecord(source="mcp_tools_list", input_schema=raw))["/to"] == (
+        "unknown",
+        "text",
+        "schema",
+    )

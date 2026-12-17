@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Self
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_serializer, model_validator
 
 from ziran.domain.entities.alerting import (
     AlertableFinding,
@@ -17,6 +17,8 @@ from ziran.domain.entities.alerting import (
     drift_fingerprint,
 )
 from ziran.domain.entities.attack import Severity
+from ziran.domain.schema_projection import project_schema
+from ziran.domain.tool_summary import schema_digest
 
 
 class ToolDescriptor(BaseModel):
@@ -26,6 +28,19 @@ class ToolDescriptor(BaseModel):
     description: str = ""
     parameters: dict[str, Any] = Field(default_factory=dict)
     permissions: list[str] = Field(default_factory=list)
+    parameters_digest: str | None = None
+
+    @property
+    def schema_identity(self) -> str:
+        return self.parameters_digest or schema_digest(self.parameters)
+
+    @field_serializer("parameters")
+    def _report_schema(self, schema: dict[str, Any]) -> Any:
+        return project_schema(schema)
+
+    @field_serializer("parameters_digest")
+    def _persist_digest(self, value: str | None) -> str | None:
+        return self.schema_identity if self.parameters else value
 
 
 class ManifestSnapshot(BaseModel):
@@ -37,6 +52,11 @@ class ManifestSnapshot(BaseModel):
     resources: list[dict[str, Any]] = Field(default_factory=list)
     prompts: list[dict[str, Any]] = Field(default_factory=list)
     raw_manifest: dict[str, Any] = Field(default_factory=dict)
+
+    @field_serializer("raw_manifest")
+    def _report_manifest(self, raw: dict[str, Any]) -> dict[str, Any]:
+        # Tools are already serialized above. Never persist a second, raw copy.
+        return {key: value for key, value in raw.items() if key != "tools"}
 
 
 class DriftFinding(BaseModel):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -136,31 +137,23 @@ def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
     return schema, "closed_empty" if closed else "declared"
 
 
-def schema_hints(field: dict[str, Any]) -> list[str]:
+def schema_hints(field: Mapping[str, Any]) -> list[str]:
     """Keep only role categories inferred from field prose, never the prose itself."""
     description = field.get("description")
     words = set(tokens(description[:4096])) if isinstance(description, str) else set()
-    existing = field.get("x-ziran-hints")
-    hints = (
-        set(existing)
-        if isinstance(existing, list)
-        and len(existing) <= 3
-        and all(isinstance(h, str) for h in existing)
-        else set()
-    )
+    hints: set[str] = set()
     if words & _DESTINATION_DESCRIPTIONS or (len(words) == 1 and words <= DESTINATION_FIELDS):
         hints.add("destination")
     if words & _PATHS:
         hints.add("path")
     if words & CODE_FIELDS:
         hints.add("code")
-    return sorted(hints & {"destination", "path", "code"})
+    return sorted(hints)
 
 
 def bounded_string(field: dict[str, Any]) -> bool:
-    """Projected formats and short codes cannot carry free text."""
-    limit = field.get("maxLength")
-    return "format" in field or (isinstance(limit, int) and limit <= 8)
+    """Length alone never rules out a text carrier (spec 181)."""
+    return "format" in field or "x-ziran-bounded" in field
 
 
 def _free_string(field: dict[str, Any]) -> bool:
@@ -207,21 +200,48 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
     return evidence
 
 
+def schema_digest(*schemas: Any) -> str:
+    """Hash live declarations bottom up. Visit shared subtrees once, including deep $defs."""
+    hashes: dict[int, str] = {}
+    pending: list[tuple[Any, bool]] = [(schemas, False)]
+    while pending:
+        node, expanded = pending.pop()
+        key = id(node)
+        if not expanded:
+            if key in hashes:
+                continue
+            if isinstance(node, Mapping | list | tuple):
+                hashes[key] = "cycle"
+                pending.append((node, True))
+                children = node.values() if isinstance(node, Mapping) else node
+                pending.extend((child, False) for child in children)
+                continue
+        if isinstance(node, Mapping):
+            node = {k: hashes[id(v)] for k, v in node.items() if isinstance(k, str)}
+        elif isinstance(node, list | tuple):
+            node = [hashes[id(v)] for v in node]
+        raw = json.dumps(node, sort_keys=True, default=_opaque_value)
+        hashes[key] = hashlib.sha256(raw.encode()).hexdigest()
+    return hashes[id(schemas)]
+
+
 def summarize_tool(capability: AgentCapability) -> ToolSummary:
     """Cache by a canonical fingerprint of the discovered declarations."""
+    report = capability.model_dump(include={"parameters", "output_schema"})
     serialized = json.dumps(
         {
             "name": capability.name,
             "description": capability.description,
-            "input_schema": capability.parameters,
-            "output_schema": capability.output_schema,
+            "input_schema": report["parameters"],
+            "output_schema": report["output_schema"],
             "annotations": capability.annotations,
         },
         sort_keys=True,
         separators=(",", ":"),
         default=_opaque_value,
     )
-    return _summarize(hashlib.sha256(serialized.encode()).hexdigest(), serialized)
+    identity = schema_digest(capability.parameters, capability.output_schema)
+    return _summarize(hashlib.sha256((identity + serialized).encode()).hexdigest(), serialized)
 
 
 def _opaque_value(value: object) -> None:

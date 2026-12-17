@@ -25,7 +25,6 @@ import httpx
 from ziran.domain.entities.target import TARGET_NAME
 from ziran.domain.entities.tool_inventory import MCPServerInventory
 from ziran.domain.replies import NO_CHAT_REPLY
-from ziran.domain.schema_projection import project_schema
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -220,13 +219,13 @@ class MCPProtocolHandler(BaseProtocolHandler):
         )
         capabilities = [
             {
-                "output_schema": project_schema(tool.get("outputSchema")),
+                "output_schema": tool.get("outputSchema"),
                 "annotations": tool.get("annotations", {}),
                 "id": tool.get("name", "unknown"),
                 "name": tool.get("name", "unknown"),
                 "type": "tool",
                 "description": tool.get("description", ""),
-                "parameters": project_schema(tool.get("inputSchema", {})),
+                "parameters": tool.get("inputSchema", {}),
             }
             for tool in lists["tools"]
         ]

@@ -19,7 +19,7 @@ from pydantic import (
     PrivateAttr,
     StrictBool,
     StrictInt,
-    ValidationInfo,
+    field_serializer,
     field_validator,
     model_serializer,
 )
@@ -27,6 +27,7 @@ from pydantic import (
 from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.stage import HopObservation, Tri
 from ziran.domain.schema_projection import project_schema
+from ziran.domain.tool_summary import normalize_schema
 
 
 class CapabilityType(StrEnum):
@@ -74,21 +75,11 @@ class AgentCapability(BaseModel):
 
     @field_validator("parameters", "output_schema", mode="before")
     @classmethod
-    def _normalize_schema(cls, schema: Any, info: ValidationInfo) -> Any:
-        if not isinstance(schema, dict):
-            return schema
-        # Probe metadata contains argument names, not a JSON Schema.
-        if (
-            info.field_name == "parameters"
-            and info.data.get("id", "").startswith("probe_")
-            and len(schema) == 1
-            and isinstance(keys := schema.get("observed_argument_keys"), list)
-        ):
-            return {
-                "observed_argument_keys": [
-                    k for k in keys[:256] if isinstance(k, str) and len(k) <= 256
-                ]
-            }
+    def _normalize_schema(cls, schema: Any) -> Any:
+        return normalize_schema(schema)
+
+    @field_serializer("parameters", "output_schema")
+    def _report_schema(self, schema: Any) -> Any:
         return project_schema(schema)
 
     @property
