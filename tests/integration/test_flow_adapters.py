@@ -402,33 +402,6 @@ async def test_story3_as_tool_sub_agent_chain_crosses_the_boundary() -> None:
     assert chain.evidence["agents"] == ["openai_agents:a", "openai_agents:b"]
 
 
-@pytest.mark.parametrize("kind", ["agent", "team"])
-async def test_story3_autogen_agent_or_team_tool_chain_crosses_the_boundary(kind: str) -> None:
-    from autogen_agentchat.agents import AssistantAgent
-    from autogen_agentchat.teams import RoundRobinGroupChat
-    from autogen_agentchat.tools import AgentTool, TeamTool
-
-    from tests.unit.test_autogen_adapter import StubClient
-    from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
-
-    def send_email(to: str, body: str) -> str:
-        """Send an email."""
-        return ""
-
-    b = AssistantAgent("b", model_client=StubClient(), tools=[send_email], description="d")
-    wrapped = (
-        AgentTool(b)
-        if kind == "agent"
-        else TeamTool(RoundRobinGroupChat([b], max_turns=1), "team_b", "d")
-    )
-    a = AssistantAgent("a", model_client=StubClient(), tools=[read_file, wrapped])
-    _, analysis = await analyse(AutoGenAdapter(a))
-    [chain] = [c for c in exfil(analysis.evidenced) if c.tools[-1] == "tool_send_email"]
-    assert chain.tools == ["tool_read_file", "tool_send_email"]
-    assert [h["kind"] for h in chain.evidence["flow"]] == ["out_port", "handoff", "in_port"]
-    assert chain.evidence["agents"][0] == "autogen:a"
-
-
 async def test_story3_s2_an_input_filter_makes_it_possible_and_is_never_run() -> None:
     def input_filter(data: Any) -> Any:
         raise AssertionError("discovery ran the input filter")

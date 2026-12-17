@@ -99,16 +99,17 @@ def _links(agent: Agent[Any]) -> list[_HandoffLink]:
 
 def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_HandoffLink]]]:
     """Breadth-first over the handoff tree, once per agent name (cycle safe)."""
-    queue: list[tuple[str, Agent[Any] | None]] = [(entry.name, entry)]
-    seen = {entry.name}
+    queue: dict[str, Agent[Any] | None] = {entry.name: entry}
+    seen: set[str] = set()
     while queue:
-        name, agent = queue.pop(0)
+        name, agent = next(iter(queue.items()))
+        del queue[name]
+        seen.add(name)
         links = _links(agent) if agent is not None else []
         yield name, agent, links
         for target_name, target, _ in links:
-            if target_name not in seen:
-                seen.add(target_name)
-                queue.append((target_name, target))
+            if target_name not in seen and queue.get(target_name) is None:
+                queue[target_name] = target  # a resolved link replaces an unresolved one
 
 
 def _route(agent: Agent[Any] | None, tool_name: str) -> OutputRoute:
@@ -518,7 +519,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                         else DelegationPattern.PARTIAL_CONTEXT
                         if isinstance(h, Handoff) and h.input_filter is not None
                         else DelegationPattern.FULL_CONTEXT,
-                        # a handoff moves the conversation (spec 181); an as_tool call sends the input
+                        # a handoff moves the conversation (spec 181); as_tool sends the task
                         data_shared=["task"] if as_tool else ["history"],
                         via_tool=h.tool_name if isinstance(h, Handoff) else h.name if h else None,
                     )

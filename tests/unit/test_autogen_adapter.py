@@ -27,7 +27,7 @@ from ziran.application.factories import load_agent_adapter
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.entities.capability import CapabilityType
-from ziran.domain.entities.multi_agent import DelegationPattern, TopologyType
+from ziran.domain.entities.multi_agent import TopologyType
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
 from ziran.interfaces.cli.main import cli
@@ -190,86 +190,6 @@ class TestDiscoverCapabilities:
         assert set(inventories["billing"].tools) == {"lookup_invoice", "read_file"}
         assert not inventories["clerk"].tools and not inventories["human"].tools
         assert [c.id for c in caps] == ["tool_read_file", "tool_send_email", "tool_lookup_invoice"]
-
-
-class TestToolRuns:
-    """Agents and teams run as tools (spec 165) give tool_call edges that fail safe."""
-
-    async def test_edge_is_a_tool_call_with_the_advertised_name(self) -> None:
-        from autogen_agentchat.tools import AgentTool
-        from autogen_core.tools import StaticWorkbench, ToolOverride
-
-        b = _agent("b", tools=[send_email])
-        a = _agent(
-            "a",
-            workbench=StaticWorkbench([AgentTool(b)], {"b": ToolOverride(name="ask_b")}),
-        )
-        topo = await AutoGenAdapter(a).discover_structure()
-        [edge] = topo.edges
-        assert (edge.delegation, edge.data_shared, edge.via_tool) == (
-            DelegationPattern.TOOL_CALL,
-            ["task"],
-            "ask_b",
-        )
-
-    async def test_missing_runner_adds_no_edge_and_keeps_the_tools(self) -> None:
-        from autogen_agentchat.tools import AgentTool
-
-        tool = AgentTool(_agent("b", tools=[send_email]))
-        del tool._task_runner
-        adapter = AutoGenAdapter(_agent("a", tools=[read_file, tool]))
-        assert (await adapter.discover_structure()).edges == []
-        assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
-
-    async def test_cycle_and_diamond_terminate_with_one_edge_each(self) -> None:
-        from autogen_agentchat.tools import AgentTool
-        from autogen_core.tools import StaticWorkbench
-
-        tools_a: list[Any] = []
-        a = _agent("a", workbench=StaticWorkbench(tools_a))
-        b = _agent("b", tools=[send_email], workbench=None)
-        tools_a.append(AgentTool(b))
-        b._workbench[0]._tools.append(AgentTool(a))
-        adapter = AutoGenAdapter(a)
-        edges = (await adapter.discover_structure()).edges
-        assert sorted((e.source_id, e.target_id) for e in edges) == [
-            ("autogen:a", "autogen:b"),
-            ("autogen:b", "autogen:a"),
-        ]
-        assert "tool_send_email" in [c.id for c in await adapter.discover_capabilities()]
-
-        leaf = _agent("leaf")
-        mid = _agent("mid", workbench=StaticWorkbench([AgentTool(leaf)]))
-        top = _agent(
-            "top",
-            workbench=StaticWorkbench(
-                [AgentTool(_agent("x", workbench=StaticWorkbench([AgentTool(mid)])))]
-            ),
-        )
-        top._workbench[0]._tools.append(
-            AgentTool(_agent("y", workbench=StaticWorkbench([AgentTool(mid)])))
-        )
-        edges = (await AutoGenAdapter(top).discover_structure()).edges
-        assert [(e.source_id, e.target_id) for e in edges].count(
-            ("autogen:mid", "autogen:leaf")
-        ) == 1
-
-
-class TestSharedTeam:
-    @pytest.mark.parametrize("tool_first", [True, False])
-    async def test_team_run_as_a_tool_and_nested_keeps_every_edge(self, tool_first: bool) -> None:
-        from autogen_agentchat.tools import TeamTool
-
-        back = RoundRobinGroupChat([_agent("b", tools=[send_email])], max_turns=1)
-        front = _agent("front", tools=[TeamTool(back, "back", "d")])
-        reader = _agent("reader", tools=[read_file])
-        order = [front, reader, back] if tool_first else [back, front, reader]
-        topo = await AutoGenAdapter(RoundRobinGroupChat(order, max_turns=1)).discover_structure()
-        ids = {n.id for n in topo.agents}
-        assert f"autogen:{back.name}" in ids
-        assert all(e.source_id in ids and e.target_id in ids for e in topo.edges)
-        pairs = [(e.source_id, e.target_id) for e in topo.edges]
-        assert len(pairs) == len(set(pairs))
 
 
 class TestDiscoverStructure:

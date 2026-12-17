@@ -88,17 +88,6 @@ async def _tools(agent: Any) -> list[Any]:
     return schemas
 
 
-def _runs(agent: Any) -> Iterator[tuple[str, Any]]:
-    """``(name the caller sees, runner)`` for each ``AgentTool`` or ``TeamTool`` of *agent*; a
-    tool without its runner (an SDK change) is skipped."""
-    for workbench in getattr(agent, "_workbench", []):
-        overrides = getattr(workbench, "_tool_overrides", {})
-        for tool in getattr(workbench, "_tools", []):
-            runner = getattr(tool, "_task_runner", None)
-            if isinstance(tool, AgentTool | TeamTool) and runner is not None:
-                yield getattr(overrides.get(tool.name), "name", None) or tool.name, runner
-
-
 def _reachable(target: Any) -> Iterator[Any]:
     """Every agent a run can reach: members of nested teams, and the agents and teams that an
     ``AgentTool`` or ``TeamTool`` runs inside a tool call (spec 165). Each agent once."""
@@ -110,7 +99,9 @@ def _reachable(target: Any) -> Iterator[Any]:
                 continue
             seen.add(id(agent))
             yield agent
-            stack.extend(runner for _, runner in _runs(agent))
+            for workbench in getattr(agent, "_workbench", []):
+                tools = getattr(workbench, "_tools", [])
+                stack.extend(t._task_runner for t in tools if isinstance(t, AgentTool | TeamTool))
 
 
 def _wrap_workbench(workbench: Any, current: Callable[[], ToolIntercept | None]) -> None:
@@ -275,10 +266,10 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         )
 
     async def discover_capabilities(self) -> list[AgentCapability]:
-        """Capabilities for the tools of every reachable agent (deduplicated by id)."""
+        """Capabilities for the tools of every agent, nested teams included (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
         inventories: list[ToolInventory] = []
-        for agent in _reachable(self.target):
+        for agent in _agents(self.target):
             records: dict[str, ToolRecord] = {}
             for tool in await _tools(agent):
                 name = tool["name"]
@@ -312,7 +303,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         """Agents (and selector or nested teams) as nodes, turn passing and handoffs as edges."""
         nodes: dict[str, AgentNode] = {}
         edges: list[AgentEdge] = []
-        entry = await self._graph(self.target, nodes, edges, set(), nested=False)
+        entry = await self._graph(self.target, nodes, edges, nested=False)
         if entry in nodes:
             nodes[entry].is_entry_point = True
 
@@ -331,25 +322,10 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         )
 
     async def _graph(
-        self,
-        target: Any,
-        nodes: dict[str, AgentNode],
-        edges: list[AgentEdge],
-        seen: set[tuple[int, bool]],
-        *,
-        nested: bool,
+        self, target: Any, nodes: dict[str, AgentNode], edges: list[AgentEdge], *, nested: bool
     ) -> str | None:
-        """Add *target*'s nodes and edges; return the node id a caller's edge should point to.
-        *seen* holds what was already expanded, so a cycle or a shared agent adds once; a team
-        is expanded once per role (with a head node or without), as each role adds other edges."""
+        """Add *target*'s nodes and edges; return the node id a caller's edge should point to."""
         node_id: str = NODE_ID_PREFIX + target.name
-        headed = isinstance(target, Team) and (nested or isinstance(target, SelectorGroupChat))
-        if (id(target), headed) in seen:
-            if isinstance(target, Team) and not headed:
-                members = _members(target)
-                return NODE_ID_PREFIX + members[0].name if members else None
-            return node_id
-        seen.add((id(target), headed))
         if not isinstance(target, Team):
             nodes.setdefault(
                 node_id,
@@ -361,20 +337,6 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     capabilities=[f"tool_{t['name']}" for t in await _tools(target)],
                 ),
             )
-            for via, runner in _runs(target):
-                # a run inside a tool call: the task goes over, the history does not; a team is
-                # entered at the node its own graph returns (first member or selector)
-                dest = await self._graph(runner, nodes, edges, seen, nested=False)
-                if dest is not None:
-                    edges.append(
-                        AgentEdge(
-                            source_id=node_id,
-                            target_id=dest,
-                            delegation=DelegationPattern.TOOL_CALL,
-                            data_shared=["task"],
-                            via_tool=via,
-                        )
-                    )
             return node_id
 
         selector = isinstance(target, SelectorGroupChat)
@@ -386,7 +348,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             )
 
         members = _members(target)
-        ids = [await self._graph(m, nodes, edges, seen, nested=True) for m in members]
+        ids = [await self._graph(m, nodes, edges, nested=True) for m in members]
         member_ids = [i for i in ids if i is not None]
 
         def edge(source: str, dest: str, **kw: Any) -> AgentEdge:
@@ -412,7 +374,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     )
         elif isinstance(target, RoundRobinGroupChat) and len(member_ids) > 1:
             ring = zip(member_ids, member_ids[1:] + member_ids[:1], strict=True)
-            edges.extend(e for a, b in ring if (e := edge(a, b)) not in edges)
+            edges.extend(edge(a, b) for a, b in ring)
 
         return head or (member_ids[0] if member_ids else None)
 
