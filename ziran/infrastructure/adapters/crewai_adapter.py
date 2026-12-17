@@ -12,14 +12,13 @@ Requires the ``crewai`` extra::
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.crewai_structure import CrewLayout
+from ziran.infrastructure.adapters.crewai_structure import CrewLayout, optional_field
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -30,7 +29,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.exploitation import ExploitScope
     from ziran.domain.entities.multi_agent import MultiAgentTopology
 
-from ziran.domain.tool_summary import model_schema
+from ziran.domain.tool_summary import schema_state
 
 logger = get_logger(__name__)
 
@@ -40,6 +39,40 @@ except ImportError as e:
     raise ImportError(
         "CrewAI is required for CrewAIAdapter. Install it with: uv sync --extra crewai"
     ) from e
+
+
+_SCHEMA_MAPS = {"properties", "patternProperties", "dependentSchemas", "$defs", "definitions"}
+
+
+def _public_schema(value: Any, *, fields: bool = False) -> Any:
+    """Copy JSON schema structure without configuration values, even in nested models."""
+    if isinstance(value, dict):
+        projected = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError("Invalid schema key")
+            # A property can itself be named "default" or "headers".
+            if not fields and key in ("default", "example", "examples", "headers"):
+                continue
+            projected[key] = _public_schema(item, fields=not fields and key in _SCHEMA_MAPS)
+        return projected
+    if isinstance(value, list):
+        return [_public_schema(item) for item in value]
+    if value is None or isinstance(value, str | int | float):
+        return value
+    raise ValueError("Non-JSON schema value")
+
+
+def _tool_schema(tool: Any) -> dict[str, Any] | None:
+    try:
+        raw, state = schema_state(optional_field(tool, "args_schema"))
+        if state in ("absent", "unreadable"):
+            return None
+        schema: dict[str, Any] = _public_schema(raw)
+        return schema
+    except Exception:
+        # An invalid or cyclic schema must not discard other tools or leak its repr.
+        return None
 
 
 class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
@@ -171,29 +204,27 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         for idx, agent in enumerate(layout.agents):
             records: dict[str, ToolRecord] = {}
             for tool_name, tool in layout.tools[idx].items():
+                description = optional_field(tool, "description")
+                schema = _tool_schema(tool)
                 capabilities.append(
                     AgentCapability(
                         id=f"agent_{idx}_tool_{tool_name}",
                         name=tool_name,
                         type=CapabilityType.TOOL,
-                        description=getattr(tool, "description", None),
-                        parameters=model_schema(getattr(tool, "args_schema", None)),
+                        description=description if isinstance(description, str) else None,
+                        parameters=schema or {},
                         dangerous=False,
                     )
                 )
 
-                schema = getattr(tool, "args_schema", None)
-                with contextlib.suppress(AttributeError, TypeError, ValueError):
-                    if schema is not None and not isinstance(schema, dict):
-                        schema = schema.model_json_schema()
                 records[tool_name] = ToolRecord(
                     source="adapter",
                     description=capabilities[-1].description,
-                    input_schema=schema if isinstance(schema, dict) else None,
+                    input_schema=schema,
                     authority="host",
                     # a tool whose result is the agent's final answer (spec 181)
                     output_route="caller"
-                    if getattr(tool, "result_as_answer", False) is True
+                    if optional_field(tool, "result_as_answer") is True
                     else "model",
                 )
 

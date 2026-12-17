@@ -19,3 +19,16 @@ context transfer as possible until the SDK exposes session continuity.
 Only Memory and bound MemoryScope or MemorySlice views have known scope semantics.
 Recheck the private backing reference and writer rules if CrewAI changes its memory
 types or adds batch writes to slices. Ignore unrecognised or malformed views.
+
+CrewAI 1.15.33 selects the first exact match after sanitizing tool names
+(`ToolUsage._select_tool`). Apply that rule separately to each effective list,
+including a delegated worker's own tools. Revisit if SDK selection order changes.
+
+Use scheme, host, port and path for local endpoint identity. Clients that differ
+only in credentials, query or fragment share an opaque peer. Revisit if the SDK
+exposes a separate stable routing identifier. Project the input schema once for
+both consumers, excluding defaults, examples and headers that can hold secrets.
+
+A scope's private root must agree with the path CrewAI normalized at construction.
+Only an unset override inherits crew memory. If binding or scope metadata cannot
+be validated, omit the memory route and keep independent task links.
