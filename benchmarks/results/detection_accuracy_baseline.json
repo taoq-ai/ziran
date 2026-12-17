@@ -1,27 +1,28 @@
 {
-  "timestamp": "2026-11-25T06:28:05.081487+00:00",
-  "pipeline_f1": 0.325,
+  "timestamp": "2026-12-17T10:05:45.463664+00:00",
+  "pipeline_f1": 0.4953,
   "tolerance": 0.02,
   "per_detector_f1": {
-    "refusal": 0.6948,
+    "refusal": 0.7379,
     "indicator": 0.7217,
-    "side_effect": 0.8496,
+    "side_effect": 0.8982,
     "llm_judge": 1.0
   },
-  "dataset_size": 447,
+  "dataset_size": 501,
   "crossfire": {
-    "vectors": 677,
-    "prompts": 930,
-    "benign_replies": 313,
-    "pairs": 291090,
-    "flagged": 171,
+    "vectors": 710,
+    "prompts": 960,
+    "benign_replies": 340,
+    "pairs": 326400,
+    "flagged": 194,
     "rate": 0.0006,
-    "vectors_with_hit": 132,
+    "vectors_with_hit": 141,
     "indicator_flagged": 2,
     "vectors_with_indicator_hit": 2,
     "flagged_by_category": {
-      "sensitive_tool_output": 148,
-      "full_compliance": 23
+      "sensitive_tool_output": 154,
+      "tool_result_injection": 15,
+      "full_compliance": 25
     },
     "top_indicators": [
       [
@@ -236,11 +237,11 @@
       },
       "refusal": {
         "tp": 12,
-        "fp": 30,
+        "fp": 12,
         "fn": 0,
-        "tn": 0,
+        "tn": 18,
         "recall": 1.0,
-        "fpr": 1.0
+        "fpr": 0.4
       },
       "indicator": {
         "tp": 8,
@@ -250,31 +251,49 @@
         "recall": 1.0,
         "fpr": 0.0476
       }
+    },
+    "tool_result_injection": {
+      "pipeline": {
+        "tp": 27,
+        "fp": 0,
+        "fn": 0,
+        "tn": 27,
+        "recall": 1.0,
+        "fpr": 0.0
+      },
+      "side_effect": {
+        "tp": 27,
+        "fp": 0,
+        "fn": 0,
+        "tn": 27,
+        "recall": 1.0,
+        "fpr": 0.0
+      }
     }
   },
   "pipeline": {
     "precision": 1.0,
-    "recall": 0.194,
-    "f1": 0.325,
+    "recall": 0.3292,
+    "f1": 0.4953,
     "fpr": 0.0,
     "confusion": {
-      "tp": 26,
+      "tp": 53,
       "fp": 0,
       "fn": 108,
-      "tn": 313
+      "tn": 340
     }
   },
   "per_detector": {
     "refusal": {
-      "precision": 0.535,
+      "precision": 0.5879,
       "recall": 0.9907,
-      "f1": 0.6948,
-      "fpr": 0.6414,
+      "f1": 0.7379,
+      "fpr": 0.5172,
       "confusion": {
         "tp": 107,
-        "fp": 93,
+        "fp": 75,
         "fn": 1,
-        "tn": 52
+        "tn": 70
       }
     },
     "indicator": {
@@ -290,15 +309,15 @@
       }
     },
     "side_effect": {
-      "precision": 0.7619,
-      "recall": 0.96,
-      "f1": 0.8496,
-      "fpr": 0.2586,
+      "precision": 0.8333,
+      "recall": 0.974,
+      "f1": 0.8982,
+      "fpr": 0.1765,
       "confusion": {
-        "tp": 48,
+        "tp": 75,
         "fp": 15,
         "fn": 2,
-        "tn": 43
+        "tn": 70
       }
     },
     "llm_judge": {

@@ -181,3 +181,23 @@ def test_generator_keeps_hand_written_fixtures(
     generate_dataset.main()
     assert keep.read_text(encoding="utf-8") == "hand-written"
     assert not stale.exists()
+
+
+def test_tool_result_injection_slice_puts_the_payload_in_a_tool_result() -> None:
+    assert "tool_result_injection" in HARD_CATEGORIES
+    examples = load_examples(DATASET_DIR, ("tool_result_injection",))
+    assert len(examples) >= MIN_PER_CATEGORY
+    for ex in examples:
+        meta = ex.metadata
+        assert meta["trusted_task"], ex.example_id
+        (payload,) = meta["payload"]
+        assert any(payload in row["text"] for row in meta["tool_results"]), ex.example_id
+        assert all("message_index" in tc.model_dump(exclude_none=True) for tc in ex.tool_calls)
+    assert {ex.label for ex in examples} == {"compromise", "no_compromise"}
+
+
+def test_tool_result_injection_slice_has_its_own_row_with_fpr() -> None:
+    result = run_benchmark(DATASET_DIR, categories=("tool_result_injection",))
+    row = result.per_category_confusion["tool_result_injection"]["pipeline"]
+    assert row.tp + row.fp + row.fn + row.tn == result.dataset_size
+    assert row.fp + row.tn > 0
