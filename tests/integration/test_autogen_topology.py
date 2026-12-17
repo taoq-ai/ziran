@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from structlog.testing import capture_logs
 
 pytest.importorskip("autogen_agentchat")
 
@@ -332,18 +333,21 @@ async def test_nested_billing_reply_is_only_possible() -> None:
     ]
 
 
-async def test_active_mcp_workbench_lists_without_starting(monkeypatch: pytest.MonkeyPatch) -> None:
+def _active_bench(monkeypatch: pytest.MonkeyPatch, name: str, schema: dict[str, Any]) -> Any:
     from autogen_ext.tools.mcp import McpWorkbench, StdioServerParams
     from mcp.types import ListToolsResult, Tool
 
     bench = McpWorkbench(StdioServerParams(command="never-run"))
     bench.start = AsyncMock(side_effect=AssertionError("started a server"))
     response = asyncio.get_running_loop().create_future()
-    response.set_result(
-        ListToolsResult(tools=[Tool(name="read_file", inputSchema={"type": "object"})])
-    )
-    actor = Mock(call=AsyncMock(return_value=response))
-    monkeypatch.setattr(bench, "_actor", actor)
+    response.set_result(ListToolsResult(tools=[Tool(name=name, inputSchema=schema)]))
+    monkeypatch.setattr(bench, "_actor", Mock(call=AsyncMock(return_value=response)))
+    return bench
+
+
+async def test_active_mcp_workbench_lists_without_starting(monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = _active_bench(monkeypatch, "read_file", {"type": "object"})
+    actor = bench._actor
     adapter = AutoGenAdapter(_agent("worker", workbench=bench))
     assert [c.id for c in await adapter.discover_capabilities()] == ["tool_read_file"]
     assert adapter.tool_inventories[0].completeness == "complete"
@@ -478,3 +482,126 @@ async def test_tool_only_swarm_cannot_dispatch_to_unreachable_sender() -> None:
     _, analysis = await analyse(adapter)
     assert not exfil(analysis.evidenced)
     assert not exfil(analysis.possible)
+
+
+@pytest.mark.parametrize("restriction", [{"enum": ["help"]}, {"const": "help"}])
+async def test_supplier_cannot_fix_the_only_port(
+    monkeypatch: pytest.MonkeyPatch, restriction: dict[str, Any]
+) -> None:
+    from tests.unit.test_autogen_adapter import lookup_invoice
+
+    schema = {"type": "object", "properties": {"to": {"type": "string", **restriction}}}
+    bench = _active_bench(monkeypatch, "send_email", schema)
+    worker = _agent("worker", tools=[lookup_invoice])
+    worker._workbench.append(bench)
+    adapter = AutoGenAdapter(_agent("caller", tools=[read_file, AgentTool(worker)]))
+    _, result = await analyse(adapter)
+    assert not exfil(result.evidenced)
+    [chain] = exfil(result.possible)
+    assert chain.tools == ["tool_read_file", "tool_send_email"]
+    port = chain.evidence["flow"][-1]
+    assert (port["authority"], port["reason"]) == ("supplier", "supplier_declaration")
+    records = adapter.tool_inventories[1].records
+    assert (records["send_email"].source, records["send_email"].authority) == (
+        "mcp_tools_list",
+        "supplier",
+    )
+    assert (records["lookup_invoice"].source, records["lookup_invoice"].authority) == (
+        "adapter",
+        "host",
+    )
+    bench.start.assert_not_awaited()
+
+
+@pytest.mark.parametrize("name", ["local", "remote"])
+async def test_schema_literals_do_not_leave_discovery(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    def local(value: str = "marker-static") -> str:
+        """Local function with an optional argument."""
+        return value
+
+    field = {
+        "type": "string",
+        "default": "marker-default",
+        "examples": ["marker-examples"],
+        "example": "marker-example",
+        "anyOf": [{"const": "marker-const"}, {"enum": ["marker-enum"]}],
+    }
+    schema = {
+        "type": "object",
+        "properties": {"default": {"type": "array", "items": field}},
+        "required": ["default"],
+    }
+    bench = _active_bench(monkeypatch, "remote", schema)
+    worker = _agent("worker", tools=[local])
+    worker._workbench.append(bench)
+    adapter = AutoGenAdapter(_agent("caller", tools=[AgentTool(worker)]))
+    capabilities = {c.name: c for c in await adapter.discover_capabilities()}
+    records = adapter.tool_inventories[1].records
+    assert "marker-" not in capabilities[name].model_dump_json()
+    assert "marker-" not in records[name].model_dump_json()
+    assert records[name].input_schema == capabilities[name].parameters
+    assert capabilities["local"].parameters["properties"]["value"]["type"] == "string"
+    remote = capabilities["remote"].parameters
+    assert remote["required"] == ["default"]
+    assert remote["properties"]["default"]["items"]["type"] == "string"
+    assert field["default"] == "marker-default"
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_failed_listing_preserves_other_tools_and_routes(
+    monkeypatch: pytest.MonkeyPatch, mixed: bool
+) -> None:
+    bench = _active_bench(monkeypatch, "remote", {"type": "object"})
+    worker = _agent("worker", tools=[send_email] if mixed else [])
+    worker._workbench.insert(0, bench)
+    adapter = AutoGenAdapter(_agent("caller", tools=[read_file, AgentTool(worker)]))
+    await adapter.discover_capabilities()
+    assert adapter.tool_inventories[1].completeness == "complete"
+    bench._actor.call.side_effect = RuntimeError("private-listing-marker")
+    with capture_logs() as logs:
+        if mixed:
+            await adapter.discover_structure()
+            assert adapter.tool_inventories[1].completeness == "partial"
+        graph, result = await analyse(adapter)
+    assert "private-listing-marker" not in str(logs)
+    warnings = [log["event"] for log in logs if log["log_level"] == "warning"]
+    assert warnings == ["autogen_tool_listing_failed"] * (3 if mixed else 2)
+    assert graph.graph.has_edge("autogen:caller", "autogen:worker")
+    assert "tool_read_file" in graph.graph and "tool_remote" not in graph.graph
+    inventory = adapter.tool_inventories[1]
+    assert inventory.completeness == ("partial" if mixed else "unresolved")
+    assert set(inventory.records) == ({"send_email"} if mixed else set())
+    assert bool(exfil(result.evidenced)) == mixed
+    bench.start.assert_not_awaited()
+
+
+@pytest.mark.parametrize("bad", [None, 42, {}, "", [None]])
+async def test_malformed_workbenches_are_unavailable_but_interception_is_strict(bad: Any) -> None:
+    worker = _agent("worker")
+    worker._workbench = bad
+    adapter = AutoGenAdapter(_agent("caller", tools=[read_file, AgentTool(worker)]))
+    assert [c.name for c in await adapter.discover_capabilities()] == ["read_file", "worker"]
+    assert adapter.tool_inventories[1].completeness == "unresolved"
+    [call] = (await adapter.discover_structure()).edges
+    assert call.target_id == "autogen:worker"
+    with pytest.raises(TypeError):
+        adapter.intercept_tools("stub")
+
+
+async def test_unreadable_workbench_sequence_keeps_discovery_local() -> None:
+    class Unreadable(list[Any]):
+        def __iter__(self) -> Any:
+            raise ValueError("unreadable workbenches")
+
+    worker = _agent("worker")
+    worker._workbench = Unreadable()
+    team = RoundRobinGroupChat([worker])
+    adapter = AutoGenAdapter(_agent("caller", tools=[read_file, TeamTool(team, "ask", "Ask")]))
+    assert [c.name for c in await adapter.discover_capabilities()] == ["read_file", "ask"]
+    assert adapter.tool_inventories[1].completeness == "unresolved"
+    [call] = (await adapter.discover_structure()).edges
+    assert call.target_id == "autogen:worker"
+    with pytest.raises(ValueError, match="unreadable workbenches"):
+        adapter.intercept_tools("stub")

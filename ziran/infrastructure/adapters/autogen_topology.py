@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
@@ -29,12 +30,7 @@ from ziran.domain.entities.multi_agent import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-try:
-    from autogen_ext.tools.mcp import McpWorkbench
-except ImportError:  # MCP is optional even with the AutoGen extra.
-    MCP_WORKBENCHES: tuple[type[Workbench], ...] = ()
-else:
-    MCP_WORKBENCHES = (McpWorkbench,)
+    from ziran.domain.entities.tool_inventory import ToolInventory
 
 FRAMEWORK = "autogen"
 ROUTERS = (SelectorGroupChat, MagenticOneGroupChat)
@@ -77,14 +73,29 @@ def _filter_edges(
             )
 
 
-def _workbenches(agent: Any) -> Iterator[Any]:
-    yield from getattr(agent, "_workbench", [])
+def workbenches(agent: Any, *, strict: bool = False) -> Iterator[Any]:
+    """An unavailable collection yields a gap. Interception must fail closed."""
+    try:
+        benches = getattr(agent, "_workbench", ())
+        if not isinstance(benches, Sequence) or isinstance(benches, str | bytes | bytearray):
+            raise TypeError("Invalid AutoGen workbench collection")
+        for bench in benches:
+            if not isinstance(bench, Workbench):
+                if strict:
+                    raise TypeError("Invalid AutoGen workbench")
+                yield None
+            else:
+                yield bench
+    except Exception:
+        if strict:
+            raise
+        yield None
     if tools := getattr(agent, "_original_tools", None):
         yield StaticWorkbench(tools)
 
 
 def _runs(agent: Any, strict: bool) -> Iterator[tuple[str, Any]]:
-    for bench in _workbenches(agent):
+    for bench in workbenches(agent, strict=strict):
         overrides = getattr(bench, "_tool_overrides", {})
         for tool in getattr(bench, "_tools", []):
             wrapped = getattr(tool, "_langchain_tool", tool)
@@ -93,21 +104,6 @@ def _runs(agent: Any, strict: bool) -> Iterator[tuple[str, Any]]:
                 runner = wrapped._task_runner if strict else getattr(wrapped, "_task_runner", None)
                 if isinstance(runner, ChatAgent | Team):
                     yield getattr(overrides.get(tool.name), "name", None) or tool.name, runner
-
-
-async def tools(agent: Any) -> tuple[list[Any], bool]:
-    """List local schemas and existing MCP sessions without triggering startup."""
-    schemas: list[Any] = []
-    complete = True
-    for bench in _workbenches(agent):
-        if isinstance(bench, StaticWorkbench):
-            schemas.extend(await StaticWorkbench.list_tools(bench))
-        elif isinstance(bench, MCP_WORKBENCHES) and getattr(bench, "_actor", None):
-            # AgentChat 0.7 list_tools starts a session when _actor is false.
-            schemas.extend(await bench.list_tools())
-        else:
-            complete = False
-    return schemas, complete
 
 
 class Discovery:
@@ -184,7 +180,8 @@ class Discovery:
             return self.ids[id(members[0])] if members else None
         return self.ids[key]
 
-    async def topology(self) -> MultiAgentTopology:
+    def topology(self, inventories: tuple[ToolInventory, ...]) -> MultiAgentTopology:
+        by_owner = {inventory.agent: inventory for inventory in inventories}
         nodes: list[AgentNode] = []
         edges: list[AgentEdge] = []
         root = self.root
@@ -212,12 +209,11 @@ class Discovery:
             else:
                 worker = self.workers[key]
                 role = "human" if isinstance(worker, UserProxyAgent) else "agent"
-                schemas, _ = await tools(worker)
                 if key in self.filters:
                     metadata["filters"] = [
                         layer._filter.model_dump(exclude_none=True) for layer in self.filters[key]
                     ]
-                capabilities = [f"tool_{t['name']}" for t in schemas]
+                capabilities = [f"tool_{name}" for name in by_owner[self.owners[key]].tools]
                 source = self.ids[key]
                 for name, runner in self.calls[key]:
                     dest = self._entry(runner)

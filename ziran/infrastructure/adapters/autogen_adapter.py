@@ -35,9 +35,9 @@ try:
         ToolCallRequestEvent,
     )
     from autogen_core import CancellationToken
-    from autogen_core.tools import TextResultContent, ToolResult
+    from autogen_core.tools import StaticWorkbench, TextResultContent, ToolResult
 
-    from ziran.infrastructure.adapters.autogen_topology import FRAMEWORK, Discovery, tools
+    from ziran.infrastructure.adapters.autogen_topology import FRAMEWORK, Discovery, workbenches
 except ImportError as e:
     raise ImportError(
         "autogen-agentchat is required for AutoGenAdapter. Install it with: uv sync --extra autogen"
@@ -46,10 +46,78 @@ except ImportError as e:
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
+    from autogen_core.tools import Workbench
+
     from ziran.domain.entities.exploitation import ExploitScope
     from ziran.domain.entities.multi_agent import MultiAgentTopology
+    from ziran.domain.entities.tool_inventory import ToolSource
+
+try:
+    from autogen_ext.tools.mcp import McpWorkbench
+except ImportError:  # MCP is optional even with the AutoGen extra.
+    MCP_WORKBENCHES: tuple[type[Workbench], ...] = ()
+else:
+    MCP_WORKBENCHES = (McpWorkbench,)
 
 logger = get_logger(__name__)
+
+
+def _schema_shape(value: Any) -> Any:
+    """Copy schema structure without retaining argument literals."""
+    if isinstance(value, list):
+        return [_schema_shape(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    shape: dict[str, Any] = {}
+    for key, child in value.items():
+        if key in {"default", "example", "examples"}:
+            continue
+        if key in {"enum", "const"}:
+            # Port classification uses the presence of the restriction, never its values.
+            shape[key] = [] if key == "enum" else None
+        elif key in {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}:
+            # Property names can themselves be schema keywords.
+            shape[key] = {name: _schema_shape(field) for name, field in child.items()}
+        else:
+            shape[key] = _schema_shape(child)
+    return shape
+
+
+def _capability(tool: Any) -> AgentCapability:
+    name = tool["name"]
+    return AgentCapability(
+        id=f"tool_{name}",
+        name=name,
+        type=CapabilityType.TOOL,
+        description=tool.get("description"),
+        parameters=_schema_shape(tool.get("parameters") or {}),
+        dangerous=is_dangerous(name),
+    )
+
+
+async def _tools(agent: Any) -> tuple[list[tuple[AgentCapability, ToolSource]], bool]:
+    """List local schemas and existing MCP sessions without triggering startup."""
+    listed: list[tuple[AgentCapability, ToolSource]] = []
+    complete = True
+    for bench in workbenches(agent):
+        try:
+            source: ToolSource
+            if isinstance(bench, StaticWorkbench):
+                source = "adapter"
+                schemas = await StaticWorkbench.list_tools(bench)
+            elif isinstance(bench, MCP_WORKBENCHES) and getattr(bench, "_actor", None):
+                # AgentChat 0.7 list_tools starts a session when _actor is false.
+                source = "mcp_tools_list"
+                schemas = await bench.list_tools()
+            else:
+                complete = False
+                continue
+            listed.extend([(_capability(tool), source) for tool in schemas])
+        except Exception:
+            # SDK errors can include supplier data. Keep sibling workbenches discoverable.
+            logger.warning("autogen_tool_listing_failed")
+            complete = False
+    return listed, complete
 
 
 def _wrap_workbench(workbench: Any, current: Callable[[], ToolIntercept | None]) -> None:
@@ -216,36 +284,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
 
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every agent, nested teams included (deduplicated by id)."""
-        capabilities: dict[str, AgentCapability] = {}
-        inventories: list[ToolInventory] = []
-        discovery = Discovery(self.target)
-        for key, agent in discovery.workers.items():
-            records: dict[str, ToolRecord] = {}
-            schemas, complete = await tools(agent)
-            for tool in schemas:
-                name = tool["name"]
-                schema = tool.get("parameters")
-                capability = AgentCapability(
-                    id=f"tool_{name}",
-                    name=name,
-                    type=CapabilityType.TOOL,
-                    description=tool.get("description"),
-                    parameters=schema or {},
-                    dangerous=is_dangerous(name),
-                )
-                capabilities.setdefault(capability.id, capability)
-                records[capability.name] = ToolRecord.from_capability(capability, "adapter", "host")
-            inventories.append(
-                ToolInventory.from_records(
-                    discovery.owners[key],
-                    records,
-                    "complete" if complete else "partial" if records else "unresolved",
-                    "Framework tool definitions" if complete else "Dynamic workbench not queried",
-                )
-            )
-
-        self.tool_inventories = tuple(inventories)
-        result = list(capabilities.values())
+        result = await self._discover_tools(Discovery(self.target))
         logger.info(
             "autogen_tools_discovered",
             tool_count=len(result),
@@ -253,9 +292,34 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         )
         return result
 
+    async def _discover_tools(self, discovery: Discovery) -> list[AgentCapability]:
+        capabilities: dict[str, AgentCapability] = {}
+        inventories: list[ToolInventory] = []
+        for key, agent in discovery.workers.items():
+            records: dict[str, ToolRecord] = {}
+            listed, complete = await _tools(agent)
+            for capability, source in listed:
+                capabilities.setdefault(capability.id, capability)
+                records[capability.name] = ToolRecord.from_capability(
+                    capability, source, "host" if source == "adapter" else "supplier"
+                )
+            inventories.append(
+                ToolInventory.from_records(
+                    discovery.owners[key],
+                    records,
+                    "complete" if complete else "partial" if records else "unresolved",
+                    "Framework tool definitions" if complete else "Workbench inventory unavailable",
+                )
+            )
+
+        self.tool_inventories = tuple(inventories)
+        return list(capabilities.values())
+
     async def discover_structure(self) -> MultiAgentTopology:
         """Read the declared routes without starting agents or dynamic workbenches."""
-        return await Discovery(self.target).topology()
+        discovery = Discovery(self.target)
+        await self._discover_tools(discovery)
+        return discovery.topology(self.tool_inventories)
 
     def get_state(self) -> AgentState:
         """Conversation history of the turns since the last reset."""

@@ -336,6 +336,13 @@ speaks; give it an `input_func` for unattended scans.
 Streaming falls back to one `invoke`. Discovery reads static schemas and lists tools on
 already-started MCP workbenches. It never starts an MCP session. If a workbench is
 unavailable, the inventory is unresolved, or partial if other tools are known.
+A failed listing leaves other workbenches available. Discovery logs a fixed warning
+and omits the underlying error text.
+
+Tool schemas retain field names, types and required fields. Discovery removes defaults
+and examples and keeps only the presence of enum and constant constraints. A constraint
+from an MCP supplier can make a route possible without ruling it out.
+
 A tool whose runner is unavailable stays in the inventory without a delegation edge.
 Discovery reads GraphFlow activation edges without evaluating callbacks. These edges
 describe possible routes, including loops and joins.
