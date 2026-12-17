@@ -29,6 +29,7 @@ from ziran.application.knowledge_graph.blast_radius import MAX_LISTED
 from ziran.application.knowledge_graph.chain_evidence import (
     Proofs,
     apply_facts,
+    calibrated_proofs,
     is_code,
     proof,
     reduce_facts,
@@ -81,6 +82,7 @@ from ziran.application.knowledge_graph.trifecta import tool_legs, tool_scopes
 from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.entities.chain_flow import ANYONE, FlowLabel, LabelSeed, principals
+from ziran.domain.role_calibration import ROLES
 from ziran.domain.tool_classifier import classify_tool
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -1339,6 +1341,21 @@ class ToolChainAnalyzer:
         }
         chains: list[DangerousChain] = []
         for scoped in scopes.values():
+            # Added roles are possible facts for this search only; the shared scopes stay as is.
+            scoped = {
+                t: proofs
+                | calibrated_proofs(
+                    self.graph,
+                    t,
+                    proofs,
+                    removed=ROLES
+                    if t in self._role_overrides
+                    else ("egress",)
+                    if is_code(self.graph, t)
+                    else (),
+                )
+                for t, proofs in scoped.items()
+            }
             roles = {t: frozenset(r) for t, r in scoped.items()}
             origin = {
                 t: "override"

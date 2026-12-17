@@ -2,8 +2,9 @@ import pytest
 
 from ziran.application.knowledge_graph.chain_evidence import resolve_roles
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.domain.entities.calibration import RoleEntry
 from ziran.domain.entities.capability import AgentCapability
-from ziran.domain.role_calibration import role_scores
+from ziran.domain.role_calibration import added_roles, role_scores
 from ziran.domain.tool_summary import RoleEvidence
 
 pytestmark = pytest.mark.unit
@@ -46,3 +47,18 @@ def test_max_and_monotonicity():
             assert after["source"] == max(
                 [0] + [table["source"][s] for s in (first, second) if s != "unknown"]
             )
+
+
+def test_added_roles():
+    calibrated = RoleEntry(status="calibrated", alpha=0.1, delta=0.1, threshold=0.5)
+    entries = {
+        "source": calibrated,
+        "egress": calibrated,
+        "exec": calibrated,
+        "high_impact": RoleEntry(status="insufficient_support", alpha=0.1, delta=0.1),
+    }
+    scores = {"source": 0.9, "egress": 0.5, "exec": 0.7, "high_impact": 1.0}
+    # held roles, removed roles and uncalibrated roles never come back; the threshold is inclusive
+    assert added_roles({"source"}, scores, entries, {"exec"}) == {"egress": 0.5}
+    assert added_roles(set(), {"egress": 0.49}, entries, set()) == {}
+    assert added_roles(set(), {}, entries, set()) == {}

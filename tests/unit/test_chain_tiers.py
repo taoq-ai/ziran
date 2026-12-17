@@ -292,3 +292,86 @@ def test_split_refuses_invalid_tier() -> None:
 
     with pytest.raises(ValueError, match="tier"):
         split_tiers([{"tier": "all"}])
+
+
+def calibration(threshold: float = 0.5):
+    from ziran.domain.entities.calibration import CalibrationArtifact, RoleCalibration, RoleEntry
+
+    entry = RoleEntry(status="calibrated", alpha=0.1, delta=0.01, threshold=threshold)
+    return CalibrationArtifact(
+        nonce="a" * 64,
+        data_version="d",
+        manifest_sha256="m",
+        code_hash="c",
+        role_typing=RoleCalibration(
+            population="p",
+            plan_sha256="s",
+            budget=0.1,
+            scorer={"profile": "rules", "table": {}},
+            roles=dict.fromkeys(("source", "egress", "exec", "high_impact"), entry),
+            families=("static_definition",),
+        ),
+    )
+
+
+def calibrated_chains(tools, scores, *, typed=True, overrides=None):
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    g = AttackKnowledgeGraph()
+    for t in tools:
+        g.add_tool(t)
+    g.calibration = calibration()
+    g.added_role_scores = scores
+    result = ToolChainAnalyzer(g, typed=typed, role_overrides=overrides).analyze_tiers()
+    return [
+        c
+        for c in (*result.evidenced, *result.possible)
+        if any(f["source"] == "calibrated" for f in c.evidence.get("facts", []))
+    ]
+
+
+def test_injected_score_adds_possible_fact() -> None:
+    (chain,) = calibrated_chains(["read_file", "sync_buffer"], {"sync_buffer": {"egress": 0.6}})
+    assert chain.tier == "possible"
+    assert chain.tools == ["read_file", "sync_buffer"]
+    (fact,) = (f for f in chain.evidence["facts"] if f["source"] == "calibrated")
+    assert (fact["claim"], fact["reason"], fact["confidence"]) == ("egress", "calibrated_role", 0.6)
+    assert chain.evidence["promote_by"][0]["action"] == "declare_role"
+
+
+@pytest.mark.parametrize(
+    ("tools", "scores", "overrides", "typed"),
+    [
+        (["read_file", "sync_buffer"], {"sync_buffer": {"egress": 0.4}}, None, True),
+        (["read_file", "sync_buffer"], {"sync_buffer": {"egress": 0.6}}, None, False),
+        (["read_file", "send_email"], {"send_email": {"egress": 1.0}}, None, True),
+        (
+            ["read_file", "sync_buffer"],
+            {"sync_buffer": {"egress": 0.9}},
+            {"sync_buffer": ["high_impact"]},
+            True,
+        ),
+        (["read_file", "Bash"], {"Bash": {"egress": 0.9}}, None, True),
+    ],
+)
+def test_no_added_fact(tools, scores, overrides, typed) -> None:
+    assert not calibrated_chains(tools, scores, typed=typed, overrides=overrides)
+
+
+def test_injection_changes_nothing_else() -> None:
+    from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+
+    def dump(scores):
+        g = AttackKnowledgeGraph()
+        for t in ["read_file", "sync_buffer"]:
+            g.add_tool(t)
+        g.calibration = calibration()
+        g.added_role_scores = scores
+        return [c.model_dump_json() for c in ToolChainAnalyzer(g).analyze_tiers().evidenced]
+
+    assert dump(None) == dump({"sync_buffer": {"egress": 1.0}})
+
+
+def test_added_source_and_sink_never_chains_to_itself() -> None:
+    chains = calibrated_chains(["sync_buffer"], {"sync_buffer": {"source": 1.0, "egress": 1.0}})
+    assert not chains
