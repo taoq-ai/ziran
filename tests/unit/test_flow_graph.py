@@ -467,3 +467,65 @@ def test_export_writes_the_flow_block_only_when_one_exists_and_import_ignores_it
     restored = AttackKnowledgeGraph()
     restored.import_state(state)  # output only: a changed block changes nothing on import
     assert restored.export_state()["flow"] == expected
+
+
+@pytest.mark.parametrize("kind", ["fixed_argument", "human_approval", "deny"])
+def test_guard_owner_survives_tool_prefix_collision(kind: str) -> None:
+    root = "tool_a|send_email"
+    worker = "a|send_email"
+    graph = agents({"root": [READ, root], "a": [READ, worker], "a[1]": [READ, worker]})
+    graph.add_capability(worker, cap(SEND))
+    graph.add_guards(
+        [
+            Guard(
+                kind=kind,
+                tool=worker,
+                port="to" if kind == "fixed_argument" else None,
+                source="adapter",
+                agent="a",
+            )
+        ]
+    )
+    view = graph.flow_view()
+    assert ("tool", "root", root) in view and ("tool", "a[1]", SEND) in view
+    assert (("tool", "a", SEND) in view) == (kind != "deny")
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    chains = [
+        c
+        for c in [*found.evidenced, *found.possible]
+        if c.vulnerability_type == "data_exfiltration"
+    ]
+    [literal] = [c for c in chains if c.tools[-1] == root]
+    assert literal.tier == "evidenced"
+    assert not literal.evidence.get("guards")
+    clean = [c for c in chains if not c.evidence.get("guards")]
+    assert len(clean) == 2
+    for chain in clean:
+        assert chain.tier == "evidenced"
+        assert chain.evidence["flow"][-1]["guards"] == []
+    if kind == "deny":
+        assert len(chains) == 2
+    else:
+        [guarded] = [c for c in chains if c.evidence.get("guards")]
+        assert guarded.evidence["scope"] == "a|a"
+        assert guarded.evidence["guards"][0]["agent"] == "a"
+        if kind == "human_approval":
+            assert guarded.evidence["flow"][-1]["guards"] == [0]
+        else:
+            assert guarded.tier == "possible"
+
+
+def test_scoped_trifecta_guard_keeps_sibling_cover() -> None:
+    graph = agents({"team[1]": ["read_inbox", SEND], "team1": ["read_inbox", SEND]})
+    graph.add_guards(
+        [Guard(kind="fixed_argument", port="to", tool=SEND, agent="team[1]", source="adapter")]
+    )
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    covers = {
+        c.evidence["agent"]: c
+        for c in [*found.evidenced, *found.possible]
+        if c.vulnerability_type == "lethal_trifecta"
+    }
+    assert covers["team[1]"].tier == "possible"
+    assert covers["team1"].tier == "evidenced"
+    assert not covers["team1"].evidence.get("guards")

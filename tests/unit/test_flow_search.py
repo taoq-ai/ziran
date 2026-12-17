@@ -594,3 +594,57 @@ def test_evidence_keys_per_finding_kind_follow_the_data_model_table() -> None:
             labelled = [("label" in hop) for hop in ev.get("flow", ())]
             assert all(labelled) if kind in ("disclosure", "integrity") else not any(labelled)
     assert seen == set(table)
+
+
+def test_local_recipient_enum_discovery_and_authority() -> None:
+    secret = "credential-like-member"
+    raw = {
+        "type": "object",
+        "required": ["recipient"],
+        "properties": {"recipient": {"$ref": "#/$defs/a~1b~0"}},
+        "$defs": {"a/b~": {"type": "string", "enum": [secret, "other"]}},
+    }
+    cap = AgentCapability(
+        id="send_email",
+        name="send_email",
+        type=CapabilityType.TOOL,
+        parameters=raw,
+        output_schema=raw,
+    )
+    assert secret not in cap.model_dump_json()
+    assert cap.parameters["required"] == ["recipient"]
+    host = ToolRecord.from_capability(cap, "adapter", authority="host")
+    supplier = ToolRecord.from_capability(cap, "mcp_tools_list")
+    for record in (host, supplier):
+        graph, found = flat({"read_file": HOST, "send_email": record})
+        assert secret not in record.model_dump_json()
+        assert secret not in str(graph.export_state())
+        assert not found.evidenced
+        assert bool(of(found, "disclosure")) == (record is supplier)
+
+
+@pytest.mark.parametrize(
+    "constraint", [{"format": "uuid", "maxLength": 36}, {"format": "date"}, {"maxLength": 2}]
+)
+def test_bounded_string_is_not_a_text_carrier(constraint: dict) -> None:
+    raw = {"properties": {"request_id": {"type": "string", **constraint}}}
+    cap = AgentCapability(
+        id="http_request", name="http_request", type=CapabilityType.TOOL, parameters=raw
+    )
+    record = ToolRecord.from_capability(cap, "adapter", authority="host")
+    _, found = flat({"read_file": HOST, "http_request": record})
+    assert not of(found, "disclosure")
+
+
+def test_handoff_and_sink_guards_use_their_own_binding() -> None:
+    guards = tuple(
+        Guard(kind="human_approval", tool=target, agent=owner, source="adapter")
+        for target in ("b", "send_email")
+        for owner in ("a", "b")
+    )
+    [chain] = _two_agents(guards)
+    assert [(g["tool"], g["agent"]) for g in chain.evidence["guards"]] == [
+        ("b", "a"),
+        ("send_email", "b"),
+    ]
+    assert [hop["guards"] for hop in chain.evidence["flow"]] == [[], [0], [1]]

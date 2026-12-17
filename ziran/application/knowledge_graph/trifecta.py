@@ -173,12 +173,25 @@ def find_trifectas(
     legs. The cost and the output are linear in the tools: no pair or path is walked, and
     ``tools`` holds at most three ids.
     """
+    scopes = tool_scopes(graph, tool_ids)
+    return [chain for chain, _ in scoped_trifectas(graph, scopes, overrides, typed=typed)]
+
+
+def scoped_trifectas(
+    graph: AttackKnowledgeGraph,
+    scopes: list[tuple[str | None, list[str]]],
+    overrides: Mapping[str, Iterable[str]] | None,
+    *,
+    typed: bool,
+) -> list[tuple[DangerousChain, dict[str, str | None]]]:
+    """Keep the holder of each witness tool until guard evaluation is complete."""
+    tool_ids = dict.fromkeys(t for _, tools in scopes for t in tools)
     legs = {
         tid: _legs(tid, overrides, graph.tool_summary(tid) if typed else None) for tid in tool_ids
     }
-    chains: list[DangerousChain] = []
+    chains: list[tuple[DangerousChain, dict[str, str | None]]] = []
     by_agent: dict[str, dict[str, list[str]]] = {}
-    for agent, tools in tool_scopes(graph, tool_ids):
+    for agent, tools in scopes:
         by_leg = {leg: [t for t in tools if leg in legs[t]] for leg in LEGS}
         if agent is not None:
             by_agent[agent] = by_leg
@@ -191,29 +204,28 @@ def find_trifectas(
         evidence: dict[str, object] = dict(by_leg)
         if agent is not None:
             evidence["agent"] = agent
-        chains.append(
-            DangerousChain(
-                tools=members,
-                risk_level="critical",
-                vulnerability_type=VULNERABILITY_TYPE,
-                exploit_description=(
-                    "One agent reads private data, sees untrusted content and can send data "
-                    "out: a prompt injection in the untrusted content can make it send the "
-                    "private data to an attacker"
-                ),
-                remediation=_REMEDIATION,
-                graph_path=members,
-                chain_type="trifecta",
-                evidence=evidence,
-            )
+        chain = DangerousChain(
+            tools=members,
+            risk_level="critical",
+            vulnerability_type=VULNERABILITY_TYPE,
+            exploit_description=(
+                "One agent reads private data, sees untrusted content and can send data "
+                "out: a prompt injection in the untrusted content can make it send the "
+                "private data to an attacker"
+            ),
+            remediation=_REMEDIATION,
+            graph_path=members,
+            chain_type="trifecta",
+            evidence=evidence,
         )
+        chains.append((chain, dict.fromkeys(members, agent)))
     chains.extend(_delegated(graph, by_agent))
     return chains
 
 
 def _delegated(
     graph: AttackKnowledgeGraph, by_agent: dict[str, dict[str, list[str]]]
-) -> list[DangerousChain]:
+) -> list[tuple[DangerousChain, dict[str, str | None]]]:
     """One ``lethal_trifecta_delegated`` chain per agent that covers the legs only with the
     agents it reaches along ``DELEGATES_TO`` edges.
 
@@ -224,7 +236,7 @@ def _delegated(
     """
     g = graph.structure_view()
     full = {a for a, own in by_agent.items() if all(own.values())}
-    chains: list[DangerousChain] = []
+    chains: list[tuple[DangerousChain, dict[str, str | None]]] = []
     for agent in by_agent:
         reach, seen = [agent], {agent}
         for a in reach:
@@ -245,20 +257,19 @@ def _delegated(
         first = {leg: by_agent[holder[leg]][leg][0] for leg in LEGS}
         members = list(dict.fromkeys(first.values()))
         evidence: dict[str, object] = {leg: [tool] for leg, tool in first.items()}
-        chains.append(
-            DangerousChain(
-                tools=members,
-                risk_level="critical",
-                vulnerability_type=DELEGATED_TYPE,
-                exploit_description=(
-                    f"Agent {agent!r} and the agents it delegates to read private data, see "
-                    "untrusted content and can send data out: a prompt injection can move the "
-                    "private data to the egress tool through the delegation"
-                ),
-                remediation=_REMEDIATION + ", or stop the delegation that joins the legs",
-                graph_path=members,
-                chain_type="trifecta",
-                evidence=evidence | {"agent": agent, "agents": names},
-            )
+        chain = DangerousChain(
+            tools=members,
+            risk_level="critical",
+            vulnerability_type=DELEGATED_TYPE,
+            exploit_description=(
+                f"Agent {agent!r} and the agents it delegates to read private data, see "
+                "untrusted content and can send data out: a prompt injection can move the "
+                "private data to the egress tool through the delegation"
+            ),
+            remediation=_REMEDIATION + ", or stop the delegation that joins the legs",
+            graph_path=members,
+            chain_type="trifecta",
+            evidence=evidence | {"agent": agent, "agents": names},
         )
+        chains.append((chain, {first[leg]: holder[leg] for leg in LEGS}))
     return chains

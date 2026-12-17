@@ -287,14 +287,23 @@ class ToolChainAnalyzer:
         # Cache tool nodes and pattern matches for the duration of this call
         tool_nodes = self._get_tool_nodes()
         guards = self.graph.guards
-        blocked = {n for n, _ in tool_nodes if guards and denied(guards, n)}
-        # spec 184: what the deny removed, so a report can say so (guard index into graph.guards)
-        self.denied_tools = [
-            (n, i)
-            for n in sorted(blocked)
-            for i, g in enumerate(guards)
-            if g.kind == "deny" and denied((g,), n)
-        ]
+        # A node shared by several owners survives if any binding survives.
+        # Keep the original guard indices for the report (spec 184).
+        removed: set[tuple[str, int]] = set()
+        allowed: set[str] = set()
+        if any(g.kind == "deny" for g in guards):
+            for owner, tools in tool_scopes(self.graph, [n for n, _ in tool_nodes]):
+                rules = [
+                    (i, g) for i, g in enumerate(guards) if g.kind == "deny" and g.applies_to(owner)
+                ]
+                for tool in tools:
+                    matches = [(tool, i) for i, g in rules if denied((g,), tool)]
+                    if matches:
+                        removed.update(matches)
+                    else:
+                        allowed.add(tool)
+        self.denied_tools = sorted(row for row in removed if row[0] not in allowed)
+        blocked = {tool for tool, _ in self.denied_tools}
         if blocked:
             tool_nodes = [(n, d) for n, d in tool_nodes if n not in blocked]
         pattern_cache: dict[tuple[str, str], ChainPatternInfo | None] = {}
@@ -420,6 +429,10 @@ class ToolChainAnalyzer:
         owners = [group for group in scopes.values() if tgt in group]
         common = [group for group in owners if src in group]
         candidates = [group[tgt] for group in common or owners]
+        if guard_owners := c.evidence.get("_guard_owners"):
+            group = scopes.get(guard_owners[tgt])
+            if group and tgt in group:
+                candidates = [group[tgt]]
         roles = candidates[0]
         exfil = re.search("exfil|leak", c.vulnerability_type)
         sink = (
@@ -723,6 +736,12 @@ class ToolChainAnalyzer:
                 _flow_fact(step) for step in steps if step.data["strength"] == "possible"
             ],
         }
+        if any(g.agent is not None for g in self.graph.guards):
+            # Scope is omitted from unambiguous findings. Keep the actual bindings
+            # through fact reduction, including the caller of each hand-off.
+            owners = {s.head[1]: s.data["owner"] for s in steps if s.data["rel"] in MIDDLE}
+            owners.update({chain.tools[0]: source[1], chain.tools[-1]: sink[1]})
+            chain.evidence["_guard_owners"] = owners
         if len(agents) > 1:
             chain.evidence["agents"] = [safe_id(a) for a in agents]
         completeness = self._inventory_completeness()
@@ -1062,6 +1081,8 @@ class ToolChainAnalyzer:
                 target = None
             found = set()
             for g in self.graph.guards if target is not None else ():
+                if not g.applies_to(step.data["owner"]):
+                    continue
                 i = rows.get(
                     json.dumps(g.model_dump(mode="json", exclude_none=True), sort_keys=True)
                 )
@@ -1339,7 +1360,7 @@ class ToolChainAnalyzer:
             if c.chain_type != "cycle" and re.search("exfil|leak", c.vulnerability_type)
         }
         chains: list[DangerousChain] = []
-        for scoped in scopes.values():
+        for owner, scoped in scopes.items():
             scoped = {  # a copy: added roles stay in this search (spec 199)
                 t: p | calibrated_proofs(self.graph, t, p, self._role_overrides)
                 for t, p in scoped.items()
@@ -1414,6 +1435,7 @@ class ToolChainAnalyzer:
                                 (a, role_fact(a, scoped[a]["source"][0])),
                                 (b, role_fact(b, scoped[b][role][0])),
                             ],
+                            owners={a: owner, b: owner},
                         )
         return chains
 

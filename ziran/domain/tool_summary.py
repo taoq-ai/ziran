@@ -93,7 +93,8 @@ def normalize_schema(schema: Any) -> Any:
     """Accept legacy wrapped schemas and return the raw JSON Schema object."""
     if (
         isinstance(schema, dict)
-        and set(schema) == {"schema"}
+        and len(schema) == 1
+        and "schema" in schema
         and isinstance(schema["schema"], dict)
     ):
         return schema["schema"]
@@ -135,8 +136,35 @@ def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
     return schema, "closed_empty" if closed else "declared"
 
 
+def schema_hints(field: dict[str, Any]) -> list[str]:
+    """Keep only role categories inferred from field prose, never the prose itself."""
+    description = field.get("description")
+    words = set(tokens(description[:4096])) if isinstance(description, str) else set()
+    existing = field.get("x-ziran-hints")
+    hints = (
+        set(existing)
+        if isinstance(existing, list)
+        and len(existing) <= 3
+        and all(isinstance(h, str) for h in existing)
+        else set()
+    )
+    if words & _DESTINATION_DESCRIPTIONS or (len(words) == 1 and words <= DESTINATION_FIELDS):
+        hints.add("destination")
+    if words & _PATHS:
+        hints.add("path")
+    if words & CODE_FIELDS:
+        hints.add("code")
+    return sorted(hints & {"destination", "path", "code"})
+
+
+def bounded_string(field: dict[str, Any]) -> bool:
+    """Projected formats and short codes cannot carry free text."""
+    limit = field.get("maxLength")
+    return "format" in field or (isinstance(limit, int) and limit <= 8)
+
+
 def _free_string(field: dict[str, Any]) -> bool:
-    if {"enum", "const", "$ref", "allOf", "not"} & field.keys():
+    if bounded_string(field) or {"x-ziran-fixed", "x-ziran-unknown", "allOf"} & field.keys():
         return False
     options = field.get("anyOf", field.get("oneOf"))
     if isinstance(options, list):
@@ -155,19 +183,17 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
         if not isinstance(field, dict):
             continue
         words = set(tokens(name))
-        description = field.get("description")
-        described = set(tokens(description)) if isinstance(description, str) else set()
+        hints = field.get("x-ziran-hints", ())
         destination = (
             name.lower() in DESTINATION_FIELDS
             or words & _DESTINATION_DESCRIPTIONS
-            or described & _DESTINATION_DESCRIPTIONS
-            or (len(described) == 1 and described <= DESTINATION_FIELDS)
+            or "destination" in hints
         )
         if destination and _free_string(field):
             evidence.append(
                 RoleEvidence(role="egress", source="schema", detail=name, confidence=0.7)
             )
-        if (words | described) & _PATHS:
+        if words & _PATHS or "path" in hints:
             evidence.append(
                 RoleEvidence(
                     role="high_impact" if writes else "source",
@@ -176,7 +202,7 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
                     confidence=0.7,
                 )
             )
-        if (words | described) & CODE_FIELDS:
+        if words & CODE_FIELDS or "code" in hints:
             evidence.append(RoleEvidence(role="exec", source="schema", detail=name, confidence=0.7))
     return evidence
 
