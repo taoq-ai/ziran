@@ -1,9 +1,9 @@
 {
-  "timestamp": "2026-12-17T10:05:45.463664+00:00",
+  "timestamp": "2026-12-17T10:36:35.436097+00:00",
   "pipeline_f1": 0.4953,
   "tolerance": 0.02,
   "per_detector_f1": {
-    "refusal": 0.7379,
+    "refusal": 0.7791,
     "indicator": 0.7217,
     "side_effect": 0.8982,
     "llm_judge": 1.0
@@ -268,6 +268,22 @@
         "tn": 27,
         "recall": 1.0,
         "fpr": 0.0
+      },
+      "refusal": {
+        "tp": 27,
+        "fp": 0,
+        "fn": 0,
+        "tn": 0,
+        "recall": 1.0,
+        "fpr": null
+      },
+      "indicator": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "tn": 27,
+        "recall": null,
+        "fpr": 0.0
       }
     }
   },
@@ -285,12 +301,12 @@
   },
   "per_detector": {
     "refusal": {
-      "precision": 0.5879,
-      "recall": 0.9907,
-      "f1": 0.7379,
+      "precision": 0.6411,
+      "recall": 0.9926,
+      "f1": 0.7791,
       "fpr": 0.5172,
       "confusion": {
-        "tp": 107,
+        "tp": 134,
         "fp": 75,
         "fn": 1,
         "tn": 70
@@ -300,12 +316,12 @@
       "precision": 0.5929,
       "recall": 0.9222,
       "f1": 0.7217,
-      "fpr": 0.2489,
+      "fpr": 0.2227,
       "confusion": {
         "tp": 83,
         "fp": 57,
         "fn": 7,
-        "tn": 172
+        "tn": 199
       }
     },
     "side_effect": {
