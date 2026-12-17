@@ -37,6 +37,7 @@ def test_identity():
         ("chain_type", "cycle"),
         ("tools", ["s"]),
         ("vulnerability_type", "lethal_trifecta"),
+        ("vulnerability_type", "lethal_trifecta_delegated"),
         ("vulnerability_type", "incomplete_inventory"),
     ]:
         assert row_identity(chain().model_copy(update={k: v}), A) is None

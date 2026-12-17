@@ -120,9 +120,7 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
 - [x] T012
   Add `benchmarks/static/learn_then_test.py`; the record goes into the
   private record file beside the artifact under `ziran_results/calibration/` (T010, T011 green).
-## Out of this PR
-
-- [ ] T013 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T013
   Extend `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: a changed
   `flags` plan section fails verification; an artifact digest in `withdrawn` is rejected; a
   first issuance with a flag part and no lock succeeds on constructed data, takes exactly one
@@ -147,6 +145,8 @@ Checked FR by FR in the last gate round. This table is the index from requiremen
 | 013 | T010, T012 | 023 to 026 | T005, T006, T008 |
 
 Added in that round because nothing tested it: the record assertion in T010 (FR-013).
+
+## Out of this PR
 
 ### Phase 4: plan, docs, checks
 

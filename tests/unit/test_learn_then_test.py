@@ -259,3 +259,111 @@ def test_exposure(tmp_path):
     assert ledger.issue(**kw).reserve_read["flags"] == ("reserve",)
     kw.update(pre_look_digest="last", digest="last")
     assert ledger.issue(**kw).flags[name].status == "untested"
+
+
+def freeze_systems(root, monkeypatch):
+    import json
+
+    from benchmarks.static import check_lock
+    from benchmarks.static.linkage import Origin, canonical, sha
+    from benchmarks.static.splits import digest, draw, files
+    from tests.unit.test_role_fit import panel
+
+    graph = json.loads((root / "linkage.json").read_bytes())
+    frame = {k: Origin(**v) for k, v in graph["frame"].items()}
+    wanted = {"cal_flags": 22, "test": 2, "reserve": 1}
+    selected = {}
+    for i in range(300):
+        key = str(i)
+        split = draw({key: Origin()}, 200, salt=2).splits[key]
+        if wanted[split]:
+            selected[key] = split
+            frame[key] = Origin()
+            wanted[split] -= 1
+    assert not any(wanted.values())
+    frozen = draw(frame, 200, salt=2)
+    graph.update(
+        frame={k: v.model_dump() for k, v in frame.items()},
+        components=frozen.components,
+        splits=frozen.splits,
+        item_hashes={},
+        item_inputs_sha256={},
+    )
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    items = systems(300)
+    for k, split in selected.items():
+        raw = items[k].model_dump(mode="json")
+        raw.update(
+            provenance=panel().provenance.model_dump(mode="json"),
+            sampling=panel().sampling.model_dump(),
+        )
+        raw["labels"]["label_source"] = "human"
+        if split == "test":
+            raw["labels"]["flows"] = []
+        path = root / "items" / split / (k + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(raw))
+        if split != "cal_flags":
+            bare = root / "item_inputs" / split / path.name
+            bare.parent.mkdir(parents=True, exist_ok=True)
+            bare.write_text(json.dumps({f: raw[f] for f in ("id", "family", "replay")}))
+    for split in wanted:
+        paths = files(root, split)
+        manifest["counts"][split] = len(paths)
+        manifest["digests"][split] = digest(root, split)
+        graph["item_hashes"][split] = {
+            p.relative_to(root).as_posix(): sha(p.read_bytes())
+            for p in paths
+            if p.parent.parent.name == "items"
+        }
+        hashes = [
+            sha(p.read_bytes()) for p in sorted((root / "item_inputs" / split).glob("*.json"))
+        ]
+        graph["item_inputs_sha256"][split] = sha(canonical(hashes).encode())
+    (root / "linkage.json").write_text(json.dumps(graph))
+    manifest["linkage_sha256"] = sha((root / "linkage.json").read_bytes())
+    for directory in (root, check_lock.ROOT):
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+        (directory / "calibration_plan.json").write_text(
+            json.dumps(check_lock.plan(root) | {"flags": plan()})
+        )
+
+    def analyze(*args):
+        return [("a", ChainAnalysis([chain(facts=[dict(kind="role", confidence=1)])], [], []))]
+
+    monkeypatch.setattr(ltt, "run", analyze)
+
+
+def test_job_status():
+    from benchmarks.static.issue import release_status
+
+    c = FlagCalibration.model_validate(flags()).cells[0]
+    pending = c.model_copy(update={"confirmation": "pending"})
+    dropped = c.model_copy(update={"status": "withdrawn", "level": None, "confirmation": None})
+    assert release_status("inconclusive", [pending]) == "unconfirmed"
+    assert release_status("pass", [pending, dropped]) == "contradicted"
+    assert release_status("blocked", [dropped]) == "fail"
+    assert release_status("review", [dropped], stale=True) == "stale-calibration"
+    assert release_status("inconclusive", [c]) == "inconclusive"
+
+
+def test_failed_flag_retry_does_not_spend_reserve(tmp_path):
+    from benchmarks.static import ledger
+
+    kw = dict(
+        path=tmp_path / "ledger",
+        code_hash="c",
+        data_version="v",
+        typing_plan_sha256="typing",
+        flags_plan_sha256="flags",
+        components=("test",),
+        reserve=("reserve",),
+        cells=("cell",),
+        digest="rows",
+        pre_look_digest="old",
+    )
+    with pytest.raises(OSError):
+        ledger.issue(**kw, look=lambda keys: (tmp_path / "missing").read_bytes())
+    kw["pre_look_digest"] = "new"
+    with pytest.raises(ValueError, match="previous look failed"):
+        ledger.issue(**kw, look=lambda keys: pytest.fail("reopened labels"))

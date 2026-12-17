@@ -31,7 +31,8 @@ def row_identity(
         not policy
         or len(tools) < 2
         or chain.get("chain_type") == "cycle"
-        or chain.get("vulnerability_type") in ("incomplete_inventory", "lethal_trifecta")
+        or chain.get("vulnerability_type")
+        in ("incomplete_inventory", "lethal_trifecta", "lethal_trifecta_delegated")
     ):
         return None
     names = aliases or {}

@@ -358,3 +358,35 @@ def test_failed_reissue_preserves_verified_pair(
         assert file.read_bytes() != original
     result = check_lock.main(args)
     assert result == 0
+
+
+def test_flag_release(tmp_path, monkeypatch):
+    from benchmarks.static import learn_then_test as ltt
+    from tests.unit.test_learn_then_test import freeze_systems
+
+    data, path = release(tmp_path, monkeypatch)
+    freeze_systems(data, monkeypatch)
+    args = ["--release", "--artifact", str(path)]
+    artifact = issue.issue(data, path)
+    assert check_lock.main(args) == 0
+    [cell] = artifact.flags.cells
+    assert cell.status == "withdrawn"
+    history = path.parent / "ledger.jsonl"
+    [first] = read(history)
+    assert first.flags[ltt.key(cell)].status == "looked" and first.issued_digest == sha(
+        path.read_bytes()
+    )
+    assert first.pre_look_digest != first.issued_digest
+    assert json.loads(path.with_suffix(".record.json").read_bytes())["flags"]["fit"]
+    for folder in ("items", "panels"):
+        shutil.rmtree(data / folder / "test")
+    monkeypatch.setattr(check_lock, "code_hash", lambda kinds: "c" * 64)
+    assert issue.issue(data, path).flags == artifact.flags
+    assert read(history)[-1].flags[ltt.key(cell)].status == "carried"
+    monkeypatch.setattr(ltt, "test_digest", lambda *_: "changed")
+    assert issue.issue(data, path).flags.cells[0].confirmation == "pending"
+    assert read(history)[-1].reserve_read["flags"]
+    shutil.rmtree(data / "items/reserve")
+    monkeypatch.setattr(ltt, "test_digest", lambda *_: "again")
+    assert issue.issue(data, path).flags.cells[0].confirmation == "untested"
+    assert check_lock.main(args) == 0

@@ -52,10 +52,13 @@ def bound(artifact: CalibrationArtifact) -> dict[str, Any]:
     part = artifact.role_typing
     if not part or part.scorer.profile != "rules" or not artifact.code_hash:
         raise ValueError("Invalid role part")
+    plans = {"typing": part.plan_sha256}
+    if artifact.flags:
+        plans["flags"] = artifact.flags.plan_sha256
     return dict(
         data_version=artifact.data_version,
         manifest_sha256=artifact.manifest_sha256,
-        plans={"typing": part.plan_sha256},
+        plans=plans,
         profile=part.scorer.profile,
         code_hash=artifact.code_hash,
     )
@@ -97,6 +100,13 @@ def check(path: Path | None, release: bool, write: bool) -> int:
                 "table", {}
             ):
                 raise ValueError("Stale issuance inputs")
+            if flags := artifact.flags:
+                from .learn_then_test import register
+
+                expected = register(plan()["flags"])
+                inputs = {"cells": {"__all__": {"status", "level", "confirmation"}}}
+                if flags.model_dump(exclude=inputs) != expected.model_dump(exclude=inputs):
+                    raise ValueError("Flag registration differs from plan")
             if lock and lock["artifact_digest"] != digest:
                 withdrawn.append(lock["artifact_digest"])
             write_json(file, dict(**fields, artifact_digest=digest, withdrawn=withdrawn))

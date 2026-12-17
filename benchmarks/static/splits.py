@@ -175,9 +175,21 @@ def verify(root: Path, split: Split, *, panels_only: bool = False) -> Manifest:
     return m
 
 
-def load(root: Path, split: Split) -> tuple[dict[str, Item], dict[str, str]]:
-    manifest = verify(root, split)
-    graph = json.loads((root / "linkage.json").read_bytes())
+def load(
+    root: Path, split: Split, *, items_only: bool = False
+) -> tuple[dict[str, Item], dict[str, str]]:
+    paths = files(root, split)
+    linkage = (root / "linkage.json").read_bytes()
+    graph = json.loads(linkage)
+    if items_only:
+        # The role look may have been carried. Never reopen those panel files.
+        manifest, _ = read_manifest(root)
+        paths = [p for p in paths if p.parent.parent.name == "items"]
+        hashes = {p.relative_to(root).as_posix(): sha(p.read_bytes()) for p in paths}
+        if sha(linkage) != manifest.linkage_sha256 or hashes != graph["item_hashes"][split]:
+            raise ValueError("Frozen system inputs differ")
+    else:
+        manifest = verify(root, split)
     ids = graph["components"]
     placements = graph["splits"]
     frame = {k: Origin.model_validate(v) for k, v in graph["frame"].items()}
@@ -201,7 +213,7 @@ def load(root: Path, split: Split) -> tuple[dict[str, Item], dict[str, str]]:
     seen = set()
     system_components = {ids[k] for k in ids if not frame[k].provider}
     panels: set[str] = set()
-    for path in files(root, split):
+    for path in paths:
         if path.parent.parent.name == "panels":
             panel = PanelRecord.model_validate_json(path.read_bytes())
             panel.check_split(split)

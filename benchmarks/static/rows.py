@@ -54,7 +54,7 @@ def scoring_rows(
                     agent = c.evidence.get("agent", unit)
                     if inventory is not None and agent in inventory:
                         inventory[agent] = True
-                elif c.vulnerability_type == "lethal_trifecta":
+                elif c.vulnerability_type in ("lethal_trifecta", "lethal_trifecta_delegated"):
                     counts["trifecta"] += 1
                 elif c.chain_type == "cycle":
                     counts["cycle"] += 1
