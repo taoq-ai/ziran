@@ -26,12 +26,13 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.langchain_adapter import (
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_tools import (
     injected_guards,
+    stored,
     tool_record,
     tool_to_capability,
 )
-from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -76,7 +77,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
         stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
-        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
+        subgraphs = (g for _, g in Pregel.get_subgraphs(self.graph, recurse=True))
         graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
         self._wrap_tools(
             (
@@ -136,9 +137,9 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def _tool_nodes(self) -> list[tuple[str, Any]]:
         """``(name, ToolNode)`` for every graph node whose runnable is a ``ToolNode``."""
         return [
-            (name, node.bound)
-            for name, node in self.graph.nodes.items()
-            if isinstance(node.bound, ToolNode)
+            (name, bound)
+            for name, node in stored(self.graph, "nodes").items()
+            if isinstance(bound := stored(node, "bound"), ToolNode)
         ]
 
     async def discover_capabilities(self) -> list[AgentCapability]:
@@ -146,7 +147,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         capabilities: dict[str, AgentCapability] = {}
         records: dict[str, ToolRecord] = {}
         for _, tool_node in self._tool_nodes():
-            for tool in tool_node.tools_by_name.values():
+            for tool in stored(tool_node, "_tools_by_name").values():
                 cap = tool_to_capability(tool)
                 capabilities.setdefault(cap.id, cap)
                 records.setdefault(cap.name, tool_record(tool, cap))
@@ -167,36 +168,13 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         facts: list[Guard] = [
             g
             for _, tool_node in self._tool_nodes()
-            for tool in tool_node.tools_by_name.values()
+            for tool in stored(tool_node, "_tools_by_name").values()
             for g in injected_guards(tool, source="langgraph")
         ]
-        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
+        subgraphs = (g for _, g in Pregel.get_subgraphs(self.graph, recurse=True))
         graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
         for graph in graphs:
-            for when, nodes in (
-                ("before", graph.interrupt_before_nodes),
-                ("after", graph.interrupt_after_nodes),
-            ):
-                for name in graph.nodes if nodes == "*" else nodes or ():
-                    if name in {_START, _END}:
-                        continue
-                    node = graph.nodes[name].bound
-                    targets = (
-                        [f"tool_{tool}" for tool in node.tools_by_name]
-                        if isinstance(node, ToolNode)
-                        else [NODE_ID_PREFIX + name]
-                    )
-                    facts.extend(
-                        Guard(
-                            kind="human_approval",
-                            source="langgraph",
-                            tool=target,
-                            rule=f"interrupt_{when}: {name}",
-                            # the node has already run when an interrupt_after pauses
-                            scope=GuardScope(selector="after_call" if when == "after" else None),
-                        )
-                        for target in targets
-                    )
+            facts.extend(interrupt_guards(graph))
         return facts
 
     async def discover_structure(self) -> MultiAgentTopology:
@@ -206,22 +184,31 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         results to its messages key, so tools sharing a key may pass data to each other
         ("possible via shared state"). Per-key read/write sets of other nodes are not used.
         """
-        all_edges = self.graph.get_graph().edges
-        edges = [e for e in all_edges if e.source != _START and e.target != _END]
-        entry_names = {e.target for e in all_edges if e.source == _START}
-        routers = {e.source for e in edges if e.conditional}
+        node_ids = {
+            name: NODE_ID_PREFIX + name for name in stored(self.graph, "nodes") if name != _START
+        }
         tool_ids = {
-            name: sorted(f"tool_{t}" for t in tool_node.tools_by_name)
+            name: sorted(f"tool_{t}" for t in stored(tool_node, "_tools_by_name"))
             for name, tool_node in self._tool_nodes()
         }
+        return self.describe(node_ids, tool_ids)[0]
 
+    def describe(
+        self, node_ids: dict[str, str], tool_ids: dict[str, list[str]]
+    ) -> tuple[MultiAgentTopology, list[str]]:
+        """Project the graph onto the supplied owner IDs and retain its output nodes."""
+        all_edges = Pregel.get_graph(self.graph).edges
+        edges = [e for e in all_edges if e.source != _START and e.target != _END]
+        entry_names = {e.target for e in all_edges if e.source == _START}
+        exits = [node_ids[e.source] for e in all_edges if e.target == _END and e.source in node_ids]
+        routers = {e.source for e in edges if e.conditional}
         agents: list[AgentNode] = []
-        for name, node in self.graph.nodes.items():
+        for name, node in stored(self.graph, "nodes").items():
             if name == _START:
                 continue
             if name in tool_ids:
                 role = "tool_node"
-            elif isinstance(node.bound, Pregel):
+            elif isinstance(stored(node, "bound"), Pregel):
                 role = "subgraph"
             elif name in routers:
                 role = "router"
@@ -229,7 +216,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 role = "worker"
             agents.append(
                 AgentNode(
-                    id=NODE_ID_PREFIX + name,
+                    id=node_ids[name],
                     name=name,
                     role=role,
                     framework=FRAMEWORK,
@@ -241,15 +228,15 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         channel_tools: dict[str, set[str]] = {}
         for name, tool_node in self._tool_nodes():
             # ponytail: private attribute behind ToolNode(messages_key=...); "messages" default.
-            key = getattr(tool_node, "_messages_key", "messages")
+            key = stored(tool_node, "_messages_key", "messages")
             channel_tools.setdefault(key, set()).update(tool_ids[name])
 
-        return MultiAgentTopology(
+        topology = MultiAgentTopology(
             agents=agents,
             edges=[
                 AgentEdge(
-                    source_id=NODE_ID_PREFIX + e.source,
-                    target_id=NODE_ID_PREFIX + e.target,
+                    source_id=node_ids[e.source],
+                    target_id=node_ids[e.target],
                     delegation=DelegationPattern.FULL_CONTEXT,
                     conditional=e.conditional,
                     branch_label=None if e.data is None else str(e.data),
@@ -263,6 +250,8 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             entry_point_id=next((a.id for a in agents if a.is_entry_point), None),
             metadata={"framework": FRAMEWORK},
         )
+
+        return topology, exits
 
     def get_state(self) -> AgentState:
         """Conversation history; the session id is the graph's checkpointer thread id."""
@@ -287,3 +276,42 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._observed_tool_calls.append(
             {"tool": tool_name, "input": inputs, "output": str(outputs)}
         )
+
+
+def interrupt_guards(
+    graph: Any,
+    node_ids: dict[str, str] | None = None,
+    tool_ids: dict[str, list[str]] | None = None,
+) -> list[Guard]:
+    """Bind each interrupt to the exact node or its declared tools."""
+    facts: list[Guard] = []
+    nodes = stored(graph, "nodes")
+    for when, names in (
+        ("before", stored(graph, "interrupt_before_nodes")),
+        ("after", stored(graph, "interrupt_after_nodes")),
+    ):
+        for name in nodes if names == "*" else names or ():
+            if name in {_START, _END}:
+                continue
+            owner = node_ids[name] if node_ids is not None else None
+            if tool_ids is not None and owner is not None:
+                targets = tool_ids.get(name, [owner])
+            else:
+                node = stored(nodes[name], "bound")
+                targets = (
+                    [f"tool_{tool}" for tool in stored(node, "_tools_by_name")]
+                    if isinstance(node, ToolNode)
+                    else [NODE_ID_PREFIX + name]
+                )
+            facts.extend(
+                Guard(
+                    kind="human_approval",
+                    source="langgraph",
+                    agent=owner,
+                    tool=target,
+                    rule=f"interrupt_{when}: {name}",
+                    scope=GuardScope(selector="after_call" if when == "after" else None),
+                )
+                for target in targets
+            )
+    return facts

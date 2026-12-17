@@ -44,7 +44,14 @@ def guard_matches(
 ) -> bool:
     """With unknown scope, list the rule as evidence without proving a deny."""
     name, _, spec = tool_id.partition("(")
-    if not any(fnmatchcase(n, guard.tool) for n in _names(name)):
+    # Framework declarations identify literal nodes, including any glob characters.
+    exact_target = guard.source == "langgraph" or (
+        guard.source == "adapter" and guard.rule == "injected_argument"
+    )
+    if exact_target:
+        if guard.tool != tool_id:
+            return False
+    elif not any(fnmatchcase(n, guard.tool) for n in _names(name)):
         return False
     spec = spec.removesuffix(")")
     args = arguments or {}

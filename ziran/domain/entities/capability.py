@@ -56,6 +56,11 @@ class AgentCapability(BaseModel):
     """
 
     id: str = Field(description="Unique capability identifier")
+    declared_id: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Original capability ID when two owners require distinct graph IDs",
+    )
     name: str = Field(description="Human-readable capability name")
     type: CapabilityType
     description: str | None = None

@@ -322,12 +322,16 @@ def _add_handoffs(
             strength=strength,
             reason=reason,
         )
+        # A composed tool names the owner that actually produced its result.
+        result = via is not None and data.get("data_shared") == ["tool_result"]
+        rel = "return" if result else "handoff"
         _edge(
             view,
             ("ctx", a),
             ("ctx", b),
-            hop_key("handoff", a, b, str(n)),
-            "handoff",
+            hop_key(rel, a, b, str(n)),
+            rel,
+            terminal_result=result,
             owner=a,
             **attrs,
         )
@@ -499,6 +503,9 @@ def _reach(view: nx.MultiDiGraph, start: Node) -> dict[Node, tuple[Tier, list[_S
         while queue:
             ctx = queue.popleft()
             for step in _edges(view, ctx, MIDDLE):
+                # Passing input to a terminal step does not return that input to the caller.
+                if ctx != start and step.data.get("terminal_result"):
+                    continue
                 if step.head in steps or (
                     tier == "evidenced" and step.data["strength"] != "evidenced"
                 ):
