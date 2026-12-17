@@ -82,7 +82,6 @@ from ziran.application.knowledge_graph.trifecta import tool_legs, tool_scopes
 from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.entities.chain_flow import ANYONE, FlowLabel, LabelSeed, principals
-from ziran.domain.role_calibration import ROLES
 from ziran.domain.tool_classifier import classify_tool
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -1341,20 +1340,9 @@ class ToolChainAnalyzer:
         }
         chains: list[DangerousChain] = []
         for scoped in scopes.values():
-            # Added roles are possible facts for this search only; the shared scopes stay as is.
-            scoped = {
-                t: proofs
-                | calibrated_proofs(
-                    self.graph,
-                    t,
-                    proofs,
-                    removed=ROLES
-                    if t in self._role_overrides
-                    else ("egress",)
-                    if is_code(self.graph, t)
-                    else (),
-                )
-                for t, proofs in scoped.items()
+            scoped = {  # a copy: added roles stay in this search (spec 199)
+                t: p | calibrated_proofs(self.graph, t, p, self._role_overrides)
+                for t, p in scoped.items()
             }
             roles = {t: frozenset(r) for t, r in scoped.items()}
             origin = {

@@ -122,7 +122,7 @@ class AttackKnowledgeGraph:
         self._guards: tuple[Guard, ...] = ()
         # Spec 199: a calibration artifact and binding id -> role -> score. Only the typed search
         # reads them; no profile produces scores yet, and neither is exported in the state.
-        self.calibration: CalibrationArtifact | None = None
+        self.calibration: tuple[CalibrationArtifact, str] | None = None  # as load_artifact returns
         self.added_role_scores: Mapping[str, Mapping[str, float]] | None = None
         self.flows: tuple[Flow, ...] = ()  # rebuilt from the results by each result build
 

@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.guards import guard_matches, guard_reading
 from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
-from ziran.domain.role_calibration import added_roles
+from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
 from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
 from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping
+    from collections.abc import Iterable, Mapping
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 
@@ -150,18 +149,19 @@ def code_egress(
 
 
 def calibrated_proofs(
-    graph: AttackKnowledgeGraph, tool: str, final: Proofs, *, removed: Collection[str] = ()
+    graph: AttackKnowledgeGraph, tool: str, final: Proofs, overrides: Mapping[str, Any]
 ) -> Proofs:
     """Possible-strength proofs of roles a calibrated threshold adds (spec 199, FR-015, FR-016).
 
-    For the typed search only: the result never enters the scopes other logic reads.
+    For the typed search only: the result never enters the scopes other logic reads. An override
+    holds the whole role set and a code tool's egress is removed on purpose, so neither gains one.
     """
-    artifact = graph.calibration
-    part = artifact.role_typing if artifact else None
+    part = graph.calibration[0].role_typing if graph.calibration else None
     scores = (graph.added_role_scores or {}).get(tool)
-    if not (artifact and part and scores):
+    if not (graph.calibration and part and scores):
         return {}
-    digest = sha256(artifact.model_dump_json().encode()).hexdigest()
+    removed = ROLES if tool in overrides else ("egress",) if is_code(graph, tool) else ()
+    digest = graph.calibration[1].removeprefix("sha256:")[:12]
     return {
         role: (RoleEvidence(role=role, source="calibrated", detail=digest, confidence=score),)
         for role, score in added_roles(final, scores, part.roles, removed).items()
