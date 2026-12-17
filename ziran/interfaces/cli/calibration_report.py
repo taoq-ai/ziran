@@ -72,3 +72,11 @@ def lines(info: CalibrationBlock | None) -> list[str]:
         )
     result.append("A report with no flagged chain says nothing about missed chains.")
     return result
+
+
+def flag_label(evidence: object) -> str:
+    """Only a recorded decision can distinguish an unflagged row from an uncovered one."""
+    match evidence:
+        case {"flag": {"flagged": bool() as flagged, "level": level}} if type(level) is int:
+            return f" {'Flagged' if flagged else 'Unflagged'} (level {level})"
+    return ""

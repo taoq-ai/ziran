@@ -42,6 +42,7 @@ from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_log
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli._text import term
+from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
     attacker_budget_rows,
@@ -49,6 +50,7 @@ from ziran.interfaces.cli.reports import (
     corroboration_label,
     estimate_label,
     goal_summary,
+    possible_lines,
     prior_label,
     prior_note,
     stage_sections,
@@ -2192,18 +2194,14 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
         findings_table.add_row(
             f.check_id,
             f"[{sev_style}]{f.severity}[/{sev_style}]",
-            term(message),
+            term(message) + flag_label(f.evidence),
             term(loc),
         )
 
     console.print(findings_table)
-    from ziran.interfaces.cli.reports import possible_lines
 
     for line in possible_lines(
-        [
-            dict(tools=f.tools, risk_level=f.severity, vulnerability_type=f.vulnerability_type)
-            for f in report.possible_findings
-        ],
+        [vars(f) | {"risk_level": f.severity} for f in report.possible_findings],
         tier=tier,
     ):
         console.print(term(line))
@@ -3073,7 +3071,7 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                 f"[{risk_style}]{term(risk)}[/{risk_style}]",
                 term(chain.get("vulnerability_type", "")),
                 term(" → ".join(chain.get("tools", []))),
-                term(chain.get("exploit_description", "")[:50]),
+                term(chain.get("exploit_description", "")[:50]) + flag_label(chain.get("evidence")),
                 *(
                     [
                         attempt["status"] if attempt else "-",
@@ -3095,7 +3093,6 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         console.print()
 
     from ziran.interfaces.cli.chain_paths import flow_path_lines
-    from ziran.interfaces.cli.reports import possible_lines
 
     for line in possible_lines(result.possible_tool_chains, tier=tier):
         console.print(term(line))

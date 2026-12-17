@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
+from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -348,16 +349,14 @@ def possible_lines(
     rows: list[dict[str, Any]], *, tier: str = "evidenced", limit: int = 10
 ) -> list[str]:
     """Shared display order and bound, with escaping left to each renderer."""
-    from ziran.application.knowledge_graph.chain_evidence import safe_id
-
     if not rows:
         return []
     title = "Possible chains" if tier == "all" else "Possible chains (not counted by the gate)"
     lines = [f"{title} ({len(rows)})"]
-    for row in sorted(rows, key=lambda c: c.get("vulnerability_type") != "incomplete_inventory")[
-        :limit
-    ]:
+    ordered = sorted(rows, key=lambda c: c.get("vulnerability_type") != "incomplete_inventory")
+    for row in ordered[:limit]:
         names = " → ".join(safe_id(t) for t in row.get("tools", []))
+        names += calibration_report.flag_label(row.get("evidence"))
         lines.append(f"{row.get('risk_level', '')} {row.get('vulnerability_type', '')} {names}")
     if len(rows) > limit:
         lines.append(f"{len(rows) - limit} omitted")
@@ -952,6 +951,7 @@ class ReportGenerator:
                 vtype = chain.get("vulnerability_type", "unknown")
                 tools = _md_code(" → ".join(chain.get("tools", [])))
                 desc = _md_text(chain.get("exploit_description", ""))
+                desc += calibration_report.flag_label(chain.get("evidence"))
                 risk_icon = {
                     "critical": "🔴",
                     "high": "🟠",
