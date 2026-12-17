@@ -42,7 +42,9 @@ def test_public_fields_only(tmp_path, status):
     assert info.flags.tiers["possible"].model_dump() == {"status": "unsupported_population"}
 
 
-def test_sparse_release_never_logs_replay_or_opens_system_labels(tmp_path, monkeypatch, capsys):
+def test_sparse_release_never_logs_replay_or_opens_system_labels(
+    tmp_path, monkeypatch, capsys, caplog
+):
     import logging
     import shutil
     import sys
@@ -70,4 +72,4 @@ def test_sparse_release_never_logs_replay_or_opens_system_labels(tmp_path, monke
     assert cell.status == "insufficient_support" and cell.level is None
     assert not ledger.read(path.parent / "ledger.jsonl")[0].flags
     captured = capsys.readouterr()
-    assert "PRIVATE_REPLAY" not in captured.out + captured.err
+    assert "PRIVATE_REPLAY" not in captured.out + captured.err + caplog.text
