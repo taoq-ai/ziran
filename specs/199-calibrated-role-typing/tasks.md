@@ -90,6 +90,16 @@ data.
   `ziran/interfaces/cli/calibration_report.py`; wire them in `ziran/interfaces/cli/main.py`,
   `ziran/interfaces/cli/reports.py` and `ziran/application/cicd/sarif.py` (T008, T009 green).
 
+### Phase 3: calibrated facts (US2)
+
+- [x] T012 (fact tests)
+  Extend `tests/unit/test_chain_tiers.py` to check that a supplied calibrated role stays
+  possible with reason `calibrated_role`, retains its detail and confidence, gets the
+  `declare_role` hint and yields to an evidenced proof.
+- [x] T013 (fact model)
+  Accept `calibrated` in `ziran/domain/tool_summary.py` and
+  `ziran/domain/entities/chain_fact.py` and assign the demotion reason in `_reason`.
+
 ### Phase 4: fit, release check, queue (US1, US3, US4)
 
 - [x] T014
@@ -186,9 +196,8 @@ data.
   inclusive thresholds.
 - [ ] T011b (built by plan item ZIRAN-ROLE-CALIBRATION)
   Wire injected scores and the artifact into the graph for phase 3.
-- [ ] T012 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Extend `tests/unit/test_chain_tiers.py`: a fact with source `calibrated` is possible
-  with reason `calibrated_role`; with `graph.added_role_scores` injected and typed mode on, a
+- [ ] T012 (search tests)
+  Extend `tests/unit/test_chain_tiers.py`: with `graph.added_role_scores` injected and typed mode on, a
   tool whose score adds `egress` yields a possible typed chain carrying that fact and the
   `declare_role` hint; an evidenced witness of the same chain wins; a role removed by an
   override or by the code-tool rule is not added; in default mode the injected scores change
@@ -196,9 +205,8 @@ data.
   identical with and without the injection; a tool made both source and sink chains with others
   and not with itself; endpoint caps and the grouped inventory row behave as before
   (`tests/unit/test_flow_perf.py` fixtures).
-- [ ] T013 (built by plan item ZIRAN-ROLE-CALIBRATION)
-  Add `"calibrated"` in `ziran/domain/tool_summary.py` and
-  `ziran/domain/entities/chain_fact.py`; add `calibrated_proofs` in
+- [ ] T013 (search integration)
+  Add `calibrated_proofs` in
   `ziran/application/knowledge_graph/chain_evidence.py`; read it in
   `chain_analyzer.py:_find_typed_chains` (T012 green; T008 still green).
 
@@ -216,7 +224,7 @@ The unchecked tasks cover the deferred search change and private issuance.
 
 | FR | Tasks | FR | Tasks |
 |---|---|---|---|
-| 001 | T014, T017 | 015 to 018 (deferred) | T004b, T006b, T011b, T012, T013 |
+| 001 | T014, T017 | 015 to 018 (017 fact handling complete, search deferred) | T004b, T006b, T011b, T012, T013 |
 | 002, 003 | T004, T006 | 019 | T002, T006, T011 |
 | 004 | T007, T009 | 020 | T007, T010 |
 | 005, 006 | T014, T017 | 021 | T009, T011 |

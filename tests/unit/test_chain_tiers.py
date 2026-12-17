@@ -7,11 +7,13 @@ from ziran.application.knowledge_graph.chain_evidence import (
     promote_by,
     reduce_facts,
     resolve_roles,
+    role_fact,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.guards import GUARD_EFFECT, denied, guard_reading
 from ziran.domain.entities.chain_fact import ChainFact, fact_strength
 from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
+from ziran.domain.tool_summary import RoleEvidence
 
 pytestmark = pytest.mark.unit
 
@@ -43,6 +45,7 @@ def fact(**kw):
 @pytest.mark.parametrize(
     ("fields", "reason"),
     [
+        ({"source": "calibrated"}, "calibrated_role"),
         ({"source": "fallback"}, "fallback_role"),
         ({"source": "unknown"}, "unknown_role"),
         ({"source": "unknown", "detail": "runtime_arguments"}, "runtime_arguments"),
@@ -58,6 +61,16 @@ def test_strength(fields, reason):
     f = fact(**fields)
     assert f.reason == reason
     assert f.strength == fact_strength(f) == ("possible" if reason else "evidenced")
+
+
+def test_calibrated_role_is_possible_until_evidenced() -> None:
+    record = RoleEvidence(role="egress", source="calibrated", detail="a" * 64, confidence=1.0)
+    supplied = role_fact("x", record)
+    assert supplied.detail == record.detail
+    assert supplied.confidence == record.confidence
+    assert reduce_facts([[supplied]]) == ("possible", [supplied])
+    assert promote_by([supplied])[0]["action"] == "declare_role"
+    assert reduce_facts([[supplied, fact()]]) == ("evidenced", [fact()])
 
 
 def test_guards():
