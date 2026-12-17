@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
+from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
+_MCP_TOOL = re.compile(r"mcp__[\w-]+(?:__[\w*-]+)?")
 
 
 def _mapping(node: Node | None) -> dict[str, Node]:
@@ -256,6 +258,13 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
+def _tool_name(rule: str) -> str:
+    """The tool name of an allow rule when it has the shape of one, else ``*``."""
+    match = _PERMISSION.fullmatch(rule)
+    name = match[1] if match else ""
+    return name if name in CLAUDE_CODE_BUILTIN_TOOLS or _MCP_TOOL.fullmatch(name) else "*"
+
+
 def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
     plugin_root = claude_code_plugin_root(scan)
     files = []
@@ -277,16 +286,16 @@ def extract_claude_code_parent_tools(
 ) -> list[str] | None:
     """The tool names of ``permissions.allow`` in the settings: the parent session's tools (#663).
 
-    A rule's selector stays in the settings: a scoped rule counts as its whole tool, and a
-    rule that is not a tool name with an optional selector is skipped.
+    A rule's selector stays in the settings: a scoped rule counts as its whole tool. An entry
+    that is not a known tool name (with an optional selector) is never echoed: it is the
+    unknown tool ``*``, which leaves the session's set unknown.
 
     None when no settings file lists any, so the parent's tool set is unknown.
     """
     allowed = [
-        match[1]
+        _tool_name(_string(node))
         for path in _settings_files(scan, user_settings)
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
-        if (match := _PERMISSION.fullmatch(_string(node)))
     ]
     return list(dict.fromkeys(allowed)) or None
 

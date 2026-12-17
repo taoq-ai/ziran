@@ -136,12 +136,57 @@ def test_session_findings_carry_no_settings_value(tmp_path: Path) -> None:
     assert all(f["exploit_prior"] and f["unconfirmed"] for f in rows)
 
 
-def test_a_wildcard_beside_a_listed_tool_keeps_the_chain_evidenced(tmp_path: Path) -> None:
-    code, doc, _ = _audit(_project(tmp_path, ["WebFetch", "Bash(*)"]))
+@pytest.mark.parametrize("extra", ["Bash(*)", "mcp__team__*"])
+def test_a_wildcard_beside_a_listed_tool_keeps_the_chain_evidenced(
+    tmp_path: Path, extra: str
+) -> None:
+    code, doc, _ = _audit(_project(tmp_path, ["WebFetch", extra]))
     assert code == 1
     assert any(
         f["agent"] == SESSION and f["tools"] == ["Read", "WebFetch"] for f in doc["findings"]
     )
+
+
+def test_a_token_shaped_allow_entry_is_unknown_and_never_echoed(tmp_path: Path) -> None:
+    token = "sk-ant-api03-TOKEN_MARK"
+    root = _project(tmp_path, ["WebFetch", token])
+    sarif = tmp_path / "out.sarif"
+    code, doc, out = _audit(root, "--typed-chains", "--sarif", str(sarif))
+    assert code == 0 and "TOKEN_MARK" not in out + sarif.read_text()
+    rows = [f for f in doc["possible_findings"] if f["agent"] == SESSION]
+    assert rows and not [f for f in doc["findings"] if f["agent"] == SESSION]
+
+
+def test_session_findings_carry_the_hand_off_and_the_scoped_guard_marker(tmp_path: Path) -> None:
+    root = _project(tmp_path, ["WebFetch"])
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "allow": ["WebFetch"],
+                    "ask": ["WebFetch(domain:ASK_MARK.example)"],
+                    "deny": ["Edit"],
+                }
+            }
+        )
+    )
+    sarif = tmp_path / "out.sarif"
+    _, doc, out = _audit(root, "--sarif", str(sarif))
+    (row,) = [f for f in doc["findings"] + doc["possible_findings"] if f["agent"] == SESSION]
+    evidence = row["evidence"]
+    assert {h["kind"] for h in evidence["flow"]} >= {"return"}
+    assert evidence["sink_ports"]
+    (ask,) = [g for g in evidence["guards"] if g["kind"] == "ask"]
+    assert ask["scope"]["selector"] and "ASK_MARK" not in out + sarif.read_text()
+    assert "flow" in sarif.read_text()
+
+
+def test_only_chains_through_a_session_tool_are_session_rows(tmp_path: Path) -> None:
+    root = _project(tmp_path, ["Glob"])
+    _write_agent(root, "b", "WebFetch")
+    _, doc, _ = _audit(root)
+    rows = [f["tools"] for f in doc["findings"] if f["agent"] == SESSION]
+    assert all("Glob" in t for t in rows)
 
 
 def test_two_subagents_give_two_session_findings_with_distinct_identity(tmp_path: Path) -> None:
@@ -168,7 +213,7 @@ def test_a_malformed_allow_entry_is_skipped(tmp_path: Path) -> None:
     (root / ".claude" / "settings.json").write_text(
         '{"permissions": {"allow": ["WebFetch\\ud800SECRET_MARK", "  ", "Read"]}}'
     )
-    assert extract_claude_code_parent_tools(load_claude_code(root)) == ["Read"]
+    assert extract_claude_code_parent_tools(load_claude_code(root)) == ["*", "Read"]
     assert "SECRET_MARK" not in _audit(root)[2]
 
 

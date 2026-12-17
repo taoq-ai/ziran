@@ -123,6 +123,8 @@ _SESSION_EVIDENCE_KEYS = frozenset(
         "scope",
         "chain_key",
         "inventory",
+        "flow",
+        "sink_ports",
     }
 )
 _REC_CC001_SESSION = (
@@ -310,9 +312,10 @@ def session_chains(
     inventory (spec 180), so its chains are possible. Chains between two subagents through the
     session are not reported: only those that use a session tool or its unknown remainder.
     """
+    unlisted = not parent_tools or "*" in parent_tools  # "*": an entry that named no tool
     parent = ClaudeCodeAgent(
         name=SESSION,
-        tools=list(parent_tools) if parent_tools else None,
+        tools=None if unlisted else list(parent_tools or ()),
         file=scan.root,
         body_line=1,
     )
@@ -350,7 +353,7 @@ def session_chains(
         if (ends := c.evidence.get("scope", "|").split("|"))[0] != ends[1]
         and quote(SESSION, safe="") in ends
     ]
-    if not parent_tools:  # spec 180: an unknown inventory leaves the tier
+    if unlisted:  # spec 180: an unknown inventory leaves the tier
         unknown = ChainFact(
             kind="inventory",
             subject=SESSION,
@@ -369,10 +372,11 @@ def session_chains(
 
 def _public_guard(guard: Guard) -> Guard:
     """The guard's kind and provenance only: the settings' scope and rule text stay private."""
+    scoped = guard.scope != GuardScope()  # a selector marks it: not a whole-tool rule
     return guard.model_copy(
         update={
             "tool": guard.tool.split("(", 1)[0],
-            "scope": GuardScope(),
+            "scope": GuardScope(selector="scoped") if scoped else GuardScope(),
             "rule": None,
             "tool_id_arg": None,
         }

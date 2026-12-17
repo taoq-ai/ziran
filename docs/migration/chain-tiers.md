@@ -124,8 +124,9 @@ built-ins and every chain through it is in the possible tier, so the default
 `--tier evidenced` output and exit code do not change for a project without an
 allow list. Under `--tier all` these chains appear. A project that lists
 allowed tools can gain evidenced chains. A scoped rule such as `Bash(npm test:*)`
-counts as its whole tool, and no finding carries a rule's selector or any other
-settings value. An agent file named `<session>` is rejected with a parse issue. A `deny` of `Agent` in the settings
+counts as its whole tool, and no session finding carries a rule's selector or any other
+settings value (a scoped guard shows `scope.selector: scoped`). An allow entry that
+is not a known tool name leaves the session's set unknown. An agent file named `<session>` is rejected with a parse issue. A `deny` of `Agent` in the settings
 removes the hand-off. Per-agent findings, SA007 and baselines are unchanged. A baseline holds no
 session chain, so `--baseline` does not gate the `<session>` rows.
 
