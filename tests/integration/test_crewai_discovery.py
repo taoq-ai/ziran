@@ -340,3 +340,41 @@ async def test_invalid_schema_preserves_other_facts(kind: str) -> None:
     assert all("hidden" not in o.model_dump_json() for o in [*caps, *adapter.tool_inventories])
     topology = await adapter.discover_structure()
     assert topology and len(topology.edges) == 1
+
+
+@pytest.mark.parametrize("source", ["signature", "model"])
+async def test_literal_endpoints_stay_private(source: str) -> None:
+    from typing import Literal
+
+    from crewai.a2a.config import A2AClientConfig
+    from crewai.tools import BaseTool
+    from pydantic import BaseModel
+
+    client = A2AClientConfig(endpoint="https://user:pw-marker@private.example/a?token=query-marker")
+    backup = "https://backup.example/b?token=backup-marker"
+
+    class Lookup(BaseTool):
+        def _run(self, endpoint: Literal[client.endpoint, backup] = client.endpoint) -> str:
+            raise AssertionError("discovery ran a tool")
+
+    class Request(BaseModel):
+        endpoint: Literal[client.endpoint] = client.endpoint
+
+    lookup = Lookup(name="lookup", description="Search")
+    if source == "model":
+        lookup.args_schema = Request
+    crew = _crew("first")
+    crew.agents[0].a2a = client
+    crew.tasks[0].tools = [lookup]
+    crew.tasks[0].human_input = True
+    adapter = CrewAIAdapter(crew)
+    topology = await adapter.discover_structure()
+    assert topology
+    capabilities = await adapter.discover_capabilities()
+    [cap] = [c for c in capabilities if c.name == "lookup"]
+    field = cap.parameters["properties"]["endpoint"]
+    assert field["type"] == "string" and {"const", "enum"} & field.keys()
+    assert cap.parameters == adapter.tool_inventories[0].records["lookup"].input_schema
+    for output in [topology, *capabilities, *adapter.tool_inventories, *adapter.discover_guards()]:
+        serialized = output.model_dump_json()
+        assert "-marker" not in serialized and ".example" not in serialized
