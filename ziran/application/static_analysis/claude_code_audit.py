@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from ziran.application.agent_scanner.exploit_prior import PriorArtifact
+    from ziran.application.calibration.artifact import Annotation
     from ziran.domain.entities.capability import DangerousChain, ReplayOutcome
 
 _REC_CC000 = "Fix the agent file so Claude Code and ZIRAN can parse it."
@@ -287,6 +288,7 @@ def _audit_agent(
                 if k
                 in {
                     "facts",
+                    "flag",
                     "promote_by",
                     "guards",
                     "reason_code",
@@ -420,6 +422,7 @@ def audit_claude_code(
     scan: ClaudeCodeScan,
     config: StaticAnalysisConfig | None = None,
     *,
+    annotation: Annotation | None = None,
     typed: bool = False,
     trifecta_roles: Mapping[str, Iterable[str]] | None = None,
     guards: Iterable[Guard] = (),
@@ -501,7 +504,7 @@ def audit_claude_code(
                     )
                 )
         findings += [dataclasses.replace(f, agent=skill.name, atlas=_SKILL_ATLAS) for f in rows]
-    return AnalysisReport(
+    report = AnalysisReport(
         files_analyzed=scan.files_analyzed + analyzed,
         findings=[f for f in findings if f.tier == "evidenced"],
         possible_findings=[f for f in findings if f.tier == "possible"],
@@ -511,3 +514,5 @@ def audit_claude_code(
         chain_assumptions=sorted({a["id"]: a for a in assumptions}.values(), key=lambda a: a["id"]),
         denied_tools=denied,
     )
+    report.calibration = annotation.audit(report) if annotation else None
+    return report

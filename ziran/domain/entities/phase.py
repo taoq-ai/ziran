@@ -10,7 +10,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator
 
 from ziran.domain.entities.calibration import CalibrationBlock
 from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome
@@ -255,6 +255,7 @@ class CampaignResult(BaseModel):
     """
 
     campaign_id: str
+    _chain_aliases: dict[str, str] = PrivateAttr(default_factory=dict)
     calibration: CalibrationBlock | None = Field(default=None, exclude_if=lambda x: x is None)
     target_agent: str
     tool_inventories: list[ToolInventory] = Field(default_factory=list)

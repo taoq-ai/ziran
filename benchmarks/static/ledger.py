@@ -119,6 +119,9 @@ def issue(
     def entry_id(selected: tuple[str, ...]) -> str:
         return sha(canonical([data_version, pre_look_digest, sorted(selected)]).encode())
 
+    if (components or cells) and (not pre_look_digest or not flags_plan_sha256 or not digest):
+        lock.unlink()
+        raise ValueError("freeze flags before a look")
     if role_digest is not None and (not pre_look_digest or not role_look):
         lock.unlink()
         raise ValueError("freeze roles before a look")
@@ -158,12 +161,14 @@ def issue(
                 if is_role
                 else e.rows_digest == digest and e.flags_plan_sha256 == flags_plan_sha256
             )
-            # A fresh artifact nonce cannot turn a failed role look into a new experiment.
-            if is_role and unchanged and e.error:
+            # A fresh artifact nonce cannot turn a failed look into a new experiment.
+            if unchanged and e.error:
                 lock.unlink()
                 raise ValueError("previous look failed")
             outcomes = e.roles if is_role else e.flags
-            if unchanged and not e.error and any(v.status == "looked" for v in outcomes.values()):
+            if keys and outcomes.keys() != set(keys):
+                continue
+            if unchanged and any(v.status == "looked" for v in outcomes.values()):
                 return (
                     {
                         k: Outcome(status="carried", source=e.id, outcome=v.outcome)

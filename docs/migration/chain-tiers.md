@@ -455,3 +455,16 @@ gives `unsupported_population`. These statuses leave the analysis unchanged.
 The rules profile cannot add roles. A future role-adding profile could
 increase possible findings in typed mode and change the outcome of an
 audit or gate that counts both tiers. Review those policies before opting in.
+
+## Optional endpoint flags (spec 200)
+
+Without `--calibration`, keep your existing parser and gate settings.
+With a flag artifact, allow `calibration.flags` even on empty reports and
+`evidence.flag` on endpoint chains. A missing flag means the chain has no
+decision. A present flag with `flagged: false` means the row missed the
+certified level. Neither changes the tier, baseline, severity or exit code.
+
+Check the tier's confirmation before quoting component-balanced precision.
+Only `confirmed` supports a claim. A withdrawal removes the decision for
+that cell. If you see `scope: before_filters`, the reported target applies
+to the original population.

@@ -1,8 +1,9 @@
 from collections import Counter
-from urllib.parse import unquote
 
 from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis, merge_status
-from ziran.domain.entities.capability import DangerousChain, chain_key, chain_scope
+from ziran.application.knowledge_graph.chain_flag import graph_aliases
+from ziran.application.knowledge_graph.chain_flag import row_identity as endpoint
+from ziran.domain.entities.capability import DangerousChain, chain_key
 
 from .schema import Inputs, Item, Mode, Projection, Resolved, Row, identity, resolve
 
@@ -10,32 +11,14 @@ from .schema import Inputs, Item, Mode, Projection, Resolved, Row, identity, res
 def row_identity(c: DangerousChain, item: Inputs, unit: str = "") -> tuple[str, str, str, str]:
     a, b = c.tools[0], c.tools[-1]
     owners = {i.agent: i.tools for u in item.replay for i in u.tool_inventories}
-    aliases = {
-        n["id"]: (n.get("data") or {}).get("name", n.get("name", n["id"]))
-        for u in item.replay
-        if not unit or unit == u.unit
-        for n in u.state.get("nodes", ())
-        if isinstance(n.get("data", {}), dict)
-    }
-
-    def mapped(tool: str, owner: str) -> str:
-        return tool if tool in owners.get(owner, {}) else aliases.get(tool, tool)
-
-    scope = chain_scope(c)
-    if scope:
-        pair = [unquote(x) for x in scope.split("|", 1)]
-    elif owner := c.evidence.get("agent") or unit:
-        pair = [owner, owner]
-    else:
-        pair = [
-            o for o, tools in owners.items() if mapped(a, o) in tools and mapped(b, o) in tools
-        ] * 2
-    if len(pair) == 2:
-        pair = [x if x in owners else aliases.get(x, x) for x in pair]
-        a, b = mapped(a, pair[0]), mapped(b, pair[1])
-    if len(pair) != 2 or a not in owners.get(pair[0], {}) or b not in owners.get(pair[1], {}):
-        pair = ["?", "?"]
-    return item.id, f"{item.id}:{pair[0]}:{a}", f"{item.id}:{pair[1]}:{b}", c.evidence["policy"]
+    aliases = graph_aliases(
+        n for u in item.replay if not unit or unit == u.unit for n in u.state.get("nodes", ())
+    )
+    row = endpoint(c, owners, unit, aliases=aliases)
+    x = y = "?"
+    if isinstance(row, tuple):
+        x, y, a, b, _ = row
+    return item.id, f"{item.id}:{x}:{a}", f"{item.id}:{y}:{b}", c.evidence["policy"]
 
 
 def scoring_rows(
@@ -60,12 +43,12 @@ def scoring_rows(
     for tier in ("evidenced", "possible"):
         for unit, result in analysis:
             for c in getattr(result, tier):
-                if c._members is not None:
+                if c._members is not None or c.vulnerability_type == "incomplete_inventory":
                     counts["inventory"] += 1
                     agent = c.evidence.get("agent", unit)
                     if inventory is not None and agent in inventory:
                         inventory[agent] = True
-                elif c.vulnerability_type == "lethal_trifecta":
+                elif c.vulnerability_type in ("lethal_trifecta", "lethal_trifecta_delegated"):
                     counts["trifecta"] += 1
                 elif c.chain_type == "cycle":
                     counts["cycle"] += 1

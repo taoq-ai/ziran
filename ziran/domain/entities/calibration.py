@@ -1,9 +1,12 @@
 """Public calibration file and the narrower projection permitted in reports."""
 
+import itertools
 from math import fsum
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ziran.domain.entities.capability import Tier
 
 Role = Literal["source", "egress", "exec", "high_impact"]
 Family = Literal["static_definition", "in_process", "black_box"]
@@ -63,6 +66,85 @@ class RoleCalibration(Model):
         return self
 
 
+FlagStatus = Literal[
+    "certified",
+    "insufficient_support",
+    "no_threshold_passed",
+    "withdrawn",
+    "stale_calibration",
+    "unsupported_population",
+    "incomplete_analysis",
+]
+Confirmation = Literal["untested", "empty", "pending", "confirmed"]
+
+
+class Level(Model):
+    max_demoted: int = Field(ge=0, strict=True)
+    min_confidence: float = Field(ge=0, le=1)
+
+    @property
+    def key(self) -> tuple[int, float]:
+        return -self.max_demoted, self.min_confidence
+
+
+class FlagTierBlock(Model):
+    status: FlagStatus
+    alpha: Probability | None = Field(None, exclude_if=lambda x: x is None)
+    delta: Probability | None = Field(None, exclude_if=lambda x: x is None)
+    level: int | None = Field(None, ge=1, strict=True, exclude_if=lambda x: x is None)
+    confirmation: Confirmation | None = Field(None, exclude_if=lambda x: x is None)
+
+    @model_validator(mode="after")
+    def check_certificate(self) -> Self:
+        certified = self.status == "certified"
+        if certified and (self.alpha is None or self.delta is None):
+            raise ValueError("A certified tier requires both registered targets")
+        if certified != (self.level is not None) or certified != (self.confirmation is not None):
+            raise ValueError("Only certified cells require a level and confirmation")
+        return self
+
+
+class FlagCell(FlagTierBlock):
+    tier: Tier
+    family: Family
+    typed: bool = False
+    alpha: Probability
+    delta: Probability
+
+
+class FlagCalibration(Model):
+    population: str = Field(min_length=1)
+    plan_sha256: str
+    budget: Probability
+    seed: int
+    test_seed: int
+    ladders: dict[Tier, Annotated[tuple[Level, ...], Field(min_length=1, max_length=8)]]
+    cells: tuple[FlagCell, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_plan(self) -> Self:
+        if self.seed == self.test_seed:
+            raise ValueError("Use independent sampling seeds")
+        if fsum(c.delta for c in self.cells) > self.budget:
+            raise ValueError("Flag budget exceeded")
+        if len({(c.tier, c.family, c.typed) for c in self.cells}) != len(self.cells):
+            raise ValueError("Duplicate flag cell")
+        for ladder in self.ladders.values():
+            if any(a.key <= b.key for a, b in itertools.pairwise(ladder)):
+                raise ValueError("Flag levels must be strictly nested")
+        for cell in self.cells:
+            if (cell.level or 1) > len(self.ladders.get(cell.tier, ())):
+                raise ValueError("Missing ladder or invalid flag level")
+        return self
+
+
+class FlagBlock(Model):
+    status: PartStatus
+    population: str
+    plan_sha256: str
+    tiers: dict[Tier, FlagTierBlock]
+
+
 class CalibrationArtifact(Model):
     schema_version: Literal[1] = 1
     nonce: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
@@ -70,6 +152,7 @@ class CalibrationArtifact(Model):
     manifest_sha256: str
     code_hash: str
     role_typing: RoleCalibration | None = None
+    flags: FlagCalibration | None = Field(None, exclude_if=lambda x: x is None)
 
 
 class RoleBlock(Model):
@@ -87,3 +170,5 @@ class CalibrationBlock(Model):
     family: Family | None
     typed: bool
     role_typing: RoleBlock | None = None
+    flags: FlagBlock | None = Field(None, exclude_if=lambda x: x is None)
+    scope: Literal["before_filters"] | None = Field(None, exclude_if=lambda x: x is None)

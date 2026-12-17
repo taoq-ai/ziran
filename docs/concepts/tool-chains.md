@@ -328,3 +328,27 @@ providers share an owner. A missed holder stays in the sample with score zero.
 Each target stands alone. It gives no guarantee for a particular tool,
 a stratum, a chain endpoint, all roles together, or tools written to evade
 typing. The percentages are registered targets. Measurements stay private.
+
+## Precision flags on endpoint rows
+
+A flag marks a row that meets a calibrated evidence level. A row joins a
+source tool to a sink tool under a policy. It includes both owners. If
+several chains describe that row, the first witness in the strongest tier
+sets the level. Copies in that tier share the flag. Count the row once.
+
+The first registration covers evidenced rows from Claude Code definitions
+in default mode. Cycles, single tools, trifectas, transport paths without a
+policy, inventory groups and ambiguous owners receive no flags. An incomplete
+analysis rules out flags for the whole run.
+
+The target is component-balanced precision. Pick a linked source component
+with flagged rows uniformly, then pick one of its flagged rows uniformly.
+A real row means reviewers confirmed reachability through the configured
+tools. This says nothing about exploitation or missed chains. Pooling all
+rows would give larger components more weight.
+
+A claim needs both a certified level and independent confirmation. The
+default precision target is 90% at 90% confidence for the registered flag
+family. With the separate role budget, simultaneous confidence is at least
+80%. These targets apply to the stated population before filters. They
+give no guarantee for a particular deployment or filtered subset.

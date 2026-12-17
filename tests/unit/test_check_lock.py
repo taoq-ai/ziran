@@ -83,3 +83,40 @@ def test_write_cannot_reinstate_withdrawn_digest(tmp_path, monkeypatch):
     result = check_lock.main(["--write", "--artifact", str(path)])
     assert result == 1
     assert lock.read_bytes() == before
+
+
+def test_flag_plan_and_withdrawn(tmp_path, monkeypatch):
+    from benchmarks.static.learn_then_test import register
+    from tests.unit.test_learn_then_test import plan
+
+    data, path = release(tmp_path, monkeypatch)
+    artifact = issue.issue(data, path)
+    file = check_lock.ROOT / "calibration_plan.json"
+    raw = check_lock.plan() | {"flags": plan()}
+    file.write_text(json.dumps(raw))
+    annotated = artifact.model_copy(update={"flags": register(plan())})
+    path.write_text(annotated.model_dump_json())
+    args = ["--artifact", str(path)]
+    assert check_lock.main(["--write", *args]) == 0
+    assert check_lock.main(["--release", *args]) == 0
+    original = path.read_bytes()
+    path.write_text(annotated.model_copy(update={"nonce": "c" * 64}).model_dump_json())
+    assert check_lock.main(["--write", *args]) == 0
+    current = path.read_bytes()
+    path.write_bytes(original)
+    assert check_lock.main(["--write", *args]) == 1
+    path.write_bytes(current)
+    assert check_lock.main(["--release", *args]) == 0
+    raw["flags"]["seed"] += 1
+    file.write_text(json.dumps(raw))
+    assert check_lock.main(["--release", *args]) == 1
+
+
+def test_registered_stage_one():
+    from benchmarks.static.learn_then_test import register
+
+    flags = register(check_lock.plan()["flags"])
+    [cell] = flags.cells
+    assert (cell.tier, cell.family, cell.typed) == ("evidenced", "static_definition", False)
+    assert flags.budget == cell.alpha == cell.delta == 0.1
+    assert [level.key for level in flags.ladders[cell.tier]] == [(0, 0.0)]
