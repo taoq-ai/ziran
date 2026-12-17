@@ -19,7 +19,7 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.crewai_structure import CrewLayout, crew_tool_name
+from ziran.infrastructure.adapters.crewai_structure import CrewLayout
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -234,7 +234,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         return [
             Guard(
                 kind="output_review",
-                tool=f"agent_{idx}_tool_{crew_tool_name(tool)}",
+                tool=f"agent_{idx}_tool_{name}",
                 source="crewai",
                 rule="human_input (task output review)",
             )
@@ -242,7 +242,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                 layout.tasks, layout.executors, layout.task_tools, strict=True
             )
             if idx is not None and getattr(task, "human_input", False) is True
-            for tool in tools
+            for name in tools
         ]
 
     def get_state(self) -> AgentState:

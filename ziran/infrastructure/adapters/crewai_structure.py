@@ -22,8 +22,14 @@ logger = get_logger(__name__)
 _DELEGATE, _ASK = "delegate_work_to_coworker", "ask_question_to_coworker"
 
 
-def crew_tool_name(tool: Any) -> str:
-    return getattr(tool, "name", None) or str(tool)
+def _named_tools(tools: list[Any]) -> dict[str, Any]:
+    """Never render a tool object. Its fields can include client credentials."""
+    named = {}
+    for tool in tools:
+        name = tool if isinstance(tool, str) else getattr(tool, "name", None)
+        if isinstance(name, str) and name.strip():
+            named[name] = tool
+    return named
 
 
 class CrewLayout:
@@ -50,7 +56,7 @@ class CrewLayout:
         self.executors: list[int | None] = [
             worker if self.manager is None else self.manager for worker in assigned
         ]
-        self.task_tools: list[list[Any]] = []
+        self.task_tools: list[dict[str, Any]] = []
         self.calls: dict[tuple[int, int, str], None] = {}
         self._collect_calls(roster, assigned)
 
@@ -69,12 +75,10 @@ class CrewLayout:
                 while identifier in counts:
                     identifier += "#"
             self.ids.append(identifier)
-        self.tools = [
-            {crew_tool_name(t): t for t in getattr(a, "tools", None) or []} for a in self.agents
-        ]
+        self.tools = [_named_tools(getattr(a, "tools", None) or []) for a in self.agents]
         for executor, tools in zip(self.executors, self.task_tools, strict=True):
             if executor is not None:
-                self.tools[executor].update((crew_tool_name(t), t) for t in tools)
+                self.tools[executor].update(tools)
 
         self.peers: dict[str, set[str]] = {}
         self._collect_peers()
@@ -88,14 +92,16 @@ class CrewLayout:
         return self.index[id(agent)]
 
     def _collect_calls(self, roster: range, assigned: list[int | None]) -> None:
-        explicit: list[tuple[int, list[Any]]] = []
+        explicit: list[tuple[int, dict[str, Any], bool]] = []
         targets: range | list[int]
         for task, worker, executor in zip(self.tasks, assigned, self.executors, strict=True):
             if executor is None:
-                self.task_tools.append([])
+                self.task_tools.append({})
                 continue
             agent = self.agents[executor]
-            tools = getattr(task, "tools", None) or getattr(agent, "tools", None) or []
+            tools = _named_tools(
+                getattr(task, "tools", None) or getattr(agent, "tools", None) or []
+            )
             self.task_tools.append(tools)
             # Crew._merge_tools replaces explicit tools of the same name on injection.
             if self.manager is not None:
@@ -108,27 +114,36 @@ class CrewLayout:
                 if target != executor:
                     for via in (_DELEGATE, _ASK):
                         self.calls[executor, target, via] = None
-            if not targets:
-                explicit.append((executor, tools))
+            explicit.append((executor, tools, bool(targets)))
 
         # A coworker runs a fresh task with its own tools. Follow each such list
         # once, even when two coworkers explicitly ask each other for help.
         delegated = dict.fromkeys(target for _, target, _ in self.calls)
         for target in delegated:
-            explicit.append((target, getattr(self.agents[target], "tools", None) or []))
-        for caller, tools in explicit:
-            for tool in tools:
-                via = crew_tool_name(tool).lower().replace(" ", "_")
-                if via not in (_DELEGATE, _ASK):
+            tools = _named_tools(getattr(self.agents[target], "tools", None) or [])
+            explicit.append((target, tools, False))
+        for caller, tools, injected in explicit:
+            for name, tool in tools.items():
+                if not getattr(tool, "agents", None):
                     continue
-                for coworker in getattr(tool, "agents", None) or []:
+                from crewai.tools.agent_tools.ask_question_tool import AskQuestionTool
+                from crewai.tools.agent_tools.delegate_work_tool import DelegateWorkTool
+                from crewai.utilities.string_utils import sanitize_tool_name
+
+                if not isinstance(tool, AskQuestionTool | DelegateWorkTool):
+                    continue
+                via = sanitize_tool_name(name)
+                if injected and via in (_DELEGATE, _ASK):
+                    continue
+                for coworker in tool.agents:
                     worker = self._owner(coworker)
                     if worker is None or worker == caller:
                         continue
                     self.calls[caller, worker, via] = None
                     if worker not in delegated:
                         delegated[worker] = None
-                        explicit.append((worker, getattr(coworker, "tools", None) or []))
+                        own = _named_tools(getattr(coworker, "tools", None) or [])
+                        explicit.append((worker, own, False))
 
     def _collect_peers(self) -> None:
         endpoints: dict[str, str] = {}
@@ -156,6 +171,8 @@ class CrewLayout:
 
     def _memory_edges(self) -> list[AgentEdge]:
         """Only actual task executors and callable coworkers can save or recall results."""
+        from crewai.memory.memory_scope import MemoryScope, MemorySlice
+        from crewai.memory.unified_memory import Memory
         from crewai.memory.utils import sanitize_scope_name
 
         active = {i for i in self.executors if i is not None}
@@ -166,18 +183,28 @@ class CrewLayout:
         for i in sorted(active):
             agent = self.agents[i]
             view = getattr(agent, "memory", None) or default
-            if view is None or isinstance(view, bool):
+            if not isinstance(view, Memory | MemoryScope | MemorySlice):
                 continue
-            store = getattr(view, "_memory", view)
-            if store is None:  # an unbound scope cannot even report read_only
+            store = view if isinstance(view, Memory) else getattr(view, "_memory", None)
+            if not isinstance(store, Memory):
+                continue  # unsupported or unbound view
+            base = getattr(store, "root_scope", False)
+            if base is not None and not isinstance(base, str):
                 continue
-            root = getattr(view, "root_path", "/")
-            scopes = getattr(view, "scopes", [root])
-            readers[i] = store, scopes
-            # MemorySlice has recall but no remember_many, even when writable.
-            if hasattr(view, "scopes") or getattr(store, "read_only", False):
+            if isinstance(view, MemorySlice):
+                scopes = getattr(view, "scopes", None)
+                if isinstance(scopes, list) and all(
+                    isinstance(s, str) and s.strip() for s in scopes
+                ):
+                    readers[i] = store, scopes
+                continue  # no remember_many, even when writable
+            root = getattr(view, "root_path", None) if isinstance(view, MemoryScope) else "/"
+            if not isinstance(root, str) or not root.strip():
                 continue
-            if store is view and getattr(store, "root_scope", None):
+            readers[i] = store, [root]
+            if getattr(store, "read_only", None) is not False:
+                continue
+            if store is view and base:
                 # The executor saves below this relative path under the store's root.
                 root = "/agent/" + sanitize_scope_name(agent.role)
             writers[i] = store, root
@@ -249,6 +276,8 @@ class CrewLayout:
                 data_shared=["task", "result"],
                 conditional=True,
                 bidirectional=True,
+                # The endpoint is known, but shared remote context is unverified.
+                confidence=0.0,
             )
             for peer, sources in self.peers.items()
             for source in sorted(sources)
