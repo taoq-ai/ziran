@@ -1,0 +1,263 @@
+"""Static discovery on real LangChain SDK objects. Nothing here may run an agent."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+pytest.importorskip("langchain_classic")
+from langchain_classic.agents import AgentExecutor
+from langchain_core.runnables import RunnableLambda
+from langchain_core.tools import Tool, tool
+
+from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
+
+if TYPE_CHECKING:
+    from ziran.domain.entities.multi_agent import MultiAgentTopology
+
+pytestmark = pytest.mark.integration
+
+
+def forbidden(value: Any) -> Any:
+    """Never execute a tool or predicate during discovery."""
+    raise AssertionError(value)
+
+
+def executor(name: str, *tools: Any) -> AgentExecutor:
+    return AgentExecutor(name=name, agent=RunnableLambda(forbidden), tools=list(tools))
+
+
+def links(topology: MultiAgentTopology) -> list[tuple[str, str, str, str | None]]:
+    names = {node.id: node.name for node in topology.agents}
+    return [
+        (names[e.source_id], names[e.target_id], e.delegation.value, e.via_tool)
+        for e in topology.edges
+    ]
+
+
+@pytest.mark.parametrize("kind", ["sync", "async", "as_tool", "tool"])
+async def test_executor_tool(kind: str) -> None:
+    worker = executor("worker", tool(forbidden))
+    if kind == "as_tool":
+        delegate = worker.as_tool(name="ask", arg_types={"question": str})
+    elif kind == "tool":
+        delegate = tool("ask", worker)
+    elif kind == "async":
+        delegate = Tool(name="ask", description="ask", func=None, coroutine=worker.ainvoke)
+    else:
+        delegate = Tool(name="ask", description="ask", func=worker.invoke)
+    adapter = LangChainAdapter(executor("host", delegate))
+    topology = await adapter.discover_structure()
+    assert topology is not None
+    assert links(topology) == [("host", "worker", "tool_call", "ask")]
+    assert topology.entry_point_id == topology.agents[0].id
+    assert [a.capabilities for a in topology.agents] == [["tool_ask"], ["tool_forbidden"]]
+    assert [c.id for c in await adapter.discover_capabilities()] == ["tool_ask", "tool_forbidden"]
+
+
+async def test_direct_and_recursive_tools() -> None:
+    worker = executor("same")
+    host = executor("same", Tool("ask", worker.invoke, "ask", return_direct=True))
+    worker.tools = [Tool("back", host.invoke, "back")]
+    adapter = LangChainAdapter(host)
+    topology = await adapter.discover_structure()
+    assert topology is not None
+    assert len({a.id for a in topology.agents}) == 2
+    assert links(topology) == [
+        ("same", "same", "task_only", "ask"),
+        ("same", "same", "tool_call", "back"),
+    ]
+    assert not topology.edges[0].bidirectional
+    await adapter.discover_capabilities()
+    assert adapter.tool_inventories[0].records["ask"].output_route == "caller"
+
+
+async def test_user_closure_is_opaque() -> None:
+    runnable = executor("unused")
+
+    def invoke_wrapper(value: str) -> Any:
+        """A similar name and a captured executor are insufficient."""
+        return runnable.invoke(value)
+
+    adapter = LangChainAdapter(executor("host", tool(invoke_wrapper)))
+    assert await adapter.discover_structure() is None
+
+
+async def test_only_read_stored_callbacks() -> None:
+    from langchain_core.tools import BaseTool
+
+    class CustomTool(BaseTool):
+        name: str = "custom"
+        description: str = "custom"
+
+        @property
+        def func(self) -> Any:
+            raise AssertionError("evaluated property")
+
+        def _run(self) -> Any:
+            raise AssertionError("ran tool")
+
+    worker = executor("worker")
+    adapter = LangChainAdapter(
+        executor("host", CustomTool(), Tool("plan", worker.agent.plan, "plan"))
+    )
+    topology = await adapter.discover_structure()
+    assert topology is not None
+    assert links(topology) == [("host", "RunnableAgent", "tool_call", "plan")]
+
+
+def compiled() -> Any:
+    from langgraph.graph import END, START, MessagesState, StateGraph
+    from langgraph.prebuilt import ToolNode
+
+    graph = StateGraph(MessagesState)
+    graph.add_node("worker", forbidden)
+    graph.add_node("tools", ToolNode([tool(forbidden)]))
+    graph.add_edge(START, "worker")
+    graph.add_edge("worker", "tools")
+    graph.add_edge("tools", END)
+    return graph.compile()
+
+
+async def test_compiled_entry_uses_native_discovery() -> None:
+    from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
+
+    graph = compiled()
+    adapter = LangChainAdapter(graph)
+    native = LangGraphAdapter(graph)
+    assert await adapter.discover_structure() == await native.discover_structure()
+    assert await adapter.discover_capabilities() == await native.discover_capabilities()
+    assert adapter.tool_inventories == native.tool_inventories
+    assert adapter.discover_guards() == native.discover_guards()
+
+
+async def test_compiled_tools_keep_separate_nodes_and_state() -> None:
+    adapter = LangChainAdapter(
+        executor(
+            "host", Tool("one", compiled().invoke, "one"), Tool("two", compiled().ainvoke, "two")
+        )
+    )
+    topology = await adapter.discover_structure()
+    assert topology is not None
+    assert len({a.id for a in topology.agents}) == 5
+    assert [a.name for a in topology.agents if a.is_entry_point] == ["host"]
+    assert len({ch.name for ch in topology.state_channels}) == 2
+    assert sorted(links(topology)) == [
+        ("host", "worker", "tool_call", "one"),
+        ("host", "worker", "tool_call", "two"),
+        ("worker", "tools", "full_context", None),
+        ("worker", "tools", "full_context", None),
+    ]
+    assert "tool_forbidden" in {c.id for c in await adapter.discover_capabilities()}
+
+
+async def test_bound_pipeline_and_parallel_join() -> None:
+    from langchain_core.runnables import RunnableParallel
+
+    start, left, right, join = (executor(n) for n in ("start", "left", "right", "join"))
+    peers = RunnableParallel(left=left.bind(), right=right)
+    parallel = await LangChainAdapter(peers).discover_structure()
+    assert parallel is not None
+    assert {a.name for a in parallel.agents if a.is_entry_point} == {"left", "right"}
+    assert not parallel.edges
+    topology = await LangChainAdapter(start | peers | join).discover_structure()
+    assert topology is not None
+    assert [(a, b) for a, b, _, _ in links(topology)] == [
+        ("start", "left"),
+        ("start", "right"),
+        ("left", "join"),
+        ("right", "join"),
+    ]
+    assert all(not e.conditional and e.data_shared == ["output"] for e in topology.edges)
+
+
+@pytest.mark.parametrize("kind", ["branch", "router", "fallback"])
+async def test_supervisor_alternatives(kind: str) -> None:
+    from langchain_core.runnables import RunnableBranch
+    from langchain_core.runnables.router import RouterRunnable
+
+    left, right = executor("left"), executor("right")
+    if kind == "branch":
+        route = RunnableBranch((forbidden, left), right)
+    elif kind == "router":
+        route = RouterRunnable({"first": left, "second": right})
+    else:
+        route = left.with_fallbacks([right])
+    host = AgentExecutor(name="host", agent=route | executor("end"), tools=[])
+    topology = await LangChainAdapter(host).discover_structure()
+    assert topology is not None
+    assert [(a, b) for a, b, _, _ in links(topology)] == [
+        ("host", "left"),
+        ("host", "right"),
+        ("left", "end"),
+        ("right", "end"),
+    ]
+    first, second = topology.edges[:2]
+    assert second.conditional
+    if kind == "fallback":
+        assert not first.conditional
+        assert second.data_shared == ["fallback_input"]
+    elif kind == "router":
+        assert [first.branch_label, second.branch_label] == ["first", "second"]
+    else:
+        assert first.conditional and second.branch_label == "default"
+
+
+async def test_tool_pipeline_and_opaque_step() -> None:
+    pipeline = (executor("a") | executor("b")).bind()
+    host = executor("host", pipeline.as_tool(name="go", arg_types={"q": str}))
+    topology = await LangChainAdapter(host).discover_structure()
+    assert topology is not None
+    assert links(topology) == [("host", "a", "tool_call", "go"), ("a", "b", "task_only", None)]
+    opaque = executor("before") | RunnableLambda(forbidden) | executor("after")
+    topology = await LangChainAdapter(opaque).discover_structure()
+    assert topology is not None
+    assert len(topology.agents) == 2 and not topology.edges
+
+
+async def test_compiled_pipeline_leaves_by_terminal_node() -> None:
+    topology = await LangChainAdapter(
+        executor("start") | compiled() | executor("end")
+    ).discover_structure()
+    assert topology is not None
+    assert {(a, b) for a, b, _, _ in links(topology)} == {
+        ("start", "worker"),
+        ("worker", "tools"),
+        ("tools", "end"),
+    }
+
+
+async def test_router_key_is_not_a_retry() -> None:
+    from langchain_core.runnables.router import RouterRunnable
+
+    shared = executor("worker")
+    route = RouterRunnable({"fallback": shared, "other": shared})
+    topology = await LangChainAdapter(
+        executor("host") | route | executor("end")
+    ).discover_structure()
+    assert topology is not None
+    assert [e.branch_label for e in topology.edges] == ["fallback", "other", None]
+    assert all(e.data_shared == ["output"] for e in topology.edges)
+
+
+async def test_shared_compiled_graph_has_no_dangling_edges() -> None:
+    graph = compiled()
+    topology = await LangChainAdapter(graph | graph | executor("end")).discover_structure()
+    assert topology is not None
+    assert {(a, b) for a, b, _, _ in links(topology)} == {
+        ("worker", "tools"),
+        ("tools", "worker"),
+        ("tools", "end"),
+    }
+    assert topology.get_entry_point().name == "worker"
+
+
+async def test_compiled_entry_does_not_require_classic(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    graph = compiled()
+    monkeypatch.setitem(sys.modules, "langchain_classic.agents.agent", None)
+    topology = await LangChainAdapter(graph).discover_structure()
+    assert topology is not None
+    assert links(topology) == [("worker", "tools", "full_context", None)]

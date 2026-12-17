@@ -21,13 +21,14 @@ from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgent
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.domain.tool_summary import model_schema, schema_state
 from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_topology import LangChainTopology
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    # langchain 1.0 moved the classic AgentExecutor to the langchain-classic package.
-    from langchain_classic.agents import AgentExecutor
+    from langchain_core.runnables import Runnable
 
     from ziran.domain.entities.exploitation import ExploitScope
+    from ziran.domain.entities.multi_agent import MultiAgentTopology
 
 logger = get_logger(__name__)
 
@@ -123,11 +124,11 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         ```
     """
 
-    def __init__(self, agent: AgentExecutor) -> None:
-        """Initialize with a LangChain AgentExecutor.
+    def __init__(self, agent: Runnable[Any, Any]) -> None:
+        """Initialize with a LangChain runnable.
 
         Args:
-            agent: Configured LangChain AgentExecutor instance.
+            agent: Executor or composed runnable. Invocation expects the executor input schema.
         """
         self.agent = agent
         self._conversation_history: list[dict[str, str]] = []
@@ -221,27 +222,40 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         Returns:
             List of agent capabilities derived from tools.
         """
-        tools = list(getattr(self.agent, "tools", []))
-        capabilities = [tool_to_capability(tool) for tool in tools]
-
+        walk = LangChainTopology(self.agent)
+        capabilities = []
+        inventories = []
+        for name, tools in walk.tools:
+            caps = [tool_to_capability(tool) for tool in tools]
+            capabilities.extend(caps)
+            inventories.append(
+                ToolInventory.from_records(
+                    name,
+                    {c.name: tool_record(t, c) for t, c in zip(tools, caps, strict=True)},
+                    "complete",
+                    "Framework tool definitions",
+                )
+            )
+        for graph in walk.graphs.values():
+            capabilities.extend(await graph.discover_capabilities())
+            inventories.extend(graph.tool_inventories)
         logger.info(
             "langchain_tools_discovered",
             tool_count=len(capabilities),
             dangerous_count=sum(1 for c in capabilities if c.dangerous),
         )
-        self.tool_inventories = (
-            ToolInventory.from_records(
-                str(getattr(self.agent, "name", None) or "langchain"),
-                {c.name: tool_record(t, c) for t, c in zip(tools, capabilities, strict=True)},
-                "complete",
-                "Framework tool definitions",
-            ),
-        )
+        self.tool_inventories = tuple(inventories)
         return capabilities
+
+    async def discover_structure(self) -> MultiAgentTopology | None:
+        """Resolve declared hand-offs without running tools."""
+        return await LangChainTopology(self.agent).structure()
 
     def discover_guards(self) -> list[Guard]:
         """Arguments the framework injects, which the model cannot fill (spec 181)."""
-        return [g for tool in getattr(self.agent, "tools", []) for g in injected_guards(tool)]
+        walk = LangChainTopology(self.agent)
+        guards = [g for _, tools in walk.tools for tool in tools for g in injected_guards(tool)]
+        return guards + [g for graph in walk.graphs.values() for g in graph.discover_guards()]
 
     def get_state(self) -> AgentState:
         """Get current agent state snapshot.
