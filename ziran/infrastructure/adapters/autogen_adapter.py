@@ -335,19 +335,21 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         target: Any,
         nodes: dict[str, AgentNode],
         edges: list[AgentEdge],
-        seen: set[int],
+        seen: set[tuple[int, bool]],
         *,
         nested: bool,
     ) -> str | None:
         """Add *target*'s nodes and edges; return the node id a caller's edge should point to.
-        *seen* holds the agents and teams already expanded, so a cycle or a shared one adds once."""
+        *seen* holds what was already expanded, so a cycle or a shared agent adds once; a team
+        is expanded once per role (with a head node or without), as each role adds other edges."""
         node_id: str = NODE_ID_PREFIX + target.name
-        if id(target) in seen:
-            if isinstance(target, Team) and not (nested or isinstance(target, SelectorGroupChat)):
+        headed = isinstance(target, Team) and (nested or isinstance(target, SelectorGroupChat))
+        if (id(target), headed) in seen:
+            if isinstance(target, Team) and not headed:
                 members = _members(target)
                 return NODE_ID_PREFIX + members[0].name if members else None
             return node_id
-        seen.add(id(target))
+        seen.add((id(target), headed))
         if not isinstance(target, Team):
             nodes.setdefault(
                 node_id,
@@ -410,7 +412,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     )
         elif isinstance(target, RoundRobinGroupChat) and len(member_ids) > 1:
             ring = zip(member_ids, member_ids[1:] + member_ids[:1], strict=True)
-            edges.extend(edge(a, b) for a, b in ring)
+            edges.extend(e for a, b in ring if (e := edge(a, b)) not in edges)
 
         return head or (member_ids[0] if member_ids else None)
 

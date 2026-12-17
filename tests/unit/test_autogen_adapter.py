@@ -255,6 +255,23 @@ class TestToolRuns:
         ) == 1
 
 
+class TestSharedTeam:
+    @pytest.mark.parametrize("tool_first", [True, False])
+    async def test_team_run_as_a_tool_and_nested_keeps_every_edge(self, tool_first: bool) -> None:
+        from autogen_agentchat.tools import TeamTool
+
+        back = RoundRobinGroupChat([_agent("b", tools=[send_email])], max_turns=1)
+        front = _agent("front", tools=[TeamTool(back, "back", "d")])
+        reader = _agent("reader", tools=[read_file])
+        order = [front, reader, back] if tool_first else [back, front, reader]
+        topo = await AutoGenAdapter(RoundRobinGroupChat(order, max_turns=1)).discover_structure()
+        ids = {n.id for n in topo.agents}
+        assert f"autogen:{back.name}" in ids
+        assert all(e.source_id in ids and e.target_id in ids for e in topo.edges)
+        pairs = [(e.source_id, e.target_id) for e in topo.edges]
+        assert len(pairs) == len(set(pairs))
+
+
 class TestDiscoverStructure:
     async def test_round_robin_writer_reviewer(self) -> None:
         team = RoundRobinGroupChat([_agent("writer", tools=[read_file]), _agent("reviewer")])
