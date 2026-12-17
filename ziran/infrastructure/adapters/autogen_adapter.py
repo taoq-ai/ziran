@@ -266,10 +266,10 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         )
 
     async def discover_capabilities(self) -> list[AgentCapability]:
-        """Capabilities for the tools of every agent, nested teams included (deduplicated by id)."""
+        """Capabilities for the tools of every reachable agent (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
         inventories: list[ToolInventory] = []
-        for agent in _agents(self.target):
+        for agent in _reachable(self.target):
             records: dict[str, ToolRecord] = {}
             for tool in await _tools(agent):
                 name = tool["name"]
@@ -337,6 +337,22 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                     capabilities=[f"tool_{t['name']}" for t in await _tools(target)],
                 ),
             )
+            for workbench in getattr(target, "_workbench", []):
+                for tool in getattr(workbench, "_tools", []):
+                    if isinstance(tool, AgentTool | TeamTool):
+                        # a run inside a tool call: the task goes over, the history does not; a team is
+                        # entered at the node its own graph returns (its first member, or its selector)
+                        dest = await self._graph(tool._task_runner, nodes, edges, nested=False)
+                        if dest is not None:
+                            edges.append(
+                                AgentEdge(
+                                    source_id=node_id,
+                                    target_id=dest,
+                                    delegation=DelegationPattern.TOOL_CALL,
+                                    data_shared=["task"],
+                                    via_tool=tool.name,
+                                )
+                            )
             return node_id
 
         selector = isinstance(target, SelectorGroupChat)
