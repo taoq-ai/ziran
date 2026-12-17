@@ -157,13 +157,15 @@ def look(part: FlagCalibration, items: dict[str, Item], ids: dict[str, str]) -> 
 
 
 def test_digest(part: FlagCalibration, items: dict[str, System], ids: dict[str, str]) -> str:
-    # Bind the selected cutoff too: changing the flagged set requires fresh sources.
-    return rows_digest(
-        r.model_dump() | {"level": [level_of(part, r), cell.level]}
+    # Certification can change even for a cell with no test rows.
+    cutoffs = sorted((key(c), c.level) for c in part.cells if c.level is not None)
+    rows = rows_digest(
+        r.model_dump() | {"level": level_of(part, r)}
         for cell in part.cells
         for p in project(items, ids, cell).values()
         for r in p.rows
     )
+    return sha(canonical([cutoffs, rows]).encode())
 
 
 def digest(artifact: CalibrationArtifact) -> str:

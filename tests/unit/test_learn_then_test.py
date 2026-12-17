@@ -265,7 +265,7 @@ def test_exposure(tmp_path):
     assert ledger.issue(**kw).flags[name].status == "untested"
 
 
-def freeze_systems(root, monkeypatch):
+def freeze_systems(root, monkeypatch, *, cal=22, test=2, reserve=1, positive_test=False):
     import json
 
     from benchmarks.static import check_lock
@@ -275,7 +275,7 @@ def freeze_systems(root, monkeypatch):
 
     graph = json.loads((root / "linkage.json").read_bytes())
     frame = {k: Origin(**v) for k, v in graph["frame"].items()}
-    wanted = {"cal_flags": 22, "test": 2, "reserve": 1}
+    wanted = {"cal_flags": cal, "test": test, "reserve": reserve}
     selected = {}
     for i in range(300):
         key = str(i)
@@ -302,7 +302,8 @@ def freeze_systems(root, monkeypatch):
             sampling=panel().sampling.model_dump(),
         )
         raw["labels"]["label_source"] = "human"
-        if split == "test":
+        raw["replay"][0]["unit"] = split
+        if split == "test" and not positive_test:
             raw["labels"]["flows"] = []
         path = root / "items" / split / (k + ".json")
         path.parent.mkdir(parents=True, exist_ok=True)

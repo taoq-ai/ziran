@@ -383,6 +383,7 @@ def test_flag_release(tmp_path, monkeypatch):
     monkeypatch.setattr(check_lock, "code_hash", lambda kinds: "c" * 64)
     assert issue.issue(data, path).flags == artifact.flags
     assert read(history)[-1].flags[ltt.key(cell)].status == "carried"
+    shutil.rmtree(data / "panels/reserve")
     monkeypatch.setattr(ltt, "test_digest", lambda *_: "changed")
     assert issue.issue(data, path).flags.cells[0].confirmation == "pending"
     assert read(history)[-1].reserve_read["flags"]
