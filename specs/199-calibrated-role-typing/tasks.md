@@ -17,10 +17,16 @@ data.
   Add `calibration` and `added_role_scores` to `AttackKnowledgeGraph`; tests inject them. No
   producer exists under the `rules` profile.
 - [x] T012 (search tests)
-  `tests/unit/test_chain_tiers.py`: an injected score adds a possible typed chain with the
-  `calibrated_role` fact and the `declare_role` hint; held, removed, overridden, code-egress,
-  below-threshold and default-mode cases add nothing; the default chain list is identical with
-  and without the injection.
+  `tests/unit/test_chain_tiers.py`: with `graph.added_role_scores` injected and typed mode on, a
+  tool whose score adds `egress` yields a possible typed chain carrying that fact, with the
+  12-hex file digest of the loaded artifact as detail, and the `declare_role` hint; an
+  evidenced witness of the same chain wins; a role removed by an override or by the code-tool
+  rule (`Bash`, `Bash(git status:*)`) is not added; an artifact with no role-typing part adds
+  nothing; in default mode the injected scores change nothing; pattern, policy and inventory
+  chains (no inventory, partial and complete), trifecta legs and the other rows are identical
+  with and without the injection, in both modes; a tool made both source and sink chains with
+  others and not with itself; the endpoint caps and their status behave as before (the
+  `_flat` fixture of `tests/unit/test_flow_perf.py`).
 - [x] T013 (search integration)
   `calibrated_proofs` in `ziran/application/knowledge_graph/chain_evidence.py`, read by
   `chain_analyzer.py:_find_typed_chains` on a per-scope copy, so shared scopes are untouched.
