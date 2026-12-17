@@ -1,5 +1,6 @@
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +12,7 @@ from tests.unit.test_role_fit import freeze, panel, plan
 pytestmark = pytest.mark.unit
 
 
-def release(root, monkeypatch):
+def release(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     public = root / "tag"
     public.mkdir()
     monkeypatch.setattr(check_lock, "ROOT", public)
@@ -301,3 +302,59 @@ def test_identical_retry_of_failed_look_does_not_spend_reserve(tmp_path, monkeyp
     with pytest.raises(ValueError, match="previous look failed"):
         issue.issue(data, path)
     assert len(read(path.parent / "ledger.jsonl")) == 1
+
+
+@pytest.mark.parametrize("failure", ["lock", "verification", "rename"])
+def test_failed_reissue_preserves_verified_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    data, path = release(tmp_path, monkeypatch)
+    issue.issue(data, path)
+    lock = check_lock.ROOT / "calibration.lock"
+    record = path.with_suffix(".record.json")
+    args = ["--release", "--artifact", str(path)]
+    result = check_lock.main(args)
+    assert result == 0
+    before = {p: p.read_bytes() for p in (path, lock, record)}
+    ledger = path.parent / "ledger.jsonl"
+    history = ledger.read_bytes()
+
+    with monkeypatch.context() as patch:
+        if failure == "lock":
+            # A previous interrupted write left the exclusive lock temp file behind.
+            blocked = lock.with_suffix(".lock.tmp")
+            blocked.touch()
+        elif failure == "verification":
+            check = check_lock.main
+
+            def fail_release(argv: list[str]) -> int:
+                return 1 if "--release" in argv else check(argv)
+
+            patch.setattr(check_lock, "main", fail_release)
+        else:
+            replace = Path.replace
+
+            def fail_rename(source: Path, target: Path) -> Path:
+                if target == path:
+                    assert lock.read_bytes() != before[lock]
+                    raise OSError("injected artifact rename failure")
+                return replace(source, target)
+
+            patch.setattr(Path, "replace", fail_rename)
+
+        with pytest.raises((ValueError, OSError)):
+            issue.issue(data, path)
+        if failure == "lock":
+            blocked.unlink()
+
+    for file, original in before.items():
+        assert file.read_bytes() == original
+    result = check_lock.main(args)
+    assert result == 0
+    assert ledger.read_bytes().startswith(history) and len(read(ledger)) == 2
+
+    issue.issue(data, path)
+    for file, original in before.items():
+        assert file.read_bytes() != original
+    result = check_lock.main(args)
+    assert result == 0

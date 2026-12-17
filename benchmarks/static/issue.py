@@ -4,7 +4,9 @@ import argparse
 import json
 import secrets
 import sys
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from ziran.application.calibration.inputs import InputError
@@ -98,14 +100,33 @@ def issue(data: Path, out: Path) -> CalibrationArtifact:
         role_look=look,
         issued_hash=lambda _: digest,
     )
-    check_lock.write_json(
-        out.with_suffix(".record.json"),
-        dict(fit=record, test=entry.roles["report"].model_dump(), entry=entry.id),
-    )
-    check_lock.write_json(out, frozen)
-    for action in ("--write", "--release"):
-        if check_lock.main([action, "--artifact", str(out)]):
-            raise ValueError("Issued pair failed verification")
+    record_path = out.with_suffix(".record.json")
+    lock_path = check_lock.ROOT / "calibration.lock"
+    with (
+        TemporaryDirectory(dir=out.parent) as private,
+        TemporaryDirectory(dir=lock_path.parent) as public,
+        ExitStack() as rollback,
+    ):
+        staged = Path(private) / out.name
+        check_lock.write_json(staged, frozen)
+        # Both writers replace files by rename. Keep the originals on their own
+        # filesystems until the nonce-bearing artifact is safely in place.
+        for target, folder in ((lock_path, public), (record_path, private)):
+            if target.exists():
+                backup = Path(folder) / target.name
+                backup.hardlink_to(target)
+                rollback.callback(backup.replace, target)
+            else:
+                rollback.callback(target.unlink, missing_ok=True)
+        for action in ("--write", "--release"):
+            if check_lock.main([action, "--artifact", str(staged)]):
+                raise ValueError("Issued pair failed verification")
+        check_lock.write_json(
+            record_path,
+            dict(fit=record, test=entry.roles["report"].model_dump(), entry=entry.id),
+        )
+        staged.replace(out)
+        rollback.pop_all()
     return artifact
 
 
