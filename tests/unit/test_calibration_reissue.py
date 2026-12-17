@@ -14,9 +14,7 @@ from tests.unit.test_static_bench_rows import chain
 pytestmark = pytest.mark.unit
 
 
-def test_new_certified_cell_without_test_rows(tmp_path, monkeypatch):
-    data, path = release(tmp_path, monkeypatch)
-    freeze_systems(data, monkeypatch, cal=29)
+def register_both_modes(data):
     flags = plan()
     [cell] = flags["cells"]
     cell["delta"] = 0.05
@@ -26,6 +24,11 @@ def test_new_certified_cell_without_test_rows(tmp_path, monkeypatch):
             json.dumps(check_lock.plan(root) | {"flags": flags})
         )
 
+
+def test_new_certified_cell_without_test_rows(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    freeze_systems(data, monkeypatch, cal=29)
+    register_both_modes(data)
     analyze = ltt.run
     typed = False
 
@@ -46,6 +49,36 @@ def test_new_certified_cell_without_test_rows(tmp_path, monkeypatch):
     assert old.rows_digest != new.rows_digest and new.reserve_read["flags"]
     assert new.flags.keys() == {ltt.key(c) for c in second.flags.cells}
     assert check_lock.main(["--release", "--artifact", str(path)]) == 0
+
+
+def test_row_level_change_without_reserve(tmp_path, monkeypatch):
+    data, path = release(tmp_path, monkeypatch)
+    freeze_systems(data, monkeypatch, cal=29, test=29, reserve=0, positive_test=True)
+    register_both_modes(data)
+    analyze = ltt.run
+    demote = False
+
+    def replay(units, mode):
+        result = analyze(units, mode)
+        if mode == "typed":
+            rows = result[0][1].evidenced
+            if units[0].unit == "cal_flags":
+                rows.append(chain(policy="integrity"))  # Keep the typed cutoff at level 1.
+            elif demote:
+                rows[0].evidence["facts"] = []
+        return result
+
+    monkeypatch.setattr(ltt, "run", replay)
+    first = issue.issue(data, path).flags.cells
+    assert [(c.level, c.confirmation) for c in first] == [(2, "confirmed"), (1, "confirmed")]
+    shutil.rmtree(data / "items/test")
+    demote = True
+    monkeypatch.setattr(check_lock, "code_hash", lambda kinds: "c" * 64)
+    second = issue.issue(data, path).flags.cells
+    assert [(c.level, c.confirmation) for c in second] == [(2, "untested"), (1, "untested")]
+    old, new = ledger.read(path.parent / "ledger.jsonl")
+    assert old.flags.keys() == new.flags.keys()
+    assert old.rows_digest != new.rows_digest
 
 
 def test_cutoff_change_without_reserve(tmp_path, monkeypatch):

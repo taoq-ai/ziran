@@ -91,9 +91,10 @@ def test_apply():
     assert "flag" not in c.evidence
 
 
-def test_missing_binding_is_ambiguous():
-    c = chain(agent="a")
-    inventory = {"a": {"s"}}
+@pytest.mark.parametrize("missing", ["r", "s"], ids=["source", "sink"])
+def test_missing_binding_is_ambiguous(missing):
+    c = chain(agent="a", facts=[ROLE])
+    inventory = {"a": {"r", "s"} - {missing}}
     part = FlagCalibration.model_validate(flags())
     apply_flags([c], part, "static_definition", False, True, inventory)
     assert "flag" not in c.evidence
