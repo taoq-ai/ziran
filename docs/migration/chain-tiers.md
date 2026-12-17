@@ -108,6 +108,28 @@ To review the change:
    whether to keep it or to pass `--typed-chains --predeploy-result`.
 3. Search reports for `chain_analysis_incomplete` before raising thresholds.
 
+### Claude Code subagents (#663)
+
+`ziran audit` used to analyse each Claude Code subagent alone, so no chain crossed
+the Agent (Task) tool. It now adds the parent session as one more agent, named
+`<session>`, that reaches every subagent through the Agent tool: a hand-off
+carries the task into the subagent and a return carries its output back. A chain
+that uses a session tool and crosses a subagent is a `CC001` finding with
+`agent` set to `<session>` and `evidence.agents` naming both ends.
+
+The session's tools are the `permissions.allow` rules of the project settings
+(`.claude/settings.json` and `settings.local.json`, plus the home file with
+`--user-settings`). With none listed, the session's set is unknown: it gets the
+built-ins and every chain through it is in the possible tier, so the default
+`--tier evidenced` output and exit code do not change for a project without an
+allow list. Under `--tier all` these chains appear. A project that lists
+allowed tools can gain evidenced chains. A `deny` of `Agent` in the settings
+removes the hand-off. Per-agent findings, SA007 and baselines are unchanged. A baseline holds no
+session chain, so `--baseline` does not gate the `<session>` rows.
+
+To review the change, run `ziran audit PATH --tier all` once and compare the
+`<session>` rows with the per-agent ones.
+
 ## Chain labels (spec 182)
 
 Chains are now judged by what the data is and where it goes. Every tool result

@@ -30,15 +30,18 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from ziran.application.agent_scanner.exploit_prior import static_prior
 from ziran.application.agent_scanner.marker_replay import evaluate_chains
+from ziran.application.agent_scanner.structure_import import import_structure
 from ziran.application.knowledge_graph.chain_analyzer import (
     CHAIN_RULE_ID,
     ChainAnalysis,
     ToolChainAnalyzer,
     merge_status,
 )
+from ziran.application.knowledge_graph.chain_evidence import promote_by, reduce_facts
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
@@ -51,6 +54,7 @@ from ziran.application.static_analysis.analyzer import (
 from ziran.application.static_analysis.config import StaticAnalysisConfig
 from ziran.domain.entities.attack import AtlasTechnique
 from ziran.domain.entities.capability import BlastRadiusConfig, chain_key
+from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
     ClaudeCodeAgent,
@@ -59,6 +63,12 @@ from ziran.domain.entities.claude_code import (
     claude_code_tool_capability,
 )
 from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.multi_agent import (
+    AgentEdge,
+    AgentNode,
+    DelegationPattern,
+    MultiAgentTopology,
+)
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
 
 if TYPE_CHECKING:
@@ -74,6 +84,33 @@ _REC_SA004 = "Replace the wildcard with the specific tools the agent needs."
 _REC_SA007 = "Add a 'tools' list with only the tools the agent needs."
 _REC_CC001 = "Remove one tool of the chain from the agent's 'tools' list, or split the agent."
 _REC_CC002 = "Review the script by hand: ZIRAN analyses only Python files."
+_EVIDENCE_KEYS = frozenset(
+    {
+        "facts",
+        "flag",
+        "promote_by",
+        "guards",
+        "reason_code",
+        "completeness",
+        "counts",
+        "member_digest",
+        "possible_sinks",
+        "possible_sources",
+        "members_truncated",
+        "policy",
+        "source",
+        "destination",
+        "trigger",
+        "assumptions",
+        "tier_incomplete",
+    }
+)
+#: the parent session's id in a chain: a name no agent file can hold
+SESSION = "<session>"
+_REC_CC001_SESSION = (
+    "Remove one tool of the chain from the session's allow list or the subagent's 'tools' "
+    "list, or deny the Agent tool."
+)
 _SKILL_ATLAS = (AtlasTechnique.AI_AGENT_TOOL_POISONING.value,)
 _REC_LT001 = (
     "Remove or restrict one leg: drop the egress tool, scope the private data tool, "
@@ -236,6 +273,126 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     ]
 
 
+def session_chains(
+    scan: ClaudeCodeScan,
+    parent_tools: Iterable[str] | None,
+    inventories: list[ToolInventory],
+    *,
+    typed: bool = False,
+    guards: Iterable[Guard] = (),
+    blast_radius: BlastRadiusConfig | None = None,
+    config_valid: bool = True,
+    trifecta_roles: Mapping[str, Iterable[str]] | None = None,
+) -> tuple[list[DangerousChain], ChainAnalysis]:
+    """Chains that end or start in the parent session and cross a subagent's hand-off (#663).
+
+    The session reaches every subagent through the Agent tool: a ``tool_call`` edge, so spec 181
+    adds the hand-off carrying the task and the return carrying the subagent's output.
+    ``parent_tools`` is the settings' allow list; None leaves the session's set an unknown
+    inventory (spec 180), so its chains are possible. Chains between two subagents through the
+    session are not reported: only those that use a session tool or its unknown remainder.
+    """
+    parent = ClaudeCodeAgent(
+        name=SESSION,
+        tools=list(parent_tools) if parent_tools else None,
+        file=scan.root,
+        body_line=1,
+    )
+    inventory = agent_inventory(parent, scan.mcp_snapshot_tools)
+    invs = [inventory, *inventories]
+    graph = AttackKnowledgeGraph()
+    graph.tool_inventories = tuple(invs)
+    graph.add_guards(guards)
+    graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
+    graph.blast_radius_config = blast_radius or BlastRadiusConfig()
+    graph.operator_config_valid = config_valid
+    for inv in invs:
+        for tool in inv.tools:
+            graph.add_capability(tool, claude_code_tool_capability(tool))
+    import_structure(
+        graph,
+        MultiAgentTopology(
+            agents=[AgentNode(id=i.agent, name=i.agent, capabilities=list(i.tools)) for i in invs],
+            edges=[
+                AgentEdge(
+                    source_id=SESSION,
+                    target_id=i.agent,
+                    delegation=DelegationPattern.TOOL_CALL,
+                    data_shared=["task"],
+                    via_tool="Agent",
+                )
+                for i in invs[1:]
+            ],
+        ),
+    )
+    analysis = ToolChainAnalyzer(graph, typed=typed).analyze_tiers(include_cycles=False)
+    chains = [
+        c
+        for c in analysis.evidenced + analysis.possible
+        if (ends := c.evidence.get("scope", "|").split("|"))[0] != ends[1]
+        and quote(SESSION, safe="") in ends
+    ]
+    if inventory.completeness != "complete":  # spec 180: an unknown inventory leaves the tier
+        unknown = ChainFact(
+            kind="inventory",
+            subject=SESSION,
+            claim=inventory.completeness,
+            source="inventory",
+            authority="host",
+            detail="inherited",
+        )
+        for c in chains:
+            facts = [*(ChainFact.model_validate(f) for f in c.evidence.get("facts", ())), unknown]
+            c.tier, chosen = reduce_facts([[f] for f in facts])
+            c.evidence["facts"] = [f.model_dump(mode="json") for f in chosen]
+            c.evidence["promote_by"] = promote_by(chosen)
+    return chains, analysis
+
+
+def _session_findings(
+    scan: ClaudeCodeScan,
+    parent_tools: Iterable[str] | None,
+    inventories: list[ToolInventory],
+    typed: bool,
+    guards: tuple[Guard, ...],
+    blast_radius: BlastRadiusConfig | None,
+    config_valid: bool,
+    trifecta_roles: Mapping[str, Iterable[str]] | None,
+) -> list[StaticFinding]:
+    chains, _ = session_chains(
+        scan,
+        parent_tools,
+        inventories,
+        typed=typed,
+        guards=guards,
+        blast_radius=blast_radius,
+        config_valid=config_valid,
+        trifecta_roles=trifecta_roles,
+    )
+    files = {a.name: a.file for a in scan.agents}
+    replays = evaluate_chains(chains, guards, None)
+    return [
+        StaticFinding(
+            check_id=CHAIN_RULE_ID,
+            message=f"Session: {c.vulnerability_type} via {' -> '.join(c.tools)}, "
+            f"across the Agent tool to subagent '{sub}'",
+            severity=c.risk_level,  # type: ignore[arg-type]
+            file_path=files.get(sub, scan.root),
+            recommendation=_REC_CC001_SESSION,
+            agent=SESSION,
+            tools=tuple(c.tools),
+            guards=tuple(Guard.model_validate(g) for g in c.evidence.get("guards", [])),
+            tier=c.tier,
+            vulnerability_type=c.vulnerability_type,
+            evidence={k: v for k, v in c.evidence.items() if k in _EVIDENCE_KEYS | {"agents"}},
+            replay=replays[chain_key(c)],
+            unconfirmed=True,
+        )
+        for c in chains
+        for sub in [next(a for a in c.evidence["agents"] if a != SESSION)]
+    ]
+
+
 def _is_wildcard(tool: str) -> bool:
     if tool.endswith("(*)"):
         return True
@@ -282,30 +439,7 @@ def _audit_agent(
             guards=guards,
             tier=chain.tier if chain else "evidenced",
             vulnerability_type=chain.vulnerability_type if chain else None,
-            evidence={
-                k: v
-                for k, v in chain.evidence.items()
-                if k
-                in {
-                    "facts",
-                    "flag",
-                    "promote_by",
-                    "guards",
-                    "reason_code",
-                    "completeness",
-                    "counts",
-                    "member_digest",
-                    "possible_sinks",
-                    "possible_sources",
-                    "members_truncated",
-                    "policy",
-                    "source",
-                    "destination",
-                    "trigger",
-                    "assumptions",
-                    "tier_incomplete",
-                }
-            }
+            evidence={k: v for k, v in chain.evidence.items() if k in _EVIDENCE_KEYS}
             if chain
             else {},
             replay=replay,
@@ -429,13 +563,17 @@ def audit_claude_code(
     blast_radius: BlastRadiusConfig | None = None,
     config_valid: bool = True,
     exploit_prior: PriorArtifact | None = None,
+    parent_tools: Iterable[str] | None = None,
+    tier: str = "evidenced",
 ) -> AnalysisReport:
     """Static findings for every agent in *scan*; files_analyzed = scan.files_analyzed.
 
     ``typed`` adds typed chains (spec 066) to CC001; off by default. ``trifecta_roles`` are
     the LT001 leg overrides (spec 088); ``blast_radius`` the operator's data tags and external
     marks, which label the chain search (spec 182). ``config_valid`` False marks the chain
-    analysis incomplete: the operator's file was invalid.
+    analysis incomplete: the operator's file was invalid. ``parent_tools`` is the parent
+    session's tool set from the settings (#663); None when they list none, and the session's
+    chains are then possible, so they are searched only with ``tier="all"``.
     """
     config = config or StaticAnalysisConfig.default()
     findings = [
@@ -472,6 +610,17 @@ def audit_claude_code(
             config_valid,
             denied,
             exploit_prior,
+        )
+    if scan.agents and (parent_tools or tier == "all"):
+        findings += _session_findings(
+            scan,
+            parent_tools,
+            inventories,
+            typed,
+            guards,
+            blast_radius,
+            config_valid,
+            trifecta_roles,
         )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:

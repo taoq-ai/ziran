@@ -256,8 +256,7 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
-def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
-    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
+def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
     plugin_root = claude_code_plugin_root(scan)
     files = []
     # A plugin's project settings do not govern installations of that plugin.
@@ -270,12 +269,30 @@ def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = Fa
             plugin_root.resolve()
         ):
             files.insert(0, user_file)
+    return [p for p in files if not (p.is_symlink() or p.parent.is_symlink())]
 
+
+def extract_claude_code_parent_tools(
+    scan: ClaudeCodeScan, *, user_settings: bool = False
+) -> list[str] | None:
+    """The rules of ``permissions.allow`` in the settings: the parent session's tools (#663).
+
+    None when no settings file lists any, so the parent's tool set is unknown.
+    """
+    allowed = [
+        rule
+        for path in _settings_files(scan, user_settings)
+        for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
+        if (rule := _string(node))
+    ]
+    return list(dict.fromkeys(allowed)) or None
+
+
+def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
+    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
     facts: list[Guard] = []
     sandbox: list[tuple[str, dict[str, Node], Node | None]] = []
-    for path in files:
-        if path.is_symlink() or path.parent.is_symlink():
-            continue
+    for path in _settings_files(scan, user_settings):
         file = str(path)
         fields = _settings(path)
         permissions = fields.get("permissions")
