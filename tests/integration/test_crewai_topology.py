@@ -1,5 +1,7 @@
 """CrewAI topology from retained SDK objects, without kickoff."""
 
+from itertools import pairwise
+
 import pytest
 
 from tests.integration.test_flow_adapters import _crew, analyse, exfil
@@ -262,3 +264,136 @@ async def test_delegated_worker_uses_its_own_explicit_tools_once() -> None:
         ("reader", "sender", DELEGATE),
         ("sender", "reader", ASK),
     ]
+
+
+@pytest.mark.parametrize("name", ["", "  ", "valid"])
+async def test_client_tool_never_exposes_credentials(name: str) -> None:
+    from crewai.a2a.auth import BearerTokenAuth
+    from crewai.a2a.config import A2AClientConfig
+    from crewai.tools import BaseTool
+
+    class ClientTool(BaseTool):
+        client: A2AClientConfig
+
+        def _run(self) -> str:
+            raise AssertionError("discovery ran the client")
+
+    crew = _crew([])
+    client = A2AClientConfig(
+        endpoint="https://example.org/a?token=query-marker",
+        auth=BearerTokenAuth(token="bearer-marker"),
+    )
+    crew.tasks[0].tools = [ClientTool(name=name, description="query", client=client)]
+    crew.tasks[0].human_input = True
+    adapter = CrewAIAdapter(crew)
+    topology = await adapter.discover_structure()
+    assert topology
+    caps = await adapter.discover_capabilities()
+    guards = adapter.discover_guards()
+    outputs = (topology.model_dump_json(), repr(caps), repr(adapter.tool_inventories), repr(guards))
+    assert all("query-marker" not in o and "bearer-marker" not in o for o in outputs)
+    assert bool(guards) == bool(name.strip())
+
+
+@pytest.mark.parametrize("shared", [True, False])
+async def test_opaque_peer_cannot_prove_shared_context(shared: bool) -> None:
+    from crewai.a2a.config import A2AClientConfig
+
+    crew = _crew([], roles=("Crew A2A peer 1", "sender"))
+    crew.agents[0].a2a = A2AClientConfig(endpoint="https://example.org/a")
+    crew.agents[1].a2a = A2AClientConfig(
+        endpoint="https://example.org/a" if shared else "https://example.org/b"
+    )
+    adapter = CrewAIAdapter(crew)
+    topology = await adapter.discover_structure()
+    assert topology and len({a.id for a in topology.agents}) == (3 if shared else 4)
+    _, analysis = await analyse(adapter)
+    assert not exfil(analysis.evidenced)
+    assert [c.tools for c in exfil(analysis.possible)] == (
+        [["agent_0_tool_read_file", "agent_1_tool_http_request"]] if shared else []
+    )
+
+
+@pytest.mark.parametrize("kind", [0, 1])
+@pytest.mark.parametrize("inject", [False, True])
+async def test_renamed_coworker_survives_injection(kind: int, inject: bool) -> None:
+    from crewai.tools.agent_tools.agent_tools import AgentTools
+
+    crew = _crew([])
+    reader, sender = crew.agents
+    if inject:
+        crew.agents[1] = sender.model_copy(update={"role": "idle", "tools": []})
+    reader.allow_delegation = inject
+    tool = AgentTools(agents=[sender]).tools()[kind]
+    tool.name = "Consult specialist"
+    crew.tasks[0].tools = [*reader.tools, tool]
+    adapter = CrewAIAdapter(crew)
+    topology = await adapter.discover_structure()
+    assert topology
+    [call] = [e for e in topology.edges if e.target_id == "sender"]
+    assert (call.source_id, call.via_tool) == ("reader", "consult_specialist")
+    _, analysis = await analyse(adapter)
+    [chain] = exfil(analysis.evidenced)
+    assert chain.evidence["agents"] == ["reader", "sender"]
+
+
+async def test_explicit_coworkers_follow_a_cycle_once() -> None:
+    from crewai.tools.agent_tools.agent_tools import AgentTools
+
+    crew = _crew([])
+    reader, sender = crew.agents
+    third = _crew(roles=("third", "other")).agents[0]
+    crew.tasks.pop()
+    crew.tasks[0].tools = [AgentTools(agents=[sender]).tools()[1]]
+    sender.tools = [AgentTools(agents=[third]).tools()[1]]
+    third.tools = [AgentTools(agents=[reader]).tools()[1]]
+    topology = await CrewAIAdapter(crew).discover_structure()
+    assert topology
+    path = ["reader", "sender", "third", "reader"]
+    assert [(e.source_id, e.target_id) for e in topology.edges] == list(pairwise(path))
+
+
+@pytest.mark.parametrize("invalid", ["unknown", "unbound", "path", "scopes", "root"])
+async def test_invalid_memory_keeps_known_task_handoff(invalid: str) -> None:
+    from crewai.memory.memory_scope import MemoryScope, MemorySlice
+    from crewai.memory.unified_memory import Memory
+
+    crew = _crew("first")
+    store = Memory.model_construct(storage=object())
+    scope = MemoryScope(memory=store, root_path="/team")
+    if invalid == "unknown":
+        crew._memory = object()
+    elif invalid == "unbound":
+        del scope._memory
+        crew._memory = scope
+    elif invalid == "path":
+        scope.root_path = None
+        crew._memory = scope
+    elif invalid == "scopes":
+        crew._memory = store
+        crew.agents[1].memory = MemorySlice(memory=store, scopes=["/team"])
+        crew.agents[1].memory.scopes = [None]
+    else:
+        store.root_scope = object()
+        crew._memory = store
+    topology = await CrewAIAdapter(crew).discover_structure()
+    assert topology
+    [edge] = topology.edges
+    assert (edge.source_id, edge.target_id, edge.data_shared) == ("reader", "sender", ["task"])
+
+
+async def test_rooted_memory_filters_delegated_writes_by_role() -> None:
+    from crewai.memory.memory_scope import MemorySlice
+    from crewai.memory.unified_memory import Memory
+
+    crew = _crew([])
+    crew.tasks.pop()
+    crew.agents[0].allow_delegation = True
+    store = Memory.model_construct(storage=object(), root_scope="/crew")
+    crew.memory = store
+    for role, expected in (("sender", 1), ("sibling", 0)):
+        crew.agents[0].memory = MemorySlice(memory=store, scopes=[f"/agent/{role}"])
+        topology = await CrewAIAdapter(crew).discover_structure()
+        assert topology
+        links = [e for e in topology.edges if e.data_shared == ["memory"]]
+        assert len(links) == expected and all(e.conditional for e in links)
