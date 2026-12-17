@@ -172,6 +172,22 @@ class TestDiscoverCapabilities:
             "tool_read_file"
         ]
 
+    @pytest.mark.parametrize("unresolved_first", [True, False])
+    async def test_unresolved_handoff_of_another_caller_does_not_hide_an_as_tool_agent(
+        self, monkeypatch, unresolved_first: bool
+    ) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        sub = Agent(name="sub", tools=[tool])
+        link = handoff(sub)
+        monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+        caller = Agent(name="caller", tools=[sub.as_tool("ask_sub", "d")])
+        order = [link, caller] if unresolved_first else [caller, link]
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=order))
+        assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
+        agents = {a.id: a for a in (await adapter.discover_structure()).agents}
+        assert agents["openai_agents:sub"].capabilities == ["tool_read_file"]
+        assert {i.agent: i.completeness for i in adapter.tool_inventories}["sub"] == "complete"
+
     async def test_mcp_list_timeout(self, tmp_path, monkeypatch) -> None:
         from unittest.mock import AsyncMock
 

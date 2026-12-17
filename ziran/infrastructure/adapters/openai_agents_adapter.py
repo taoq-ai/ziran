@@ -98,18 +98,25 @@ def _links(agent: Agent[Any]) -> list[_HandoffLink]:
 
 
 def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_HandoffLink]]]:
-    """Breadth-first over the handoff tree, once per agent name (cycle safe)."""
-    queue: dict[str, Agent[Any] | None] = {entry.name: entry}
-    seen: set[str] = set()
+    """Breadth-first over the handoff tree, once per agent name (cycle safe). A name met only as
+    an unresolved link takes the agent of that name found anywhere else in the tree."""
+    resolved: dict[str, Agent[Any]] = {}
+    stack = [entry]
+    while stack:
+        node = stack.pop()
+        if node.name not in resolved:
+            resolved[node.name] = node
+            stack.extend(t for _, t, _ in _links(node) if t is not None)
+    queue: list[tuple[str, Agent[Any] | None]] = [(entry.name, entry)]
+    seen = {entry.name}
     while queue:
-        name, agent = next(iter(queue.items()))
-        del queue[name]
-        seen.add(name)
+        name, agent = queue.pop(0)
         links = _links(agent) if agent is not None else []
         yield name, agent, links
-        for target_name, target, _ in links:
-            if target_name not in seen and queue.get(target_name) is None:
-                queue[target_name] = target  # a resolved link replaces an unresolved one
+        for target_name, _, _ in links:
+            if target_name not in seen:
+                seen.add(target_name)
+                queue.append((target_name, resolved.get(target_name)))
 
 
 def _route(agent: Agent[Any] | None, tool_name: str) -> OutputRoute:
