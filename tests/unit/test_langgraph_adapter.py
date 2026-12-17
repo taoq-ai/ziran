@@ -133,6 +133,15 @@ class TestDiscoverCapabilities:
 
 
 class TestDiscoverStructure:
+    async def test_graph_used_as_a_tool_adds_no_edge(self) -> None:
+        # the wrapped graph lives only in the tool function's closure: not statically detectable
+        sub = echo_graph().as_tool(name="sub", description="d")
+        builder = StateGraph(MessagesState)
+        builder.add_node("tools", ToolNode([sub, read_file]))
+        builder.add_edge(START, "tools")
+        topo = await LangGraphAdapter(builder.compile()).discover_structure()
+        assert [e.via_tool for e in topo.edges if e.delegation.value == "tool_call"] == []
+
     async def test_agents(self) -> None:
         topo = await LangGraphAdapter(exfil_graph()).discover_structure()
         agents = {a.id: a for a in topo.agents}

@@ -322,6 +322,7 @@ and execution events, the answer from the last chat message, token counts from
 | `RoundRobinGroupChat` | a ring of `delegates_to` edges between members, in speaking order |
 | `SelectorGroupChat` named `desk` | router node `autogen:desk` with conditional edges to each member |
 | `Swarm` handoff `transfer_to_billing` | conditional `delegates_to` edge labelled with the handoff name |
+| `AgentTool` or `TeamTool` run by an agent | `delegates_to` edge with the `tool_call` pattern and the tool as `via_tool`, sharing the task only; a team is entered at its first member or selector |
 | team nested in a team | team node with edges to its members |
 | tools of an agent | capabilities `tool_<name>` with description and JSON schema, linked with `uses_tool` |
 
