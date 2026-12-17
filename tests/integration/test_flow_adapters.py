@@ -384,6 +384,24 @@ async def test_story3_s1_a_chain_crosses_the_handoff_once() -> None:
     assert not [c for c in exfil(analysis.possible) if c.tools[0] == "tool_send_email"]
 
 
+async def test_story3_as_tool_sub_agent_chain_crosses_the_boundary() -> None:
+    from agents import Agent, function_tool
+
+    from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
+
+    def send_email(to: str, body: str) -> str:
+        """Send an email."""
+        return ""
+
+    b = Agent(name="b", tools=[function_tool(send_email)])
+    a = Agent(name="a", tools=[function_tool(read_file), b.as_tool("ask_b", "Ask b")])
+    _, analysis = await analyse(OpenAIAgentsAdapter(a))
+    [chain] = [c for c in exfil(analysis.evidenced) if c.tools[-1] == "tool_send_email"]
+    assert chain.tools == ["tool_read_file", "tool_send_email"]
+    assert [h["kind"] for h in chain.evidence["flow"]] == ["out_port", "handoff", "in_port"]
+    assert chain.evidence["agents"] == ["openai_agents:a", "openai_agents:b"]
+
+
 async def test_story3_s2_an_input_filter_makes_it_possible_and_is_never_run() -> None:
     def input_filter(data: Any) -> Any:
         raise AssertionError("discovery ran the input filter")

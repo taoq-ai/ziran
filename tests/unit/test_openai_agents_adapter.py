@@ -317,6 +317,26 @@ class TestDiscoverStructure:
         topo = await adapter.discover_structure()
         assert topo.agents[1].capabilities == ["tool_read_file"]
 
+    async def test_as_tool_sub_agent_is_a_tool_call_edge(self) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        sub = Agent(name="sub", tools=[tool])
+        entry = Agent(name="entry", tools=[sub.as_tool("ask_sub", "Ask sub")])
+        adapter = OpenAIAgentsAdapter(entry)
+        assert [c.id for c in await adapter.discover_capabilities()] == [
+            "tool_ask_sub",
+            "tool_read_file",
+        ]
+        topo = await adapter.discover_structure()
+        assert [a.id for a in topo.agents] == ["openai_agents:entry", "openai_agents:sub"]
+        [edge] = topo.edges
+        assert (edge.source_id, edge.target_id, edge.via_tool) == (
+            "openai_agents:entry",
+            "openai_agents:sub",
+            "ask_sub",
+        )
+        assert edge.delegation == DelegationPattern.TOOL_CALL
+        assert edge.data_shared == ["task"]
+
     async def test_scanner_imports_tools_and_handoff(
         self, shared_attack_library: AttackLibrary
     ) -> None:
