@@ -139,8 +139,8 @@ Checked FR by FR in the last gate round. This table is the index from requiremen
 | 003, 004 | T002, T004 | 015 | T010 |
 | 005 | T001, T003, T014 | 016, 017 | T011, T012 |
 | 006 | T007 | 018 | T006, T008, T011 |
-| 007 | T001, T010 | 019 | T011; spec 198 T017b |
-| 008 | T014 | 020 | T013 |
+| 007 | T001, T010 | 019 | T011, T012, T013; spec 198 T017b |
+| 008 | T014 | 020 | T013, T019 |
 | 009 to 012 | T010, T012 | 021, 022 | T002, T006, T009 |
 | 013 | T010, T012 | 023 to 026 | T005, T006, T008 |
 
@@ -157,18 +157,21 @@ Added in that round because nothing tested it: the record assertion in T010 (FR-
   Section in `docs/concepts/tool-chains.md` (what a flag is and is not, which chains
   are covered); spec 200 section in `docs/migration/chain-tiers.md`; the fields in
   `docs/reference/cli.md`; the release statuses in `benchmarks/static/README.md`.
-## Out of this PR
-
-- [ ] T016 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T016
   Run `ruff check ziran tests benchmarks scripts`, `ruff format --check ziran tests benchmarks scripts`, `mypy ziran`, `pytest -m unit`,
   `pytest -m integration` and `mkdocs build --strict`. Once, for this pull request only, run
   `git diff --numstat $(git merge-base HEAD origin/develop)` and confirm in the pull request
   body that each excepted file gained at most the allowance listed in `plan.md`. This is a
   review check, not a test.
-- [ ] T017 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T017
   Extend `tests/unit/test_calibration_sizes.py`: each new module and test file of this
   spec is at most 400 lines, `result_builder.py` is under 400 and `scanner.py` is 750. These
   are absolute caps; the test compares nothing with a base commit.
+
+## Out of this PR
+
+The checkout has only the dev split. T018 and T019 need the private release job,
+frozen private inputs and persistent exposure history.
 
 ### Phase 5: data (private release job; not code)
 
