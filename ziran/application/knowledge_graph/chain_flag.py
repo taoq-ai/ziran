@@ -25,7 +25,7 @@ def row_identity(
             return None
         chain = vars(chain)
     evidence = chain.get("evidence") or {}
-    tools = chain.get("tools") or ()
+    tools: Sequence[str] = chain.get("tools") or ()
     policy = evidence.get("policy")
     if (
         not policy

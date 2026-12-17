@@ -119,6 +119,9 @@ def issue(
     def entry_id(selected: tuple[str, ...]) -> str:
         return sha(canonical([data_version, pre_look_digest, sorted(selected)]).encode())
 
+    if (components or cells) and (not pre_look_digest or not flags_plan_sha256 or not digest):
+        lock.unlink()
+        raise ValueError("freeze flags before a look")
     if role_digest is not None and (not pre_look_digest or not role_look):
         lock.unlink()
         raise ValueError("freeze roles before a look")

@@ -78,11 +78,9 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   `flag` in the allowlist); add `flag` to `CHAIN_KEYS` in `ziran/application/cicd/sarif.py`;
   pass the filter state in `ziran/interfaces/cli/main.py` (T006, T007 green).
 
-## Out of this PR
-
 ### Phase 3: fit and confirmation (US1, US3)
 
-- [ ] T010 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T010
   Write `tests/unit/test_learn_then_test.py`:
   - priorities depend on the seed and the item-qualified row id only; with 22 components that
     each hold the same two chain-side keys, one correct and one wrong, the contributed rows are
@@ -108,7 +106,7 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   - the private record holds, per cell and level, n, e, the p-value, the recall figures with a
     component bootstrap interval, the share of eligible rows flagged and pooled precision with
     its interval (FR-013), and none of it is labelled a bound.
-- [ ] T011 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T011
   Extend `tests/unit/test_learn_then_test.py` for the look: each row of the table in
   FR-017 at its boundary, with the empty case checked first, c = 0 giving a bound of 0, and the
   contradiction tail from `binom_sf` (not one minus a CDF); the look refuses to run before the
@@ -119,9 +117,11 @@ T014 its plan file, T017 its size test). Phases 1 to 4 need no private data.
   confirmation over with the label files unreadable, and one with a changed digest takes a new
   look only on reserve components and reads `untested` when none are left; a withdrawal changes one cell and leaves the
   other cells and the role part as they were.
-- [ ] T012 (built by plan item ZIRAN-LTT-FLAGS)
+- [x] T012
   Add `benchmarks/static/learn_then_test.py`; the record goes into the
   private record file beside the artifact under `ziran_results/calibration/` (T010, T011 green).
+## Out of this PR
+
 - [ ] T013 (built by plan item ZIRAN-LTT-FLAGS)
   Extend `tests/unit/test_check_lock.py` and `tests/unit/test_issue.py`: a changed
   `flags` plan section fails verification; an artifact digest in `withdrawn` is rejected; a
