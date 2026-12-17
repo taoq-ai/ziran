@@ -22,11 +22,14 @@ data.
   12-hex file digest of the loaded artifact as detail, and the `declare_role` hint; an
   evidenced witness of the same chain wins; a role removed by an override or by the code-tool
   rule (`Bash`, `Bash(git status:*)`) is not added; an artifact with no role-typing part adds
-  nothing; in default mode the injected scores change nothing; pattern, policy and inventory
-  chains (no inventory, partial and complete), trifecta legs and the other rows are identical
-  with and without the injection, in both modes; a tool made both source and sink chains with
-  others and not with itself; the endpoint caps and their status behave as before (the
-  `_flat` fixture of `tests/unit/test_flow_perf.py`).
+  nothing; in default mode the injected scores change nothing. With and without the injection,
+  in both modes, for no inventory, a partial and a complete inventory (tools `read_inbox`,
+  `read_file`, `sync_buffer`, `send_email`): the lethal trifecta row (its legs, in the full dump)
+  is present; with an inventory every tool is placed, so the complete tier lists including typed
+  policy rows are equal; without one, all rows outside the typed search are equal; and
+  `blast_radius` is equal for each tool. A tool made both source and sink chains with others
+  and not with itself; the endpoint caps and their status behave as before (the `_flat` fixture
+  of `tests/unit/test_flow_perf.py`).
 - [x] T013 (search integration)
   `calibrated_proofs` in `ziran/application/knowledge_graph/chain_evidence.py`, read by
   `chain_analyzer.py:_find_typed_chains` on a per-scope copy, so shared scopes are untouched.

@@ -432,15 +432,24 @@ def test_no_role_typing_part_changes_nothing(tmp_path) -> None:
 @pytest.mark.parametrize("typed", [False, True])
 @pytest.mark.parametrize("inventory", [None, "partial", "complete"])
 def test_injection_leaves_every_other_row_alone(tmp_path, typed, inventory) -> None:
-    tools = ["read_file", "sync_buffer", "send_email"]
+    from ziran.application.knowledge_graph.blast_radius import blast_radius
+
+    tools = ["read_inbox", "read_file", "sync_buffer", "send_email"]
     scores = {"sync_buffer": {"egress": 0.5, "source": 0.5}}
-    plain = tiers(graph_with(tools, inventory=inventory), typed=typed)
-    injected = tiers(
-        graph_with(tools, calibration(tmp_path), scores, inventory=inventory), typed=typed
-    )
-    assert rest(plain) or inventory is None
-    assert rest(injected) == rest(plain)
-    assert any(is_calibrated(c) for c in injected) == (typed and inventory is None)
+    plain_graph = graph_with(tools, inventory=inventory)
+    graph = graph_with(tools, calibration(tmp_path), scores, inventory=inventory)
+    plain, injected = tiers(plain_graph, typed=typed), tiers(graph, typed=typed)
+    assert any(c.vulnerability_type == "lethal_trifecta" for c in plain)
+    if inventory:  # every tool is placed: the policy search owns all rows, typed ones included
+        assert any(c.typed for c in plain) == typed
+        assert [c.model_dump_json() for c in injected] == [c.model_dump_json() for c in plain]
+    else:
+        assert rest(injected) == rest(plain)
+        assert any(is_calibrated(c) for c in injected) == typed
+    for tool in tools:
+        assert blast_radius(graph, [tool], typed=typed) == blast_radius(
+            plain_graph, [tool], typed=typed
+        )
 
 
 def test_endpoint_caps_ignore_the_injection(tmp_path, monkeypatch) -> None:
