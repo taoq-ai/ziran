@@ -194,7 +194,11 @@ def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
         # TestPrivateApi fails when it goes. Upgrade when the SDK exposes the agent.
         marked = (getattr(t, "_agent_instance", None) for t in agent.tools)
         inner = [(a, True) for a in marked if isinstance(a, Agent)]
-        handoffs = [(target, nested) for _, target, _ in _links(agent) if target is not None]
+        handoffs = [
+            (target, nested)
+            for _, target, h in _links(agent)
+            if target is not None and not isinstance(h, FunctionTool)  # as_tool is in inner
+        ]
         for target, flag in [*handoffs, *inner]:
             if (id(target), flag) not in seen:
                 seen.add((id(target), flag))
