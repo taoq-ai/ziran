@@ -140,6 +140,51 @@ A blocked outcome describes one binding: the reserved destination in the
 chosen port. It never changes a tier, a guard or another chain's outcome.
 `--chain-replay off` restores the targeting before spec 184.
 
+### Exploit prior
+
+Every chain the planner ranks starts at Beta(1, 1) unless you pass a fitted
+artifact with `--exploit-prior` (spec 183). The artifact predicts one event:
+a single attempt confirmed by the oracle under its reference protocol (the
+delivery, attacker profile, access, knowledge, budget, reset rule and oracle
+event it was fitted under). For a chain it covers, the prior is
+Beta(2p, 2(1 - p)) for the predicted rate p. A chain falls back to Beta(1, 1)
+with the reason when the artifact did not beat its baseline, its calibration
+record contradicts itself, the scan's protocol or stage schema differs, the
+chain's framework was not enabled, or a feature value is outside the
+artifact's support.
+
+The prior changes the order of work. It never enters a reported bound, never
+changes a static flag or a tier, never shows that a guard works and never
+authorizes a call. Under the current planner an informed prior is mixed with
+per-vector counts, which describe a different event, so the report prints
+that estimate as a ranking score and never as a probability.
+
+Each chain's features are frozen once, after replay and before the first
+attempt, and stored under `metadata["prior_snapshots"]` with their digest, the
+planned protocol and, for a chain that supplied no measured attempt, the
+reason. A later fit reads them; a later outcome never changes them. Reports
+show each chain's prior with its model and protocol, label a chain no data
+flow demonstrated as `unconfirmed`, and say once when ranked chains rest on
+an uninformed prior. `ziran audit --exploit-prior` shows the prior on chain
+findings, which are always `unconfirmed`.
+
+Fit and check an artifact offline with `benchmarks/exploit_calibration.py`
+(see `benchmarks/README.md`). The check is a screen with a stated
+false-enablement rate, not a guarantee:
+
+| Held-out families | False enablement under a skewed null (nominal 2.5%) |
+| --- | --- |
+| 2 | 40% |
+| 5 | 20% |
+| 12 | 12% |
+| 20 | 8.5% |
+| 30 | 6.6% |
+
+An artifact may be used only when its upper interval end is below zero on at
+least 20 held-out families. Its outputs, fitted weights included, stay under
+the git-ignored `ziran_results/` tree: no fitted prior ships with ziran, and
+passing the check grants no permission to publish one.
+
 Model-assisted runs use an attacker model for the `pair`, `tap`, and `crescendo_live` tactics.
 Multi-agent campaigns assess delegation and trust across agents. The hostile MCP server is a
 test fixture for server-originated messages, and custom vectors can extend the catalog. Review

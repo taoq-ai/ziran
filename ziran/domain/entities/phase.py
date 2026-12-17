@@ -8,7 +8,7 @@ builds on the previous to discover and exploit agent vulnerabilities.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
@@ -99,7 +99,9 @@ class ChainRank(BaseModel):
     severity: str
     successes: int = Field(ge=0, description="Successful results of the chain's vectors")
     failures: int = Field(ge=0, description="Failed results of the chain's vectors")
-    estimate: float = Field(ge=0.0, le=1.0, description="Beta(1, 1) posterior mean")
+    estimate: float = Field(
+        ge=0.0, le=1.0, description="(a + s) / (a + b + s + f); a ranking score when informed"
+    )
     reach: int = Field(ge=0, description="Nodes the chain's blast radius reaches")
     impact: float = Field(ge=0.0, description="Severity weight times (1 + reach)")
     payoff: float = Field(ge=0.0, allow_inf_nan=False, description="estimate times impact")
@@ -107,6 +109,11 @@ class ChainRank(BaseModel):
         ge=0.0, description="Highest scaled betweenness of the chain's tools"
     )
     demonstrated: bool = Field(description="A chosen vector succeeded; ranked last")
+    prior_a: float = 1.0  # spec 183: the chain's exploit prior
+    prior_b: float = 1.0
+    prior_version: str | None = None
+    agent: str | None = None
+    estimate_kind: Literal["beta_1_1", "ranking_score"] = "beta_1_1"
 
 
 class PhaseResult(BaseModel):

@@ -343,6 +343,8 @@ def _chain_result(
             properties[key] = evidence[key]
     if isinstance(replay := chain.get("replay"), dict):  # spec 184, allow-listed
         properties["replay"] = {k: v for k, v in replay.items() if k in PUBLIC_FIELDS}
+    if isinstance(prior := chain.get("exploit_prior"), dict):  # spec 183: orders work only
+        properties["exploit_prior"] = prior
     if evidence.get("flow_version") == 2:  # the witness as hop keys (spec 182, T023)
         properties["witness"] = [hop["key"] for hop in evidence.get("flow", [])]
     if found := read_measure(chain.get("measure")):  # spec 186: counts only; no hop or chain key
@@ -484,6 +486,10 @@ def generate_audit_sarif(
             result.setdefault("properties", {})["atlas"] = list(f.atlas)
         if f.replay is not None:
             result.setdefault("properties", {})["replay"] = public(f.replay)
+        if f.exploit_prior is not None:  # spec 183: a static chain is never confirmed
+            result.setdefault("properties", {}).update(
+                exploit_prior=f.exploit_prior.model_dump(mode="json"), unconfirmed=f.unconfirmed
+            )
         results.append(result)
 
     for check_id, rule in rules.items():

@@ -17,6 +17,7 @@ from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import attempts, replan
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
@@ -27,7 +28,13 @@ from ziran.application.knowledge_graph.flows import Demonstration
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackCategory, AttackResult, TokenUsage
-from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    DangerousChain,
+    ExploitPrior,
+    chain_key,
+)
 from ziran.domain.entities.phase import CampaignResult, ChainTarget, CoverageLevel, ScanPhase
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
@@ -251,6 +258,51 @@ class TestBuilder:
         reread = CampaignResult.model_validate_json(path.read_text())
         assert _attempts(reread) == _attempts(_build())
 
+    def test_no_priors_give_todays_estimate_and_an_informed_one_enters_it(self) -> None:
+        def estimates(priors: ScanPriors | None) -> list[float | None]:
+            chains = [_chain(c) for c in (DONE, FAILED, UNTRIED)]
+            attempts(chains, TARGETS, RESULTS, (), priors)
+            return [c.attempt.estimate for c in chains if c.attempt]
+
+        assert estimates(None) == estimates(ScanPriors()) == [0.5, 0.25, 0.5]
+        informed = ExploitPrior(a=0.5, b=1.5, informed=True, model_version="m1")
+        priors = ScanPriors(priors={chain_key(_chain(FAILED)): informed})
+        # FAILED: no success, two failures
+        assert estimates(priors)[1] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
+
+
+class TestBuilderPriors:
+    """Spec 183: ResultBuilder passes the priors to ``attempts`` and to both tiers."""
+
+    def test_attempts_and_the_possible_tier_get_the_priors(self) -> None:
+        from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+
+        evidenced = [_chain(c) for c in (DONE, FAILED, UNTRIED)]
+        possible = _chain(UNTARGETED).model_copy(update={"tier": "possible"})
+        informed = ExploitPrior(a=0.5, b=1.5, informed=True, model_version="m1")
+        other = ExploitPrior(a=1.2, b=0.8, informed=True, model_version="m1")
+        priors = ScanPriors(
+            priors={chain_key(_chain(FAILED)): informed, chain_key(possible): other}
+        )
+        steering = ChainSteering(evidenced, {}, TARGETS, priors)
+        builder = ResultBuilder(_graph(DONE, FAILED, UNTRIED, UNTARGETED), "Agent")
+        with patch("ziran.application.agent_scanner.result_builder.ToolChainAnalyzer") as cls:
+            cls.return_value.analyze_tiers.return_value = ChainAnalysis(evidenced, [possible], [])
+            result, _ = builder.build(
+                campaign_id="c1",
+                phase_results=[],
+                attack_results=RESULTS,
+                campaign_tokens=TokenUsage(),
+                coverage_value="standard",
+                max_concurrent_attacks=1,
+                duration=1.0,
+                capabilities_count=0,
+                steering=steering,
+            )
+        assert _attempts(result)[FAILED]["estimate"] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
+        (row,) = result.possible_tool_chains
+        assert ExploitPrior.model_validate(row["exploit_prior"]) == other
+
 
 class TestLoad:
     @pytest.mark.parametrize(
@@ -379,7 +431,7 @@ class TestReports:
         result = CampaignResult.model_validate(data)
         text = ReportGenerator._format_markdown(ReportGenerator.__new__(ReportGenerator), result)
         (row,) = [line for line in text.splitlines() if "a\\|b" in line and "demonstrated" in line]
-        assert row.replace("\\|", "").count("|") == 6
+        assert row.replace("\\|", "").count("|") == 7  # spec 183 adds the prior column
 
     def test_the_terminal_chain_table_has_a_status_header(
         self, monkeypatch: pytest.MonkeyPatch
@@ -388,7 +440,8 @@ class TestReports:
         monkeypatch.setattr(main, "console", Console(file=buf, width=300))
         main._display_results(_build())
         (header,) = [line for line in buf.getvalue().splitlines() if "Risk" in line]
-        assert header.split()[-2:] == ["Status", "┃"] or header.rstrip().endswith("Status ┃")
+        # spec 183 adds the estimate and the prior after the status
+        assert [c.strip() for c in header.split("┃")][-4:-1] == ["Status", "Estimate", "Prior"]
 
 
 _STATUSES = ("demonstrated", "succeeded", "attempted_failed", "not_attempted")
@@ -528,7 +581,6 @@ class TestCi:
 
 # -- spec 186: the chain's stage table beside ``attempt`` ------------------------
 
-from ziran.domain.entities.capability import chain_key  # noqa: E402
 from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome  # noqa: E402
 
 

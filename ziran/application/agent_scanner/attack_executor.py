@@ -34,7 +34,7 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.interfaces.a2a_wire import A2AWire
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import provider_name, scan_metadata
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
@@ -97,9 +97,7 @@ class AttackExecutor:
         control_replay: bool = False,
     ) -> None:
         self._adapter = adapter
-        # Bounded-cardinality provider label for metrics (e.g. "anthropic",
-        # "langchain") derived from the adapter class name.
-        self.provider = type(adapter).__name__.removesuffix("Adapter").lower() or "unknown"
+        self.provider = provider_name(adapter)  # the metrics label (e.g. "langchain")
         self._detector_pipeline = detector_pipeline
         self._streaming = streaming
         self._emitter = emitter or ProgressEmitter()

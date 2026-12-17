@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ziran.domain.entities.calibration import CalibrationBlock
-    from ziran.domain.entities.capability import ReplayOutcome, Tier
+    from ziran.domain.entities.capability import ExploitPrior, ReplayOutcome, Tier
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -75,6 +75,8 @@ class StaticFinding:
     evidence: Mapping[str, Any] = field(default_factory=dict)
     atlas: tuple[str, ...] = ()  # MITRE ATLAS technique ids (Agent Skills rows, spec 125)
     replay: ReplayOutcome | None = None  # spec 184: guard evaluation of a chain finding
+    exploit_prior: ExploitPrior | None = None  # spec 183: chain findings only
+    unconfirmed: bool = False  # spec 183: a static chain finding no attack confirmed
 
 
 @dataclass

@@ -13,10 +13,11 @@ import itertools
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
-from ziran.domain.entities.capability import ChainAttempt
+from ziran.domain.entities.capability import ChainAttempt, ExploitPrior
 from ziran.domain.entities.phase import ChainRank
 
 if TYPE_CHECKING:
@@ -30,19 +31,26 @@ if TYPE_CHECKING:
     from ziran.domain.entities.phase import ChainTarget
 
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+_NO_PRIOR = ScanPriors()
 
 
 def replan(
-    steering: ChainSteering, graph: AttackKnowledgeGraph, results: Sequence[AttackResult]
+    steering: ChainSteering,
+    graph: AttackKnowledgeGraph,
+    results: Sequence[AttackResult],
+    priors: ScanPriors | None = None,
 ) -> list[ChainRank]:
     """Rank *steering*'s chains, write the estimates to the graph, reorder ``steering.vectors``.
 
-    Returns the ranking, best first; demonstrated chains come last.
+    Returns the ranking, best first; demonstrated chains come last. A chain's exploit prior
+    (spec 183, *priors*) enters its estimate only; edges keep Beta(1 + s, 1 + f).
     """
     if not steering.targets:
         return []
     wins, losses = tally(results)
-    severity = {(tuple(c.tools), c.vulnerability_type): c.risk_level for c in steering.chains}
+    chains = {
+        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
+    }
     # the export's cached betweenness (min-max scaled keeps the order; 0 above 800 nodes)
     central = {n["id"]: n["centrality"] for n in graph.export_state()["nodes"]}
     config = graph.blast_radius_config
@@ -59,10 +67,12 @@ def replan(
             counts = pooled.setdefault(hop, [0, 0])
             counts[0] += s
             counts[1] += f
-        level = severity.get((tuple(target.tools), target.vulnerability_type), "low")
+        chain = chains.get((tuple(target.tools), target.vulnerability_type, target.agent))
+        level = chain.risk_level if chain is not None else "low"
+        prior = (priors or _NO_PRIOR).of(chain) if chain is not None else ExploitPrior()
         radius = blast_radius(graph, target.tools, external=config.external, tags=config.tags)
         reach = sum(radius.demonstrated.counts.values()) + sum(radius.reachable.counts.values())
-        estimate = _estimate(s, f)
+        estimate = _estimate(s, f, prior.a, prior.b)
         impact = float(SEVERITY_WEIGHT.get(level, 1) * (1 + reach))
         rank = ChainRank(
             tools=list(target.tools),
@@ -76,6 +86,11 @@ def replan(
             payoff=estimate * impact,
             betweenness=max((central.get(t, 0.0) for t in target.tools), default=0.0),
             demonstrated=s > 0,
+            prior_a=prior.a,
+            prior_b=prior.b,
+            prior_version=prior.model_version,
+            agent=target.agent,
+            estimate_kind="ranking_score" if prior.informed else "beta_1_1",
         )
         ranked.append((rank, target.vector_ids))
     for (u, v, edge_type), (s, f) in pooled.items():
@@ -99,9 +114,9 @@ def tally(results: Sequence[AttackResult]) -> tuple[Counter[str], Counter[str]]:
     return wins, losses
 
 
-def _estimate(successes: int, failures: int) -> float:
-    """The Beta(1, 1) posterior mean."""
-    return (1 + successes) / (2 + successes + failures)
+def _estimate(successes: int, failures: int, a: float, b: float) -> float:
+    """The Beta(a, b) posterior mean; under an informed prior a ranking score (spec 183)."""
+    return (a + successes) / (a + b + successes + failures)
 
 
 def attempts(
@@ -109,6 +124,7 @@ def attempts(
     targets: Sequence[ChainTarget],
     results: Sequence[AttackResult],
     shown: Sequence[Demonstration] = (),
+    priors: ScanPriors | None = None,
 ) -> None:
     """Set each chain's ``attempt`` from the vectors aimed at it (spec 163).
 
@@ -131,6 +147,7 @@ def attempts(
         s = sum(wins[v] for v in tried)
         f = sum(losses[v] for v in tried)
         tools = set(chain.tools)
+        prior = (priors or _NO_PRIOR).of(chain)
         flowed = any(
             d.vector_id in tried and wins[d.vector_id] and {d.source_tool, d.sink_tool} <= tools
             for d in shown
@@ -150,7 +167,7 @@ def attempts(
                 if r.vector_id in (ids or ())
                 for budget in r.attacker_budgets
             ],
-            estimate=None if ids is None else _estimate(s, f),
+            estimate=None if ids is None else _estimate(s, f, prior.a, prior.b),
         )
 
 

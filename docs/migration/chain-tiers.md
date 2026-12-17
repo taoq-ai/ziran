@@ -256,6 +256,30 @@ trusted or public.
 
 ## Exploit prior (spec 183)
 
+Without `--exploit-prior` the plan does not change: every chain starts at
+Beta(1, 1), and each ranking field and vector order is as before. The output
+gains fields:
+
+- Each chain in `dangerous_tool_chains` and `possible_tool_chains` carries
+  `exploit_prior`, written compactly: `{"a": 1.0, "b": 1.0, "informed":
+  false, "fallback": "no_artifact"}` when no artifact was given. Fields left
+  out read as their defaults.
+- Each `chain_ranking` row gains `prior_a`, `prior_b`, `prior_version`,
+  `agent` and `estimate_kind` (`beta_1_1` or `ranking_score`). Rows are now
+  kept apart by agent, so two agents with equal tool names each keep their
+  own severity.
+- The local JSON result gains `metadata["prior_snapshots"]`, one entry per
+  chain key. With an artifact it also gains `metadata["exploit_prior"]` with
+  the file's SHA-256 and version. SARIF carries `properties.exploit_prior`;
+  the audit SARIF also carries `unconfirmed`. Snapshots never reach SARIF.
+- `ziran audit --format json` adds `exploit_prior` and `unconfirmed` to each
+  chain finding. Python findings are unchanged.
+- The Markdown and HTML chain tables gain a Prior column, and the terminal
+  chain table gains Estimate and Prior columns.
+
+With an artifact, check its calibration record before you trust a new order.
+An informed estimate is a ranking score, not a probability.
+
 ## Chain targeting under declared guards (spec 184)
 
 Before the campaign, `ziran scan` now checks each targeted chain's path

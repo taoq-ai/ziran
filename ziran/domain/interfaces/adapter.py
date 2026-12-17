@@ -96,6 +96,14 @@ class AgentState(BaseModel):
     memory: dict[str, Any] = Field(default_factory=dict)
 
 
+def provider_name(adapter: object) -> str:
+    """A bounded-cardinality provider label (e.g. "langchain") from the adapter class name.
+
+    Metrics label by it, and the exploit prior's ``adapter`` feature is it (spec 183).
+    """
+    return type(adapter).__name__.removesuffix("Adapter").lower() or "unknown"
+
+
 class BaseAgentAdapter(ABC):
     """Abstract adapter interface for any agent framework.
 
