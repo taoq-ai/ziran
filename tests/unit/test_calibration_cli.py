@@ -247,6 +247,8 @@ def test_flag_reports(runner, state, phrase):
         campaign.metadata["chain_analysis"] = {"complete": False, "reasons": ["endpoint_cap"]}
     result = scan(runner, "--calibration", "art", campaign=campaign)
     assert phrase in result.stdout, result.output
+    if state == "confirmed":
+        assert "simultaneous confidence" in result.stdout and "80%" in result.stdout
     path = "out/test_campaign_001_report.json"
     data = json.loads(Path(path).read_bytes())
     runner.invoke(main.cli, ["ci", path, "--sarif", "saved"])

@@ -2,22 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
-
-from ziran.application.knowledge_graph.chain_flag import Chain, apply_flags
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
-    from pathlib import Path
-
-    from ziran.application.static_analysis.analyzer import AnalysisReport
-    from ziran.domain.entities.tool_inventory import ToolInventory
-
 from hashlib import sha256
-from typing import get_args
+from typing import TYPE_CHECKING, NamedTuple, get_args
 
 from ziran.application.calibration import family
 from ziran.application.calibration.inputs import InputError, decode, read_bytes
+from ziran.application.knowledge_graph.chain_flag import Chain, apply_flags
 from ziran.domain.entities.calibration import (
     CalibrationArtifact,
     CalibrationBlock,
@@ -31,6 +21,13 @@ from ziran.domain.entities.calibration import (
     RoleBlockEntry,
 )
 from ziran.domain.entities.capability import Tier
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+    from pathlib import Path
+
+    from ziran.application.static_analysis.analyzer import AnalysisReport
+    from ziran.domain.entities.tool_inventory import ToolInventory
 
 
 def code_hash(families: Iterable[Family]) -> str:

@@ -78,7 +78,11 @@ def test_fixed_start_exact():
     fixed = adaptive = 0.0
     for k in range(39):
         mass = math.comb(38, k) / 2**38
-        strict = (1 - 0.101) ** k if ltt.walk(cell, [(k, 0)]).level else 0
+        strict = sum(
+            math.comb(k, e) * 0.101**e * 0.899 ** (k - e)
+            for e in range(k + 1)
+            if ltt.walk(cell, [(k, e)]).level
+        )
         loose = binom_cdf(min(1, k), k, (0.101 + 0.303) / 2)
         fixed += mass * strict
         adaptive += mass * (strict if k >= 22 else loose)

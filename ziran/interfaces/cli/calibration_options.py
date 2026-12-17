@@ -5,19 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import click
+
 from ziran.application.agent_scanner.result_builder import annotate_scan as annotate_scan
+from ziran.application.calibration.artifact import Annotation, block, load_artifact
+from ziran.interfaces.cli.calibration_report import lines
 
 if TYPE_CHECKING:
     from ziran.application.static_analysis.analyzer import AnalysisReport
     from ziran.domain.entities.calibration import CalibrationBlock, Family
     from ziran.domain.entities.ci import GateResult
     from ziran.domain.entities.phase import CampaignResult
-
-
-import click
-
-from ziran.application.calibration.artifact import Annotation, block, load_artifact
-from ziran.interfaces.cli.calibration_report import lines
 
 option = click.option(
     "--calibration",

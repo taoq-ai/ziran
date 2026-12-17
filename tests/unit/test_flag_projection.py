@@ -165,3 +165,30 @@ def test_scan_projection_after_observations(runner):
     rows = doc["dangerous_tool_chains"] + doc["possible_tool_chains"]
     assert any(c["evidence"].get("observed", {}).get("by", {}).get("model") == 2 for c in rows)
     compare(item, part, rows)
+
+
+def test_other_dev_replays_in_scan_json(runner):
+    from tests.unit.test_cli_main import _minimal_campaign_result
+    from ziran.domain.entities.phase import CampaignResult
+
+    part = setup_part("in_process")
+    for item in load(ROOT, "dev")[0].values():
+        if item.input_kind == "claude_code":
+            continue
+        campaign = CampaignResult.model_validate(_minimal_campaign_result())
+        campaign.tool_inventories = [i for unit in item.replay for i in unit.tool_inventories]
+        for _, analysis in run(item.replay):
+            if not analysis.status["complete"]:
+                campaign.metadata["chain_analysis"] = analysis.status
+            campaign.dangerous_tool_chains.extend(
+                c.model_dump(mode="json") for c in analysis.evidenced
+            )
+            campaign.possible_tool_chains.extend(
+                c.model_dump(mode="json") for c in analysis.possible
+            )
+        path = Path("out/test_campaign_001_report.json")
+        path.unlink(missing_ok=True)
+        result = scan(runner, "--calibration", "art", campaign=campaign)
+        assert path.exists(), result.output
+        doc = json.loads(path.read_bytes())
+        compare(item, part, doc["dangerous_tool_chains"] + doc["possible_tool_chains"])

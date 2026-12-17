@@ -147,3 +147,10 @@ def test_bad_flags(bad):
         part["cells"][0].update(bad)
     with pytest.raises(ValidationError):
         CalibrationArtifact.model_validate(example() | {"flags": part})
+
+
+def test_confirmed_report_needs_targets():
+    from ziran.domain.entities.calibration import FlagTierBlock
+
+    with pytest.raises(ValidationError):
+        FlagTierBlock(status="certified", level=1, confirmation="confirmed")

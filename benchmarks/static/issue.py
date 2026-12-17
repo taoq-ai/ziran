@@ -2,10 +2,12 @@
 
 import argparse
 import json
+import logging
+import os
 import secrets
 import sys
 from collections.abc import Iterable
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -221,11 +223,17 @@ def main() -> int:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    previous = logging.root.manager.disable
     try:
-        issue(args.data, args.out)
+        # Replay logs contain private chain counts. Only the job status may leave this step.
+        logging.disable(logging.CRITICAL)
+        with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
+            issue(args.data, args.out)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"--data ({type(exc).__name__})", file=sys.stderr)
         return 2 if isinstance(exc, InputError) else 1
+    finally:
+        logging.disable(previous)
     return 0
 
 

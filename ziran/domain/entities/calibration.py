@@ -97,6 +97,8 @@ class FlagTierBlock(Model):
     @model_validator(mode="after")
     def check_certificate(self) -> Self:
         certified = self.status == "certified"
+        if certified and (self.alpha is None or self.delta is None):
+            raise ValueError("A certified tier requires both registered targets")
         if certified != (self.level is not None) or certified != (self.confirmation is not None):
             raise ValueError("Only certified cells require a level and confirmation")
         return self

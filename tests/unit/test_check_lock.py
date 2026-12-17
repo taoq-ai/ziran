@@ -102,8 +102,11 @@ def test_flag_plan_and_withdrawn(tmp_path, monkeypatch):
     original = path.read_bytes()
     path.write_text(annotated.model_copy(update={"nonce": "c" * 64}).model_dump_json())
     assert check_lock.main(["--write", *args]) == 0
+    current = path.read_bytes()
     path.write_bytes(original)
     assert check_lock.main(["--write", *args]) == 1
+    path.write_bytes(current)
+    assert check_lock.main(["--release", *args]) == 0
     raw["flags"]["seed"] += 1
     file.write_text(json.dumps(raw))
     assert check_lock.main(["--release", *args]) == 1

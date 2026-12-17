@@ -50,6 +50,13 @@ def lines(info: CalibrationBlock | None) -> list[str]:
                     "the chain is reachable; no exploit was demonstrated. Chains without a source, "
                     "a sink and a policy are not covered."
                 )
+                if info.role_typing and info.role_typing.status == "applied":
+                    shares = sum(entry.delta for entry in info.role_typing.roles.values())
+                    joint = max(0.0, 1 - shares - cell.delta)
+                    text += (
+                        f" The simultaneous confidence for this flag target and the role "
+                        f"targets is at least {joint * 100:g}%."
+                    )
         elif status == "stale_calibration":
             text = "No precision bound: calibration not applied (stale_calibration)."
         elif status == "incomplete_analysis":

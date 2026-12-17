@@ -40,3 +40,34 @@ def test_public_fields_only(tmp_path, status):
     ):
         assert secret not in text
     assert info.flags.tiers["possible"].model_dump() == {"status": "unsupported_population"}
+
+
+def test_sparse_release_never_logs_replay_or_opens_system_labels(tmp_path, monkeypatch, capsys):
+    import logging
+    import shutil
+    import sys
+
+    from benchmarks.static import issue, ledger
+    from benchmarks.static import learn_then_test as ltt
+    from tests.unit.test_issue import release
+    from tests.unit.test_learn_then_test import freeze_systems
+    from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis
+    from ziran.domain.entities.calibration import CalibrationArtifact
+
+    data, path = release(tmp_path, monkeypatch)
+    freeze_systems(data, monkeypatch)
+    shutil.rmtree(data / "items/test")
+
+    def empty(*args):
+        print("PRIVATE_REPLAY")
+        logging.warning("PRIVATE_REPLAY")
+        return [("a", ChainAnalysis([], [], []))]
+
+    monkeypatch.setattr(ltt, "run", empty)
+    monkeypatch.setattr(sys, "argv", ["issue", "--data", str(data), "--out", str(path)])
+    assert issue.main() == 0
+    [cell] = CalibrationArtifact.model_validate_json(path.read_bytes()).flags.cells
+    assert cell.status == "insufficient_support" and cell.level is None
+    assert not ledger.read(path.parent / "ledger.jsonl")[0].flags
+    captured = capsys.readouterr()
+    assert "PRIVATE_REPLAY" not in captured.out + captured.err
