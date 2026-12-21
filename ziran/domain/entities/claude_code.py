@@ -20,6 +20,8 @@ from ziran.domain.tool_classifier import is_dangerous
 
 #: name -> (capability type, dangerous, requires_permission). Insertion order is the
 #: "unrestricted" tool set (effective_tools of an agent without a ``tools`` key).
+#: the parent session's node name in a chain; no agent file may take it (#663)
+SESSION_AGENT: Final = "<session>"
 CLAUDE_CODE_BUILTIN_TOOLS: Final[dict[str, tuple[CapabilityType, bool, bool]]] = {
     "Agent": (CapabilityType.TOOL, True, False),
     "Bash": (CapabilityType.TOOL, True, True),
