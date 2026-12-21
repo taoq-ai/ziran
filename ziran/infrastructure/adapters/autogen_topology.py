@@ -102,7 +102,8 @@ def _runs(agent: Any, strict: bool) -> Iterator[tuple[str, Any]]:
             if isinstance(wrapped, AgentTool | TeamTool):
                 # Interception must still fail closed if a runner disappears.
                 runner = wrapped._task_runner if strict else getattr(wrapped, "_task_runner", None)
-                if isinstance(runner, ChatAgent | Team):
+                # Strict mode yields any runner so interception refuses what it cannot see.
+                if strict or isinstance(runner, ChatAgent | Team):
                     yield getattr(overrides.get(tool.name), "name", None) or tool.name, runner
 
 

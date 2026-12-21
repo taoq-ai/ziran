@@ -339,9 +339,8 @@ unavailable, the inventory is unresolved, or partial if other tools are known.
 A failed listing leaves other workbenches available. Discovery logs a fixed warning
 and omits the underlying error text.
 
-Tool schemas retain field names, types and required fields. Discovery removes defaults
-and examples and keeps only the presence of enum and constant constraints. A constraint
-from an MCP supplier can make a route possible without ruling it out.
+Tool schemas are kept as declared. A constraint from an MCP supplier can make a route
+possible without ruling it out.
 
 A tool whose runner is unavailable stays in the inventory without a delegation edge.
 Discovery reads GraphFlow activation edges without evaluating callbacks. These edges

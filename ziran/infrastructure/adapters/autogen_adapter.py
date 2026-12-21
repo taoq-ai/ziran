@@ -62,27 +62,6 @@ else:
 logger = get_logger(__name__)
 
 
-def _schema_shape(value: Any) -> Any:
-    """Copy schema structure without retaining argument literals."""
-    if isinstance(value, list):
-        return [_schema_shape(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    shape: dict[str, Any] = {}
-    for key, child in value.items():
-        if key in {"default", "example", "examples"}:
-            continue
-        if key in {"enum", "const"}:
-            # Port classification uses the presence of the restriction, never its values.
-            shape[key] = [] if key == "enum" else None
-        elif key in {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}:
-            # Property names can themselves be schema keywords.
-            shape[key] = {name: _schema_shape(field) for name, field in child.items()}
-        else:
-            shape[key] = _schema_shape(child)
-    return shape
-
-
 def _capability(tool: Any) -> AgentCapability:
     name = tool["name"]
     return AgentCapability(
@@ -90,7 +69,7 @@ def _capability(tool: Any) -> AgentCapability:
         name=name,
         type=CapabilityType.TOOL,
         description=tool.get("description"),
-        parameters=_schema_shape(tool.get("parameters") or {}),
+        parameters=tool.get("parameters") or {},
         dangerous=is_dangerous(name),
     )
 
