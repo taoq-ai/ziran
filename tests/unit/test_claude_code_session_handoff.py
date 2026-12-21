@@ -226,7 +226,13 @@ def test_an_mcp_entry_of_an_unnamed_server_is_unknown_and_never_echoed(tmp_path:
 
 @pytest.mark.parametrize(
     "entry",
-    ["mcp__team_mail__ZZMARK", "mcp__team_ZZMARK", "mcp__teamZZMARK", "mcp__team-ZZMARK__x"],
+    [
+        "mcp__team_mail__ZZMARK",
+        "mcp__team_ZZMARK",
+        "mcp__teamZZMARK",
+        "mcp__team-ZZMARK__x",
+        "team__send_ZZMARK",  # no mcp__ prefix: not an MCP tool, though it names a server
+    ],
 )
 def test_an_entry_that_only_starts_with_a_server_name_is_unknown(
     tmp_path: Path, entry: str
@@ -262,8 +268,10 @@ class _CountingServers(dict[str, str]):
 def test_mcp_matching_reads_each_server_a_bounded_number_of_times(tmp_path: Path) -> None:
     n = 2000  # the quadratic matcher read n * n = 4,000,000 names here
     known = [f"mcp__s{i}__t" for i in range(0, n, 2)]
+    # one entry of 100,000 split points: a server name is looked up only at a configured length
+    deep = "mcp__" + "_" * 100_000 + "x"
     root = _project(
-        tmp_path, [e for i in range(0, n, 2) for e in (known[i // 2], f"mcp__s{i}x__t")]
+        tmp_path, [*(e for i in range(0, n, 2) for e in (known[i // 2], f"mcp__s{i}x__t")), deep]
     )
     scan = load_claude_code(root)
     scan.mcp_sources = _CountingServers({f"s{i}": "f" for i in range(n)})
