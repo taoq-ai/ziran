@@ -221,6 +221,56 @@ def test_an_mcp_entry_of_an_unnamed_server_is_unknown_and_never_echoed(tmp_path:
     )
 
 
+# fix round 6: the server must end at a `__` split (no prefix confusion), matched in linear time
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["mcp__team_mail__ZZMARK", "mcp__team_ZZMARK", "mcp__teamZZMARK", "mcp__team-ZZMARK__x"],
+)
+def test_an_entry_that_only_starts_with_a_server_name_is_unknown(
+    tmp_path: Path, entry: str
+) -> None:
+    root = _mcp(_project(tmp_path, ["WebFetch", entry]), "team")
+    assert extract_claude_code_parent_tools(load_claude_code(root)) == ["WebFetch", "*"]
+    sarif = tmp_path / "out.sarif"
+    _, _, out = _audit(root, "--tier", "all", "--sarif", str(sarif))
+    text = CliRunner().invoke(cli, ["audit", str(root), "--tier", "all"]).output
+    assert "ZZMARK" not in out + sarif.read_text() + text
+
+
+def test_a_whole_server_entry_of_a_configured_server_is_known(tmp_path: Path) -> None:
+    root = _mcp(_project(tmp_path, ["mcp__team"]), "team")
+    assert extract_claude_code_parent_tools(load_claude_code(root)) == ["mcp__team"]
+
+
+class _CountingServers(dict[str, str]):
+    """Counts the server names the matcher reads."""
+
+    reads = 0
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        for key in super().__iter__():
+            self.reads += 1
+            yield key
+
+    def __contains__(self, key: object) -> bool:
+        self.reads += 1
+        return super().__contains__(key)
+
+
+def test_mcp_matching_reads_each_server_a_bounded_number_of_times(tmp_path: Path) -> None:
+    n = 2000  # the quadratic matcher read n * n = 4,000,000 names here
+    known = [f"mcp__s{i}__t" for i in range(0, n, 2)]
+    root = _project(
+        tmp_path, [e for i in range(0, n, 2) for e in (known[i // 2], f"mcp__s{i}x__t")]
+    )
+    scan = load_claude_code(root)
+    scan.mcp_sources = _CountingServers({f"s{i}": "f" for i in range(n)})
+    assert extract_claude_code_parent_tools(scan) == [known[0], "*", *known[1:]]
+    assert scan.mcp_sources.reads <= 10 * (n + n)
+
+
 def test_a_one_shot_iterator_gives_the_same_session_rows_as_a_list(tmp_path: Path) -> None:
     scan = load_claude_code(_project(tmp_path))
     rows = audit_claude_code(scan, parent_tools=["Glob"]).findings

@@ -14,7 +14,7 @@ from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Container
 
     from yaml import Node
 
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
-_MCP_TOOL_PART = re.compile(r"[\w-]+|\*")  # the loader's MCP grammar (claude_code_plugin)
+_SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -262,23 +262,37 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
-def _tool_name(rule: str, servers: Iterable[str]) -> str:
+def _tool_name(rule: str, servers: Container[str], lengths: Container[int]) -> str:
     """The tool name of an allow rule when it names a known tool, else ``*`` (unknown).
 
     A known client tool, or ``mcp__<server>[__<tool>]`` whose server the scan's MCP config
-    names. The selector of a rule is never kept, and no other name is guessed at.
+    names (*lengths*: the lengths of those names). The selector of a rule is never kept, and
+    no other name is guessed at.
     """
     match = _PERMISSION.fullmatch(rule)
     name = match[1] if match else ""
     name = _RENAMED.get(name, name)
     if name in CLAUDE_CODE_BUILTIN_TOOLS or name in KNOWN_CLIENT_TOOLS:
         return name
-    for server in servers:
-        prefix = f"mcp__{server}"
-        tool = name.removeprefix(prefix + "__")
-        if name == prefix or (tool != name and _MCP_TOOL_PART.fullmatch(tool)):
-            return name
+    rest = name.removeprefix("mcp__")
+    if rest != name and (rest in servers or _names_mcp_tool(rest, servers, lengths)):
+        return name
     return "*"
+
+
+def _names_mcp_tool(rest: str, servers: Container[str], lengths: Container[int]) -> bool:
+    """Whether *rest* is ``<server>__<tool>`` for a configured server (CWE-407: no server loop).
+
+    One pass over the ``__`` split points; a prefix is hashed only at a configured name's length.
+    """
+    # The tool part is [\w-]+ or *: _PERMISSION leaves only * ? . outside [\w-].
+    tool_from = max(map(rest.rfind, "*?.")) + 1
+    for split in _SPLIT.finditer(rest):
+        end, tool = split.start(), split.start() + 2
+        valid = tool_from <= tool < len(rest) or (tool == len(rest) - 1 and rest[tool] == "*")
+        if valid and end in lengths and rest[:end] in servers:
+            return True
+    return False
 
 
 def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
@@ -309,8 +323,9 @@ def extract_claude_code_parent_tools(
 
     None when no settings file lists any, so the parent's tool set is unknown.
     """
+    lengths = set(map(len, scan.mcp_sources))
     allowed = [
-        _tool_name(_string(node), scan.mcp_sources)
+        _tool_name(_string(node), scan.mcp_sources, lengths)
         for path in _settings_files(scan, user_settings)
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
     ]
