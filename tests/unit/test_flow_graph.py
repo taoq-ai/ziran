@@ -608,3 +608,14 @@ def test_unrelated_guard_does_not_duplicate_a_shared_shell():
     by_scope = {row.evidence["scope"]: row for row in shells()}
     assert by_scope["a|a"].tier == "possible" and by_scope["b|b"].tier == "evidenced"
     assert not by_scope["b|b"].evidence.get("guards")
+
+
+def test_wildcard_fixed_recipient_stays_with_its_owner():
+    # a's wildcard rule matches a's read_file; it must not fix b's send_email recipient
+    graph = agents({"a": [READ], "b": [SEND]}, [edge("a", "b")])
+    graph.add_guards(
+        [Guard(kind="fixed_argument", tool="*", port="to", agent="a", source="adapter")]
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in result.evidenced if c.vulnerability_type == "data_exfiltration"]
+    assert row.tools == [READ, SEND]

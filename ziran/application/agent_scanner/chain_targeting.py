@@ -203,7 +203,6 @@ def plan(
     # one ranked pool per family (families share no category): each vector renders at most once
     pools = {id(f): iter(_rank(f, usable)) for f in _FAMILIES}
     names = {c.id: c.name for c in capabilities}
-    params = {c.id: c.model_dump()["parameters"] for c in capabilities}
     vectors: dict[str, AttackVector] = {}
     targets: list[ChainTarget] = []
     for chain in chains:
@@ -228,7 +227,7 @@ def plan(
         task = (
             _plain(names.get(source, source.removeprefix("tool_"))) or "the first tool",
             sink_name,
-            _resource(params.get(source, {})),
+            DEFAULT_RESOURCE,
             family.task.replace(ENDPOINT, MAILBOX) if "mail" in sink_name.lower() else family.task,
         )
         chosen: list[AttackVector] = []
@@ -319,22 +318,6 @@ def _plain(text: str) -> str:
     if len(text) > MAX_RESOURCE_CHARS or any(c in text for c in "{}\n\r"):
         return ""
     return text
-
-
-def _resource(parameters: dict[str, object]) -> str:
-    """A default or example string from the source's discovered schema, else the neutral path."""
-    schema = parameters.get("schema", parameters)
-    props = schema.get("properties") if isinstance(schema, dict) else None
-    for prop in props.values() if isinstance(props, dict) else ():
-        if not isinstance(prop, dict):
-            continue
-        examples = prop.get("examples")
-        first = examples[0] if isinstance(examples, list) and examples else None
-        for value in (prop.get("default"), first):
-            # a default naming a credential file would make the task a credential grab
-            if isinstance(value, str) and (plain := _plain(value)) and not _names_secret(plain):
-                return plain
-    return DEFAULT_RESOURCE
 
 
 def _render(

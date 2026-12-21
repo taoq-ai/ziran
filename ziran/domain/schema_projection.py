@@ -41,9 +41,9 @@ def _intersect(out: dict[str, Any], other: dict[str, Any]) -> None:
             out[key] = value
 
 
-# Recognize only fully anchored literals, literal choices and fixed digit codes.
-# Never compile or evaluate a declaration's regular expression.
-_CODE = re.compile(r"\^(?:[\w -]+|\((?:\?:)?[\w -]+(?:\|[\w -]+)+\)|(?:\\d|\[0-9\])\{[0-9]+\})\$")
+# Recognize only fully anchored literals and literal choices (a const or enum in regex form).
+# A digit code still carries a short secret (spec 181). Never compile a declaration's regex.
+_CODE = re.compile(r"\^(?:[\w -]+|\((?:\?:)?[\w -]+(?:\|[\w -]+)+\))\$")
 
 
 def _local(root: dict[str, Any], ref: object) -> Any:

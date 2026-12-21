@@ -691,6 +691,8 @@ def test_composed_constraints_remove_false_disclosure(field):
         {"x-ziran-fixed": True},
         {"x-ziran-unknown": True},
         {"pattern": "^.+$"},
+        {"pattern": "^\\d{6}$"},
+        {"pattern": "^[0-9]{8}$"},
         {"anyOf": [{"const": "office"}, {"type": "string"}]},
     ],
 )
