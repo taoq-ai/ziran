@@ -14,6 +14,8 @@ from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from yaml import Node
 
     from ziran.domain.entities.claude_code import ClaudeCodeScan
@@ -22,10 +24,7 @@ if TYPE_CHECKING:
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
-_MCP_TOOL = re.compile(r"mcp__[A-Za-z0-9-]+(?:__[A-Za-z0-9_*-]+)?")
-_MAX_MCP_NAME = 64
-_MAX_MCP_WORD = 20
-_SECRET_WORD = re.compile(r"(?i)(?:^|[_-])(?:sk|pk|ghp|gho|ghs|xox[a-z]|akia|eyj)[-_]?[a-z0-9]")
+_MCP_TOOL_PART = re.compile(r"[\w-]+|\*")  # the loader's MCP grammar (claude_code_plugin)
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -263,27 +262,23 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
-def _tool_name(rule: str) -> str:
-    """The tool name of an allow rule when it has the shape of one, else ``*`` (unknown).
+def _tool_name(rule: str, servers: Iterable[str]) -> str:
+    """The tool name of an allow rule when it names a known tool, else ``*`` (unknown).
 
-    A known client tool, or ``mcp__<server>__<tool>`` of plain words that holds nothing
-    shaped like a secret. The selector of a rule is never kept.
+    A known client tool, or ``mcp__<server>[__<tool>]`` whose server the scan's MCP config
+    names. The selector of a rule is never kept, and no other name is guessed at.
     """
     match = _PERMISSION.fullmatch(rule)
     name = match[1] if match else ""
     name = _RENAMED.get(name, name)
     if name in CLAUDE_CODE_BUILTIN_TOOLS or name in KNOWN_CLIENT_TOOLS:
         return name
-    return name if _plain_mcp(name) else "*"
-
-
-def _plain_mcp(name: str) -> bool:
-    if len(name) > _MAX_MCP_NAME or not _MCP_TOOL.fullmatch(name):
-        return False
-    words = re.split(r"[_*-]+", name.removeprefix("mcp__"))
-    return not any(
-        len(w) > _MAX_MCP_WORD or (len(w) >= 8 and any(c.isdigit() for c in w)) for w in words
-    ) and not _SECRET_WORD.search(name)
+    for server in servers:
+        prefix = f"mcp__{server}"
+        tool = name.removeprefix(prefix + "__")
+        if name == prefix or (tool != name and _MCP_TOOL_PART.fullmatch(tool)):
+            return name
+    return "*"
 
 
 def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
@@ -309,12 +304,13 @@ def extract_claude_code_parent_tools(
 
     A rule's selector stays in the settings: a scoped rule counts as its whole tool. An entry
     that is not a known tool name (with an optional selector) is never echoed: it is the
-    unknown tool ``*``, which leaves the session's set unknown.
+    unknown tool ``*``, which marks the session's inventory partial while the known grants
+    stay evidenced. An MCP name counts only when the scan's MCP config names its server.
 
     None when no settings file lists any, so the parent's tool set is unknown.
     """
     allowed = [
-        _tool_name(_string(node))
+        _tool_name(_string(node), scan.mcp_sources)
         for path in _settings_files(scan, user_settings)
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
     ]

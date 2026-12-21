@@ -168,11 +168,57 @@ def test_a_token_shaped_allow_entry_is_unknown_and_never_echoed(tmp_path: Path, 
     assert not [f for f in doc["findings"] if f["agent"] == SESSION]
 
 
+def _mcp(root: Path, *servers: str) -> Path:
+    servers_doc = {s: {"command": "x"} for s in servers}
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": servers_doc}))
+    return root
+
+
 @pytest.mark.parametrize("extra", ["PowerShell", "Task", "mcp__team__send_email"])
 def test_known_tool_names_do_not_make_the_session_unknown(tmp_path: Path, extra: str) -> None:
-    scan = load_claude_code(_project(tmp_path, ["WebFetch", extra]))
+    scan = load_claude_code(_mcp(_project(tmp_path, ["WebFetch", extra]), "team"))
     assert "*" not in (extract_claude_code_parent_tools(scan) or ())
     assert _audit(tmp_path)[0] == 1
+
+
+# fix round 5: an MCP name is a tool only when the scan's MCP config names its server
+
+
+@pytest.mark.parametrize(
+    ("server", "tool"),
+    [
+        ("claude_ai_Gmail", "send_email"),
+        ("team_mail", "send_email"),
+        ("a_b", "send_email"),
+        ("skills", "send_email"),
+        ("team", "send_sketch"),
+        ("sk-team", "send_email"),
+    ],
+)
+def test_an_mcp_tool_of_a_configured_server_chains_evidenced(
+    tmp_path: Path, server: str, tool: str
+) -> None:
+    name = f"mcp__{server}__{tool}"
+    root = _mcp(_project(tmp_path, [name]), server)
+    assert extract_claude_code_parent_tools(load_claude_code(root)) == [name]
+    code, doc, _ = _audit(root)
+    assert code == 1
+    assert any(f["agent"] == SESSION and name in f["tools"] for f in doc["findings"])
+
+
+def test_an_mcp_entry_of_an_unnamed_server_is_unknown_and_never_echoed(tmp_path: Path) -> None:
+    entry = "mcp__team__send_glpat-Ab1CdE-ZZMARK-Fg2HiJ"
+    root = _mcp(_project(tmp_path, ["WebFetch", entry]), "other")
+    assert extract_claude_code_parent_tools(load_claude_code(root)) == ["WebFetch", "*"]
+    code, doc, out = _audit(root, "--tier", "all")
+    assert code == 1 and "ZZMARK" not in out
+    assert [f for f in doc["findings"] if f["agent"] == SESSION]
+    # the known grant stays evidenced; the unknown entry marks the session inventory partial
+    assert all(
+        f["evidence"]["inventory"]["<session>"] == "unresolved"
+        for f in doc["findings"]
+        if f["agent"] == SESSION
+    )
 
 
 def test_a_one_shot_iterator_gives_the_same_session_rows_as_a_list(tmp_path: Path) -> None:
