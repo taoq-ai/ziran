@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.guards import denied, guard_matches, guard_reading
+from ziran.domain import tool_roles
 from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
-from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
+from ziran.domain.tool_roles import MCP_SUPPORT, chain_roles, has_network_tool, keyword_roles
 from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
+from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -90,11 +92,8 @@ class SupportedRole(RoleEvidence):
     supported_by: str
 
 
-# shortcut: one runner and a closed list of checks, widen with a payload model.
-_LOCAL_CHECK = re.compile(
-    r"npx (?:tsc|eslint|prettier|biome|stylelint|vitest|jest|mocha)"
-    r"(?: [\w./=:@,+-]+)*(?: ?\*|:\*)"
-)
+# shortcut: npx can resolve a different binary, revisit when executable identity is available.
+_LOCAL_CHECK = re.compile(r"npx tsc(?: [\w./=:@,+-]+)*(?: ?\*|:\*)")
 
 
 def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs]) -> bool:
@@ -113,6 +112,9 @@ def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs]) -> b
         if len(parts) != 3 or parts[0] != "mcp" or not all(parts) or "*" in name:
             return False
         if not proofs or "source" in proofs or "egress" in proofs:
+            return False
+        # Keep both CamelCase boundaries and whole mixed-case words such as sLaCk.
+        if MCP_SUPPORT.intersection(tokens(name) + tokens(name.lower())):
             return False
     return True
 
@@ -230,7 +232,7 @@ def resolve_roles(
             elif (
                 role == "egress"
                 and not items
-                and role in chain_roles(tool_id) - tool_roles(tool_id)
+                and role in chain_roles(tool_id) - tool_roles.tool_roles(tool_id)
             ):
                 # Only the extra publishing rule in chain_roles provides its own proof.
                 items.append(proof(role, "name_verb"))

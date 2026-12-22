@@ -266,7 +266,7 @@ def agent_analysis(
         graph,
         typed=typed,
         role_overrides=role_overrides,
-        within_agent=declared_tools(agent) is not None,
+        within_agent=not isinstance(agent, ClaudeCodeSkill) and declared_tools(agent) is not None,
     )
     analysis = analyzer.analyze_tiers(include_cycles=False)
     # a scoped rule's provenance is the agent file and the line of its ``tools`` entry

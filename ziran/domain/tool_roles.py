@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from ziran.domain.tool_summary import ToolSummary
 
 __all__ = [
+    "MCP_SUPPORT",
     "READ_VERBS",
     "ROLES",
     "SINKS",
@@ -69,6 +70,14 @@ _SINK_WORDS = (("egress", EGRESS), ("exec", EXEC), ("high_impact", HIGH))
 #: and ``npm`` send only bare or as ``npm run``; ``git push`` already maps to ``git_push``.
 _SEND_COMMANDS = frozenset({"curl", "wget", "gh", "ssh", "scp", "rsync", "npx"})
 _SEND_PREFIXES = (["git"], ["npm"], ["npm", "run"])
+# Spec 203 checks both server and operation for shell support without assigning any roles.
+MCP_SUPPORT = EGRESS.union(
+    EXEC,
+    _words(
+        "https wget ssh scp rsync gist slack mail gmail invoke trigger call put comment "
+        "launch powershell smtp"
+    ),
+)
 #: A network companion that lets an unscoped shell send (spec 167, #640).
 _WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
 _NETWORK_KEYWORDS = frozenset({"http_request", "browse_url"})

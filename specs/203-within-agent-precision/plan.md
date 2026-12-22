@@ -5,12 +5,12 @@
 ## Summary
 
 One pure predicate decides whether a within-agent typed disclosure row's only evidence of a send
-is a local-check prefix or companions that neither read nor send. The policy search asks it at
+is an open `npx tsc` prefix or unrelated MCP companions. The policy search asks it at
 the one place where it picks the sink's egress fact for such a row, and only when the analyzer
 was built by `agent_analysis` for an agent that declares its tools. A targeted row gets its own
 proof weakened in the way the fact model already knows, so it lands in the possible tier and
 keeps its support path. No tool's role proofs change, which is what keeps every other row
-and every other analysis byte-equal. About forty lines in three files, one new test file.
+and every other analysis byte-equal.
 
 The first draft of this plan changed the shell's egress proof in the shared role resolution.
 The review showed that this leaks: session rows were demoted across hand-offs, and role
@@ -71,47 +71,22 @@ No violations.
 | Path | Change | Lines |
 |---|---|---|
 | `ziran/application/knowledge_graph/chain_evidence.py` | `_LOCAL_CHECK` pattern and `weak_send(tool, chosen, scope) -> bool` | 357, plus about 26 |
-| `ziran/application/knowledge_graph/chain_analyzer.py` | `declared_agent: bool = False` on `ToolChainAnalyzer.__init__`; in `_policy_chains`, for a `disclosure` row of such an analyzer, weaken the chosen sink proof in place when `weak_send` is true | 1,668, plus about 16. Exception: wiring only |
-| `ziran/application/static_analysis/claude_code_audit.py` | `agent_analysis` passes `declared_agent=declared_tools(agent) is not None` | 748, plus 1. Exception |
-| `ziran/domain/tool_roles.py`, `role_typing.py` | not touched | 0 |
+| `ziran/application/knowledge_graph/chain_analyzer.py` | `within_agent: bool = False` on `ToolChainAnalyzer.__init__`; in `_policy_chains`, for a `disclosure` row of such an analyzer, weaken the chosen sink proof in place when `weak_send` is true | 1,668, plus about 16. Exception: wiring only |
+| `ziran/application/static_analysis/claude_code_audit.py` | `agent_analysis` sets `within_agent` only for non-skill agents with declared tools | 748, plus 1. Exception |
+| `ziran/domain/tool_roles.py` | Define the companion vocabulary alongside the existing egress and execution words. Role assignment stays unchanged. | about 10 |
 | `tests/unit/test_within_agent_evidence.py` | new: the scenarios, the on and off comparisons, the pair tests | about 220 |
 | `tests/unit/test_recall_gaps.py` | the two spec 167 cases at lines 253 and 254 (`Read, Bash, mcp__server__tool` and `Read, Bash(*), mcp__server__tool`) become possible | 592, two lines. Exception |
 | `docs/migration/within-agent-evidence.md`, `docs/migration/shell-send.md`, `docs/concepts/tool-chains.md`, `docs/reference/cli.md` | one migration page; one sentence each where the companion rule and the send-command list are stated | small |
 
-The predicate, as prototyped on a scratch copy:
+After security review, match only the simple `npx tsc` form in FR-002. In `weak_send`,
+check the server and operation of every named MCP companion with the shared tokenizer.
+Reuse the egress and execution vocabularies and add the extra terms in FR-003 for companion checks only.
+The companion check changes no role assignment. Exclude skills at the audit boundary.
+
+The call in `_policy_chains`, where the row's sink fact is chosen:
 
 ```python
-_LOCAL_CHECK = re.compile(
-    r"npx (?:tsc|eslint|prettier|biome|stylelint|vitest|jest|mocha)(?![\w.-])"
-    r"(?: [\w./=:@,+-]+)*(?: ?\*|:\*)"
-)
-
-
-def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs]) -> bool:
-    """Whether a within-agent typed disclosure row's only evidence of a send is a local-check
-    prefix or companions that neither read nor send (spec 203)."""
-    command = shell_command(tool)
-    if command is None or chosen.role != "egress" or chosen.source != "scope":
-        return False  # no shell, or an override or another independent proof
-    if command.replace(":*", "").replace("*", "").strip():  # scoped
-        # shortcut: one runner and a closed list of check tools, widen with a payload model
-        return not isinstance(chosen, SupportedRole) and bool(_LOCAL_CHECK.fullmatch(command))
-    if not isinstance(chosen, SupportedRole) or chosen.detail:
-        return False  # no companion support, or support a guard restricts
-
-    def qualifies(u: str) -> bool:
-        if not u.startswith("mcp__"):
-            return has_network_tool([u])
-        proofs = scope.get(u) or {}
-        return "*" in u or u.count("__") < 2 or not proofs or bool({"source", "egress"} & set(proofs))
-
-    return not any(qualifies(u) for u in scope if u != tool)
-```
-
-And the call in `_policy_chains`, where the row's sink fact is chosen:
-
-```python
-if sink_proof and self._declared_agent and policy == "disclosure" and weak_send(b, sink_proof[0], scope):
+if sink_proof and self._within_agent and policy == "disclosure" and weak_send(b, sink_proof[0], scope):
     # the same proof, weakened: its support stays on the path for guard evidence
     weak = sink_proof[0].model_copy(
         update={"source": "unknown", "detail": "runtime_arguments", "confidence": 0.0}
@@ -122,9 +97,8 @@ if sink_proof and self._declared_agent and policy == "disclosure" and weak_send(
 The pattern is matched against the original command, so a compound command, an option in the
 operation position or a longer tool word does not match. `scope` is the resolver's output for
 the sink's context, so overrides and summary metadata are already in it. The declaration test
-is made once, in `agent_analysis`, with `declared_tools(agent)`, and it covers both branches of
-the predicate; the inventory's reason code is not read. The builder greps every construction of
-`ToolChainAnalyzer` and confirms that only `agent_analysis` passes the keyword.
+in `agent_analysis` excludes skills and inherited sets from both branches of the predicate.
+Only `agent_analysis` passes the keyword to `ToolChainAnalyzer`.
 
 ## What the prototype showed
 
@@ -159,7 +133,7 @@ construction because `session_chains` does not pass the keyword, and T007 tests 
 
 ## Risks
 
-- `npx` with a check tool can still run a plugin that sends, and `npx tsc*` admits a longer
+- `npx` can resolve a different executable, and `npx tsc*` admits a longer
   command with that prefix. The row stays visible as possible, and the reason says the answer
   depends on arguments.
 - A sending MCP tool with an opaque name stops supporting the shell. It was already not a sink.

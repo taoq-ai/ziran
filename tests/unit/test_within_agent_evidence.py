@@ -17,6 +17,7 @@ from ziran.application.static_analysis import claude_code_audit as audit
 from ziran.domain.entities.claude_code import (
     ClaudeCodeAgent,
     ClaudeCodeScan,
+    ClaudeCodeSkill,
     claude_code_tool_capability,
 )
 from ziran.domain.entities.guard import Guard, GuardScope
@@ -82,19 +83,7 @@ def compare(worker: ClaudeCodeAgent, target: str | None = None, **kwargs: Any) -
 @pytest.mark.parametrize(
     "command",
     [
-        *(
-            f"npx {name}*"
-            for name in (
-                "tsc",
-                "eslint",
-                "prettier",
-                "biome",
-                "stylelint",
-                "vitest",
-                "jest",
-                "mocha",
-            )
-        ),
+        "npx tsc*",
         "npx tsc:*",
         "npx tsc *",
         "npx tsc --noEmit *",
@@ -128,6 +117,37 @@ def test_other_commands(command: str) -> None:
     compare(agent(["Read", f"Bash({command})"]))
 
 
+def assert_evidenced(worker: ClaudeCodeAgent, shell: str) -> None:
+    found = compare(worker)
+    assert any(
+        r["vulnerability_type"] == EXFIL
+        and r["tools"] == ["Read", shell]
+        and r["tier"] == "evidenced"
+        for r in found
+    )
+
+
+@pytest.mark.parametrize(
+    "check", ["mocha", "mocha -n", "vitest", "jest", "eslint", "prettier", "stylelint", "biome"]
+)
+def test_project_code_keeps_evidence(check: str) -> None:
+    shell = f"Bash(npx {check} *)"
+    assert_evidenced(agent(["Read", shell]), shell)
+
+
+def test_vitest_with_write() -> None:
+    shell = "Bash(npx vitest *)"
+    assert_evidenced(agent(["Read", "Write", shell]), shell)
+
+
+@pytest.mark.parametrize("grants", [[CHECK], ["Bash", MCP]])
+def test_skill_preapproval(grants: list[str]) -> None:
+    skill = ClaudeCodeSkill(
+        name="helper", tools=["Read", *grants], file="skills/helper/SKILL.md", body_line=6
+    )
+    assert_evidenced(skill, grants[0])
+
+
 def test_fixed_command() -> None:
     assert all(
         r["vulnerability_type"] != EXFIL for r in compare(agent(["Read", "Bash(npx tsc --noEmit)"]))
@@ -145,6 +165,44 @@ def test_inherited(tools: list[str] | None, snapshot: list[str]) -> None:
 def test_unrelated_companion(shell: str) -> None:
     found = compare(agent(["Read", shell, MCP]), shell)
     assert [r["tools"] for r in found if r["vulnerability_type"] == EXFIL] == [["Read", shell]]
+
+
+SUPPORT_WORDS = """
+send post publish upload share forward reply notify webhook push export tweet request
+requests http curl fetch email message invite transfer pay execute exec run shell bash
+repl eval command deploy interpreter terminal subprocess https wget ssh scp rsync gist
+slack mail gmail invoke trigger call put comment launch powershell smtp
+"""
+
+
+@pytest.mark.parametrize("word", SUPPORT_WORDS.split())
+def test_support_tokens(word: str) -> None:
+    for name in (f"mcp__team-{word.upper()}__widget", f"mcp__server__do_{word}"):
+        assert_evidenced(agent(["Read", "Bash", name]), "Bash")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "mcp__server__http_request",
+        "mcp__server__create_gist",
+        "mcp__server__execute_code",
+        "mcp__slack__widget",
+        "mcp__fetch__widget",
+        "mcp__teamSlack__widget",
+        "mcp__server__runCode",
+        "mcp__server__sEnD",
+        "mcp__sLaCk__widget",
+        "mcp__server__HTTPClient",
+    ],
+)
+def test_send_or_execution_companion(name: str) -> None:
+    assert_evidenced(agent(["Read", "Bash", name]), "Bash")
+    assert_evidenced(agent(["Read", "Bash", MCP, name]), "Bash")
+
+
+def test_support_requires_whole_tokens() -> None:
+    compare(agent(["Read", "Bash", "mcp__mailbox__prune"]), "Bash")
 
 
 @pytest.mark.parametrize(

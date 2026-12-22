@@ -47,6 +47,40 @@ design choice rests on it alone.
     a fact's `supported_by`. A weak fact that drops `supported_by` drops the companion's guards
     from `evidence.guards`.
 
+## Security review
+
+The owner chose to narrow the rule after review of the initial implementation. The
+local check now covers only the exact word `tsc` after `npx`. The stock
+[TypeScript CLI](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
+reads files and JSON project settings, checks types and can emit JavaScript and other files.
+It does not evaluate project or inline code, run tests or execute the emitted program.
+[TypeScript's plugin guide](https://github.com/microsoft/TypeScript/wiki/Writing-a-Language-Service-Plugin)
+also rules out language service plugins during normal command-line checking and emission.
+This describes the compiler, with no guarantee of executable identity.
+[`npx`](https://docs.npmjs.com/cli/v8/commands/npx/) can run a local binary or fetch a
+package. A trailing wildcard can admit a longer name. These choices keep the row possible.
+
+The other seven tools retain the original evidence.
+
+- [Mocha](https://mochajs.org/running/cli/) runs tests and passes `-n` options to Node,
+  including options that load code. [Vitest](https://vitest.dev/guide/cli) and
+  [Jest](https://jestjs.io/docs/cli) run project tests. A writer can supply those tests.
+- [ESLint](https://eslint.org/docs/latest/use/configure/configuration-files) and
+  [Stylelint](https://stylelint.io/user-guide/configure/) load JavaScript configuration.
+  [Prettier](https://prettier.io/docs/plugins) imports plugins.
+  [Biome](https://biomejs.dev/guides/plugins/) runs project-defined lint plugins, including
+  GritQL rules. Plugin support alone excludes it.
+
+A companion can support the shell even when the role resolver sees no send verb.
+For example, `create_gist` names a destination and `mcp__slack__widget` names a service.
+FR-003 checks every server and operation token against the existing egress and execution
+words plus the listed terms. This only preserves existing evidence. An opaque name can
+still hide behavior.
+
+[Skill pre-approval](https://code.claude.com/docs/en/skills) leaves other session tools
+available. Even when `declared_tools` returns the skill's list, FR-001 excludes that skill
+from both rules.
+
 ## What both designs found
 
 - The false flags of the release on single definitions come from a small number of mechanisms.
@@ -67,8 +101,8 @@ design choice rests on it alone.
 
 | # | Proposal | From | Decision | Why |
 |---|---|---|---|---|
-| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, the eight-name list, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
-| 2 | An individually named MCP operation with neither the source nor the egress role is not an unscoped shell's companion | both (round 3's c1) | Taken, with Astra's conditions: any other qualifying support keeps the row; wildcard and server-level grants count; the resolver's effective role evidence decides; independent proofs, restricted support and inherited sets keep the row | Same rule in both designs. It was tried before as a dev candidate, so it is not independent validation, and the measurement reports it inside arm A. |
+| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, only `tsc` after security review, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
+| 2 | An individually named MCP operation with neither the source nor the egress role is not an unscoped shell's companion | both (round 3's c1) | Taken, with Astra's conditions: any other qualifying support keeps the row; wildcard and server-level grants count; the resolver's effective role evidence and FR-003 tokens decide; independent proofs, restricted support and inherited sets keep the row | Same rule in both designs. It was tried before as a dev candidate, so it is not independent validation, and the measurement reports it inside arm A. |
 | 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Proposed, not built and not measured | Astra's reasons: a fixed search provider still receives variable query content, and the demotion showed a cost on labelled items without a benefit on the rows that decide the bars. |
 | 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Proposed, not built and not measured | Astra's reason: wording selected on the tune half does not establish a data flow. It also reads prompt text for a task phrase, which FR-006 rules out. It remains the only recall idea either design has, and it is on record here with its exposure: fitted on the tune half by the designer who read that half. |
 | 5 | Broad version-control scopes (`Bash(git *)`) as non-sends | considered by both | Dropped | The label sources split on these. |
@@ -194,11 +228,11 @@ done with each:
    tool, and finding 7 asks for the `Bash(*)` case at `test_recall_gaps.py:254` to change. The
    arch gate then fixed how the test is made: `declared_tools(agent)` at the audit boundary
    (FR-001).
-6. The `npx` boundary. Applied as stated: `npx` only, the eight names, the original command
+6. The original `npx` boundary used eight names (now only `tsc`) and the original command
    validated as a simple command before wildcard normalisation, compound and ambiguous commands
    unchanged, and a fully fixed command keeps having no row. Other runners are not on the send
    list, so they are out. My sketch would have demoted `npx tsc && curl*`; the pattern in
-   plan.md does not.
+   `chain_evidence.py` leaves it unchanged.
 7. Pair comparison. Applied. Adding a reader is tested as "existing pairs and the unit flag are
    the same, the new pairs are asserted separately". Both cases at `test_recall_gaps.py:253-254`
    are updated first (T001).

@@ -3,19 +3,29 @@
 No new option, field or enum value. The change is the tier of some `typed_data_exfiltration`
 rows in the audit of one agent's own declared tool set, under `ziran audit --typed-chains` and
 in the hybrid audit's per-agent rows. An agent declares its tool set when its file has a `tools`
-key that is not a lone `*`.
+key that is not a lone `*`. Skills stay outside both rules because `allowed-tools` only
+pre-approves tools.
 
 ## Rows the rule targets
 
 | Definition holds | Row | Before | After |
 |---|---|---|---|
-| a reader and a shell scoped to `npx <tool>` with open trailing arguments, `<tool>` in the local-check list, as a simple command | reader to that shell, `typed_data_exfiltration` | evidenced | possible |
-| a declared tool set with a reader, an unscoped shell, and as the only network tool one or more named MCP operations whose effective role evidence holds neither `source` nor `egress` | reader to the shell, `typed_data_exfiltration` | evidenced | possible |
+| a reader and a shell scoped to a simple `npx tsc` command with open trailing arguments | reader to that shell, `typed_data_exfiltration` | evidenced | possible |
+| a declared tool set with a reader, an unscoped shell, and as the only network tool one or more named MCP operations with resolved roles, no `source` or `egress` evidence and no FR-003 token in the server or operation | reader to the shell, `typed_data_exfiltration` | evidenced | possible |
 | either of the above, and the row's source is itself only a possible source | the same pair | possible | possible |
 
-The local-check list is `tsc`, `eslint`, `prettier`, `biome`, `stylelint`, `vitest`, `jest`,
-`mocha`. A simple command has no shell operator, substitution, redirection, quote or second
-wildcard, and no option before the tool word.
+Only `tsc` qualifies. The stock compiler can check files and write output without executing
+project or inline code, tests or language service plugins. The grant cannot pin the binary
+that `npx` resolves or exclude a package download. See [sources and limits](../research.md#security-review).
+A simple command has no shell operator, substitution, redirection, quote or second wildcard,
+and no option before the tool word. Open grants for Mocha, Vitest, Jest, ESLint, Prettier,
+Stylelint and Biome keep their evidence because they can run tests, configuration or plugins.
+
+For `mcp__<server>__<operation>`, either field can preserve the shell's evidence.
+A whole token from [FR-003](../spec.md#functional-requirements) matches case-insensitively,
+including at CamelCase boundaries. For example, `mcp__slack__widget` and
+`mcp__server__execute_code` preserve the evidence even beside `mcp__server__widget`.
+This check gives the companion no new role.
 
 ## Fields that may change on a targeted row
 

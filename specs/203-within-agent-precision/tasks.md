@@ -62,7 +62,7 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
 
 - [x] T005 Add `_LOCAL_CHECK` and `weak_send` to `chain_evidence.py` with the `shortcut:` comment.
 - [x] T006 Add `within_agent` to `ToolChainAnalyzer`, the call in `_policy_chains` that weakens
-  the chosen proof in place, and `within_agent=declared_tools(agent) is not None` in
+  the chosen proof in place, and the FR-001 declaration check in
   `agent_analysis` (T001 to T004 green). Grep every construction of
   `ToolChainAnalyzer` and list the callers in the PR body.
 
@@ -95,6 +95,16 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
 - [x] T012 [P] One sentence each in `docs/migration/shell-send.md`, `docs/concepts/tool-chains.md`
   and the `--typed-chains` row of `docs/reference/cli.md`.
 
+## Phase 5: security review
+
+- [x] T014 Test all seven excluded tools, including Mocha with `-n` and Vitest with `Write`,
+  then restrict the local check to the stock compiler name `tsc`.
+- [x] T015 Test FR-003 tokens on both name fields and benign near matches, then preserve
+  shell evidence for companions with send or execution tokens.
+- [x] T016 Test both rules on skills, then exclude skills at the audit boundary.
+- [x] T017 Align the spec, plan, research, contract and migration guidance. Run focused and
+  parity tests, strict type checking, lint and security checks.
+
 ## Follow-up in taoq-ai/ziran-paper
 
 T013 runs on the merged SHA in taoq-ai/ziran-paper. Follow the last section of `spec.md` for
@@ -107,16 +117,16 @@ confidence intervals for C1, C2 and C3 for each label source (panel and rater A)
 
 | Requirement | Tasks |
 | --- | --- |
-| FR-001 | T002, T003 (inheriting agents), T006, T007 |
-| FR-002 | T002, T005 |
-| FR-003 | T001, T003, T005 |
+| FR-001 | T002, T003 (inheriting agents), T006, T007, T016 |
+| FR-002 | T002, T005, T014 |
+| FR-003 | T001, T003, T005, T015 |
 | FR-004 | T002, T003, T008 (guard evidence), T010 |
 | FR-005 | T007, T008, T009 |
 | FR-006 | T004 |
 | FR-007 | T003 (restricted support), T009 (existing guard cases) |
-| SC-001 | T002 to T004 |
+| SC-001 | T002 to T004, T014 to T017 |
 | SC-002 | T009 |
-| SC-003 | T007 |
+| SC-003 | T007, T016 |
 | SC-004 | T013 |
 
 ## Dependencies

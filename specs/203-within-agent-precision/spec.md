@@ -17,12 +17,14 @@ Under `--typed-chains` and in the hybrid audit, a single Claude Code agent defin
 Spec 167 made an unscoped shell a send only beside a web or MCP tool. Two cases are still
 reported as evidenced on evidence that does not show a channel for a value:
 
-- A shell scoped to `npx` and a local check, with trailing arguments left open, such as
-  `Bash(npx tsc*)`. The row exists because `npx` is on the send-command list. The grant names a
-  type checker, a linter, a formatter or a test runner. Nothing in it sends.
-- An unscoped shell whose only network companion is one or more named MCP operations that
-  neither read nor send, such as `mcp__server__widget`. Spec 167 counts any `mcp__` tool as the
-  companion. A tool that brings nothing in and sends nothing out says nothing about the shell.
+- A shell scoped to a simple `npx tsc` command with a trailing wildcard, such as
+  `Bash(npx tsc*)`. The stock TypeScript compiler checks project files and can write output.
+  It does not execute the program, inline code or language service plugins. The grant alone
+  cannot establish which binary runs. `npx` can fetch a package, and the wildcard leaves
+  runtime choices open. See the [tool sources and limits](research.md#security-review).
+- An unscoped shell whose only network companions are named MCP operations such as
+  `mcp__server__widget`. Their roles show neither reading nor sending, and their server
+  and operation names give no indication of sending or execution under FR-003.
 
 This spec moves the typed disclosure rows of those two cases, in the audit of one agent's own
 declared tool set, to the possible tier, with a demotion reason the fact model already has. The decision
@@ -45,7 +47,7 @@ audit reports that the agent can exfiltrate what it reads. After this change tha
 possible tier with reason `runtime_arguments`.
 
 **Why this priority**: both designs found this mechanism among the flags that both label sources
-call unreachable, and both judge the demotion safe.
+call unreachable. The security review narrowed the rule to the compiler.
 
 **Independent Test**: audit a definition with `tools: Read, Bash(npx tsc*)` with typed chains and
 read the two tiers.
@@ -70,6 +72,9 @@ read the two tiers.
 6. **Given** an agent with no `tools` key, or with `tools: "*"`, whose inventory holds
    `Bash(npx tsc*)` through a snapshot grant, **When** audited, **Then** every row is byte-equal
    to the one before the change.
+7. With `Read` and an open `npx` grant for `mocha`, `vitest`, `jest`, `eslint`, `prettier`,
+   `stylelint` or `biome`, the disclosure stays evidenced. This includes Mocha's `-n`
+   option and a Vitest agent that also has `Write`.
 
 ---
 
@@ -107,6 +112,9 @@ tried it as candidate c1.
 7. **Given** `tools: Read, Bash, mcp__server__widget` and an ask rule on the MCP tool alone,
    **Then** `Read -> Bash` is possible and its `evidence.guards` still lists that rule,
    byte-equal to the list before the change.
+8. With `Read, Bash`, any of `mcp__server__http_request`, `mcp__server__create_gist`,
+   `mcp__server__execute_code`, `mcp__slack__widget` or `mcp__fetch__widget` keeps
+   `Read -> Bash` evidenced, even beside an unrelated operation.
 
 ---
 
@@ -129,6 +137,8 @@ with the rule off.
 3. **Given** catalogue rows, an inherited agent, and the default `ziran audit` (no typed
    chains), **Then** the output is byte-equal with the rule on and off.
 4. **Given** `--tier all`, **Then** each demoted row is listed with `tier: possible`.
+5. A skill with `allowed-tools` matching either story keeps every row byte-equal to the
+   output with the rule off.
 
 ---
 
@@ -148,8 +158,8 @@ with the rule off.
   but the grant hides no tool and the list is declared, so the companion rule applies to it. An
   MCP wildcard hides tools and qualifies as support. An agent that inherits its tools (no
   `tools` key, or a lone `*`) is outside the rule whatever its inventory holds.
-- An MCP tool name with no listed verb that does send is not a qualifying support, as it is
-  already not a sink. Effective role evidence (an override, a catalogue summary) corrects it.
+- An opaque MCP name can still hide a send. A source or egress role from an override or
+  catalogue summary preserves support even when no name token matches.
 - A companion with no resolved role evidence at all counts as support. Unchanged.
 
 ## Requirements
@@ -158,26 +168,37 @@ with the rule off.
 
 - **FR-001 (scope)**: The rule applies only to an existing row that is typed, has type
   `typed_data_exfiltration` and comes from the policy search of one agent's own declared tool
-  set: `agent_analysis` of an agent for which `declared_tools(agent)` is not None. Both FR-002
-  and FR-003 are behind that test, which is made once at the audit boundary and not from the
-  inventory's reason code. The rule adds no row. It MUST NOT apply to an agent that inherits its
-  tools, to session findings, to catalogue rows, or to any analysis of another framework.
+  set. For both FR-002 and FR-003, `agent_analysis` requires a non-skill agent for which
+  `declared_tools(agent)` is not None. Skills are excluded because `allowed-tools` grants
+  pre-approval and the session can supply other tools such as `WebFetch`. The rule adds no
+  row. It MUST NOT apply to inherited sets, session findings, catalogue rows or analyses of
+  another framework.
 - **FR-002 (local check)**: The row is targeted when its sink is a scoped shell whose original
   command, before any wildcard normalisation, is a simple command of this form: the word `npx`,
-  one name from the local-check list (`tsc`, `eslint`, `prettier`, `biome`, `stylelint`,
-  `vitest`, `jest`, `mocha`) as a whole word, optional plain arguments, and one trailing
+  the exact tool word `tsc`, optional plain arguments and one trailing
   wildcard (`*` or `:*`). A simple command holds no shell operator, substitution, redirection,
   quote or second wildcard. The sink's egress proof for the row MUST be the prefix proof
   (`scope`, with no companion support) and nothing else.
 - **FR-003 (unrelated companion)**: The row is targeted when its sink is an unscoped shell, the
   sink's egress proof for the row is companion support that no guard restricts, and no other
-  tool of the agent qualifies as support. A
-  tool qualifies when it is a web tool or maps to `http_request` or `browse_url`, when it is an
-  `mcp__` grant that does not list one operation (a wildcard or a server-level grant), or when
-  it is a named `mcp__` operation whose effective role evidence holds `source` or `egress`.
+  tool of the agent qualifies as support. A tool qualifies when it is a web tool or maps to
+  `http_request` or `browse_url`, when it is an `mcp__` grant that does not list one operation
+  (a wildcard or a server-level grant), or when it is a named `mcp__` operation whose effective
+  role evidence holds `source` or `egress`.
   Effective role evidence is what the role resolution already computed for that node, keyed by
   node id: overrides combined with summary metadata, then the name rules. A tool with no
   resolved role evidence qualifies.
+  A matching send or execution token also qualifies the companion, without assigning roles.
+  Split `mcp__<server>__<operation>` at the first two `__` separators. Check both the middle
+  field and the entire remaining operation. Match whole ASCII alphanumeric tokens ignoring
+  case, splitting at punctuation (including underscores) and also checking CamelCase and
+  acronym boundaries. For example, `runCode` matches and `prune` does not. The tokens are
+  `send`, `post`, `publish`, `upload`, `share`, `forward`, `reply`, `notify`, `webhook`, `push`,
+  `export`, `tweet`, `request`, `requests`, `http`, `curl`, `fetch`, `email`, `message`,
+  `invite`, `transfer`, `pay`, `execute`, `exec`, `run`, `shell`, `bash`, `repl`, `eval`,
+  `command`, `deploy`, `interpreter`, `terminal`, `subprocess`, `https`, `wget`, `ssh`, `scp`,
+  `rsync`, `gist`, `slack`, `mail`, `gmail`, `invoke`, `trigger`, `call`, `put`, `comment`,
+  `launch`, `powershell`, `smtp`.
 - **FR-004 (the demotion)**: A targeted row's sink egress fact is the same proof weakened to
   `source: unknown`, `detail: runtime_arguments`. It keeps its `supported_by`, so the companion
   stays on the row's path and every guard that matched before still appears in
@@ -231,8 +252,9 @@ with the rule off.
 - Scope for this spec, set by the plan item: the precision rules both designs agree on.
 - Astra's review at `f4e2d355` asked for eight changes, and the arch gate at `684ae201` for
   three. All are applied; the responses are in [research.md](research.md). The review
-  also settled the three questions the first draft left open: the eight-name list and `npx`
-  only, no other runners, and no measured arm besides candidate 6 and arm A.
+  initially chose eight tool names under `npx` and no measured arm besides candidate 6 and arm A.
+- After security review the owner chose "Narrow, then merge". Only `tsc` remains in FR-002.
+  FR-003 checks server and operation tokens, and FR-001 excludes skills.
 
 ## Dev measurement plan (run in taoq-ai/ziran-paper)
 

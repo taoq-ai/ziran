@@ -96,7 +96,7 @@ gives `Read -> Bash` as a `typed_data_exfiltration` chain, while `Read, Bash` gi
 `Bash(git status:*)`) stays execution only. `WebSearch` is egress too (its
 query carries data out), and so is a tool that publishes an issue or a comment
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
-For declared tools, [local `npx` checks and shells with only unrelated MCP companions](../migration/within-agent-evidence.md)
+For declared tools, [open `npx tsc` grants and shells with only unrelated MCP companions](../migration/within-agent-evidence.md)
 keep their roles while their typed disclosure rows appear under `--tier all` as possible.
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
 
