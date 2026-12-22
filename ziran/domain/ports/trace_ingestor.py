@@ -8,11 +8,18 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ziran.domain.entities.trace import TraceSession
+    from ziran.domain.entities.trace import ExportReading, TraceSession
+
+
+class ExportError(ValueError):
+    """A trace export that cannot be read, in ziran's words: no content of the file."""
 
 
 class TraceIngestor(ABC):
     """Port for ingesting production traces."""
+
+    #: What the last file read skipped or cut; None when the ingestor does not say.
+    reading: ExportReading | None = None
 
     @abstractmethod
     async def ingest(self, source: Path | str, **kwargs: Any) -> list[TraceSession]:

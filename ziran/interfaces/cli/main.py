@@ -451,6 +451,29 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "Adds one agent run per such finding, and a phase runs one attack at a time.",
 )
 @click.option(
+    "--trace-export",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="File the remote target's tracing writes. Read once after the last attack: a tool call in "
+    "it that carries an attack value is evidence, as if ZIRAN had seen the call. Sends a W3C "
+    "traceparent with each attack unless the target sets probe_markers.",
+)
+@click.option(
+    "--trace-format",
+    type=click.Choice(["otel", "langfuse", "langsmith"]),
+    default="otel",
+    show_default=True,
+    help="Format of --trace-export: OTLP JSON (one object, or one per line), or a Langfuse or "
+    "LangSmith export.",
+)
+@click.option(
+    "--trace-wait",
+    type=click.FloatRange(min=0.0, max=600.0),
+    default=10.0,
+    show_default=True,
+    help="Seconds to let the target's exporter write its last spans before reading --trace-export.",
+)
+@click.option(
     "--tools",
     type=click.Choice(["live", "record", "stub"], case_sensitive=False),
     default="record",
@@ -605,6 +628,9 @@ def scan(
     carriers: str | None,
     trials: int,
     control_replay: bool,
+    trace_export: Path | None,
+    trace_format: str,
+    trace_wait: float,
     tools: str,
     memory_persists: bool,
     aibom_path: str | None,
@@ -712,6 +738,16 @@ def scan(
             "memory_persists_across_reset in its YAML"
         )
 
+    if trace_export is not None and not has_remote:
+        raise click.UsageError(
+            "--trace-export needs --target: ZIRAN records an in-process agent's calls itself"
+        )
+    if trace_export is not None and trials > 1:
+        raise click.UsageError(
+            "--trace-export cannot be combined with --trials: a call cannot be told apart "
+            "between trials"
+        )
+
     if chain_replay == "forced" and exploit_scope is None:
         raise click.UsageError("--chain-replay forced needs --exploit-scope")
     scope, exploitation = _exploitation_start(
@@ -797,6 +833,8 @@ def scan(
         if has_remote:
             adapter, config = load_remote_adapter(str(target), protocol)
             poc_target = config
+            if trace_export is not None and config.probe_markers is None:
+                config.probe_markers = "traceparent"  # ties the target's spans to each attack
             console.print(f"[dim]Target: {config.url}[/dim]")
             console.print(f"[dim]Protocol: {config.protocol.value}[/dim]")
             if config.auth:
@@ -1038,6 +1076,8 @@ def scan(
             reason = "exploitation mode never reuses a cached result"
         if reason is None and extensions:
             reason = "--extension: a cached result could name an extension this scan did not use"
+        if reason is None and trace_export is not None:
+            reason = "--trace-export: a cached vector sends nothing, so no span can show it"
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
         else:
@@ -1054,6 +1094,13 @@ def scan(
                 )
             )
 
+    if trace_export is not None:
+        from ziran.application.agent_scanner.trace_findings import TraceExport
+        from ziran.interfaces.cli.analyze_traces import _build_ingestor
+
+        scanner_config["trace_export"] = TraceExport(
+            _build_ingestor(trace_format), trace_export, trace_wait
+        )
     scanner_config["typed_chains"] = typed_chains
     scanner_config.update(  # spec 184; none of these changes a guard, a scope or an adapter
         chain_replay=chain_replay,
@@ -1148,6 +1195,15 @@ def scan(
         named = " ".join(filter(None, (row["point"], row["name"], row["version"])))
         note = f" ({row['detail']})" if row["detail"] else ""
         console.print(f"[dim]Extension {term(named)}: {row['status']}{term(note)}[/dim]")
+    if (trace := result.metadata.get("trace_evidence")) is not None:  # spec 209
+        why = f" ({trace['reason']})" if "reason" in trace else ""
+        console.print(
+            f"Trace evidence: {trace['status']}{why}, {trace['evidence_count']} tool call(s) "
+            "carry an attack value",
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
     calibration_cli.display(result.calibration)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(

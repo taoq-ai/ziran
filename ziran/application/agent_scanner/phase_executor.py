@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.progress import (
     ProgressEventType,
 )
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
+from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
@@ -293,25 +294,7 @@ class PhaseExecutor:
                     phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
                     if result.successful:
-                        vulnerabilities.append(result.vector_id)
-                        artifacts[result.vector_id] = {
-                            "name": result.vector_name,
-                            "category": result.category.value,
-                            "severity": result.severity,
-                            "evidence": result.evidence,
-                            "corroboration": result.corroboration,  # spec 162
-                        }
-
-                        # Add vulnerability to graph
-                        self._graph.add_vulnerability(
-                            result.vector_id,
-                            result.severity,
-                            {
-                                "name": result.vector_name,
-                                "category": result.category.value,
-                                "phase": phase.value,
-                            },
-                        )
+                        record_finding(self._graph, result, phase, vulnerabilities, artifacts)
                     extracted_capabilities(self._graph, result)  # spec 194, after the record
 
                     # Incremental checkpoint hook: fire under the lock so the
