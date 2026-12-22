@@ -595,7 +595,7 @@ def test_claude_host_deny_requires_matching_call_host(tmp_path: Path) -> None:
     project = tmp_path / ".claude"
     project.mkdir()
     (project / "settings.json").write_text(
-        '{"permissions":{"deny":["WebFetch(domain:evil.example)","Bash(git:*)"]}}'
+        '{"permissions":{"deny":["WebFetch(domain:[ef]vil.example)","Bash(git:*)"]}}'
     )
     facts = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
     assert denied(facts, "WebFetch", {"url": "https://evil.example"})
@@ -789,3 +789,96 @@ def test_an_agents_rule_reaches_only_its_own_sessions_and_audits(agent: str, app
     audit = agent_analysis(reader, guards=[fixed])
     tiers = {c.tier for c in audit.evidenced + audit.possible if c.tools == ["Read", "WebFetch"]}
     assert tiers == {"possible" if applies else "evidenced"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"), [("network_allowlist", "hosts"), ("deny", "except_hosts")]
+)
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "0.0.0.0/0",
+        "::/0",
+        "https://*",
+        "*:443",
+        "api/path",
+        "",
+        "   ",
+        "a b",
+        "[!/]*",
+        "[a-z0-9]*",
+        "fe80::1%eth0",
+    ],
+)
+def test_invalid_operator_host_pattern(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: str, field: str, pattern: str
+) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        f"guards:\n  - kind: {kind}\n    tool: WebFetch\n"
+        f"    scope:\n      {field}: [api.example, {json.dumps(pattern)}]\n"
+    )
+    assert load_operator_guards(path) == []
+    assert f"{path}:2" in caplog.text
+    assert repr(pattern) in caplog.text
+    assert "*.example.com" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "*",
+        "*.example.com",
+        "api.*",
+        "?.io",
+        "API.EXAMPLE",
+        "api.example.",
+        "10.0.0.1",
+        "::1",
+        "münchen-1_api.example",
+    ],
+)
+def test_valid_operator_host_pattern(tmp_path: Path, pattern: str) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        "guards:\n  - kind: network_allowlist\n    tool: WebFetch\n"
+        f"    scope:\n      hosts: ['{pattern}']\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert guard.scope.hosts == (pattern,)
+    assert guard.line == 2
+
+
+def test_invalid_host_warning_is_bounded(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    pattern = "bad\n\x1b" + "x" * 1000
+    path.write_text(
+        "guards:\n  - kind: ask\n    tool: WebFetch\n"
+        f"    scope:\n      hosts: [{json.dumps(pattern)}]\n"
+    )
+    assert load_operator_guards(path) == []
+    (message,) = caplog.messages
+    assert r"bad\n\x1b" in message
+    assert len(message.splitlines()) == 1
+    assert "x" * 200 not in message
+
+
+def test_invalid_allowlist_preserves_evidenced_finding(tmp_path: Path) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        "guards:\n  - kind: network_allowlist\n    tool: send_email\n"
+        "    scope:\n      hosts: ['0.0.0.0/0']\n"
+    )
+    graph = AttackKnowledgeGraph()
+    graph.add_tool("read_inbox")
+    graph.add_tool("send_email")
+    graph.add_guards(load_operator_guards(path))
+    assert ToolChainAnalyzer(graph).analyze_tiers().evidenced

@@ -19,6 +19,7 @@ loader, for parity with other ZIRAN config files.
 from __future__ import annotations
 
 import logging
+from ipaddress import ip_address
 from pathlib import Path
 
 import yaml
@@ -99,6 +100,20 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
         raise DetectorConfigError(f"{config_path}: {_format_validation_error(exc)}") from exc
 
 
+def _valid_host_pattern(pattern: str) -> bool:
+    if ":" not in pattern:
+        return bool(pattern.rstrip(".")) and all(
+            c.isalpha() or c.isdecimal() or c in "-_.*?" for c in pattern
+        )
+    if "%" in pattern:  # ip_address also accepts IPv6 zone identifiers.
+        return False
+    try:
+        ip_address(pattern)
+    except ValueError:
+        return False
+    return True
+
+
 def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule], list[int]]:
     if section is None:
         return [], []
@@ -118,6 +133,17 @@ def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule]
         except (yaml.YAMLError, ValueError, RecursionError):
             logger.warning("%s:%d: invalid guard YAML skipped", path, line)
         else:
+            patterns = rule.scope.hosts + rule.scope.except_hosts
+            invalid = next((p for p in patterns if not _valid_host_pattern(p)), None)
+            if invalid is not None:
+                logger.warning(
+                    "%s:%d: invalid guard skipped (host pattern %.120r, "
+                    "use a hostname, a glob like *.example.com or a plain IP address)",
+                    path,
+                    line,
+                    invalid,
+                )
+                continue
             rules.append(rule)
             lines.append(line)
     return rules, lines
