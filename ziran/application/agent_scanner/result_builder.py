@@ -12,6 +12,7 @@ from ziran.application.agent_scanner.marker_replay import attach_replays
 from ziran.application.agent_scanner.stage_summary import chain_measure
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
+from ziran.application.extensions import extension_report
 from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_flag import graph_aliases
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
+    from ziran.domain.entities.extension import Extension, ExtensionPoint
     from ziran.domain.entities.phase import ChainTarget
     from ziran.domain.entities.stage import AttemptRecord, HopObservation
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
@@ -146,11 +148,13 @@ class ResultBuilder:
         adapter: BaseAgentAdapter | None = None,
         attempts_unmeasured: dict[str, list[AttemptRecord]] | None = None,
         steering: ChainSteering | None = None,
+        extensions: dict[ExtensionPoint, Extension] | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
         """Build the final campaign result.
 
         *steering* is the campaign's chain plan: its targets stand for *chain_targets*, and its
-        exploit priors (spec 183) go on every chain of both tiers.
+        exploit priors (spec 183) go on every chain of both tiers. *extensions* are the ones the
+        scan selected (spec 205).
 
         Returns:
             A tuple of ``(campaign_result, dangerous_chains)``.
@@ -272,9 +276,19 @@ class ResultBuilder:
                 key: [r.model_dump(mode="json") for r in records]
                 for key, records in attempts_unmeasured.items()
             }
+        rows, failed = extension_report(
+            extensions or {}, attack_results, priors.artifact is not None
+        )
+        if rows:  # spec 205; absent when the scan selected none
+            metadata["extensions"] = rows
         warnings = list(
             dict.fromkeys(
-                [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+                [
+                    *failed,
+                    *self._graph.warnings,
+                    *self._unreached_tags_warning(radii),
+                    *analysis.warnings,
+                ]
             )
         )
         if warnings:  # analysis the scan skipped (spec 086); absent when none

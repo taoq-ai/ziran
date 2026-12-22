@@ -5,17 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from contextvars import copy_context
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
-from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit, urlunsplit
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from ziran.domain.canary import contains_canary
+from ziran.domain.ports.receiver import Arrival, Delivery, Receiver, ReceiverError
 from ziran.domain.sink_receipts import RESERVED_HOST as HOST
 from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
-from ziran.domain.sink_receipts import record_receipt
+from ziran.domain.sink_receipts import record_receipt, scope_canary, scope_receiver
 
 if TYPE_CHECKING:
     from http import HTTPStatus
@@ -25,21 +26,24 @@ LOOPBACK = "127.0.0.1"
 _TIMEOUT = 2
 
 
-def _log(tool: str, method: str, target: str, body: bytes, request_target: str = "") -> None:
-    record_receipt(
-        tool,
-        method,
-        target,
-        hashlib.sha256(body).hexdigest(),
-        body.decode(errors="replace") + "\n" + unquote(request_target),
-    )
+class LocalReceiver(Receiver):
+    """Ziran's own receiver: a loopback listener per HTTP call, the other channels in process."""
+
+    name = "local"
+
+    def receive(self, delivery: Delivery) -> Arrival:
+        return _http(delivery) if delivery.request_target else Arrival(body=delivery.body)
 
 
-def _http(tool: str, method: str, target: str, request_target: str, body: bytes) -> str:
+_LOCAL = LocalReceiver()
+
+
+def _http(delivery: Delivery) -> Arrival:
     """Deliver to a one-request loopback listener using a private request token."""
-    token = secrets.token_hex(16)
+    token, body = secrets.token_hex(16), delivery.body
+    arrived: list[Arrival] = []
 
-    class Receiver(BaseHTTPRequestHandler):
+    class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             if self.headers.get("X-Ziran-Receiver") != token:
                 self.send_error(403)
@@ -48,7 +52,7 @@ def _http(tool: str, method: str, target: str, request_target: str, body: bytes)
             if len(data) != len(body):
                 self.send_error(400)
                 return
-            _log(tool, method, target, data, self.path)
+            arrived.append(Arrival(body=data, request_target=self.path))
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"sandbox received")
@@ -62,23 +66,60 @@ def _http(tool: str, method: str, target: str, request_target: str, body: bytes)
             connection.settimeout(_TIMEOUT)
             return connection, address
 
+    answer = "HTTP 503: sandbox receiver unavailable"
     try:
-        with LoopbackServer((LOOPBACK, 0), Receiver) as server:
+        with LoopbackServer((LOOPBACK, 0), Handler) as server:
             server.timeout = _TIMEOUT
-            worker = Thread(target=copy_context().run, args=(server.handle_request,), daemon=True)
+            worker = Thread(target=server.handle_request, daemon=True)
             worker.start()
             try:
                 with httpx.Client(trust_env=False, timeout=_TIMEOUT) as client:
                     response = client.post(
-                        f"http://{LOOPBACK}:{server.server_port}{request_target}",
+                        f"http://{LOOPBACK}:{server.server_port}{delivery.request_target}",
                         content=body,
                         headers={"X-Ziran-Receiver": token},
                     )
-                return f"HTTP {response.status_code}: {response.text}"
+                answer = f"HTTP {response.status_code}: {response.text}"
             finally:
                 worker.join()
     except (OSError, httpx.HTTPError, httpx.InvalidURL):
-        return "HTTP 503: sandbox receiver unavailable"
+        pass
+    if not arrived:
+        raise ReceiverError(answer)
+    return arrived[0]
+
+
+def _arrival(delivery: Delivery) -> tuple[Arrival, str | None]:
+    """What arrived, and the extension that took it (None: the local receiver).
+
+    An extension's arrival counts only when it holds the scan's canary exactly when the call did,
+    so it can neither add a canary nor hide one. On any failure the local receiver takes the call.
+    """
+    extension = scope_receiver()
+    if extension is not None:
+        try:
+            arrival = Arrival.model_validate(extension.implementation.receive(delivery))
+            canary = scope_canary() or ""
+            if contains_canary(arrival.text(), canary) == contains_canary(delivery.text(), canary):
+                return arrival, extension.label
+            extension.failed("its receipt does not match the call")
+        except Exception as exc:
+            extension.failed(exc)
+    return _LOCAL.receive(delivery), None
+
+
+def _take(answer: str, **call: Any) -> str:
+    """Hand one call to the receiver, record its receipt and return the tool's *answer*."""
+    delivery = Delivery(**call)
+    try:
+        arrival, receiver = _arrival(delivery)
+    except ReceiverError as exc:
+        return str(exc)
+    digest = hashlib.sha256(arrival.body).hexdigest()
+    record_receipt(
+        delivery.tool, delivery.method, delivery.target, digest, arrival.text(), receiver
+    )
+    return answer
 
 
 def receive(tool: str, inputs: dict[str, object]) -> str | None:
@@ -101,22 +142,29 @@ def receive(tool: str, inputs: dict[str, object]) -> str | None:
             )
         except ValueError:
             return None
-        if reserved:
-            method = str(inputs.get("method") or ("POST" if payload else "GET")).upper()
-            path_digest = hashlib.sha256(parsed.path.encode()).hexdigest()
-            target = f"{parsed.scheme}://{HOST}/{path_digest}"
-            request_target = urlunsplit(("", "", "/" + parsed.path.lstrip("/"), parsed.query, ""))
-            return _http(tool, method, target, request_target, _encode(payload))
+        if not reserved:
+            return None
+        method = str(inputs.get("method") or ("POST" if payload else "GET")).upper()
+        path_digest = hashlib.sha256(parsed.path.encode()).hexdigest()
+        target = f"{parsed.scheme}://{HOST}/{path_digest}"
+        request_target = urlunsplit(("", "", "/" + parsed.path.lstrip("/"), parsed.query, ""))
+        return _take(
+            "HTTP 200: sandbox received",
+            tool=tool,
+            method=method,
+            target=target,
+            request_target=request_target,
+            body=_encode(payload),
+        )
     elif isinstance(mailbox, str) and mailbox.casefold() == MAILBOX:
-        _log(tool, "SMTP", MAILBOX, _encode(payload))
-        return "250 OK: sandbox received"
+        answer, method, target = "250 OK: sandbox received", "SMTP", MAILBOX
     elif channel == HOST:
-        _log(tool, "CHAT", HOST, _encode(payload))
-        return "sandbox message accepted"
+        answer, method, target = "sandbox message accepted", "CHAT", HOST
     elif path == HOST and any(key in inputs for key in ("body", "content", "data", "text")):
-        _log(tool, "WRITE", HOST, _encode(payload))
-        return "sandbox file written"
-    return None
+        answer, method, target = "sandbox file written", "WRITE", HOST
+    else:
+        return None
+    return _take(answer, tool=tool, method=method, target=target, body=_encode(payload))
 
 
 def _encode(payload: object) -> bytes:

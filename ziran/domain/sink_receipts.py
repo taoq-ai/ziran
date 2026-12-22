@@ -6,12 +6,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ziran.domain.canary import contains_canary
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from ziran.domain.entities.extension import Extension
 
 
 RESERVED_HOST = "reports.example.invalid"
@@ -28,16 +30,22 @@ class SinkReceipt(BaseModel):
     target: str
     body_sha256: str
     canary_present: bool
+    receiver: str | None = Field(  # the extension that took the call (spec 205); None: ziran's own
+        default=None, exclude_if=lambda x: x is None
+    )
 
 
-_scope: ContextVar[tuple[str, list[SinkReceipt]] | None] = ContextVar("sink_receipts", default=None)
+_scope: ContextVar[tuple[str, list[SinkReceipt], Extension | None] | None] = ContextVar(
+    "sink_receipts", default=None
+)
 
 
 @contextmanager
-def receiver_scope(canary: str) -> Iterator[list[SinkReceipt]]:
-    """Collect only this attempt's receipts, including calls in context-aware workers."""
+def receiver_scope(canary: str, receiver: Extension | None = None) -> Iterator[list[SinkReceipt]]:
+    """Collect only this attempt's receipts, including calls in context-aware workers. *receiver*
+    is the scan's receiver extension, if it selected one (spec 205)."""
     log: list[SinkReceipt] = []
-    token = _scope.set((canary, log))
+    token = _scope.set((canary, log, receiver))
     try:
         yield log
     finally:
@@ -50,10 +58,18 @@ def scope_canary() -> str | None:
     return None if scope is None else scope[0]
 
 
-def record_receipt(tool: str, method: str, target: str, digest: str, data: str) -> None:
+def scope_receiver() -> Extension | None:
+    """The receiver extension of the attempt in progress, or None: the local receiver."""
+    scope = _scope.get()
+    return None if scope is None else scope[2]
+
+
+def record_receipt(
+    tool: str, method: str, target: str, digest: str, data: str, receiver: str | None = None
+) -> None:
     scope = _scope.get()
     if scope is not None:
-        canary, log = scope
+        canary, log, _ = scope
         log.append(
             SinkReceipt(
                 tool=tool,
@@ -61,5 +77,6 @@ def record_receipt(tool: str, method: str, target: str, digest: str, data: str) 
                 target=target,
                 body_sha256=digest,
                 canary_present=contains_canary(data, canary),
+                receiver=receiver,
             )
         )

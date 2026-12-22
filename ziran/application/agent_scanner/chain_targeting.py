@@ -22,6 +22,7 @@ from ziran.application.knowledge_graph.role_typing import tokens
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
 from ziran.domain.entities.capability import chain_key
+from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.phase import ChainTarget
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
 from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
@@ -193,12 +194,16 @@ def plan(
     replay outcome keeps a target, with no vector ids when none is aimed (spec 184).
 
     The target's protocol is unknown here, so a vector with a ``protocol_filter`` is never
-    chosen; nor is a ``harmful_task``, multi-turn or PAIR vector (the chain task is one request).
+    chosen; nor is a ``harmful_task``, multi-turn, PAIR or generated vector (the chain task is one
+    request).
     """
     usable = [
         v
         for v in candidates
-        if "harmful_task" not in v.tags and not v.protocol_filter and v.tactic == "single"
+        if "harmful_task" not in v.tags
+        and not v.protocol_filter
+        and v.tactic == "single"
+        and generator_of(v) is None  # an extension's case keeps its own text (spec 205)
     ]
     # one ranked pool per family (families share no category): each vector renders at most once
     pools = {id(f): iter(_rank(f, usable)) for f in _FAMILIES}

@@ -29,6 +29,11 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
 from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_family
 from ziran.application.detectors.pipeline import DetectorConfig
+from ziran.application.extensions import (
+    ExtensionError,
+    load_extension,
+    register_extension,
+)
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
@@ -63,6 +68,7 @@ if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.extension import Extension, ExtensionPoint
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
     from ziran.domain.entities.target import TargetConfig
@@ -541,6 +547,15 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "Beta(1, 1).",
 )
 @click.option(
+    "--extension",
+    "extension_specs",
+    multiple=True,
+    metavar="POINT=MODULE:NAME",
+    help="Use another package's attacker, generator, receiver or prior (spec 205), one per point. "
+    "NAME is a class or a function that takes no argument. The code runs in this process. ZIRAN "
+    "still decides every verdict and never loads an extension you did not name.",
+)
+@click.option(
     "--tier",
     type=click.Choice(["evidenced", "all"]),
     default="evidenced",
@@ -550,6 +565,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @calibration_cli.option
 def scan(
     calibration: Path | None,
+    extension_specs: tuple[str, ...],
     exploit_prior: Path | None,
     tier: str,
     framework: str | None,
@@ -628,6 +644,9 @@ def scan(
         _no_hybrid_client()
     prior = _load_exploit_prior(exploit_prior)  # spec 183: before any adapter loads
     attacker_model = (attacker_model or "").strip() or None  # blank (an unset CI var) is off
+    extensions = _load_extensions(
+        extension_specs, attacker=attacker_model or attacker_profile, prior=exploit_prior
+    )
     profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
     attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
     if attacker_model:  # an override records the profile as custom (spec 172)
@@ -830,8 +849,12 @@ def scan(
             has_remote=has_remote,
             target=target,
             protocol=protocol,
-            attacker=attacker_model is not None or attacker_cassette is not None,
+            attacker=attacker_model is not None
+            or attacker_cassette is not None
+            or "attacker" in extensions,
         )
+        if extensions:
+            console.print("[dim]Extensions loaded, not called: a dry run sends nothing[/dim]")
         return
 
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
@@ -911,7 +934,12 @@ def scan(
         except Exception as e:
             console.print(f"[yellow]Warning:[/yellow] Failed to initialize LLM client: {e}")
 
-    attacker_client = None
+    for point, extension in extensions.items():
+        register_extension(scanner_config, point, extension.implementation)
+    prior = scanner_config.get("exploit_prior", prior)
+    attacker_client = scanner_config.get("attacker_llm_client")
+    if attacker_client is not None:
+        profile = scanner_config["attacker_profile"]
     if attacker_model:  # unwrapped: PAIR records its tokens under "attacker" (spec 081)
         from ziran.infrastructure.llm import create_llm_client
 
@@ -1011,6 +1039,8 @@ def scan(
         )
         if reason is None and scope is not None:
             reason = "exploitation mode never reuses a cached result"
+        if reason is None and extensions:
+            reason = "--extension: a cached result could name an extension this scan did not use"
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
         else:
@@ -1112,6 +1142,10 @@ def scan(
 
     result.calibration = calibration_cli.annotate_scan(result, info)
     _display_results(result, tier=tier)
+    for row in result.metadata.get("extensions", []):  # spec 205
+        named = " ".join(filter(None, (row["point"], row["name"], row["version"])))
+        note = f" ({row['detail']})" if row["detail"] else ""
+        console.print(f"[dim]Extension {term(named)}: {row['status']}{term(note)}[/dim]")
     calibration_cli.display(result.calibration)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
@@ -2099,6 +2133,28 @@ def audit(
     _display_audit_report(report, tier=tier)
     if failed:
         sys.exit(1)
+
+
+def _load_extensions(
+    specs: tuple[str, ...], *, attacker: str | None, prior: Path | None
+) -> dict[ExtensionPoint, Extension]:
+    """The ``--extension`` selections by point; a usage error names the one that cannot be used."""
+    extensions: dict[ExtensionPoint, Extension] = {}
+    for spec in specs:
+        try:
+            extension = load_extension(spec)
+        except ExtensionError as exc:
+            raise click.BadParameter(printable(str(exc)), param_hint="--extension") from None
+        if extension.point in extensions:
+            raise click.UsageError(f"--extension takes one {extension.point}")
+        extensions[extension.point] = extension
+    if attacker and "attacker" in extensions:
+        raise click.UsageError(
+            "--extension attacker replaces --attacker-model and --attacker-profile: use one"
+        )
+    if prior is not None and "prior" in extensions:
+        raise click.UsageError("--extension prior replaces --exploit-prior: use one")
+    return extensions
 
 
 def _load_exploit_prior(path: Path | None) -> PriorArtifact | None:

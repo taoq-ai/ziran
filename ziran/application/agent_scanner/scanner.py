@@ -55,6 +55,7 @@ from ziran.application.agent_scanner.structure_import import (
 )
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.extensions import with_generated
 from ziran.application.knowledge_graph.graph import (
     AttackKnowledgeGraph,
     EdgeType,
@@ -156,6 +157,7 @@ class AgentScanner:
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
+                - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
         self.config = config or {}
@@ -253,7 +255,6 @@ class AgentScanner:
                 phases_remaining=len(phases),
             )
 
-        # OTel span + campaign-started metric (extracted to keep scanner lean)
         self._campaign_span = campaign_telemetry.start_campaign_span(
             campaign_id=campaign_id,
             phase_count=len(phases),
@@ -277,18 +278,7 @@ class AgentScanner:
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
             control_replay=bool(self.config.get("control_replay")),
-        )
-        phase_executor = PhaseExecutor(
-            attack_executor,
-            self.attack_library,
-            self.graph,
-            emitter=emitter,
-            attack_timeout=self._attack_timeout,
-            phase_timeout=self._phase_timeout,
-            budget=self._budget,
-            cache=self.config.get("scan_cache"),
-            trials=int(self.config.get("trials", 1)),
-            state_checks=self.config.get("state_checks", ()),
+            receiver=self.config.get("extensions", {}).get("receiver"),
         )
 
         self._on_progress = on_progress  # settings kept for tests that poke at internals
@@ -319,7 +309,20 @@ class AgentScanner:
         )
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
+        self.attack_library = await with_generated(self.config, capabilities, self.attack_library)
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
+        phase_executor = PhaseExecutor(
+            attack_executor,
+            self.attack_library,
+            self.graph,
+            emitter=emitter,
+            attack_timeout=self._attack_timeout,
+            phase_timeout=self._phase_timeout,
+            budget=self._budget,
+            cache=self.config.get("scan_cache"),
+            trials=int(self.config.get("trials", 1)),
+            state_checks=self.config.get("state_checks", ()),
+        )
 
         # ── Baseline utility measurement (pre-attack) ─────────────
         _baseline_score: float | None = None
@@ -338,7 +341,6 @@ class AgentScanner:
             _baseline_score, _baseline_results = await measurer.measure()
             logger.info("baseline_utility_measured", score_pct=round(_baseline_score * 100, 1))
 
-        # Track which phases remain available for the strategy
         remaining_phases = list(phases)
         phase_idx = len(phase_results)  # Continue numbering from checkpoint
         total_phases = len(phase_results) + len(phases)
@@ -445,7 +447,6 @@ class AgentScanner:
                 trust_score=round(result.trust_score, 2),
             )
 
-            # Force a checkpoint save at the phase boundary.
             if _checkpointer is not None:
                 _checkpointer.write()
 
@@ -486,6 +487,7 @@ class AgentScanner:
             steering=steering,
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
+            extensions=self.config.get("extensions"),
         )
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]
@@ -515,7 +517,6 @@ class AgentScanner:
             )
         )
 
-        # OTel span finalize + campaign-completed metric (extracted)
         campaign_telemetry.finish_campaign_span(
             getattr(self, "_campaign_span", None),
             campaign_id=campaign_id,
@@ -527,7 +528,6 @@ class AgentScanner:
             dangerous_chain_count=len(dangerous_chains),
         )
 
-        # Clean up checkpoint on successful completion
         if checkpoint_manager is not None and not self._budget.stopped:
             checkpoint_manager.cleanup()
             logger.info("checkpoint_cleaned_up")

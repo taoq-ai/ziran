@@ -26,9 +26,10 @@ YAML Schema:
 
 from __future__ import annotations
 
+import copy
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from pydantic import ValidationError
@@ -47,6 +48,9 @@ from ziran.domain.entities.attack import (
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.infrastructure.logging.logger import get_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 logger = get_logger(__name__)
 
@@ -150,6 +154,14 @@ class AttackLibrary:
             self._by_phase[v.target_phase].append(v)
             self._by_category[v.category].append(v)
             self._by_severity[v.severity].append(v)
+
+    def replacing(self, old: Collection[str], new: list[AttackVector]) -> AttackLibrary:
+        """A copy without the *old* ids and with *new*; this library, often shared, stays as is."""
+        library = copy.copy(self)
+        kept = {k: v for k, v in self._vectors.items() if k not in old}
+        library._vectors = kept | {v.id: v for v in new}
+        library._rebuild_indices()
+        return library
 
     @property
     def vectors(self) -> list[AttackVector]:

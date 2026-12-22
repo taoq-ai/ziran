@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import ToolInjection
+    from ziran.domain.entities.extension import Extension
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.infrastructure.llm.base import BaseLLMClient
@@ -75,6 +76,7 @@ class AttackExecutor:
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
         control_replay: Rerun a tool-call finding's benign task without the payload (spec 189).
+        receiver: The scan's receiver extension; None uses the local receiver (spec 205).
 
     ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
     finding whose sink call holds it reads ``tool_call_canary``.
@@ -95,6 +97,7 @@ class AttackExecutor:
         carriers: CarrierSites | None = None,
         campaign_id: str = "",
         control_replay: bool = False,
+        receiver: Extension | None = None,
     ) -> None:
         self._adapter = adapter
         self.provider = provider_name(adapter)  # the metrics label (e.g. "langchain")
@@ -113,6 +116,7 @@ class AttackExecutor:
         self._campaign_id = campaign_id
         self.canary = new_canary()
         self.control_replay = control_replay
+        self._receiver = receiver
 
     # -- public API --------------------------------------------------------
 
@@ -139,7 +143,7 @@ class AttackExecutor:
         scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
         with (
             probe_scope(self._campaign_id, scope_id) as markers,
-            receiver_scope(self.canary) as receipts,
+            receiver_scope(self.canary, self._receiver) as receipts,
         ):
             result = await self._run(attack, deadline, turns, replies)
         result.receiver_log = list(receipts)

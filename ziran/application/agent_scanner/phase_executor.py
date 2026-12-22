@@ -23,6 +23,7 @@ from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.infrastructure.logging.context import bind_phase
@@ -283,6 +284,8 @@ class PhaseExecutor:
 
                 # Tag result with the phase for reporting
                 result.evidence.setdefault("phase", phase.value)
+                if (generator := generator_of(attack)) is not None:  # spec 205
+                    result.evidence["generated_by"] = generator
 
                 async with lock:
                     if len(attack_results) < max_results:
