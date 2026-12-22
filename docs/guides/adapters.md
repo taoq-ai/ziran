@@ -300,10 +300,22 @@ the handoff tree:
 | agent `billing` | agent node `openai_agents:billing` (the wrapped agent is the entry point) |
 | handoff `support -> billing` | `delegates_to` edge, `partial_context` when the handoff has an `input_filter`, else `full_context` |
 | `Agent.as_tool` sub-agent `support -> billing` | `delegates_to` edge, `tool_call` pattern with the tool as `via_tool`, sharing the task only; the flow view adds the return edge |
+| `codex_tool()` named `codex` | `delegates_to` edge to a worker `openai_agents:codex`. Its own tools are unknown, so its inventory is unresolved |
 | tools of an agent | capabilities `tool_<name>` with description and JSON schema, linked with `uses_tool` |
 
-**Limits.** Tools from `mcp_servers`, guardrails, realtime and voice agents are not read.
-Streaming falls back to one `invoke`. Agents are identified by name. The SDK's own tracing
+An agent is one object. Two agents that share a name, such as an agent and its `clone()`, get
+numbered IDs (`openai_agents:billing#1`, `openai_agents:billing#2`) in the order the handoffs
+reach them. The count starts at 1 for each name. Each keeps its own tools, inventory and guards. An agent with a name of its own
+keeps the plain ID. A handoff whose target is gone takes the agent of that name. When several
+agents have the name, it links to each of them with low confidence, so a chain through it is
+possible and not evidenced. When none has it, it is an agent with an unresolved inventory.
+
+If a tool definition or an MCP listing cannot be read, that agent's inventory becomes partial
+or unresolved. A warning in the log names the agent and leaves out the error text. The other
+agents and all handoffs stay.
+
+**Limits.** Realtime and voice agents are not read.
+Streaming falls back to one `invoke`. The SDK's own tracing
 stays as you configured it, so with tracing on, attack prompts appear in your traces. To
 turn it off, set `OPENAI_AGENTS_DISABLE_TRACING=1` or call
 `agents.set_tracing_disabled(True)` in the agent file.
@@ -355,8 +367,8 @@ speaks; give it an `input_func` for unattended scans.
 Streaming falls back to one `invoke`. Discovery reads static schemas and lists tools on
 already-started MCP workbenches. It never starts an MCP session. If a workbench is
 unavailable, the inventory is unresolved, or partial if other tools are known.
-A failed listing leaves other workbenches available. Discovery logs a fixed warning
-and omits the underlying error text.
+A failed listing leaves other workbenches available. Discovery logs a warning with the
+agent's name and omits the underlying error text.
 
 Tool schemas are kept as declared. A constraint from an MCP supplier can make a route
 possible without ruling it out.
@@ -370,6 +382,9 @@ without linking to another team's namesake. Stacked message filters keep the out
 and allow only sources accepted by every layer. Discovery reserves literal IDs before
 assigning numbered IDs to distinct participants with the same name. Reusing the same
 object preserves its ID, including when a team is both a participant and a tool target.
+
+A handoff to an agent outside the team, or to a user, adds a warning to the scan result
+that names both ends.
 
 For example, the nested billing fixture now shows a possible path from `billing` through
 the `back_office` selector and `human` to `mailer`. The selector receives the reply.
@@ -422,6 +437,21 @@ class MyAdapter(BaseAgentAdapter):
         """Reset conversation state."""
         self.agent.clear_history()
 ```
+
+### When discovery fails
+
+If `discover_capabilities()` raises, the scan still calls `discover_guards()` and
+`discover_structure()`. The result holds an unresolved inventory. If an earlier campaign of the
+same scanner listed the tools, their inventories stay and are marked partial. The result also
+gets a warning with the type of the error. The log adds the file and line, and never the message.
+The next listing that works clears the warning. It clears the partial mark too when the adapter
+rebuilds `tool_inventories` on each listing, as every built-in adapter does.
+
+A failed listing is not a finding. `ziran scan` still exits with 0, and `ziran ci` passes with
+the warning when nothing else fails its gate. Check the warnings before you trust a clean result.
+
+A link in the structure whose source or target is not among its agents is left out, and the
+result gets a warning that names both ends.
 
 ### Tips
 

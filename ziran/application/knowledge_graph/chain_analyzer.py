@@ -1625,18 +1625,7 @@ class ToolChainAnalyzer:
                 inv.completeness == "complete" and inv.reason_code != "refresh_changed"
             ) or inv.reason_code == "trace":
                 continue
-            owner = (
-                inv.agent
-                if inv.agent in scopes
-                else next(
-                    (
-                        a
-                        for a in scopes
-                        if a is not None and self.graph.graph.nodes[a].get("name") == inv.agent
-                    ),
-                    None,
-                )
-            )
+            owner = owner_of_inventory(self.graph, inv.agent, {a for a in scopes if a}) or None
             tools = scopes[owner]
             agent = safe_id(inv.agent)
             code = inv.reason_code or "unresolved"

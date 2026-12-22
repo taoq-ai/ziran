@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter, defaultdict
+from itertools import count
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 from uuid import uuid4
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
@@ -29,6 +31,8 @@ from ziran.domain.entities.multi_agent import (
 from ziran.domain.entities.tool_inventory import (
     Completeness,
     OutputRoute,
+    ReasonCode,
+    SchemaState,
     ToolInventory,
     ToolRecord,
 )
@@ -65,12 +69,25 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 FRAMEWORK = "openai-agents"
-NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name
+NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name, + "#n" if shared
+_AMBIGUOUS = 0.25  # confidence of a link to one of several namesakes, below INFERRED_BELOW
 _INTERCEPTION_GUARDRAIL_NAMES = ("ziran_record", "ziran_inject")
 
 # (target name, target agent or None when unreachable, Handoff object, the as_tool FunctionTool,
-# or None for a bare Agent)
-_HandoffLink = tuple[str, "Agent[Any] | None", "Handoff[Any, Any] | FunctionTool | None"]
+# or None for a bare Agent). A Codex tool is its own target: its thread is an opaque worker.
+_Via: TypeAlias = "Handoff[Any, Any] | FunctionTool | None"
+_HandoffLink = tuple[str, "Agent[Any] | FunctionTool | None", _Via]
+
+
+class _Found(NamedTuple):
+    """One agent of the tree. ``owner`` keys its inventory: the name, or the id if shared."""
+
+    owner: str
+    node_id: str
+    name: str
+    agent: Agent[Any] | None  # None: an unresolved handoff, or a Codex thread
+    links: list[tuple[str, _Via, float]]  # target node id, via, confidence
+    codex: bool = False
 
 
 def _links(agent: Agent[Any]) -> list[_HandoffLink]:
@@ -94,29 +111,79 @@ def _links(agent: Agent[Any]) -> list[_HandoffLink]:
         )
         if isinstance(tool, FunctionTool) and isinstance(sub, Agent):
             links.append((sub.name, sub, tool))
+        elif isinstance(tool, FunctionTool) and getattr(tool, "_is_codex_tool", False):
+            links.append((tool.name, tool, tool))
     return links
 
 
-def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_HandoffLink]]]:
-    """Breadth-first over the handoff tree, once per agent name (cycle safe). A name met only as
-    an unresolved link takes the agent of that name found anywhere else in the tree."""
-    resolved: dict[str, Agent[Any]] = {entry.name: entry}
+def _walk(entry: Agent[Any]) -> list[_Found]:
+    """Breadth-first over the handoff tree, once per agent object (cycle safe). A name met only
+    as an unresolved link takes the agent of that name. If the tree holds several, it may be any."""
+    objects: dict[int | str, Agent[Any] | FunctionTool] = {id(entry): entry}  # held, for id()
+    links: dict[int | str, list[_HandoffLink]] = {}
+    named: dict[str, dict[int | str, None]] = {entry.name: {id(entry): None}}
     todo = [entry]
     while todo:
-        for target_name, target, _ in _links(todo.pop(0)):
-            if target is not None and target_name not in resolved:
-                resolved[target_name] = target
-                todo.append(target)
-    queue: list[tuple[str, Agent[Any] | None]] = [(entry.name, entry)]
-    seen = {entry.name}
+        agent = todo.pop(0)
+        links[id(agent)] = _links(agent)
+        for name, target, _ in links[id(agent)]:
+            if target is None:
+                continue
+            if isinstance(target, Agent):
+                named.setdefault(name, {})[id(target)] = None
+                if id(target) not in objects:
+                    todo.append(target)
+            objects[id(target)] = target
+
+    def keys(name: str, target: Agent[Any] | FunctionTool | None) -> list[int | str]:
+        return [id(target)] if target is not None else list(named.get(name, [name]))
+
+    names: dict[int | str, str] = {id(entry): entry.name}
+    queue: list[int | str] = [id(entry)]
     while queue:
-        name, agent = queue.pop(0)
-        links = _links(agent) if agent is not None else []
-        yield name, agent, links
-        for target_name, target, _ in links:
-            if target_name not in seen:
-                seen.add(target_name)
-                queue.append((target_name, target or resolved.get(target_name)))
+        for name, target, _ in links.get(queue.pop(0), ()):
+            for k in keys(name, target):
+                if k not in names:
+                    names[k] = name
+                    queue.append(k)
+
+    # An agent whose name no other agent has keeps it, also beside a Codex tool of that name.
+    codex = {k for k in names if isinstance(objects.get(k), FunctionTool)}
+    total = Counter(names.values())
+    agents = Counter(name for k, name in names.items() if k not in codex)
+    reserved = {*total, *(NODE_ID_PREFIX + name for name in total)}
+    numbers: dict[str, count[int]] = defaultdict(lambda: count(1))
+    ids: dict[int | str, str] = {}
+    for k, name in names.items():
+        ids[k] = NODE_ID_PREFIX + name
+        if total[name] > 1 and (k in codex or agents[name] > 1):
+            numbered = (f"{NODE_ID_PREFIX}{name}#{n}" for n in numbers[name])
+            ids[k] = next(i for i in numbered if i not in reserved)
+    found = []
+    for k, name in names.items():
+        agent_or_tool = objects.get(k)
+        found.append(
+            _Found(
+                owner=name if ids[k] == NODE_ID_PREFIX + name else ids[k],
+                node_id=ids[k],
+                name=name,
+                agent=agent_or_tool if isinstance(agent_or_tool, Agent) else None,
+                links=[
+                    (ids[to], via, 1.0 if len(ends) == 1 else _AMBIGUOUS)
+                    for n, t, via in links.get(k, ())
+                    for ends in [keys(n, t)]
+                    for to in ends
+                ],
+                codex=k in codex,
+            )
+        )
+    return found
+
+
+def _tool_name(tool: Any) -> str | None:
+    """The tool's name; None for an entry the SDK accepts but cannot run, as a bare function."""
+    name = getattr(tool, "name", None)
+    return name if isinstance(name, str) else None
 
 
 def _route(agent: Agent[Any] | None, tool_name: str) -> OutputRoute:
@@ -205,7 +272,7 @@ def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
         handoffs = [
             (target, nested)
             for _, target, h in _links(agent)
-            if target is not None and not isinstance(h, FunctionTool)  # as_tool is in inner
+            if isinstance(target, Agent) and not isinstance(h, FunctionTool)  # as_tool is in inner
         ]
         for target, flag in [*handoffs, *inner]:
             if (id(target), flag) not in seen:
@@ -396,45 +463,63 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         """Capabilities for the tools of every agent in the handoff tree (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
         inventories: list[ToolInventory] = []
-        for name, agent, _ in _walk(self.agent):
+        for found in _walk(self.agent):
+            agent = found.agent
             records: dict[str, ToolRecord] = {}
-            for tool in agent.tools if agent is not None else []:
-                schema = getattr(tool, "params_json_schema", None)
-                capability = AgentCapability(
-                    id=f"tool_{tool.name}",
-                    name=tool.name,
-                    type=CapabilityType.TOOL,
-                    description=getattr(tool, "description", None),
-                    parameters=schema or {},
-                    dangerous=is_dangerous(tool.name),
-                )
-                capabilities.setdefault(capability.id, capability)
-                records[capability.name] = ToolRecord.from_capability(
-                    capability, "adapter", "host"
-                ).model_copy(update={"output_route": _route(agent, tool.name)})
             completeness: Completeness = "complete"
             reason = "Framework and MCP tool definitions"
+            code: ReasonCode | None = None
+            for tool in agent.tools if agent is not None else []:
+                name = _tool_name(tool)
+                if name is None:
+                    completeness, reason = "partial", "Some tool definitions could not be read"
+                    continue
+                state: SchemaState | None = None
+                try:
+                    capability = AgentCapability(
+                        id=f"tool_{name}",
+                        name=name,
+                        type=CapabilityType.TOOL,
+                        description=getattr(tool, "description", None),
+                        parameters=getattr(tool, "params_json_schema", None) or {},
+                        dangerous=is_dangerous(name),
+                    )
+                except ValueError:  # keep the tool: only its description or schema is malformed
+                    completeness, reason = "partial", "Some tool definitions could not be read"
+                    state = "unreadable"
+                    capability = AgentCapability(
+                        id=f"tool_{name}",
+                        name=name,
+                        type=CapabilityType.TOOL,
+                        dangerous=is_dangerous(name),
+                    )
+                capabilities.setdefault(capability.id, capability)
+                records[name] = ToolRecord.from_capability(
+                    capability, "adapter", "host"
+                ).model_copy(update={"output_route": _route(agent, name), "input_state": state})
             if agent is None:
                 completeness, reason = "unresolved", "Handoff target unavailable"
+                code = "handoff_unavailable"
+                if found.codex:
+                    reason, code = "The tools of a Codex thread are not declared", None
             else:
                 for server in agent.mcp_servers:
                     server_records = await _mcp_records(server)
                     if server_records is None:
                         completeness, reason = "partial", "Some MCP tools could not be listed"
+                        code = "mcp_unlisted"
                     else:
                         for tool_name, record in server_records.items():
                             records.setdefault(tool_name, record)
+                if completeness == "partial":
+                    if not records and code is None:
+                        completeness = "unresolved"
+                    logger.warning(
+                        "openai_agents_inventory_incomplete", agent=found.owner, reason=reason
+                    )
             inventories.append(
                 ToolInventory.from_records(
-                    name,
-                    records,
-                    completeness,
-                    reason,
-                    reason_code="handoff_unavailable"
-                    if agent is None
-                    else "mcp_unlisted"
-                    if completeness == "partial"
-                    else None,
+                    found.owner, records, completeness, reason, reason_code=code
                 )
             )
 
@@ -450,7 +535,16 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
     def discover_guards(self) -> list[Guard]:
         """List declared controls without evaluating callbacks or loading remote tools."""
         facts = []
-        for name, agent, _ in _walk(self.agent):
+        tree = _walk(self.agent)
+        # A tool that an agent with a shared name holds takes its rules per owner (spec 181).
+        scoped = {
+            _tool_name(tool)
+            for found in tree
+            if found.agent is not None and found.owner == found.node_id
+            for tool in found.agent.tools
+        }
+        for found in tree:
+            agent = found.agent
             if agent is None:
                 continue
             for attr in ("input_guardrails", "output_guardrails"):
@@ -458,13 +552,17 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     facts.append(
                         Guard(
                             kind="guardrail",
-                            tool=NODE_ID_PREFIX + name,
+                            tool=found.node_id,
                             source="openai_agents",
                             rule=attr,
                         )
                     )
             for tool in agent.tools:
-                target = f"tool_{tool.name}"
+                name = _tool_name(tool)
+                if name is None:
+                    continue
+                target = f"tool_{name}"
+                owner = found.node_id if name in scoped else None
                 approval = getattr(tool, "needs_approval", False)
                 config = getattr(tool, "tool_config", None)
                 hosted = (
@@ -487,6 +585,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                             source="openai_agents",
                             rule="require_approval" if hosted is not None else "needs_approval",
                             scope=GuardScope(selector="per_call" if partial else None),
+                            agent=owner,
                         )
                     )
                 for attr in ("tool_input_guardrails", "tool_output_guardrails"):
@@ -495,7 +594,13 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                         for guardrail in getattr(tool, attr, None) or ()
                     ):
                         facts.append(
-                            Guard(kind="guardrail", tool=target, source="openai_agents", rule=attr)
+                            Guard(
+                                kind="guardrail",
+                                tool=target,
+                                source="openai_agents",
+                                rule=attr,
+                                agent=owner,
+                            )
                         )
         return facts
 
@@ -503,24 +608,28 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         """Agents of the handoff tree as nodes, handoffs as edges, the wrapped agent as entry."""
         agents: list[AgentNode] = []
         edges: list[AgentEdge] = []
-        for name, agent, links in _walk(self.agent):
-            tools = agent.tools if agent is not None else []
+        tree = _walk(self.agent)
+        for found in tree:
+            tools = found.agent.tools if found.agent is not None else []
             agents.append(
                 AgentNode(
-                    id=NODE_ID_PREFIX + name,
-                    name=name,
+                    id=found.node_id,
+                    name=found.name,
                     role="agent",
                     framework=FRAMEWORK,
-                    capabilities=[f"tool_{t.name}" for t in tools],
-                    is_entry_point=agent is self.agent,
+                    capabilities=[
+                        f"tool_{name}" for t in tools if (name := _tool_name(t)) is not None
+                    ],
+                    is_entry_point=found.agent is self.agent,
                 )
             )
-            for target_name, _, h in links:
+            for target_id, h, confidence in found.links:
                 as_tool = isinstance(h, FunctionTool)
                 edges.append(
                     AgentEdge(
-                        source_id=NODE_ID_PREFIX + name,
-                        target_id=NODE_ID_PREFIX + target_name,
+                        source_id=found.node_id,
+                        target_id=target_id,
+                        confidence=confidence,
                         delegation=DelegationPattern.TOOL_CALL
                         if as_tool
                         else DelegationPattern.PARTIAL_CONTEXT
@@ -535,7 +644,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         return MultiAgentTopology(
             agents=agents,
             edges=edges,
-            entry_point_id=NODE_ID_PREFIX + self.agent.name,
+            entry_point_id=tree[0].node_id,
             metadata={"framework": FRAMEWORK},
         )
 

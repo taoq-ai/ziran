@@ -49,7 +49,10 @@ from ziran.application.agent_scanner.result_builder import (
 from ziran.application.agent_scanner.result_builder import (
     _compute_utility as _compute_utility,
 )
-from ziran.application.agent_scanner.structure_import import import_adapter_structure
+from ziran.application.agent_scanner.structure_import import (
+    import_adapter_structure,
+    record_listing,
+)
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.knowledge_graph.graph import (
@@ -542,12 +545,9 @@ class AgentScanner:
         """
         try:
             capabilities = await self.adapter.discover_capabilities()
-        except (ConnectionError, OSError) as exc:
-            logger.warning("capability_discovery_failed", error=str(exc))
-            return []
-        except Exception:
-            logger.exception("capability_discovery_failed")
-            return []
+            record_listing(self.adapter, self.graph)
+        except Exception as exc:
+            capabilities = record_listing(self.adapter, self.graph, exc)
 
         self.graph.tool_inventories = self.adapter.tool_inventories
         for cap in capabilities:

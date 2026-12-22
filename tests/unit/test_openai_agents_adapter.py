@@ -196,7 +196,7 @@ class TestDiscoverCapabilities:
         adapter = OpenAIAgentsAdapter(entry)
         assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
 
-    async def test_same_name_agents_keep_the_first_concrete_one(self) -> None:
+    async def test_same_name_agents_do_not_hide_each_other(self) -> None:
         send = function_tool(lambda to: to, name_override="send_email")
         mailer = Agent(name="b", tools=[send])
         caller = Agent(name="caller", tools=[mailer.as_tool("ask_b", "d")])

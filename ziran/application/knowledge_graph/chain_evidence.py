@@ -372,6 +372,7 @@ def trifecta_tiers(
     covers = {
         c.evidence.get("agent"): (c, owners)
         for c, owners in scoped_trifectas(graph, clean, overrides, typed=typed)
+        if "_flow_facts" not in c.evidence  # a guessed hand-off is no better a cover
     }
     result = []
     for original, holders in found:
@@ -380,6 +381,7 @@ def trifecta_tiers(
             graph,
             chosen,
             ((t, f) for leg in LEGS for t, f in legs[chosen.evidence[leg][0]] if f.claim == leg),
+            chosen.evidence.pop("_flow_facts", ()),
             owners=owners,
         )
         if chosen.vulnerability_type != original.vulnerability_type:

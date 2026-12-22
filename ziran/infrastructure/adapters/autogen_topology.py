@@ -86,12 +86,12 @@ def workbenches(agent: Any, *, strict: bool = False) -> Iterator[Any]:
                 yield None
             else:
                 yield bench
+        if tools := getattr(agent, "_original_tools", None):
+            yield StaticWorkbench(tools)
     except Exception:
         if strict:
             raise
         yield None
-    if tools := getattr(agent, "_original_tools", None):
-        yield StaticWorkbench(tools)
 
 
 def _runs(agent: Any, strict: bool) -> Iterator[tuple[str, Any]]:
