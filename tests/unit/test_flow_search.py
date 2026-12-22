@@ -17,6 +17,7 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType, Da
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+from ziran.domain.schema_projection import project_schema
 
 pytestmark = pytest.mark.unit
 
@@ -594,3 +595,150 @@ def test_evidence_keys_per_finding_kind_follow_the_data_model_table() -> None:
             labelled = [("label" in hop) for hop in ev.get("flow", ())]
             assert all(labelled) if kind in ("disclosure", "integrity") else not any(labelled)
     assert seen == set(table)
+
+
+def test_local_recipient_enum_discovery_and_authority() -> None:
+    secret = "credential-like-member"
+    raw = {
+        "type": "object",
+        "required": ["recipient"],
+        "properties": {"recipient": {"$ref": "#/$defs/a~1b~0"}},
+        "$defs": {"a/b~": {"type": "string", "enum": [secret, "other"]}},
+    }
+    cap = AgentCapability(
+        id="send_email",
+        name="send_email",
+        type=CapabilityType.TOOL,
+        parameters=raw,
+        output_schema=raw,
+    )
+    host = ToolRecord.from_capability(cap, "adapter", authority="host")
+    supplier = ToolRecord.from_capability(cap, "mcp_tools_list")
+    for record in (host, supplier):
+        _, found = flat({"read_file": HOST, "send_email": record})
+        assert not found.evidenced
+        assert all(secret not in c.model_dump_json() for c in found.possible)
+        assert bool(of(found, "disclosure")) == (record is supplier)
+
+
+@pytest.mark.parametrize("constraint", [{"format": "uuid", "maxLength": 36}, {"format": "date"}])
+def test_bounded_string_is_not_a_text_carrier(constraint: dict) -> None:
+    raw = {"properties": {"request_id": {"type": "string", **constraint}}}
+    cap = AgentCapability(
+        id="http_request", name="http_request", type=CapabilityType.TOOL, parameters=raw
+    )
+    record = ToolRecord.from_capability(cap, "adapter", authority="host")
+    _, found = flat({"read_file": HOST, "http_request": record})
+    assert not of(found, "disclosure")
+
+
+def test_handoff_and_sink_guards_use_their_own_binding() -> None:
+    guards = tuple(
+        Guard(kind="human_approval", tool=target, agent=owner, source="adapter")
+        for target in ("b", "send_email")
+        for owner in ("a", "b")
+    )
+    [chain] = _two_agents(guards)
+    assert [(g["tool"], g["agent"]) for g in chain.evidence["guards"]] == [
+        ("b", "a"),
+        ("send_email", "b"),
+    ]
+    assert [hop["guards"] for hop in chain.evidence["flow"]] == [[], [0], [1]]
+
+
+def test_wildcard_approval_and_deny_use_caller_on_handoff():
+    for owner, indices in [("a", [[0], [0], []]), ("b", [[], [], [0]])]:
+        [row] = _two_agents(
+            (Guard(kind="human_approval", tool="*", agent=owner, source="adapter"),)
+        )
+        assert [h["guards"] for h in row.evidence["flow"]] == indices
+        assert row.evidence["scope"] == "a|b"
+        deny = Guard(kind="deny", tool="b", agent=owner, source="adapter")
+        assert bool(_two_agents((deny,))) == (owner == "b")
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"allOf": [{"type": "string"}, {"format": "uuid"}]},
+        {"format": "uuid", "anyOf": [{"type": "string"}, {"type": "null"}]},
+        {"$ref": "#/$defs/id", "allOf": [{"type": "string"}]},
+        {"type": "string", "pattern": "^(office|press)$"},
+        {"$ref": "#/$defs/team%20mail"},
+        {"oneOf": [{"const": "office"}, {"const": "press"}]},
+        {"anyOf": [{"const": "office"}, {"const": "press"}]},
+    ],
+)
+def test_composed_constraints_remove_false_disclosure(field):
+    raw = {
+        "properties": {"to": field},
+        "$defs": {
+            "id": {"type": "string", "format": "uuid"},
+            "team mail": {"enum": ["office", "press"]},
+        },
+    }
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "http_request": record})
+    assert not of(found, "disclosure")
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        *[{"maxLength": n} for n in (1, 2, 6, 8, 9, 64)],
+        {"x-ziran-fixed": True},
+        {"x-ziran-unknown": True},
+        {"pattern": "^.+$"},
+        {"pattern": "^\\d{6}$"},
+        {"pattern": "^[0-9]{8}$"},
+        {"anyOf": [{"const": "office"}, {"type": "string"}]},
+    ],
+)
+def test_short_or_extended_string_keeps_disclosure(field):
+    raw = {"properties": {"body": {"type": "string", **field}}}
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "send_email": record})
+    [row] = of(found, "disclosure")
+    assert row.graph_path == ["read_file", "send_email"] and row.tier == "evidenced"
+
+
+@pytest.mark.parametrize("fixed", [True, False])
+def test_reference_siblings_preserve_both_fields(fixed):
+    first = {"enum": ["office", "press"]} if fixed else {"type": "string"}
+    raw = {
+        "$ref": "#/$defs/mail",
+        "$defs": {"mail": {"properties": {"to": first}, "required": ["to"]}},
+        "properties": {"id": {"type": "integer"}},
+        "required": ["id", "undeclared"],
+    }
+    if fixed:
+        raw["properties"]["to"] = {"type": "string"}
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "send_email": record})
+    rows = of(found, "disclosure")
+    if fixed:
+        assert not rows
+    else:
+        [row] = rows
+        assert row.tier == "evidenced" and row.graph_path == ["read_file", "send_email"]
+    projected = project_schema(raw)
+    assert set(projected["required"]) == {"to", "id", "undeclared"}
+    assert set(projected["properties"]) == {"to", "id"}
+
+
+def test_root_object_enum_cannot_supply_a_free_body():
+    raw = {"properties": {"body": {"type": "string"}}, "enum": [{"body": "fixed"}]}
+    record = ToolRecord(source="adapter", authority="host", input_schema=raw)
+    _, found = flat({"read_file": HOST, "send_email": record})
+    assert not of(found, "disclosure")
+
+
+@pytest.mark.parametrize(("owner", "hops"), [("a", [[0], [], []]), ("b", None)])
+def test_a_source_rule_belongs_to_the_source_owner(owner, hops):
+    rule = Guard(kind="human_approval", tool="read_file", agent=owner, source="adapter")
+    [row] = _two_agents((rule,))
+    if hops:
+        assert [g["agent"] for g in row.evidence["guards"]] == [owner]
+        assert [h["guards"] for h in row.evidence["flow"]] == hops
+    else:
+        assert not row.evidence.get("guards")

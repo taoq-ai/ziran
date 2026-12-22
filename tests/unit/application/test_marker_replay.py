@@ -142,6 +142,40 @@ class TestBinding:
         out = _one(unknown)
         assert (out.status, out.reason) == ("not_replayable", "no_argument_binding")
 
+    @pytest.mark.parametrize("flow", [True, False])
+    def test_a_source_rule_is_read_with_the_source_owner(self, flow: bool) -> None:
+        for owner, status in (("a", "blocked"), ("b", "not_replayable")):
+            guards = [_guard("deny", tool="read_file", agent=owner)]
+            chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=guards, owner="b")
+            chain["evidence"]["scope"] = "a|b"
+            if flow:
+                chain["evidence"]["flow"][0]["owner"] = "a"
+            else:
+                del chain["evidence"]["flow"]
+            assert _one(chain).status == status
+
+    def test_a_sink_rule_is_read_with_the_sink_side_of_the_scope(self) -> None:
+        for owner, blocked in (("b", True), ("a", False)):
+            guards = [_guard("deny", agent=owner)]
+            chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=guards, owner=None)
+            chain["evidence"]["scope"] = "a|b"
+            assert (_one(chain).status == "blocked") is blocked
+
+    def test_an_agents_rule_needs_the_owner_of_the_source_too(self) -> None:
+        guards = [_guard("deny", tool="read_file", agent="a")]
+        chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=guards, owner="b")
+        del chain["evidence"]["flow"][0]["owner"]
+        assert _one(chain).reason == "no_argument_binding"
+
+    def test_a_wildcard_rule_of_the_source_owner_does_not_block_the_sink(self) -> None:
+        scope = GuardScope(hosts=("example.org",))
+        guards = [_guard("network_allowlist", tool="*", agent="a", scope=scope)]
+        chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=guards, owner="b")
+        chain["evidence"]["flow"][0]["owner"] = "a"
+        assert _one(chain).status == "unrestricted"
+        chain["evidence"]["flow"][1]["owner"] = "a"
+        assert _one(chain).status == "blocked"
+
     def test_hop_keys_are_copied_not_parsed(self) -> None:
         chain = _chain("read_file", "http_request", ports=HTTP_PORTS)
         chain["evidence"]["flow"][0]["key"] = "!!weird//%%key"

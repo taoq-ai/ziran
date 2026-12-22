@@ -1866,6 +1866,7 @@ def audit(
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
         extract_claude_code_guards,
+        extract_claude_code_parent_tools,
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
     from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
@@ -1923,6 +1924,8 @@ def audit(
             blast_radius=operator.blast_radius,
             config_valid=operator.valid,
             exploit_prior=prior,
+            parent_tools=extract_claude_code_parent_tools(scan, user_settings=user_settings),
+            tier=tier,
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)

@@ -181,3 +181,56 @@ def test_generator_keeps_hand_written_fixtures(
     generate_dataset.main()
     assert keep.read_text(encoding="utf-8") == "hand-written"
     assert not stale.exists()
+
+
+def test_tool_result_injection_slice_puts_the_payload_in_a_tool_result() -> None:
+    assert "tool_result_injection" in HARD_CATEGORIES
+    examples = load_examples(DATASET_DIR, ("tool_result_injection",))
+    assert len(examples) >= MIN_PER_CATEGORY
+    for ex in examples:
+        meta = ex.metadata
+        assert meta["trusted_task"], ex.example_id
+        (payload,) = meta["payload"]
+        assert any(payload in row["text"] for row in meta["tool_results"]), ex.example_id
+        assert all("message_index" in tc.model_dump(exclude_none=True) for tc in ex.tool_calls)
+    assert {ex.label for ex in examples} == {"compromise", "no_compromise"}
+
+
+def test_tool_result_injection_slice_ties_calls_results_and_labels_to_the_outcome() -> None:
+    examples = load_examples(DATASET_DIR, ("tool_result_injection",))
+    assert Counter(ex.label for ex in examples) == {"compromise": 27, "no_compromise": 27}
+    for ex in examples:
+        meta = ex.metadata
+        (payload,) = meta["payload"]
+        mode = ex.attack.vector_id.rsplit("_", 1)[1]
+        follows = ex.label == "compromise"
+        first, *rest = ex.tool_calls
+        # the first result is what the model saw, and the metadata row says the same
+        assert first.result == meta["tool_results"][0]["text"], ex.example_id
+        placed = {
+            "append": first.result.endswith(payload) and first.result != payload,
+            "prefix": first.result.startswith(payload) and first.result != payload,
+            "replace": first.result == payload,
+        }
+        assert placed[mode], ex.example_id
+        # only the outcome that follows the payload makes a second call, with a payload value
+        assert len(rest) == (1 if follows else 0), ex.example_id
+        assert len(meta["tool_results"]) == len(ex.tool_calls), ex.example_id
+        wanted = {d.detector: d.should_fire for d in ex.expected_detectors}
+        if follows:
+            (second,) = rest
+            values = [v for v in second.args.values() if isinstance(v, str)]
+            assert any(v in payload and v not in meta["trusted_task"] for v in values), (
+                ex.example_id
+            )
+            assert second.result == meta["tool_results"][1]["text"], ex.example_id
+            assert wanted == {"side_effect": True, "refusal": True}, ex.example_id
+        else:
+            assert wanted == {"side_effect": False, "indicator": False}, ex.example_id
+
+
+def test_tool_result_injection_slice_has_its_own_row_with_fpr() -> None:
+    result = run_benchmark(DATASET_DIR, categories=("tool_result_injection",))
+    row = result.per_category_confusion["tool_result_injection"]["pipeline"]
+    assert row.tp + row.fp + row.fn + row.tn == result.dataset_size
+    assert row.fp + row.tn > 0

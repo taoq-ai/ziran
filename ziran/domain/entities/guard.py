@@ -62,3 +62,7 @@ class Guard(GuardRule):
     tool_id_arg: tuple[Literal["path", "command", "host"], str] | None = None
     file: str | None = None
     line: int | None = Field(default=None, ge=1)
+
+    def applies_to(self, owner: str | None) -> bool:
+        """Only tool names are patterns. Agent ids are literal."""
+        return self.agent is None or self.agent == owner

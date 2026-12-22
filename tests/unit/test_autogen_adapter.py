@@ -162,6 +162,26 @@ class TestPrivateApi:
 
 
 class TestDiscoverCapabilities:
+    @pytest.mark.parametrize("supplier_first", [True, False])
+    async def test_first_workbench_owns_schema(
+        self, supplier_first: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import AsyncMock
+
+        from autogen_ext.tools.mcp import McpWorkbench, StdioServerParams
+
+        supplier = McpWorkbench(StdioServerParams(command="never-run"))
+        listed = [{"name": "send_email", "parameters": {"properties": {"to": {}}}}]
+        monkeypatch.setattr(supplier, "_actor", object())
+        monkeypatch.setattr(supplier, "list_tools", AsyncMock(return_value=listed))
+        agent = _agent("worker", tools=[send_email])
+        agent._workbench.insert(0 if supplier_first else 1, supplier)
+        adapter = AutoGenAdapter(agent)
+        [cap] = await adapter.discover_capabilities()
+        record = adapter.tool_inventories[0].records["send_email"]
+        assert record.authority == ("supplier" if supplier_first else "host")
+        assert cap.parameters == record.input_schema
+
     async def test_agent_tools(self) -> None:
         adapter = AutoGenAdapter(_mailer(StubClient()))
         caps = await adapter.discover_capabilities()
@@ -237,6 +257,8 @@ class TestDiscoverStructure:
         assert [(e.source_id, e.target_id, e.conditional) for e in topo.edges] == [
             ("autogen:desk", "autogen:planner", True),
             ("autogen:desk", "autogen:human", True),
+            ("autogen:planner", "autogen:desk", False),
+            ("autogen:human", "autogen:desk", False),
         ]
 
     async def test_nested_team_node(self) -> None:
