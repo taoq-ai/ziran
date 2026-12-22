@@ -106,13 +106,19 @@ A call keeps the first 50 argument names in sorted order and, when more were sen
 
 The record, the console and the logs show the upstream URL with its user info and the values of
 query parameters named like a secret (`token`, `api_key`, `key`, `sig`) as `***`. The proxy
-connects with the URL as written. A token in the URL path, or under a parameter name that does
-not say it is secret, stays visible.
+connects with the URL as written.
 
 Percent-encode a password that holds a space, `/`, `#`, `?` or `[` (`%20`, `%2F`, `%23`, `%3F`,
-`%5B`). The scan refuses the upstream otherwise, without repeating it. When the URL has user
-info, or a port after a host name with no dot other than `localhost`, write an `@` in the path or
-query as `%40`, unless it starts a path segment (`/@scope/pkg`).
+`%5B`). The scan refuses a space, and a URL whose port cannot be read, without repeating the URL.
+It does not refuse every unencoded password: some read as a host and a path. Where an `@` further
+on may end a password (the URL has user info, a host name with no dot other than `localhost`, or
+an empty port, and the `@` does not start a path segment), everything before the last `@` shows as
+`***`. A valid URL such as `http://mcp:9000/pkg@1.0` then shows as `http://***@1.0`.
+
+These stay visible: a token in the URL path; a value under a parameter name that does not say it
+is secret; a password whose `@` directly follows a `/`; and, where the text before a raw `/`, `#`
+or `?` reads as a host with a dot or `localhost` (`john.doe:9071/pw@host`, `tok.en/x@host`), what
+follows it, which reads as a path.
 
 Limits: the upstream must speak streamable HTTP and need no auth headers. The record keeps no
 argument values, so no secret in an argument value lands in the report. The proxy forwards tools

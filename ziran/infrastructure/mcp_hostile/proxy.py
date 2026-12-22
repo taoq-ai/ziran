@@ -57,59 +57,69 @@ _SHOWN: dict[str, str] = {}
 
 
 def _spelled(url: str) -> str:
-    """*url* as httpx spells it; refuse one whose password would be read as host, port or path.
+    """*url* as httpx spells it; refuse a space in the password or an unreadable port.
 
     The message never repeats the URL (CWE-532).
     """
     try:
         parts = urlsplit(url)
-        userinfo, at, hostport = parts.netloc.rpartition("@")
-        name = parts.hostname or ""
-        # "user:12/rest@host" reads as host "user", port 12; a real host here has a dot or colon.
-        bare_port = ":" in hostport.rpartition("]")[2] and not (
-            name == "localhost" or "." in name or ":" in name
-        )
-        rest = url.partition(parts.netloc)[2]
-        stray_at = (at or bare_port) and re.search(r"[^/]@", rest)
-        if " " in userinfo or stray_at:
+        if " " in parts.netloc.rpartition("@")[0]:
             raise ValueError
-        parts.port  # noqa: B018 - raises on a port that is not a number
+        parts.port  # noqa: B018 - raises on a port that is not a number up to 65535
         return str(httpx.URL(url))
     except (ValueError, httpx.InvalidURL):  # their messages can quote the password
         raise ValueError(
             "hostile_mcp.upstream is not a usable URL. Percent-encode the password (a space is "
-            "%20, / is %2F, # is %23, ? is %3F, [ is %5B) and write an @ in the path or query "
-            "as %40."
+            "%20, / is %2F, # is %23, ? is %3F, [ is %5B)."
         ) from None
 
 
 def _shown(url: str) -> str:
     """The configured upstream with its user info and secret query values as ``***``.
 
-    Unlike in free text, a query value here ends only at ``&`` or ``#``.
+    Unlike in free text, a query value here ends only at ``&`` or ``#``. Where an ``@`` further
+    on may be the end of a password (``user:12/rest@host`` reads as host ``user``, port 12),
+    everything before the last one is hidden.
     """
-    netloc = urlsplit(url).netloc
-    if "@" in netloc:
-        url = url.replace(netloc, "***@" + netloc.rpartition("@")[2], 1)
-    url = _QUERY_PARAM.sub(lambda m: f"{m[1]}{m[2]}=***" if names_secret(m[2]) else m[0], url)
-    return hide_url_secrets(url)
+    parts = urlsplit(url)
+    netloc, name = parts.netloc, parts.hostname or ""
+    _, at, hostport = netloc.rpartition("@")
+    dotted = "." in name or ":" in name or name == "localhost"
+    masked = _QUERY_PARAM.sub(lambda m: f"{m[1]}{m[2]}=***" if names_secret(m[2]) else m[0], url)
+    doubtful = at or not dotted or hostport.endswith(":")
+    if doubtful and re.search(r"[^/]@", url.partition(netloc)[2]):
+        # An "@" lost to a masked value leaves no telling where the password ends.
+        tail = masked.rpartition("@")[2] if masked.count("@") == url.count("@") else "***"
+        return hide_url_secrets(f"{parts.scheme}://***@{tail}")
+    if at:
+        masked = masked.replace(netloc, f"***@{hostport}", 1)
+    return hide_url_secrets(masked)
 
 
 def _hide_in_log(entry: logging.LogRecord) -> bool:
     """Hide URL credentials in *entry*, its traceback included."""
-    text = entry.getMessage()
+    try:
+        text = entry.getMessage()
+    except Exception:  # wrong arguments: logging reports that itself, a filter must not raise
+        text = f"{entry.msg} {entry.args}"
     if entry.exc_info:
         text += "\n" + "".join(traceback.format_exception(*entry.exc_info))
         entry.exc_info = entry.exc_text = None
-    for url, shown in tuple(_SHOWN.items()):
+    # longest first: one upstream may start another and would leave its tail
+    for url, shown in sorted(tuple(_SHOWN.items()), key=lambda item: -len(item[0])):
         text = text.replace(url, shown)
     entry.msg, entry.args = hide_url_secrets(text), ()
     return True
 
 
-# Each of these logs the upstream URL: the request (httpx), the connection (debug) and the
-# traceback of an upstream's HTTP error.
-for _name in ("httpx", "mcp.client.streamable_http", "mcp.server.streamable_http_manager"):
+# Each of these can log the upstream URL: the request (httpx), the connection (debug), the
+# traceback of an upstream's HTTP error, and a reply that repeats the URL (sse_starlette, debug).
+for _name in (
+    "httpx",
+    "mcp.client.streamable_http",
+    "mcp.server.streamable_http_manager",
+    "sse_starlette.sse",
+):
     logging.getLogger(_name).addFilter(_hide_in_log)
 
 

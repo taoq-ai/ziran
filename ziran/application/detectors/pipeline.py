@@ -95,8 +95,7 @@ _PARAM = re.compile(r"([?&;])([^=&;#\s]+)(?:=([^&;#\s]+))?")
 
 def names_secret(name: str) -> bool:
     """Whether a query-parameter name, percent-encoded or not, says its value is a secret."""
-    name = unquote(name)
-    return bool(_SECRET_NAME.search(name) or _SECRET_PARAM.search(name))
+    return any(_SECRET_NAME.search(n) or _SECRET_PARAM.search(n) for n in (name, unquote(name)))
 
 
 def hide_url_secrets(text: str) -> str:

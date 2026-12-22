@@ -29,6 +29,7 @@ def test_hostile_text_is_scanned_in_linear_time(unit: str) -> None:
         ("https://u:p@evil.com,bob@corp.com", "https://***@evil.com,bob@corp.com"),
         ("http://h/a@b and mail a@b.io", "http://h/a@b and mail a@b.io"),
         ("http://h/?%74oken=abc&a=1", "http://h/?%74oken=***&a=1"),
+        ("http://h/?%2cookie=abc", "http://h/?%2cookie=***"),  # as written, too
         ("http://h/?a?token=abc", "http://h/?a?token=***"),
         ("http://h/?passwordx?=1", "http://h/?passwordx?=***"),
         ("1://a@h", "1://a@h"),

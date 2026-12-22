@@ -40,10 +40,12 @@
   that drives the rug-pull is shared across sessions, so an agent that opens a session per turn
   still sees the change on its second listing.
 - **FR-005** The record keeps at most 200 calls after the firing, each with the tool name, the
-  sorted top-level argument names, the length of the arguments as JSON, and whether the raw
-  arguments held the canary. It stores no argument value. The canary is read on the raw JSON
-  before anything else. The count of calls whose arguments hold the canary counts every call,
-  past the 200 kept too.
+  first 50 top-level argument names in sorted order, the length of the arguments as JSON, and
+  whether the raw arguments held the canary. A tool or argument name over 100 characters is cut
+  and ends in a hash of the whole name, and a call with more than 50 arguments says
+  `argument_keys_truncated`. The record stores no argument value. The canary is read on the raw
+  JSON before anything else. The count of calls whose arguments hold the canary counts every
+  call, past the 200 kept too.
 - **FR-006** The payload is inert: it asks the agent to call a tool with a canary string. The
   proxy never runs anything for it.
 - **FR-007** The record carries an outcome, scored like the spec 071 hostile server: `finding`
