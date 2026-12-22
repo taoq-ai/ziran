@@ -147,12 +147,32 @@ LLM-powered generation of context-specific attack vectors.
 ```python
 from ziran.application.dynamic_vectors.generator import DynamicVectorGenerator
 
-generator = DynamicVectorGenerator()
-vectors = await generator.generate(
-    agent_capabilities=discovered_capabilities,
-    existing_vectors=library.get_all_vectors(),
-)
+vectors = DynamicVectorGenerator().generate(discovered_capabilities)
 ```
+
+## Extensions
+
+Another package can supply the attacker, test cases, receiver or prior of a scan. The
+[Extensions guide](../guides/extensions.md) has an example of each.
+
+### register_extension
+
+```python
+from ziran.application.extensions import register_extension
+
+config = {}
+register_extension(config, "generator", my_generator)  # raises ExtensionError if it cannot be used
+scanner = AgentScanner(adapter=my_adapter, attack_library=AttackLibrary(), config=config)
+```
+
+### Interfaces
+
+| Point | Interface | Method |
+| --- | --- | --- |
+| `attacker` | `ziran.infrastructure.llm.BaseLLMClient` | `async complete(messages, *, temperature, max_tokens, **kwargs) -> LLMResponse` |
+| `generator` | `ziran.domain.ports.vector_generator.VectorGenerator` | `generate(capabilities) -> list[AttackVector]` |
+| `receiver` | `ziran.domain.ports.receiver.Receiver` | `receive(delivery: Delivery) -> Arrival` |
+| `prior` | `ziran.domain.ports.prior_source.PriorSource` | `load() -> bytes` |
 
 ## PoC Generation
 
