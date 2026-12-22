@@ -354,7 +354,9 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
     main._display_results(result, tier="all")
     text = console.export_text()
     state = json.loads(json.dumps(graph.export_state(), default=str))
-    for report in (markdown, page, text, state, result.model_dump_json(), generate_sarif(result)):
+    # ADR 0005: scan JSON keeps the declaration, what people read never quotes it
+    assert marker in str(state)
+    for report in (markdown, page, text, generate_sarif(result)):
         assert marker not in str(report)
     for node in state["nodes"]:  # a capability's own record is the legacy projection (FR-017)
         if node.get("node_type") == "capability":

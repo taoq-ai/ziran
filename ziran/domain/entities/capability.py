@@ -19,14 +19,12 @@ from pydantic import (
     PrivateAttr,
     StrictBool,
     StrictInt,
-    field_serializer,
     field_validator,
     model_serializer,
 )
 
 from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.stage import HopObservation, Tri
-from ziran.domain.schema_projection import project_schema
 from ziran.domain.tool_summary import normalize_schema
 
 
@@ -77,10 +75,6 @@ class AgentCapability(BaseModel):
     @classmethod
     def _normalize_schema(cls, schema: Any) -> Any:
         return normalize_schema(schema)
-
-    @field_serializer("parameters", "output_schema")
-    def _report_schema(self, schema: Any) -> Any:
-        return project_schema(schema)
 
     @property
     def is_tool(self) -> bool:

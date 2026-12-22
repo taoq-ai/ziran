@@ -393,16 +393,3 @@ class TestScanCacheFiles:
         await cache.record(_vector(), [], _result())
         assert list(tmp_path.rglob("*.tmp")) == []
         assert list(tmp_path.rglob("*.json")) == []
-
-
-@pytest.mark.parametrize("field", ["parameters", "output_schema"])
-async def test_schema_only_change_misses_cache(tmp_path: Path, field: str) -> None:
-    cache = ScanCache(_ctx(), root=tmp_path)
-
-    def caps(value: str):
-        return [_cap(**{field: {"properties": {"recipient": {"const": value}}}})]
-
-    await cache.record(_vector(), caps("office"), _result())
-    assert await cache.lookup(_vector(), caps("office")) is not None
-    assert await cache.lookup(_vector(), caps("press")) is None
-    assert all("office" not in path.read_text() for path in tmp_path.rglob("*.json"))

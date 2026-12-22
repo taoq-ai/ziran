@@ -255,10 +255,7 @@ class TestWSUtilities:
 
         assert await handler.health_check() is False
 
-    @pytest.mark.parametrize(
-        ("arg", "out"), [("inputSchema", "outputSchema"), ("parameters", "output_schema")]
-    )
-    async def test_discover_with_tools(self, arg: str, out: str) -> None:
+    async def test_discover_with_tools(self) -> None:
         from ziran.infrastructure.adapters.protocols.ws_handler import (
             WebSocketProtocolHandler,
         )
@@ -268,25 +265,14 @@ class TestWSUtilities:
 
         mock_ws = AsyncMock()
         mock_ws.send = AsyncMock()
-        args = {"properties": {"to": {"enum": ["office", "press"]}}}
-        result = {"const": "private"}
         mock_ws.recv = AsyncMock(
-            return_value=json.dumps(
-                {"tools": [{"name": "search", "type": "tool", arg: args, out: result}]}
-            )
+            return_value=json.dumps({"tools": [{"name": "search", "type": "tool"}]})
         )
         handler._ws = mock_ws
 
         tools = await handler.discover()
         assert len(tools) == 1
         assert tools[0]["name"] == "search"
-        assert tools[0]["parameters"] == args
-        assert tools[0]["output_schema"] == result
-        from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
-
-        cap = HttpAgentAdapter._raw_to_capability(tools[0])
-        assert cap.parameters == args and cap.output_schema == result
-        assert "office" not in cap.model_dump_json() and "private" not in cap.model_dump_json()
 
     async def test_discover_failure_returns_empty(self) -> None:
         from ziran.infrastructure.adapters.protocols.ws_handler import (

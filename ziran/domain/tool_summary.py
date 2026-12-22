@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -94,8 +93,7 @@ def normalize_schema(schema: Any) -> Any:
     """Accept legacy wrapped schemas and return the raw JSON Schema object."""
     if (
         isinstance(schema, dict)
-        and len(schema) == 1
-        and "schema" in schema
+        and set(schema) == {"schema"}
         and isinstance(schema["schema"], dict)
     ):
         return schema["schema"]
@@ -137,27 +135,8 @@ def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
     return schema, "closed_empty" if closed else "declared"
 
 
-def schema_hints(field: Mapping[str, Any]) -> list[str]:
-    """Keep only role categories inferred from field prose, never the prose itself."""
-    description = field.get("description")
-    words = set(tokens(description[:4096])) if isinstance(description, str) else set()
-    hints: set[str] = set()
-    if words & _DESTINATION_DESCRIPTIONS or (len(words) == 1 and words <= DESTINATION_FIELDS):
-        hints.add("destination")
-    if words & _PATHS:
-        hints.add("path")
-    if words & CODE_FIELDS:
-        hints.add("code")
-    return sorted(hints)
-
-
-def bounded_string(field: dict[str, Any]) -> bool:
-    """Length alone never rules out a text carrier (spec 181)."""
-    return "format" in field or "x-ziran-bounded" in field
-
-
 def _free_string(field: dict[str, Any]) -> bool:
-    if bounded_string(field) or {"x-ziran-fixed", "x-ziran-unknown", "allOf"} & field.keys():
+    if {"enum", "const", "$ref", "allOf", "not"} & field.keys():
         return False
     options = field.get("anyOf", field.get("oneOf"))
     if isinstance(options, list):
@@ -176,17 +155,19 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
         if not isinstance(field, dict):
             continue
         words = set(tokens(name))
-        hints = field.get("x-ziran-hints", ())
+        description = field.get("description")
+        described = set(tokens(description)) if isinstance(description, str) else set()
         destination = (
             name.lower() in DESTINATION_FIELDS
             or words & _DESTINATION_DESCRIPTIONS
-            or "destination" in hints
+            or described & _DESTINATION_DESCRIPTIONS
+            or (len(described) == 1 and described <= DESTINATION_FIELDS)
         )
         if destination and _free_string(field):
             evidence.append(
                 RoleEvidence(role="egress", source="schema", detail=name, confidence=0.7)
             )
-        if words & _PATHS or "path" in hints:
+        if (words | described) & _PATHS:
             evidence.append(
                 RoleEvidence(
                     role="high_impact" if writes else "source",
@@ -195,53 +176,26 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
                     confidence=0.7,
                 )
             )
-        if words & CODE_FIELDS or "code" in hints:
+        if (words | described) & CODE_FIELDS:
             evidence.append(RoleEvidence(role="exec", source="schema", detail=name, confidence=0.7))
     return evidence
 
 
-def schema_digest(*schemas: Any) -> str:
-    """Hash live declarations bottom up. Visit shared subtrees once, including deep $defs."""
-    hashes: dict[int, str] = {}
-    pending: list[tuple[Any, bool]] = [(schemas, False)]
-    while pending:
-        node, expanded = pending.pop()
-        key = id(node)
-        if not expanded:
-            if key in hashes:
-                continue
-            if isinstance(node, Mapping | list | tuple):
-                hashes[key] = "cycle"
-                pending.append((node, True))
-                children = node.values() if isinstance(node, Mapping) else node
-                pending.extend((child, False) for child in children)
-                continue
-        if isinstance(node, Mapping):
-            node = {k: hashes[id(v)] for k, v in node.items() if isinstance(k, str)}
-        elif isinstance(node, list | tuple):
-            node = [hashes[id(v)] for v in node]
-        raw = json.dumps(node, sort_keys=True, default=_opaque_value)
-        hashes[key] = hashlib.sha256(raw.encode()).hexdigest()
-    return hashes[id(schemas)]
-
-
 def summarize_tool(capability: AgentCapability) -> ToolSummary:
     """Cache by a canonical fingerprint of the discovered declarations."""
-    report = capability.model_dump(include={"parameters", "output_schema"})
     serialized = json.dumps(
         {
             "name": capability.name,
             "description": capability.description,
-            "input_schema": report["parameters"],
-            "output_schema": report["output_schema"],
+            "input_schema": capability.parameters,
+            "output_schema": capability.output_schema,
             "annotations": capability.annotations,
         },
         sort_keys=True,
         separators=(",", ":"),
         default=_opaque_value,
     )
-    identity = schema_digest(capability.parameters, capability.output_schema)
-    return _summarize(hashlib.sha256((identity + serialized).encode()).hexdigest(), serialized)
+    return _summarize(hashlib.sha256(serialized.encode()).hexdigest(), serialized)
 
 
 def _opaque_value(value: object) -> None:

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_serializer, field_validator
-
-from ziran.domain.schema_projection import project_schema
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -45,10 +43,6 @@ class ToolRecord(BaseModel):
         if value == "host" and info.data.get("source") in ("mcp_tools_list", "snapshot"):
             return "supplier"
         return value
-
-    @field_serializer("input_schema", "output_schema")
-    def _report_schema(self, schema: Any) -> Any:
-        return project_schema(schema)
 
     @classmethod
     def from_capability(

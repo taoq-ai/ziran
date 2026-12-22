@@ -1,4 +1,4 @@
-# 0005 Keep discovery schemas intact and omit their literals from reports
+# 0005 Keep tool schemas in discovery and scan JSON and out of what people read
 
 ## Context
 
@@ -9,38 +9,51 @@ reports could disclose credentials.
 
 The architecture review of #799 at `6d7effe` escalated a compatibility break.
 Replacing two distinct `oneOf` constants with identical markers made valid calls
-fail validation. Removing constraints also let invalid arguments pass. The same
-loss of information hid metadata warnings and allowed an observation to survive
-a change of recipient.
+fail validation. Removing constraints also let invalid arguments pass.
+
+The first decision kept the live discovery fields and removed literals from every
+serialized form. The review at `d383b90` escalated again. A client reading
+`graph_state` got a schema that rejected valid arguments. A graph that was
+exported and imported lost its fixed fields and its observed inputs, and
+`analyze-traces --predeploy-result` reported a chain that a fixed recipient rules
+out.
 
 ## Decision
 
-Owner answer 2026-12-17: Approve (Keep)
+Owner answer 2026-12-17: Approve (Keep). Keep the public discovery contract on
+develop.
 
-Keep the public discovery contract on develop. Clients validate against the live
-schema fields on capabilities and tool records, including declarations from
-AutoGen, or against the schemas returned by the MCP and WebSocket handlers.
-Discovery preserves the original constraints, descriptions and values. AutoGen
-continues to read `parameters` from its ToolSchema. It does not interpret custom
-workbench output schema extensions.
+Owner answer 2026-12-21: Approve (Amend ADR 0005). "Scan JSON (graph_state,
+exports and imports) is a machine contract like discovery and keeps schemas
+exactly as on develop; only human-shareable outputs (findings text, SARIF, the
+text report and logs) drop schema literals. Not breaking."
 
-The chain core derives port facts separately from those declarations. Only
-host-owned constraints can rule out a route. The scanner checks live parameter
-descriptions for warnings. Observation and scan identities include changes to
-the declarations even when two reports show the same structure.
+The second answer replaces the part of the first that removed literals from
+serialized models.
 
-When writing findings, reports, graph exports, snapshots or logs, keep structural
-facts and omit schema literals, pattern text and field prose. Never treat a vendor
-extension as proof of a constraint.
+| Output | Schema content |
+| --- | --- |
+| Capabilities, tool records, `graph_state`, graph export and import | as declared, including `observed_argument_keys` of an HTTP probe |
+| Registry snapshots and the JSON drift report | as declared |
+| Scan cache | a hash of the declared parameters |
+| Findings text, SARIF, Markdown and HTML reports, console, alerts, logs | none |
+
+The chain search reads one projection of the declaration, `project_schema`. It
+keeps types, required names, formats, bounds and whether a field is fixed, and
+drops every literal. Only constraints the host states can rule out a route, and a
+vendor extension is never proof of one. Adapters pass the declaration through and
+do not write a projection of their own.
 
 ## Consequences
 
-- Existing clients can keep validating against discovery objects. They must treat
-  these objects as sensitive and use their live fields for validation.
-  `model_dump()` and `model_dump_json()` produce the reporting form.
-- Serialized reports cannot reconstruct validation schemas. Consumers needing
-  the original values must rediscover the tools.
-- An observation or cached scan can expire without a visible change to the
-  reported schema. Registry drift comparisons use digests for the same reason.
-- A parameter warning identifies the tool, field and rule without quoting the
-  declaration. A reviewer can inspect the live declaration at its source.
+- Clients can validate against discovery objects and against scan JSON. Both can
+  hold credentials that a tool author put in a schema, so share the Markdown, HTML
+  or SARIF report instead.
+- Export and import keep fixed fields, observed inputs and tool fingerprints.
+- The Markdown drift report and the alerts name the changed field without its
+  values. The JSON drift report has them.
+- The log warning about a parameter description names the tool, field and rule
+  without the text.
+- A prompt aimed at a chain can hold a parameter's default or example, as on
+  develop. HTML and SARIF leave prompts out unless `--include-payloads` is set. A
+  proof-of-concept file repeats the prompt it sends.

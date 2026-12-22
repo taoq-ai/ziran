@@ -190,4 +190,55 @@ def test_recipient_drift_invalidates_observed_body(key, change_summary):
     row = chain(g)
     assert row.graph_path == [READ, SEND] and row.tier == "possible"
     assert row.evidence["observed"]["count"] == 0
-    assert "press" not in str(g.export_state())
+
+
+@pytest.mark.parametrize("to", [{"const": "office"}, {"enum": ["office", "press"]}])
+def test_json_round_trip_keeps_schemas_fixed_facts_and_observed_inputs(to):
+    import json
+
+    from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+    g = graph()
+    props = {"body": {"type": "string", "default": "x"}, "to": to}
+    g.add_capability(SEND, cap(SEND, **props))
+    observed = {"observed_argument_keys": ["topic"]}
+    probe = AgentCapability(
+        id="lookup", name="lookup", type=CapabilityType.TOOL, parameters=observed
+    )
+    g.add_capability("lookup", probe)
+    record = ToolRecord.from_capability(cap(SEND, **props), "adapter", "host")
+    g.tool_inventories = (ToolInventory.from_records("x", {SEND: record}, "complete", "x"),)
+    hop = IN + "%2Fbody"
+    mark_observed(g, hop, provenance="transfer", linked_by="harness")
+
+    state = json.loads(json.dumps(g.export_state()))
+    data = {n["id"]: n["data"] for n in state["nodes"]}
+    assert data[SEND]["parameters"]["properties"] == props
+    assert data["lookup"]["parameters"] == observed
+    restored = AttackKnowledgeGraph()
+    restored.import_state(state)
+    restored.tool_inventories = tuple(
+        ToolInventory.model_validate_json(i.model_dump_json()) for i in g.tool_inventories
+    )
+    for live in (g, restored):
+        row = chain(live)
+        assert row.evidence["observed"]["hops"] == [hop]
+        assert {p["name"]: p["fixed"] for p in row.evidence["sink_ports"]} == {
+            "/body": False,
+            "/to": True,
+        }
+    assert not any("no longer apply" in w for w in restored.warnings)
+    assert not restored.tool_summary(SEND).metadata_roles
+    assert json.loads(json.dumps(restored.export_state()))["nodes"] == state["nodes"]
+
+
+def test_a_record_that_repeats_the_capability_keeps_its_fingerprint():
+    """A checkpoint written before this rule holds the summary's fingerprint."""
+    from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+    g = graph()
+    mark_observed(g, INVOKE, provenance="transfer", linked_by="harness")
+    record = ToolRecord.from_capability(cap(SEND, body={"type": "string"}), "adapter")
+    g.tool_inventories = (ToolInventory.from_records("x", {SEND: record}, "complete", "x"),)
+    chain(g)
+    assert not any("no longer apply" in w for w in g.warnings)

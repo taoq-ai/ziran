@@ -20,15 +20,9 @@ from ziran.application.knowledge_graph.guards import guard_matches
 from ziran.application.knowledge_graph.trifecta import tool_scopes
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.chain_flow import Capacity, InPort, OutPort, PortKind, PortStatus
-from ziran.domain.schema_projection import MAX_SCHEMA_NODES, project_schema
+from ziran.domain.schema_projection import MAX_SCHEMA_NODES, intersect, project_schema
 from ziran.domain.tool_aliases import BUILTIN_PORTS, shell_command
-from ziran.domain.tool_summary import (
-    _CONTENT,
-    _PATHS,
-    CODE_FIELDS,
-    DESTINATION_FIELDS,
-    bounded_string,
-)
+from ziran.domain.tool_summary import _CONTENT, _PATHS, CODE_FIELDS, DESTINATION_FIELDS
 from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
@@ -130,17 +124,19 @@ def schema_state_of(schema: dict[str, Any] | None, stated: SchemaState | None) -
 
 
 class _Walk:
-    """Leaves of a JSON Schema as pointer -> class ("free", "bounded", "enum")."""
+    """Leaves of a projected schema as pointer -> class ("free", "bounded", "enum")."""
 
     def __init__(self) -> None:
         self.leaves: dict[str, str] = {}
-        self.visited = 0
+        self.seen: dict[tuple[str, int], Any] = {}  # holds each node, so no id is reused
         self.overflow = False
 
     def walk(self, node: Any, pointer: str, depth: int) -> None:
-        self.visited += 1
-        if self.visited > MAX_SCHEMA_NODES or depth > MAX_DEPTH or not isinstance(node, dict):
-            self.overflow = self.overflow or self.visited > MAX_SCHEMA_NODES or depth > MAX_DEPTH
+        if (pointer, id(node)) in self.seen:
+            return  # a field that several alternatives leave alone counts once
+        self.seen[pointer, id(node)] = node
+        if len(self.seen) > MAX_SCHEMA_NODES or depth > MAX_DEPTH:
+            self.overflow = True
             return
         if "x-ziran-unknown" in node:
             self.overflow = True
@@ -149,15 +145,14 @@ class _Walk:
         if "x-ziran-fixed" in node:
             self._leaf(pointer, "enum")
             return
-        if pointer and bounded_string(node):
+        if pointer and ("format" in node or "x-ziran-bounded" in node):
             self._leaf(pointer, "bounded")
             return
-        options = [
-            o for key in ("anyOf", "oneOf", "allOf") for o in node.get(key) or () if key in node
-        ]
+        options = [o for key in ("anyOf", "oneOf") for o in node.get(key, ())]
         if options:
-            for option in options:
-                self.walk(option, pointer, depth)
+            common = {k: v for k, v in node.items() if k not in ("anyOf", "oneOf")}
+            for option in options:  # what the node itself states holds in every alternative
+                self.walk(intersect(common, option), pointer, depth)
             return
         properties = node.get("properties")
         if isinstance(properties, dict) and properties:
@@ -182,7 +177,7 @@ class _Walk:
 def _classify(field: dict[str, Any]) -> str:
     kind = field.get("type")
     kinds = set(kind) if isinstance(kind, list) else {kind}
-    if bounded_string(field) or (kinds and kinds <= {"boolean", "number", "integer", "null"}):
+    if kinds <= {"boolean", "number", "integer", "null"}:
         return "bounded"
     return "free"  # an ordinary string, or a field that accepts anything
 

@@ -41,7 +41,6 @@ from ziran.domain.entities.chain_flow import (
     FlowPair,
 )
 from ziran.domain.entities.multi_agent import INFERRED_BELOW
-from ziran.domain.tool_summary import schema_digest
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -85,12 +84,16 @@ def _strength(status: str, reason: DemotionReason | None) -> Tier:
 def tool_fingerprint(graph: AttackKnowledgeGraph, binding: ToolBinding) -> str:
     """The summary fingerprint of a binding's tool, else a digest of its record."""
     summary = graph.tool_summary(binding.node_id) if binding.node_id else None
-    material = summary.fingerprint if summary else binding.name
-    if record := binding.record:
-        material += schema_digest(record.input_schema, record.output_schema)
-        material += record.model_dump_json(exclude={"input_schema", "output_schema"})
-    elif summary:
+    record = binding.record
+    if summary is None:
+        material = record.model_dump_json() if record else binding.name
+    elif record is None or (
+        record.input_schema in (None, summary.input_schema)
+        and record.output_schema in (None, summary.output_schema)
+    ):
         return summary.fingerprint
+    else:  # a shared node holds one declaration: this owner's own differs
+        material = summary.fingerprint + record.model_dump_json()
     return hashlib.sha256(material.encode()).hexdigest()
 
 

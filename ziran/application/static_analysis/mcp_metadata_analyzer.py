@@ -232,7 +232,7 @@ class MCPMetadataAnalyzer:
                         tool_id=tool_id,
                         field=field,
                         pattern_matched=pattern_matched,
-                        snippet="" if field.startswith("parameter:") else snippet,
+                        snippet=snippet,
                         severity=severity,
                         recommendation=recommendation,
                     )

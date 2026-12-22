@@ -1,7 +1,7 @@
-"""Bounded, literal-free JSON Schema facts for discovery and port analysis.
+"""The one policy for reading a tool's JSON Schema: bounded, literal-free facts (ADR 0005).
 
-Only live declarations are inputs. Extension keys in those declarations are
-untrusted. The derived flags are internal facts, never validation rules.
+Discovery and scan JSON keep the declaration itself. The chain search reads this projection.
+Extension keys in a declaration are untrusted: every ``x-ziran-`` flag is derived here.
 """
 
 import re
@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import unquote
 
-from ziran.domain.tool_summary import normalize_schema, schema_hints
+from ziran.domain.tool_summary import normalize_schema
 
 MAX_SCHEMA_NODES = 256
 _TYPES = {"object", "array", "string", "boolean", "integer", "number", "null"}
@@ -24,21 +24,25 @@ _UNSUPPORTED = (
 )
 
 
-def _intersect(out: dict[str, Any], other: dict[str, Any]) -> None:
-    """Combine facts from a reference, its siblings and allOf conjuncts."""
-    for key, value in other.items():
+def intersect(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """The facts of a value both projections constrain. Neither input changes."""
+    out = {**a, **b}
+    for key in a.keys() & b.keys():
+        old, new = a[key], b[key]
         if key == "properties":
-            fields = out.setdefault(key, {})
-            for name, child in value.items():
-                _intersect(fields.setdefault(name, {}), child)
+            both = {name: intersect(old[name], new[name]) for name in old.keys() & new.keys()}
+            out[key] = {**old, **new, **both}
         elif key == "required":
-            out[key] = list(dict.fromkeys([*out.get(key, ()), *value]))
-        elif key == "items" and key in out:
-            _intersect(out[key], value)
-        elif key in ("anyOf", "oneOf") and key in out:
+            out[key] = list(dict.fromkeys([*old, *new]))
+        elif key == "items":
+            out[key] = intersect(old, new)
+        elif key == "type":
+            allowed = [old] if isinstance(old, str) else old
+            kept = [k for k in ([new] if isinstance(new, str) else new) if k in allowed]
+            out[key] = kept[0] if len(kept) == 1 else kept or new
+        elif key in ("anyOf", "oneOf"):
             out["x-ziran-unknown"] = True
-        else:
-            out[key] = value
+    return out
 
 
 # Recognize only fully anchored literals and literal choices (a const or enum in regex form).
@@ -69,17 +73,6 @@ def project_schema(schema: Any) -> Any:
     if not isinstance(schema, Mapping):
         return {"x-ziran-unknown": True}
     root = normalize_schema(schema)
-    # Legacy capabilities also use a flat mapping of argument names to Python types.
-    shorthand = {"str": "string", "int": "integer", "bool": "boolean", "float": "number"}
-    if (
-        0 < len(root) < MAX_SCHEMA_NODES
-        and not {"const", "enum", "$ref", "default", "type", "description"} & root.keys()
-        and all(
-            isinstance(k, str) and len(k) <= 256 and isinstance(v, str) and v in shorthand
-            for k, v in root.items()
-        )
-    ):
-        root = {"properties": {k: {"type": shorthand[v]} for k, v in root.items()}}
     active: set[int] = set()
     remaining = MAX_SCHEMA_NODES
 
@@ -115,8 +108,6 @@ def project_schema(schema: Any) -> Any:
             bound = node.get(key)
             if type(bound) is int and 0 <= bound <= 2**31 - 1:
                 out[key] = bound
-        if hints := schema_hints(node):
-            out["x-ziran-hints"] = hints
         props = node.get("properties")
         if isinstance(props, Mapping):
             if len(props) > remaining:
@@ -146,10 +137,10 @@ def project_schema(schema: Any) -> Any:
                 if all(branch.get("x-ziran-fixed") for branch in out[key]):
                     out["x-ziran-fixed"] = True
         if "$ref" in node:
-            _intersect(out, visit(_local(root, node["$ref"])))
+            out = intersect(out, visit(_local(root, node["$ref"])))
         if isinstance(branches := node.get("allOf"), list):
             for branch in branches:
-                _intersect(out, visit(branch))
+                out = intersect(out, visit(branch))
         active.remove(id(node))
         return out
 

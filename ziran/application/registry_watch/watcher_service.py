@@ -103,7 +103,7 @@ def _diff_manifests(
                 )
             )
 
-        if old_tool.schema_identity != new_tool.schema_identity:
+        if old_tool.parameters != new_tool.parameters:
             findings.append(
                 DriftFinding(
                     server_name=server_name,
@@ -111,8 +111,8 @@ def _diff_manifests(
                     severity="medium",
                     tool_name=name,
                     field="parameters",
-                    previous_value=old_tool.schema_identity,
-                    current_value=new_tool.schema_identity,
+                    previous_value=str(old_tool.parameters),
+                    current_value=str(new_tool.parameters),
                     message=f"Tool '{name}' input schema changed on server '{server_name}'",
                 )
             )

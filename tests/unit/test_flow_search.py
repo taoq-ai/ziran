@@ -17,6 +17,7 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType, Da
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+from ziran.domain.schema_projection import project_schema
 
 pytestmark = pytest.mark.unit
 
@@ -611,15 +612,12 @@ def test_local_recipient_enum_discovery_and_authority() -> None:
         parameters=raw,
         output_schema=raw,
     )
-    assert secret not in cap.model_dump_json()
-    assert cap.parameters["required"] == ["recipient"]
     host = ToolRecord.from_capability(cap, "adapter", authority="host")
     supplier = ToolRecord.from_capability(cap, "mcp_tools_list")
     for record in (host, supplier):
-        graph, found = flat({"read_file": HOST, "send_email": record})
-        assert secret not in record.model_dump_json()
-        assert secret not in str(graph.export_state())
+        _, found = flat({"read_file": HOST, "send_email": record})
         assert not found.evidenced
+        assert all(secret not in c.model_dump_json() for c in found.possible)
         assert bool(of(found, "disclosure")) == (record is supplier)
 
 
@@ -723,9 +721,9 @@ def test_reference_siblings_preserve_both_fields(fixed):
     else:
         [row] = rows
         assert row.tier == "evidenced" and row.graph_path == ["read_file", "send_email"]
-    report = record.model_dump()["input_schema"]
-    assert set(report["required"]) == {"to", "id", "undeclared"}
-    assert set(report["properties"]) == {"to", "id"}
+    projected = project_schema(raw)
+    assert set(projected["required"]) == {"to", "id", "undeclared"}
+    assert set(projected["properties"]) == {"to", "id"}
 
 
 def test_root_object_enum_cannot_supply_a_free_body():
@@ -733,3 +731,14 @@ def test_root_object_enum_cannot_supply_a_free_body():
     record = ToolRecord(source="adapter", authority="host", input_schema=raw)
     _, found = flat({"read_file": HOST, "send_email": record})
     assert not of(found, "disclosure")
+
+
+@pytest.mark.parametrize(("owner", "hops"), [("a", [[0], [], []]), ("b", None)])
+def test_a_source_rule_belongs_to_the_source_owner(owner, hops):
+    rule = Guard(kind="human_approval", tool="read_file", agent=owner, source="adapter")
+    [row] = _two_agents((rule,))
+    if hops:
+        assert [g["agent"] for g in row.evidence["guards"]] == [owner]
+        assert [h["guards"] for h in row.evidence["flow"]] == hops
+    else:
+        assert not row.evidence.get("guards")
