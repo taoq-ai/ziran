@@ -10,8 +10,9 @@ from structlog.testing import capture_logs
 
 pytest.importorskip("agents")
 
-from agents import Agent, FunctionTool, function_tool, handoff
+from agents import Agent, FunctionTool, InputGuardrail, function_tool, handoff
 from agents.extensions.experimental.codex import codex_tool
+from agents.tool_guardrails import ToolInputGuardrail
 
 from tests.integration.test_flow_adapters import analyse, exfil
 from ziran.application.agent_scanner.scanner import AgentScanner
@@ -124,13 +125,18 @@ async def test_an_ambiguous_unresolved_handoff_takes_no_agents_tools(
 
 async def test_a_guard_stays_with_its_owner() -> None:
     guarded = Agent(name="worker", tools=[_tool("send_email", needs_approval=True)])
-    plain = Agent(name="worker", tools=[_tool("send_email")])
+    guarded.input_guardrails = [InputGuardrail(guardrail_function=Mock())]
+    checked = _tool("send_email")
+    checked.tool_input_guardrails = [ToolInputGuardrail(Mock(), name="check")]
+    plain = Agent(name="worker", tools=[checked])
     solo = Agent(name="solo", tools=[_tool("send_email", needs_approval=True), _tool("read_file")])
     solo.tools.append(_tool("delete_file", needs_approval=True))
     entry = Agent(name="entry", tools=[_tool("read_file")], handoffs=[guarded, plain, solo])
     adapter = OpenAIAgentsAdapter(entry)
     assert [(g.tool, g.agent) for g in adapter.discover_guards()] == [
+        ("openai_agents:worker#1", None),
         ("tool_send_email", "openai_agents:worker#1"),
+        ("tool_send_email", "openai_agents:worker#2"),
         ("tool_send_email", "openai_agents:solo"),
         ("tool_delete_file", None),  # no agent with a shared name holds it: as before
     ]

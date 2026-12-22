@@ -546,6 +546,7 @@ class AgentScanner:
         try:
             capabilities = await self.adapter.discover_capabilities()
         except Exception as exc:
+            # The adapter may still know who hands what to whom.
             capabilities = unresolved_inventory(self.adapter, self.graph, exc)
 
         self.graph.tool_inventories = self.adapter.tool_inventories
