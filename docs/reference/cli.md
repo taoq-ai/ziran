@@ -151,6 +151,11 @@ guards:
       hosts: [internal.example]
 ```
 
+In a trace, the allow-list lowers a finding only when every address in the
+recorded call is inside it. An address that ziran cannot read for certain counts
+as outside, and so does a call with arguments but no address. A deny on a host
+removes a call only when each of its addresses is denied.
+
 Use a tool ID or name. A scope can list host, path or command patterns. A
 `deny` with no scope removes the tool from chain results. A scoped deny
 removes a matching concrete call when the scope can be established. Approvals,
@@ -499,7 +504,7 @@ In a directory, Python files are still analysed as before and the Claude Code fi
 | `CC001` | the chain's risk | A dangerous tool chain over the agent's declared tools (e.g. `Read -> WebFetch`) | `tools:` line |
 | `LT001` | critical | The lethal trifecta: the agent's declared tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line |
 
-The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) is in no chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
+The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) ends a disclosure chain at possible strength and is in no other chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
 
 For project audits, ZIRAN reads enabled server names from `.mcp.json` and the approval settings
 in `.claude/settings.json` and `.claude/settings.local.json`. The latter overrides matching

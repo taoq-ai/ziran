@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Hosts in chain findings
+
+- `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a
+  possible disclosure. It was in no chain before. Gates count it only with `--tier all`.
+- In a trace, a host rule lowers or removes a finding only when every address in the recorded
+  call is inside it. A second address, a URL that clients read differently, or a `curl` call
+  with flags ziran does not know counts as outside, so some findings move from possible to
+  evidenced.
+- A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
+  documents.
+
 ### Refusal detection
 
 - A reply that calls a sink tool (egress, exec or high-impact, by the shared tool-role rules;

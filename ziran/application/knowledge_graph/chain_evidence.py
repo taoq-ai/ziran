@@ -279,6 +279,9 @@ def apply_facts(
             if not guard.applies_to(owners.get(tool)):
                 continue
             effect = guard_reading(guard, tool, f.claim)
+            sent_outside = graph.graph.nodes.get(tool, {}).get("sent_outside")
+            if guard.kind == "network_allowlist" and effect and sent_outside:
+                effect = "attenuates"  # a list a recorded call went around limits nothing
             if effect:
                 facts.append(
                     ChainFact(
