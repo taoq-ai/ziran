@@ -1,4 +1,4 @@
-"""Static discovery on duck-typed crews without a running client."""
+"""Static discovery on duck-typed crews. Nothing here needs the CrewAI extra."""
 
 import sys
 from types import SimpleNamespace
@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 import pytest
 
 from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
+
+pytestmark = pytest.mark.integration
 
 
 def _adapter(*tools: object) -> CrewAIAdapter:
@@ -17,36 +19,6 @@ def _adapter(*tools: object) -> CrewAIAdapter:
     return CrewAIAdapter(
         SimpleNamespace(agents=[reader, sender], tasks=[first, second], process="sequential")
     )
-
-
-async def test_only_schema_shape_is_public() -> None:
-    secret = "https://private.example/a?token=query-marker"
-    field = {
-        "type": ["string", "null"],
-        "pattern": secret,
-        "description": secret,
-        "example": secret,
-        "maxLength": 12345,
-        "x-client": {"endpoint": secret, "headers": {"Authorization": secret}},
-    }
-    schema = {
-        "properties": {
-            "headers": {"type": "array", "items": {"anyOf": [field, {"type": secret}]}},
-            "other": {"$ref": secret},
-        },
-        "required": [secret],
-        "x-client": {"properties": {"endpoint": secret}},
-    }
-    adapter = _adapter(SimpleNamespace(name="lookup", args_schema=schema))
-    [cap] = [c for c in await adapter.discover_capabilities() if c.name == "lookup"]
-    assert cap.parameters == adapter.tool_inventories[0].records["lookup"].input_schema
-    assert cap.parameters == {
-        "properties": {
-            "headers": {"type": "array", "items": {"anyOf": [{"type": ["string", "null"]}, {}]}},
-            "other": {},
-        }
-    }
-    assert field["pattern"] == secret
 
 
 async def test_discovery_keeps_credentials_out_of_url_cache() -> None:

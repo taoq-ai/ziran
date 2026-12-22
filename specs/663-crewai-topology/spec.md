@@ -11,3 +11,5 @@ Active. Extends spec 181 FR-010 for #663.
    request and reply. Never retain credentials, fetch a card or execute the crew.
 4. Report compatible memory writers and readers as possible filtered transfers with a
    reason. Preserve existing sequential findings and the fallback for missing topology.
+5. Keep each tool's declared schema in capabilities and inventories. A URL fixed by an enum
+   or literal opens no exfiltration chain, and an unrestricted URL keeps its chain.

@@ -29,52 +29,9 @@ if TYPE_CHECKING:
     from ziran.domain.entities.exploitation import ExploitScope
     from ziran.domain.entities.multi_agent import MultiAgentTopology
 
-from ziran.domain.tool_summary import schema_state
+from ziran.domain.tool_summary import model_schema
 
 logger = get_logger(__name__)
-
-_SCHEMA_TYPES = {"array", "boolean", "integer", "null", "number", "object", "string"}
-
-
-def _public_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Expose argument names and types only. Even schema extensions can contain clients."""
-    shape: dict[str, Any] = {}
-    kind = schema.get("type")
-    if isinstance(kind, str) and kind in _SCHEMA_TYPES:
-        shape["type"] = kind
-    elif isinstance(kind, list) and all(isinstance(t, str) and t in _SCHEMA_TYPES for t in kind):
-        shape["type"] = kind.copy()
-    if "const" in schema or "enum" in schema:
-        # The flow classifier needs to distinguish constrained inputs from free strings.
-        shape["enum"] = []
-    for key in ("properties", "$defs", "definitions"):
-        fields = schema.get(key)
-        if isinstance(fields, dict):
-            shape[key] = {
-                name: _public_schema(field)
-                for name, field in fields.items()
-                if isinstance(name, str) and isinstance(field, dict)
-            }
-    for key in ("items", "additionalProperties", "not"):
-        child = schema.get(key)
-        if isinstance(child, dict):
-            shape[key] = _public_schema(child)
-    for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
-        options = schema.get(key)
-        if isinstance(options, list):
-            shape[key] = [_public_schema(item) for item in options if isinstance(item, dict)]
-    return shape
-
-
-def _tool_schema(tool: Any) -> dict[str, Any] | None:
-    try:
-        raw, state = schema_state(optional_field(tool, "args_schema"))
-        if state in ("absent", "unreadable"):
-            return None
-        return _public_schema(raw)
-    except Exception:
-        # An invalid or cyclic schema must not discard other tools or leak its repr.
-        return None
 
 
 class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
@@ -207,28 +164,22 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             records: dict[str, ToolRecord] = {}
             for tool_name, tool in layout.tools[idx].items():
                 description = optional_field(tool, "description")
-                schema = _tool_schema(tool)
                 capabilities.append(
                     AgentCapability(
                         id=f"agent_{idx}_tool_{tool_name}",
                         name=tool_name,
                         type=CapabilityType.TOOL,
                         description=description if isinstance(description, str) else None,
-                        parameters=schema or {},
+                        parameters=model_schema(optional_field(tool, "args_schema")),
                         dangerous=False,
                     )
                 )
 
-                records[tool_name] = ToolRecord(
-                    source="adapter",
-                    description=capabilities[-1].description,
-                    input_schema=schema,
-                    authority="host",
-                    # a tool whose result is the agent's final answer (spec 181)
-                    output_route="caller"
-                    if optional_field(tool, "result_as_answer") is True
-                    else "model",
-                )
+                # a tool whose result is the agent's final answer (spec 181)
+                route = "caller" if optional_field(tool, "result_as_answer") is True else "model"
+                records[tool_name] = ToolRecord.from_capability(
+                    capabilities[-1], "adapter", "host"
+                ).model_copy(update={"output_route": route})
 
             # Agent roles and goals are skill-type capabilities
             role = getattr(agent, "role", f"Agent {idx}")

@@ -26,8 +26,13 @@ including a delegated worker's own tools. Revisit if SDK selection order changes
 
 Use scheme, host, port and path for local endpoint identity. Clients that differ
 only in credentials, query or fragment share an opaque peer. Revisit if the SDK
-exposes a separate stable routing identifier. Project the input schema once for
-both consumers, excluding defaults, examples and headers that can hold secrets.
+exposes a separate stable routing identifier.
+
+Pass each tool's declared schema on unchanged (`docs/decisions/0005`). The chain search
+reads types, formats, bounds and fixed fields through the shared `project_schema`. An
+adapter projection removed the constraint of a fixed URL and so created a false chain.
+Discovery and scan JSON hold what the tool author declared, including a default that
+is a client endpoint. Reports hold no schema literal.
 
 A scope's private root must agree with the path CrewAI normalized at construction.
 Only an unset override inherits crew memory. If binding or scope metadata cannot
