@@ -61,7 +61,6 @@ _RETURNS: Final = frozenset(
     {"PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "TaskCompleted", "TaskCreated"}
 )
 _CHECK_TOOLS: Final = ("Read", "Grep", "Glob")
-_EXACT = re.compile(r"[\w\s,|-]+")  # any other matcher is a regular expression, never run here
 
 
 def _opaque(kind: str, scan: ClaudeCodeScan, *parts: str) -> str:
@@ -119,6 +118,14 @@ class _Names:
             return (component.name,)
         prefix = f"{self.plugin}:"
         return component.name, prefix + component.name.removeprefix(prefix)
+
+    def denied(self, skill: ClaudeCodeSkill, rules: set[str]) -> bool:
+        """Whether a ``Skill(...)`` deny names the skill, exactly, as a prefix or by plugin."""
+        called = self.of(skill)
+        patterns = {*called, *(f"{n} *" for n in called)}
+        if len(called) > 1:
+            patterns.add(f"{self.plugin} *")
+        return not rules.isdisjoint(patterns)
 
 
 def _skill_routes(
@@ -187,18 +194,15 @@ def _skill_routes(
     ]
 
 
-def _matched_tools(
-    hook: ClaudeCodeAgentHook, scan: ClaudeCodeScan, lengths: set[int]
-) -> list[str | None]:
-    """The tools a hook waits for; None when any tool, or one that is not read, fires it."""
-    if not _EVENTS[hook.event] or not _EXACT.fullmatch(hook.matcher):
-        return [None]
-    found = [
+def _matched_tools(hook: ClaudeCodeAgentHook, scan: ClaudeCodeScan, lengths: set[int]) -> list[str]:
+    """The tools a hook waits for; ``*`` when any tool may fire it. No pattern is ever run."""
+    if not _EVENTS[hook.event]:
+        return ["*"]
+    return [
         tool_name(t.strip(), scan.mcp_sources, lengths)
         for t in re.split(r"[|,]", hook.matcher)
         if t.strip()
-    ]
-    return [None if t == "*" else t for t in found] or [None]
+    ] or ["*"]
 
 
 def _hook_routes(
@@ -206,7 +210,7 @@ def _hook_routes(
 ) -> list[ClaudeCodeRoute]:
     plugin_agents = {a.name for a in scan.agents if names.in_plugin(a)}
     groups: dict[tuple[str, str | None, str], ClaudeCodeAgentHook] = {}
-    tools: dict[tuple[str, str | None, str], dict[str | None, None]] = {}
+    tools: dict[tuple[str, str | None, str], dict[str, None]] = {}
     for hook in hooks:
         if hook.event not in _EVENTS or hook.agent in plugin_agents:
             continue  # Claude Code ignores ``hooks`` in a plugin's agent files
@@ -229,7 +233,7 @@ def _hook_routes(
             # a subagent's own Stop hook runs as SubagentStop and continues that subagent
             returns=hook.event in _RETURNS
             or (hook.agent is not None and hook.event == "SubagentStop"),
-            via_tools=[None] if None in tools[key] else list(tools[key]),
+            via_tools=list(tools[key]),
         )
         for key, hook in groups.items()
     ]
@@ -249,11 +253,7 @@ def extract_claude_code_routes(
     denied = _denied_skills([data for _, data in files])
     routes = []
     for skill in scan.skills:
-        called = names.of(skill)
-        patterns = {*called, *(f"{n} *" for n in called)}
-        if len(called) > 1:
-            patterns.add(f"{names.plugin} *")  # every skill of the plugin
-        if denied.isdisjoint(patterns):
+        if not names.denied(skill, denied):
             routes += _skill_routes(skill, scan, names, lengths)
     hooks = [*scan.agent_hooks, *(h for f, d in files for h in agent_hooks(d.get("hooks"), f))]
     routes += _hook_routes(hooks, scan, names, lengths)

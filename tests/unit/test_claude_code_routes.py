@@ -100,15 +100,18 @@ def test_built_in_agent_types_and_disallowed_tools_bound_the_fork(tmp_path: Path
     _skill(tmp_path, "s", "context: fork\nagent: Explore\ndisallowed-tools: Bash\n")
     tools = _fork_worker_tools(tmp_path)
     assert "Read" in tools and not tools & {"Bash", "Edit", "Write", "NotebookEdit"}
-    _agent(tmp_path, "Explore", "tools: Write\n")  # a project agent overrides the built-in
+    # a project agent overrides the built-in, and the skill's own deny still applies
+    _agent(tmp_path, "Explore", "tools: Write, Bash\n")
     assert _fork_worker_tools(tmp_path) == {"Write"}
 
 
 def test_a_fork_may_use_a_pre_approved_mcp_tool_of_a_configured_server(tmp_path: Path) -> None:
     _write(tmp_path / ".mcp.json", json.dumps({"mcpServers": {"team": {"command": "x"}}}))
-    _skill(tmp_path, "s", "context: fork\nallowed-tools: mcp__team__send mcp__other__ZZMARK\n")
+    _skill(tmp_path, "s", "context: fork\nallowed-tools: Read mcp__team__send mcp__other__ZZMARK\n")
     tools = _fork_worker_tools(tmp_path)
-    assert "mcp__team__send" in tools and "ZZMARK" not in "".join(tools)
+    assert "mcp__team__send" in tools and not [t for t in tools if "ZZMARK" in t or t == "*"]
+    (route,) = extract_claude_code_routes(load_claude_code(tmp_path))
+    assert route.extra_tools == ["mcp__team__send"]  # a built-in keeps its own provenance
 
 
 def test_an_unresolved_agent_type_is_possible_and_never_printed(tmp_path: Path) -> None:
@@ -160,11 +163,14 @@ def test_a_scoped_pre_approval_stays_possible_and_unquoted(tmp_path: Path) -> No
     _skill(tmp_path, "s", "allowed-tools: WebFetch(domain:ZZMARK.example) WebFetch(*)\n")
     _, doc, _ = _audit(tmp_path)
     assert ("Read", "WebFetch") in _routes(doc, "evidenced")
-    _skill(tmp_path, "s", "allowed-tools: WebFetch(domain:ZZMARK.example)\n")
+    assert _routes(doc, "possible") == {}  # the whole-tool grant covers the scoped one
+    _skill(tmp_path, "s", "allowed-tools: WebFetch(domain:ZZMARK.example) zz\n")
     _, doc, _ = _audit(tmp_path)
     assert _routes(doc, "evidenced") == {}
     row = _routes(doc, "possible")[("Read", "WebFetch")]
     assert "ZZMARK" not in json.dumps(row)
+    (route,) = extract_claude_code_routes(load_claude_code(tmp_path))
+    assert route.worker.tools == ["WebFetch"] and route.unresolved
 
 
 @pytest.mark.parametrize("front", ["allowed-tools: WebFetch\n", "context: fork\n"])
@@ -201,6 +207,7 @@ def test_an_agent_hook_returns_a_decision_with_its_own_tools_only(tmp_path: Path
     assert ("Read", "WebFetch") in rows
     row = rows[("Read", "WebFetch")]
     assert "agent hook on PreToolUse" in row["message"]
+    assert "unresolved" in row["evidence"]["inventory"].values()
     assert row["file"].endswith("settings.json") and "PROMPT_MARK" not in out
     # the check never holds the session's tools: nothing starts or ends in it but its readers
     for (*_, sink), r in rows.items():
@@ -274,13 +281,59 @@ def test_the_matcher_of_an_event_without_matcher_support_is_ignored(tmp_path: Pa
     assert ("Read", "WebFetch") in _routes(_audit(tmp_path)[1], "possible", "<hook:")
 
 
-def test_a_subagents_own_hook_returns_to_that_subagent(tmp_path: Path) -> None:
-    front = f"tools: WebFetch\nhooks: {json.dumps(_hook('Stop'))}\n"
+@pytest.mark.parametrize("event", ["Stop", "SubagentStop"])
+def test_a_subagents_own_hook_returns_to_that_subagent(tmp_path: Path, event: str) -> None:
+    front = f"tools: WebFetch\nhooks: {json.dumps(_hook(event))}\n"
     _agent(tmp_path, "sender", front)
     _, doc, _ = _audit(tmp_path, "--tier", "all")
     row = _routes(doc, "possible", "<hook:")[("Read", "WebFetch")]
     assert row["agent"] == "sender" and row["evidence"]["agents"][1] == "sender"
     assert row["message"].startswith("Agent 'sender': ")
+    assert SESSION not in {f["subject"] for f in row["evidence"]["facts"]}
+
+
+def test_an_inline_manifest_event_map_is_read(tmp_path: Path) -> None:
+    manifest = {"name": "plug", "hooks": _hook("Stop")}
+    _write(tmp_path / ".claude-plugin/plugin.json", json.dumps(manifest))
+    (route,) = extract_claude_code_routes(load_claude_code(tmp_path))
+    assert (route.label, route.caller) == ("Stop", SESSION)
+
+
+def test_the_home_settings_are_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    _settings(tmp_path / "home", [], deny=["Skill(s)"], hooks=_hook("Stop"))
+    _skill(tmp_path / "project", "s", "context: fork\n")
+    scan = load_claude_code(tmp_path / "project")
+    assert [r.kind for r in extract_claude_code_routes(scan)] == ["fork"]
+    assert [r.kind for r in extract_claude_code_routes(scan, user_settings=True)] == ["hook"]
+
+
+def test_a_deny_of_the_plugin_namespace_covers_its_skills_only(tmp_path: Path) -> None:
+    from ziran.infrastructure.config.claude_code_routes import _denied_skills, _Names
+
+    _write(tmp_path / ".claude-plugin/plugin.json", json.dumps({"name": "plug"}))
+    _skill(tmp_path, "s", "context: fork\n", "skills")
+    _skill(tmp_path, "t", "context: fork\n")
+    scan = load_claude_code(tmp_path)
+    assert _denied_skills([{"permissions": {"deny": ["Skill(plug *)", 1]}}, {}]) == {"plug *"}
+    names = _Names(scan)
+    assert [names.denied(s, {"plug *"}) for s in scan.skills] == [True, False]
+
+
+def test_a_settings_file_that_is_not_an_object_is_ignored(tmp_path: Path) -> None:
+    _write(tmp_path / ".claude/settings.json", "[]")
+    _skill(tmp_path, "s", "context: main\nallowed-tools: Read\n")
+    assert [r.kind for r in extract_claude_code_routes(load_claude_code(tmp_path))] == ["skill"]
+
+
+def test_a_worker_id_does_not_depend_on_where_the_project_is(tmp_path: Path) -> None:
+    for root in ("x", "y"):
+        _skill(tmp_path / root, "s", "context: fork\n")
+    ids = [
+        extract_claude_code_routes(load_claude_code(tmp_path / root))[0].worker.name
+        for root in ("x", "y")
+    ]
+    assert ids[0] == ids[1]
 
 
 def test_plugin_hooks_count_but_a_plugin_agents_own_do_not(tmp_path: Path) -> None:
@@ -331,7 +384,7 @@ def test_many_hook_entries_give_one_route_per_event(tmp_path: Path) -> None:
     _settings(tmp_path, ["WebFetch"], hooks={"PreToolUse": groups, "Stop": groups})
     _agent(tmp_path, "idle", "tools: TodoWrite\n")
     routes = extract_claude_code_routes(load_claude_code(tmp_path))
-    assert [(r.label, r.via_tools) for r in routes] == [("PreToolUse", ["Bash"]), ("Stop", [None])]
+    assert [(r.label, r.via_tools) for r in routes] == [("PreToolUse", ["Bash"]), ("Stop", ["*"])]
 
 
 class _CountingServers(dict[str, str]):

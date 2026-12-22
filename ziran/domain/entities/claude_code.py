@@ -165,8 +165,8 @@ class ClaudeCodeRoute(BaseModel):
     #: the listed tools are not the whole set.
     unresolved: bool = False
     returns: bool = True
-    #: the tool behind each link, so a deny of it removes the link; None when it is not known.
-    via_tools: list[str | None] = Field(default_factory=list)
+    #: the tool behind each link, so a deny of it removes the link; ``*`` when any tool may be.
+    via_tools: list[str] = Field(default_factory=list)
 
 
 class ClaudeCodePlugin(BaseModel):
