@@ -238,6 +238,13 @@ class AttackKnowledgeGraph:
             dangerous=capability.dangerous,
         )
 
+    def matching_id(self, tool_id: str) -> str:
+        """The id the name rules read: *tool_id*, or for an id qualified with its owner the id
+        the first owner's tool has. Lookups, guards and overrides keep *tool_id*."""
+        data = self.graph.nodes.get(tool_id, {}).get("data")
+        matching = data.get("matching_id") if isinstance(data, dict) else None
+        return matching if isinstance(matching, str) else tool_id
+
     def tool_summary(self, tool_id: str) -> ToolSummary | None:
         """Return the discovered declaration for a tool, if one is available."""
         return self._tool_summaries.get(tool_id)

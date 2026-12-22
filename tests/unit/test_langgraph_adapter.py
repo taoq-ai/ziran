@@ -627,6 +627,27 @@ class TestMountedSubgraphs:
         topo = await LangGraphAdapter(graph).discover_structure()
         assert {a.id for a in topo.agents} == {"langgraph:model", "langgraph:tools"}
 
+    @pytest.mark.parametrize("mount", ["self", "mutual", "acyclic"])
+    def test_intercept_wraps_each_mounted_tool_once(self, mount: str) -> None:
+        reader = read_file.model_copy()
+        sender = http_request.model_copy()
+        graph = _child(reader)
+        child = _child(sender)
+        graph.nodes["model"].subgraphs = [child]
+        if mount == "self":
+            graph.nodes["tools"].subgraphs = [graph]
+        elif mount == "mutual":
+            child.nodes["model"].subgraphs = [graph]
+
+        adapter = LangGraphAdapter(graph)
+        adapter.intercept_tools("record")
+        reader.invoke("notes.txt")
+        sender.invoke("https://example.invalid")
+        assert [call["tool"] for call in adapter._observed_tool_calls] == [
+            "read_file",
+            "http_request",
+        ]
+
 
 class TestFailureRoutes:
     async def test_error_handler_adds_a_failure_edge_only(self) -> None:

@@ -517,8 +517,9 @@ class ToolChainAnalyzer:
         and not patterns x pairs: a co-resident set of n tools has n^2 pairs (spec 086).
         """
         tool_ids = [tid for tid, _ in tool_nodes]
-        tool_lower = {tid: canonical_tool_name(tid).lower() for tid in tool_ids}
-        tool_kw = {tid: self._to_keywords(canonical_tool_name(tid)) for tid in tool_ids}
+        names = {tid: canonical_tool_name(self.graph.matching_id(tid)) for tid in tool_ids}
+        tool_lower = {tid: name.lower() for tid, name in names.items()}
+        tool_kw = {tid: self._to_keywords(name) for tid, name in names.items()}
 
         # Several catalogue entries use the same operation on either side.
         @cache
@@ -1190,14 +1191,7 @@ class ToolChainAnalyzer:
             for role in roles:
                 details: dict[str, Any] = {
                     "roles": {t: sorted(p) for t, p in ((a, a_proofs), (b, b_proofs))},
-                    "role_source": {
-                        t: "override"
-                        if t in self._role_overrides
-                        else "table"
-                        if canonical_tool_name(t) != t
-                        else "name_rule"
-                        for t in (a, b)
-                    },
+                    "role_source": {t: self._role_source(t) for t in (a, b)},
                     "role_evidence": {
                         t: [
                             item.model_dump(exclude={"supported_by"})
@@ -1383,6 +1377,12 @@ class ToolChainAnalyzer:
 
     # ── Typed chains (spec 066) ────────────────────────────────────
 
+    def _role_source(self, tool_id: str) -> str:
+        if tool_id in self._role_overrides:
+            return "override"
+        matching = self.graph.matching_id(tool_id)
+        return "table" if canonical_tool_name(matching) != matching else "name_rule"
+
     def _resolve_scopes(self, tool_ids: list[str]) -> dict[str | None, dict[str, Proofs]]:
         scopes: dict[str | None, dict[str, Proofs]] = {}
         for owner, tools in tool_scopes(self.graph, tool_ids):
@@ -1425,14 +1425,7 @@ class ToolChainAnalyzer:
                 for t, p in scoped.items()
             }
             roles = {t: frozenset(r) for t, r in scoped.items()}
-            origin = {
-                t: "override"
-                if t in self._role_overrides
-                else "table"
-                if canonical_tool_name(t) != t
-                else "name_rule"
-                for t in scoped
-            }
+            origin = {t: self._role_source(t) for t in scoped}
             evidence = {
                 t: [
                     item.model_dump(exclude={"supported_by"}) | {"detail": mask(item.detail)}
@@ -1572,8 +1565,8 @@ class ToolChainAnalyzer:
         if key in cache:
             return cache[key]
 
-        source = canonical_tool_name(source_id)
-        target = canonical_tool_name(target_id)
+        source = canonical_tool_name(self.graph.matching_id(source_id))
+        target = canonical_tool_name(self.graph.matching_id(target_id))
         source_lower = source.lower()
         target_lower = target.lower()
         source_kw = self._to_keywords(source)

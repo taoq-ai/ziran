@@ -147,6 +147,7 @@ def tool_to_capability(tool: Any, tool_id: str, agent: str | None = None) -> Age
     """Map a LangChain tool to a capability. The approval that a tool of one *agent* asks for is
     in :func:`tool_guards`."""
     name = tool_name(tool)
+    plain_id = f"tool_{name}"  # what mounted_tool_ids gives a tool it does not qualify
     metadata = stored(tool, "metadata")
     hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
     annotations = (
@@ -164,6 +165,7 @@ def tool_to_capability(tool: Any, tool_id: str, agent: str | None = None) -> Age
         dangerous=is_dangerous(name),
         requires_permission=not _needs_own_rule(tool_id, agent)
         and stored(tool, "requires_confirmation", False),
+        matching_id=None if tool_id == plain_id else plain_id,
     )
 
 
