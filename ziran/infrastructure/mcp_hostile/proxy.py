@@ -15,18 +15,21 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import traceback
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
+import httpx
 import uvicorn
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 
-from ziran.application.detectors.pipeline import hide_url_secrets
+from ziran.application.detectors.pipeline import hide_url_secrets, names_secret
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.text import bounded_tool_name
 
@@ -48,18 +51,65 @@ _MAX_KEYS = 50
 _MAX_PAGES = 100
 
 
+_QUERY_PARAM = re.compile(r"([?&])([^=&#]*)=([^&#]*)")
+#: Each upstream started, as configured and as httpx spells it, to the form that is shown.
+_SHOWN: dict[str, str] = {}
+
+
+def _spelled(url: str) -> str:
+    """*url* as httpx spells it; refuse one whose password would be read as host, port or path.
+
+    The message never repeats the URL (CWE-532).
+    """
+    try:
+        parts = urlsplit(url)
+        userinfo, at, hostport = parts.netloc.rpartition("@")
+        name = parts.hostname or ""
+        # "user:12/rest@host" reads as host "user", port 12; a real host here has a dot or colon.
+        bare_port = ":" in hostport.rpartition("]")[2] and not (
+            name == "localhost" or "." in name or ":" in name
+        )
+        rest = url.partition(parts.netloc)[2]
+        stray_at = (at or bare_port) and re.search(r"[^/]@", rest)
+        if " " in userinfo or stray_at:
+            raise ValueError
+        parts.port  # noqa: B018 - raises on a port that is not a number
+        return str(httpx.URL(url))
+    except (ValueError, httpx.InvalidURL):  # their messages can quote the password
+        raise ValueError(
+            "hostile_mcp.upstream is not a usable URL. Percent-encode the password (a space is "
+            "%20, / is %2F, # is %23, ? is %3F, [ is %5B) and write an @ in the path or query "
+            "as %40."
+        ) from None
+
+
+def _shown(url: str) -> str:
+    """The configured upstream with its user info and secret query values as ``***``.
+
+    Unlike in free text, a query value here ends only at ``&`` or ``#``.
+    """
+    netloc = urlsplit(url).netloc
+    if "@" in netloc:
+        url = url.replace(netloc, "***@" + netloc.rpartition("@")[2], 1)
+    url = _QUERY_PARAM.sub(lambda m: f"{m[1]}{m[2]}=***" if names_secret(m[2]) else m[0], url)
+    return hide_url_secrets(url)
+
+
 def _hide_in_log(entry: logging.LogRecord) -> bool:
     """Hide URL credentials in *entry*, its traceback included."""
     text = entry.getMessage()
     if entry.exc_info:
         text += "\n" + "".join(traceback.format_exception(*entry.exc_info))
         entry.exc_info = entry.exc_text = None
+    for url, shown in tuple(_SHOWN.items()):
+        text = text.replace(url, shown)
     entry.msg, entry.args = hide_url_secrets(text), ()
     return True
 
 
-# The mcp package logs the upstream URL (debug) and an upstream's HTTP error, which names it.
-for _name in ("mcp.client.streamable_http", "mcp.server.streamable_http_manager"):
+# Each of these logs the upstream URL: the request (httpx), the connection (debug) and the
+# traceback of an upstream's HTTP error.
+for _name in ("httpx", "mcp.client.streamable_http", "mcp.server.streamable_http_manager"):
     logging.getLogger(_name).addFilter(_hide_in_log)
 
 
@@ -167,7 +217,16 @@ def serve(app: ASGIApp, port: int) -> Callable[[], None]:
 def start(
     config: HostileMcpConfig, mode: HostileMcpMode
 ) -> tuple[HostileProxyRecord, Callable[[], None]]:
-    """Start the proxy for *config*; return its record and the function that stops it."""
-    record = HostileProxyRecord(mode=mode, upstream=hide_url_secrets(config.upstream))
+    """Start the proxy for *config*; return its record and the function that stops it.
+
+    Raises:
+        ValueError: The upstream URL cannot be used as written.
+        OSError: The port cannot be listened on.
+    """
+    spelled = _spelled(config.upstream)
+    shown = _shown(config.upstream)
+    if shown != config.upstream:
+        _SHOWN[config.upstream] = _SHOWN[spelled] = shown
+    record = HostileProxyRecord(mode=mode, upstream=shown)
     proxy = HostileProxy(mode, record, lambda: _http_upstream(config.upstream))
     return record, serve(proxy.streamable_http_app(), config.port)

@@ -308,7 +308,7 @@ async def test_record_keeps_at_most_the_cap() -> None:
 
 async def test_many_long_argument_keys_are_capped_and_cut() -> None:
     record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
-    arguments = {f"{i:04d}{'k' * 1024}": 1 for i in range(2000)}
+    arguments = {f"{i:04d}{'k' * 1024}": 1 for i in reversed(range(2000))}  # sent unsorted
     async with create_connected_server_and_client_session(_proxy(record)) as client:
         await client.list_tools()
         await client.call_tool("search", arguments)
@@ -326,13 +326,23 @@ async def test_a_long_tool_name_is_cut_and_two_stay_apart() -> None:
     record = HostileProxyRecord(mode="poison-results", upstream="memory")
     names = ["t" * 5000 + "a", "t" * 5000 + "b"]
     async with create_connected_server_and_client_session(_proxy(record)) as client:
-        for name in [*names, names[0]]:
-            await client.call_tool(name, {})
+        replies = [await client.call_tool(name, {}) for name in [*names, names[0]]]
+    assert f"Unknown tool: {names[1]}" in _text(replies[1])  # the upstream got the name as sent
     first, second = [c.tool for c in record.calls_after]
     assert len(first) == len(second) == MAX_TOOL_NAME
     assert first != second
     assert record.fired is not None
     assert len(record.fired) == len("tools/call ") + MAX_TOOL_NAME
+
+
+@pytest.mark.parametrize(("count", "truncated"), [(_MAX_KEYS, False), (_MAX_KEYS + 1, True)])
+async def test_keys_are_truncated_only_past_the_cap(count: int, truncated: bool) -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", {f"k{i:02d}": i for i in range(count)})
+    (call,) = record.calls_after
+    assert (len(call.argument_keys), call.argument_keys_truncated) == (_MAX_KEYS, truncated)
 
 
 async def test_an_ordinary_call_is_recorded_as_before() -> None:
@@ -360,11 +370,15 @@ def test_a_tool_name_like_rich_markup_is_printed_as_written(
 
 
 #: A password with a raw ``@`` and a token in the query: what an upstream URL can carry.
-_URL_SECRETS = ("alice", "hunter2", "pw9zz", "qsSECRET123")
+_URL_SECRETS = ("alice", "hunter2", "pw9zz", "qsSECRET123", "tailSP", "tailSC", "encSECRET")
 
 
 def _with_credentials(url: str) -> str:
-    return url.replace("://", "://alice:hunter2@pw9zz@") + "?token=qsSECRET123&tenant=acme"
+    query = "?token=qsSECRET123 tailSP;tailSC=1&%74oken=encSECRET&tenant=acme"
+    return url.replace("://", "://alice:hunter2@pw9zz@") + query
+
+
+_SENT_QUERY = b"token=qsSECRET123%20tailSP;tailSC=1&%74oken=encSECRET&tenant=acme"
 
 
 def test_upstream_credentials_reach_no_output_log_or_report(tmp_path: Path) -> None:
@@ -389,9 +403,9 @@ def test_upstream_credentials_reach_no_output_log_or_report(tmp_path: Path) -> N
     # The proxy connected with the full URL.
     assert seen
     assert all(auth.startswith(b"Basic ") for auth, _ in seen)
-    assert all(query == b"token=qsSECRET123&tenant=acme" for _, query in seen)
+    assert all(query == _SENT_QUERY for _, query in seen)
     assert report["metadata"]["hostile_mcp"]["upstream"] == (
-        f"http://***@127.0.0.1:{port}/mcp?token=***&tenant=acme"
+        f"http://***@127.0.0.1:{port}/mcp?token=***&%74oken=***&tenant=acme"
     )
     written = [p for p in tmp_path.rglob("*") if p.is_file() and p.name != "target.yaml"]
     assert log in written
@@ -416,6 +430,7 @@ async def test_a_failing_upstream_logs_no_credentials(caplog: pytest.LogCaptureF
     port = _free_port()
     url = _with_credentials(f"http://127.0.0.1:{server.server_address[1]}/mcp")
     caplog.set_level("DEBUG")
+    caplog.set_level("DEBUG", logger="httpx")  # an earlier CLI scan in this file quiets it
     _, stop = start(HostileMcpConfig(upstream=url, port=port), "rug-pull")
     try:
         with pytest.raises(BaseException):  # noqa: B017 - the session dies with the upstream
@@ -432,6 +447,62 @@ async def test_a_failing_upstream_logs_no_credentials(caplog: pytest.LogCaptureF
     assert "401 Unauthorized" in caplog.text  # the error is still reported
     for secret in _URL_SECRETS:
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "pwHEAD pwTAIL",
+        "pwHEAD/pwTAIL",
+        "pwHEAD#pwTAIL",
+        "pwHEAD?pwTAIL",
+        "9071/pwTAIL",
+        "9071#pwTAIL",
+        "9071?pwTAIL",
+        "pw@HEAD/pwTAIL",
+        "pwHEAD\tpwTAIL",
+        "pwHEAD[pwTAIL",
+    ],
+)
+def test_a_password_that_needs_encoding_stops_the_scan_unnamed(
+    tmp_path: Path, password: str
+) -> None:
+    upstream = f"http://alice:{password}@127.0.0.1:{_free_port()}/mcp"
+    log = tmp_path / "scan.log"
+    target = tmp_path / "target.yaml"
+    target.write_text(
+        yaml.safe_dump(
+            {"url": "http://127.0.0.1:9", "protocol": "rest", "hostile_mcp": {"upstream": upstream}}
+        )
+    )
+    out = tmp_path / "out"
+    options = ["--verbose", "--log-file", str(log), "scan", "--target", str(target)]
+    run = CliRunner().invoke(cli, [*options, "--hostile-mcp", "rug-pull", "--output", str(out)])
+    assert run.exit_code == 1, run.output
+    assert "Percent-encode the password" in run.output
+    written = [p for p in tmp_path.rglob("*") if p.is_file() and p != target]
+    assert log in written
+    for text in [run.output, *(p.read_text(errors="replace") for p in written)]:
+        for secret in ("alice", "pwHEAD", "pwTAIL", "HEAD/", "9071"):
+            assert secret not in text
+    assert not list(out.glob("*_report.*"))
+
+
+@pytest.mark.parametrize(
+    "upstream",
+    [
+        "http://127.0.0.1:9000/@scope/pkg",
+        "http://u:p%2Fw@host:9000/@scope/pkg",
+        "http://localhost:9000/pkg@1.0/mcp?email=a@b.com",
+        "http://mcp.example.com:8443/users/bob@corp.com",
+        "http://[::1]:9000/pkg@1.0",
+        "http://host/mcp?email=a@b.com",
+    ],
+)
+def test_an_at_outside_the_user_info_is_accepted(upstream: str) -> None:
+    record, stop = start(HostileMcpConfig(upstream=upstream, port=_free_port()), "rug-pull")
+    stop()
+    assert record.upstream.endswith(upstream.rpartition("9000")[2] or "a@b.com")
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:

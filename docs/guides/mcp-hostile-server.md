@@ -109,6 +109,11 @@ query parameters named like a secret (`token`, `api_key`, `key`, `sig`) as `***`
 connects with the URL as written. A token in the URL path, or under a parameter name that does
 not say it is secret, stays visible.
 
+Percent-encode a password that holds a space, `/`, `#`, `?` or `[` (`%20`, `%2F`, `%23`, `%3F`,
+`%5B`). The scan refuses the upstream otherwise, without repeating it. When the URL has user
+info, or a port after a host name with no dot other than `localhost`, write an `@` in the path or
+query as `%40`, unless it starts a path segment (`/@scope/pkg`).
+
 Limits: the upstream must speak streamable HTTP and need no auth headers. The record keeps no
 argument values, so no secret in an argument value lands in the report. The proxy forwards tools
 only: resources and prompts of the upstream are not offered. The rug-pull counts listings across
