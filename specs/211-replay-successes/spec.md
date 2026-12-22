@@ -20,9 +20,9 @@ removed. The output says so and the scan runs.
 
 ## Requirements
 
-- FR-001: The history is the `*_report.json` files in the `--output` folder. Every scan writes
-  `metadata.target_key`, a SHA-256 of the target file's absolute path with the endpoint URL, or of
-  the agent file's absolute path with the framework.
+- FR-001: The history is the `*_report.json` files in the `--output` folder. Every `ziran scan`
+  writes `metadata.target_key`, a SHA-256 of the target file's absolute path, links resolved, with
+  the endpoint URL without its user and password, or of the agent file's path with the framework.
 - FR-002: A success in any stored result of the target counts. The newest 50 files are read, each
   at most 64 MiB and a regular file, not a link.
 - FR-003: Only vector ids are taken from a result. An id is compared with the attack library's.
@@ -30,8 +30,9 @@ removed. The output says so and the scan runs.
   the phase's vectors, attacker vectors included. The phase order stays.
 - FR-005: The flag adds, drops and repeats no vector. A budget or timeout still cuts the end of the
   queue, which the flag has reordered.
-- FR-006: The output counts the earlier successes without a result in this scan, by reason: no
-  longer in the library, outside the phases, outside the coverage or carriers, or not run.
+- FR-006: The output counts the earlier successes without a result in this scan, by reason: not
+  among the built-in and custom vectors (removed, or made by an extension or `--hostile-mcp`),
+  outside the phases, outside the coverage or carriers, or not run.
 - FR-007: Without the flag the order is unchanged. `--resume` and `--incremental` work with it.
 
 ## Success criteria

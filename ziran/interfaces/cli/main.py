@@ -411,8 +411,8 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "--replay-successes",
     is_flag=True,
     help="Start the vectors that succeeded against this target in earlier results first, each in "
-    "its own phase. Reads the JSON reports in the --output folder. It changes the order only, "
-    "never which vectors run.",
+    "its own phase. Reads the JSON reports in the --output folder. It adds and drops no vector, "
+    "but a budget or timeout then cuts other vectors than it would without the flag.",
 )
 @click.option(
     "--dry-run",
@@ -1169,7 +1169,7 @@ def scan(
     if exploitation is not None:
         result.metadata["exploitation"] = exploitation
     result.metadata["control_replay"] = control_replay  # spec 189
-    result.metadata[TARGET_KEY] = key  # spec 210: how a later scan finds this target's results
+    result.metadata[TARGET_KEY] = key  # spec 211: how a later scan finds this target's results
 
     result.calibration = calibration_cli.annotate_scan(result, info)
     _display_results(result, tier=tier)

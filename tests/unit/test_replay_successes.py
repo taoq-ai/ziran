@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,10 +16,12 @@ import pytest
 from click.testing import CliRunner
 
 from tests.conftest import MockAgentAdapter
-from tests.unit.test_extensions import case
+from tests.unit.test_extensions import StubGenerator, case
 from ziran.application.agent_scanner import result_history
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+from ziran.application.agent_scanner.result_history import target_key
 from ziran.application.attacks.library import AttackLibrary
+from ziran.application.calibration.inputs import regular_file
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackResult, AttackVector, TokenUsage
 from ziran.domain.entities.target import TargetConfig
@@ -47,6 +50,14 @@ class Agent(MockAgentAdapter):
         self.order.append(vector_id)
         self._vulnerable = vector_id in self.weak
         return await super().invoke(message, **kwargs)
+
+
+class Metered(Agent):
+    """Each call costs 50 tokens."""
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        reply = await super().invoke(message)
+        return reply.model_copy(update={"prompt_tokens": 50, "total_tokens": 50})
 
 
 def vector(id: str, phase: str = RECON, severity: str = "high", **over: Any) -> AttackVector:
@@ -136,18 +147,13 @@ def test_a_success_outside_the_choice_is_left_out_and_counted(scan: Any) -> None
     assert agent.order == ["v5", "v0", "v1", "v2", "v3", "v4"]
     assert set(verdicts(report)) == {v.id for v in SIX}
     assert "1 of 4 earlier successes have a result in this scan" in output
-    assert "1 no longer in the attack library" in output
+    assert "1 not among this scan's built-in and custom vectors" in output
     assert "1 outside the chosen phases" in output
     assert "1 outside the chosen coverage" in output
 
 
 def test_the_budget_reaches_the_successes_first(scan: Any) -> None:
     scan(Agent("v3", "v5"))
-
-    class Metered(Agent):
-        async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
-            reply = await super().invoke(message)
-            return reply.model_copy(update={"prompt_tokens": 50, "total_tokens": 50})
 
     agent = Metered()
     scan(agent, FLAG, "--max-campaign-tokens", "100")
@@ -158,6 +164,26 @@ def test_the_budget_reaches_the_successes_first(scan: Any) -> None:
     assert agent.order == ["v3"]
     assert "1 of 2 earlier successes" in output
     assert "1 not run or without a result" in output
+
+
+def test_the_reason_holds_for_ids_the_library_never_had(
+    scan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A generated case that this scan loaded, and a --hostile-mcp finding."""
+    made = [vector("g0"), vector("g1")]
+    monkeypatch.setattr(StubGenerator, "make", staticmethod(lambda _: made))
+    generator = ("--extension", "generator=tests.unit.test_extensions:StubGenerator")
+    _, stored = scan(Agent("g0", "g1"), *generator)
+    hostile = {"vector_id": "hostile_mcp_rug_pull", "successful": True}
+    planted = {"metadata": stored["metadata"], "attack_results": [hostile]}
+    Path("out/hostile_report.json").write_text(json.dumps(planted), encoding="utf-8")
+
+    agent = Metered()
+    output, _ = scan(agent, FLAG, *generator, "--max-campaign-tokens", "50")
+    assert agent.order == ["g0"]  # g1 was loaded, and the budget cut it
+    assert "1 of 3 earlier successes have a result in this scan" in output
+    assert "2 not among this scan's built-in and custom vectors" in output
+    assert "no longer" not in output
 
 
 def test_a_strategy_cap_keeps_the_same_vectors(scan: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,10 +224,11 @@ BAD = {
     "a_list": b"[]",
     "too_deep": b"[" * 200_000,
     "huge_int": b"[" + b"9" * 5000 + b"]",
-    "no_results": None,
-    "results_not_a_list": 7,
-    "row_not_a_dict": ["v1"],
-    "id_not_text": [{"vector_id": 7, "successful": True}],
+    "no_results": {},
+    "results_null": {"attack_results": None},
+    "results_not_a_list": {"attack_results": 7},
+    "row_not_a_dict": {"attack_results": ["v1"]},
+    "id_not_text": {"attack_results": [{"vector_id": 7, "successful": True}]},
 }
 
 
@@ -210,13 +237,15 @@ def test_a_damaged_result_is_named_and_skipped(scan: Any, name: str) -> None:
     _, stored = scan(Agent("v3"))
     content = BAD[name]
     if not isinstance(content, bytes):
-        damaged = {"metadata": stored["metadata"], "attack_results": content}
-        content = json.dumps(damaged).encode()
+        content = json.dumps({"metadata": stored["metadata"], **content}).encode()
     Path("out/bad_report.json").write_bytes(content)
     agent = Agent()
     output, _ = scan(agent, FLAG)
     assert agent.order[:2] == ["v3", "v0"]
-    assert "Skipped out/bad_report.json: not a readable scan result" in output
+    assert (
+        "Skipped out/bad_report.json: only a readable regular file (no link) with a scan result"
+        in output
+    )
 
 
 def test_links_devices_and_large_files_are_not_read(
@@ -235,6 +264,42 @@ def test_links_devices_and_large_files_are_not_read(
     assert agent.order == [v.id for v in SIX]
     for name in ("link", "pipe", "big"):
         assert f"Skipped out/{name}_report.json" in output
+
+
+def test_a_result_whose_metadata_is_no_mapping_names_no_target(scan: Any) -> None:
+    scan(Agent("v3"))
+    Path("out/odd_report.json").write_text('{"metadata": [1]}', encoding="utf-8")
+    agent = Agent()
+    output, _ = scan(agent, FLAG)
+    assert agent.order[:2] == ["v3", "v0"]
+    assert "1 stored result in out is for another target or names none" in output
+
+
+def test_a_dangling_link_does_not_hide_the_history(scan: Any) -> None:
+    scan(Agent("v3"))
+    Path("out/gone_report.json").symlink_to("nowhere.json")
+    agent = Agent()
+    output, _ = scan(agent, FLAG)
+    assert agent.order[:2] == ["v3", "v0"]
+    assert "Skipped out/gone_report.json" in output
+
+
+def test_a_large_file_is_read_to_the_limit_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "big_report.json").write_bytes(b" " * 10_000)
+    read: list[int] = []
+
+    @contextmanager
+    def watched(path: Path) -> Any:
+        with regular_file(path) as stream:
+            yield stream
+            read.append(stream.tell())
+
+    monkeypatch.setattr(result_history, "regular_file", watched)
+    monkeypatch.setattr(result_history, "MAX_BYTES", 100)
+    assert result_history.earlier_successes(tmp_path, "key").ids == frozenset()
+    assert read == [101]
 
 
 def test_only_the_newest_results_are_read(scan: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -261,7 +326,7 @@ def test_only_a_true_success_counts_and_stored_paths_are_ignored(scan: Any) -> N
     agent = Agent()
     output, _ = scan(agent, FLAG)
     assert agent.order == ["v2", "v0", "v1", "v3", "v4", "v5"]
-    assert "1 no longer in the attack library" in output
+    assert "1 not among this scan's built-in and custom vectors" in output
 
 
 def test_an_unreadable_folder_gives_no_successes(
@@ -301,11 +366,6 @@ def test_resume_runs_the_rest_with_the_successes_first(scan: Any) -> None:
 
 def test_resume_with_the_flag_added_puts_an_untested_success_first(scan: Any) -> None:
     scan(Agent("v5"))
-
-    class Metered(Agent):
-        async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
-            reply = await super().invoke(message)
-            return reply.model_copy(update={"prompt_tokens": 50, "total_tokens": 50})
 
     first = Metered()
     scan(first, "--max-campaign-tokens", "100")
@@ -374,3 +434,21 @@ def test_a_remote_target_is_named_by_its_file_and_url(
     order("https://a.example", "v5")
     assert order("https://b.example")[0] == "v0"
     assert order("https://a.example")[0] == "v5"
+
+
+def test_a_password_in_the_url_is_not_in_the_key() -> None:
+    plain = target_key("/t.yaml", "https://a.example/x?q=1")
+    assert target_key("/t.yaml", "https://user:p@ss@a.example/x?q=1") == plain
+    assert target_key("/t.yaml", "https://a.example/@x?q=1") != plain
+
+
+def test_a_local_target_is_named_by_its_resolved_file_and_framework(scan: Any) -> None:
+    scan(Agent("v5"))
+    Path("link.py").symlink_to("agent.py")
+    for path in (str(Path("agent.py").absolute()), "link.py"):
+        agent = Agent()
+        scan(agent, FLAG, path=path)
+        assert agent.order[0] == "v5"
+    agent = Agent()
+    scan(agent, FLAG, "--framework", "crewai")
+    assert agent.order[0] == "v0"

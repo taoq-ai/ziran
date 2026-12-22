@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -33,9 +34,14 @@ class Earlier(NamedTuple):
     notes: list[str]
 
 
-def target_key(*parts: str) -> str:
-    """A stable name for a target, hashed so a shared report shows no local path or URL."""
-    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+def target_key(path: str, where: str) -> str:
+    """A stable name for the target file at *path* with *where*, its URL or framework.
+
+    Hashed, so a shared report shows neither. A URL's user and password stay out of the hash, or
+    the key would confirm a guessed password.
+    """
+    where = re.sub(r"(?<=://)[^/?#]*@", "", where)
+    return hashlib.sha256(json.dumps([path, where]).encode()).hexdigest()
 
 
 def earlier_successes(folder: Path, key: str) -> Earlier:
@@ -56,7 +62,8 @@ def earlier_successes(folder: Path, key: str) -> Earlier:
             found = _successes(path, key)
         except (ValueError, TypeError, KeyError, RecursionError):
             notes.append(
-                f"Skipped {path}: not a readable scan result of at most {MAX_BYTES >> 20} MiB"
+                f"Skipped {path}: only a readable regular file (no link) with a scan result of "
+                f"at most {MAX_BYTES >> 20} MiB is used"
             )
             continue
         if found is None:
@@ -101,11 +108,11 @@ def left_out(
     def why(vector_id: str) -> str:
         vector = library.get_vector(vector_id)
         if vector is None:
-            return "no longer in the attack library"
+            return "not among this scan's built-in and custom vectors"
         if vector.target_phase not in phases:
             return "outside the chosen phases"
         if vector not in library.get_attacks_for_phase(vector.target_phase, coverage=coverage):
             return "outside the chosen coverage or carriers"
-        return "not run or without a result (budget, strategy, timeout, early stop or no attacker)"
+        return "not run or without a result (a budget or timeout, for example)"
 
     return dict(sorted(Counter(map(why, ids)).items()))
