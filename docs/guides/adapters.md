@@ -9,10 +9,24 @@ ZIRAN uses adapters to communicate with different agent frameworks. This guide e
 ```python
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 
-adapter = LangChainAdapter(agent_executor=your_agent_executor)
+adapter = LangChainAdapter(your_agent_executor)
 ```
 
 Requires: `uv sync --extra langchain`
+
+Discovery follows executor tools bound to agent entry points, LangChain's tool
+conversion wrappers and declared runnable compositions. A pipeline returns its
+last step's result. Parallel arms retain separate tools and state, even when
+their names coincide. A metadata method such as `get_name` declares no hand-off.
+The first agent's tools are `tool_<name>`. A name that another agent repeats becomes
+`tool_<agent>|<name>` there. When an executor lists two tools with one name, only the
+last one is read, because LangChain runs that one. Discovery runs no tool and does not
+call a schema's title, `json_schema_extra` or JSON schema hooks, so a schema that needs
+one is reported as unreadable. Rendering a field's default can still run user code, such
+as a nested model's custom serializer.
+
+For a compiled graph, discovery uses the LangGraph structure described below.
+Invocation through this adapter still expects an executor-style input.
 
 ### LangGraph
 
@@ -106,16 +120,16 @@ graph's structure, which the scanner imports into the knowledge graph:
 
 In the example, `read_file` (node `reader`) and `http_request` (node `sender`) never share a
 node, yet the tool-chain analysis reports an indirect `data_exfiltration` chain
-`tool_read_file -> state:messages -> tool_http_request`. The flat LangChain adapter, which sees
-only a list of tools, does not.
+`tool_read_file -> state:messages -> tool_http_request`. Passing that same
+compiled graph to `LangChainAdapter` preserves the state channel. A flat executor
+with the same tools has a single context and no graph state channel.
 
 **"Possible via shared state".** A state-channel chain means one tool's output *can* reach the
 other tool through shared state, not that it was observed. Every `ToolNode` reads its tool
 calls from and writes its results to its messages key, so all `ToolNode` tools on the same key
 are linked; two dangerous tools in the same `ToolNode` are linked too. So even a plain
 `create_agent` graph with `read_file` and `http_request` gets a critical `data_exfiltration`
-chain and can get a VULNERABLE verdict, while `LangChainAdapter` with the same tools reports
-neither.
+chain and can get a VULNERABLE verdict through either adapter.
 
 **Limits.**
 
