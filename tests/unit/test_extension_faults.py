@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -51,6 +52,7 @@ from ziran.application.extensions import (
     MAX_PROMPT_CHARS,
     ExtensionError,
     load_extension,
+    record_extensions,
     register_extension,
     restore_extensions,
     stored_extensions,
@@ -798,6 +800,18 @@ def test_a_receiver_the_agent_did_not_call_gives_no_warning(
     row = extension_row(report)
     assert (row["status"], row["detail"]) == ("unused", None)
     assert not [w for w in report["metadata"].get("warnings", []) if w.startswith("Extension ")]
+
+
+def test_a_receiver_used_through_an_unlisted_tool_gives_no_warning() -> None:
+    """An AutoGen MCP workbench is wrapped without a list of its tools."""
+    config: dict[str, Any] = {}
+    label = register_extension(config, "receiver", StubReceiver()).label
+    result: Any = SimpleNamespace(metadata={})
+    took: Any = SimpleNamespace(receiver_log=[SimpleNamespace(receiver=label)])
+    record_extensions(result, config, [took], MockAgentAdapter())
+    assert MockAgentAdapter().intercepted_tools == frozenset()
+    assert "warnings" not in result.metadata
+    assert result.metadata["extensions"][0]["status"] == "used"
 
 
 @pytest.mark.parametrize("model", ["llama-3[/v2]", "[bold]llama-3"])
