@@ -196,6 +196,7 @@ def resolve_roles(
 ) -> Proofs:
     summary = graph.tool_summary(tool_id)
     override = overrides.get(tool_id)
+    node, tool_id = tool_id, graph.matching_id(tool_id)  # the name rules below read this id
     roles = (
         chain_roles(tool_id, summary=summary)
         if override is None
@@ -232,14 +233,14 @@ def resolve_roles(
         resolved[role] = tuple(
             sorted(items, key=lambda e: role_fact(tool_id, e).strength == "possible")
         )
-    if is_code(graph, tool_id):
+    if is_code(graph, node):
         if override is None:
             for role in ("source", "exec"):
                 resolved[role] = (
                     proof(role, "scope" if shell_command(tool_id) is not None else "catalogue"),
                     *resolved.get(role, ()),
                 )
-            if egress := code_egress(graph, tool_id, network_names, scope):
+            if egress := code_egress(graph, node, network_names, scope):
                 resolved["egress"] = (egress,)
             else:
                 resolved.pop("egress", None)
@@ -336,9 +337,12 @@ def trifecta_tiers(
     legs: dict[str, list[tuple[str, ChainFact]]] = {}
     for t in tools:
         override = overrides.get(t, overrides.get(t.removeprefix("tool_")))
-        base = tool_legs(t, override)
+        matching = graph.matching_id(t)
+        base = tool_legs(matching, override)
         requirements = []
-        for leg in sorted(tool_legs(t, override, summary=graph.tool_summary(t) if typed else None)):
+        for leg in sorted(
+            tool_legs(matching, override, summary=graph.tool_summary(t) if typed else None)
+        ):
             source: EvidenceSource = "override" if override is not None else "name_verb"
             if leg not in base:
                 source = "annotation" if leg == "egress" else "schema"
