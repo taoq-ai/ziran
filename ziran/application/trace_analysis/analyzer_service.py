@@ -179,9 +179,14 @@ class AnalyzerService:
 
         tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
-            tools_by_agent.setdefault(session.agent_name, {}).update(
-                {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
-            )
+            tools = tools_by_agent.setdefault(session.agent_name, {})
+            for call in session.tool_calls:
+                cap = self._tool_capabilities.get(call.tool_name)
+                tools[call.tool_name] = ToolRecord(
+                    source="trace",
+                    input_state=cap.input_state if cap else None,
+                    output_state=cap.output_state if cap else None,
+                )
             chains = self._analyze_session(session, statuses, assumptions)
             all_chains.extend(chains)
 

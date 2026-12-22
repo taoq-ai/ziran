@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
 from ziran.domain.entities.chain_flow import FlowObservation, FlowObservationError
 from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
@@ -28,7 +29,6 @@ if TYPE_CHECKING:
     from ziran.application.knowledge_graph.flows import Flow
     from ziran.domain.entities.calibration import CalibrationArtifact
     from ziran.domain.entities.capability import DangerousChain
-    from ziran.domain.entities.tool_inventory import ToolInventory
 
 
 logger = logging.getLogger(__name__)
@@ -622,6 +622,17 @@ class AttackKnowledgeGraph:
             state["guards"] = [
                 guard.model_dump(mode="json", exclude_none=True) for guard in self.guards
             ]
+        if self._tool_inventories:
+            # The records are a list of their own, so that a schema sits no deeper here than in
+            # its node (REPORT_NESTING). The graph does not read an inventory's MCP metadata.
+            state["tool_inventories"] = [
+                inv.model_dump(exclude={"records", "mcp"}) for inv in self._tool_inventories
+            ]
+            state["tool_records"] = [
+                {"inventory": i, "name": name, **record.model_dump()}
+                for i, inv in enumerate(self._tool_inventories)
+                for name, record in inv.records.items()
+            ]
         if self._context_sets:
             state["context_sets"] = [list(s) for s in self._context_sets]
         from ziran.application.knowledge_graph.flow_graph import export_flow
@@ -688,6 +699,18 @@ class AttackKnowledgeGraph:
         self._invalidate_cache()
         self.graph.clear()
         self._tool_summaries.clear()
+        records: dict[Any, dict[Any, Any]] = {}
+        for row in state.get("tool_records", []):
+            records.setdefault(row.get("inventory"), {})[row.get("name")] = row
+        inventories = []
+        for i, row in enumerate(state.get("tool_inventories", [])):
+            try:
+                inventories.append(
+                    ToolInventory.model_validate({"records": records.get(i, {}), **row})
+                )
+            except ValidationError:
+                self.warnings.append("A tool inventory of an unknown version was dropped")
+        self.tool_inventories = tuple(inventories)
         self.guards = tuple(Guard.model_validate(row) for row in state.get("guards", []))
         self._context_sets = tuple(tuple(s) for s in state.get("context_sets", []))
         observations = []

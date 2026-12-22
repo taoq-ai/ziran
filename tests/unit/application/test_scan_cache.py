@@ -135,6 +135,8 @@ class TestKeys:
             ("description", "changed"),
             ("parameters", {"q": "int"}),
             ("dangerous", True),
+            ("input_state", "unreadable"),
+            ("output_state", "unreadable"),
         ],
     )
     def test_every_capability_field_changes_key(self, field: str, value: Any) -> None:

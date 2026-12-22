@@ -49,7 +49,16 @@ logger = get_logger(__name__)
 DEFAULT_CACHE_DIR: Final = Path(".ziran") / "scan_cache"
 UNCACHEABLE_ENCODINGS: Final = frozenset({"word_shuffle"})
 _SAFE_ID: Final = re.compile(r"[A-Za-z0-9_.-]{1,128}")  # fullmatch; else never cached
-_CAPABILITY_FIELDS: Final = {"id", "name", "type", "description", "parameters", "dangerous"}
+_CAPABILITY_FIELDS: Final = {
+    "id",
+    "name",
+    "type",
+    "description",
+    "parameters",
+    "dangerous",
+    "input_state",
+    "output_state",
+}
 
 
 class CacheContext(BaseModel):

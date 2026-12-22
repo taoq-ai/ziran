@@ -186,9 +186,10 @@ def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
     schema, state = schema_state(_schema(tool))
     if state == "declared" and schema.get("type") == "object" and not schema.get("properties"):
         state = "closed_empty"
-    return ToolRecord.from_capability(capability, "adapter", "host").model_copy(
-        update={"output_route": route, "input_state": None if state == "declared" else state}
-    )
+    record = ToolRecord.from_capability(capability, "adapter", "host")
+    if state != "declared" and record.input_state is None:
+        record.input_state = state
+    return record.model_copy(update={"output_route": route})
 
 
 def _port(name: str, field: FieldInfo) -> str:

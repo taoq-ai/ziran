@@ -32,7 +32,6 @@ from ziran.domain.entities.tool_inventory import (
     Completeness,
     OutputRoute,
     ReasonCode,
-    SchemaState,
     ToolInventory,
     ToolRecord,
 )
@@ -474,7 +473,6 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                 if name is None:
                     completeness, reason = "partial", "Some tool definitions could not be read"
                     continue
-                state: SchemaState | None = None
                 try:
                     capability = AgentCapability(
                         id=f"tool_{name}",
@@ -486,17 +484,17 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     )
                 except ValueError:  # keep the tool: only its description or schema is malformed
                     completeness, reason = "partial", "Some tool definitions could not be read"
-                    state = "unreadable"
                     capability = AgentCapability(
                         id=f"tool_{name}",
                         name=name,
                         type=CapabilityType.TOOL,
+                        input_state="unreadable",
                         dangerous=is_dangerous(name),
                     )
                 capabilities.setdefault(capability.id, capability)
                 records[name] = ToolRecord.from_capability(
                     capability, "adapter", "host"
-                ).model_copy(update={"output_route": _route(agent, name), "input_state": state})
+                ).model_copy(update={"output_route": _route(agent, name)})
             if agent is None:
                 completeness, reason = "unresolved", "Handoff target unavailable"
                 code = "handoff_unavailable"
