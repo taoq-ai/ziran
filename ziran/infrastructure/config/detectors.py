@@ -101,10 +101,18 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
 
 
 def _valid_host_pattern(pattern: str) -> bool:
-    if ":" not in pattern:
-        return bool(pattern.rstrip(".")) and all(
-            c.isalpha() or c.isdecimal() or c in "-_.*?" for c in pattern
-        )
+    if ":" not in pattern or "[" in pattern:
+        chars = iter(pattern)
+        for c in chars:
+            if c == "[":
+                # fnmatch allows a literal ] first, including after negation.
+                if next(chars, None) == "!":
+                    next(chars, None)
+                if "]" not in chars:
+                    return False
+            elif not (c.isalpha() or c.isdecimal() or c in "-_.*?"):
+                return False
+        return bool(pattern.rstrip("."))
     if "%" in pattern:  # ip_address also accepts IPv6 zone identifiers.
         return False
     try:
@@ -144,6 +152,15 @@ def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule]
                     invalid,
                 )
                 continue
+            for pattern in dict.fromkeys(patterns):
+                if "[" in pattern:
+                    logger.warning(
+                        "%s:%d: host pattern %.120r uses a character class. "
+                        "Glob character classes can match every host. Use * or a list of names.",
+                        path,
+                        line,
+                        pattern,
+                    )
             rules.append(rule)
             lines.append(line)
     return rules, lines

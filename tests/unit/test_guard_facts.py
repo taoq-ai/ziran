@@ -595,12 +595,30 @@ def test_claude_host_deny_requires_matching_call_host(tmp_path: Path) -> None:
     project = tmp_path / ".claude"
     project.mkdir()
     (project / "settings.json").write_text(
-        '{"permissions":{"deny":["WebFetch(domain:[ef]vil.example)","Bash(git:*)"]}}'
+        '{"permissions":{"deny":["WebFetch(domain:evil.example)","Bash(git:*)"]}}'
     )
     facts = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
     assert denied(facts, "WebFetch", {"url": "https://evil.example"})
     assert not denied(facts, "WebFetch", {"url": "https://other.example"})
     assert denied(facts, "Bash", {"command": "git status"})
+
+
+def test_claude_host_class_matches_without_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    project = tmp_path / ".claude"
+    project.mkdir()
+    (project / "settings.json").write_text(
+        '{"permissions":{"deny":["WebFetch(domain:api[12].example.com)"]}}'
+    )
+    facts = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
+    assert denied(facts, "WebFetch", {"url": "https://api2.example.com"})
+    assert not denied(facts, "WebFetch", {"url": "https://api3.example.com"})
+    assert not caplog.messages
 
 
 def test_operator_guard_warning_includes_reason(
@@ -805,8 +823,10 @@ def test_an_agents_rule_reaches_only_its_own_sessions_and_audits(agent: str, app
         "",
         "   ",
         "a b",
-        "[!/]*",
-        "[a-z0-9]*",
+        "api[12]/path",
+        "api[12",
+        "api[12] name",
+        "api[12]:443",
         "fe80::1%eth0",
     ],
 )
@@ -882,3 +902,25 @@ def test_invalid_allowlist_preserves_evidenced_finding(tmp_path: Path) -> None:
     graph.add_tool("send_email")
     graph.add_guards(load_operator_guards(path))
     assert ToolChainAnalyzer(graph).analyze_tiers().evidenced
+
+
+@pytest.mark.parametrize("field", ["hosts", "except_hosts"])
+@pytest.mark.parametrize(
+    "pattern", ["api[12].example.com", "[!/]*", "[a-z0-9]*", "[ab][12].io", "api[]1].com"]
+)
+def test_operator_host_class_warns_and_stays(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, field: str, pattern: str
+) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        f"guards:\n  - kind: deny\n    tool: WebFetch\n    scope:\n      {field}: ['{pattern}']\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert getattr(guard.scope, field) == (pattern,)
+    (message,) = caplog.messages
+    assert f"{path}:2" in message
+    assert repr(pattern) in message
+    assert "character classes can match every host" in message
+    assert "* or a list of names" in message

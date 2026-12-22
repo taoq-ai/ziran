@@ -8,7 +8,8 @@ Check both host lists after parsing each operator rule in
 ## Technical context
 
 The Python 3.11+ CLI uses PyYAML and Pydantic. Use standard library IP
-parsing and a character check. Preserve the original pattern for matching.
+parsing and check characters outside fnmatch classes. Warn once per distinct
+class pattern in a valid rule. Preserve the original pattern for matching.
 
 ## Constitution check
 
