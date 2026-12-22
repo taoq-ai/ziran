@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import INFERRED_BELOW
+
+if TYPE_CHECKING:
+    from ziran.domain.entities.capability import DangerousChain
 
 pytestmark = pytest.mark.unit
 
 Rows = dict[str, tuple[str, list[str]]]
 
 
-def _rows(
-    agents: dict[str, list[str]], links: list[tuple[str, str, float | None]], *guards: Guard
-) -> Rows:
-    """``agent -> (tier, agents named)`` of the trifecta rows of a graph."""
+Links = list[tuple[str, str, float | None]]
+
+
+def _chains(agents: dict[str, list[str]], links: Links, *guards: Guard) -> list[DangerousChain]:
     graph = AttackKnowledgeGraph()
     for agent, tools in agents.items():
         graph.add_agent_node(agent, role="worker")
@@ -29,10 +35,15 @@ def _rows(
         graph.add_delegation_edge(source, target, "full_context", {"data_shared": ["x"], **extra})
     graph.add_guards(guards)
     result = ToolChainAnalyzer(graph).analyze_tiers()
+    chains = [*result.evidenced, *result.possible]
+    return [c for c in chains if c.vulnerability_type.startswith("lethal_trifecta")]
+
+
+def _rows(agents: dict[str, list[str]], links: Links, *guards: Guard) -> Rows:
+    """``agent -> (tier, agents named)`` of the trifecta rows of a graph."""
     return {
         c.evidence["agent"]: (c.tier, c.evidence.get("agents", []))
-        for c in [*result.evidenced, *result.possible]
-        if c.vulnerability_type.startswith("lethal_trifecta")
+        for c in _chains(agents, links, *guards)
     }
 
 
@@ -47,6 +58,13 @@ def test_the_weakest_needed_link_sets_the_tier(confidence: float | None, tier: s
     agents = {"reader": READER, "mid": [], "mailer": ["send_email"]}
     links = [("reader", "mid", confidence), ("mid", "mailer", 1.0)]
     assert _rows(agents, links) == {"reader": (tier, ["reader", "mailer"])}
+
+
+def test_the_fact_of_a_guess_holds_a_bounded_id() -> None:
+    reader = "r" * 5000
+    [chain] = _chains({reader: READER, "mailer": ["send_email"]}, [(reader, "mailer", 0.1)])
+    facts = [f for f in chain.evidence["facts"] if f["reason"] == "low_confidence_edge"]
+    assert [(f["kind"], f["subject"]) for f in facts] == [("handoff", safe_id(reader))]
 
 
 def test_a_certain_route_wins_over_a_guess() -> None:

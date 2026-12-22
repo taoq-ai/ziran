@@ -255,7 +255,7 @@ def _delegated(
                     ):
                         seen.add(b)
                         reach.append(b)
-            if seen & full or all(any(by_agent[a][leg] for a in reach) for leg in LEGS):
+            if all(any(by_agent[a][leg] for a in reach) for leg in LEGS):
                 break
         if seen & full:
             continue

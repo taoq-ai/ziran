@@ -385,8 +385,9 @@ async def test_capability_failure_still_imports_the_structure(
     ]
     # An adapter that publishes no inventory leaves none behind once it lists its tools.
     monkeypatch.setattr(Broken, "discover_capabilities", MockAgentAdapter.discover_capabilities)
+    scanner.graph.warnings.append("another warning")
     await scanner._discover_and_map_capabilities()
-    assert (scanner.graph.tool_inventories, scanner.graph.warnings) == ((), [])
+    assert (scanner.graph.tool_inventories, scanner.graph.warnings) == ((), ["another warning"])
 
 
 async def test_a_partial_inventory_names_the_later_failure_too(
