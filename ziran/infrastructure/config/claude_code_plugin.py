@@ -37,6 +37,7 @@ from pydantic import ValidationError
 from ziran.domain.entities.claude_code import (
     SESSION_AGENT,
     ClaudeCodeAgent,
+    ClaudeCodeAgentHook,
     ClaudeCodeHook,
     ClaudeCodeParseIssue,
     ClaudeCodePlugin,
@@ -117,6 +118,32 @@ def _deny_list(value: object) -> list[str] | None:
     return entries if all(_DENY_ENTRY.fullmatch(t) for t in entries) else None
 
 
+def _strings(value: object) -> list[str]:
+    """A name list in frontmatter; anything else is empty."""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [i.strip() for i in items if isinstance(i, str) and i.strip()]
+
+
+def agent_hooks(
+    events: object, file: str, line: int = 1, agent: str | None = None
+) -> list[ClaudeCodeAgentHook]:
+    """The ``type: agent`` hooks of an event map (spec 201). Malformed entries are skipped."""
+    return [
+        ClaudeCodeAgentHook(
+            event=event,
+            matcher=m if isinstance(m := group.get("matcher"), str) else "",
+            file=file,
+            line=line,
+            agent=agent,
+        )
+        for event, groups in (events.items() if isinstance(events, dict) else ())
+        for group in (groups if isinstance(groups, list) else ())
+        if isinstance(event, str) and isinstance(group, dict)
+        if isinstance(entries := group.get("hooks"), list)
+        and any(isinstance(h, dict) and h.get("type") == "agent" for h in entries)
+    ]
+
+
 def _real(path: Path) -> Path:
     return Path(os.path.realpath(path))  # never raises, even on symlink loops
 
@@ -175,9 +202,15 @@ class _Scanner:
         if value is None:
             return []
         if isinstance(value, dict) and key != "agents":
+            if key == "hooks":
+                self.scan.agent_hooks += agent_hooks(value, str(manifest))
             logger.debug("claude_code_inline_component_ignored", key=key)
             return []
         items = [value] if isinstance(value, str) else value
+        if key == "hooks" and isinstance(items, list):  # may mix paths and inline event maps
+            for inline in items:
+                self.scan.agent_hooks += agent_hooks(inline, str(manifest))
+            items = [i for i in items if not isinstance(i, dict)]
         if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
             self.issue(manifest, f"component path '{key}' must be a string or a list of strings")
             return []
@@ -253,6 +286,7 @@ class _Scanner:
                 key_lines["tools"] = key_lines["allowed-tools"]
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
+        fields["skills"] = _strings(data.get("skills"))
         deny = _deny_list(data.get("disallowedTools"))
         if deny is not None:
             fields["disallowed_tools"] = deny
@@ -289,6 +323,9 @@ class _Scanner:
             return
         self.names[agent.name] = agent
         self.scan.agents.append(agent)
+        self.scan.agent_hooks += agent_hooks(
+            data.get("hooks"), str(file), agent.line_of("hooks"), agent.name
+        )
 
     def skill_files(self, files: list[Path]) -> int:
         """Parse every ``SKILL.md`` in *files* that opens with ``---``; return how many."""
@@ -319,6 +356,10 @@ class _Scanner:
             fields["tools"] = _tool_list(data["allowed-tools"])
             if "allowed-tools" in key_lines:
                 key_lines["tools"] = key_lines["allowed-tools"]
+        fields["disallowed_tools"] = _deny_list(data.get("disallowed-tools"))
+        fields["fork"] = data.get("context") == "fork"
+        if (agent_type := data.get("agent")) is not None:  # "": a type that resolves to nothing
+            fields["agent_type"] = agent_type.strip() if isinstance(agent_type, str) else ""
         try:
             skill = ClaudeCodeSkill.model_validate(
                 fields
@@ -336,6 +377,7 @@ class _Scanner:
             return
         skill.bundled = self.bundled(folder, file)
         self.scan.skills.append(skill)
+        self.scan.agent_hooks += agent_hooks(data.get("hooks"), str(file), skill.line_of("hooks"))
 
     def bundled(self, folder: Path, skill_md: Path) -> list[ClaudeCodeSkillFile]:
         """Every file under *folder* but *skill_md*: symlinked folders not followed, bounded."""
@@ -413,6 +455,7 @@ class _Scanner:
         if not isinstance(events, dict):
             self.issue(file, "expected a 'hooks' object")
             return
+        self.scan.agent_hooks += agent_hooks(events, str(file))
         for event, groups in events.items():
             for group in groups if isinstance(groups, list) else [None]:
                 entries = group.get("hooks") if isinstance(group, dict) else None

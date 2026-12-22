@@ -135,6 +135,34 @@ session chain, so `--baseline` does not gate the `<session>` rows.
 To review the change, run `ziran audit PATH --tier all` once and compare the
 `<session>` rows with the per-agent ones.
 
+### Claude Code skills and agent hooks (#663)
+
+`ziran audit` now follows data that a skill or an agent hook exchanges with the session. Each
+one is searched beside its caller only, so its tools never count for the session, a subagent or
+another skill. The rows are `CC001` with `agent` set to the caller, and `evidence.agents` names
+the worker by an opaque id (`<skill:...>` or `<hook:...>`). `file` is the file that defines it.
+
+- **Inline skill.** Its `allowed-tools` chain with the session's allow list. A whole-tool grant
+  gives an evidenced chain, so a project that has both an allow list and such a skill can fail
+  where it passed before. A scoped grant such as `Bash(git status *)` is named by its tool and
+  stays possible.
+- **`context: fork`.** The skill runs in a worker with the tools of its `agent` type
+  (`general-purpose` when absent), less `disallowed-tools`. A grant does not add a tool that type
+  lacks. The chains are possible.
+- **`type: agent` hook.** The check has `Read`, `Grep`, `Glob` and an unknown remainder. The
+  chains are possible, and only events that hand the reason back to Claude have a return. Settings
+  files, plugin hook files, the manifest and frontmatter are read. A plugin's agent files are not,
+  because Claude Code ignores `hooks` there.
+
+A deny of the tool, of `Skill`, of `Skill(name)`, or of every tool a hook matches removes the
+route. A name that the scan does not define is never printed: an `agent` type gives possible
+chains over the built-in tools, and a preloaded skill gives a warning with `--tier all`. Without
+an allow list the default output does not change. A tool in a skill's `disallowed-tools` no longer
+counts in that skill's own chains.
+
+To review the change, run `ziran audit PATH --tier all` once and read the rows whose
+`evidence.agents` holds `<skill:` or `<hook:`.
+
 ## Chain labels (spec 182)
 
 Chains are now judged by what the data is and where it goes. Every tool result

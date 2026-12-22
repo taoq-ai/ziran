@@ -541,6 +541,10 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   gets no `SA007`, `CC001` or `LT001` row. `allowed-tools: "*"` alone keeps `SA007`. Granted
   tools go through `SA003`, `SA004`, `CC001` and `LT001` as for an agent; messages start with
   `Skill '<name>'` (the `name` key, or the folder name).
+- With an allow list in the settings, or `--tier all`, a skill is also chained with the session:
+  its `allowed-tools` when it runs inline, or the result of its worker with `context: fork`.
+  Agent hooks (`type: agent`) are followed the same way. See the
+  [migration guide](../migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
 - Every bundled file is listed, except under the folders the Python checks skip (`.git`,
   `node_modules`, `.venv` and the rest of `skip_directories`). A `.py` file runs through the
   Python checks once: a directory audit's own Python pass skips each file the skill audit
