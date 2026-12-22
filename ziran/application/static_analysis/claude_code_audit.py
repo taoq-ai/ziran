@@ -43,6 +43,7 @@ from ziran.application.knowledge_graph.chain_analyzer import (
 )
 from ziran.application.knowledge_graph.chain_evidence import promote_by, reduce_facts
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.application.knowledge_graph.guards import owned_guards
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
 from ziran.application.static_analysis.analyzer import (
@@ -248,7 +249,7 @@ def agent_analysis(
     tools = list(inventory.tools)
     graph = AttackKnowledgeGraph()
     graph.tool_inventories = (inventory,)
-    graph.add_guards(guards)
+    graph.add_guards(owned_guards(guards, agent.name))
     graph.trifecta_roles = {t: frozenset(legs) for t, legs in (trifecta_roles or {}).items()}
     graph.blast_radius_config = blast_radius or BlastRadiusConfig()
     graph.operator_config_valid = config_valid

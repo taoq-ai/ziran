@@ -98,7 +98,7 @@ _DESTINATION_REASONS = frozenset(
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping
     from pathlib import Path
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -350,9 +350,10 @@ class ToolChainAnalyzer:
         chains.extend(self._find_flow_chains(view, search, pairs, placed, flow))
         if include_cycles:
             chains.extend(self._find_chain_cycles(tool_nodes, pattern_cache, flow, placed))
-        chains.extend(self._find_unrestricted_execution(tool_nodes, scopes))
+        chains.extend(self._find_unrestricted_execution(tool_nodes))
         if blocked:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
+        chains = [bound for c in chains for bound in self._bind_owners(c, scopes)]
 
         # A flat graph can reuse the same frozen operation fact in thousands of pairs.
         # Keep the cache local so tool names do not outlive this analysis.
@@ -415,6 +416,46 @@ class ToolChainAnalyzer:
             status=dict(self.graph.chain_analysis),
             assumptions=list(self.graph.chain_assumptions),
         )
+
+    def _bind_owners(
+        self, chain: DangerousChain, scopes: dict[str | None, dict[str, Proofs]]
+    ) -> list[DangerousChain]:
+        """One row per owner pair when a guard of one agent reads a tool of *chain*.
+
+        A row found over graph edges names tools, which several agents can hold. A flow row
+        carries its bindings already, and no other row needs them without such a guard.
+        """
+        opened = chain.evidence.pop("_pairs", None)
+        guards = [g for g in self.graph.guards if g.agent is not None]
+        if not guards or "_guard_owners" in chain.evidence:
+            return [chain]
+        path = chain.graph_path
+        # a hand-off's rule belongs to its caller, the node before the agent it enters
+        callers = dict(zip(path, [path[-1], *path], strict=False))
+        holders: dict[str, list[str | None]] = {}
+        for n in dict.fromkeys([*chain.tools, *path]):
+            held = [o for o, tools in scopes.items() if n in tools]
+            holders[n] = [o for o in held if o in path] or held or [callers.get(n)]
+        if not any(g.agent in holders[n] and guard_matches(g, n) for g in guards for n in holders):
+            return [chain]
+        src, tgt = chain.evidence.get("_operations", (chain.tools[0], chain.tools[-1]))
+        if opened is not None:
+            pairs = [(a or None, b or None) for a, b in opened]
+        else:
+            pairs = list(itertools.product(holders[src], holders[tgt]))
+            pairs = [(a, b) for a, b in pairs if a == b] or pairs
+        rows = []
+        pairs = list(dict.fromkeys(pairs))
+        for pair in pairs:
+            owners = {
+                n: next((o for o in pair if o in held), held[0]) for n, held in holders.items()
+            }
+            owners.update(zip((src, tgt), pair, strict=True))
+            evidence = chain.evidence | {"_guard_owners": owners}
+            if len(pairs) > 1 or pair[0] != pair[1]:  # as _scope_chains does
+                evidence["scope"] = scope_of(pair[0] or "", pair[1] or "")
+            rows.append(chain.model_copy(update={"evidence": evidence}))
+        return rows
 
     def _pattern_facts(
         self,
@@ -1257,7 +1298,10 @@ class ToolChainAnalyzer:
                     continue
 
                 pattern_info = self._match_pattern(src, tgt, pattern_cache)
-                if pattern_info is None or self._judged_safe(src, tgt, pattern_info, flow, placed):
+                if pattern_info is None:
+                    continue
+                pairs = self._open_pairs(src, tgt, pattern_info, flow, placed)
+                if pairs is not None and (first := next(pairs, None)) is None:
                     continue
                 chains.append(
                     DangerousChain(
@@ -1274,6 +1318,7 @@ class ToolChainAnalyzer:
                         evidence={
                             "cycle": cycle,
                             "_operations": (src, tgt),
+                            "_pairs": None if pairs is None else itertools.chain([first], pairs),
                             "cycle_length": len(cycle),
                         },
                     )
@@ -1281,33 +1326,33 @@ class ToolChainAnalyzer:
 
         return chains
 
-    def _judged_safe(
+    def _open_pairs(
         self,
         src: str,
         tgt: str,
         info: ChainPatternInfo,
         flow: PolicySearch | None,
         placed: Mapping[str, list[Node]] | None,
-    ) -> bool:
-        """Whether every binding pair of a cycle's pattern edge lacks transport, or its row's
-        policy was judged safe on it."""
+    ) -> Iterator[tuple[str, str]] | None:
+        """Owners of the binding pairs of a cycle's pattern edge that have transport and whose
+        row's policy is not judged safe; None when the policy search does not judge the edge."""
         if flow is None or not placed or src not in placed or tgt not in placed:
-            return False
+            return None
         policy = info.get("policy")
-        pairs = [(a, b) for a in placed[src] for b in placed[tgt]]
-        if policy is None or (policy == "disclosure" and any(self._public(a) for a, _ in pairs)):
-            return False
-        return not any(flow.endpoint(policy, a, b) for a, b in pairs)
+        if policy is None or (policy == "disclosure" and any(map(self._public, placed[src]))):
+            return None
+        return (
+            (a[1], b[1]) for a in placed[src] for b in placed[tgt] if flow.endpoint(policy, a, b)
+        )
 
     # ── Single-tool findings ───────────────────────────────────────
 
+    @staticmethod
     def _find_unrestricted_execution(
-        self,
         tool_nodes: list[tuple[str, dict[str, Any]]],
-        scopes: dict[str | None, dict[str, Proofs]],
     ) -> list[DangerousChain]:
         """Flag unscoped shell tools (bare ``Bash`` / ``Bash(*)``) on their own."""
-        chains = [
+        return [
             DangerousChain(
                 tools=[tid],
                 risk_level="high",
@@ -1326,23 +1371,6 @@ class ToolChainAnalyzer:
             for tid, _ in tool_nodes
             if tid in UNRESTRICTED_EXEC_TOOLS
         ]
-
-        scoped = []
-        for chain in chains:
-            tool = chain.tools[0]
-            holders = [owner for owner, tools in scopes.items() if tool in tools]
-            if not any(
-                g.agent is not None and g.agent in holders and guard_matches(g, tool)
-                for g in self.graph.guards
-            ):
-                scoped.append(chain)
-                continue
-            for owner in holders:
-                evidence: dict[str, Any] = {"_guard_owners": {tool: owner}}
-                if len(holders) > 1:
-                    evidence["scope"] = scope_of(owner or "", owner or "")
-                scoped.append(chain.model_copy(update={"evidence": evidence}))
-        return scoped
 
     # ── Typed chains (spec 066) ────────────────────────────────────
 

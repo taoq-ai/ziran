@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 
 from ziran.application.agent_scanner.structure_import import import_structure
@@ -14,7 +16,7 @@ from ziran.application.knowledge_graph.flow_graph import (
     hop_key,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
-from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import (
     INFERRED_BELOW,
@@ -619,3 +621,98 @@ def test_wildcard_fixed_recipient_stays_with_its_owner():
     result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
     [row] = [c for c in result.evidenced if c.vulnerability_type == "data_exfiltration"]
     assert row.tools == [READ, SEND]
+
+
+def fixed(owner: str, tool: str = SEND) -> Guard:
+    return Guard(kind="fixed_argument", tool=tool, port="to", agent=owner, source="adapter")
+
+
+def cyclic(graph: AttackKnowledgeGraph) -> AttackKnowledgeGraph:
+    for source, target in ((READ, SEND), (SEND, READ)):
+        graph.add_edge(source, target, EdgeType.CAN_CHAIN_TO)
+    return graph
+
+
+def sends(graph: AttackKnowledgeGraph) -> dict[tuple[str, str], DangerousChain]:
+    """Every data_exfiltration row by (scope, tier)."""
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+    rows = [c for c in found.evidenced + found.possible if c.tools == [READ, SEND]]
+    return {
+        (c.evidence.get("scope", ""), c.tier): c
+        for c in rows
+        if c.vulnerability_type == "data_exfiltration"
+    }
+
+
+def test_a_cycle_keeps_the_guard_of_its_owner():
+    graph = cyclic(agents({"a": [READ, SEND]}))
+    assert set(sends(graph)) == {("", "evidenced")}
+    graph.add_guards([fixed("other")])
+    assert set(sends(graph)) == {("", "evidenced")}
+    graph.add_guards([fixed("a")])
+    [row] = sends(graph).values()
+    assert row.tier == "possible"
+    assert [g["agent"] for g in row.evidence["guards"]] == ["a"]
+
+
+def test_a_cycle_of_a_shared_pair_is_read_per_owner():
+    graph = cyclic(agents({"a": [READ, SEND], "b": [READ, SEND]}))
+    graph.add_guards([fixed("a")])
+    rows = sends(graph)
+    assert set(rows) == {("a|a", "possible"), ("b|b", "evidenced")}
+    assert not rows["b|b", "evidenced"].evidence.get("guards")
+
+
+def test_a_cycle_over_a_handoff_uses_the_sink_owner():
+    # a holds both tools too: the pair a to b must read b's rule at the sink, not a's
+    graph = cyclic(agents({"a": [READ, SEND], "b": [SEND]}, [edge("a", "b")]))
+    graph.add_guards([fixed("b")])
+    assert set(sends(graph)) == {("a|a", "evidenced"), ("a|b", "possible")}
+
+
+def test_a_cycle_drops_the_owner_whose_schema_is_safe():
+    graph = cyclic(agents({"a": [READ, SEND], "b": [READ, SEND]}))
+    safe = {"properties": {"to": {"enum": ["office"]}}}
+    record = ToolRecord(source="adapter", authority="host", input_schema=safe)
+    graph.tool_inventories = (ToolInventory.from_records("a", {SEND: record}, "complete", "x"),)
+    graph.add_guards([Guard(kind="human_approval", tool=SEND, agent="a", source="adapter")])
+    [row] = sends(graph).values()  # only b's pair is open, so no scope is needed to name it
+    assert row.tier == "evidenced" and not row.evidence.get("guards")
+
+
+@pytest.mark.parametrize("steps", [[], ["a", "b"]])
+def test_a_chain_over_graph_edges_keeps_its_owners_guard(steps):
+    """The source is in no context, so the pair is found over edges and names no binding."""
+    graph = agents({"a": ["other"], "b": [SEND], "c": [SEND]}, [edge("a", "b")])
+    source = "loose_read_file"
+    graph.add_tool(source)
+    path = [source, *steps, SEND]
+    for x, y in pairwise(path):
+        graph.add_edge(x, y, EdgeType.CAN_CHAIN_TO)
+    handoff = Guard(kind="human_approval", tool="b", agent="a", source="adapter")
+    graph.add_guards([fixed("c"), handoff])
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: (c.tier, [g["agent"] for g in c.evidence.get("guards", [])])
+        for c in found.evidenced + found.possible
+        if c.tools == [source, SEND] and c.graph_path == path
+    }
+    if steps:  # the path enters b, so only b's binding sends, after a's approved hand-off
+        assert rows == {"|b": ("evidenced", ["a"])}
+    else:
+        assert rows == {"|b": ("evidenced", []), "|c": ("possible", ["c"])}
+
+
+def test_a_code_tools_support_carries_its_owners_guard():
+    code, support = "python_repl", "WebFetch"
+    graph = agents({"a": [READ, code, support], "b": [READ, code, support]})
+    graph.add_guards([Guard(kind="human_approval", tool=support, agent="a", source="operator")])
+    found = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: c
+        for c in found.evidenced + found.possible
+        if c.tools == [READ, code] and c.vulnerability_type == "typed_data_exfiltration"
+    }
+    assert {c.evidence["facts"][1]["supported_by"] for c in rows.values()} == {support}
+    assert [g["tool"] for g in rows["a|a"].evidence["guards"]] == [support]
+    assert not rows["b|b"].evidence.get("guards")

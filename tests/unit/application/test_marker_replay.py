@@ -142,6 +142,18 @@ class TestBinding:
         out = _one(unknown)
         assert (out.status, out.reason) == ("not_replayable", "no_argument_binding")
 
+    @pytest.mark.parametrize("flow", [True, False])
+    def test_a_source_rule_is_read_with_the_source_owner(self, flow: bool) -> None:
+        for owner, status in (("a", "blocked"), ("b", "not_replayable")):
+            guards = [_guard("deny", tool="read_file", agent=owner)]
+            chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=guards, owner="b")
+            chain["evidence"]["scope"] = "a|b"
+            if flow:
+                chain["evidence"]["flow"][0]["owner"] = "a"
+            else:
+                del chain["evidence"]["flow"]
+            assert _one(chain).status == status
+
     def test_hop_keys_are_copied_not_parsed(self) -> None:
         chain = _chain("read_file", "http_request", ports=HTTP_PORTS)
         chain["evidence"]["flow"][0]["key"] = "!!weird//%%key"
