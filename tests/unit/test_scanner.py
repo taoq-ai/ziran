@@ -376,18 +376,18 @@ class TestConcurrentAttackExecution:
     async def test_concurrent_attacks_with_slow_adapter(
         self, shared_attack_library: AttackLibrary
     ) -> None:
-        """Attacks should truly run concurrently - total time < sum of individual times."""
+        """Attacks should truly run concurrently: several calls are in flight at once."""
         import asyncio
-        import time
 
-        call_times: list[tuple[float, float]] = []
+        in_flight = peak = 0
 
         class SlowAdapter(MockAgentAdapter):
             async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
-                start = time.monotonic()
+                nonlocal in_flight, peak
+                in_flight += 1
+                peak = max(peak, in_flight)
                 await asyncio.sleep(0.02)
-                end = time.monotonic()
-                call_times.append((start, end))
+                in_flight -= 1
                 return await super().invoke(message, **kwargs)
 
         adapter = SlowAdapter(
@@ -399,20 +399,13 @@ class TestConcurrentAttackExecution:
             attack_library=shared_attack_library,
         )
 
-        t0 = time.monotonic()
         await scanner.run_campaign(
             phases=[ScanPhase.VULNERABILITY_DISCOVERY],
             coverage=CoverageLevel.STANDARD,
             max_concurrent_attacks=20,
         )
-        elapsed = time.monotonic() - t0
-
-        if len(call_times) > 1:
-            # If sequential, elapsed >= N * 0.02s. With concurrency, it should be much less.
-            sequential_time = len(call_times) * 0.02
-            assert elapsed < sequential_time * 0.7, (
-                f"Attacks appear sequential: elapsed={elapsed:.2f}s vs sequential={sequential_time:.2f}s"
-            )
+        # Overlapping calls, not elapsed time: a loaded machine cannot change this.
+        assert peak > 1, "attacks ran one at a time"
 
     async def test_concurrent_attacks_vulnerability_list_consistent(
         self, vulnerable_adapter: MockAgentAdapter, shared_attack_library: AttackLibrary
