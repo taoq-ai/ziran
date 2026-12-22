@@ -517,14 +517,8 @@ class ToolChainAnalyzer:
         and not patterns x pairs: a co-resident set of n tools has n^2 pairs (spec 086).
         """
         tool_ids = [tid for tid, _ in tool_nodes]
-        # A collision changes the graph key, not the operation declared by the adapter.
-        names = {}
-        for tid, node in tool_nodes:
-            data = node.get("data")
-            declared = data.get("declared_id") if isinstance(data, dict) else None
-            names[tid] = canonical_tool_name(declared if isinstance(declared, str) else tid)
-        tool_lower = {tid: name.lower() for tid, name in names.items()}
-        tool_kw = {tid: self._to_keywords(name) for tid, name in names.items()}
+        tool_lower = {tid: canonical_tool_name(tid).lower() for tid in tool_ids}
+        tool_kw = {tid: self._to_keywords(canonical_tool_name(tid)) for tid in tool_ids}
 
         # Several catalogue entries use the same operation on either side.
         @cache

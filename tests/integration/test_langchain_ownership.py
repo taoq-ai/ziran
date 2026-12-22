@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from glob import escape
 from typing import Any
 
 import pytest
 
 pytest.importorskip("langchain_classic")
 from langchain_core.runnables import RunnableParallel, RunnableSequence
-from langchain_core.tools import BaseTool, Tool, tool
+from langchain_core.tools import BaseTool, StructuredTool, Tool, tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
@@ -38,7 +39,7 @@ def mount(*tools: Any) -> Any:
 
 async def test_parallel_graphs_keep_local_state_and_reserve_literal_ids() -> None:
     left = mount(tool(read_file), tool(forbidden))
-    right = mount(tool(forbidden), tool(http_request), tool("0")(forbidden))
+    right = mount(tool(forbidden), tool(http_request), tool("0|forbidden")(forbidden))
     adapter = LangChainAdapter(RunnableParallel(left=left, right=right))
     graph, found = await analyse(adapter)
     assert not exfil(found.possible + found.evidenced)
@@ -48,7 +49,7 @@ async def test_parallel_graphs_keep_local_state_and_reserve_literal_ids() -> Non
     assert not set(a.writers).intersection(b.readers)
     assert set(a.writers + b.writers) == {c.id for c in await adapter.discover_capabilities()}
     assert len(set(a.writers + b.writers)) == 5
-    assert "tool_0" in b.writers
+    assert "tool_0|forbidden" in b.writers and "tool_0|forbidden~" in a.writers
     assert {inv.agent for inv in graph.tool_inventories} == {x.owner for x in bindings(graph)}
 
 
@@ -68,6 +69,61 @@ def send_email(body: str, to: str) -> str:
     raise AssertionError
 
 
+def confirmed(name: str) -> Any:
+    class Confirmed(StructuredTool):
+        requires_confirmation: bool = True
+
+    return Confirmed.from_function(send_email, name=name)
+
+
+async def test_a_node_named_langgraph_takes_only_its_own_inventory() -> None:
+    builder = StateGraph(MessagesState)
+    for name, held in (
+        ("langgraph", [tool(forbidden)]),
+        ("right", [tool(return_direct=True)(read_file), tool(http_request)]),
+    ):
+        builder.add_node(name, ToolNode(held, messages_key=name))
+        builder.add_edge(START, name)
+    graph, found = await analyse(LangChainAdapter(builder.compile()))
+    assert not exfil(found.evidenced)
+    routes = {b.name: b.record.output_route for b in bindings(graph) if b.record}
+    assert routes == {"forbidden": "model", "read_file": "caller", "http_request": "model"}
+
+
+async def test_a_compiled_tool_returns_from_its_terminal_node() -> None:
+    host = executor("host", Tool("ask", mount(tool(read_file)).invoke, "ask"), tool(http_request))
+    _, found = await analyse(LangChainAdapter(host))
+    assert exfil(found.evidenced + found.possible)
+
+
+async def test_the_last_tool_of_a_repeated_name_is_the_one_linked() -> None:
+    left, right = executor("left", tool(read_file)), executor("right", tool(forbidden))
+    host = executor(
+        "host",
+        Tool("ask", left.invoke, "ask"),
+        Tool("ask", right.invoke, "ask"),
+        tool(http_request),
+    )
+    adapter = LangChainAdapter(host)
+    _, found = await analyse(adapter)
+    assert not exfil(found.evidenced + found.possible)
+    topology = await adapter.discover_structure()
+    assert topology is not None
+    assert links(topology) == [("host", "right", "tool_call", "ask")]
+    names = [c.name for c in await adapter.discover_capabilities()]
+    assert names == ["ask", "http_request", "forbidden"]
+
+
+async def test_an_injected_second_definition_is_not_controllable() -> None:
+    """The peer that holds both tools comes second, so its send_email takes a mount id."""
+    left = executor("left", tool(send_email))
+    right = executor("right", tool(read_file), tool("send_email")(send_injected))
+    graph, found = await analyse(LangChainAdapter(RunnableParallel(left=left, right=right)))
+    assert not exfil(found.evidenced) and exfil(found.possible)
+    [guard] = graph.guards
+    assert (guard.agent, guard.tool) == ("langchain:1", "tool_1|send_email")
+
+
 @pytest.mark.parametrize("name", ["send_email", "send_*", "send_[x]"])
 async def test_injected_argument_is_literal_and_local(name: str) -> None:
     left = executor("left", tool(name)(send_injected))
@@ -76,13 +132,66 @@ async def test_injected_argument_is_literal_and_local(name: str) -> None:
     assert exfil(found.evidenced)
     [guard] = graph.guards
     [fixed] = [b for b in bindings(graph) if b.guards]
-    assert (guard.agent, guard.tool) == (fixed.owner, fixed.node_id)
+    assert (guard.agent, guard.tool) == (fixed.owner, escape(fixed.node_id or ""))
     assert fixed.name == name
 
 
-async def test_literal_guard_does_not_match_another_tool_on_same_owner() -> None:
-    host = executor("host", tool("send_*")(send_injected), tool(send_email))
-    graph, _ = await analyse(LangChainAdapter(host))
+@pytest.mark.parametrize("control", ["argument", "approval"])
+@pytest.mark.parametrize("nested", [False, True])
+async def test_literal_guard_does_not_match_another_tool_on_same_owner(
+    nested: bool, control: str
+) -> None:
+    held = tool("send_*")(send_injected) if control == "argument" else confirmed("send_*")
+    host = executor("host", held, tool(send_email))
+    root = RunnableParallel(a=host, b=executor("peer")) if nested else host
+    graph, _ = await analyse(LangChainAdapter(root))
+    assert [b.name for b in bindings(graph) if b.guards] == ["send_*"]
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("name", ["send_email", "send_*"])
+async def test_an_approval_stays_with_its_peer(name: str, compiled: bool) -> None:
+    held = confirmed(name)
+    left = mount(held) if compiled else executor("left", held)
+    right = executor("right", tool(read_file), tool(send_email))
+    graph, _ = await analyse(LangChainAdapter(RunnableParallel(left=left, right=right)))
+    [guard] = [g for g in graph.guards if g.kind == "ask"]
+    [asked] = [b for b in bindings(graph) if guard in b.guards]
+    assert (guard.agent, asked.name) == (asked.owner, name)
+    assert not any(b.guards for b in bindings(graph) if b.owner == "langchain:1")
+
+
+async def test_a_flat_approval_is_reported_as_before() -> None:
+    adapter = LangChainAdapter(executor("host", confirmed("send_email")))
+    [capability] = await adapter.discover_capabilities()
+    assert capability.requires_permission
+    assert adapter.discover_guards() == []
+
+
+async def test_an_inner_interrupt_leaves_the_outer_tool_unguarded() -> None:
+    inner = StateGraph(MessagesState)
+    inner.add_node("inner", ToolNode([tool(read_file)]))
+    inner.add_edge(START, "inner")
+    outer = StateGraph(MessagesState)
+    outer.add_node("child", inner.compile(interrupt_before=["inner"]))
+    outer.add_node("outer", ToolNode([tool(read_file)]))
+    outer.add_edge(START, "child")
+    outer.add_edge(START, "outer")
+    graph, _ = await analyse(LangChainAdapter(outer.compile()))
+    guarded = {b.owner: bool(b.guards) for b in bindings(graph)}
+    assert guarded == {"langgraph:child|inner": True, "langgraph:outer": False}
+
+
+async def test_an_interrupt_on_a_glob_named_root_tool_is_literal() -> None:
+    inner = StateGraph(MessagesState)
+    inner.add_node("inner", ToolNode([tool(send_email)]))
+    inner.add_edge(START, "inner")
+    outer = StateGraph(MessagesState)
+    outer.add_node("child", inner.compile())
+    outer.add_node("outer", ToolNode([tool("send_*")(send_email)]))
+    outer.add_edge(START, "child")
+    outer.add_edge(START, "outer")
+    graph, _ = await analyse(LangChainAdapter(outer.compile(interrupt_before=["outer"])))
     assert [b.name for b in bindings(graph) if b.guards] == ["send_*"]
 
 
@@ -92,10 +201,11 @@ async def test_interrupts_reference_only_their_own_mount() -> None:
     topology = await adapter.discover_structure()
     assert topology is not None
     guards = adapter.discover_guards()
-    assert {(g.agent, g.tool) for g in guards} == {
-        (node.id, target) for node in topology.agents for target in node.capabilities or [node.id]
-    }
-    assert len(guards) == 4
+    assert sorted((str(g.agent), g.tool) for g in guards) == sorted(
+        pair
+        for node in topology.agents
+        for pair in [(node.id, t) for t in node.capabilities] or [("None", node.id)]
+    )
 
 
 async def test_compiled_entry_interrupt_and_reused_graph() -> None:
@@ -114,17 +224,16 @@ async def test_only_terminal_step_returns_to_host(last: bool) -> None:
     a = executor("a", tool(forbidden if last else read_file))
     b = executor("b", tool(read_file if last else forbidden))
     host = executor("host", (a | b).as_tool(name="go", arg_types={"q": str}), tool(http_request))
-    adapter = LangChainAdapter(host)
-    graph, found = await analyse(adapter)
-    assert bool(exfil(found.evidenced)) == last
-    topology = await adapter.discover_structure()
-    assert topology is not None
-    ids = {node.name: node.id for node in topology.agents}
-    assert [
-        (source, target)
-        for source, target, rel in graph.flow_view().edges(data="rel")
-        if rel == "return"
-    ] == [(("ctx", ids["b"]), ("ctx", ids["host"]))]
+    graph, found = await analyse(LangChainAdapter(host))
+    names = {node: data.get("name") for node, data in graph.graph.nodes(data=True)}
+    steps = [(u[1], v[1]) for u, v in graph.flow_view().edges() if u[0] == v[0] == "ctx"]
+    assert sorted((names[u], names[v]) for u, v in steps) == [
+        ("a", "b"),
+        ("b", "host"),
+        ("host", "a"),
+    ]
+    # What a hands to b can come back through b, as with an agent that an agent calls.
+    assert exfil(found.evidenced)
 
 
 async def test_bound_metadata_method_never_imports_worker() -> None:
@@ -243,25 +352,6 @@ async def test_direct_pipeline_does_not_return_to_caller_model() -> None:
         ("a", "b", "task_only", None),
         ("host", "a", "task_only", "go"),
     ]
-
-
-async def test_compiled_entry_with_duplicate_tools_keeps_distinct_channels() -> None:
-    builder = StateGraph(MessagesState)
-    for name in ("left", "right"):
-        builder.add_node(name, ToolNode([tool(forbidden)], messages_key=name))
-        builder.add_edge(START, name)
-        builder.add_edge(name, END)
-    adapter = LangChainAdapter(builder.compile(interrupt_before=["left"]))
-    topology = await adapter.discover_structure()
-    assert topology is not None
-    left, right = topology.agents
-    assert left.capabilities != right.capabilities
-    assert {c.id for c in await adapter.discover_capabilities()} == {
-        *left.capabilities,
-        *right.capabilities,
-    }
-    [guard] = adapter.discover_guards()
-    assert (guard.agent, guard.tool) == (left.id, left.capabilities[0])
 
 
 async def test_unrecognized_schema_cannot_supply_a_dynamic_renderer() -> None:

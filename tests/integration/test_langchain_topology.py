@@ -29,7 +29,7 @@ def executor(name: str, *tools: Any) -> AgentExecutor:
 
 
 def links(topology: MultiAgentTopology) -> list[tuple[str, str, str, str | None]]:
-    names = {node.id: node.name for node in topology.agents}
+    names = {node.id: node.name.rpartition("|")[2] for node in topology.agents}
     return [
         (names[e.source_id], names[e.target_id], e.delegation.value, e.via_tool)
         for e in topology.edges
@@ -54,6 +54,43 @@ async def test_executor_tool(kind: str) -> None:
     assert topology.entry_point_id == topology.agents[0].id
     assert [a.capabilities for a in topology.agents] == [["tool_ask"], ["tool_forbidden"]]
     assert [c.id for c in await adapter.discover_capabilities()] == ["tool_ask", "tool_forbidden"]
+
+
+async def test_executor_tool_after_a_scan_wrapped_it() -> None:
+    worker = executor("worker", tool(forbidden))
+    later = Tool(name="later", description="later", func=None, coroutine=worker.ainvoke)
+    adapter = LangChainAdapter(executor("host", Tool("ask", worker.invoke, "ask"), later))
+    adapter.intercept_tools("record")
+    topology = await adapter.discover_structure()
+    assert topology is not None
+    assert links(topology) == [
+        ("host", "worker", "tool_call", "ask"),
+        ("host", "worker", "tool_call", "later"),
+    ]
+
+
+async def test_executor_tool_that_calls_its_own_executor() -> None:
+    host = executor("host")
+    host.tools = [Tool("again", host.invoke, "again")]
+    topology = await LangChainAdapter(host).discover_structure()
+    assert topology is not None
+    assert links(topology) == [("host", "host", "tool_call", "again")]
+
+
+async def test_other_runnable_keeps_its_tools() -> None:
+    class Custom(RunnableLambda):
+        tools = property(lambda self: [tool(forbidden)])
+
+    adapter = LangChainAdapter(Custom(forbidden))
+    assert await adapter.discover_structure() is None
+    assert [c.id for c in await adapter.discover_capabilities()] == ["tool_forbidden"]
+
+
+async def test_a_prompt_before_the_agent_changes_no_id() -> None:
+    agent = RunnableLambda(forbidden) | executor("host", tool(forbidden))
+    adapter = LangChainAdapter(agent)
+    assert await adapter.discover_structure() is None
+    assert [c.id for c in await adapter.discover_capabilities()] == ["tool_forbidden"]
 
 
 async def test_direct_and_recursive_tools() -> None:
@@ -144,12 +181,19 @@ async def test_compiled_tools_keep_separate_nodes_and_state() -> None:
     assert [a.name for a in topology.agents if a.is_entry_point] == ["host"]
     assert len({ch.name for ch in topology.state_channels}) == 2
     assert sorted(links(topology)) == [
-        ("host", "worker", "tool_call", "one"),
-        ("host", "worker", "tool_call", "two"),
+        ("host", "worker", "task_only", "one"),
+        ("host", "worker", "task_only", "two"),
+        ("tools", "host", "task_only", "one"),
+        ("tools", "host", "task_only", "two"),
         ("worker", "tools", "full_context", None),
         ("worker", "tools", "full_context", None),
     ]
-    assert "tool_forbidden" in {c.id for c in await adapter.discover_capabilities()}
+    assert {c.id for c in await adapter.discover_capabilities()} == {
+        "tool_one",
+        "tool_two",
+        "tool_1|forbidden",
+        "tool_2|forbidden",
+    }
 
 
 async def test_bound_pipeline_and_parallel_join() -> None:
@@ -254,7 +298,8 @@ async def test_shared_compiled_graph_has_no_dangling_edges() -> None:
         ("tools", "worker"),
         ("tools", "end"),
     }
-    assert topology.get_entry_point().name == "worker"
+    entry = topology.get_entry_point()
+    assert entry is not None and entry.name.endswith("|worker")
 
 
 async def test_compiled_entry_does_not_require_classic(monkeypatch: pytest.MonkeyPatch) -> None:

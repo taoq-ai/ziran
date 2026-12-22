@@ -342,6 +342,21 @@ class TestMountedSubgraphs:
         assert "langgraph:reader|tools" in found[0].graph_path
         assert "langgraph:sender|tools" in found[0].graph_path
 
+    async def test_one_child_mounted_twice_is_two_workers(self) -> None:
+        child = _child(read_file)
+        adapter = LangGraphAdapter(_pair(child, child))
+        ids = [c.id for c in await adapter.discover_capabilities()]
+        assert ids == ["tool_a|read_file", "tool_b|read_file"]
+
+    def test_an_interrupted_tool_node_holds_each_of_its_tools(self) -> None:
+        child = _child(send_email, lookup)
+        child.interrupt_before_nodes = ["tools"]
+        guards = LangGraphAdapter(_pair(child, _child(read_file))).discover_guards()
+        assert [(g.tool, g.agent) for g in guards] == [
+            ("tool_send_email", "langgraph:a|tools"),
+            ("tool_lookup", "langgraph:a|tools"),
+        ]
+
     async def test_nested_mounts_chain_their_paths(self) -> None:
         graph = _pair(_pair(_child(read_file), _child(lookup)), _child(send_email))
         topo = await LangGraphAdapter(graph).discover_structure()

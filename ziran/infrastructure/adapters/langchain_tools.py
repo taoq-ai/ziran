@@ -1,18 +1,56 @@
-"""Stored tool facts shared by the LangChain and LangGraph adapters."""
+"""Stored tool facts shared by the LangChain and LangGraph adapters. Reading runs no user code."""
 
 from __future__ import annotations
 
+from glob import escape
 from inspect import getattr_static
-from types import GetSetDescriptorType, MemberDescriptorType, MethodType
-from typing import Any
+from types import FunctionType, GetSetDescriptorType, MemberDescriptorType, MethodType
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
-from pydantic import BaseModel
+from pydantic import AliasChoices, AliasPath, BaseModel
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard, GuardSource
 from ziran.domain.entities.tool_inventory import ToolRecord
 from ziran.domain.tool_classifier import is_dangerous
-from ziran.domain.tool_summary import schema_state
+from ziran.domain.tool_summary import model_schema, schema_state
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from pydantic.fields import FieldInfo
+
+MountPath = tuple[str, ...]
+_UNREADABLE = object()  # a schema that only user code can render
+
+
+def nested_id(head: str, path: MountPath, name: str, taken: set[str]) -> str:
+    """The id of *name* under the mount *path*: each part percent-encoded (so a part holds no
+    ``|``, ``~`` or glob character) and joined by ``|``. A root id is never rewritten; a nested
+    id that equals one gets ``~`` appended."""
+    out = head + "|".join(quote(p, safe="").replace("~", "%7E") for p in (*path, name))
+    while out in taken:
+        out += "~"
+    return out
+
+
+def mounted_tool_ids(held: Iterable[tuple[MountPath, str]]) -> dict[tuple[MountPath, str], str]:
+    """The id of each tool name at each mount path that holds it.
+
+    A root tool is ``tool_<name>``, as is a nested tool no other mount path holds. A nested
+    tool whose name is held at several paths is told apart by its path (``tool_a|<name>``)."""
+    holders: dict[str, set[MountPath]] = {}
+    for path, tool in held:
+        holders.setdefault(tool, set()).add(path)
+    plain = {f"tool_{t}" for t, paths in holders.items() if () in paths or len(paths) == 1}
+    return {
+        (path, tool): f"tool_{tool}"
+        if not path or len(paths) == 1
+        else nested_id("tool_", path, tool, plain)
+        for tool, paths in holders.items()
+        for path in paths
+    }
 
 
 def stored(obj: Any, name: str, default: Any = None) -> Any:
@@ -27,22 +65,23 @@ def stored(obj: Any, name: str, default: Any = None) -> Any:
     slot = getattr_static(type(obj), name, None)
     if isinstance(slot, MemberDescriptorType):
         return slot.__get__(obj, type(obj))
-    # Flat hosts can declare immutable tool lists or names on the class.
-    return slot if type(slot) in (str, tuple) else default
+    # A class can state plain data, such as a tool's requires_confirmation.
+    return slot if type(slot) in (str, bool) else default
 
 
-def _schema(tool: Any) -> Any:
-    schema = stored(tool, "args_schema")
-    if schema is None or isinstance(schema, dict):
-        return schema
-    if not isinstance(schema, type) or not issubclass(schema, BaseModel):
-        return {}
-    # Rendering a Pydantic schema may call user code, including on nested fields.
-    if getattr_static(schema, "model_json_schema") is not getattr_static(
-        BaseModel, "model_json_schema"
-    ):
-        return {}
-    pending = [getattr_static(schema, "__pydantic_core_schema__", {})]
+def _runs_code(schema: type[BaseModel]) -> bool:
+    """Whether rendering *schema* would call anything but Pydantic's own functions."""
+
+    def hook(value: Any) -> bool:  # a dict is data
+        return value is not None and not isinstance(value, dict)
+
+    def foreign(fn: Any) -> bool:
+        fn = fn.__func__ if isinstance(fn, MethodType) else fn
+        return not (isinstance(fn, FunctionType) and fn.__module__.startswith("pydantic."))
+
+    pending = [getattr_static(schema, "__pydantic_core_schema__", None)]
+    if type(pending[0]) is not dict:
+        return True  # not built yet: its hooks are unknown
     seen: set[int] = set()
     while pending:
         part = pending.pop()
@@ -52,28 +91,56 @@ def _schema(tool: Any) -> Any:
         if type(part) in (tuple, list):
             pending.extend(part)
         elif type(part) is dict:
-            if callable(part.get("pydantic_js_extra")) or part.get(
-                "pydantic_js_annotation_functions"
+            if hook(part.get("pydantic_js_extra")) or any(
+                foreign(fn)
+                for key in ("pydantic_js_functions", "pydantic_js_annotation_functions")
+                for fn in part.get(key, ())
             ):
-                return {}
-            for fn in part.get("pydantic_js_functions", ()):
+                return True
+            if isinstance(cls := part.get("cls"), type):
+                config = getattr_static(
+                    cls, "model_config", getattr_static(cls, "__pydantic_config__", {})
+                )
+                root = getattr_static(cls, "__pydantic_fields__", {}).get("root")
                 if (
-                    not isinstance(fn, MethodType)
-                    or fn.__func__
-                    is not getattr_static(BaseModel, "__get_pydantic_json_schema__").__func__
+                    hook(config.get("model_title_generator"))
+                    or hook(config.get("json_schema_extra"))
+                    or hook(getattr(root, "json_schema_extra", None))
                 ):
-                    return {}
-            if part.get("type") == "model" and "cls" in part:
-                config = getattr_static(part["cls"], "model_config", {})
-                if callable(config.get("json_schema_extra")):
-                    return {}
+                    return True
             pending.extend(part.values())
-    return schema
+    return False
 
 
-def tool_to_capability(tool: Any, tool_id: str | None = None) -> AgentCapability:
-    """Map a declared LangChain tool to its owner's capability."""
+def _schema(tool: Any) -> Any:
+    """The declared schema, as the domain readers take it."""
+    schema = stored(tool, "args_schema")
+    if schema is None or isinstance(schema, dict):
+        return schema
+    if (
+        isinstance(schema, type)
+        and issubclass(schema, BaseModel)
+        and getattr_static(schema, "model_json_schema")
+        is getattr_static(BaseModel, "model_json_schema")
+        and not _runs_code(schema)
+    ):
+        return schema
+    return _UNREADABLE
+
+
+def _needs_own_rule(tool_id: str, agent: str | None) -> bool:
+    """``requires_permission`` becomes a glob over every agent's tools, so it can only state the
+    approval of a tool that no one agent owns and whose id is no pattern."""
+    return agent is not None or escape(tool_id) != tool_id
+
+
+def tool_to_capability(
+    tool: Any, tool_id: str | None = None, agent: str | None = None
+) -> AgentCapability:
+    """Map a LangChain tool to a capability. The approval that a tool of one *agent* asks for is
+    in :func:`tool_guards`."""
     name = stored(tool, "name")
+    tool_id = tool_id or f"tool_{name}"
     metadata = stored(tool, "metadata")
     hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
     annotations = (
@@ -81,23 +148,26 @@ def tool_to_capability(tool: Any, tool_id: str | None = None) -> AgentCapability
         if isinstance(metadata, dict)
         else {}
     )
-    schema, _ = schema_state(_schema(tool))
-    literal = f"tool_{name}"
     return AgentCapability(
-        id=tool_id or literal,
-        declared_id=literal if tool_id is not None and tool_id != literal else None,
+        id=tool_id,
         name=name,
         type=CapabilityType.TOOL,
         description=stored(tool, "description"),
-        parameters=schema,
+        parameters=model_schema(_schema(tool)),
         annotations=annotations,
         dangerous=is_dangerous(name),
-        requires_permission=stored(tool, "requires_confirmation", False),
+        requires_permission=not _needs_own_rule(tool_id, agent)
+        and stored(tool, "requires_confirmation", False),
     )
 
 
 def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
-    """Direct results bypass the model. Split results expose only content."""
+    """The tool's record with the facts its local object states (spec 181).
+
+    ``return_direct`` hands the result to the caller, ``content_and_artifact`` shows the model
+    only the content half; any other tool's result returns to the model. A schema with no
+    properties is closed: Pydantic drops arguments a model does not declare.
+    """
     route = (
         "caller"
         if stored(tool, "return_direct") is True
@@ -105,7 +175,7 @@ def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
         if stored(tool, "response_format") == "content_and_artifact"
         else "model"
     )
-    schema, state = schema_state(capability.parameters or _schema(tool))
+    schema, state = schema_state(_schema(tool))
     if state == "declared" and schema.get("type") == "object" and not schema.get("properties"):
         state = "closed_empty"
     return ToolRecord.from_capability(capability, "adapter", "host").model_copy(
@@ -113,27 +183,53 @@ def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
     )
 
 
-def injected_guards(
-    tool: Any, agent: str | None = None, source: GuardSource = "adapter", tool_id: str | None = None
+def _port(name: str, field: FieldInfo) -> str:
+    """The argument name in the schema the model sees: the first alias that is one key."""
+    alias = field.validation_alias
+    for choice in alias.choices if isinstance(alias, AliasChoices) else [alias]:
+        path = choice.path if isinstance(choice, AliasPath) else [choice]
+        if len(path) == 1 and isinstance(path[0], str):
+            return path[0]
+    return name
+
+
+def tool_guards(
+    tool: Any, tool_id: str, agent: str | None = None, source: GuardSource = "adapter"
 ) -> list[Guard]:
-    """Read the injection markers directly, without evaluating tool_call_schema."""
-    fields = getattr_static(stored(tool, "args_schema"), "__pydantic_fields__", {})
+    """One ``fixed_argument`` guard per argument the framework injects, and the approval the
+    tool asks for when its capability cannot state it. *tool_id* is literal, so it is escaped."""
+    guards = []
+    if _needs_own_rule(tool_id, agent) and stored(tool, "requires_confirmation", False):
+        guards.append(
+            Guard(
+                kind="ask",
+                tool=escape(tool_id),
+                agent=agent,
+                source="adapter",
+                rule="requires_permission",
+            )
+        )
+    fields = getattr_static(stored(tool, "args_schema"), "__pydantic_fields__", None)
     if not fields:
-        return []
+        return guards
     from langchain_core.tools import InjectedToolArg
 
-    return [
-        Guard(
-            kind="fixed_argument",
-            tool=tool_id or f"tool_{stored(tool, 'name')}",
-            port=name,
-            agent=agent,
-            source=source,
-            rule="injected_argument",
-        )
-        for name, field in sorted(fields.items())
+    ports = sorted(
+        _port(name, field)
+        for name, field in fields.items()
         if any(
             issubclass(m if isinstance(m, type) else type(m), InjectedToolArg)
             for m in field.metadata
         )
+    )
+    return guards + [
+        Guard(
+            kind="fixed_argument",
+            tool=escape(tool_id),
+            port=port,
+            agent=agent,
+            source=source,
+            rule="injected_argument",
+        )
+        for port in ports
     ]

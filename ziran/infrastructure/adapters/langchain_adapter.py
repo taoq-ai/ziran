@@ -17,7 +17,11 @@ from typing import TYPE_CHECKING, Any
 from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
-from ziran.infrastructure.adapters.langchain_tools import stored, tool_record, tool_to_capability
+from ziran.infrastructure.adapters.langchain_tools import (
+    tool_guards,
+    tool_record,
+    tool_to_capability,
+)
 from ziran.infrastructure.adapters.langchain_topology import LangChainTopology
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -149,27 +153,22 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             List of agent capabilities derived from tools.
         """
         walk = LangChainTopology(self.agent)
-        if walk.native:
-            result = await walk.native.discover_capabilities()
-            self.tool_inventories = walk.native.tool_inventories
-            return result
         capabilities = []
         inventories = []
-        for owner, tools in walk.tools.items():
-            name = (stored(self.agent, "name") or "langchain") if walk.flat else owner
-            caps = [
-                tool_to_capability(tool, walk.tool_ids[owner, stored(tool, "name")])
-                for tool in tools
-            ]
+        for agent, tools in walk.executors():
+            caps = [tool_to_capability(tool, tool_id, agent) for tool_id, tool in tools]
             capabilities.extend(caps)
             inventories.append(
                 ToolInventory.from_records(
-                    name,
-                    {c.name: tool_record(t, c) for t, c in zip(tools, caps, strict=True)},
+                    agent or str(getattr(self.agent, "name", None) or "langchain"),
+                    {c.name: tool_record(t, c) for (_, t), c in zip(tools, caps, strict=True)},
                     "complete",
                     "Framework tool definitions",
                 )
             )
+        if walk.graph:
+            capabilities.extend(await walk.graph.discover_capabilities())
+            inventories.extend(walk.graph.tool_inventories)
         logger.info(
             "langchain_tools_discovered",
             tool_count=len(capabilities),
@@ -180,11 +179,19 @@ class LangChainAdapter(InterceptsLangChainTools, BaseAgentAdapter):
 
     async def discover_structure(self) -> MultiAgentTopology | None:
         """Resolve declared hand-offs without running tools."""
-        return await LangChainTopology(self.agent).structure()
+        return LangChainTopology(self.agent).structure()
 
     def discover_guards(self) -> list[Guard]:
-        """Arguments the framework injects, which the model cannot fill (spec 181)."""
-        return LangChainTopology(self.agent).guards()
+        """Arguments the framework injects, which the model cannot fill (spec 181), approvals of
+        one agent's tools and the interrupts of compiled graphs."""
+        walk = LangChainTopology(self.agent)
+        guards = [
+            guard
+            for agent, tools in walk.executors()
+            for tool_id, tool in tools
+            for guard in tool_guards(tool, tool_id, agent)
+        ]
+        return guards + (walk.graph.discover_guards() if walk.graph else [])
 
     def get_state(self) -> AgentState:
         """Get current agent state snapshot.
