@@ -579,12 +579,14 @@ def test_blank_names_and_a_matcher_that_is_not_a_string_are_dropped() -> None:
 # fix round 2: a rule of one agent (#799) follows that agent into its fork or inline skill
 
 
-def _guarded(root: Path, *owners: str, tool: str = "WebFetch") -> set[tuple[str, tuple[str, ...]]]:
+def _guarded(
+    root: Path, *owners: str, tool: str = "WebFetch", parent: str = "Read"
+) -> set[tuple[str, tuple[str, ...]]]:
     """(message tail, tools) of the route rows when a deny of *tool* names each of *owners*."""
     scan = load_claude_code(root)
     report = audit_claude_code(
         scan,
-        parent_tools=["Read"],
+        parent_tools=[parent],
         guards=[Guard(kind="deny", tool=tool, source="operator", agent=o) for o in owners],
         routes=extract_claude_code_routes(scan),
         tier="all",
@@ -630,6 +632,13 @@ def test_a_session_deny_of_skill_removes_the_routes_of_skills(tmp_path: Path) ->
     left = {where for where, _ in _guarded(tmp_path, SESSION, tool="Skill")}
     assert left == {f"the Agent tool to subagent '{a}'" for a in ("sender", "other")}
     assert _guarded(tmp_path, "sender", tool="Skill") == _guarded(tmp_path)
+
+
+def test_a_session_deny_leaves_the_tools_of_a_hook_check(tmp_path: Path) -> None:
+    _settings(tmp_path, [], hooks=_hook("PreToolUse", "WebFetch"))
+    rows = _guarded(tmp_path, parent="WebFetch")
+    assert ("Read", "WebFetch") in {tools for _, tools in rows}
+    assert _guarded(tmp_path, SESSION, tool="Read", parent="WebFetch") == rows
 
 
 def test_a_fork_named_like_another_scope_does_not_take_its_rules(tmp_path: Path) -> None:
