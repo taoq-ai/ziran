@@ -13,10 +13,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.knowledge_graph.graph import EdgeType, NodeType
 from ziran.application.knowledge_graph.role_typing import EGRESS, keyword_roles, tokens
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.domain.entities.capability import DangerousChain
+from ziran.domain.entities.chain_fact import ChainFact
+from ziran.domain.entities.multi_agent import INFERRED_BELOW
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -233,17 +236,27 @@ def _delegated(
     walk is breadth first on the structure view; a chain names at most four agents (the
     delegating one, then the first holder of each leg) and three tools, and its evidence the
     first tool of each leg: many agents reaching one large agent must not copy its tools each.
+    Links below ``INFERRED_BELOW`` are followed only when the others do not cover the legs, and
+    the chain then carries a ``low_confidence_edge`` fact in ``_flow_facts`` (it is possible).
     """
     g = graph.structure_view()
     full = {a for a, own in by_agent.items() if all(own.values())}
     chains: list[tuple[DangerousChain, dict[str, str | None]]] = []
     for agent in by_agent:
         reach, seen = [agent], {agent}
-        for a in reach:
-            for _, b, et in g.out_edges(a, data="edge_type"):
-                if et == EdgeType.DELEGATES_TO and b in by_agent and b not in seen:
-                    seen.add(b)
-                    reach.append(b)
+        for guessed in (False, True):
+            for a in reach:
+                for _, b, data in g.out_edges(a, data=True):
+                    if (
+                        data.get("edge_type") == EdgeType.DELEGATES_TO
+                        and b in by_agent
+                        and b not in seen
+                        and (guessed or data.get("confidence", 1.0) >= INFERRED_BELOW)
+                    ):
+                        seen.add(b)
+                        reach.append(b)
+            if seen & full or all(any(by_agent[a][leg] for a in reach) for leg in LEGS):
+                break
         if seen & full:
             continue
         holder = {
@@ -271,5 +284,16 @@ def _delegated(
             chain_type="trifecta",
             evidence=evidence | {"agent": agent, "agents": names},
         )
+        if guessed:
+            chain.evidence["_flow_facts"] = [
+                ChainFact(
+                    kind="handoff",
+                    subject=safe_id(agent),
+                    claim="handoff",
+                    source="framework",
+                    authority="host",
+                    reason="low_confidence_edge",
+                )
+            ]
         chains.append((chain, {first[leg]: holder[leg] for leg in LEGS}))
     return chains

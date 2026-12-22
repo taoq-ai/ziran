@@ -34,22 +34,30 @@ logger = get_logger(__name__)
 STATE_NODE_PREFIX = "state:"  # knowledge-graph node id = STATE_NODE_PREFIX + channel name
 MAX_CO_RESIDENT_TOOLS = 100  # above this many tools in co-resident sets, none get edges
 MAX_CO_RESIDENT_ID_CHARS = 200 * MAX_CO_RESIDENT_TOOLS  # the same, for their summed id length
+LISTING_FAILED = "Capability discovery failed"
 MAX_LISTED_LINKS = 5  # hand-off links a warning names
 
 
-def unresolved_inventory(
-    adapter: BaseAgentAdapter, graph: AttackKnowledgeGraph, error: Exception
+def record_listing(
+    adapter: BaseAgentAdapter, graph: AttackKnowledgeGraph, error: Exception | None = None
 ) -> list[AgentCapability]:
-    """Record that *adapter* failed to list its tools, so its structure is still imported.
+    """Record whether *adapter* listed its tools. After a failure its structure is still imported.
 
     What an earlier campaign listed stays, as partial (``ResultBuilder.refresh_inventory``).
     Only the error's type and place are reported: its message can hold an address or a credential.
     """
+    # an earlier campaign's failure is over, or replaced below
+    graph.warnings[:] = [w for w in graph.warnings if not w.startswith(LISTING_FAILED)]
+    if error is None:
+        adapter.tool_inventories = tuple(
+            i for i in adapter.tool_inventories if not i.reason.startswith(LISTING_FAILED)
+        )
+        return []
     target, kind = type(adapter).__name__, type(error).__name__
     frame = traceback.extract_tb(error.__traceback__)[-1]
     at = f"{frame.filename}:{frame.lineno}"
     logger.warning("capability_discovery_failed", adapter=target, error=kind, at=at)
-    reason = f"Capability discovery failed ({kind})"
+    reason = f"{LISTING_FAILED} ({kind})"
     stale = {"completeness": "partial", "reason_code": "refresh_failed"}
     adapter.tool_inventories = tuple(
         inv

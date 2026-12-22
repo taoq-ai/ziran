@@ -151,6 +151,38 @@ async def test_an_ambiguous_unresolved_handoff_may_reach_each_agent_of_that_name
     }
 
 
+@pytest.mark.parametrize("sender", [0, 1])
+async def test_a_guessed_handoff_makes_a_delegated_trifecta_possible(sender: int) -> None:
+    link = dataclasses.replace(handoff(Agent(name="mailer")))
+    mailers = [Agent(name="mailer"), Agent(name="mailer")]
+    mailers[sender].tools = [_tool("send_email")]
+    reader = Agent(
+        name="reader", tools=[_tool("get_customer"), _tool("browse_web")], handoffs=[link]
+    )
+    hold = Agent(name="hold", handoffs=[*mailers])
+    adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[reader, hold]))
+    _, result = await analyse(adapter)
+    # The entry reaches the mailer over certain links, the reader only over the guess.
+    for rows, agent in ((result.evidenced, "entry"), (result.possible, "reader")):
+        [row] = [c for c in rows if c.vulnerability_type == "lethal_trifecta_delegated"]
+        assert row.evidence["agent"] == f"openai_agents:{agent}"
+        assert "_flow_facts" not in row.evidence
+    [fact] = [f for f in row.evidence["facts"] if f["kind"] == "handoff"]
+    assert (fact["reason"], fact["strength"]) == ("low_confidence_edge", "possible")
+    assert row.evidence["promote_by"][-1]["action"] == "replay_path"
+
+
+async def test_a_lost_handoff_back_to_the_entry_reaches_it() -> None:
+    back = dataclasses.replace(handoff(Agent(name="support")))
+    entry = Agent(name="support", handoffs=[Agent(name="billing", handoffs=[back])])
+    topology = await OpenAIAgentsAdapter(entry).discover_structure()
+    assert [agent.id for agent in topology.agents] == [
+        "openai_agents:support",
+        "openai_agents:billing",
+    ]
+    assert topology.edges[-1].target_id == "openai_agents:support"
+
+
 @pytest.mark.parametrize("split", [False, True], ids=["flat", "two_agents"])
 async def test_a_failed_listing_keeps_what_an_earlier_campaign_listed(
     shared_attack_library: AttackLibrary, tmp_path: Path, split: bool
@@ -203,6 +235,11 @@ async def test_a_failed_listing_keeps_what_an_earlier_campaign_listed(
     assert {i.reason_code for i in second.tool_inventories} == {"refresh_failed"}
     third = await campaign()  # a repeated failure adds nothing
     assert third.tool_inventories == second.tool_inventories
+    assert "Capability discovery failed" in str(third.warnings)
+    adapter.fail = False
+    recovered = await campaign()
+    assert recovered.tool_inventories == first.tool_inventories
+    assert recovered.warnings == first.warnings
     assert "secret-token" not in second.model_dump_json()
 
 
@@ -301,3 +338,4 @@ async def test_one_broken_agent_leaves_the_other_links(
     assert warned == ["broken", "sender", "remote"]
     assert "secret-token" not in str(logs)
     assert [g.tool for g in scanner.graph.guards] == ["tool_read_file"]
+    assert graph.nodes["openai_agents:broken"]["capabilities"] == []

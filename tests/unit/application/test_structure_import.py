@@ -36,6 +36,7 @@ from ziran.domain.entities.multi_agent import (
     StateChannel,
     TrustBoundaryType,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory
 
 if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
@@ -378,7 +379,32 @@ async def test_capability_failure_still_imports_the_structure(
     ]
     assert "secret-token" not in str([logs, scanner.graph.warnings, inventory])
     await scanner._discover_and_map_capabilities()  # still nothing listed: not partial
-    assert scanner.graph.tool_inventories == (inventory,)
+    assert [i.completeness for i in scanner.graph.tool_inventories] == ["unresolved"]
+    assert [w.split(":")[0] for w in scanner.graph.warnings] == [
+        "Capability discovery failed (TimeoutError)"
+    ]
+    # An adapter that publishes no inventory leaves none behind once it lists its tools.
+    monkeypatch.setattr(Broken, "discover_capabilities", MockAgentAdapter.discover_capabilities)
+    await scanner._discover_and_map_capabilities()
+    assert (scanner.graph.tool_inventories, scanner.graph.warnings) == ((), [])
+
+
+async def test_a_partial_inventory_names_the_later_failure_too(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    class Broken(_StructureAdapter):
+        tool_inventories = (
+            ToolInventory.from_records("a", {}, "partial", "Some", reason_code="mcp_unlisted"),
+        )
+
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            raise OSError
+
+    scanner = AgentScanner(adapter=Broken(_topology()), attack_library=shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    [inventory] = scanner.graph.tool_inventories
+    assert (inventory.completeness, inventory.reason_code) == ("partial", "refresh_failed")
+    assert inventory.reason == "Some. Capability discovery failed (OSError)"
 
 
 async def test_cancelled_capability_discovery_is_not_swallowed(
@@ -411,7 +437,8 @@ def test_dangling_links_are_named_and_the_others_kept() -> None:
         "a -> gone0, a -> gone1, a -> gone2, a -> gone3, a -> gone4, ..."
     ]
     token = "ghp_" + "a1B2" * 9
-    topology.edges = [AgentEdge(source_id="a", target_id=f"{token}{n}") for n in range(5)]
+    topology.edges = [AgentEdge(source_id="a", target_id=f"{token}{n}") for n in range(4)]
+    topology.edges.append(AgentEdge(source_id=f"{token}x", target_id="b"))
     import_structure(graph, topology)
     assert "(5)" in graph.warnings[1] and not graph.warnings[1].endswith("...")
     assert token not in graph.warnings[1]

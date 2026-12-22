@@ -51,7 +51,7 @@ from ziran.application.agent_scanner.result_builder import (
 )
 from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
-    unresolved_inventory,
+    record_listing,
 )
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -545,9 +545,9 @@ class AgentScanner:
         """
         try:
             capabilities = await self.adapter.discover_capabilities()
+            record_listing(self.adapter, self.graph)
         except Exception as exc:
-            # The adapter may still know who hands what to whom.
-            capabilities = unresolved_inventory(self.adapter, self.graph, exc)
+            capabilities = record_listing(self.adapter, self.graph, exc)
 
         self.graph.tool_inventories = self.adapter.tool_inventories
         for cap in capabilities:
