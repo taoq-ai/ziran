@@ -573,6 +573,7 @@ async def test_failed_listing_preserves_other_tools_and_routes(
     assert "private-listing-marker" not in str(logs)
     warnings = [log["event"] for log in logs if log["log_level"] == "warning"]
     assert warnings == ["autogen_tool_listing_failed"] * (3 if mixed else 2)
+    assert {log["agent"] for log in logs if log["log_level"] == "warning"} == {"worker"}
     assert graph.graph.has_edge("autogen:caller", "autogen:worker")
     assert "tool_read_file" in graph.graph and "tool_remote" not in graph.graph
     inventory = adapter.tool_inventories[1]
@@ -587,11 +588,25 @@ async def test_malformed_workbenches_are_unavailable_but_interception_is_strict(
     worker = _agent("worker")
     worker._workbench = bad
     adapter = AutoGenAdapter(_agent("caller", tools=[read_file, AgentTool(worker)]))
-    assert [c.name for c in await adapter.discover_capabilities()] == ["read_file", "worker"]
+    with capture_logs() as logs:
+        found = await adapter.discover_capabilities()
+    assert [c.name for c in found] == ["read_file", "worker"]
+    assert [log.get("agent") for log in logs if log["log_level"] == "warning"] == ["worker"]
     assert adapter.tool_inventories[1].completeness == "unresolved"
     [call] = (await adapter.discover_structure()).edges
     assert call.target_id == "autogen:worker"
     with pytest.raises(TypeError):
+        adapter.intercept_tools("stub")
+
+
+async def test_unreadable_original_tools_keep_discovery_local() -> None:
+    worker = _agent("worker")
+    worker._original_tools = [None]
+    adapter = AutoGenAdapter(_agent("caller", tools=[read_file, AgentTool(worker)]))
+    graph, _ = await analyse(adapter)
+    assert adapter.tool_inventories[1].completeness == "unresolved"
+    assert graph.graph.has_edge("autogen:caller", "autogen:worker")
+    with pytest.raises(AttributeError):
         adapter.intercept_tools("stub")
 
 

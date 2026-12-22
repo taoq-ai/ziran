@@ -74,7 +74,7 @@ def _capability(tool: Any) -> AgentCapability:
     )
 
 
-async def _tools(agent: Any) -> tuple[list[tuple[AgentCapability, ToolSource]], bool]:
+async def _tools(agent: Any, owner: str) -> tuple[list[tuple[AgentCapability, ToolSource]], bool]:
     """List local schemas and existing MCP sessions without triggering startup."""
     listed: list[tuple[AgentCapability, ToolSource]] = []
     complete = True
@@ -88,13 +88,15 @@ async def _tools(agent: Any) -> tuple[list[tuple[AgentCapability, ToolSource]], 
                 # AgentChat 0.7 list_tools starts a session when _actor is false.
                 source = "mcp_tools_list"
                 schemas = await bench.list_tools()
+            elif bench is None:
+                raise TypeError("Invalid AutoGen workbench")
             else:
                 complete = False
                 continue
             listed.extend([(_capability(tool), source) for tool in schemas])
         except Exception:
             # SDK errors can include supplier data. Keep sibling workbenches discoverable.
-            logger.warning("autogen_tool_listing_failed")
+            logger.warning("autogen_tool_listing_failed", agent=owner)
             complete = False
     return listed, complete
 
@@ -276,7 +278,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         inventories: list[ToolInventory] = []
         for key, agent in discovery.workers.items():
             records: dict[str, ToolRecord] = {}
-            listed, complete = await _tools(agent)
+            listed, complete = await _tools(agent, discovery.owners[key])
             for capability, source in listed:
                 capabilities.setdefault(capability.id, capability)
                 if capability.name in records:

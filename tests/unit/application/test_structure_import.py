@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -346,6 +347,58 @@ async def test_guard_discovery_failure_logs_and_imports_topology() -> None:
         assert await import_adapter_structure(BrokenGuardAdapter(topology), graph, []) is topology
     assert "state:messages" in graph.graph
     assert any(entry["event"] == "guard_discovery_failed" for entry in logs)
+
+
+async def test_capability_failure_still_imports_the_structure(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    class Broken(_StructureAdapter):
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            raise ConnectionError("https://user:secret-token@host.invalid")
+
+    adapter = Broken(_topology())
+    scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
+    with capture_logs() as logs:
+        assert await scanner._discover_and_map_capabilities() == []
+    source, target = (_topology().edges[0].source_id, _topology().edges[0].target_id)
+    assert scanner.graph.graph.has_edge(source, target)
+    [inventory] = scanner.graph.tool_inventories
+    assert (inventory.agent, inventory.completeness) == ("Broken", "unresolved")
+    assert scanner.graph.warnings == [
+        "Capability discovery failed (ConnectionError): the tools of the target are unknown"
+    ]
+    assert "secret-token" not in str([logs, scanner.graph.warnings, inventory])
+
+
+async def test_cancelled_capability_discovery_is_not_swallowed(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    class Cancelled(_StructureAdapter):
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            raise asyncio.CancelledError
+
+    scanner = AgentScanner(adapter=Cancelled(_topology()), attack_library=shared_attack_library)
+    with pytest.raises(asyncio.CancelledError):
+        await scanner._discover_and_map_capabilities()
+
+
+def test_dangling_links_are_named_and_the_others_kept() -> None:
+    graph = AttackKnowledgeGraph()
+    topology = MultiAgentTopology(
+        agents=[AgentNode(id="a", name="a"), AgentNode(id="b", name="b")],
+        edges=[
+            AgentEdge(source_id="a", target_id="b"),
+            *(AgentEdge(source_id="a", target_id=f"gone{n}") for n in range(6)),
+        ],
+    )
+    import_structure(graph, topology)
+    import_structure(graph, topology)
+    assert graph.graph.has_edge("a", "b")
+    assert "gone0" not in graph.graph
+    assert graph.warnings == [
+        "Hand-off links to agents the target did not report were left out (6): "
+        "a -> gone0, a -> gone1, a -> gone2, a -> gone3, a -> gone4, ..."
+    ]
 
 
 def _build(graph: AttackKnowledgeGraph) -> tuple[Any, list[Any]]:

@@ -13,10 +13,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import MultiAgentTopology
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -31,6 +33,27 @@ logger = get_logger(__name__)
 STATE_NODE_PREFIX = "state:"  # knowledge-graph node id = STATE_NODE_PREFIX + channel name
 MAX_CO_RESIDENT_TOOLS = 100  # above this many tools in co-resident sets, none get edges
 MAX_CO_RESIDENT_ID_CHARS = 200 * MAX_CO_RESIDENT_TOOLS  # the same, for their summed id length
+MAX_LISTED_LINKS = 5  # hand-off links a warning names
+
+
+def unresolved_inventory(
+    adapter: BaseAgentAdapter, graph: AttackKnowledgeGraph, error: Exception
+) -> list[AgentCapability]:
+    """Record that *adapter* failed to list its tools, so its structure is still imported.
+
+    Only the error's type is reported: its message can hold an address or a credential.
+    """
+    target, kind = type(adapter).__name__, type(error).__name__
+    logger.warning("capability_discovery_failed", adapter=target, error=kind)
+    reason = f"Capability discovery failed ({kind})"
+    adapter.tool_inventories = (ToolInventory.from_records(target, {}, "unresolved", reason),)
+    _warn(graph, f"{reason}: the tools of the target are unknown")
+    return []
+
+
+def _warn(graph: AttackKnowledgeGraph, warning: str) -> None:
+    if warning not in graph.warnings:
+        graph.warnings.append(warning)
 
 
 async def import_adapter_structure(
@@ -63,8 +86,7 @@ async def import_adapter_structure(
             "The target reported several agents but no agent topology: their tools are "
             "analysed as one context"
         )
-        if warning not in graph.warnings:
-            graph.warnings.append(warning)
+        _warn(graph, warning)
     tools = [c.id for c in capabilities if c.type == CapabilityType.TOOL and c.id in graph.graph]
     tool_set = set(tools)
     # An earlier discovery on this graph (the pentest agent runs a campaign per step) linked them.
@@ -91,8 +113,7 @@ async def import_adapter_structure(
             f"{chars} characters of ids is over the cap of {MAX_CO_RESIDENT_TOOLS} tools or "
             f"{MAX_CO_RESIDENT_ID_CHARS} characters of ids"
         )
-        if warning not in graph.warnings:
-            graph.warnings.append(warning)
+        _warn(graph, warning)
         for s in sets:
             graph.add_context_set(s)  # the flow search still runs on them (spec 181)
         return topology
@@ -145,6 +166,7 @@ def import_structure(graph: AttackKnowledgeGraph, topology: MultiAgentTopology) 
         )
 
     edges = 0
+    dangling: list[str] = []
     ordinals: dict[tuple[str, str], int] = {}
     for edge in topology.edges:
         if edge.source_id in agent_ids and edge.target_id in agent_ids:
@@ -167,6 +189,17 @@ def import_structure(graph: AttackKnowledgeGraph, topology: MultiAgentTopology) 
                 },
             )
             edges += 1
+        else:
+            dangling.append(f"{safe_id(edge.source_id)} -> {safe_id(edge.target_id)}")
+    if dangling:
+        logger.warning("structure_edges_dangling", count=len(dangling))
+        listed = ", ".join(dangling[:MAX_LISTED_LINKS])
+        more = ", ..." if len(dangling) > MAX_LISTED_LINKS else ""
+        _warn(
+            graph,
+            "Hand-off links to agents the target did not report were left out "
+            f"({len(dangling)}): {listed}{more}",
+        )
 
     present = graph.graph
     for agent in topology.agents:

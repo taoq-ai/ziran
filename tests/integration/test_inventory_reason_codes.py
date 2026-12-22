@@ -56,7 +56,8 @@ async def test_openai_and_audit(monkeypatch):
     agent = SimpleNamespace(name="a", tools=[], mcp_servers=[object()])
     adapter = sdk.OpenAIAgentsAdapter.__new__(sdk.OpenAIAgentsAdapter)
     adapter.agent = agent
-    monkeypatch.setattr(sdk, "_walk", lambda _: iter([("a", agent, []), ("b", None, [])]))
+    tree = [sdk._Found(n, n, n, a, []) for n, a in (("a", agent), ("b", None))]
+    monkeypatch.setattr(sdk, "_walk", lambda _: tree)
     monkeypatch.setattr(sdk, "_mcp_records", AsyncMock(return_value=None))
     await adapter.discover_capabilities()
     assert [i.reason_code for i in adapter.tool_inventories] == [
