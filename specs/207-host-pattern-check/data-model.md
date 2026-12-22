@@ -1,3 +1,5 @@
-GuardScope retains its hosts and except_hosts tuples. Each operator entry
-must be a plain IP address or a nonempty host glob. Outside character classes,
-globs accept letters, digits, hyphens, underscores, dots, stars and question marks.
+# Guard scope
+
+`GuardScope.hosts` and `GuardScope.except_hosts` remain tuples of strings.
+Preserve spelling, order, duplicates and the rule's source line. Deduplicate
+only for logging, across both lists within a single operator rule.

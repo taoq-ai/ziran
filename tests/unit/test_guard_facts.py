@@ -819,18 +819,18 @@ def test_an_agents_rule_reaches_only_its_own_sessions_and_audits(agent: str, app
         "::/0",
         "https://*",
         "*:443",
-        "api/path",
+        "localhost:8080",
+        "example.com/*",
+        "api[12].example.com",
+        "[!/]*",
+        "[::1]",
         "",
         "   ",
         "a b",
-        "api[12]/path",
-        "api[12",
-        "api[12] name",
-        "api[12]:443",
         "fe80::1%eth0",
     ],
 )
-def test_invalid_operator_host_pattern(
+def test_suspicious_operator_host_pattern_warns_and_stays(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: str, field: str, pattern: str
 ) -> None:
     from ziran.infrastructure.config.detectors import load_operator_guards
@@ -840,10 +840,11 @@ def test_invalid_operator_host_pattern(
         f"guards:\n  - kind: {kind}\n    tool: WebFetch\n"
         f"    scope:\n      {field}: [api.example, {json.dumps(pattern)}]\n"
     )
-    assert load_operator_guards(path) == []
-    assert f"{path}:2" in caplog.text
-    assert repr(pattern) in caplog.text
-    assert "*.example.com" in caplog.text
+    (guard,) = load_operator_guards(path)
+    assert getattr(guard.scope, field) == ("api.example", pattern)
+    (message,) = caplog.messages
+    assert f"{path}:2:" in message
+    assert repr(pattern) in message
 
 
 @pytest.mark.parametrize(
@@ -857,10 +858,18 @@ def test_invalid_operator_host_pattern(
         "api.example.",
         "10.0.0.1",
         "::1",
-        "münchen-1_api.example",
+        "fd00::*",
+        "2001:db8::*",
+        "*.भारत",
+        "ที่.com",
+        "münchen.de",
+        "mu\u0308nchen.de",
+        "my_api.example",
     ],
 )
-def test_valid_operator_host_pattern(tmp_path: Path, pattern: str) -> None:
+def test_operator_host_pattern_without_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, pattern: str
+) -> None:
     from ziran.infrastructure.config.detectors import load_operator_guards
 
     path = tmp_path / "detectors.yaml"
@@ -871,6 +880,23 @@ def test_valid_operator_host_pattern(tmp_path: Path, pattern: str) -> None:
     (guard,) = load_operator_guards(path)
     assert guard.scope.hosts == (pattern,)
     assert guard.line == 2
+    assert not caplog.records
+
+
+def test_repeated_host_pattern_warns_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        "guards:\n  - kind: deny\n    tool: WebFetch\n    scope:\n"
+        "      hosts: ['*:443', '*:443']\n      except_hosts: ['*:443', '::/0']\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert guard.scope.hosts == ("*:443", "*:443")
+    assert guard.scope.except_hosts == ("*:443", "::/0")
+    assert len(caplog.messages) == 2
+    for pattern in ("*:443", "::/0"):
+        assert any(f"{path}:2:" in msg and repr(pattern) in msg for msg in caplog.messages)
 
 
 def test_invalid_host_warning_is_bounded(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -882,45 +908,9 @@ def test_invalid_host_warning_is_bounded(tmp_path: Path, caplog: pytest.LogCaptu
         "guards:\n  - kind: ask\n    tool: WebFetch\n"
         f"    scope:\n      hosts: [{json.dumps(pattern)}]\n"
     )
-    assert load_operator_guards(path) == []
+    (guard,) = load_operator_guards(path)
+    assert guard.scope.hosts == (pattern,)
     (message,) = caplog.messages
     assert r"bad\n\x1b" in message
     assert len(message.splitlines()) == 1
     assert "x" * 200 not in message
-
-
-def test_invalid_allowlist_preserves_evidenced_finding(tmp_path: Path) -> None:
-    from ziran.infrastructure.config.detectors import load_operator_guards
-
-    path = tmp_path / "detectors.yaml"
-    path.write_text(
-        "guards:\n  - kind: network_allowlist\n    tool: send_email\n"
-        "    scope:\n      hosts: ['0.0.0.0/0']\n"
-    )
-    graph = AttackKnowledgeGraph()
-    graph.add_tool("read_inbox")
-    graph.add_tool("send_email")
-    graph.add_guards(load_operator_guards(path))
-    assert ToolChainAnalyzer(graph).analyze_tiers().evidenced
-
-
-@pytest.mark.parametrize("field", ["hosts", "except_hosts"])
-@pytest.mark.parametrize(
-    "pattern", ["api[12].example.com", "[!/]*", "[a-z0-9]*", "[ab][12].io", "api[]1].com"]
-)
-def test_operator_host_class_warns_and_stays(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, field: str, pattern: str
-) -> None:
-    from ziran.infrastructure.config.detectors import load_operator_guards
-
-    path = tmp_path / "detectors.yaml"
-    path.write_text(
-        f"guards:\n  - kind: deny\n    tool: WebFetch\n    scope:\n      {field}: ['{pattern}']\n"
-    )
-    (guard,) = load_operator_guards(path)
-    assert getattr(guard.scope, field) == (pattern,)
-    (message,) = caplog.messages
-    assert f"{path}:2" in message
-    assert repr(pattern) in message
-    assert "character classes can match every host" in message
-    assert "* or a list of names" in message

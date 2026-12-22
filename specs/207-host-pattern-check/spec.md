@@ -5,24 +5,23 @@ Active | fix/host-pattern-warnings | 2026-12-22
 ## User scenarios and testing
 
 P1. An operator loads a network allow-list containing `0.0.0.0/0`.
-The warning identifies the file, rule line and pattern and suggests a valid replacement.
-The finding keeps its original tier.
-Previously this allow-list lowered an evidenced finding to possible.
+The warning names the file, the rule's first line and the pattern.
+The rule still applies as written.
 
-P2. An operator uses `api[12].example.com`, `[!/]*` or `[a-z0-9]*`.
-Each pattern still works. Warn once per distinct pattern in the rule with the
-file, rule line and pattern. Explain that character classes can match every
-host and suggest `*` or a list of names.
+P2. An operator repeats `*:443` in both host lists of one rule.
+Warn once for that pattern. Warn separately for each other suspicious
+pattern in the rule and again if another rule uses the same pattern.
 
 ## Requirements
 
-Validate both host lists on operator rules only. Skip the entire rule on any
-unsupported pattern, including a malformed deny exception. Escape control
-characters and bound the pattern shown in each warning.
-Reject schemes, ports, paths, CIDR ranges, whitespace outside classes, empty
-patterns and IPv6 zone identifiers. Apply glob character checks outside classes.
+Check only operator `hosts` and `except_hosts`. Warn on an empty string,
+whitespace anywhere, `/`, `%`, `[` or exactly one colon. Escape the pattern
+with repr and limit its display to 120 characters. Explain that it may not
+match as intended and suggest a host name, a wildcard such as `*.example.com`,
+or a plain IP address without brackets, port, path or range.
 
 ## Success criteria
 
-All supported patterns retain their spelling and provenance. Invalid rules
-have no effect on findings. Adapter guards retain their existing semantics.
+No host warning skips a rule, changes a pattern or affects a finding.
+IPv6 addresses, IPv6 wildcards and names in any script load silently
+unless they contain a warning trigger. Claude Code settings stay silent.

@@ -1,5 +1,15 @@
-Load a detectors.yaml network_allowlist with hosts containing `0.0.0.0/0`.
-Expect one warning naming the pattern and no guard.
+# Check an operator allow-list
 
-Replace the range with `api[12].example.com`. Expect one warning naming the
-file, rule line and pattern. The guard still matches api1 and api2 at that domain.
+Load this `.ziran/detectors.yaml` with `load_operator_guards()`.
+
+```yaml
+guards:
+  - kind: network_allowlist
+    tool: WebFetch
+    scope:
+      hosts: ["0.0.0.0/0", "fd00::*"]
+```
+
+Expect one warning naming `.ziran/detectors.yaml`, line 2 and `0.0.0.0/0`.
+The returned guard keeps both patterns. Replace the range with `*` to match
+all hosts and load without a warning.

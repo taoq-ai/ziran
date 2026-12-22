@@ -19,7 +19,7 @@ loader, for parity with other ZIRAN config files.
 from __future__ import annotations
 
 import logging
-from ipaddress import ip_address
+import re
 from pathlib import Path
 
 import yaml
@@ -100,26 +100,8 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
         raise DetectorConfigError(f"{config_path}: {_format_validation_error(exc)}") from exc
 
 
-def _valid_host_pattern(pattern: str) -> bool:
-    if ":" not in pattern or "[" in pattern:
-        chars = iter(pattern)
-        for c in chars:
-            if c == "[":
-                # fnmatch allows a literal ] first, including after negation.
-                if next(chars, None) == "!":
-                    next(chars, None)
-                if "]" not in chars:
-                    return False
-            elif not (c.isalpha() or c.isdecimal() or c in "-_.*?"):
-                return False
-        return bool(pattern.rstrip("."))
-    if "%" in pattern:  # ip_address also accepts IPv6 zone identifiers.
-        return False
-    try:
-        ip_address(pattern)
-    except ValueError:
-        return False
-    return True
+# A single colon suggests a port. IPv6 literals and wildcards have at least two.
+_SUSPICIOUS_HOST_PATTERN = re.compile(r"^$|[\s/%\[]|^[^:]*:[^:]*$")
 
 
 def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule], list[int]]:
@@ -142,21 +124,12 @@ def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule]
             logger.warning("%s:%d: invalid guard YAML skipped", path, line)
         else:
             patterns = rule.scope.hosts + rule.scope.except_hosts
-            invalid = next((p for p in patterns if not _valid_host_pattern(p)), None)
-            if invalid is not None:
-                logger.warning(
-                    "%s:%d: invalid guard skipped (host pattern %.120r, "
-                    "use a hostname, a glob like *.example.com or a plain IP address)",
-                    path,
-                    line,
-                    invalid,
-                )
-                continue
             for pattern in dict.fromkeys(patterns):
-                if "[" in pattern:
+                if _SUSPICIOUS_HOST_PATTERN.search(pattern):
                     logger.warning(
-                        "%s:%d: host pattern %.120r uses a character class. "
-                        "Glob character classes can match every host. Use * or a list of names.",
+                        "%s:%d: host pattern %.120r may not match as intended. "
+                        "Use a host name, a wildcard such as *.example.com, or a plain IP "
+                        "address without brackets, port, path or range.",
                         path,
                         line,
                         pattern,

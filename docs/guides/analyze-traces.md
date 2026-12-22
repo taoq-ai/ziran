@@ -121,13 +121,18 @@ With `--format json` (the default), the report is written to `<--out>/trace_anal
 `.ziran/detectors.yaml` in the current directory. Each entry declares a guard
 kind and tool, with optional scope and rule text. The
 [CLI configuration reference](../reference/cli.md) describes the format.
-In `hosts` and `except_hosts`, use a plain IP address or a host pattern made of
-letters, digits, hyphens, underscores, dots and the wildcards `*` and `?`.
-Omit schemes, ports, paths, CIDR ranges, spaces and IPv6 zone identifiers.
-Character classes such as `api[12].example.com` still work. They trigger a
-warning because patterns such as `[!/]*` can match every host. Use `*` for
-all hosts or list individual names.
-An invalid entry is skipped with a warning. A deny whose scope can be proven
+
+In `hosts` and `except_hosts`, use a host name, a wildcard such as
+`*.example.com`, or a plain IP address such as `::1`. Omit brackets, ports,
+paths, schemes, CIDR ranges and IPv6 zone identifiers.
+
+ZIRAN warns about suspicious patterns in `.ziran/detectors.yaml`, but the
+rule still applies as written. For example, `0.0.0.0/0` does not mean all
+hosts. Use `*` to match every host. Brackets also trigger a warning because
+they can form glob character classes. For example, `api[12].example.com`
+matches both `api1.example.com` and `api2.example.com`.
+
+A deny whose scope can be proven
 excludes the matching call from chain construction even if the trace shows
 that it ran.
 

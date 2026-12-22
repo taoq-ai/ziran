@@ -1,17 +1,11 @@
 # Operator host pattern check
 
-## Summary
+After each operator rule passes schema validation in
+`ziran/infrastructure/config/detectors.py`, iterate over distinct patterns
+from both host lists in order. Use one compiled regular expression to
+identify likely mistakes. Log the file, rule line and pattern with `%.120r`.
+Record the rule and line regardless of warnings.
 
-Check both host lists after parsing each operator rule in
-`ziran/infrastructure/config/detectors.py`, before recording its line.
-
-## Technical context
-
-The Python 3.11+ CLI uses PyYAML and Pydantic. Use standard library IP
-parsing and check characters outside fnmatch classes. Warn once per distinct
-class pattern in a valid rule. Preserve the original pattern for matching.
-
-## Constitution check
-
-Validation stays in infrastructure. No new dependencies or domain changes.
-Use typed code, pytest regression tests, Ruff, mypy and strict docs.
+Keep the check in infrastructure so the shared model, adapters and matcher
+retain their behavior. Use pytest to verify warnings and loaded values,
+then run Ruff and mypy.
