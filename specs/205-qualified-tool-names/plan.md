@@ -1,0 +1,1 @@
+Python 3.11+. Resolve names in the knowledge graph before applying existing domain rules. Keep IDs for storage and guard lookups. The design respects inward dependencies and adds no dependencies or interfaces. Verify with typed tests and CI checks.

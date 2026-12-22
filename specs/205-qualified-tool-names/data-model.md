@@ -1,0 +1,1 @@
+A tool capability keeps its ID and declared name. Adapter IDs starting with `tool_` use the declared name for rules. Bare nodes and other IDs retain their existing rule names, which can differ from inventory labels.

@@ -127,8 +127,7 @@ def record_flows(
             for i in range(j):
                 moved = _moved(args, outputs[i], prompt) + _encoded(args, raw[i], prompt)
                 for value in moved:
-                    summary = graph.tool_summary(tools[i]) if typed else None
-                    legs = _legs(tools[i], graph.trifecta_roles, summary)
+                    legs = _legs(tools[i], graph.trifecta_roles, graph, typed)
                     flows.append(
                         Flow(
                             run=run,
@@ -147,11 +146,11 @@ def record_flows(
 
 def _is_sink(graph: AttackKnowledgeGraph, tool: str, typed: bool) -> bool:
     """A sink by its name or typed roles, or egress by the operator's trifecta overrides."""
-    roles = keyword_roles(tool)
+    roles = keyword_roles(graph.tool_name(tool))
     summary = graph.tool_summary(tool) if typed else None
     if summary is not None:
         roles |= summary.metadata_roles
-    return bool(roles & SINKS) or "egress" in _legs(tool, graph.trifecta_roles, summary)
+    return bool(roles & SINKS) or "egress" in _legs(tool, graph.trifecta_roles, graph, typed)
 
 
 def demonstrations(

@@ -107,14 +107,17 @@ def tool_legs(
 
 
 def _legs(
-    tool_id: str, overrides: Mapping[str, Iterable[str]] | None, summary: ToolSummary | None = None
+    tool_id: str,
+    overrides: Mapping[str, Iterable[str]] | None,
+    graph: AttackKnowledgeGraph | None,
+    typed: bool,
 ) -> frozenset[str]:
     """The legs of *tool_id*, with an override by id or by name without the ``tool_`` prefix."""
     overrides = overrides or {}
     return tool_legs(
-        tool_id,
+        graph.tool_name(tool_id) if graph else tool_id,
         overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_"))),
-        summary=summary,
+        summary=graph.tool_summary(tool_id) if graph and typed else None,
     )
 
 
@@ -133,7 +136,7 @@ def egress_after_untrusted(
     seen_untrusted = False
     for call in calls:
         if call not in legs:
-            legs[call] = _legs(call, overrides, graph.tool_summary(call) if graph else None)
+            legs[call] = _legs(call, overrides, graph, True)
         if seen_untrusted and "egress" in legs[call]:
             return True
         seen_untrusted = seen_untrusted or "untrusted_content" in legs[call]
@@ -189,9 +192,7 @@ def scoped_trifectas(
 ) -> list[tuple[DangerousChain, dict[str, str | None]]]:
     """Keep the holder of each witness tool until guard evaluation is complete."""
     tool_ids = dict.fromkeys(t for _, tools in scopes for t in tools)
-    legs = {
-        tid: _legs(tid, overrides, graph.tool_summary(tid) if typed else None) for tid in tool_ids
-    }
+    legs = {tid: _legs(tid, overrides, graph, typed) for tid in tool_ids}
     chains: list[tuple[DangerousChain, dict[str, str | None]]] = []
     by_agent: dict[str, dict[str, list[str]]] = {}
     for agent, tools in scopes:

@@ -77,7 +77,9 @@ def external_mark(tool_id: str, overrides: Mapping[str, bool] | None) -> bool | 
     return value
 
 
-def is_external(tool_id: str, overrides: Mapping[str, bool] | None = None) -> bool:
+def is_external(
+    tool_id: str, overrides: Mapping[str, bool] | None = None, *, name: str | None = None
+) -> bool:
     """Whether the tool sends data outside the organisation: the override, else the name rules.
 
     *overrides* maps a tool id, or its name without the adapters' ``tool_`` prefix, to a bool.
@@ -90,8 +92,9 @@ def is_external(tool_id: str, overrides: Mapping[str, bool] | None = None) -> bo
     value = external_mark(tool_id, overrides)
     if value is not None:
         return value
-    toks = set(tokens(canonical_tool_name(tool_id)))
-    return bool(toks & EXTERNAL) and "egress" in tool_legs(tool_id)
+    name = tool_id if name is None else name
+    toks = set(tokens(canonical_tool_name(name)))
+    return bool(toks & EXTERNAL) and "egress" in tool_legs(name)
 
 
 def _call_name(call: Any) -> str:
@@ -192,11 +195,12 @@ def blast_radius(
             shown = any(v in called and et == EdgeType.USES_TOOL for _, v, et in outs)
         elif node_type in _TOOL_TYPES:
             if node not in cache.tool_kinds:
-                roles = keyword_roles(node)
+                name = graph.tool_name(node)
+                roles = keyword_roles(name)
                 if typed and (summary := graph.tool_summary(node)) is not None:
                     roles |= summary.metadata_roles
                 kinds = sorted(roles & SINKS)
-                if is_external(node, external):
+                if is_external(node, external, name=name):
                     kinds.append("external")
                 cache.tool_kinds[node] = kinds
             kinds = cache.tool_kinds[node]

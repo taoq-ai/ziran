@@ -94,7 +94,7 @@ def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
     summary = graph.tool_summary(t)
     name = summary.name if summary else t.removeprefix("tool_")
     return (
-        shell_command(t) is not None
+        shell_command(graph.tool_name(t)) is not None
         or canonical_tool_name(name) in {"shell_execute", "execute_code"}
         or name in CODE_TOOLS
         or bool(
@@ -112,9 +112,10 @@ def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
 def code_egress(
     graph: AttackKnowledgeGraph, t: str, names: Mapping[str, str], owner: str | None
 ) -> RoleEvidence | None:
-    command = shell_command(t)
+    name = graph.tool_name(t)
+    command = shell_command(name)
     if command and command.replace(":*", "").replace("*", "").strip():
-        return proof("egress", "scope") if "egress" in chain_roles(t) else None
+        return proof("egress", "scope") if "egress" in chain_roles(name) else None
     guards = tuple(g for g in graph.guards if g.applies_to(owner))
     if any(guard_reading(g, t, "egress") == "removes" for g in guards) and not any(
         g.kind == "sandbox_excluded" and guard_matches(g, t, proven=True) for g in guards
@@ -195,14 +196,15 @@ def resolve_roles(
     network_names: Mapping[str, str],
 ) -> Proofs:
     summary = graph.tool_summary(tool_id)
+    name = graph.tool_name(tool_id)
     override = overrides.get(tool_id)
     roles = (
-        chain_roles(tool_id, summary=summary)
+        chain_roles(name, summary=summary)
         if override is None
         else override | (summary.metadata_roles if summary else frozenset())
     )
-    records = summary.evidence if summary else name_evidence(tool_id)
-    alias = CLIENT_ALIASES.get(tool_id)
+    records = summary.evidence if summary else name_evidence(name)
+    alias = CLIENT_ALIASES.get(name)
     resolved: Proofs = {}
     for role in sorted(roles):
         items = [
@@ -214,17 +216,11 @@ def resolve_roles(
         if override is not None and role in override:
             items.insert(0, proof(role, "override"))
         elif override is None:
-            if shell_command(tool_id) is not None or tool_id == "WebSearch":
+            if shell_command(name) is not None or name == "WebSearch":
                 items.insert(0, proof(role, "scope"))
-            elif canonical_tool_name(tool_id) != tool_id or (
-                alias and role in keyword_roles(alias)
-            ):
+            elif canonical_tool_name(name) != name or (alias and role in keyword_roles(alias)):
                 items.insert(0, proof(role, "alias_table"))
-            elif (
-                role == "egress"
-                and not items
-                and role in chain_roles(tool_id) - tool_roles(tool_id)
-            ):
+            elif role == "egress" and not items and role in chain_roles(name) - tool_roles(name):
                 # Only the extra publishing rule in chain_roles provides its own proof.
                 items.append(proof(role, "name_verb"))
         if not items:
@@ -236,7 +232,7 @@ def resolve_roles(
         if override is None:
             for role in ("source", "exec"):
                 resolved[role] = (
-                    proof(role, "scope" if shell_command(tool_id) is not None else "catalogue"),
+                    proof(role, "scope" if shell_command(name) is not None else "catalogue"),
                     *resolved.get(role, ()),
                 )
             if egress := code_egress(graph, tool_id, network_names, scope):
@@ -336,9 +332,12 @@ def trifecta_tiers(
     legs: dict[str, list[tuple[str, ChainFact]]] = {}
     for t in tools:
         override = overrides.get(t, overrides.get(t.removeprefix("tool_")))
-        base = tool_legs(t, override)
+        name = graph.tool_name(t)
+        base = tool_legs(name, override)
         requirements = []
-        for leg in sorted(tool_legs(t, override, summary=graph.tool_summary(t) if typed else None)):
+        for leg in sorted(
+            tool_legs(name, override, summary=graph.tool_summary(t) if typed else None)
+        ):
             source: EvidenceSource = "override" if override is not None else "name_verb"
             if leg not in base:
                 source = "annotation" if leg == "egress" else "schema"

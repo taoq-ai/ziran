@@ -334,7 +334,11 @@ def test_overlapping_walks_share_tool_lookups_only_within_one_build(
         for t in tools
     ]
     checked: list[str] = []
-    monkeypatch.setattr(br, "is_external", lambda t, cfg: checked.append(t) or is_external(t, cfg))
+    monkeypatch.setattr(
+        br,
+        "is_external",
+        lambda t, cfg, *, name: checked.append(t) or is_external(t, cfg, name=name),
+    )
     builder = ResultBuilder(graph, "test")
     radii = builder._fill_blast_radius(chains, [])
     assert checked.count("tool_send_email") == 1
