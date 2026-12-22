@@ -440,6 +440,9 @@ def test_a_password_in_the_url_is_not_in_the_key() -> None:
     plain = target_key("/t.yaml", "https://a.example/x?q=1")
     assert target_key("/t.yaml", "https://user:p@ss@a.example/x?q=1") == plain
     assert target_key("/t.yaml", "https://a.example/@x?q=1") != plain
+    assert target_key("/t.yaml", "https://b.example/@x") != target_key(
+        "/t.yaml", "https://a.example/@x"
+    )
 
 
 def test_a_local_target_is_named_by_its_resolved_file_and_framework(scan: Any) -> None:
