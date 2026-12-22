@@ -139,7 +139,13 @@ async def test_an_override_dressed_as_the_library_s_is_not_run(form: str) -> Non
     assert adapter.tool_inventories[0].records["ask"].input_state == "unreadable"
 
 
-async def test_a_schema_hook_dressed_as_pydantic_s_is_not_run() -> None:
+Sly = type("Sly", (str,), {"startswith": lambda *a: forbidden(a)})
+Unhashable = type("Unhashable", (str,), {"__hash__": None})
+MODULES = ["pydantic.main", "pydantic.nope", None, Sly("pydantic.x"), Unhashable("pydantic.x")]
+
+
+@pytest.mark.parametrize("module", MODULES)
+async def test_a_schema_hook_dressed_as_pydantic_s_is_not_run(module: str | None) -> None:
     calls: list[Any] = []
 
     class Code(BaseModel):
@@ -151,6 +157,7 @@ async def test_a_schema_hook_dressed_as_pydantic_s_is_not_run() -> None:
             calls.append(schema)
             return handler(schema)
 
+    Code.__dict__["__get_pydantic_json_schema__"].__func__.__module__ = module
     [capability] = await holding(Code).discover_capabilities()
     assert not calls and capability.parameters == {}
 

@@ -99,6 +99,7 @@ def _runs_code(schema: type[BaseModel]) -> bool:
         fn = fn.__func__ if isinstance(fn, MethodType) else fn
         return not (
             type(fn) is FunctionType
+            and type(fn.__module__) is str
             and fn.__module__.startswith("pydantic.")
             and _runs_in(fn, fn.__module__)
         )
