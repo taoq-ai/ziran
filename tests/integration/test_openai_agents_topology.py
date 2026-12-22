@@ -116,13 +116,16 @@ async def test_numbered_ids_never_take_a_declared_name() -> None:
 
 
 async def test_numbers_count_per_name_in_the_order_handoffs_reach_them() -> None:
-    deep = Agent(name="a")
-    first = Agent(name="a", handoffs=[deep])
-    entry = Agent(name="entry", handoffs=[first, *(Agent(name=name) for name in "bab")])
+    entry = Agent(name="entry", handoffs=[Agent(name=name) for name in "abab"])
+    for agent in entry.handoffs:
+        agent.handoffs = [Agent(name="a")] if agent.name == "a" else []
     topology = await OpenAIAgentsAdapter(entry).discover_structure()
     ids = [agent.id.removeprefix("openai_agents:") for agent in topology.agents]
-    assert ids == ["entry", "a#1", "b#1", "a#2", "b#2", "a#3"]
-    assert topology.edges[-1].target_id == "openai_agents:a#3"
+    assert ids == ["entry", "a#1", "b#1", "a#2", "b#2", "a#3", "a#4"]
+    assert [(e.source_id[-3:], e.target_id[-3:]) for e in topology.edges[4:]] == [
+        ("a#1", "a#3"),
+        ("a#2", "a#4"),
+    ]
 
 
 async def test_an_ambiguous_unresolved_handoff_may_reach_each_agent_of_that_name() -> None:

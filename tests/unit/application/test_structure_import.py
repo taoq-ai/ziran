@@ -355,6 +355,8 @@ async def test_capability_failure_still_imports_the_structure(
 ) -> None:
     class Broken(_StructureAdapter):
         async def discover_capabilities(self) -> list[AgentCapability]:
+            if scanner.graph.warnings:
+                raise TimeoutError
             raise ConnectionError("https://user:secret-token@host.invalid")
 
     # the scanner's structlog logger is cached by earlier tests
@@ -375,6 +377,8 @@ async def test_capability_failure_still_imports_the_structure(
         "Capability discovery failed (ConnectionError): the tool inventory of the target is incomplete"
     ]
     assert "secret-token" not in str([logs, scanner.graph.warnings, inventory])
+    await scanner._discover_and_map_capabilities()  # still nothing listed: not partial
+    assert scanner.graph.tool_inventories == (inventory,)
 
 
 async def test_cancelled_capability_discovery_is_not_swallowed(
