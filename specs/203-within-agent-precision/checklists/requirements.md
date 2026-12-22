@@ -1,63 +1,46 @@
 # Requirements checklist: within-agent evidence for the typed exfiltration row (spec 203)
 
-**Purpose**: requirements quality of spec 203 before plan item ZIRAN-WITHIN-AGENT-PRECISION
-builds it.
-**Created**: 2026-12-22, revised after the review at `f4e2d355` and the arch gate at `684ae201`
+**Purpose**: requirements quality of spec 203 at its close.
+**Created**: 2026-12-22, revised when the spec closed without a rule
 **Feature**: [spec.md](../spec.md)
 
-`[x]` means the criterion was reviewed and holds for the requirements. It does not mean the
-build is done.
+`[x]` means the criterion was reviewed and holds for the requirements.
 
 ## Completeness
 
 - [x] CHK001 Every functional requirement maps to a task; the Requirement coverage table in
       `tasks.md` is the index.
-- [x] CHK002 Each user story has requirements and a success criterion (US1: FR-001, FR-002,
-      FR-004; US2: FR-001, FR-003, FR-004; US3: FR-005; SC-001 to SC-003).
-- [x] CHK003 `plan.md` states what the code does today, including that role proofs are shared
-      by every row and where a typed disclosure row picks its sink fact.
-- [x] CHK004 The owner's answers are in the Clarifications section, and the review's eight
-      findings are answered one by one in `research.md`.
+- [x] CHK002 The one user story has requirements and success criteria (FR-001 to FR-004, SC-001
+      to SC-003).
+- [x] CHK003 `plan.md` states what the code does and lists every path the branch touches,
+      removals included.
+- [x] CHK004 The owner's four answers are in the Clarifications section, the last one with the
+      conclusion it led to.
 
 ## Clarity
 
-- [x] CHK005 FR-001 limits the rule to agents with declared tools. FR-002 specifies the
-      open `npx tsc` command and excludes file writers and unscoped shells. FR-003
-      preserves existing MCP support.
-- [x] CHK006 The row change is named field by field (FR-004, the contract).
-- [x] CHK007 What stays unchanged is stated as byte-equality, not as "same tier" (FR-005, the
-      contract, SC-002, SC-003).
-- [x] CHK008 The spec says what it leaves out and why (`WebSearch`, prompt cues, other runners,
-      inherited sets, hand-offs, a general payload model).
-- [x] CHK009 The unit's flag and its individual rows are distinguished (the contract, story 1
-      scenario 2).
+- [x] CHK005 The outcome is stated first and plainly: no rule ships, and why.
+- [x] CHK006 The two conditions a safe rule would have needed are written down with the reason
+      each grant kind fails or passes.
+- [x] CHK007 The claim that an open tsc grant can write names the options and the source of
+      each fact, and says what was not executed.
 
 ## Consistency
 
-- [x] CHK010 The plan, contract and tasks retain the evidenced tier for spec 167's
-      scenario 7 and its `Bash(*)` twin.
-- [x] CHK011 The contract adds no field or enum value, and FR-004 says the same.
-- [x] CHK012 FR-003 leaves companion evidence and override precedence unchanged.
-- [x] CHK013 `research.md` records both designs' proposals with a decision and a reason for each.
+- [x] CHK008 No file in this folder or under `docs/` still describes a demotion as shipped.
+- [x] CHK009 `research.md` keeps both designs' proposals with a decision and a reason for each,
+      and decision 13 records the final one.
+- [x] CHK010 The measurement plan says it was not run and why it is kept.
 
 ## Measurability
 
-- [x] CHK014 Every acceptance scenario is a definition and an expected tier or a byte-equality,
-      checkable in a unit test without private data.
-- [x] CHK015 The dev measurement names its two arms, the components and the split, the freeze
-      before any audit, the tune run without a veto, the one locked measure run and the
-      decision rule, and it writes nothing to this repository.
-- [x] CHK016 The decision rule is the owner's: arm A only, unrounded C1 lower bound above -0.10
-      and C2 lower bound at least 0.20, reserve declared measure rows, both label sources; C3
-      reported separately.
-- [x] CHK017 No count, total, rate or interval from labelled data is in this folder, stated or
-      implied (G-12 hold). Re-checked after the arch gate found counts and totals in the
-      previous head. The bar thresholds are criteria, not measurements.
-- [x] CHK020 The companion-only ask guard test verifies that FR-003 preserves guard evidence.
+- [x] CHK011 Every acceptance scenario is a definition and an expected tier, checked by
+      `tests/unit/test_open_tsc_grant.py`.
+- [x] CHK012 FR-003 is checkable with one command, `git diff <merge base> -- ziran`.
+- [x] CHK013 No count, total, rate or interval from labelled data is in this folder, stated or
+      implied (G-12 hold). The bar thresholds in the kept measurement plan are criteria.
 
 ## Scope
 
-- [x] CHK018 No rule reads the description or prompt, a label, an owner or a repository name
-      (FR-006).
-- [x] CHK019 The proposals excluded from arm A are recorded with the reasons and with
-      their prior exposure.
+- [x] CHK014 Nothing outside the removed rule changes: the default audit, spec 167's companion
+      rule, inherited sets, skills, session findings and guards are the base's.

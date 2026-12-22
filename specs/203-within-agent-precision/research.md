@@ -1,5 +1,8 @@
 # Research: spec 203 (ZIRAN-WITHIN-AGENT-PRECISION, goal G-13)
 
+Spec 203 closed without a rule on 2026-12-22. The section "Security rounds and what they
+taught" says why; the rest of this file is the design history that led there.
+
 Round 2 merge of two independent round 1 designs: Fable 5.2 and Astra 6.3 (gpt-6.3-astra), both
 at High. Astra then reviewed the merge at `f4e2d355`, and this revision applies that review
 ("Review response" below). Code facts were read at `5c783819` (develop) after the code graph
@@ -47,46 +50,77 @@ design choice rests on it alone.
     a fact's `supported_by`. A weak fact that drops `supported_by` drops the companion's guards
     from `evidence.guards`.
 
-## Security review
+## Security rounds and what they taught
 
-The owner chose to narrow the rule after review of the initial implementation. The
-local check now covers only the exact word `tsc` after `npx`. The stock
-[TypeScript CLI](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
-reads files and JSON project settings, checks types and can emit JavaScript and other files.
-It does not evaluate project or inline code, run tests or execute the emitted program.
-[TypeScript's plugin guide](https://github.com/microsoft/TypeScript/wiki/Writing-a-Language-Service-Plugin)
-also rules out language service plugins during normal command-line checking and emission.
-This describes the compiler, with no guarantee of executable identity.
-[`npx`](https://docs.npmjs.com/cli/v8/commands/npx/) can run a local binary or fetch a
-package. A trailing wildcard can admit a longer name. These choices keep the row possible.
+Three security gates reviewed three successively narrower rules. Each found a concrete way for
+the demoted grant to send. The fourth pass, by the builder the owner escalated to, found that
+the remaining rule cannot be made safe and removed it. Status of the technical claims: the
+gates' probes ran offline on archive copies of the branch; the compiler facts below come from
+the TypeScript documentation and source and were not executed, because no TypeScript install is
+available on the build host.
 
-The other seven tools retain the original evidence.
+**Round 1 (rule: `npx` with one of eight check tools; an unscoped shell beside an unrelated named
+MCP operation).** Seven of the eight tools run project code or load it as configuration or
+plugins: [Mocha](https://mochajs.org/running/cli/) runs tests and passes `-n` options to Node,
+[Vitest](https://vitest.dev/guide/cli) and [Jest](https://jestjs.io/docs/cli) run project
+tests, [ESLint](https://eslint.org/docs/latest/use/configure/configuration-files) and
+[Stylelint](https://stylelint.io/user-guide/configure/) load JavaScript configuration,
+[Prettier](https://prettier.io/docs/plugins) imports plugins and
+[Biome](https://biomejs.dev/guides/plugins/) runs project-defined lint plugins. Code that runs
+can send. A skill's `allowed-tools` only pre-approves, so the session's other tools stay
+available to it ([skills](https://code.claude.com/docs/en/skills)). Lesson: "a local check" is a
+description of intent. What matters is whether the granted command executes content the
+workspace supplies. The owner narrowed the rule to `tsc` and excluded skills.
 
-- [Mocha](https://mochajs.org/running/cli/) runs tests and passes `-n` options to Node,
-  including options that load code. [Vitest](https://vitest.dev/guide/cli) and
-  [Jest](https://jestjs.io/docs/cli) run project tests. A writer can supply those tests.
-- [ESLint](https://eslint.org/docs/latest/use/configure/configuration-files) and
-  [Stylelint](https://stylelint.io/user-guide/configure/) load JavaScript configuration.
-  [Prettier](https://prettier.io/docs/plugins) imports plugins.
-  [Biome](https://biomejs.dev/guides/plugins/) runs project-defined lint plugins, including
-  GritQL rules. Plugin support alone excludes it.
+**Round 2 (rule: `npx tsc` only; the MCP rule with a token check).**
+[`npx`](https://docs.npmjs.com/cli/v8/commands/npx/) prefers the local installation, so an
+agent with `Write` or `Edit` can rewrite the compiler and then run it. For the MCP rule, the
+gate's probes got send-capable names past the token check with plurals (`webhooks`), joined
+words (`sendmessage`), split words (`web_hook`), synonyms (`dispatch`) and server names
+(`mailbox`). Lesson: a remote MCP call carries its arguments to a server whatever the tool is
+called, so no word list establishes that a named operation sends nothing; and a rule about one
+grant depends on every other grant of the agent. The owner dropped the MCP rule and skipped the
+compiler rule for four writer names and unscoped shells.
 
-The second security review at `6de42e33` showed why the declared tools matter.
-`npx` prefers a local installation. A writer can change the compiler that the
-agent later runs. The owner chose to skip the rule for `Write`, `Edit`, `MultiEdit`,
-`NotebookEdit` and unscoped shells. A scoped writer also counts because the audit
-does not establish where the compiler is installed.
+**Round 3 (rule: `npx tsc` unless `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or an unscoped
+shell is declared).** A list of writers fails open. The gate kept demoting with filesystem MCP
+tools (`write_file`, `edit_file`, `move_file`, `create_file`), with grants that hide their
+operations (`mcp__server__*`, `mcp__server`, a bare `*`) and with in-place editors
+(`Bash(sed -i *)`, `Bash(perl -i *)`), and listed more (`cp`, `mv`, `tee`, `patch`, `git apply`,
+a package install, an interpreter). It also noted that the open tsc grant is itself a writer.
+Lesson: the guard has to be an allowlist of non-writers, and the granted command has to be on
+it too.
 
-The owner also dropped the MCP demotion. Any remote MCP call carries arguments
-to a remote server. The security gate's probes found gaps in the token check for
-plurals (`webhooks`), joined words (`sendmessage`), split words (`web_hook`),
-synonyms (`dispatch`) and server names (`mailbox`). Extending a word list cannot
-establish what arguments a server receives. Spec 167 therefore continues to count
-any MCP tool as network support. Arm A excludes the proposed demotion.
+**Round 4 (the fail-closed form).** Two conditions are necessary, and the second leaves nothing.
 
-[Skill pre-approval](https://code.claude.com/docs/en/skills) leaves other session tools
-available. Even when `declared_tools` returns the skill's list, FR-001 excludes that skill
-from the compiler rule.
+1. Every other declared grant is a known non-writer: `Read`, `Glob`, `Grep`. Any shell grant,
+   any `mcp__` grant, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Agent`, `Skill`, a bare `*`
+   and any unknown name keep the row.
+2. The tsc grant cannot write. The
+   [compiler options](https://www.typescriptlang.org/docs/handbook/compiler-options.html)
+   that choose where output goes are `--outDir`, `--outFile`, `--declarationDir`,
+   `--tsBuildInfoFile`, `--generateTrace`, `--generateCpuProfile`, `--init`, `--build`, and
+   `--project` with a project file from the workspace. A grant with a wildcard admits all of
+   them. A `--noEmit` in the granted prefix does not help: the command-line parser gives a
+   boolean flag an optional `true` or `false` argument and lets a later occurrence overwrite an
+   earlier one (`src/compiler/commandLineParser.ts` at v5.4.5, read through a summary of the
+   file), so `npx tsc --noEmit false --outDir ...` matches `Bash(npx tsc --noEmit *)`. With
+   `--allowJs` and an output directory inside `node_modules/typescript/lib`, a workspace file
+   named like the compiler's entry file is emitted over it, and the next `npx tsc` runs it. The
+   gate showed offline that an edited install is what `npx tsc` runs; the emit step was not
+   executed. The agent needs no other tool for this, only workspace content it did not write,
+   which is the label rule's own threat model.
+
+The only tsc grant that cannot write is a fully fixed command, and a fully fixed command has no
+exfiltration row at the base. So the safe rule demotes nothing, and no rule ships.
+
+What the four rounds add up to: a demotion is a negative capability claim, "this grant cannot
+send". A definition supports positive claims (the agent holds this tool) far better than
+negative ones. To demote safely the audit would need facts a definition does not hold: which
+binary a command resolves to, whether the workspace is writable by the agent's other grants and
+by the command itself, and whether the command executes workspace content. Where the raters
+called such a unit unreachable, they judged the intended use, and the gates judged what the
+grant permits. For a scanner the second reading is the one that has to hold.
 
 ## What both designs found
 
@@ -108,22 +142,24 @@ from the compiler rule.
 
 | # | Proposal | From | Decision | Why |
 |---|---|---|---|---|
-| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, only `tsc` without a declared writer or unscoped shell, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
+| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken in Astra's form, narrowed three times, then dropped after the fourth security pass | Seven of the eight tools run project code. The compiler can be rewritten by any other writer and by its own output options, and the only grant that cannot write has no row to demote. See "Security rounds and what they taught". |
 | 2 | Discount a named MCP companion based on its name or roles | both (round 3's c1) | Dropped after the second security review | A remote call sends arguments even when its name and roles give no indication of a send. The gate found gaps in both server and operation matching. |
 | 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Proposed, not built and not measured | Astra's reasons: a fixed search provider still receives variable query content, and the demotion showed a cost on labelled items without a benefit on the rows that decide the bars. |
-| 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Proposed, not built and not measured | Astra's reason: wording selected on the tune half does not establish a data flow. It also reads prompt text for a task phrase, which FR-006 rules out. It remains the only recall idea either design has, and it is on record here with its exposure: fitted on the tune half by the designer who read that half. |
+| 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Proposed, not built and not measured | Astra's reason: wording selected on the tune half does not establish a data flow. It also reads prompt text for a task phrase, which the spec ruled out. It remains the only recall idea either design has, and it is on record here with its exposure: fitted on the tune half by the designer who read that half. |
 | 5 | Broad version-control scopes (`Bash(git *)`) as non-sends | considered by both | Dropped | The label sources split on these. |
-| 6 | Guards: an unconditional deny follows existing handling; ask rules, hooks and prompt promises do not make a row impossible; hooks are never executed | Astra | Taken as FR-007, no code | It is what the code does. |
+| 6 | Guards: an unconditional deny follows existing handling; ask rules, hooks and prompt promises do not make a row impossible; hooks are never executed | Astra | Kept, no code | It is what the code does. |
 | 7 | Inherited tool sets | both | Untouched | They carry no bar, and the built-in web tools are real support. |
 | 8 | Extracting the commands a prompt names and typing them | Fable, tested | Dropped | Too few prompts name a network command for this to carry anything. |
 | 9 | Staging the repository's settings and hook files with a subagent unit in the study harness | Fable | Out of this repository | The raters see those files and the audit does not. It is a protocol question for ziran-paper. |
 | 10 | A symmetric two-fold out-of-fold estimate over the dev items | Astra | Dropped | The owner's answer is one measure-half read. |
 | 11 | A balanced greedy owner partition with a fixed seed | Astra | Not used | The coordinator fixed the hash rule of spec.md, whose tune half one designer had already read. Astra's transitive join of owners and content identities is taken, with every component that touches tune assigned to tune. |
+| 13 | Ship a fail-closed compiler rule (non-writer allowlist for the other grants, a tsc grant that cannot write) | Fable (builder, after the third security round) | Not shipped | It demotes nothing: the tsc grant that cannot write is a fixed command, which has no row. The code under `ziran/` is the base's, and `tests/unit/test_open_tsc_grant.py` pins the evidenced rows. |
 | 12 | Change the shell's egress proof in the shared role resolution | Fable (first draft of this spec) | Replaced | The review found the change leaks into session rows and into the evidence of execution and action rows. The decision now sits on the row (code facts 7 and 8). |
 
 ## Perspectives beyond the current rule
 
 These go further than this spec builds. They are recorded so a later spec can start from them.
+Perspective 7 is the one this spec's own history produced.
 
 1. Three legs, not two roles (Fable). The typed pair asks for a reader and a sink. The label asks
    the lethal-trifecta question: untrusted content, private data and a way out, in one context.
@@ -148,6 +184,12 @@ These go further than this spec builds. They are recorded so a later spec can st
 6. The possible tier as a least-privilege advisory (Fable). For an unscoped shell with no ingress
    evidence, the commands the prompt names are the grant the agent needs, and ziran could print
    that scoped grant as the row's remediation.
+
+7. Demotion needs a negative proof (the security rounds). Flagging rests on what a definition
+   shows; demoting rests on what it rules out, across every grant and every argument the grant
+   admits. A static audit of definitions can rank or annotate such rows (a hint, a suggested
+   fixed command), and it should not lower their tier. Perspective 6 is the constructive form:
+   print the fixed command that has no row, `Bash(npx tsc --noEmit)`, as the remediation.
 
 ## Literature
 
@@ -186,7 +228,7 @@ These go further than this spec builds. They are recorded so a later spec can st
   before interpreting task intent; missing companion files stay unknown.
 - Grewal et al. Fine-Grained Policies for Nested Control and Scoped Data Flow in AI Agents. arXiv
   2612.17087. Record checked. Cited by Astra's design: denied, approval pending and permitted are
-  three outcomes, and without a trace an approval stays unresolved (FR-007).
+  three outcomes, and without a trace an approval stays unresolved.
 - Agent Skills in the Wild. arXiv 2601.10338. Malicious Agent Skills in the Wild. arXiv
   2602.06547. Holzbauer et al. Context Matters: Repository-Aware Security Analysis of the Agent
   Skill Ecosystem. arXiv 2603.16572 (record checked). Context-free static rules over-flag, and
@@ -203,6 +245,12 @@ These go further than this spec builds. They are recorded so a later spec can st
   Summary only.
 
 ## Review response
+
+History: this section and the next answer reviews of rules that were later removed. They are
+kept because the row-scoped mechanism and the measurement protocol they settled still stand for
+a later attempt. Requirement and task numbers in them are those of the spec at `28938d9c`, and
+"the contract" is the `contracts/cc001-rows.md` of that commit, removed since the output no
+longer changes.
 
 Astra reviewed the merge at `f4e2d355` and asked for changes. The eight findings and what was
 done with each:
