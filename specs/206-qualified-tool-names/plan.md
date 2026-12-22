@@ -1,0 +1,1 @@
+Python 3.11+. `tool_to_capability` sets `matching_id`, and `AttackKnowledgeGraph.matching_id` returns it to the existing domain rules. Keep IDs for storage, guard and override lookups. The design respects inward dependencies and adds no dependencies or interfaces. Verify with typed tests and CI checks.
