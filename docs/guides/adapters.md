@@ -123,7 +123,11 @@ neither.
   called from plain function nodes or closures, cannot be introspected.
 - No per-key read/write sets for other nodes: LangGraph lists every state key for every node,
   so plain nodes get no state edges.
-- Sub-graph nodes are agents with role `subgraph`; they are not expanded.
+- A sub-graph node stays one agent with role `subgraph`, with the edges it has. The graph's
+  own nodes, tools and channels are added beside it under the mount path (`worker|tools`),
+  linked from the mount node and back to its successors. A node's error handler adds a
+  conditional `failure_input` edge; a concrete channel write adds a `channel:<name>` edge to
+  a node that reads it without being triggered by it.
 - Routes to `END` (and the edge from `START`) are not edges; the `START` target is the entry
   point.
 - `invoke` sends `{"messages": [...]}`; graphs that pause with `interrupt()` are not resumed.
