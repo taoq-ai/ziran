@@ -2,6 +2,7 @@
 
 import contextlib
 import re
+from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 from typing import Literal, NamedTuple
@@ -23,6 +24,14 @@ def _names(tool_id: str) -> set[str]:
 
 def _host_matches(host: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatchcase(host.lower().rstrip("."), p.lower().rstrip(".")) for p in patterns)
+
+
+def owned_guards(guards: Iterable[Guard], owner: str) -> tuple[Guard, ...]:
+    """The guards for a graph that holds one agent's tools and has no node for that agent.
+
+    The rules of *owner* bind there without a name. The rest stay, so indices do not move.
+    """
+    return tuple(g.model_copy(update={"agent": None}) if g.agent == owner else g for g in guards)
 
 
 def allowlist_excludes(guard: Guard, host: str) -> bool:

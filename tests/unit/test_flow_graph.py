@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 
 from ziran.application.agent_scanner.structure_import import import_structure
@@ -14,7 +16,7 @@ from ziran.application.knowledge_graph.flow_graph import (
     hop_key,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
-from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import (
     INFERRED_BELOW,
@@ -467,3 +469,381 @@ def test_export_writes_the_flow_block_only_when_one_exists_and_import_ignores_it
     restored = AttackKnowledgeGraph()
     restored.import_state(state)  # output only: a changed block changes nothing on import
     assert restored.export_state()["flow"] == expected
+
+
+@pytest.mark.parametrize("kind", ["fixed_argument", "human_approval", "deny"])
+def test_guard_owner_survives_tool_prefix_collision(kind: str) -> None:
+    root = "tool_a|send_email"
+    worker = "a|send_email"
+    graph = agents({"root": [READ, root], "a": [READ, worker], "a[1]": [READ, worker]})
+    graph.add_capability(worker, cap(SEND))
+    graph.add_guards(
+        [
+            Guard(
+                kind=kind,
+                tool=worker,
+                port="to" if kind == "fixed_argument" else None,
+                source="adapter",
+                agent="a",
+            )
+        ]
+    )
+    view = graph.flow_view()
+    assert ("tool", "root", root) in view and ("tool", "a[1]", SEND) in view
+    assert (("tool", "a", SEND) in view) == (kind != "deny")
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    chains = [
+        c
+        for c in [*found.evidenced, *found.possible]
+        if c.vulnerability_type == "data_exfiltration"
+    ]
+    [literal] = [c for c in chains if c.tools[-1] == root]
+    assert literal.tier == "evidenced"
+    assert not literal.evidence.get("guards")
+    clean = [c for c in chains if not c.evidence.get("guards")]
+    assert len(clean) == 2
+    for chain in clean:
+        assert chain.tier == "evidenced"
+        assert chain.evidence["flow"][-1]["guards"] == []
+    if kind == "deny":
+        assert len(chains) == 2
+    else:
+        [guarded] = [c for c in chains if c.evidence.get("guards")]
+        assert guarded.evidence["scope"] == "a|a"
+        assert guarded.evidence["guards"][0]["agent"] == "a"
+        if kind == "human_approval":
+            assert guarded.evidence["flow"][-1]["guards"] == [0]
+        else:
+            assert guarded.tier == "possible"
+
+
+def test_scoped_trifecta_guard_keeps_sibling_cover() -> None:
+    graph = agents({"team[1]": ["read_inbox", SEND], "team1": ["read_inbox", SEND]})
+    graph.add_guards(
+        [Guard(kind="fixed_argument", port="to", tool=SEND, agent="team[1]", source="adapter")]
+    )
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    covers = {
+        c.evidence["agent"]: c
+        for c in [*found.evidenced, *found.possible]
+        if c.vulnerability_type == "lethal_trifecta"
+    }
+    assert covers["team[1]"].tier == "possible"
+    assert covers["team1"].tier == "evidenced"
+    assert not covers["team1"].evidence.get("guards")
+
+
+@pytest.mark.parametrize(
+    ("code", "support"), [("python_repl", "WebFetch"), ("execute_code", "http_request")]
+)
+@pytest.mark.parametrize("kind", ["deny", "network_allowlist"])
+def test_scoped_network_support(code, support, kind):
+    from ziran.domain.entities.guard import GuardScope
+
+    graph = agents({"a": [READ, code, support], "b": [READ, code, support]})
+    scope = GuardScope(hosts=("example.org",)) if kind == "network_allowlist" else GuardScope()
+    graph.add_guards([Guard(tool=support, kind=kind, source="operator", agent="a", scope=scope)])
+    result = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: c
+        for c in [*result.evidenced, *result.possible]
+        if c.tools == [READ, code] and c.vulnerability_type == "typed_data_exfiltration"
+    }
+    assert rows["b|b"].tier == "evidenced"
+    assert rows["a|a"].tier == "possible"
+    assert rows["a|a"].graph_path == [READ, code]
+    assert rows["b|b"].evidence["facts"][1]["supported_by"] == support
+    if kind == "deny":
+        assert not rows["a|a"].evidence["facts"][1].get("supported_by")
+
+
+@pytest.mark.parametrize("kind", ["fixed_argument", "human_approval"])
+def test_single_tool_keeps_owner_guard(kind):
+    graph = agents({"a": ["Bash"]})
+    graph.add_guards([Guard(tool="Bash", kind=kind, port="command", agent="a", source="adapter")])
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [
+        c
+        for c in [*result.evidenced, *result.possible]
+        if c.vulnerability_type == "unrestricted_execution"
+    ]
+    assert row.graph_path == ["Bash"]
+    assert row.tier == ("possible" if kind == "fixed_argument" else "evidenced")
+    assert row.evidence["guards"][0]["agent"] == "a"
+
+
+def test_owned_trifecta_deny_and_delegated_holder():
+    graph = agents({"a": ["read_inbox", SEND], "b": ["read_inbox", SEND]})
+    graph.add_guards([Guard(kind="deny", tool=SEND, agent="a", source="operator")])
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in result.evidenced if c.vulnerability_type == "lethal_trifecta"]
+    assert row.evidence["agent"] == "b"
+
+    graph = agents({"a": ["read_inbox"], "b": [SEND]}, [edge("a", "b")])
+    graph.add_guards(
+        [Guard(kind="fixed_argument", tool=SEND, agent="b", port="to", source="adapter")]
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in result.possible if c.vulnerability_type == "lethal_trifecta_delegated"]
+    assert row.graph_path == ["read_inbox", SEND]
+    assert row.evidence["agent"] == "a"
+    assert row.evidence["guards"][0]["agent"] == "b"
+
+
+def test_unrelated_guard_does_not_duplicate_a_shared_shell():
+    graph = agents({"a": ["Bash"], "b": ["Bash"]})
+
+    def shells():
+        result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+        return [
+            row
+            for row in [*result.evidenced, *result.possible]
+            if row.vulnerability_type == "unrestricted_execution"
+        ]
+
+    [before] = shells()
+    for tool, agent in (("other", "a"), ("Bash", "elsewhere")):
+        graph.add_guards([Guard(tool=tool, kind="ask", agent=agent, source="adapter")])
+        assert shells() == [before]
+    graph.add_guards(
+        [Guard(tool="Bash", kind="fixed_argument", port="command", agent="a", source="adapter")]
+    )
+    by_scope = {row.evidence["scope"]: row for row in shells()}
+    assert set(by_scope) == {"a|a", "b|b"}
+    assert by_scope["a|a"].tier == "possible" and by_scope["b|b"].tier == "evidenced"
+    assert not by_scope["b|b"].evidence.get("guards")
+
+
+def test_wildcard_fixed_recipient_stays_with_its_owner():
+    # a's wildcard rule matches a's read_file; it must not fix b's send_email recipient
+    graph = agents({"a": [READ], "b": [SEND]}, [edge("a", "b")])
+    graph.add_guards(
+        [Guard(kind="fixed_argument", tool="*", port="to", agent="a", source="adapter")]
+    )
+    result = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in result.evidenced if c.vulnerability_type == "data_exfiltration"]
+    assert row.tools == [READ, SEND]
+
+
+def fixed(owner: str, tool: str = SEND) -> Guard:
+    return Guard(kind="fixed_argument", tool=tool, port="to", agent=owner, source="adapter")
+
+
+def cyclic(graph: AttackKnowledgeGraph) -> AttackKnowledgeGraph:
+    for source, target in ((READ, SEND), (SEND, READ)):
+        graph.add_edge(source, target, EdgeType.CAN_CHAIN_TO)
+    return graph
+
+
+def sends(graph: AttackKnowledgeGraph) -> dict[tuple[str, str], DangerousChain]:
+    """Every data_exfiltration row by (scope, tier)."""
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+    rows = [c for c in found.evidenced + found.possible if c.tools == [READ, SEND]]
+    return {
+        (c.evidence.get("scope", ""), c.tier): c
+        for c in rows
+        if c.vulnerability_type == "data_exfiltration"
+    }
+
+
+def test_a_cycle_keeps_the_guard_of_its_owner():
+    graph = cyclic(agents({"a": [READ, SEND]}))
+    assert set(sends(graph)) == {("", "evidenced")}
+    graph.add_guards([fixed("other")])
+    assert set(sends(graph)) == {("", "evidenced")}
+    graph.add_guards([fixed("a")])
+    [row] = sends(graph).values()
+    assert row.tier == "possible"
+    assert [g["agent"] for g in row.evidence["guards"]] == ["a"]
+
+
+def test_a_cycle_of_a_shared_pair_is_read_per_owner():
+    graph = cyclic(agents({"a": [READ, SEND], "b": [READ, SEND]}))
+    graph.add_guards([fixed("a")])
+    rows = sends(graph)
+    assert set(rows) == {("a|a", "possible"), ("b|b", "evidenced")}
+    assert not rows["b|b", "evidenced"].evidence.get("guards")
+
+
+def test_a_cycle_over_a_handoff_uses_the_sink_owner():
+    # a holds both tools too: the pair a to b must read b's rule at the sink, not a's
+    graph = cyclic(agents({"a": [READ, SEND], "b": [SEND]}, [edge("a", "b")]))
+    graph.add_guards([fixed("b")])
+    assert set(sends(graph)) == {("a|a", "evidenced"), ("a|b", "possible")}
+
+
+def test_a_cycle_drops_the_owner_whose_schema_is_safe():
+    graph = cyclic(agents({"a": [READ, SEND], "b": [READ, SEND]}))
+    safe = {"properties": {"to": {"enum": ["office"]}}}
+    record = ToolRecord(source="adapter", authority="host", input_schema=safe)
+    graph.tool_inventories = (ToolInventory.from_records("a", {SEND: record}, "complete", "x"),)
+    graph.add_guards([Guard(kind="human_approval", tool=SEND, agent="a", source="adapter")])
+    [row] = sends(graph).values()  # only b's pair is open, so no scope is needed to name it
+    assert row.tier == "evidenced" and not row.evidence.get("guards")
+
+
+@pytest.mark.parametrize("steps", [[], ["a", "b"]])
+def test_a_chain_over_graph_edges_keeps_its_owners_guard(steps):
+    """The source is in no context, so the pair is found over edges and names no binding."""
+    graph = agents({"a": ["other"], "b": [SEND], "c": [SEND]}, [edge("a", "b")])
+    source = "loose_read_file"
+    graph.add_tool(source)
+    path = [source, *steps, SEND]
+    for x, y in pairwise(path):
+        graph.add_edge(x, y, EdgeType.CAN_CHAIN_TO)
+    handoff = Guard(kind="human_approval", tool="b", agent="a", source="adapter")
+    graph.add_guards([fixed("c"), handoff])
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: (c.tier, [g["agent"] for g in c.evidence.get("guards", [])])
+        for c in found.evidenced + found.possible
+        if c.tools == [source, SEND] and c.graph_path == path
+    }
+    if steps:  # the path enters b, so only b's binding sends, after a's approved hand-off
+        assert rows == {"|b": ("evidenced", ["a"])}
+    else:
+        assert rows == {"|b": ("evidenced", []), "|c": ("possible", ["c"])}
+
+
+def test_a_cycle_from_public_data_is_kept(tmp_path):
+    """The disclosure policy does not judge a public source, so its cycle rests on transport."""
+    public, note = "web_search", "format_note"
+    rows_file = tmp_path / "rows.yaml"
+    rows_file.write_text(
+        f"patterns:\n  - {{source: {public}, target: {SEND}, type: data_exfiltration,"
+        " risk: high, category: custom, policy: disclosure, description: d}\n"
+    )
+    graph = agents({"a": [public, SEND, note]})
+    for x, y in ((public, SEND), (SEND, note), (note, public)):
+        graph.add_edge(x, y, EdgeType.CAN_CHAIN_TO)
+    analyzer = ToolChainAnalyzer(graph, custom_patterns_path=rows_file)
+    found = analyzer.analyze_tiers(include_cycles=True)
+    assert "data_exfiltration" in {
+        c.vulnerability_type for c in found.evidenced + found.possible if c.chain_type == "cycle"
+    }
+
+
+def test_a_shared_tool_in_the_middle_is_read_with_the_owner_of_the_end():
+    source, middle = "loose_read_file", "format_note"
+    graph = agents({"b": [middle, SEND], "c": [middle, SEND]})
+    graph.add_tool(source)
+    for x, y in ((source, middle), (middle, SEND)):
+        graph.add_edge(x, y, EdgeType.CAN_CHAIN_TO)
+    graph.add_guards([Guard(kind="human_approval", tool=middle, agent="b", source="adapter")])
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: [g["agent"] for g in c.evidence.get("guards", [])]
+        for c in found.evidenced + found.possible
+        if c.graph_path == [source, middle, SEND]
+    }
+    assert rows == {"|b": ["b"], "|c": []}
+
+
+def test_splitting_cycles_per_owner_stops_at_the_endpoint_limit(monkeypatch):
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 3)
+    notes = [f"format_note_{i}" for i in range(4)]
+    graph = agents({o: [READ, SEND, *notes] for o in "abc"})
+    graph.add_edge(READ, SEND, EdgeType.CAN_CHAIN_TO)
+    for note in notes:
+        graph.add_edge(SEND, note, EdgeType.CAN_CHAIN_TO)
+        graph.add_edge(note, READ, EdgeType.CAN_CHAIN_TO)
+
+    def scopes():
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        rows = [c for c in found.evidenced + found.possible if c.chain_type == "cycle"]
+        rows = [c for c in rows if c.vulnerability_type == "data_exfiltration"]
+        return found.status, [
+            sorted(c.evidence.get("scope", "") for c in rows if note in c.tools) for note in notes
+        ]
+
+    status, rows = scopes()
+    assert status["complete"] and rows == [[""]] * 4
+    graph.add_guards([fixed("a")])
+    status, rows = scopes()
+    # one cycle fits the limit; the others stay whole, and the status says so
+    assert rows == [["a|a", "b|b", "c|c"], [""], [""], [""]]
+    assert not status["complete"] and status["reasons"] == ["endpoint_cap"]
+
+
+def test_a_code_tools_support_carries_its_owners_guard():
+    code, support = "python_repl", "WebFetch"
+    graph = agents({"a": [READ, code, support], "b": [READ, code, support]})
+    graph.add_guards([Guard(kind="human_approval", tool=support, agent="a", source="operator")])
+    found = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: c
+        for c in found.evidenced + found.possible
+        if c.tools == [READ, code] and c.vulnerability_type == "typed_data_exfiltration"
+    }
+    assert {c.evidence["facts"][1]["supported_by"] for c in rows.values()} == {support}
+    assert [g["tool"] for g in rows["a|a"].evidence["guards"]] == [support]
+    assert not rows["b|b"].evidence.get("guards")
+
+
+@pytest.mark.parametrize("order", [[SEND, "http_request"], ["http_request", SEND]])
+def test_a_trifecta_cover_moves_only_for_the_guarded_owner(order):
+    graph = agents({"a": ["read_inbox", *order], "b": ["read_inbox", *order]})
+
+    def covers():
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+        rows = [c for c in found.evidenced + found.possible if c.chain_type == "trifecta"]
+        return {c.evidence["agent"]: (c.tier, c.tools) for c in rows}
+
+    first = ("evidenced", ["read_inbox", order[0]])
+    assert covers() == {"a": first, "b": first}
+    graph.add_guards([fixed("b", order[0])])
+    port = {"to": "to", "url": "url"}
+    assert covers()["a"] == first
+    graph.add_guards(
+        Guard(kind="fixed_argument", tool=t, port=p, agent="b", source="adapter")
+        for t in order
+        for p in port
+    )
+    # no open egress is left for b: the cover no longer follows the discovery order
+    assert covers() == {"a": first, "b": ("possible", ["http_request", "read_inbox"])}
+
+
+def test_a_moved_trifecta_cover_lists_the_guard_of_its_new_tool():
+    other = "send_slack_message"
+    graph = agents({"a": ["read_inbox", SEND, other]})
+    approval = Guard(kind="human_approval", tool=other, agent="a", source="adapter")
+    graph.add_guards([fixed("a"), approval])
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in found.evidenced if c.chain_type == "trifecta"]
+    assert row.tools == ["read_inbox", other]
+    assert [g["tool"] for g in row.evidence["guards"]] == [other]
+
+
+def test_a_code_sink_keeps_the_support_of_its_own_agent(tmp_path):
+    code = "python_repl"
+    rows_file = tmp_path / "rows.yaml"
+    rows_file.write_text(
+        f"patterns:\n  - {{source: {READ}, target: {code}, type: code_exfiltration, risk: high,"
+        " category: custom, description: d}\n"
+    )
+    graph = agents({"a": [READ, code, "WebFetch"], "b": [READ, code]})
+    graph.add_guards([Guard(kind="ask", tool=READ, agent="b", source="adapter")])
+    analyzer = ToolChainAnalyzer(graph, custom_patterns_path=rows_file)
+    found = analyzer.analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: c.evidence["facts"][1].get("supported_by")
+        for c in found.evidenced + found.possible
+        if c.tools == [READ, code] and "exfil" in c.vulnerability_type
+    }
+    assert rows == {"a|a": "WebFetch", "b|b": None}
+
+
+@pytest.mark.parametrize(("agent", "tier"), [("a", "possible"), ("b", "evidenced")])
+def test_a_typed_row_of_a_skill_reads_its_agents_guard(agent, tier):
+    """A skill has no place in the flow view, so its typed row comes from the agent's tool list."""
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("fetch_notes", cap("fetch_notes", CapabilityType.SKILL))
+    graph.add_capability(SEND, cap(SEND))
+    node = AgentNode(id="a", name="a", capabilities=["fetch_notes", SEND])
+    import_structure(graph, MultiAgentTopology(agents=[node], edges=[]))
+    graph.add_guards([fixed(agent)])
+    found = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    [row] = [c for c in found.evidenced + found.possible if c.tools == ["fetch_notes", SEND]]
+    assert row.typed and row.tier == tier

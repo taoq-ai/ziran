@@ -77,6 +77,10 @@ CLIENT_ALIASES: dict[str, str] = {
 #: as a shell (spec 139).
 _OTHER_SHELLS = frozenset({"PowerShell"})
 
+#: The client's own tool names the alias tables above know (Claude Code's ``Task`` is the old
+#: name of ``Agent`` and is mapped by the reader of a permission list).
+KNOWN_CLIENT_TOOLS: frozenset[str] = frozenset(_BUILTIN_ALIASES) | _OTHER_SHELLS | _INTERNAL_TOOLS
+
 #: Tool ids that grant unscoped shell execution (bare ``Bash`` or ``Bash(*)``).
 UNRESTRICTED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash", "Bash(*)"})
 

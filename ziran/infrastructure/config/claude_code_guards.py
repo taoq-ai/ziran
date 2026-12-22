@@ -9,9 +9,13 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
+from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
+from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
 if TYPE_CHECKING:
+    from collections.abc import Container
+
     from yaml import Node
 
     from ziran.domain.entities.claude_code import ClaudeCodeScan
@@ -20,6 +24,8 @@ if TYPE_CHECKING:
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
+_SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
+_RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
 def _mapping(node: Node | None) -> dict[str, Node]:
@@ -256,8 +262,40 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
-def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
-    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
+def _tool_name(rule: str, servers: Container[str], lengths: Container[int]) -> str:
+    """The tool name of an allow rule when it names a known tool, else ``*`` (unknown).
+
+    A known client tool, or ``mcp__<server>[__<tool>]`` whose server the scan's MCP config
+    names (*lengths*: the lengths of those names). The selector of a rule is never kept, and
+    no other name is guessed at.
+    """
+    match = _PERMISSION.fullmatch(rule)
+    name = match[1] if match else ""
+    name = _RENAMED.get(name, name)
+    if name in CLAUDE_CODE_BUILTIN_TOOLS or name in KNOWN_CLIENT_TOOLS:
+        return name
+    rest = name.removeprefix("mcp__")
+    if rest != name and (rest in servers or _names_mcp_tool(rest, servers, lengths)):
+        return name
+    return "*"
+
+
+def _names_mcp_tool(rest: str, servers: Container[str], lengths: Container[int]) -> bool:
+    """Whether *rest* is ``<server>__<tool>`` for a configured server (CWE-407: no server loop).
+
+    One pass over the ``__`` split points; a prefix is hashed only at a configured name's length.
+    """
+    # The tool part is [\w-]+ or *: _PERMISSION leaves only * ? . outside [\w-].
+    tool_from = max(map(rest.rfind, "*?.")) + 1
+    for split in _SPLIT.finditer(rest):
+        end, tool = split.start(), split.start() + 2
+        valid = tool_from <= tool < len(rest) or (tool == len(rest) - 1 and rest[tool] == "*")
+        if valid and end in lengths and rest[:end] in servers:
+            return True
+    return False
+
+
+def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
     plugin_root = claude_code_plugin_root(scan)
     files = []
     # A plugin's project settings do not govern installations of that plugin.
@@ -270,12 +308,35 @@ def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = Fa
             plugin_root.resolve()
         ):
             files.insert(0, user_file)
+    return [p for p in files if not (p.is_symlink() or p.parent.is_symlink())]
 
+
+def extract_claude_code_parent_tools(
+    scan: ClaudeCodeScan, *, user_settings: bool = False
+) -> list[str] | None:
+    """The tool names of ``permissions.allow`` in the settings: the parent session's tools (#663).
+
+    A rule's selector stays in the settings: a scoped rule counts as its whole tool. An entry
+    that is not a known tool name (with an optional selector) is never echoed: it is the
+    unknown tool ``*``, which marks the session's inventory partial while the known grants
+    stay evidenced. An MCP name counts only when the scan's MCP config names its server.
+
+    None when no settings file lists any, so the parent's tool set is unknown.
+    """
+    lengths = set(map(len, scan.mcp_sources))
+    allowed = [
+        _tool_name(_string(node), scan.mcp_sources, lengths)
+        for path in _settings_files(scan, user_settings)
+        for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
+    ]
+    return list(dict.fromkeys(allowed)) or None
+
+
+def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
+    """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
     facts: list[Guard] = []
     sandbox: list[tuple[str, dict[str, Node], Node | None]] = []
-    for path in files:
-        if path.is_symlink() or path.parent.is_symlink():
-            continue
+    for path in _settings_files(scan, user_settings):
         file = str(path)
         fields = _settings(path)
         permissions = fields.get("permissions")

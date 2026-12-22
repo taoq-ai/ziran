@@ -20,7 +20,7 @@ from ziran.application.knowledge_graph.chain_analyzer import (
 )
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.application.knowledge_graph.guards import call_host, denied
+from ziran.application.knowledge_graph.guards import call_host, denied, owned_guards
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
     RULE_ID,
@@ -301,7 +301,9 @@ class AnalyzerService:
             return []
 
         graph = AttackKnowledgeGraph()
-        graph.add_guards(self._guards)
+        guards = owned_guards(self._guards, session.agent_name)
+        graph.add_guards(guards)
+        own = tuple(g for g in guards if g.applies_to(None))
         graph.trifecta_roles = dict(self._trifecta_roles)
         graph.blast_radius_config = self._blast_radius
         graph.operator_config_valid = self._config_valid
@@ -317,7 +319,7 @@ class AnalyzerService:
         hosts: dict[str, list[str]] = {}
         records: dict[str, ToolRecord] = {}
         for i, call in enumerate(session.tool_calls):
-            if denied(self._guards, call.tool_name, call.arguments):
+            if denied(own, call.tool_name, call.arguments):
                 segment += 1
                 continue
             position.append((segment, i, call.tool_name))
