@@ -337,7 +337,7 @@ def test_overlapping_walks_share_tool_lookups_only_within_one_build(
     monkeypatch.setattr(
         br,
         "is_external",
-        lambda t, cfg, *, name: checked.append(t) or is_external(t, cfg, name=name),
+        lambda t, cfg, **kw: checked.append(t) or is_external(t, cfg, **kw),
     )
     builder = ResultBuilder(graph, "test")
     radii = builder._fill_blast_radius(chains, [])

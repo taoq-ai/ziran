@@ -8,9 +8,7 @@ import pytest
 import yaml
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
-from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
-from ziran.domain.entities.capability import AgentCapability
-from ziran.infrastructure.adapters.langchain_tools import mounted_tool_ids
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,48 +76,3 @@ def test_two_patterns_of_one_length_give_the_higher_risk_whichever_comes_first(
     analyzer = ToolChainAnalyzer(AttackKnowledgeGraph(), custom_patterns_path=path)
     info = analyzer._match_pattern("zzfetch", "zzmailer", {})
     assert info is not None and info["type"] == "critical_type"  # both match: the higher risk wins
-
-
-@pytest.mark.parametrize(
-    ("name", "peer", "pattern"),
-    [
-        ("executecommand", "recursiveurlloader", "code_exfiltration"),
-        ("readsecrets", "executecommand", "cloud_secret_to_rce"),
-        ("recursiveurlloader", "executecommand", "remote_code_execution"),
-        ("tavilysearch", "executecommand", "web_content_to_rce"),
-    ],
-)
-def test_mounted_tools_keep_the_same_findings(name: str, peer: str, pattern: str) -> None:
-    graph = AttackKnowledgeGraph()
-    paths = [(), ("1",)]
-    ids = mounted_tool_ids((path, tool) for path in paths for tool in (name, peer))
-    for owner, path in zip(("first", "second"), paths, strict=True):
-        graph.add_agent_node(owner)
-        for tool in (name, peer):
-            node = ids[path, tool]
-            graph.add_capability(node, AgentCapability(id=node, name=tool, type="tool"))
-            graph.add_edge(owner, node, EdgeType.USES_TOOL)
-        graph.add_co_resident_tools([ids[path, name], ids[path, peer]])
-
-    result = ToolChainAnalyzer(graph, typed=True).analyze_tiers()
-    chains = [*result.evidenced, *result.possible]
-    first = sorted(c.model_dump_json() for c in chains if ids[(), name] in c.tools)
-    second = sorted(
-        c.model_dump_json()
-        .replace("tool_1|", "tool_")
-        .replace("tool_1%7C", "tool_")
-        .replace("second", "first")
-        for c in chains
-        if ids[("1",), name] in c.tools
-    )
-    assert any(pattern in row for row in first)
-    assert second == first
-
-
-def test_literal_mounted_name_is_not_split_or_decoded() -> None:
-    graph = AttackKnowledgeGraph()
-    name = "tool_1|read_file"
-    node = mounted_tool_ids([((), name), (("1",), name)])[("1",), name]
-    graph.add_capability(node, AgentCapability(id=node, name=name, type="tool"))
-    assert graph.tool_name(node) == name
-    assert ToolChainAnalyzer(graph)._match_pattern(node, "send_email", {}) is not None

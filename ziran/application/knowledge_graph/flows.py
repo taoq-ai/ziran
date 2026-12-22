@@ -146,7 +146,7 @@ def record_flows(
 
 def _is_sink(graph: AttackKnowledgeGraph, tool: str, typed: bool) -> bool:
     """A sink by its name or typed roles, or egress by the operator's trifecta overrides."""
-    roles = keyword_roles(graph.tool_name(tool))
+    roles = keyword_roles(graph.matching_id(tool))
     summary = graph.tool_summary(tool) if typed else None
     if summary is not None:
         roles |= summary.metadata_roles

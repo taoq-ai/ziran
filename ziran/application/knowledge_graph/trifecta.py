@@ -115,7 +115,7 @@ def _legs(
     """The legs of *tool_id*, with an override by id or by name without the ``tool_`` prefix."""
     overrides = overrides or {}
     return tool_legs(
-        graph.tool_name(tool_id) if graph else tool_id,
+        graph.matching_id(tool_id) if graph else tool_id,
         overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_"))),
         summary=graph.tool_summary(tool_id) if graph and typed else None,
     )

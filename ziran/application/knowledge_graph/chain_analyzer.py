@@ -508,12 +508,6 @@ class ToolChainAnalyzer:
 
     # ── Direct chains ──────────────────────────────────────────────
 
-    def _pattern_name(self, tool_id: str) -> str:
-        name = self.graph.tool_name(tool_id)
-        canonical = canonical_tool_name(name)
-        # Custom patterns can include the adapter prefix, e.g. tool_python_repl.
-        return f"tool_{name}" if canonical == name and name != tool_id else canonical
-
     def _candidate_pairs(
         self, tool_nodes: list[tuple[str, dict[str, Any]]]
     ) -> dict[tuple[str, str], ChainPatternInfo]:
@@ -523,7 +517,7 @@ class ToolChainAnalyzer:
         and not patterns x pairs: a co-resident set of n tools has n^2 pairs (spec 086).
         """
         tool_ids = [tid for tid, _ in tool_nodes]
-        names = {tid: self._pattern_name(tid) for tid in tool_ids}
+        names = {tid: canonical_tool_name(self.graph.matching_id(tid)) for tid in tool_ids}
         tool_lower = {tid: name.lower() for tid, name in names.items()}
         tool_kw = {tid: self._to_keywords(name) for tid, name in names.items()}
 
@@ -1356,8 +1350,8 @@ class ToolChainAnalyzer:
 
     # ── Single-tool findings ───────────────────────────────────────
 
+    @staticmethod
     def _find_unrestricted_execution(
-        self,
         tool_nodes: list[tuple[str, dict[str, Any]]],
     ) -> list[DangerousChain]:
         """Flag unscoped shell tools (bare ``Bash`` / ``Bash(*)``) on their own."""
@@ -1378,7 +1372,7 @@ class ToolChainAnalyzer:
                 chain_type="direct",
             )
             for tid, _ in tool_nodes
-            if self.graph.tool_name(tid) in UNRESTRICTED_EXEC_TOOLS
+            if tid in UNRESTRICTED_EXEC_TOOLS
         ]
 
     # ── Typed chains (spec 066) ────────────────────────────────────
@@ -1386,8 +1380,8 @@ class ToolChainAnalyzer:
     def _role_source(self, tool_id: str) -> str:
         if tool_id in self._role_overrides:
             return "override"
-        name = self.graph.tool_name(tool_id)
-        return "table" if canonical_tool_name(name) != name else "name_rule"
+        matching = self.graph.matching_id(tool_id)
+        return "table" if canonical_tool_name(matching) != matching else "name_rule"
 
     def _resolve_scopes(self, tool_ids: list[str]) -> dict[str | None, dict[str, Proofs]]:
         scopes: dict[str | None, dict[str, Proofs]] = {}
@@ -1571,8 +1565,8 @@ class ToolChainAnalyzer:
         if key in cache:
             return cache[key]
 
-        source = self._pattern_name(source_id)
-        target = self._pattern_name(target_id)
+        source = canonical_tool_name(self.graph.matching_id(source_id))
+        target = canonical_tool_name(self.graph.matching_id(target_id))
         source_lower = source.lower()
         target_lower = target.lower()
         source_kw = self._to_keywords(source)

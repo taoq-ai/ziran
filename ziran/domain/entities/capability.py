@@ -70,6 +70,11 @@ class AgentCapability(BaseModel):
     requires_permission: bool = Field(
         default=False, description="Whether this capability requires explicit permission"
     )
+    matching_id: str | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="Id the name rules read, when an adapter qualified the id with its owner",
+    )
 
     @field_validator("parameters", "output_schema", mode="before")
     @classmethod
