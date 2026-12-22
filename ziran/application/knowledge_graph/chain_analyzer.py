@@ -29,6 +29,7 @@ from ziran.application.knowledge_graph.blast_radius import MAX_LISTED
 from ziran.application.knowledge_graph.chain_evidence import (
     Proofs,
     apply_facts,
+    calibrated_proofs,
     is_code,
     proof,
     reduce_facts,
@@ -37,7 +38,6 @@ from ziran.application.knowledge_graph.chain_evidence import (
     safe_id,
     split_tiers,
     trifecta_tiers,
-    weak_send,
 )
 from ziran.application.knowledge_graph.chain_patterns import (
     ChainPatternInfo,
@@ -82,9 +82,7 @@ from ziran.application.knowledge_graph.trifecta import tool_legs, tool_scopes
 from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.entities.chain_flow import ANYONE, FlowLabel, LabelSeed, principals
-from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.tool_classifier import classify_tool
-from ziran.domain.tool_summary import RoleEvidence
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
@@ -180,26 +178,6 @@ def best_witnesses(chains: list[DangerousChain]) -> list[DangerousChain]:
     return list(best.values())
 
 
-def calibrated_proofs(
-    graph: AttackKnowledgeGraph, tool: str, final: Proofs, overrides: Mapping[str, Any]
-) -> Proofs:
-    """Possible-strength proofs of roles a calibrated threshold adds (spec 199, FR-015, FR-016).
-
-    For the typed search only: the result never enters the scopes other logic reads. An override
-    holds the whole role set and a code tool's egress is removed on purpose, so neither gains one.
-    """
-    part = graph.calibration[0].role_typing if graph.calibration else None
-    scores = (graph.added_role_scores or {}).get(tool)
-    if not (graph.calibration and part and scores):
-        return {}
-    removed = ROLES if tool in overrides else ("egress",) if is_code(graph, tool) else ()
-    digest = graph.calibration[1].removeprefix("sha256:")[:12]
-    return {
-        role: (RoleEvidence(role=role, source="calibrated", detail=digest, confidence=score),)
-        for role, score in added_roles(final, scores, part.roles, removed).items()
-    }
-
-
 class ToolChainAnalyzer:
     """Analyzes the attack knowledge graph for dangerous tool chains.
 
@@ -235,14 +213,12 @@ class ToolChainAnalyzer:
         *,
         custom_patterns_path: Path | None = None,
         typed: bool = False,
-        within_agent: bool = False,
         role_overrides: Mapping[str, Iterable[str] | None] | None = None,
     ) -> None:
         if role_overrides is not None and not typed:
             raise ValueError("role_overrides needs typed=True")
         self.graph = graph
         self._typed = typed
-        self._within_agent = within_agent
         # validated and materialised once, so a bad or one-shot override fails or survives here
         self._forced = False  # SC-003: every seed violating and every delivery to anyone
         self._labels: dict[Node, Labelled] = {}
@@ -1261,15 +1237,7 @@ class ToolChainAnalyzer:
                     required.append((a, role_fact(a, a_proofs["source"][0])))
                 sink_proof = b_proofs.get(role, ())
                 if sink_proof:
-                    chosen = sink_proof[0]
-                    if (
-                        self._within_agent
-                        and policy == "disclosure"
-                        and not (b in summaries and "egress" in summaries[b].metadata_roles)
-                        and weak_send(b, chosen)
-                    ):
-                        chosen = proof("egress", "unknown", "runtime_arguments")
-                    required.append((b, role_fact(b, chosen)))
+                    required.append((b, role_fact(b, sink_proof[0])))
                 elif ep.use is not None:
                     required.append((b, role_fact(b, proof(role, ep.use.proof))))  # type: ignore[arg-type]
                 chain.evidence["_steps"] = steps

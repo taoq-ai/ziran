@@ -73,7 +73,6 @@ from ziran.domain.entities.multi_agent import (
     MultiAgentTopology,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
-from ziran.domain.tool_aliases import shell_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -231,14 +230,6 @@ def agent_chains(
     ).evidenced
 
 
-def _can_edit_compiler(tool: str) -> bool:
-    """npx can run a local compiler that the agent can modify."""
-    if tool.partition("(")[0] in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
-        return True
-    command = shell_command(tool)
-    return command is not None and not command.replace(":*", "").replace("*", "").strip()
-
-
 def agent_analysis(
     agent: ClaudeCodeAgent,
     *,
@@ -270,17 +261,8 @@ def agent_analysis(
     for tool in tools:
         graph.add_capability(tool, claude_code_tool_capability(tool))
     graph.add_co_resident_tools(tools)
-    declared = declared_tools(agent)
-    analyzer = ToolChainAnalyzer(
-        graph,
-        typed=typed,
-        role_overrides=role_overrides,
-        within_agent=typed
-        and not isinstance(agent, ClaudeCodeSkill)
-        and declared is not None
-        and not any(_can_edit_compiler(tool) for tool in declared),
-    )
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
+    analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
     analysis = analyzer.analyze_tiers(include_cycles=False)
     # a scoped rule's provenance is the agent file and the line of its ``tools`` entry
     line = agent.line_of("tools")

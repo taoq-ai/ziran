@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.guards import denied, guard_matches, guard_reading
-from ziran.domain import tool_roles
 from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
+from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
-from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles
+from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
 from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
 
 if TYPE_CHECKING:
@@ -91,19 +90,6 @@ class SupportedRole(RoleEvidence):
     supported_by: str
 
 
-# shortcut: npx can resolve a different binary, revisit when executable identity is available.
-_LOCAL_CHECK = re.compile(r"npx tsc(?: [\w./=:@,+-]+)*(?: ?\*|:\*)")
-
-
-def weak_send(tool: str, chosen: RoleEvidence) -> bool:
-    """Is the send inferred solely from an open npx tsc grant?"""
-    return (
-        chosen.role == "egress"
-        and chosen.source == "scope"
-        and _LOCAL_CHECK.fullmatch(shell_command(tool) or "") is not None
-    )
-
-
 def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
     summary = graph.tool_summary(t)
     name = summary.name if summary else t.removeprefix("tool_")
@@ -163,6 +149,26 @@ def code_egress(
     return proof("egress", "unknown", "runtime_arguments")
 
 
+def calibrated_proofs(
+    graph: AttackKnowledgeGraph, tool: str, final: Proofs, overrides: Mapping[str, Any]
+) -> Proofs:
+    """Possible-strength proofs of roles a calibrated threshold adds (spec 199, FR-015, FR-016).
+
+    For the typed search only: the result never enters the scopes other logic reads. An override
+    holds the whole role set and a code tool's egress is removed on purpose, so neither gains one.
+    """
+    part = graph.calibration[0].role_typing if graph.calibration else None
+    scores = (graph.added_role_scores or {}).get(tool)
+    if not (graph.calibration and part and scores):
+        return {}
+    removed = ROLES if tool in overrides else ("egress",) if is_code(graph, tool) else ()
+    digest = graph.calibration[1].removeprefix("sha256:")[:12]
+    return {
+        role: (RoleEvidence(role=role, source="calibrated", detail=digest, confidence=score),)
+        for role, score in added_roles(final, scores, part.roles, removed).items()
+    }
+
+
 def role_fact(tool: str, item: RoleEvidence) -> ChainFact:
     subject = safe_id(tool)
     return ChainFact(
@@ -217,7 +223,7 @@ def resolve_roles(
             elif (
                 role == "egress"
                 and not items
-                and role in chain_roles(tool_id) - tool_roles.tool_roles(tool_id)
+                and role in chain_roles(tool_id) - tool_roles(tool_id)
             ):
                 # Only the extra publishing rule in chain_roles provides its own proof.
                 items.append(proof(role, "name_verb"))
