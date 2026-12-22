@@ -69,7 +69,7 @@ class ClaudeCodeAgent(BaseModel):
     #: ``disallowedTools``: removed from the inherited or the declared set (spec 139).
     disallowed_tools: list[str] | None = None
     model: str | None = None
-    #: skills preloaded into the subagent's context, as written (spec 203).
+    #: skills preloaded into the subagent's context, as written (spec 204).
     skills: list[str] = Field(default_factory=list)
     file: str
     key_lines: dict[str, int] = Field(default_factory=dict)
@@ -119,7 +119,7 @@ class ClaudeCodeSkill(ClaudeCodeAgent):
     """
 
     bundled: list[ClaudeCodeSkillFile] = Field(default_factory=list)
-    #: ``context: fork``: the skill runs in a subagent of type ``agent_type`` (spec 203).
+    #: ``context: fork``: the skill runs in a subagent of type ``agent_type`` (spec 204).
     fork: bool = False
     agent_type: str = "general-purpose"
 
@@ -152,7 +152,7 @@ class ClaudeCodeAgentHook(BaseModel):
 
 
 class ClaudeCodeRoute(BaseModel):
-    """A worker that exchanges data with ``caller``: a skill or an agent hook (spec 203)."""
+    """A worker that exchanges data with ``caller``: a skill or an agent hook (spec 204)."""
 
     kind: Literal["skill", "fork", "hook", "preload"]
     caller: str
@@ -160,6 +160,8 @@ class ClaudeCodeRoute(BaseModel):
     label: str
     #: the worker's scope. Its name is an opaque id, its tools are canonical names.
     worker: ClaudeCodeAgent
+    #: a fork's agent type, whose guards bind the worker. Never printed.
+    guard_owner: str | None = None
     #: the line of ``worker.file`` that declares the route.
     line: int = 1
     #: MCP tools the worker may use besides an inherited set.

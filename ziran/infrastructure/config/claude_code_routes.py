@@ -1,4 +1,4 @@
-"""Resolve the skills and agent hooks of a scan to routes between scopes (spec 203, #663).
+"""Resolve the skills and agent hooks of a scan to routes between scopes (spec 204, #663).
 
 Semantics: https://code.claude.com/docs/en/skills (``context``, ``agent``, ``allowed-tools``),
 https://code.claude.com/docs/en/sub-agents (``skills``, scoped names, built-in types) and
@@ -92,6 +92,7 @@ class _Names:
                 # a bare plugin name never replaces a built-in type; a project agent does
                 if not (self.in_plugin(agent) and name in _BUILTIN_TYPES):
                     self.agents[name] = agent
+        self.owners = {SESSION_AGENT, *(a.name for a in scan.agents)}
         # the folder name invokes a skill too
         self.skills = {n for s in scan.skills for n in (*self.of(s), Path(s.file).parent.name)}
 
@@ -148,12 +149,15 @@ def _skill_routes(
         else:
             base["disallowed_tools"] = [*(lacks or ()), *denied]
             worker = ClaudeCodeAgent.model_validate({"name": worker_id, **base})
+        # an unlisted type that shares a scan agent's name is not that agent
+        owner = agent.name if agent else skill.agent_type
         return [
             ClaudeCodeRoute(
                 kind="fork",
                 caller=SESSION_AGENT,
                 label=skill.name,
                 worker=worker,
+                guard_owner=owner if agent or owner not in names.owners else None,
                 line=skill.line_of("context"),
                 extra_tools=[
                     t for t in (*whole, *scoped) if t != "*" and t not in CLAUDE_CODE_BUILTIN_TOOLS

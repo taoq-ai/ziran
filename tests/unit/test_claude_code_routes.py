@@ -1,4 +1,4 @@
-"""Skills and agent hooks as routes beside the session or a subagent (#663, spec 203)."""
+"""Skills and agent hooks as routes beside the session or a subagent (#663, spec 204)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from ziran.application.static_analysis.claude_code_audit import SESSION, _edges
+from ziran.application.static_analysis.claude_code_audit import SESSION, _edges, audit_claude_code
+from ziran.domain.entities.guard import Guard
 from ziran.infrastructure.config import claude_code_plugin as plugin
 from ziran.infrastructure.config import claude_code_routes
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
@@ -249,6 +250,7 @@ def test_only_some_events_return_the_reason(tmp_path: Path, event: str, returns:
         _hook("ZZMARK"),
         _hook("PreToolUse", kind="command"),
         {"PreToolUse": "x", "Stop": [None, {"hooks": [None, {"type": ["agent"]}]}]},
+        {"PreToolUse": 3, "Stop": [{"hooks": 3}]},
         ["PreToolUse"],
     ],
 )
@@ -564,3 +566,137 @@ def test_route_links_are_marked_conditional(tmp_path: Path) -> None:
     _skill(tmp_path, "s", "context: fork\n")
     (route,) = extract_claude_code_routes(load_claude_code(tmp_path))
     assert [e.conditional for e in _edges(route, [])] == [True]
+
+
+def test_blank_names_and_a_matcher_that_is_not_a_string_are_dropped() -> None:
+    assert plugin._strings(["a", " ", "", 1]) == ["a"]
+    (hook,) = plugin.agent_hooks(
+        {"PreToolUse": [{"matcher": ["Bash"], "hooks": [{"type": "agent"}]}]}, "f"
+    )
+    assert hook.matcher == ""
+
+
+# fix round 2: a rule of one agent (#799) follows that agent into its fork or inline skill
+
+
+def _guarded(root: Path, *owners: str, tool: str = "WebFetch") -> set[tuple[str, tuple[str, ...]]]:
+    """(message tail, tools) of the route rows when a deny of *tool* names each of *owners*."""
+    scan = load_claude_code(root)
+    report = audit_claude_code(
+        scan,
+        parent_tools=["Read"],
+        guards=[Guard(kind="deny", tool=tool, source="operator", agent=o) for o in owners],
+        routes=extract_claude_code_routes(scan),
+        tier="all",
+    )
+    rows = report.findings + report.possible_findings
+    return {(f.message.rsplit("across ", 1)[1], f.tools) for f in rows if "across " in f.message}
+
+
+def _guard_project(root: Path) -> None:
+    _agent(root, "sender", "tools: WebFetch\n")
+    _agent(root, "other", "tools: WebFetch\n")
+    _skill(root, "fork-sender", "context: fork\nagent: sender\n")
+    _skill(root, "fork-other", "context: fork\nagent: other\n")
+    _skill(root, "fork-plain", "context: fork\n")
+    _skill(root, "fork-missing", "context: fork\nagent: 'x:gone'\n")
+    _skill(root, "inline", "allowed-tools: WebFetch\n")
+
+
+@pytest.mark.parametrize(
+    ("owner", "loses"),
+    [
+        ("sender", {"forked skill 'fork-sender'", "the Agent tool to subagent 'sender'"}),
+        ("general-purpose", {"forked skill 'fork-plain'"}),
+        ("x:gone", {"forked skill 'fork-missing' (its agent type is not defined in the scan)"}),
+        (SESSION, {"skill 'inline'"}),
+        ("inline", set()),  # a skill is not an agent: the name binds nothing here
+        ("send", set()),
+        ("*", set()),
+    ],
+)
+def test_a_deny_for_one_agent_reaches_its_fork_or_inline_skill_only(
+    tmp_path: Path, owner: str, loses: set[str]
+) -> None:
+    _guard_project(tmp_path)
+    chain = ("Read", "WebFetch")
+    before, after = _guarded(tmp_path), _guarded(tmp_path, owner)
+    assert len({where for where, tools in before if tools == chain}) == 7
+    assert {where for where, tools in before - after if tools == chain} == loses
+
+
+def test_a_session_deny_of_skill_removes_the_routes_of_skills(tmp_path: Path) -> None:
+    _guard_project(tmp_path)
+    left = {where for where, _ in _guarded(tmp_path, SESSION, tool="Skill")}
+    assert left == {f"the Agent tool to subagent '{a}'" for a in ("sender", "other")}
+    assert _guarded(tmp_path, "sender", tool="Skill") == _guarded(tmp_path)
+
+
+def test_a_fork_named_like_another_scope_does_not_take_its_rules(tmp_path: Path) -> None:
+    # the plugin's own Explore is ``plug:Explore``; the skill runs the built-in of that name
+    _write(tmp_path / ".claude-plugin/plugin.json", json.dumps({"name": "plug"}))
+    _agent(tmp_path, "Explore", "tools: WebFetch\n", "agents")
+    _skill(tmp_path, "built-in", "context: fork\nagent: Explore\n", "skills")
+    _skill(tmp_path, "local", "context: fork\nagent: plug:Explore\n", "skills")
+    _skill(tmp_path, "session", f"context: fork\nagent: '{SESSION}'\n", "skills")
+    lost = _guarded(tmp_path) - _guarded(tmp_path, "Explore")
+    assert {where for where, tools in lost if tools == ("Read", "WebFetch")} == {
+        "forked skill 'local'",
+        "the Agent tool to subagent 'Explore'",
+    }
+    assert _guarded(tmp_path) == _guarded(tmp_path, SESSION)
+
+
+def test_a_rule_from_the_operators_file_shows_on_the_fork_and_in_its_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "p"
+    _settings(root, ["Read"])
+    _guard_project(root)
+    rules = [
+        {"kind": "hook", "tool": "Nothing"},
+        {"kind": "deny", "tool": "WebFetch", "agent": "other"},
+        {"kind": "human_approval", "tool": "WebFetch", "agent": "sender"},
+    ]
+    _write(tmp_path / ".ziran/detectors.yaml", json.dumps({"guards": rules}))
+    monkeypatch.chdir(tmp_path)
+    _, doc, _ = _audit(root)
+    rows = {
+        r["message"].rsplit("across ", 1)[1]: r
+        for r in doc["findings"] + doc["possible_findings"]
+        if r.get("tools") == ["Read", "WebFetch"] and "across " in r["message"]
+    }
+    row = rows["forked skill 'fork-sender'"]
+    (guard,) = row["evidence"]["guards"]
+    assert guard["kind"] == "human_approval"
+    assert guard["agent"] in row["evidence"]["agents"]  # the worker's id, as the row names it
+    # the index counts the row's own guards
+    assert (row["replay"]["reason"], row["replay"]["guard_index"]) == ("requires_approval", 0)
+    assert "forked skill 'fork-other'" not in rows
+    assert "guards" not in rows["skill 'inline'"]["evidence"]
+
+
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        ("|\n  Bash\n  Edit", 1),
+        (">\n  Bash Edit", 1),
+        ("mcp__gh__get_*", 1),
+        ("[Bash, 1]", 1),
+        ("{a: 1}", 1),
+        ("Bash Edit", 0),
+        (">-\n  Bash\n  Edit", 0),
+        ("mcp__gh__*", 0),
+    ],
+)
+def test_the_unreadable_deny_lists_of_the_migration_guide_fail_a_baseline_run(
+    tmp_path: Path, value: str, code: int
+) -> None:
+    root = tmp_path / "p"
+    _agent(root, "a", "tools: Read\n")
+    text = f"---\nname: s\ndisallowed-tools: {value}\ndescription: d\n---\nx\n"
+    _write(root / ".claude/skills/s/SKILL.md", text)
+    baseline = str(tmp_path / "b.json")
+    result = CliRunner().invoke(cli, ["audit", str(root), "--write-baseline", baseline])
+    assert result.exit_code == code, result.output
+    assert ("CC000" in result.output) == bool(code)

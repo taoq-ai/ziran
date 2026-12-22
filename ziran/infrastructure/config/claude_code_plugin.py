@@ -145,7 +145,7 @@ def _strings(value: object) -> list[str]:
 def agent_hooks(
     events: object, file: str, line: int = 1, agent: str | None = None
 ) -> list[ClaudeCodeAgentHook]:
-    """The ``type: agent`` hooks of an event map (spec 203). Malformed entries are skipped.
+    """The ``type: agent`` hooks of an event map (spec 204). Malformed entries are skipped.
 
     One hook per event and matcher. YAML aliases can repeat a group or its entries many times,
     so each entries list is read once (CWE-407).

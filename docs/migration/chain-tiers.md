@@ -159,13 +159,31 @@ route. A name that the scan does not define is never printed: an `agent` type gi
 chains over the built-in tools, and a preloaded skill gives a warning with `--tier all`. Without
 an allow list these rows do not appear in the default output.
 
+An operator guard with an `agent` follows that agent here. A guard for an agent type also binds
+every fork of that type, and one for `<session>` also binds an inline skill. A guard for the
+session does not bind a fork or a hook check, and a guard for one type does not bind another. Name
+the type as the agent file does, without the plugin prefix. A skill's own name binds none of these
+rows. When a plugin's agent shares a built-in type's name, a guard of that name binds the plugin's
+agent only.
+
 As with subagents, a baseline holds none of these rows, so `--baseline` does not gate them. A
 skill's own rows are still reported in full there.
 
 Two changes apply with or without an allow list. A tool in a skill's `disallowed-tools` no longer
-counts in that skill's own chains, and `*` there denies every tool. A `disallowed-tools` value that
-is not a tool list is a `CC000` row. An agent's `disallowedTools` may now hold `mcp__*`, which
-used to make the whole list unreadable.
+counts in that skill's own chains, and `*` there denies every tool. An agent's `disallowedTools`
+may now hold `mcp__*`, which used to make the whole list unreadable.
+
+A skill's `disallowed-tools` that cannot be read as a tool list is now a `CC000` row. A baseline
+cannot record that row, so `--baseline` and `--write-baseline` exit 1 where they passed before.
+These forms cause it:
+
+- a literal block scalar (`disallowed-tools: |`) with a name on each line
+- any `|` or `>` block with another key after it, because its text then ends in a line break
+- a partial MCP glob such as `mcp__gh__get_*`
+- a map, or a list with an entry that is not text
+
+Write the names on one line or as a YAML list. For MCP, name each tool, or deny the whole server
+with `mcp__gh` or `mcp__gh__*`.
 
 To review the change, run `ziran audit PATH --tier all` once and read the rows whose
 `evidence.agents` holds `<skill:` or `<hook:`.

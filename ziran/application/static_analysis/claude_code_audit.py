@@ -302,7 +302,7 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
 
 
 def route_inventory(route: ClaudeCodeRoute, scan: ClaudeCodeScan) -> ToolInventory:
-    """The worker's own tools (spec 203). An unread remainder is unresolved, not the caller's."""
+    """The worker's own tools (spec 204). An unread remainder is unresolved, not the caller's."""
     inventory = agent_inventory(route.worker, [*scan.mcp_snapshot_tools, *route.extra_tools])
     if not route.unresolved:
         return inventory
@@ -365,7 +365,7 @@ def session_chains(
     inventory (spec 180), so its chains are possible. Chains between two subagents through the
     session are not reported: only those that use a session tool or its unknown remainder.
 
-    With *route* (spec 203) the graph holds that worker and its caller alone, so a skill's
+    With *route* (spec 204) the graph holds that worker and its caller alone, so a skill's
     pre-approvals or a hook's tools reach no other scope.
     """
     tools = tuple(parent_tools or ())
@@ -466,6 +466,14 @@ def _session_findings(
     assumptions: list[dict[str, Any]],
     route: ClaudeCodeRoute | None = None,
 ) -> list[StaticFinding]:
+    if route and route.kind == "skill":
+        # the graph holds the session and its own skill only, so the session's rules bind both
+        guards = owned_guards(guards, SESSION)
+    elif route and route.guard_owner:
+        name = {"agent": route.worker.name}
+        guards = tuple(
+            g.model_copy(update=name) if g.agent == route.guard_owner else g for g in guards
+        )
     chains, analysis = session_chains(
         scan,
         parent_tools,
@@ -715,7 +723,7 @@ def audit_claude_code(
     analysis incomplete: the operator's file was invalid. ``parent_tools`` is the parent
     session's tool set from the settings (#663); None when they list none, and the session's
     chains are then possible, so they are searched only with ``tier="all"``. ``routes`` are the
-    skills and agent hooks that exchange data with the session or a subagent (spec 203).
+    skills and agent hooks that exchange data with the session or a subagent (spec 204).
     """
     config = config or StaticAnalysisConfig.default()
     # one-shot iterables are read once, so every consumer sees the same sets

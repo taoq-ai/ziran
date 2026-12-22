@@ -24,6 +24,8 @@ without giving either side the tools of the other.
    and it never cancels the skill's list.
 6. Output names tools by their built-in or configured MCP name. It never prints a permission
    selector, a hook command, matcher or prompt.
+7. An operator guard for an agent type binds each fork of that type. One for `<session>` binds the
+   session and its inline skills. Neither reaches a sibling, another fork or a hook check.
 
 ## Acceptance
 
