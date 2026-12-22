@@ -95,12 +95,13 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
 - [x] T012 [P] One sentence each in `docs/migration/shell-send.md`, `docs/concepts/tool-chains.md`
   and the `--typed-chains` row of `docs/reference/cli.md`.
 
-## Phase 5: measurement (taoq-ai/ziran-paper, after merge)
+## Follow-up in taoq-ai/ziran-paper
 
-- [ ] T013 Hand the merged commit sha to the ziran-paper item. The components, the split, the
-  freeze, the tune run, the one locked measure run and the decision are the last section of
-  `spec.md`. Nothing from that run is written to this repository.
-  This stays open for the paper team to run after merge.
+T013 runs on the merged SHA in taoq-ai/ziran-paper. Follow the last section of `spec.md` for
+the components, split, freeze, tune run, single locked measure run and decision. Before using
+any bound for the held-out decision, the report must verify that the scorer returned 95%
+confidence intervals for C1, C2 and C3 for each label source (panel and rater A) in each arm
+(candidate 6 and arm A). Nothing from that run is written to this repository.
 
 ## Requirement coverage
 

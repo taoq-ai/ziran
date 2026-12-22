@@ -272,9 +272,13 @@ retuned, and the measure run goes ahead whatever the tune run shows.
 
 **One locked measure run.** One run, on the measure ids only, audits candidate 6 and arm A. It
 first checks that candidate 6 reproduces its committed flags on the measure ids and that no unit
-key is missing or duplicated, then scores both with `g13_dev_bars.py static` (the 2,000-draw
-intervals, seed 20261201). Reserve declared rows decide; fresh declared rows are a sensitivity
-row; inherited rows are reported apart. Descriptive tables keep the raw label states (yes, no,
+key is missing or duplicated, then scores both with `g13_dev_bars.py static` (2,000 draws,
+95% confidence intervals, seed 20261201). Before using any bound for the held-out decision,
+the report must verify that the scorer returned 95% confidence intervals for C1, C2 and C3
+for each label source (panel and rater A) in each arm (candidate 6 and arm A).
+
+Reserve declared rows decide. Fresh declared rows are a sensitivity row.
+Inherited rows are reported apart. Descriptive tables keep the raw label states (yes, no,
 unsure, missing) and the gained and lost flags by label cell; the projection uses the original
 yes indicator. A paired bootstrap over whole components, the same draws for both arms and both
 label sources, is a sensitivity row with skipped draws reported.

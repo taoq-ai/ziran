@@ -12,6 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from ziran.application.knowledge_graph import chain_analyzer
+from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.static_analysis import claude_code_audit as audit
 from ziran.domain.entities.claude_code import (
     ClaudeCodeAgent,
@@ -38,7 +39,7 @@ def agent(tools: list[str] | None, name: str = "helper") -> ClaudeCodeAgent:
 
 
 def rows(worker: ClaudeCodeAgent, **kwargs: Any) -> list[Row]:
-    with patch.object(chain_analyzer, "split_tiers", wraps=chain_analyzer.split_tiers) as split:
+    with patch.object(chain_analyzer, "split_tiers", wraps=split_tiers) as split:
         audit.agent_analysis(worker, typed=True, **kwargs)
     return [c.model_dump(mode="json") for c in split.call_args.args[0]]
 
