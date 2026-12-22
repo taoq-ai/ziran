@@ -157,8 +157,15 @@ the worker by an opaque id (`<skill:...>` or `<hook:...>`). `file` is the file t
 A deny of the tool, of `Skill`, of `Skill(name)`, or of every tool a hook matches removes the
 route. A name that the scan does not define is never printed: an `agent` type gives possible
 chains over the built-in tools, and a preloaded skill gives a warning with `--tier all`. Without
-an allow list the default output does not change. A tool in a skill's `disallowed-tools` no longer
-counts in that skill's own chains.
+an allow list these rows do not appear in the default output.
+
+As with subagents, a baseline holds none of these rows, so `--baseline` does not gate them. A
+skill's own rows are still reported in full there.
+
+Two changes apply with or without an allow list. A tool in a skill's `disallowed-tools` no longer
+counts in that skill's own chains, and `*` there denies every tool. A `disallowed-tools` value that
+is not a tool list is a `CC000` row. An agent's `disallowedTools` may now hold `mcp__*`, which
+used to make the whole list unreadable.
 
 To review the change, run `ziran audit PATH --tier all` once and read the rows whose
 `evidence.agents` holds `<skill:` or `<hook:`.

@@ -284,10 +284,12 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     """``tools`` less the agent's ``disallowedTools``: a bare name removes every rule of that
     tool, an entry with a specifier only the same string (Claude Code removes the whole tool
     there, so ZIRAN over-reports). Claude Code drops the whole deny list when it holds ``*``,
-    so ziran does too."""
+    so ziran does too. In a skill's ``disallowed-tools`` a ``*`` denies every tool."""
     deny = set(agent.disallowed_tools or ())
     if "*" in deny:
-        return tools
+        return [] if isinstance(agent, ClaudeCodeSkill) else tools
+    if "mcp__*" in deny:
+        tools = [t for t in tools if not t.startswith("mcp__")]
     denied_servers = {entry.removesuffix("__*") for entry in deny if entry.startswith("mcp__")}
     return [
         tool
@@ -299,7 +301,7 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
 
 
 def route_inventory(route: ClaudeCodeRoute, scan: ClaudeCodeScan) -> ToolInventory:
-    """The worker's own tools (spec 201). An unread remainder is unresolved, not the caller's."""
+    """The worker's own tools (spec 203). An unread remainder is unresolved, not the caller's."""
     inventory = agent_inventory(route.worker, [*scan.mcp_snapshot_tools, *route.extra_tools])
     if not route.unresolved:
         return inventory
@@ -362,7 +364,7 @@ def session_chains(
     inventory (spec 180), so its chains are possible. Chains between two subagents through the
     session are not reported: only those that use a session tool or its unknown remainder.
 
-    With *route* (spec 201) the graph holds that worker and its caller alone, so a skill's
+    With *route* (spec 203) the graph holds that worker and its caller alone, so a skill's
     pre-approvals or a hook's tools reach no other scope.
     """
     tools = tuple(parent_tools or ())
@@ -712,7 +714,7 @@ def audit_claude_code(
     analysis incomplete: the operator's file was invalid. ``parent_tools`` is the parent
     session's tool set from the settings (#663); None when they list none, and the session's
     chains are then possible, so they are searched only with ``tier="all"``. ``routes`` are the
-    skills and agent hooks that exchange data with the session or a subagent (spec 201).
+    skills and agent hooks that exchange data with the session or a subagent (spec 203).
     """
     config = config or StaticAnalysisConfig.default()
     # one-shot iterables are read once, so every consumer sees the same sets

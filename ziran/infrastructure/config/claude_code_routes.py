@@ -1,4 +1,4 @@
-"""Resolve the skills and agent hooks of a scan to routes between scopes (spec 201, #663).
+"""Resolve the skills and agent hooks of a scan to routes between scopes (spec 203, #663).
 
 Semantics: https://code.claude.com/docs/en/skills (``context``, ``agent``, ``allowed-tools``),
 https://code.claude.com/docs/en/sub-agents (``skills``, scoped names, built-in types) and
@@ -25,7 +25,7 @@ from ziran.infrastructure.config.claude_code_guards import (
     settings_files,
     tool_name,
 )
-from ziran.infrastructure.config.claude_code_plugin import agent_hooks
+from ziran.infrastructure.config.claude_code_plugin import AGENT_HOOK_EVENTS, agent_hooks
 
 if TYPE_CHECKING:
     from ziran.domain.entities.claude_code import (
@@ -40,21 +40,6 @@ _BUILTIN_TYPES: Final[dict[str, list[str]]] = {
     "claude": [],
     "Explore": ["Edit", "Write", "NotebookEdit"],
     "Plan": ["Edit", "Write", "NotebookEdit"],
-}
-#: events that run agent hooks -> whether the matcher names a tool
-_EVENTS: Final = {
-    "PreToolUse": True,
-    "PostToolUse": True,
-    "PostToolUseFailure": True,
-    "PermissionDenied": True,
-    "PostToolBatch": False,
-    "Stop": False,
-    "SubagentStop": False,
-    "TaskCompleted": False,
-    "TaskCreated": False,
-    "TeammateIdle": False,
-    "UserPromptExpansion": False,
-    "UserPromptSubmit": False,
 }
 #: events whose ``reason`` goes back to the conversation that fired them
 _RETURNS: Final = frozenset(
@@ -81,13 +66,15 @@ def _settings(path: Path) -> dict[str, Any]:
 
 
 def _denied_skills(settings: list[dict[str, Any]]) -> set[str]:
-    """The names and ``prefix *`` patterns of ``Skill(...)`` deny rules."""
+    """The names and ``prefix *`` patterns of ``Skill`` deny rules; ``*`` is every skill."""
     found = set()
     for data in settings:
         permissions = data.get("permissions")
         deny = permissions.get("deny") if isinstance(permissions, dict) else None
         for rule in deny if isinstance(deny, list) else ():
-            if isinstance(rule, str) and rule.startswith("Skill(") and rule.endswith(")"):
+            if rule == "Skill":
+                found.add("*")
+            elif isinstance(rule, str) and rule.startswith("Skill(") and rule.endswith(")"):
                 spec = rule[6:-1].removeprefix("skill:")
                 found.add(spec[:-2] + " *" if spec.endswith(":*") else spec)
     return found
@@ -123,7 +110,7 @@ class _Names:
     def denied(self, skill: ClaudeCodeSkill, rules: set[str]) -> bool:
         """Whether a ``Skill(...)`` deny names the skill, exactly, as a prefix or by plugin."""
         called = self.of(skill)
-        patterns = {*called, *(f"{n} *" for n in called)}
+        patterns = {"*", *called, *(f"{n} *" for n in called)}
         if len(called) > 1:
             patterns.add(f"{self.plugin} *")
         return not rules.isdisjoint(patterns)
@@ -132,7 +119,10 @@ class _Names:
 def _skill_routes(
     skill: ClaudeCodeSkill, scan: ClaudeCodeScan, names: _Names, lengths: set[int]
 ) -> list[ClaudeCodeRoute]:
-    base = {"file": skill.file, "body_line": 1, "disallowed_tools": skill.disallowed_tools}
+    denied = skill.disallowed_tools or []
+    if "*" in denied:  # every tool, so nothing crosses
+        return []
+    base = {"file": skill.file, "body_line": 1, "disallowed_tools": denied}
     worker_id = _opaque("skill", scan, skill.file)
     # a selector is dropped from the name, so only a whole-tool grant is known as granted
     whole: dict[str, None] = {}
@@ -145,18 +135,18 @@ def _skill_routes(
         agent = names.agents.get(skill.agent_type)
         lacks = _BUILTIN_TYPES.get(skill.agent_type)
         if agent is not None:
+            own = agent.disallowed_tools or []
+            if "*" in own:  # Claude Code ignores such a list in an agent file (spec 139)
+                own = []
             worker = agent.model_copy(
                 update={
                     "name": worker_id,
                     "file": skill.file,
-                    "disallowed_tools": [
-                        *(agent.disallowed_tools or ()),
-                        *(skill.disallowed_tools or ()),
-                    ],
+                    "disallowed_tools": [*own, *denied],
                 }
             )
         else:
-            base["disallowed_tools"] = [*(lacks or ()), *(skill.disallowed_tools or ())]
+            base["disallowed_tools"] = [*(lacks or ()), *denied]
             worker = ClaudeCodeAgent.model_validate({"name": worker_id, **base})
         return [
             ClaudeCodeRoute(
@@ -192,7 +182,7 @@ def _skill_routes(
 
 def _matched_tools(hook: ClaudeCodeAgentHook, scan: ClaudeCodeScan, lengths: set[int]) -> list[str]:
     """The tools a hook waits for; ``*`` when any tool may fire it. No pattern is ever run."""
-    if not _EVENTS[hook.event]:
+    if not AGENT_HOOK_EVENTS[hook.event]:
         return ["*"]
     return [
         tool_name(t.strip(), scan.mcp_sources, lengths)
@@ -208,7 +198,7 @@ def _hook_routes(
     groups: dict[tuple[str, str | None, str], ClaudeCodeAgentHook] = {}
     tools: dict[tuple[str, str | None, str], dict[str, None]] = {}
     for hook in hooks:
-        if hook.event not in _EVENTS or hook.agent in plugin_agents:
+        if hook.agent in plugin_agents:
             continue  # Claude Code ignores ``hooks`` in a plugin's agent files
         key = (hook.file, hook.agent, hook.event)
         groups.setdefault(key, hook)
@@ -248,10 +238,14 @@ def extract_claude_code_routes(
     files = [(str(path), _settings(path)) for path in settings_files(scan, user_settings)]
     denied = _denied_skills([data for _, data in files])
     routes = []
+    unused = set()
     for skill in scan.skills:
-        if not names.denied(skill, denied):
+        if names.denied(skill, denied):
+            unused.add(skill.file)
+        else:
             routes += _skill_routes(skill, scan, names, lengths)
-    hooks = [*scan.agent_hooks, *(h for f, d in files for h in agent_hooks(d.get("hooks"), f))]
+    hooks = [h for h in scan.agent_hooks if h.file not in unused]  # they need the skill to run
+    hooks += (h for f, d in files for h in agent_hooks(d.get("hooks"), f))
     routes += _hook_routes(hooks, scan, names, lengths)
     for agent in scan.agents:
         missing = len(set(agent.skills) - names.skills)

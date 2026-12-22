@@ -250,12 +250,13 @@ def apply_baseline(
     A chain is accepted by its tools and type, so a recorded pair chain does not accept a
     lethal trifecta over the same tools.
     """
-    # Skills are not in the baseline schema (spec 125): their rows are never accepted.
+    # Skills are not in the baseline schema (spec 125): their rows are never accepted. A chain
+    # that crosses from a skill's file to the session is a session row, which is not gated (#663).
     skill_files = {s.file for s in scan.skills} | {b.path for s in scan.skills for b in s.bundled}
     kept = [
         dataclasses.replace(f, severity="critical") if f.check_id == "CC000" else f
         for f in findings
-        if f.file_path in skill_files
+        if (f.file_path in skill_files and "agents" not in f.evidence)
         or (f.check_id not in (CHAIN_RULE_ID, LT001) and not _accepted(f, baseline))
     ]
     violations: list[StaticFinding] = []

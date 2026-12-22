@@ -514,7 +514,8 @@ When Claude Code definitions are detected, every JSON row (Python rows included)
 `agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in
 chain order for `CC001`, the first tool of each leg for `LT001`; `[]` when not applicable).
 Otherwise rows keep exactly the five keys above. Each `CC001` row is unique per `(agent, tools)`,
-and an agent has at most one `LT001` row.
+except rows that cross to a subagent, skill or hook, which `evidence.agents` tells apart. An agent
+has at most one `LT001` row.
 
 ```json
 {
@@ -559,7 +560,8 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   resolves outside `PATH`, a symlinked folder inside it (not followed), a `.py` file over 1 MiB,
   more than 1000 bundled files (refused files count), folders nested more than 8 levels, a
   file that is not a regular file, or a `.mcp.json` nested too deeply.
-- `--baseline` does not cover skills: skill rows are always reported in full. `--aibom`,
+- `--baseline` does not cover skills: a skill's own rows are always reported in full, and the
+  chains it forms with the session are left out, as for subagents. `--aibom`,
   `--baseline` and `--write-baseline` still need a plugin or an agent: skills alone exit `2`.
 
 ##### Lethal trifecta (`LT001`)

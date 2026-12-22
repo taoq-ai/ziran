@@ -1,4 +1,4 @@
-"""Skills and agent hooks as routes beside the session or a subagent (#663, spec 201)."""
+"""Skills and agent hooks as routes beside the session or a subagent (#663, spec 203)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from ziran.application.static_analysis.claude_code_audit import SESSION
+from ziran.application.static_analysis.claude_code_audit import SESSION, _edges
+from ziran.infrastructure.config import claude_code_plugin as plugin
+from ziran.infrastructure.config import claude_code_routes
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.config.claude_code_routes import extract_claude_code_routes
 from ziran.interfaces.cli.main import cli
@@ -368,7 +370,7 @@ def test_an_unresolved_preload_is_a_warning_and_a_local_one_is_not(tmp_path: Pat
 
 
 def test_a_malformed_agent_type_is_unresolved_and_no_issue(tmp_path: Path) -> None:
-    _skill(tmp_path, "s", "context: fork\nagent: [x]\ndisallowed-tools: {a: 1}\nhooks: 3\n")
+    _skill(tmp_path, "s", "context: fork\nagent: [x]\nhooks: 3\n")
     _agent(tmp_path, "a", "tools: Read\nskills: {a: 1}\nhooks: [1]\n")
     scan = load_claude_code(tmp_path)
     assert scan.issues == [] and scan.skills[0].agent_type == ""
@@ -429,3 +431,135 @@ def test_routes_do_not_change_the_subagent_rows(tmp_path: Path) -> None:
     _skill(tmp_path, "s", "context: fork\n")
     _skill(tmp_path, "t", "allowed-tools: Read WebFetch\n")
     assert before and subagent_rows() == before
+
+
+# fix round 1: the baseline, wildcard denies, repeated and aliased input
+
+
+@pytest.mark.parametrize("skill_name", ["s", SESSION])
+def test_the_baseline_does_not_gate_session_rows_of_a_skill(
+    tmp_path: Path, skill_name: str
+) -> None:
+    root, file = tmp_path / "p", str(tmp_path / "p.baseline")
+    skill = root / ".claude/skills/s/SKILL.md"
+    front = f"---\nname: '{skill_name}'\ndescription: d\n"
+    _settings(root, ["WebFetch"])
+    _agent(root, "idle", "tools: TodoWrite\n")
+    _write(skill, f"{front}allowed-tools: Read\n---\nGo.\n")
+    assert _audit(root)[0] == 1
+    write = CliRunner().invoke(cli, ["audit", str(root), "--write-baseline", file])
+    assert write.exit_code == 0
+    code, doc, _ = _audit(root, "--baseline", file)
+    assert (code, doc["findings"]) == (0, [])
+    # the skill's own rows are still reported in full, whatever the skill is called
+    _write(skill, f"{front}allowed-tools: Read WebFetch\n---\nGo.\n")
+    code, doc, _ = _audit(root, "--baseline", file)
+    assert code == 1 and "CC001" in {f["rule"] for f in doc["findings"]}
+    assert not [f for f in doc["findings"] if "agents" in f.get("evidence", {})]
+
+
+@pytest.mark.parametrize("agent", ["Explore", "general-purpose", "w", "missing"])
+@pytest.mark.parametrize("deny", ["'*'", "Bash *", "Bash, *"])
+def test_a_star_in_a_skills_deny_denies_every_tool_of_its_fork(
+    tmp_path: Path, agent: str, deny: str
+) -> None:
+    _settings(tmp_path, ["Read", "WebFetch"])
+    _agent(tmp_path, "w", "tools: Read, Bash\n")
+    _skill(tmp_path, "s", f"context: fork\nagent: {agent}\ndisallowed-tools: {deny}\n")
+    _, doc, _ = _audit(tmp_path, "--tier", "all")
+    assert _routes(doc, "possible", "<skill:") == {}
+
+
+def test_a_star_in_an_agents_deny_does_not_cancel_the_skills_deny(tmp_path: Path) -> None:
+    # Claude Code ignores an agent's list that holds ``*`` (spec 139)
+    _agent(tmp_path, "w", "tools: Read, Bash, Edit\ndisallowedTools: '*, Edit'\n")
+    _skill(tmp_path, "s", "context: fork\nagent: w\ndisallowed-tools: Bash\n")
+    assert _fork_worker_tools(tmp_path) == {"Read", "Edit"}
+
+
+def test_a_star_denies_an_inline_skills_own_grants(tmp_path: Path) -> None:
+    _settings(tmp_path, ["Read"])
+    _skill(tmp_path, "s", "allowed-tools: Read WebFetch\ndisallowed-tools: '*'\n")
+    _, doc, _ = _audit(tmp_path, "--tier", "all")
+    assert [f for f in doc["findings"] + doc["possible_findings"] if f["rule"] == "CC001"] == []
+
+
+def test_a_deny_of_every_mcp_tool_keeps_the_other_denies(tmp_path: Path) -> None:
+    _write(tmp_path / ".mcp.json", json.dumps({"mcpServers": {"team": {"command": "x"}}}))
+    front = "context: fork\nallowed-tools: mcp__team__send\ndisallowed-tools: Bash, mcp__*\n"
+    _skill(tmp_path, "s", front)
+    assert load_claude_code(tmp_path).issues == []
+    tools = _fork_worker_tools(tmp_path)
+    assert "Read" in tools and not tools & {"Bash", "mcp__team__send"}
+
+
+def test_an_unreadable_skill_deny_is_an_issue(tmp_path: Path) -> None:
+    _skill(tmp_path, "s", "disallowed-tools: {ZZMARK: 1}\n")
+    (issue,) = load_claude_code(tmp_path).issues
+    assert "disallowed-tools" in issue.message and "ZZMARK" not in issue.message
+    assert issue.line == 4
+
+
+@pytest.mark.parametrize("deny", ["Skill", "Skill(*)", "Skill(skill:*)", "Skill(s)"])
+@pytest.mark.parametrize("file", ["settings.json", "settings.local.json"])
+def test_a_denied_skill_has_no_route_and_no_hook(tmp_path: Path, deny: str, file: str) -> None:
+    _write(tmp_path / ".claude" / file, json.dumps({"permissions": {"deny": [deny]}}))
+    _skill(tmp_path, "s", f"allowed-tools: Read\nhooks: {json.dumps(_hook('Stop'))}\n")
+    assert extract_claude_code_routes(load_claude_code(tmp_path)) == []
+
+
+def test_a_matcher_with_the_old_agent_tool_name_is_read(tmp_path: Path) -> None:
+    _settings(tmp_path, ["WebFetch"], deny=["Agent"], hooks=_hook("PreToolUse", "Task"))
+    _agent(tmp_path, "idle", "tools: TodoWrite\n")
+    assert _routes(_audit(tmp_path)[1], "possible", "<hook:") == {}
+
+
+def test_aliased_hook_groups_and_entries_are_read_once() -> None:
+    class Entries(list[Any]):
+        reads = 0
+
+        def __iter__(self) -> Any:
+            type(self).reads += 1
+            return super().__iter__()
+
+    entries = Entries([{"type": "command"}] * 50 + [{"type": "agent"}])
+    same = {"matcher": "Bash", "hooks": entries}
+    groups = [same] * 500 + [{"matcher": f"m{i}", "hooks": entries} for i in range(500)]
+    found = plugin.agent_hooks({"PreToolUse": groups, "Stop": groups, "ZZ": groups}, "f")
+    assert Entries.reads == 1
+    # one per event and matcher, in order, unknown events left out
+    assert [(h.event, h.matcher) for h in found[:2]] == [
+        ("PreToolUse", "Bash"),
+        ("PreToolUse", "m0"),
+    ]
+    assert len(found) == 2 * 501
+
+
+def test_an_aliased_matcher_is_split_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    real = claude_code_routes.tool_name
+
+    def counting(token: str, *rest: Any) -> str:
+        calls.append(token)
+        return real(token, *rest)
+
+    monkeypatch.setattr(claude_code_routes, "tool_name", counting)
+    matcher = "|".join(f"T{i}" for i in range(100))
+    group = f"&g {{matcher: '{matcher}', hooks: [{{type: agent}}]}}"
+    aliases = ", ".join(["*g"] * 200)
+    _agent(tmp_path, "a", f"tools: Read\nhooks: {{PreToolUse: [{group}, {aliases}]}}\n")
+    assert len(extract_claude_code_routes(load_claude_code(tmp_path))) == 1
+    assert len(calls) == 100
+
+
+@pytest.mark.parametrize("read", [plugin._strings, plugin._tool_list, plugin._deny_list])
+def test_aliased_names_are_kept_once(read: Any) -> None:
+    name = "x" * 10_000 + " "
+    found = [n for n in read([name] * 300) if n]
+    assert found == ["x" * 10_000]
+
+
+def test_route_links_are_marked_conditional(tmp_path: Path) -> None:
+    _skill(tmp_path, "s", "context: fork\n")
+    (route,) = extract_claude_code_routes(load_claude_code(tmp_path))
+    assert [e.conditional for e in _edges(route, [])] == [True]

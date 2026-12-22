@@ -57,6 +57,21 @@ logger = get_logger(__name__)
 
 MAX_FILE_BYTES: Final = 1_048_576
 _AGENT_KEYS = ("name", "description", "tools", "model")
+#: events that run agent hooks -> whether the matcher names a tool
+AGENT_HOOK_EVENTS: Final = {
+    "PreToolUse": True,
+    "PostToolUse": True,
+    "PostToolUseFailure": True,
+    "PermissionDenied": True,
+    "PostToolBatch": False,
+    "Stop": False,
+    "SubagentStop": False,
+    "TaskCompleted": False,
+    "TaskCreated": False,
+    "TeammateIdle": False,
+    "UserPromptExpansion": False,
+    "UserPromptSubmit": False,
+}
 MAX_SKILL_FILES: Final = 1000
 MAX_SKILL_DEPTH: Final = 8
 _OUTSIDE = "file resolves outside the plugin root"
@@ -93,12 +108,13 @@ def _tool_list(value: object) -> object:
     entries = [value] if isinstance(value, str) else value
     if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
         return value
-    return [t for e in entries for t in _split_tools(e)]
+    # YAML aliases can repeat one long entry many times: read it once (CWE-770)
+    return [t for e in dict.fromkeys(entries) for t in _split_tools(e)]
 
 
 #: One deny entry ZIRAN reads as Claude Code does: a plain tool name, or one balanced
 #: ``Name(spec)``, an MCP server wildcard, or ``*`` (spec 139).
-_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|mcp__[\w-]+__\*|\*")
+_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|mcp__(?:[\w-]+__)?\*|\*")
 
 
 def _deny_list(value: object) -> list[str] | None:
@@ -112,6 +128,7 @@ def _deny_list(value: object) -> list[str] | None:
     raw = [value] if isinstance(value, str) else value
     if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
         return None
+    raw = list(dict.fromkeys(raw))
     if any(not (c == " " or (c.isprintable() and not c.isspace())) for t in raw for c in t):
         return None
     entries = [t for e in raw for t in _split_tools(e) if t]
@@ -121,26 +138,36 @@ def _deny_list(value: object) -> list[str] | None:
 def _strings(value: object) -> list[str]:
     """A name list in frontmatter; anything else is empty."""
     items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    return [i.strip() for i in items if isinstance(i, str) and i.strip()]
+    names = dict.fromkeys(i for i in items if isinstance(i, str))
+    return [name for i in names if (name := i.strip())]
 
 
 def agent_hooks(
     events: object, file: str, line: int = 1, agent: str | None = None
 ) -> list[ClaudeCodeAgentHook]:
-    """The ``type: agent`` hooks of an event map (spec 201). Malformed entries are skipped."""
+    """The ``type: agent`` hooks of an event map (spec 203). Malformed entries are skipped.
+
+    One hook per event and matcher. YAML aliases can repeat a group or its entries many times,
+    so each entries list is read once (CWE-407).
+    """
+    runs_agent: dict[int, bool] = {}
+    found: dict[tuple[str, str], None] = {}
+    for event in AGENT_HOOK_EVENTS if isinstance(events, dict) else ():
+        groups = events.get(event)  # type: ignore[attr-defined]
+        for group in groups if isinstance(groups, list) else ():
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(entries, list):
+                continue
+            if id(entries) not in runs_agent:
+                runs_agent[id(entries)] = any(
+                    isinstance(h, dict) and h.get("type") == "agent" for h in entries
+                )
+            if runs_agent[id(entries)]:
+                matcher = group.get("matcher")
+                found[event, matcher if isinstance(matcher, str) else ""] = None
     return [
-        ClaudeCodeAgentHook(
-            event=event,
-            matcher=m if isinstance(m := group.get("matcher"), str) else "",
-            file=file,
-            line=line,
-            agent=agent,
-        )
-        for event, groups in (events.items() if isinstance(events, dict) else ())
-        for group in (groups if isinstance(groups, list) else ())
-        if isinstance(event, str) and isinstance(group, dict)
-        if isinstance(entries := group.get("hooks"), list)
-        and any(isinstance(h, dict) and h.get("type") == "agent" for h in entries)
+        ClaudeCodeAgentHook(event=event, matcher=matcher, file=file, line=line, agent=agent)
+        for event, matcher in found
     ]
 
 
@@ -357,6 +384,12 @@ class _Scanner:
             if "allowed-tools" in key_lines:
                 key_lines["tools"] = key_lines["allowed-tools"]
         fields["disallowed_tools"] = _deny_list(data.get("disallowed-tools"))
+        if fields["disallowed_tools"] is None and data.get("disallowed-tools") is not None:
+            self.issue(
+                file,
+                f"{prefix}invalid frontmatter field 'disallowed-tools': not a tool list, ignored",
+                key_lines.get("disallowed-tools", 1),
+            )
         fields["fork"] = data.get("context") == "fork"
         if (agent_type := data.get("agent")) is not None:  # "": a type that resolves to nothing
             fields["agent_type"] = agent_type.strip() if isinstance(agent_type, str) else ""

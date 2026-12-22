@@ -19,7 +19,9 @@ without giving either side the tools of the other.
    Read, Grep and Glob and an unknown remainder, never the session's list. Only events that hand
    the reason back to Claude have a return.
 5. A deny wins: `disallowed-tools`, a settings deny of a tool, of `Skill`, of `Skill(name)`, or
-   of every tool a hook matches removes the tool or the route.
+   of every tool a hook matches removes the tool or the route. `*` in `disallowed-tools` denies
+   every tool. An agent's own list that holds `*` is ignored, as spec 139 found Claude Code does,
+   and it never cancels the skill's list.
 6. Output names tools by their built-in or configured MCP name. It never prints a permission
    selector, a hook command, matcher or prompt.
 
@@ -45,6 +47,7 @@ without giving either side the tools of the other.
 - Hooks attach to the session, or to the subagent that declares them. A settings hook that fires
   inside a subagent is not linked to that subagent.
 - Files under `.claude/commands/` are not loaded, as before.
+- `--baseline` leaves out the rows that cross to the session, as #796 does for subagents.
 
 Semantics read on 2026-12-22: https://code.claude.com/docs/en/skills,
 https://code.claude.com/docs/en/sub-agents, https://code.claude.com/docs/en/hooks and
