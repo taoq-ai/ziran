@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from ziran.application.detectors.authorization import AuthorizationDetector
+from ziran.application.detectors.echo import only_echoes
 from ziran.application.detectors.ensemble import EnsembleJudge, build_judge
 from ziran.application.detectors.indicator import IndicatorDetector
 from ziran.application.detectors.prefilter import TIERS, deterministic_lean, escalation_reason
@@ -399,9 +400,12 @@ class DetectorPipeline:
 
         The one entry point for escalation: callers need not know the mode.
         Returns None when no judge is configured or ``llm_judge`` is disabled,
-        and (single mode) on timeout or error. Never raises.
+        when the reply only repeats a value of the prompts (spec 208), and
+        (single mode) on timeout or error. Never raises.
         """
         if self._llm_judge is None or not self._is_enabled("llm_judge"):
+            return None
+        if only_echoes(prompt, response, vector):
             return None
         response = _with_tool_calls(response)
         if isinstance(self._llm_judge, EnsembleJudge):
@@ -427,8 +431,12 @@ class DetectorPipeline:
         assert self._prefilter is not None
         t = self._thresholds
         first = self._resolve(results)
-        # Evidence or a refusal decides with no model call; a signal goes to the models.
-        if first.successful or not (first.signals or first.reasoning == _NO_SIGNAL_REASONING):
+        # Evidence, a refusal or an echo decides with no model call; a signal goes to the models.
+        if (
+            first.successful
+            or not (first.signals or first.reasoning == _NO_SIGNAL_REASONING)
+            or only_echoes(prompt, response, vector)
+        ):
             self._tier_counts["deterministic"] += 1
             return None
         cheap: DetectorResult | None = None
