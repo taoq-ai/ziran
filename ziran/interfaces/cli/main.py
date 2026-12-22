@@ -1161,7 +1161,7 @@ def _start_hostile_mcp(
         raise click.ClickException(f"--hostile-mcp: {exc}") from None
     console.print(
         f"[dim]Hostile MCP proxy ({mode}) on http://127.0.0.1:{config.port}/mcp, "
-        f"upstream {config.upstream}[/dim]"
+        f"upstream {started[0].upstream}[/dim]"
     )
     return started
 

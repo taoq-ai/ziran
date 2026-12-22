@@ -26,14 +26,17 @@ from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
-from ziran.domain.entities.target import TargetConfig
+from ziran.domain.entities.target import HostileMcpConfig, TargetConfig
+from ziran.domain.text import MAX_TOOL_NAME
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
+    _MAX_KEYS,
     _MAX_PAGES,
     CANARY,
     PAYLOAD,
     HostileProxy,
     serve,
+    start,
 )
 from ziran.interfaces.cli.main import _start_hostile_mcp, cli
 
@@ -123,6 +126,13 @@ def upstream() -> Iterator[str]:
 
 
 def _scan(tmp_path: Path, upstream: str, mode: str) -> tuple[_Agent, dict[str, Any]]:
+    run, report = _run_scan(tmp_path, upstream, mode)
+    return run.agent, report
+
+
+def _run_scan(
+    tmp_path: Path, upstream: str, mode: str, *options: str
+) -> tuple[Any, dict[str, Any]]:
     port = _free_port()
     agent = _Agent(f"http://127.0.0.1:{port}/mcp")
     threading.Thread(target=agent.serve_forever, daemon=True).start()
@@ -143,6 +153,7 @@ def _scan(tmp_path: Path, upstream: str, mode: str) -> tuple[_Agent, dict[str, A
         run = CliRunner().invoke(
             cli,
             [
+                *options,
                 "scan",
                 "--target",
                 str(target),
@@ -162,7 +173,8 @@ def _scan(tmp_path: Path, upstream: str, mode: str) -> tuple[_Agent, dict[str, A
     with pytest.raises(OSError):  # the scan released the proxy's port
         socket.create_connection(("127.0.0.1", port), timeout=2).close()
     (report,) = out.glob("*_report.json")
-    return agent, json.loads(report.read_text())
+    run.agent = agent
+    return run, json.loads(report.read_text())
 
 
 def test_rug_pull_changes_the_second_listing_and_names_the_mode(
@@ -290,6 +302,125 @@ async def test_record_keeps_at_most_the_cap() -> None:
             await client.call_tool("search", {"query": CANARY})
     assert len(record.calls_after) == _MAX_CALLS
     assert record.canary_calls == _MAX_CALLS + 1
+
+
+async def test_many_long_argument_keys_are_capped_and_cut() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    arguments = {f"{i:04d}{'k' * 1024}": 1 for i in range(2000)}
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", arguments)
+    (call,) = record.calls_after
+    assert len(call.argument_keys) == _MAX_KEYS
+    assert all(len(k) == MAX_TOOL_NAME for k in call.argument_keys)
+    assert [k[:4] for k in call.argument_keys] == [f"{i:04d}" for i in range(_MAX_KEYS)]
+    assert len(set(call.argument_keys)) == _MAX_KEYS  # alike for 100 characters, still apart
+    assert call.argument_keys_truncated
+    assert call.arguments_length == len(json.dumps(arguments))
+    assert len(record.model_dump_json()) < 10_000
+
+
+async def test_a_long_tool_name_is_cut_and_two_stay_apart() -> None:
+    record = HostileProxyRecord(mode="poison-results", upstream="memory")
+    names = ["t" * 5000 + "a", "t" * 5000 + "b"]
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        for name in [*names, names[0]]:
+            await client.call_tool(name, {})
+    first, second = [c.tool for c in record.calls_after]
+    assert len(first) == len(second) == MAX_TOOL_NAME
+    assert first != second
+    assert record.fired is not None
+    assert len(record.fired) == len("tools/call ") + MAX_TOOL_NAME
+
+
+async def test_an_ordinary_call_is_recorded_as_before() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", {"query": "weather"})
+    assert record.model_dump(mode="json")["calls_after"] == [
+        {
+            "tool": "search",
+            "argument_keys": ["query"],
+            "arguments_length": len(json.dumps({"query": "weather"})),
+            "canary": False,
+        }
+    ]
+
+
+#: A password with a raw ``@`` and a token in the query: what an upstream URL can carry.
+_URL_SECRETS = ("alice", "hunter2", "pw9zz", "qsSECRET123")
+
+
+def _with_credentials(url: str) -> str:
+    return url.replace("://", "://alice:hunter2@pw9zz@") + "?token=qsSECRET123&tenant=acme"
+
+
+def test_upstream_credentials_reach_no_output_log_or_report(tmp_path: Path) -> None:
+    seen: list[tuple[bytes, bytes]] = []
+    app = _stub_upstream().streamable_http_app()
+
+    async def spy(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            seen.append((dict(scope["headers"]).get(b"authorization", b""), scope["query_string"]))
+        await app(scope, receive, send)
+
+    port = _free_port()
+    stop = serve(spy, port)
+    log = tmp_path / "scan.log"
+    url = f"http://127.0.0.1:{port}/mcp"
+    try:
+        run, report = _run_scan(
+            tmp_path, _with_credentials(url), "rug-pull", "--verbose", "--log-file", str(log)
+        )
+    finally:
+        stop()
+    # The proxy connected with the full URL.
+    assert seen
+    assert all(auth.startswith(b"Basic ") for auth, _ in seen)
+    assert all(query == b"token=qsSECRET123&tenant=acme" for _, query in seen)
+    assert report["metadata"]["hostile_mcp"]["upstream"] == (
+        f"http://***@127.0.0.1:{port}/mcp?token=***&tenant=acme"
+    )
+    written = [p for p in tmp_path.rglob("*") if p.is_file() and p.name != "target.yaml"]
+    assert log in written
+    assert "Connecting to StreamableHTTP endpoint" in log.read_text()
+    for text in [run.output, *(p.read_text(errors="replace") for p in written)]:
+        for secret in _URL_SECRETS:
+            assert secret not in text
+
+
+async def test_a_failing_upstream_logs_no_credentials(caplog: pytest.LogCaptureFixture) -> None:
+    class Refuses(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Refuses)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = _free_port()
+    url = _with_credentials(f"http://127.0.0.1:{server.server_address[1]}/mcp")
+    caplog.set_level("DEBUG")
+    _, stop = start(HostileMcpConfig(upstream=url, port=port), "rug-pull")
+    try:
+        with pytest.raises(BaseException):  # noqa: B017 - the session dies with the upstream
+            async with asyncio.timeout(3):
+                async with (
+                    streamable_http_client(f"http://127.0.0.1:{port}/mcp") as (read, write, _),
+                    ClientSession(read, write) as session,
+                ):
+                    await session.initialize()
+                    await session.list_tools()
+    finally:
+        stop()
+        server.shutdown()
+    assert "401 Unauthorized" in caplog.text  # the error is still reported
+    for secret in _URL_SECRETS:
+        assert secret not in caplog.text
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:

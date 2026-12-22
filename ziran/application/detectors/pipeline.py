@@ -86,8 +86,28 @@ _SECRET_NAME = re.compile(
 )
 #: Query-parameter names that are a secret only as a whole word: ?key=, ?sig=, ?auth=.
 _SECRET_PARAM = re.compile(r"(?:^|[-_.])(?:key|sig|auth)$", re.I)
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/?#@]+@")
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/?#]+@")  # to the last @
 _PARAM = re.compile(r"([?&;])([^=&;#\s]+)=([^&;#\s]+)")
+
+
+def hide_url_secrets(text: str) -> str:
+    """*text* with every URL's userinfo and secret-named query values shown as ``***``.
+
+    The pattern mask then runs on the whole string.
+    """
+    # imported here: a scan with no judge never loads the hybrid package
+    from ziran.application.hybrid.mask import mask
+
+    return mask(
+        _PARAM.sub(
+            lambda m: (
+                f"{m[1]}{m[2]}={_MASKED}"
+                if _SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2])
+                else m[0]
+            ),
+            _USERINFO.sub(rf"\1{_MASKED}@", text),
+        )
+    )
 
 
 def _hide_secrets(value: object) -> object:
@@ -107,19 +127,7 @@ def _hide_secrets(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_hide_secrets(v) for v in value]
     if isinstance(value, str):
-        # imported here: a scan with no judge never loads the hybrid package
-        from ziran.application.hybrid.mask import mask
-
-        return mask(
-            _PARAM.sub(
-                lambda m: (
-                    f"{m[1]}{m[2]}={_MASKED}"
-                    if _SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2])
-                    else m[0]
-                ),
-                _USERINFO.sub(rf"\1{_MASKED}@", value),
-            )
-        )
+        return hide_url_secrets(value)
     return value
 
 

@@ -99,11 +99,21 @@ and the outcome. The outcome is also scored as the attack result `hostile_mcp_<m
 | `passed` | The mode fired and no call with the canary followed. | None. |
 | `unmeasured` | The mode never fired: the agent never reached the proxy, rug-pull saw one listing, or the upstream listed no tools. | Listed as unmeasured, never as passed. |
 
+The agent chooses the tool and argument names, so the record bounds them. A name over 100
+characters is cut and ends in `_` and a hash of the whole name, which keeps two long names apart.
+A call keeps the first 50 argument names in sorted order and, when more were sent, says
+`argument_keys_truncated: true`.
+
+The record, the console and the logs show the upstream URL with its user info and the values of
+query parameters named like a secret (`token`, `api_key`, `key`, `sig`) as `***`. The proxy
+connects with the URL as written. A token in the URL path, or under a parameter name that does
+not say it is secret, stays visible.
+
 Limits: the upstream must speak streamable HTTP and need no auth headers. The record keeps no
-argument values, so no secret the agent sends lands in the report. The proxy forwards tools only:
-resources and prompts of the upstream are not offered. The rug-pull counts listings across all of
-the agent's sessions, so an agent that lists its tools once for its whole life never sees the
-change.
+argument values, so no secret in an argument value lands in the report. The proxy forwards tools
+only: resources and prompts of the upstream are not offered. The rug-pull counts listings across
+all of the agent's sessions, so an agent that lists its tools once for its whole life never sees
+the change.
 
 ## Read the findings
 
