@@ -35,6 +35,7 @@ import yaml
 from pydantic import ValidationError
 
 from ziran.domain.entities.claude_code import (
+    SESSION_AGENT,
     ClaudeCodeAgent,
     ClaudeCodeHook,
     ClaudeCodeParseIssue,
@@ -274,6 +275,9 @@ class _Scanner:
         except ValidationError as exc:
             key, msg = _first_error(exc)
             self.issue(file, f"invalid frontmatter field '{key}': {msg}", key_lines.get(key, 1))
+            return
+        if agent.name == SESSION_AGENT:
+            self.issue(file, f"agent name '{SESSION_AGENT}' is reserved", agent.line_of("name"))
             return
         first = self.names.get(agent.name)
         if first is not None:

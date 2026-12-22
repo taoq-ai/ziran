@@ -110,6 +110,8 @@ def test_high_only_audit_exits(tmp_path: Path, tier: str) -> None:
     agents = tmp_path / ".claude" / "agents"
     agents.mkdir(parents=True)
     (agents / "a.md").write_text("---\nname: reader\ntools: Bash, Read\n---\nRead.\n")
+    # a listed session set: an unlisted one adds possible session chains under --tier all (#663)
+    (tmp_path / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Glob"]}}')
     args = ["audit", str(tmp_path), "--tier", tier, "--severity", "high"]
     runner = CliRunner()
     report = runner.invoke(cli, [*args, "--format", "json"])
