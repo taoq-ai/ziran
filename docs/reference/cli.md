@@ -81,6 +81,9 @@ ziran scan [OPTIONS]
 | `--carriers` | No | - | YAML file of folders the target's tools read (`workspace_dir`, `knowledge_base_dir`, `page_dir` with `page_url`). Turns on the document and image carrier vectors. A vector whose folder is not named, or whose attachment the adapter cannot send, reads unmeasured, so the scan reports INCOMPLETE. See [Attack Library](attack-library.md#document-and-image-carriers). |
 | `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. Every started run keeps an attempt record with its stages; on an adapter that isolates sessions the target is reset before the first run too, and `evidence.trials` adds `stages`, `rates` and, for a complete fixed sample, `asr_at` and `pass_hat`. See [Stage results](../concepts/red-teaming.md#stage-results) |
 | `--control-replay` | No | off | Rerun the benign task of each tool-result injection finding at `tool_call` or `tool_call_state` with no payload, after a target reset. The level counts only the calls (tool name and argument names, and argument values for a sink tool) the control run did not make; with none left it drops to `text_only`. `evidence.control_replay` records `ran`, `added_calls` and the `reason`, and the Markdown report shows it beside the level. A phase runs one attack at a time and each attack gets twice its timeout. Each replayed finding costs one more target run; on a live model pair it with `--trials`. See [Control replay](../guides/interpreting-results.md#control-replay) |
+| `--trace-export` | No | - | File the remote target's tracing writes. ZIRAN reads it once after the last attack: a tool call in it that carries an attack value is evidence, as if ZIRAN had seen the call. Sends a W3C `traceparent` with each attack unless the target sets `probe_markers`. The outcome is in `metadata.trace_evidence`; a file that is missing, empty or not read whole adds a warning and fails `ziran ci`. Needs `--target`, is refused with `--trials` above 1 and turns `--incremental` off. See [Read the target's traces as evidence](observability.md#read-the-targets-traces-as-evidence) |
+| `--trace-format` | No | `otel` | Format of `--trace-export`: `otel` (OTLP JSON, one object or one per line), `langfuse` or `langsmith` |
+| `--trace-wait` | No | `10` | Seconds (0 to 600) to let the target's exporter write its last spans before ZIRAN reads `--trace-export` |
 | `--tools` | No | `record` | How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's tools run. `record` wraps each tool and records the call's name and arguments before it runs. In `record` and `stub`, sandbox receivers answer wrapped calls to reserved destinations, and those calls appear as stubbed. For other destinations, `stub` also makes each tool that role typing marks `egress`, `exec` or `high_impact` return a canned result without running, and refuses before it runs, or stops the scan at the start for, a tool it can see but not wrap (a run a tool's own code starts is not seen). Stubbing goes by the tool's name, so wrapped source tools such as `fetch_url` and `http_get` still run for unreserved destinations. `live` installs no wrapper. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Other adapters run live, and `stub` stops the scan there. `--incremental` is off under `stub`. See [Tool interception](../guides/adapters.md#tool-interception) |
 | `--memory-persists` | No | off | The in-process agent keeps its memory across a reset, for example a store keyed by user. Two-session memory vectors run, injected form included, where they would skip as `no memory across sessions`, and TAP keeps one shared session. Under the default `--tools record` the memory write and the session 2 send run the real tools, and the memory vectors' sinks (`*.ziran-memory-probe.example`) have no sandbox receiver: for an agent with real memory or send tools, add `--tools stub` and delete the planted skill after the scan. With `--target` the scan stops: a remote target declares `memory_persists_across_reset` in its YAML. See [Two-session vectors](../guides/custom-attacks.md#two-session-vectors) |
 | `--exploit-scope` | No | - | Exploitation mode: a YAML scope file with `operator`, `targets` (endpoint URLs matched by origin, or agent files relative to the scope file) and `sinks` (loopback or `.invalid` hosts). The scan stops before any adapter loads for a target outside the scope, a remote target without `--attest-authorized`, `--tools record`, or `--tools live` without `--allow-live-tools`. Under `--tools stub` no tool runs: sources and calls naming a credential path return canary data, and calls naming a host outside `sinks` are refused. Remote requests outside `targets` are refused before they are sent. The result keeps `metadata.exploitation`. See [Red teaming](../concepts/red-teaming.md#exploitation-mode) |
@@ -748,24 +751,27 @@ The JSON report includes a partial tool inventory for each agent in the input, b
 calls observed in its traces.
 
 ```
-ziran analyze-traces --source otel|langfuse [OPTIONS]
+ziran analyze-traces --source otel|langfuse|langsmith [OPTIONS]
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--source` | `otel` or `langfuse` (required) |
-| `--input` | Trace file: JSONL for OTel, JSON for Langfuse. Without it, `langfuse` pulls from the API |
+| `--source` | `otel`, `langfuse` or `langsmith` (required) |
+| `--input` | Trace file: one JSON document, or one per line. Without it, `langfuse` pulls from the API |
 | `--project-id`, `--session-id`, `--since`, `--incremental` | Langfuse API pull: keep one project, pull one session, set a time window (`24h`, `7d`, an ISO date), start where the last pull ended |
 | `--out`, `--format` | Report directory and format: `json`, `markdown`, `html` |
 | `--alert`, `--config`, `--digest`, `--dry-run-alerts` | Deliver matches to the sinks in the `alerts:` block of `--config`; one digest issue instead of one per session; preview without sending |
 | `--tier` | Select `evidenced` (default) or `all` for the exit code and alerts. Both tiers appear in the report. |
 | `--typed-chains` | Detect typed chains using the order of observed calls. Off by default |
 | `--predeploy-result` | Pre-deploy campaign result JSON for alert correlation and, with `--typed-chains`, tool metadata from the scan inventory |
+| `--scan-result FILE` | Scan report JSON of the traced agent: report each vector whose attack value is in a tool call of the traces |
+| `--trusted-task TEXT` | The task the traced agent was given: report each state-changing tool call whose values come from tool output and not from the task |
 | `--aibom FILE` | AI-BOM from `ziran audit --aibom`: MCP servers and agents the traces name but the BOM lacks are added as shadow, and the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | Verbose output |
 
 Exit `0` when no critical chain matched in the selected tiers, `1` when one did, `2` when the command could not
-finish. See [Analyze Traces](../guides/analyze-traces.md).
+finish. It also exits `1` when `--scan-result` or `--trusted-task` finds a call or cannot judge the
+traces, and when the file is too large to read whole. See [Analyze Traces](../guides/analyze-traces.md).
 
 ---
 

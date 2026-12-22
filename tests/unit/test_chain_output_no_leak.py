@@ -84,7 +84,7 @@ def test_exit_matrix(tmp_path, monkeypatch, tier, exit_code):
     path = tmp_path / "trace.json"
     path.write_text(report.model_dump_json())
     assert runner.invoke(cli, ["ci", str(path), *args]).exit_code == exit_code
-    ingestor = AsyncMock()
+    ingestor = AsyncMock(reading=None)
     ingestor.ingest.return_value = [session]
     ingestor.save_cursor = lambda: None
     monkeypatch.setattr(traces, "_build_ingestor", lambda _: ingestor)

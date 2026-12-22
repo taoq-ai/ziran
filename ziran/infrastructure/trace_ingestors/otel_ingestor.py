@@ -172,8 +172,10 @@ class OTelIngestor(TraceIngestor):
                             reading.skipped += 1
                             continue
                         key = own or resource_session or span.get("traceId", "")
-                        if key:
-                            yield str(key), service_name, span
+                        if not key:
+                            reading.skipped += 1
+                            continue
+                        yield str(key), service_name, span
 
     def _build_session(
         self, session_id: str, tool_calls: list[ToolCallEvent], agent_name: str, end: datetime

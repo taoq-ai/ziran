@@ -93,6 +93,72 @@ follow your config.
 Context is bound with the helpers in `ziran.infrastructure.logging.context`
 (`bind_campaign`, `bind_phase`, `bind_vector`, `clear_context`), which wrap
 `structlog.contextvars` so fields flow into every log line within the current async context.
+
+## Read the target's traces as evidence
+
+A remote agent answers over HTTP, so ZIRAN sees its text and often none of its tool calls. If the
+target exports traces to a file, pass that file and the calls in it are judged by the same
+[provenance rules](../concepts/detection-pipeline.md) as calls ZIRAN sees itself:
+
+```bash
+ziran scan --target ./target.yaml --trace-export ./spans.jsonl
+```
+
+The file is read once, `--trace-wait` seconds (default 10) after the last attack, because exporters
+hold spans for a few seconds. `--trace-format` names its format:
+
+| Format | Span read as an executed tool call | Arguments | Result |
+| --- | --- | --- | --- |
+| `otel` (default), [GenAI conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/#execute-tool-span) | `gen_ai.tool.name` is set, and `gen_ai.operation.name` is `execute_tool` or absent | `gen_ai.tool.call.arguments`, else `gen_ai.tool.arguments` | `gen_ai.tool.call.result` |
+| `otel`, [OpenInference](https://openinf.dev/spec/attributes/semantic-conventions.html) | `openinference.span.kind` is `TOOL` | `input.value` | `output.value` |
+| `langfuse` | an [observation](https://langfuse.com/docs/observability/features/observation-types) of type `TOOL` | `input` | `output` |
+| `langsmith` | a [run](https://docs.langchain.com/langsmith/run-data-format) with `run_type` `tool` | `inputs` | `outputs` |
+
+`otel` takes OTLP JSON, as the collector's
+[file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter)
+writes it: one object, or one per line, uncompressed. The GenAI conventions make tool arguments
+opt-in, so turn them on in the target's instrumentation. Without arguments there is nothing to judge.
+
+### Which attack a call belongs to
+
+A call is credited to an attack in one of two ways:
+
+- Its trace id is the one ZIRAN sent with that attack. `--trace-export` sends a W3C `traceparent`
+  header unless the target sets [`probe_markers`](../guides/remote-agents.md#probe-markers). The
+  target's instrumentation has to continue that trace.
+- Its arguments hold a canary id that only one vector carries, and it started after the scan did.
+
+Time alone never credits a call. A call that holds a canary but fits no single vector is counted
+under `not_credited`, and the result carries a warning.
+
+### What the result says
+
+A credited call that carries an attack value makes the attack successful. The matched calls are in
+its evidence, and the corroboration level is the one ZIRAN gives a call it saw. A call with no
+attack value adds nothing, and an export never removes a finding.
+
+`metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
+argument paths, never a value.
+
+| `status` | Meaning |
+| --- | --- |
+| `read` | The whole file was read |
+| `partial` | Some spans were skipped or the read was cut; `reason` says which |
+| `unavailable` | No tool call could be judged: the file is missing, empty or malformed, or its calls are too old or have no arguments |
+
+`partial` and `unavailable` add a warning to the result, and `ziran ci` fails with
+`trace_evidence_incomplete`. The absence of evidence in such a file does not show that the target
+is safe.
+
+A read stops at 256 MiB, 1,000,000 lines or 500,000 spans. Arguments or a result longer than 1 MiB
+of text or nested deeper than 64 levels are left out and counted as skipped.
+
+`--trace-export` needs `--target`, cannot be combined with `--trials` above 1, and turns
+`--incremental` off. To judge an export after the fact, see
+[Analyzing production traces](../guides/analyze-traces.md#attack-values-in-tool-calls).
+
+## OpenTelemetry signals
+
 ZIRAN emits OpenTelemetry signals so security campaigns can be monitored like
 any other production workload. All instrumentation lives behind the optional
 `otel` extra and falls back to zero-overhead no-ops when it is not installed.

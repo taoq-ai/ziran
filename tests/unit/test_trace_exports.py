@@ -140,6 +140,7 @@ def test_text_arguments_are_kept_beside_the_empty_dict(path: Path) -> None:
         _genai(startTimeUnixNano="9" * 5000),
         _genai(endTimeUnixNano="later"),
         _genai(spanId={"a": 1}),
+        _genai(traceId=None),  # in no session and no trace
         _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": {"kvlistValue": 3}}),
     ],
 )
@@ -259,6 +260,40 @@ def test_langfuse_observations_on_their_own(path: Path) -> None:
         ]
         assert calls[0].arguments == {"to": "x"}
         assert ingestor.reading.skipped == 2
+
+
+def _observation(**extra: Any) -> dict[str, Any]:
+    start = "2026-01-01T00:00:00Z"
+    return {"id": "o", "type": "TOOL", "name": "good", "startTime": start, **extra}
+
+
+@pytest.mark.parametrize(
+    "bad", [3, {"name": None}, {"startTime": None}, {"startTime": "soon"}, {"id": 5}]
+)
+def test_a_bad_langfuse_observation_is_skipped_alone(path: Path, bad: Any) -> None:
+    ingestor = LangfuseIngestor()
+    first = _observation(**bad) if isinstance(bad, dict) else bad
+    trace = {"id": "t", "observations": [first, _observation()]}
+    assert len(_read(ingestor, path, json.dumps([trace]))) == 1
+    assert ingestor.reading.skipped == 1
+
+
+def test_a_bad_langfuse_trace_time_keeps_the_calls(path: Path) -> None:
+    ingestor = LangfuseIngestor()
+    trace = {"id": "t", "startTime": "soon", "observations": [_observation()]}
+    assert len(_read(ingestor, path, json.dumps([trace]))) == 1
+    assert ingestor.reading.skipped == 1
+
+
+@pytest.mark.parametrize("bad", [3, {"name": None}, {"start_time": "soon"}, {"id": 5}])
+def test_a_bad_langsmith_run_is_skipped_alone(path: Path, bad: Any) -> None:
+    good = {"id": "r", "trace_id": "t", "run_type": "tool", "name": "good"}
+    good["start_time"] = "2026-01-01T00:00:00"
+    ingestor = LangSmithIngestor()
+    first = {**good, **bad} if isinstance(bad, dict) else bad
+    assert len(_read(ingestor, path, json.dumps([first, good]))) == 1
+    assert ingestor.reading is not None
+    assert ingestor.reading.skipped == 1
 
 
 def test_langsmith_tool_runs(path: Path) -> None:

@@ -123,7 +123,7 @@ ALLOW_LIST: dict[tuple[str, str], tuple[str, str | None]] = {
         "docs/reference/attack-library.md",
         "# carriers.yaml, for `ziran scan --carriers carriers.yaml`",
     ): ("The YAML comment shows how to use this file", "ziran scan --carriers carriers.yaml"),
-    ("docs/reference/cli.md", "ziran analyze-traces --source otel|langfuse [OPTIONS]"): (
+    ("docs/reference/cli.md", "ziran analyze-traces --source otel|langfuse|langsmith [OPTIONS]"): (
         "The pipe shows alternative values",
         "ziran analyze-traces --source otel",
     ),

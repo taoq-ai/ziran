@@ -27,7 +27,13 @@ record it, or there is nothing to judge.
 | `status` | `read`, `partial` (something was skipped or cut) or `unavailable` |
 | `reason` | Why it is not `read`; absent otherwise |
 | `spans`, `tool_calls`, `skipped` | Counts from the read |
-| `not_credited` | Calls that hold a canary and credit nobody: `before_scan`, `shared_canary` |
+| `not_credited` | Calls that hold a canary and credit nobody: `before_scan`, `shared_canary`, `vector_without_result` |
 | `evidence[]` | `vector_id` (null for T3), `rule`, `tie` (`trace_id`, `canary` or `task`), `tool`, `trace_id`, `span_id`, `argument_paths` |
 
-At most 100 rows are listed; `evidence_count` has the total.
+At most 100 rows are listed; `evidence_count` has the total. When the file could not be read at all,
+only `status`, `reason`, `evidence_count` and `evidence` are present.
+
+## `metadata.trace_export` (`analyze-traces` only)
+
+Present when something was left out: `spans` read, parts `skipped`, and `cut`, the bound the read
+stopped at or null. A cut read exits 1.

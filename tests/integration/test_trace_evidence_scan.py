@@ -222,6 +222,21 @@ def test_an_export_that_gives_nothing_is_never_clean(
     assert [v.rule for v in gate.violations] == ["trace_evidence_incomplete"]
 
 
+def test_a_scan_with_an_export_reuses_no_cached_result(scan: Any) -> None:
+    """A cached vector sends nothing, so its export could show no call of it."""
+    for _ in range(2):
+        report, agent, output = scan(_leak, "--incremental")
+        assert "--incremental disabled: --trace-export" in output
+        assert agent.traceparents
+        assert _row(report)["successful"] is True
+
+
+def test_the_probe_markers_the_target_sets_are_kept(scan: Any) -> None:
+    report, agent, _ = scan(_leak, target={"probe_markers": "header"})
+    assert not any(agent.traceparents)
+    assert _row(report)["evidence"]["trace_evidence"][0]["tie"] == "canary"
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [

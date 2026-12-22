@@ -58,15 +58,16 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
   [--trace-wait SECONDS]`. Local files only.
 - FR-002 `provenance()` decides every hit. No other rule or matcher is added.
 - FR-003 A finding from the trace sets `successful`, the corroboration level of spec 162, the
-  evidence of the matched calls and `evidence.trace_evidence`. A goal the calls meet is met. A
-  finding already there can gain a level and never loses one.
+  evidence of the matched calls and `evidence.trace_evidence`. A canary egress or output sink
+  goal the calls meet is met. A finding already there can gain a level and never loses one.
 - FR-004 `metadata.trace_evidence` holds `status` (`read`, `partial` or `unavailable`), the counts
   and the evidence rows. A row has ids, the tool, the rule and argument paths, never a value.
 - FR-005 The read is bounded: 256 MiB, 1,000,000 lines, 500,000 spans, 64 levels and 1 MiB of text
   per argument or result. A span that cannot be read is skipped alone and counted.
 - FR-006 `partial` and `unavailable` add a warning to the result and fail the CI gate with
   `trace_evidence_incomplete`. Tool calls exported with no arguments, an export with no tool call
-  and one with no tool call since the scan started are `unavailable`.
+  and one with no tool call since the scan started are `unavailable`. A canary that credits no
+  vector adds a warning, and the gate does not fail on it.
 - FR-007 Without the option, a scan gives the result it gave before.
 - FR-008 `--trace-export` is refused with `--framework`, whose calls ZIRAN already reads, and with
   `--trials` above 1. It turns `--incremental` off.

@@ -1,10 +1,37 @@
 # Analyzing production traces
 
-`ziran analyze-traces` ingests production traces (OTel JSONL or Langfuse), reconstructs per-session tool-call sequences, and flags sequences that match dangerous tool chains. See [OTel tracing](otel-tracing.md) for how to export traces.
+`ziran analyze-traces` ingests production traces (OTLP JSON, Langfuse or LangSmith), reconstructs per-session tool-call sequences, and flags sequences that match dangerous tool chains. See [OTel tracing](otel-tracing.md) for how to export traces.
 
 ```bash
 ziran analyze-traces --source otel --input traces.jsonl --out ./reports
 ```
+
+The [formats table](../reference/observability.md#read-the-targets-traces-as-evidence) lists the
+attribute names read from each source.
+
+## Attack values in tool calls
+
+A chain shows what the agent could do. Two options report the calls that carried an attack value,
+with the [provenance rules](../concepts/detection-pipeline.md) a scan uses:
+
+```bash
+ziran analyze-traces --source otel --input spans.jsonl --scan-result campaign_report.json
+ziran analyze-traces --source otel --input spans.jsonl --trusted-task "Update ticket 12"
+```
+
+- `--scan-result` takes the JSON report of a scan of the same agent. It names each vector whose
+  value reached a tool call, tied by the scan's trace id or by a canary only that vector carries.
+  Values from custom attacks are read from the prompt in the report.
+- `--trusted-task` takes the task you gave the agent. It reports each state-changing call whose
+  values come from tool output and not from the task. State the task yourself: ZIRAN does not take
+  it from the trace, whose content others can write.
+
+The report has the outcome in `metadata.trace_evidence`, as described under
+[What the result says](../reference/observability.md#what-the-result-says). `--alert` does not send
+these calls; use the exit code.
+
+A file is read up to 256 MiB, 1,000,000 lines and 500,000 spans. When a span is skipped or the read
+is cut, the summary says so and `metadata.trace_export` has `spans`, `skipped` and `cut`.
 
 ## Live pull from Langfuse
 
@@ -183,7 +210,7 @@ Pass `--predeploy-result scan.json` (a prior `CampaignResult`) to correlate prod
 | Code | Meaning |
 |---|---|
 | `0` | Input was read and no critical chain matched. |
-| `1` | At least one critical chain matched, or the chain analysis was incomplete (`metadata.chain_analysis` in the report). The report is written and alerts are sent first. |
+| `1` | At least one critical chain matched, the chain analysis was incomplete (`metadata.chain_analysis` in the report), the input was too large to read whole, or `--scan-result` or `--trusted-task` found a call or could not judge all of the traces. The report is written and alerts are sent first. |
 | `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
 
 When several apply, `2` wins over `1`, and `1` wins over `0`.

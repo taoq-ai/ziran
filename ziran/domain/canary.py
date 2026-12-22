@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 from base64 import b64encode, urlsafe_b64encode
+from functools import lru_cache
 from urllib.parse import quote, quote_plus
 
 # Free text and indicator lists also contain ordinary words. Only expand named IDs.
 CANARY_ID = re.compile(r"(?<![\w-])(?:[a-z0-9]+[-_])*canary(?:[-_][a-z0-9]|\d)[a-z0-9_-]*\b", re.I)
 
 
-def encodings(value: str) -> set[str]:
+@lru_cache(maxsize=1024)  # a trace export asks for the same few values once per argument
+def encodings(value: str) -> frozenset[str]:
     """Single-step representations of a planted value, preserving base64 case."""
     raw = value.encode()
     forms = {
@@ -27,7 +29,7 @@ def encodings(value: str) -> set[str]:
         padded = encode(raw).decode("ascii")
         forms.update((padded, padded.rstrip("=")))
     forms.discard(value)
-    return forms
+    return frozenset(forms)
 
 
 #: Below this a value's reversed, hex or base64 form turns up in ordinary text ("live", "evil").
