@@ -4,13 +4,11 @@
 
 ## Summary
 
-One pure predicate decides whether a within-agent typed disclosure row's only evidence of a send
-is an open `npx tsc` prefix or unrelated MCP companions. The policy search asks it at
-the one place where it picks the sink's egress fact for such a row, and only when the analyzer
-was built by `agent_analysis` for an agent that declares its tools. A targeted row gets its own
-proof weakened in the way the fact model already knows, so it lands in the possible tier and
-keeps its support path. No tool's role proofs change, which is what keeps every other row
-and every other analysis byte-equal.
+Only a simple, open `npx tsc` grant can move a typed disclosure row to possible.
+At the audit boundary, exclude skills, inherited tools and declared grants that
+let the agent change the local compiler. In the policy search, replace only the
+required sink fact on qualifying rows. All shared role proofs stay intact.
+Spec 167 still governs unscoped shells and their network companions.
 
 The first draft of this plan changed the shell's egress proof in the shared role resolution.
 The review showed that this leaks: session rows were demoted across hand-offs, and role
@@ -68,37 +66,23 @@ No violations.
 
 ## Changes by path
 
-| Path | Change | Lines |
-|---|---|---|
-| `ziran/application/knowledge_graph/chain_evidence.py` | `_LOCAL_CHECK` pattern and `weak_send(tool, chosen, scope) -> bool` | 357, plus about 26 |
-| `ziran/application/knowledge_graph/chain_analyzer.py` | `within_agent: bool = False` on `ToolChainAnalyzer.__init__`; in `_policy_chains`, for a `disclosure` row of such an analyzer, weaken the chosen sink proof in place when `weak_send` is true | 1,668, plus about 16. Exception: wiring only |
-| `ziran/application/static_analysis/claude_code_audit.py` | `agent_analysis` sets `within_agent` only for non-skill agents with declared tools | 748, plus 1. Exception |
-| `ziran/domain/tool_roles.py` | Define the companion vocabulary alongside the existing egress and execution words. Role assignment stays unchanged. | about 10 |
-| `tests/unit/test_within_agent_evidence.py` | new: the scenarios, the on and off comparisons, the pair tests | about 220 |
-| `tests/unit/test_recall_gaps.py` | the two spec 167 cases at lines 253 and 254 (`Read, Bash, mcp__server__tool` and `Read, Bash(*), mcp__server__tool`) become possible | 592, two lines. Exception |
-| `docs/migration/within-agent-evidence.md`, `docs/migration/shell-send.md`, `docs/concepts/tool-chains.md`, `docs/reference/cli.md` | one migration page; one sentence each where the companion rule and the send-command list are stated | small |
+| Path | Change |
+|---|---|
+| `ziran/application/knowledge_graph/chain_evidence.py` | Match the original shell command with `_LOCAL_CHECK` in `weak_send(tool, chosen)`. |
+| `ziran/application/knowledge_graph/chain_analyzer.py` | In `_policy_chains`, use the existing `runtime_arguments` proof for a qualifying disclosure row. |
+| `ziran/application/static_analysis/claude_code_audit.py` | Set `within_agent` for typed audits of non-skill agents with declared tools that pass the write check. |
+| `tests/unit/test_within_agent_evidence.py` | Compare full rows, ordering, guard evidence and CLI output. |
+| `tests/unit/test_recall_gaps.py` | Keep both spec 167 cases with `mcp__server__tool` evidenced. |
+| `docs/migration/within-agent-evidence.md` | Explain the compiler rule and link it from the shell migration, tool chains and CLI pages. |
 
-After security review, match only the simple `npx tsc` form in FR-002. In `weak_send`,
-check the server and operation of every named MCP companion with the shared tokenizer.
-Reuse the egress and execution vocabularies and add the extra terms in FR-003 for companion checks only.
-The companion check changes no role assignment. Exclude skills at the audit boundary.
+Check the declared list once per agent. A grant for `Write`, `Edit`, `MultiEdit`
+or `NotebookEdit`, including a scoped grant, disables the rule. Use `shell_command`
+to recognize unscoped shells, including `Bash(*)` and other clients' aliases.
+A scoped shell such as `Bash(gh *)` leaves the rule enabled.
 
-The call in `_policy_chains`, where the row's sink fact is chosen:
-
-```python
-if sink_proof and self._within_agent and policy == "disclosure" and weak_send(b, sink_proof[0], scope):
-    # the same proof, weakened: its support stays on the path for guard evidence
-    weak = sink_proof[0].model_copy(
-        update={"source": "unknown", "detail": "runtime_arguments", "confidence": 0.0}
-    )
-    required.append((b, role_fact(b, weak)))
-```
-
-The pattern is matched against the original command, so a compound command, an option in the
-operation position or a longer tool word does not match. `scope` is the resolver's output for
-the sink's context, so overrides and summary metadata are already in it. The declaration test
-in `agent_analysis` excludes skills and inherited sets from both branches of the predicate.
-Only `agent_analysis` passes the keyword to `ToolChainAnalyzer`.
+Match the command before wildcard normalisation. Require a scope proof with no
+independent egress evidence from a role override or summary metadata. Keep MCP
+network evidence and guards unchanged regardless of the server or operation name.
 
 ## What the prototype showed
 
@@ -113,20 +97,17 @@ Thirty constructed definitions, full serialised output compared (timestamps remo
   unknown tool, bare `npx`, a fully fixed command (no row), `npm run`, `gh`; a read-verb MCP
   companion alone or beside an unrelated one, MCP wildcard and server-level grants, `WebFetch`
   beside an unrelated tool, an inherited set, catalogue rows.
-- The arch gate's two failures reproduced on the earlier prototype and are gone in this one.
-  With an ask rule on the unrelated companion alone, the demoted row's `evidence.guards` is
-  equal with the rule on and off, and its weak fact keeps `supported_by`. For an agent with no
-  `tools` key and for one with a lone `*`, each given snapshot grants that hold a scoped local
-  check and an unrelated named MCP operation, every row is equal with the rule on and off.
+- The second security review narrowed the implementation after this prototype.
+  The tests now require unchanged MCP rows and compiler rows beside write tools.
 
 The prototype is not committed. The session comparison was not prototyped; it holds by
 construction because `session_chains` does not pass the keyword, and T007 tests it.
 
 ## Order
 
-1. Update the two cases in `tests/unit/test_recall_gaps.py` and write the new tests, failing.
-2. `weak_send` and its pattern (stories 1 and 2).
-3. The keyword and the call in `_policy_chains`; `agent_analysis` passes it.
+1. Restore the spec 167 expectations and write failing tests for the compiler guard.
+2. Remove the MCP branch and keep only the compiler check in `weak_send`.
+3. Apply the write check in `agent_analysis` and simplify the call in `_policy_chains`.
 4. On and off comparisons for session, catalogue, inherited and default outputs (story 3).
 5. Docs and the migration page.
 6. Hand the merged commit sha to ziran-paper for the measurement of spec.md's last section.
@@ -136,11 +117,5 @@ construction because `session_chains` does not pass the keyword, and T007 tests 
 - `npx` can resolve a different executable, and `npx tsc*` admits a longer
   command with that prefix. The row stays visible as possible, and the reason says the answer
   depends on arguments.
-- A sending MCP tool with an opaque name stops supporting the shell. It was already not a sink.
-  An override or a catalogue summary restores it.
-- The weak fact keeps `supported_by`, so a reader sees a possible send fact that still names
-  the companion. That is the price of keeping guard evidence intact, and the contract says so.
 - A demoted row's `role_evidence` still shows the tool's `scope` proof while its `facts` show the
   weak one. The first describes the tool and the second the row; the contract says so.
-- Spec 167's acceptance scenario 7 listed `Read, Bash, mcp__server__tool` as an evidenced row.
-  This spec replaces that case and its `Bash(*)` twin; the migration page says so.

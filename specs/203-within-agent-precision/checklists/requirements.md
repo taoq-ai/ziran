@@ -21,9 +21,9 @@ build is done.
 
 ## Clarity
 
-- [x] CHK005 Each rule names its evidence condition: the original command as a simple `npx`
-      command with a listed name and a trailing wildcard (FR-002); the shell's proof kind and
-      what qualifies as support (FR-003); one declaration test for both (FR-001).
+- [x] CHK005 FR-001 limits the rule to agents with declared tools. FR-002 specifies the
+      open `npx tsc` command and excludes file writers and unscoped shells. FR-003
+      preserves existing MCP support.
 - [x] CHK006 The row change is named field by field (FR-004, the contract).
 - [x] CHK007 What stays unchanged is stated as byte-equality, not as "same tier" (FR-005, the
       contract, SC-002, SC-003).
@@ -34,10 +34,10 @@ build is done.
 
 ## Consistency
 
-- [x] CHK010 The conflict with spec 167's scenario 7 and its `Bash(*)` twin is stated in the
-      plan, the contract and the tasks.
+- [x] CHK010 The plan, contract and tasks retain the evidenced tier for spec 167's
+      scenario 7 and its `Bash(*)` twin.
 - [x] CHK011 The contract adds no field or enum value, and FR-004 says the same.
-- [x] CHK012 FR-003 defers to the role resolver for precedence and does not restate one.
+- [x] CHK012 FR-003 leaves companion evidence and override precedence unchanged.
 - [x] CHK013 `research.md` records both designs' proposals with a decision and a reason for each.
 
 ## Measurability
@@ -53,12 +53,11 @@ build is done.
 - [x] CHK017 No count, total, rate or interval from labelled data is in this folder, stated or
       implied (G-12 hold). Re-checked after the arch gate found counts and totals in the
       previous head. The bar thresholds are criteria, not measurements.
-- [x] CHK020 Guard evidence on a targeted row is required to be byte-equal (FR-004, the
-      contract), with a companion-only ask guard as its test.
+- [x] CHK020 The companion-only ask guard test verifies that FR-003 preserves guard evidence.
 
 ## Scope
 
 - [x] CHK018 No rule reads the description or prompt, a label, an owner or a repository name
       (FR-006).
-- [x] CHK019 The two proposals that are not measured are recorded with the reasons and with
+- [x] CHK019 The proposals excluded from arm A are recorded with the reasons and with
       their prior exposure.

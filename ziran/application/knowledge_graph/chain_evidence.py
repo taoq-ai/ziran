@@ -12,9 +12,8 @@ from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
-from ziran.domain.tool_roles import MCP_SUPPORT, chain_roles, has_network_tool, keyword_roles
+from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles
 from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
-from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -96,27 +95,13 @@ class SupportedRole(RoleEvidence):
 _LOCAL_CHECK = re.compile(r"npx tsc(?: [\w./=:@,+-]+)*(?: ?\*|:\*)")
 
 
-def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs]) -> bool:
-    """Is the only send evidence a local check or unrelated named MCP operations?"""
-    command = shell_command(tool)
-    if command is None or chosen.role != "egress" or chosen.source != "scope":
-        return False
-    if not isinstance(chosen, SupportedRole):
-        return _LOCAL_CHECK.fullmatch(command) is not None
-    if chosen.detail or command.replace(":*", "").replace("*", "").strip():
-        return False  # Restricted support or a scoped shell.
-    for name, proofs in scope.items():
-        if name == tool or not has_network_tool([name]):
-            continue
-        parts = name.split("__", 2)
-        if len(parts) != 3 or parts[0] != "mcp" or not all(parts) or "*" in name:
-            return False
-        if not proofs or "source" in proofs or "egress" in proofs:
-            return False
-        # Keep both CamelCase boundaries and whole mixed-case words such as sLaCk.
-        if MCP_SUPPORT.intersection(tokens(name) + tokens(name.lower())):
-            return False
-    return True
+def weak_send(tool: str, chosen: RoleEvidence) -> bool:
+    """Is the send inferred solely from an open npx tsc grant?"""
+    return (
+        chosen.role == "egress"
+        and chosen.source == "scope"
+        and _LOCAL_CHECK.fullmatch(shell_command(tool) or "") is not None
+    )
 
 
 def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:

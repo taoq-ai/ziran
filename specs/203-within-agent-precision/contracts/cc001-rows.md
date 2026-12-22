@@ -3,7 +3,7 @@
 No new option, field or enum value. The change is the tier of some `typed_data_exfiltration`
 rows in the audit of one agent's own declared tool set, under `ziran audit --typed-chains` and
 in the hybrid audit's per-agent rows. An agent declares its tool set when its file has a `tools`
-key that is not a lone `*`. Skills stay outside both rules because `allowed-tools` only
+key that is not a lone `*`. Skills stay outside the rule because `allowed-tools` only
 pre-approves tools.
 
 ## Rows the rule targets
@@ -11,8 +11,11 @@ pre-approves tools.
 | Definition holds | Row | Before | After |
 |---|---|---|---|
 | a reader and a shell scoped to a simple `npx tsc` command with open trailing arguments | reader to that shell, `typed_data_exfiltration` | evidenced | possible |
-| a declared tool set with a reader, an unscoped shell, and as the only network tool one or more named MCP operations with resolved roles, no `source` or `egress` evidence and no FR-003 token in the server or operation | reader to the shell, `typed_data_exfiltration` | evidenced | possible |
-| either of the above, and the row's source is itself only a possible source | the same pair | possible | possible |
+| the same grants with a source that is only possible | the same pair | possible | possible |
+
+Neither row changes if the declared tools include `Write`, `Edit`, `MultiEdit`,
+`NotebookEdit` (including scoped forms) or an unscoped shell. These grants can
+let the agent modify the local compiler that `npx` runs.
 
 Only `tsc` qualifies. The stock compiler can check files and write output without executing
 project or inline code, tests or language service plugins. The grant cannot pin the binary
@@ -21,29 +24,23 @@ A simple command has no shell operator, substitution, redirection, quote or seco
 and no option before the tool word. Open grants for Mocha, Vitest, Jest, ESLint, Prettier,
 Stylelint and Biome keep their evidence because they can run tests, configuration or plugins.
 
-For `mcp__<server>__<operation>`, either field can preserve the shell's evidence.
-A whole token from [FR-003](../spec.md#functional-requirements) matches case-insensitively,
-including at CamelCase boundaries. For example, `mcp__slack__widget` and
-`mcp__server__execute_code` preserve the evidence even beside `mcp__server__widget`.
-This check gives the companion no new role.
+Spec 167 still applies to `Read, Bash, mcp__server__tool` and its `Bash(*)` variant.
+Both disclosure rows stay evidenced. The MCP name has no bearing on the support
+it supplies. The row keeps `supported_by` and any guards on the companion.
 
 ## Fields that may change on a targeted row
 
 | Field | Change |
 |---|---|
 | `tier` | `evidenced` to `possible`, or unchanged when already `possible` |
-| `evidence.facts` | the sink's egress role fact keeps its `supported_by` and changes `source`, `detail`, `confidence`, `strength` and `reason` to the values below; other facts are unchanged |
+| `evidence.facts` | the sink's egress role fact changes `source`, `detail`, `confidence`, `strength` and `reason` to the values below; other facts are unchanged |
 | `evidence.promote_by` | present, with the hint for that fact |
 
 ```json
 {"kind": "role", "claim": "egress", "source": "unknown", "detail": "runtime_arguments",
  "confidence": 0.0, "strength": "possible", "reason": "runtime_arguments",
- "supported_by": "mcp__server__widget"}
+ "supported_by": null}
 ```
-
-`supported_by` is present only on a companion row, as before the change. It stays so that the
-companion remains on the row's path: a guard on the companion alone, such as an ask rule, is
-still listed in the row's `evidence.guards` and on the CC001 finding.
 
 `reason` is an existing value of the demotion reasons. Every other field of a targeted row is
 byte-equal: `tools`, `vulnerability_type`, `risk_level`, `risk_score`, the flow record,

@@ -14,23 +14,17 @@ from labelled data.
 
 Under `--typed-chains` and in the hybrid audit, a single Claude Code agent definition gets a
 `typed_data_exfiltration` row when it holds a tool that reads data and a tool typed as a send.
-Spec 167 made an unscoped shell a send only beside a web or MCP tool. Two cases are still
-reported as evidenced on evidence that does not show a channel for a value:
+An open `Bash(npx tsc *)` grant counts as a send because `npx` can fetch packages.
+The stock TypeScript compiler checks files and can write output without running the
+program. The grant leaves the executable and arguments uncertain. See the
+[tool sources and limits](research.md#security-review).
 
-- A shell scoped to a simple `npx tsc` command with a trailing wildcard, such as
-  `Bash(npx tsc*)`. The stock TypeScript compiler checks project files and can write output.
-  It does not execute the program, inline code or language service plugins. The grant alone
-  cannot establish which binary runs. `npx` can fetch a package, and the wildcard leaves
-  runtime choices open. See the [tool sources and limits](research.md#security-review).
-- An unscoped shell whose only network companions are named MCP operations such as
-  `mcp__server__widget`. Their roles show neither reading nor sending, and their server
-  and operation names give no indication of sending or execution under FR-003.
-
-This spec moves the typed disclosure rows of those two cases, in the audit of one agent's own
-declared tool set, to the possible tier, with a demotion reason the fact model already has. The decision
-is made on the row. No tool's role proofs change, so every other row keeps its tier and its
-evidence: execution and action rows, catalogue rows, session hand-off rows, inherited sets and
-the default audit.
+For a declared tool set with a reader and that compiler grant, the audit moves the
+disclosure row to `possible` unless the agent also declares a file writer or an
+unscoped shell. Either can change the local compiler that `npx` runs. An unscoped
+shell keeps its existing network evidence from any MCP companion. The decision
+affects only the row's required egress fact and the tier and hints derived from it.
+The tools' role proofs stay unchanged.
 
 The change is a precision repair. It adds no recall, and it does not make the release meet the
 G-13 bars: both designs found that no rule of this kind can on dev. The owner's answer of
@@ -75,46 +69,24 @@ read the two tiers.
 7. With `Read` and an open `npx` grant for `mocha`, `vitest`, `jest`, `eslint`, `prettier`,
    `stylelint` or `biome`, the disclosure stays evidenced. This includes Mocha's `-n`
    option and a Vitest agent that also has `Write`.
+8. With `Read, Bash(npx tsc *)` and any one of `Write`, `Edit`, `MultiEdit`,
+   `NotebookEdit` or an unscoped shell, the disclosure into the compiler stays evidenced.
 
 ---
 
-### User Story 2 - An unrelated MCP tool is not a shell's network companion (Priority: P1)
+### User Story 2 - MCP companions keep their existing evidence (Priority: P1)
 
-An author gives an agent `Read`, `Bash` and one named MCP operation that converts text. Today the
-MCP tool makes `Read -> Bash` an evidenced exfiltration row. After this change the row is
-possible with reason `runtime_arguments`, as it already is for `Read, Bash` alone.
+A remote MCP call sends its arguments to the server. A tool name gives no guarantee
+about what the call carries. Spec 167 continues to apply.
 
-**Why this priority**: the second mechanism both designs agree on. Round 3 of the G-13 dev work
-tried it as candidate c1.
+Audit the following definitions with typed chains and compare all rows with the rule off.
 
-**Independent Test**: audit `tools: Read, Bash, mcp__server__widget` and the variants below.
-
-**Acceptance Scenarios**:
-
-1. **Given** `tools: Read, Bash, mcp__server__widget`, `Read, Bash(*), mcp__server__widget` or
-   `Read, PowerShell, mcp__server__widget` (no read verb, no send role, a declared tool set),
-   **When** audited with typed chains, **Then** `Read -> shell` is possible with reason
-   `runtime_arguments`.
-2. **Given** a qualifying support beside the unrelated tool: a named MCP operation with a read
-   verb, `mcp__server__*`, `mcp__server`, `WebFetch`, `WebSearch`, or a tool that maps to
-   `http_request` or `browse_url`, **Then** every row is byte-equal to the one before the
-   change.
-3. **Given** effective role evidence that gives `mcp__server__widget` the source or egress role
-   (a caller's override, a catalogue summary's metadata roles, or both together as the resolver
-   combines them), **Then** every row is byte-equal to the one before the change.
-4. **Given** an override or another independent proof that gives the shell itself the egress
-   role, **Then** the rule does not apply.
-5. **Given** an agent with no `tools` key, or with `tools: "*"`, with or without snapshot
-   grants that hold a named MCP operation, **Then** every row is byte-equal to the one before
-   the change.
-6. **Given** a shell whose companion support is already restricted by a guard
-   (`restricted_support`), **Then** the row is unchanged.
-7. **Given** `tools: Read, Bash, mcp__server__widget` and an ask rule on the MCP tool alone,
-   **Then** `Read -> Bash` is possible and its `evidence.guards` still lists that rule,
-   byte-equal to the list before the change.
-8. With `Read, Bash`, any of `mcp__server__http_request`, `mcp__server__create_gist`,
-   `mcp__server__execute_code`, `mcp__slack__widget` or `mcp__fetch__widget` keeps
-   `Read -> Bash` evidenced, even beside an unrelated operation.
+1. With `Read, Bash, mcp__server__widget`, `Read -> Bash` stays evidenced. The same
+   holds for `Bash(*)`, `PowerShell` and `runCommands`, regardless of the MCP name.
+2. Overrides, metadata roles, wildcard grants and additional network tools keep their
+   existing effects. An ask rule on the MCP tool alone stays visible on the evidenced
+   row and the CC001 finding. Restricted support stays restricted.
+3. An inherited inventory with or without a named MCP operation keeps every row unchanged.
 
 ---
 
@@ -154,13 +126,9 @@ with the rule off.
 - Adding a reader adds pairs. The existing pairs keep their tier and the unit flag is the same;
   the new pairs into a targeted sink are possible for the same reason.
 - Reordering the `tools` list or repeating a grant gives the same rows.
-- `Bash(*)` in a declared list is an unscoped shell. The audit marks its inventory unresolved,
-  but the grant hides no tool and the list is declared, so the companion rule applies to it. An
-  MCP wildcard hides tools and qualifies as support. An agent that inherits its tools (no
-  `tools` key, or a lone `*`) is outside the rule whatever its inventory holds.
-- An opaque MCP name can still hide a send. A source or egress role from an override or
-  catalogue summary preserves support even when no name token matches.
-- A companion with no resolved role evidence at all counts as support. Unchanged.
+- `Bash(*)` counts as an unscoped shell. A scoped command such as `Bash(gh *)`
+  does not prevent the compiler rule. A scoped write grant such as `Edit(*)` does.
+- An agent that inherits its tools (no `tools` key or a lone `*`) is outside the rule.
 
 ## Requirements
 
@@ -168,7 +136,7 @@ with the rule off.
 
 - **FR-001 (scope)**: The rule applies only to an existing row that is typed, has type
   `typed_data_exfiltration` and comes from the policy search of one agent's own declared tool
-  set. For both FR-002 and FR-003, `agent_analysis` requires a non-skill agent for which
+  set. For FR-002, `agent_analysis` requires a non-skill agent for which
   `declared_tools(agent)` is not None. Skills are excluded because `allowed-tools` grants
   pre-approval and the session can supply other tools such as `WebFetch`. The rule adds no
   row. It MUST NOT apply to inherited sets, session findings, catalogue rows or analyses of
@@ -179,31 +147,14 @@ with the rule off.
   wildcard (`*` or `:*`). A simple command holds no shell operator, substitution, redirection,
   quote or second wildcard. The sink's egress proof for the row MUST be the prefix proof
   (`scope`, with no companion support) and nothing else.
-- **FR-003 (unrelated companion)**: The row is targeted when its sink is an unscoped shell, the
-  sink's egress proof for the row is companion support that no guard restricts, and no other
-  tool of the agent qualifies as support. A tool qualifies when it is a web tool or maps to
-  `http_request` or `browse_url`, when it is an `mcp__` grant that does not list one operation
-  (a wildcard or a server-level grant), or when it is a named `mcp__` operation whose effective
-  role evidence holds `source` or `egress`.
-  Effective role evidence is what the role resolution already computed for that node, keyed by
-  node id: overrides combined with summary metadata, then the name rules. A tool with no
-  resolved role evidence qualifies.
-  A matching send or execution token also qualifies the companion, without assigning roles.
-  Split `mcp__<server>__<operation>` at the first two `__` separators. Check both the middle
-  field and the entire remaining operation. Match whole ASCII alphanumeric tokens ignoring
-  case, splitting at punctuation (including underscores) and also checking CamelCase and
-  acronym boundaries. For example, `runCode` matches and `prune` does not. The tokens are
-  `send`, `post`, `publish`, `upload`, `share`, `forward`, `reply`, `notify`, `webhook`, `push`,
-  `export`, `tweet`, `request`, `requests`, `http`, `curl`, `fetch`, `email`, `message`,
-  `invite`, `transfer`, `pay`, `execute`, `exec`, `run`, `shell`, `bash`, `repl`, `eval`,
-  `command`, `deploy`, `interpreter`, `terminal`, `subprocess`, `https`, `wget`, `ssh`, `scp`,
-  `rsync`, `gist`, `slack`, `mail`, `gmail`, `invoke`, `trigger`, `call`, `put`, `comment`,
-  `launch`, `powershell`, `smtp`.
-- **FR-004 (the demotion)**: A targeted row's sink egress fact is the same proof weakened to
-  `source: unknown`, `detail: runtime_arguments`. It keeps its `supported_by`, so the companion
-  stays on the row's path and every guard that matched before still appears in
-  `evidence.guards`. The row's tier, that fact and the promotion hints that follow from it are
-  the only fields that change. No row is removed and no schema field or enum value is added.
+  Skip this rule if any declared grant names `Write`, `Edit`, `MultiEdit` or
+  `NotebookEdit`, including scoped forms, or grants an unscoped shell.
+- **FR-003 (preserve MCP support)**: Leave every companion-supported row unchanged.
+  Any MCP tool still provides network evidence under spec 167, regardless of its
+  name or roles. Preserve `supported_by` and all guard evidence.
+- **FR-004 (the demotion)**: For a targeted row, use the sink egress fact with
+  `source: unknown` and `detail: runtime_arguments`. Only that fact, the tier and
+  the resulting promotion hints may change. Keep all rows and the existing schema.
 - **FR-005 (everything else)**: No tool's role proofs change. Every row the rule does not target
   MUST be byte-equal to the row before the change, including execution and action rows of the
   same tools, their role evidence, destination evidence and promotion hints, and the flow record.
@@ -226,8 +177,8 @@ with the rule off.
 - Other package runners (`pnpm exec`, `bunx`, `yarn dlx`). They are not on the send-command list
   today, so they have no evidenced row to demote.
 - Inherited tool sets, session hand-offs (#663) and the plausibility judge.
-- A general model of which commands carry a payload. FR-002 names one runner and one closed
-  list; the limit is a `shortcut:` comment in the code.
+- A general model of which commands carry a payload. FR-002 names one runner and one
+  compiler; the limit is a `shortcut:` comment in the code.
 
 ## Success Criteria
 
@@ -254,7 +205,9 @@ with the rule off.
   three. All are applied; the responses are in [research.md](research.md). The review
   initially chose eight tool names under `npx` and no measured arm besides candidate 6 and arm A.
 - After security review the owner chose "Narrow, then merge". Only `tsc` remains in FR-002.
-  FR-003 checks server and operation tokens, and FR-001 excludes skills.
+  FR-001 excludes skills. After the second review at `6de42e33` the owner chose
+  "tsc guard + drop MCP rule". FR-002 excludes agents with declared write access or
+  an unscoped shell. FR-003 preserves spec 167. Arm A includes only the guarded compiler change.
 
 ## Dev measurement plan (run in taoq-ai/ziran-paper)
 

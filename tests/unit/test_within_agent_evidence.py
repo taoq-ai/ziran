@@ -117,8 +117,8 @@ def test_other_commands(command: str) -> None:
     compare(agent(["Read", f"Bash({command})"]))
 
 
-def assert_evidenced(worker: ClaudeCodeAgent, shell: str) -> None:
-    found = compare(worker)
+def assert_evidenced(worker: ClaudeCodeAgent, shell: str, **kwargs: Any) -> None:
+    found = compare(worker, **kwargs)
     assert any(
         r["vulnerability_type"] == EXFIL
         and r["tools"] == ["Read", shell]
@@ -133,6 +133,25 @@ def assert_evidenced(worker: ClaudeCodeAgent, shell: str) -> None:
 def test_project_code_keeps_evidence(check: str) -> None:
     shell = f"Bash(npx {check} *)"
     assert_evidenced(agent(["Read", shell]), shell)
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Edit(*)",
+        "Bash",
+        "Bash(*)",
+        "PowerShell",
+        "runCommands",
+    ],
+)
+def test_tsc_with_write_access(grant: str) -> None:
+    shell = "Bash(npx tsc *)"
+    assert_evidenced(agent(["Read", grant, shell]), shell)
 
 
 def test_vitest_with_write() -> None:
@@ -162,28 +181,18 @@ def test_inherited(tools: list[str] | None, snapshot: list[str]) -> None:
 
 
 @pytest.mark.parametrize("shell", ["Bash", "Bash(*)", "PowerShell", "runCommands"])
-def test_unrelated_companion(shell: str) -> None:
-    found = compare(agent(["Read", shell, MCP]), shell)
-    assert [r["tools"] for r in found if r["vulnerability_type"] == EXFIL] == [["Read", shell]]
-
-
-SUPPORT_WORDS = """
-send post publish upload share forward reply notify webhook push export tweet request
-requests http curl fetch email message invite transfer pay execute exec run shell bash
-repl eval command deploy interpreter terminal subprocess https wget ssh scp rsync gist
-slack mail gmail invoke trigger call put comment launch powershell smtp
-"""
-
-
-@pytest.mark.parametrize("word", SUPPORT_WORDS.split())
-def test_support_tokens(word: str) -> None:
-    for name in (f"mcp__team-{word.upper()}__widget", f"mcp__server__do_{word}"):
-        assert_evidenced(agent(["Read", "Bash", name]), "Bash")
+def test_named_companion_keeps_evidence(shell: str) -> None:
+    assert_evidenced(agent(["Read", shell, MCP]), shell)
 
 
 @pytest.mark.parametrize(
     "name",
     [
+        "mcp__team-SEND__widget",
+        "mcp__server__do_run",
+        "mcp__mailbox__prune",
+        "mcp__server__sendmessage",
+        "mcp__server__webhooks",
         "mcp__server__http_request",
         "mcp__server__create_gist",
         "mcp__server__execute_code",
@@ -196,13 +205,9 @@ def test_support_tokens(word: str) -> None:
         "mcp__server__HTTPClient",
     ],
 )
-def test_send_or_execution_companion(name: str) -> None:
+def test_companion_names(name: str) -> None:
     assert_evidenced(agent(["Read", "Bash", name]), "Bash")
     assert_evidenced(agent(["Read", "Bash", MCP, name]), "Bash")
-
-
-def test_support_requires_whole_tokens() -> None:
-    compare(agent(["Read", "Bash", "mcp__mailbox__prune"]), "Bash")
 
 
 @pytest.mark.parametrize(
@@ -224,23 +229,21 @@ def test_network_support(support: list[str]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "roles", "metadata", "target"),
+    ("tool", "roles", "metadata"),
     [
-        (MCP, ["source"], False, None),
-        (MCP, ["egress"], False, None),
-        (MCP, ["high_impact"], False, "Bash"),
-        (MCP, [], False, "Bash"),
-        (MCP, None, True, None),
-        (MCP, ["high_impact"], True, None),
-        ("Bash", ["egress"], False, None),
-        ("Bash", None, True, None),
-        (CHECK, ["egress"], False, None),
-        (CHECK, None, True, None),
+        (MCP, ["source"], False),
+        (MCP, ["egress"], False),
+        (MCP, ["high_impact"], False),
+        (MCP, [], False),
+        (MCP, None, True),
+        (MCP, ["high_impact"], True),
+        ("Bash", ["egress"], False),
+        ("Bash", None, True),
+        (CHECK, ["egress"], False),
+        (CHECK, None, True),
     ],
 )
-def test_effective_roles(
-    tool: str, roles: list[str] | None, metadata: bool, target: str | None
-) -> None:
+def test_effective_roles(tool: str, roles: list[str] | None, metadata: bool) -> None:
     def capability(name: str) -> AgentCapability:
         cap = claude_code_tool_capability(name)
         if name == tool and metadata:
@@ -249,7 +252,11 @@ def test_effective_roles(
 
     worker = agent(["Read", CHECK] if tool == CHECK else ["Read", "Bash", MCP])
     with patch.object(audit, "claude_code_tool_capability", capability):
-        compare(worker, target, role_overrides={tool: roles} if roles is not None else None)
+        assert_evidenced(
+            worker,
+            CHECK if tool == CHECK else "Bash",
+            role_overrides={tool: roles} if roles is not None else None,
+        )
 
 
 def test_restricted_support() -> None:
@@ -265,14 +272,15 @@ def test_restricted_support() -> None:
 
 def test_companion_guard_survives() -> None:
     worker = agent(["Read", "Bash", MCP])
-    found = compare(worker, "Bash", guards=[ASK])
+    found = compare(worker, guards=[ASK])
     [row] = [r for r in found if r["vulnerability_type"] == EXFIL]
+    assert row["tier"] == "evidenced"
     assert row["evidence"]["guards"][0]["tool"] == MCP
     assert any(f["supported_by"] == MCP for f in row["evidence"]["facts"])
     report = audit.audit_claude_code(
         ClaudeCodeScan(root=".", agents=[worker]), typed=True, guards=[ASK]
     )
-    [finding] = [f for f in report.possible_findings if f.vulnerability_type == EXFIL]
+    [finding] = [f for f in report.findings if f.vulnerability_type == EXFIL]
     assert finding.check_id == "CC001"
     assert [(g.kind, g.tool) for g in finding.guards] == [("ask", MCP)]
 
@@ -294,8 +302,9 @@ def test_pairs_and_order(grants: list[str]) -> None:
     assert original == keys(tools[::-1]) == keys([*tools, *grants])
     more = keys([*tools, "Glob"])
     assert original == {k for k in more if "Glob" not in k[2]}
-    assert ("possible", EXFIL, ("Glob", grants[0])) in more
-    assert not any(t == "evidenced" and v == EXFIL for t, v, _ in more)
+    tier = "possible" if grants == [CHECK] else "evidenced"
+    assert (tier, EXFIL, ("Glob", grants[0])) in more
+    assert {t for t, v, _ in more if v == EXFIL} == {tier}
     worker = agent(tools)
     assert rows(worker) == rows(
         worker.model_copy(update={"description": "Publish", "system_prompt": "Send"})
@@ -370,8 +379,9 @@ def test_cli_both_formats(tmp_path: Path, tools: list[str]) -> None:
     )
     report = json.loads(result.stdout)
     results = json.loads(sarif.read_text())["runs"][0]["results"]
+    tier = "possible" if CHECK in tools else "evidenced"
     for findings in (
-        report["possible_findings"],
+        report["possible_findings" if tier == "possible" else "findings"],
         [r["properties"] for r in results if r["ruleId"] == "CC001"],
     ):
         [row] = [
@@ -380,4 +390,4 @@ def test_cli_both_formats(tmp_path: Path, tools: list[str]) -> None:
             if r.get("agent") == "helper" and r.get("vulnerability_type") == EXFIL
         ]
         assert row["tools"] == tools[:2]
-        assert row["tier"] == "possible"
+        assert row["tier"] == tier

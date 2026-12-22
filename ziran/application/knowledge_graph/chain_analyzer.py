@@ -1266,16 +1266,9 @@ class ToolChainAnalyzer:
                         self._within_agent
                         and policy == "disclosure"
                         and not (b in summaries and "egress" in summaries[b].metadata_roles)
-                        and weak_send(b, chosen, scopes[None])
+                        and weak_send(b, chosen)
                     ):
-                        # Weaken only this row. Keep the companion on the guard path.
-                        chosen = chosen.model_copy(
-                            update={
-                                "source": "unknown",
-                                "detail": "runtime_arguments",
-                                "confidence": 0.0,
-                            }
-                        )
+                        chosen = proof("egress", "unknown", "runtime_arguments")
                     required.append((b, role_fact(b, chosen)))
                 elif ep.use is not None:
                     required.append((b, role_fact(b, proof(role, ep.use.proof))))  # type: ignore[arg-type]

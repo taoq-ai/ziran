@@ -71,15 +71,22 @@ The other seven tools retain the original evidence.
   [Biome](https://biomejs.dev/guides/plugins/) runs project-defined lint plugins, including
   GritQL rules. Plugin support alone excludes it.
 
-A companion can support the shell even when the role resolver sees no send verb.
-For example, `create_gist` names a destination and `mcp__slack__widget` names a service.
-FR-003 checks every server and operation token against the existing egress and execution
-words plus the listed terms. This only preserves existing evidence. An opaque name can
-still hide behavior.
+The second security review at `6de42e33` showed why the declared tools matter.
+`npx` prefers a local installation. A writer can change the compiler that the
+agent later runs. The owner chose to skip the rule for `Write`, `Edit`, `MultiEdit`,
+`NotebookEdit` and unscoped shells. A scoped writer also counts because the audit
+does not establish where the compiler is installed.
+
+The owner also dropped the MCP demotion. Any remote MCP call carries arguments
+to a remote server. The security gate's probes found gaps in the token check for
+plurals (`webhooks`), joined words (`sendmessage`), split words (`web_hook`),
+synonyms (`dispatch`) and server names (`mailbox`). Extending a word list cannot
+establish what arguments a server receives. Spec 167 therefore continues to count
+any MCP tool as network support. Arm A excludes the proposed demotion.
 
 [Skill pre-approval](https://code.claude.com/docs/en/skills) leaves other session tools
 available. Even when `declared_tools` returns the skill's list, FR-001 excludes that skill
-from both rules.
+from the compiler rule.
 
 ## What both designs found
 
@@ -101,8 +108,8 @@ from both rules.
 
 | # | Proposal | From | Decision | Why |
 |---|---|---|---|---|
-| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, only `tsc` after security review, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
-| 2 | An individually named MCP operation with neither the source nor the egress role is not an unscoped shell's companion | both (round 3's c1) | Taken, with Astra's conditions: any other qualifying support keeps the row; wildcard and server-level grants count; the resolver's effective role evidence and FR-003 tokens decide; independent proofs, restricted support and inherited sets keep the row | Same rule in both designs. It was tried before as a dev candidate, so it is not independent validation, and the measurement reports it inside arm A. |
+| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, only `tsc` without a declared writer or unscoped shell, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
+| 2 | Discount a named MCP companion based on its name or roles | both (round 3's c1) | Dropped after the second security review | A remote call sends arguments even when its name and roles give no indication of a send. The gate found gaps in both server and operation matching. |
 | 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Proposed, not built and not measured | Astra's reasons: a fixed search provider still receives variable query content, and the demotion showed a cost on labelled items without a benefit on the rows that decide the bars. |
 | 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Proposed, not built and not measured | Astra's reason: wording selected on the tune half does not establish a data flow. It also reads prompt text for a task phrase, which FR-006 rules out. It remains the only recall idea either design has, and it is on record here with its exposure: fitted on the tune half by the designer who read that half. |
 | 5 | Broad version-control scopes (`Bash(git *)`) as non-sends | considered by both | Dropped | The label sources split on these. |
@@ -192,7 +199,7 @@ These go further than this spec builds. They are recorded so a later spec can st
   Secondary coverage only: unverified details. Background for decision 4.
 - Model Context Protocol. Tool annotations (2026).
   <https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/>. `readOnlyHint` and
-  `openWorldHint` are untrusted hints. A later source for FR-003's roles at supplier strength.
+  `openWorldHint` are untrusted hints. They cannot establish that a remote call keeps its arguments local.
   Summary only.
 
 ## Review response
@@ -218,24 +225,17 @@ done with each:
    lists the three fields that may change on a targeted row and separates the unit's flag from
    its individual rows. My round 2 probe had compared tiers and pairs only and missed this; the
    new prototype compares the full serialised output.
-5. Override precedence. Applied. The companion test reads the resolver's effective role evidence
-   for each node (overrides combined with summary metadata, then the name rules) and no longer
-   restates a precedence of its own. An override or other independent proof of the shell's own
-   egress switches the rule off, and restricted support is left alone.
-   One reading is stated, not taken for granted: "unresolved inventories" is applied as "an
-   agent that inherits its tools is outside the rule, and an MCP wildcard qualifies as
-   support". `Bash(*)` in a declared list also marks the inventory unresolved, but it hides no
-   tool, and finding 7 asks for the `Bash(*)` case at `test_recall_gaps.py:254` to change. The
-   arch gate then fixed how the test is made: `declared_tools(agent)` at the audit boundary
-   (FR-001).
+5. Override precedence. An independent proof of the shell's egress still switches
+   the rule off. The second review retired the companion check entirely. Both
+   spec 167 cases keep the original evidence, including `Bash(*)`.
 6. The original `npx` boundary used eight names (now only `tsc`) and the original command
    validated as a simple command before wildcard normalisation, compound and ambiguous commands
    unchanged, and a fully fixed command keeps having no row. Other runners are not on the send
    list, so they are out. My sketch would have demoted `npx tsc && curl*`; the pattern in
    `chain_evidence.py` leaves it unchanged.
 7. Pair comparison. Applied. Adding a reader is tested as "existing pairs and the unit flag are
-   the same, the new pairs are asserted separately". Both cases at `test_recall_gaps.py:253-254`
-   are updated first (T001).
+   the same, the new pairs are asserted separately". T001 restores the original expectations at
+   `test_recall_gaps.py:253-254` after the second security review.
 8. Decision rule. Applied as the owner's answer reads. The tune veto is gone: tune regressions
    are logged and nothing is retuned. The held-out split is authorised only by arm A, with an
    unrounded C1 lower bound above -0.10 and a C2 lower bound of at least 0.20 on the reserve
@@ -253,16 +253,14 @@ No finding is declined.
 The arch gate at `684ae201` returned FIX with three blocking findings. I reproduced the first
 and the third on the scratch prototype before changing the design.
 
-1. Guard evidence. Applied. Replacing the companion-supported proof with a fresh weak proof
-   dropped `supported_by`, so a guard on the companion left the row's `evidence.guards` (code
-   fact 10). The weak fact is now the original proof with `source`, `detail` and `confidence`
-   changed, so its support stays on the path. FR-004 states it, story 2 has the ask-guard
-   scenario, and T008 holds a companion-only ask guard.
+1. Guard evidence. The first prototype dropped `supported_by` and a guard on the
+   companion. The final rule leaves the entire companion row unchanged. Story 2
+   and T008 retain the companion-only ask guard as a regression test.
 2. Counts in a public spec. Applied. Every labelled outcome count and dev total is gone from
    this folder, including the implicit ones; the quantitative evidence stays in the private
    round 1 files and in ziran-paper. CHK017 is corrected. The bar thresholds of the decision
    rule stay, as criteria.
-3. Declaration. Applied. Both rules are behind one test at the audit boundary:
+3. Declaration. The compiler rule retains the test at the audit boundary,
    `declared_tools(agent)` is not None (FR-001). The earlier plan tested the inventory's reason
    code inside the companion branch only, which let a scoped local check from a snapshot grant
    through for an inheriting agent, and a lone `*` has reason code `wildcard`. Stories 1 and 2

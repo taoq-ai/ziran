@@ -20,7 +20,8 @@ Most agents that build and test code declare a read tool and an unscoped `Bash`,
   `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, or `npm run` (for example `Bash(curl:*)`, `Bash(gh *)`,
   `PowerShell(curl:*)`).
 
-[Spec 203](within-agent-evidence.md) moves open `npx tsc` grants and unscoped shells supported only by unrelated named MCP operations to the possible disclosure tier for declared tool sets.
+[Spec 203](within-agent-evidence.md) moves disclosures through open `npx tsc` grants
+to the possible tier when the agent declares its tools and has no writer or unscoped shell.
 
 ## What you will see
 
