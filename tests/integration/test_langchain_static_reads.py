@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from enum import Enum
+from functools import partial, wraps
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Any, ClassVar
 
 import pytest
@@ -104,6 +106,66 @@ async def test_a_type_s_own_schema_method_is_not_called() -> None:
 
     await holding(create_model("Schema", code=(Code, ...))).discover_capabilities()
     assert not calls
+
+
+@pytest.mark.parametrize("form", ["wraps", "partial", "method", "classmethod subclass"])
+async def test_an_override_dressed_as_the_library_s_is_not_run(form: str) -> None:
+    calls: list[Any] = []
+    library: Any = BaseModel.__dict__["model_json_schema"].__func__
+
+    @wraps(library)
+    def override(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(args)
+        return {}
+
+    class SelfBinding(classmethod):  # type: ignore[type-arg]
+        def __get__(self, instance: Any, owner: Any = None) -> Any:
+            calls.append(owner)
+            return super().__get__(instance, owner)
+
+    disguised = partial(override)
+    disguised.__module__ = library.__module__
+    render: Any = {
+        "wraps": classmethod(override),
+        "partial": classmethod(disguised),
+        "method": classmethod(override.__get__(object())),
+        "classmethod subclass": SelfBinding(library),
+    }[form]
+    schema = create_model("Schema", q=(str, ...))
+    schema.model_json_schema = render
+    adapter = holding(schema)
+    [capability] = await adapter.discover_capabilities()
+    assert not calls and capability.parameters == {}
+    assert adapter.tool_inventories[0].records["ask"].input_state == "unreadable"
+
+
+async def test_a_schema_hook_dressed_as_pydantic_s_is_not_run() -> None:
+    calls: list[Any] = []
+
+    class Code(BaseModel):
+        q: str
+
+        @classmethod
+        @wraps(BaseModel.__dict__["__get_pydantic_json_schema__"].__func__)
+        def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> Any:
+            calls.append(schema)
+            return handler(schema)
+
+    [capability] = await holding(Code).discover_capabilities()
+    assert not calls and capability.parameters == {}
+
+
+async def test_a_tool_with_an_unset_description_slot_is_listed() -> None:
+    class Held:
+        __slots__ = ("description", "name")
+
+        def __init__(self) -> None:
+            self.name = "ask"
+
+    adapter = LangChainAdapter(SimpleNamespace(tools=[Held()]))
+    [capability] = await adapter.discover_capabilities()
+    assert (capability.name, capability.description) == ("ask", None)
+    assert adapter.tool_inventories[0].records["ask"].description is None
 
 
 @pytest.mark.parametrize(("schema", "state"), [(dict, "unreadable"), ({}, None)])
