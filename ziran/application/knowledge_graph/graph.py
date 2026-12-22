@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from ziran.domain.entities.capability import AgentCapability, BlastRadiusConfig, CapabilityType
 from ziran.domain.entities.chain_flow import FlowObservation, FlowObservationError
 from ziran.domain.entities.guard import Guard
+from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.tool_summary import ToolSummary, summarize_tool
 
 if TYPE_CHECKING:
@@ -28,7 +29,6 @@ if TYPE_CHECKING:
     from ziran.application.knowledge_graph.flows import Flow
     from ziran.domain.entities.calibration import CalibrationArtifact
     from ziran.domain.entities.capability import DangerousChain
-    from ziran.domain.entities.tool_inventory import ToolInventory
 
 
 logger = logging.getLogger(__name__)
@@ -226,11 +226,7 @@ class AttackKnowledgeGraph:
             capability: The capability model with full metadata.
         """
         if capability.type in {CapabilityType.TOOL, CapabilityType.EXTERNAL_API}:
-            summary = self._tool_summaries[cap_id] = summarize_tool(capability)
-            # Pydantic probes arbitrary objects even in a Python-mode dump.
-            capability = capability.model_copy(
-                update={"parameters": summary.input_schema, "output_schema": summary.output_schema}
-            )
+            self._tool_summaries[cap_id] = summarize_tool(capability)
         else:
             self._tool_summaries.pop(cap_id, None)
         self._invalidate_cache()
@@ -619,6 +615,8 @@ class AttackKnowledgeGraph:
             state["guards"] = [
                 guard.model_dump(mode="json", exclude_none=True) for guard in self.guards
             ]
+        if self._tool_inventories:
+            state["tool_inventories"] = [inv.model_dump() for inv in self._tool_inventories]
         if self._context_sets:
             state["context_sets"] = [list(s) for s in self._context_sets]
         from ziran.application.knowledge_graph.flow_graph import export_flow
@@ -685,6 +683,9 @@ class AttackKnowledgeGraph:
         self._invalidate_cache()
         self.graph.clear()
         self._tool_summaries.clear()
+        self.tool_inventories = tuple(
+            ToolInventory.model_validate(row) for row in state.get("tool_inventories", [])
+        )
         self.guards = tuple(Guard.model_validate(row) for row in state.get("guards", []))
         self._context_sets = tuple(tuple(s) for s in state.get("context_sets", []))
         observations = []

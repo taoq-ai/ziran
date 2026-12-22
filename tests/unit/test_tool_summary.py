@@ -775,3 +775,78 @@ def test_model_extra_marks_the_schema_unreadable() -> None:
         model_config = ConfigDict(json_schema_extra={"extra": object()})
 
     assert schema_state(Input) == ({}, "unreadable")
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+async def test_cached_discovery_reports_unreadable_tool(
+    cycle: bool, mock_adapter: MockAgentAdapter, tmp_path: Path, shared_attack_library: Any
+) -> None:
+    from ziran.application.agent_scanner.scan_cache import CacheContext, ScanCache, campaign_key
+    from ziran.application.agent_scanner.scanner import AgentScanner
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+    from ziran.domain.entities.phase import ScanPhase
+
+    raw: dict[str, Any] = {}
+    raw["items"] = raw if cycle else object()
+    caps = [capability("opaque", raw), capability("read_file"), capability("http_request")]
+    mock_adapter._capabilities = caps
+    context = CacheContext(ziran_version="1", target_sha256="0")
+    cache = ScanCache(context, root=tmp_path)
+    scanner = AgentScanner(mock_adapter, shared_attack_library, config={"scan_cache": cache})
+    result = await scanner.run_campaign(phases=[ScanPhase.RECONNAISSANCE])
+    assert "unreadable" in result.model_dump_json()
+    assert any(c["tools"] == ["read_file", "http_request"] for c in result.dangerous_tool_chains)
+    binding = next(b for b in bindings(scanner.graph) if b.name == "opaque")
+    assert binding_ports(binding).inputs[0].controllable == "unknown"
+    assert campaign_key(context, caps[:1]) != campaign_key(context, [capability("opaque")])
+
+
+def test_schema_encoding_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from ziran.domain import tool_summary
+
+    large = {
+        "properties": {f"column_{i}": {"type": "string", "title": str(i)} for i in range(25000)}
+    }
+    assert summarize_tool(capability("large", large)).input_schema == large
+    deep: dict[str, Any] = {}
+    for _ in range(129):
+        deep = {"items": deep}
+    assert capability("deep", deep).parameters == deep
+    for _ in range(180):
+        deep = {"items": deep}
+    assert capability("deep", deep).input_state == "unreadable"
+    leaf = {"name": "é"}
+    raw = {"items": [leaf, leaf]}
+    limit = len(json.dumps(raw, ensure_ascii=False).encode())
+    monkeypatch.setattr(tool_summary, "MAX_SCHEMA_BYTES", limit)
+    assert capability("exact", raw).parameters == raw
+    monkeypatch.setattr(tool_summary, "MAX_SCHEMA_BYTES", limit - 1)
+    assert capability("over", raw).input_state == "unreadable"
+
+
+def test_unreadable_directions_are_distinct() -> None:
+    bad = {"extra": [object()]}
+    caps = [capability("opaque", i, output_schema=o) for i in (bad, {}) for o in (bad, None)]
+    assert len({summarize_tool(c).fingerprint for c in caps}) == 4
+    assert caps[-1].model_dump().keys().isdisjoint({"input_state", "output_state"})
+
+
+def test_schema_wrapper_requires_a_mapping() -> None:
+    from collections import OrderedDict
+
+    from ziran.domain.tool_summary import normalize_schema, schema_state
+
+    raw = {"schema": ["string"]}
+    assert normalize_schema(raw) == raw
+    assert schema_state(raw) == (raw, "declared")
+    assert schema_state(OrderedDict(raw)) == (raw, "declared")
+    assert schema_state({"key": "\ud800"}) == ({}, "unreadable")
+
+    class Invalid:
+        @staticmethod
+        def model_json_schema() -> list[str]:
+            return []
+
+    assert schema_state(Invalid) == ({}, "unreadable")

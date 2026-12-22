@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
-from ziran.domain.tool_summary import plain_schema
+from ziran.domain.tool_summary import readable_schema
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -41,10 +41,10 @@ class ToolRecord(BaseModel):
 
     @model_validator(mode="after")
     def _check_schemas(self) -> ToolRecord:
-        if not plain_schema(self.input_schema):
+        if not readable_schema(self.input_schema):
             self.input_schema = None
             self.input_state = "unreadable"
-        if not plain_schema(self.output_schema):
+        if not readable_schema(self.output_schema):
             self.output_schema = None
             self.output_state = "unreadable"
         return self
@@ -65,6 +65,8 @@ class ToolRecord(BaseModel):
             description=capability.description,
             input_schema=(capability.parameters or None) if source != "probe" else None,
             output_schema=capability.output_schema,
+            input_state=capability.input_state,
+            output_state=capability.output_state,
             annotations=capability.annotations or None,
             authority=authority,
         )

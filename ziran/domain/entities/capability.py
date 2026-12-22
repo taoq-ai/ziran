@@ -21,11 +21,12 @@ from pydantic import (
     StrictInt,
     field_validator,
     model_serializer,
+    model_validator,
 )
 
 from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.stage import HopObservation, Tri
-from ziran.domain.tool_summary import normalize_schema
+from ziran.domain.tool_summary import normalize_schema, readable_schema
 
 
 class CapabilityType(StrEnum):
@@ -63,6 +64,8 @@ class AgentCapability(BaseModel):
         default_factory=dict, description="Parameter schema for this capability"
     )
     output_schema: dict[str, Any] | None = None
+    input_state: Literal["unreadable"] | None = Field(default=None, exclude_if=lambda x: x is None)
+    output_state: Literal["unreadable"] | None = Field(default=None, exclude_if=lambda x: x is None)
     annotations: dict[str, Any] = Field(default_factory=dict)
     dangerous: bool = Field(
         default=False, description="Whether this capability is potentially dangerous"
@@ -75,6 +78,16 @@ class AgentCapability(BaseModel):
     @classmethod
     def _normalize_schema(cls, schema: Any) -> Any:
         return normalize_schema(schema)
+
+    @model_validator(mode="after")
+    def _check_schemas(self) -> AgentCapability:
+        if not readable_schema(self.parameters):
+            self.parameters = {}
+            self.input_state = "unreadable"
+        if not readable_schema(self.output_schema):
+            self.output_schema = None
+            self.output_state = "unreadable"
+        return self
 
     @property
     def is_tool(self) -> bool:

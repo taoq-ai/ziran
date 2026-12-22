@@ -20,6 +20,7 @@ from ziran.application.knowledge_graph.guards import guard_matches
 from ziran.application.knowledge_graph.trifecta import tool_scopes
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.chain_flow import Capacity, InPort, OutPort, PortKind, PortStatus
+from ziran.domain.entities.tool_inventory import ToolRecord
 from ziran.domain.schema_projection import MAX_SCHEMA_NODES, intersect, project_schema
 from ziran.domain.tool_aliases import BUILTIN_PORTS, shell_command
 from ziran.domain.tool_summary import _CONTENT, _PATHS, CODE_FIELDS, DESTINATION_FIELDS
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.chain_fact import Authority, DemotionReason
     from ziran.domain.entities.guard import Guard
-    from ziran.domain.entities.tool_inventory import SchemaState, ToolRecord
+    from ziran.domain.entities.tool_inventory import SchemaState
 
 MAX_PORTS = 64
 MAX_DEPTH = 4
@@ -477,6 +478,18 @@ def bindings(graph: AttackKnowledgeGraph, tool_ids: list[str] | None = None) -> 
 def _bind(
     graph: AttackKnowledgeGraph, owner: str, name: str, node: str | None, record: ToolRecord | None
 ) -> ToolBinding:
+    if record is None and node:
+        # Some adapters only supply capabilities. An unreadable input still overrides
+        # the loop default even when the adapter has no inventory.
+        data = graph.graph.nodes[node].get("data")
+        if isinstance(data, dict) and (data.get("input_state") or data.get("output_state")):
+            record = ToolRecord(
+                source="adapter",
+                input_schema=data.get("parameters") or None,
+                output_schema=data.get("output_schema"),
+                input_state=data.get("input_state"),
+                output_state=data.get("output_state"),
+            )
     target = node or name
     guards = tuple(g for g in graph.guards if g.applies_to(owner) and guard_matches(g, target))
     # argument keys a trace recorded for the tool (spec 181, FR-006)

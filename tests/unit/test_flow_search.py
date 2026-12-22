@@ -6,7 +6,12 @@ fixture without the flag is checked too.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
+from collections import OrderedDict
+from enum import IntEnum, StrEnum
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -18,6 +23,9 @@ from ziran.domain.entities.claude_code import ClaudeCodeAgent
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.schema_projection import project_schema
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -762,7 +770,9 @@ def test_unreadable_tool_keeps_disclosure_and_unknown_input(cycle: bool) -> None
         __str__ = __repr__
 
     raw: dict[str, object] = {}
-    raw["extra"] = raw if cycle else Live()
+    raw["extra"] = raw if cycle else [Live()]
+    keyed = ToolRecord(source="adapter", input_schema={"x": {Live(): 1}})
+    assert keyed.input_state == "unreadable"
     cap = AgentCapability(id="opaque", name="opaque", type=CapabilityType.TOOL, parameters=raw)
     bad = ToolRecord.from_capability(cap, "adapter", "host")
     graph = AttackKnowledgeGraph()
@@ -790,3 +800,145 @@ def test_unreadable_inventory_fingerprints_include_tool_identity() -> None:
     assert record.output_state == "unreadable"
     first, second = (ToolBinding("", name, None, record, (), True) for name in ("a", "b"))
     assert tool_fingerprint(graph, first) != tool_fingerprint(graph, second)
+
+
+class Properties(dict[str, Any]):
+    pass
+
+
+class Kind(StrEnum):
+    STRING = "string"
+
+
+class Count(IntEnum):
+    TWO = 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        schema(channel="string"),
+        {"schema": schema(channel="string")},
+        {"schema": Properties(schema(channel="string"))},
+        dict(schema(channel="string"), required=("channel",)),
+        {
+            "type": "object",
+            "properties": {"channel": {"type": "string"}, "mode": {"enum": ("a", "b")}},
+        },
+        {"type": "object", "properties": OrderedDict(channel={"type": "string"})},
+        {"type": "object", "properties": Properties(channel={"type": "string"})},
+        schema(channel=Kind.STRING),
+        dict(schema(channel="string"), minProperties=Count.TWO),
+        dict(schema(channel="string"), x={1: "a"}),
+        dict(schema(channel="string"), maximum=float("inf")),
+        dict(schema(channel="string"), minimum=float("nan")),
+    ],
+)
+def test_readable_declarations_keep_findings_and_identity(raw: dict[str, Any]) -> None:
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import (
+        binding_ports,
+        bindings,
+        schema_state_of,
+    )
+
+    graph = AttackKnowledgeGraph()
+    output = {"type": "string"}
+    caps = [
+        AgentCapability(
+            id=n,
+            name=n,
+            type=CapabilityType.TOOL,
+            parameters=raw if n == "opaque" else {},
+            output_schema={"schema": output},
+        )
+        for n in ("opaque", "read_file", "http_request")
+    ]
+    for cap in caps:
+        graph.add_capability(cap.id, cap)
+    graph.add_co_resident_tools([c.id for c in caps])
+    graph.tool_inventories = (ToolInventory.from_capabilities("x", caps, authority="host"),)
+    binding = next(b for b in bindings(graph) if b.name == "opaque")
+    record = binding.record
+    assert record and schema_state_of(record.input_schema, record.input_state) == "declared"
+    inputs = raw.get("schema", raw)
+    assert record.input_schema == inputs
+    summary = graph.tool_summary("opaque")
+    assert summary and summary.roles == {"high_impact", "egress"}
+    ports = {p.name: p.controllable for p in binding_ports(binding).inputs}
+    assert ports["/channel"] == "yes"
+    if "mode" in inputs["properties"]:
+        assert ports["/mode"] == "no"
+    findings = ToolChainAnalyzer(graph, typed=True).analyze()
+    assert any(
+        c.tools == ["read_file", "opaque"] and c.vulnerability_type == "typed_data_exfiltration"
+        for c in findings
+    )
+    metadata = dict(
+        name="opaque", description=None, input_schema=inputs, output_schema=output, annotations={}
+    )
+    digest = hashlib.sha256(
+        json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert summary.fingerprint == digest
+    if inputs != summary.input_schema:
+        digest = hashlib.sha256((digest + record.model_dump_json()).encode()).hexdigest()
+    assert tool_fingerprint(graph, binding) == digest
+
+
+@pytest.mark.parametrize("side", ["input", "output", "both"])
+def test_checkpoint_retains_binding(tmp_path: Path, side: str) -> None:
+    from ziran.application.agent_scanner.checkpoint import CampaignCheckpoint, CheckpointManager
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+
+    bad = {"extra": object()}
+    output = {"schema": {"type": "integer", "enum": (1, 2)}}
+    cap = AgentCapability(
+        id="opaque",
+        name="opaque",
+        type=CapabilityType.TOOL,
+        parameters=bad if side != "output" else schema(channel="string"),
+        output_schema=bad if side != "input" else output,
+    )
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(cap.id, cap)
+    graph.tool_inventories = (ToolInventory.from_capabilities("x", [cap], authority="host"),)
+    [before] = bindings(graph)
+    manager = CheckpointManager(tmp_path)
+    manager.save(CampaignCheckpoint(campaign_id="test", completed_phases=[graph.export_state()]))
+    restored = AttackKnowledgeGraph()
+    restored.import_state(manager.load().completed_phases[0])
+    [after] = bindings(restored)
+    assert restored.tool_summary(cap.id) == graph.tool_summary(cap.id)
+    assert after.record and before.record
+    assert after.record.input_state == ("unreadable" if side != "output" else None)
+    assert after.record.output_state == ("unreadable" if side != "input" else None)
+    assert binding_ports(before) == binding_ports(after)
+    if side == "input":
+        assert binding_ports(after).outputs[0].capacity == "bounded"
+    assert tool_fingerprint(graph, before) == tool_fingerprint(restored, after)
+
+
+def test_unreadable_binding_identity_components() -> None:
+    from dataclasses import replace
+
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import ToolBinding
+
+    graph = AttackKnowledgeGraph()
+    cap = AgentCapability(id="a", name="a", type=CapabilityType.TOOL, parameters={"x": object()})
+    record = ToolRecord.from_capability(cap, "adapter")
+    for node in ("a", "b"):
+        graph.add_capability(node, cap)
+    first = ToolBinding("one", "a", "a", record, (), False)
+    variants = [
+        first,
+        replace(first, owner="two"),
+        replace(first, node_id="b"),
+        replace(first, record=ToolRecord.from_capability(cap, "declared")),
+    ]
+    identities = {tool_fingerprint(graph, b) for b in variants}
+    assert len(identities) == 4
+    graph.add_capability("a", cap.model_copy(update={"description": "changed"}))
+    assert tool_fingerprint(graph, first) not in identities

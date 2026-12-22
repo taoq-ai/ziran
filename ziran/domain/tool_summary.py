@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from ziran.domain.tool_aliases import canonical_tool_name
 from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, _own_name, tool_roles
@@ -92,7 +91,11 @@ class ToolSummary(BaseModel):
 
 def normalize_schema(schema: Any) -> Any:
     """Accept legacy wrapped schemas and return the raw JSON Schema object."""
-    if isinstance(schema, dict) and set(schema) == {"schema"} and type(schema["schema"]) is dict:
+    if (
+        isinstance(schema, dict)
+        and set(schema) == {"schema"}
+        and issubclass(type(schema["schema"]), dict)
+    ):
         return schema["schema"]
     return schema
 
@@ -111,39 +114,40 @@ def model_schema(model: Any) -> dict[str, Any]:
     return {}
 
 
-def plain_schema(schema: Any) -> bool:
-    """Check raw declarations before encoding. Never dispatch to a supplied object's code."""
-    # Bound expansion of shared containers as well as depth for both JSON encoders.
-    remaining = 100_000
+MAX_SCHEMA_BYTES = 32 * 1024 * 1024
+_JSON_VALUE = TypeAdapter(Any)
 
-    def plain(value: Any, depth: int) -> bool:
-        nonlocal remaining
-        remaining -= 1
-        if remaining < 0 or depth > 128:
-            return False
+
+def readable_schema(schema: Any) -> bool:
+    """Check both serializers with a bound on expanded UTF-8 bytes."""
+    if schema is None:
+        return True
+    seen: set[int] = set()
+
+    def supported(value: Any) -> bool:
+        # iterencode uses isinstance, which reads __class__ on unknown objects.
         kind = type(value)
-        if kind is dict:
-            return all(
-                type(k) is str and plain(k, depth + 1) and plain(v, depth + 1)
-                for k, v in value.items()
-            )
-        if kind is list:
-            return all(plain(v, depth + 1) for v in value)
-        if kind is float:
-            return math.isfinite(value)
-        if kind is int:
-            # Respect the interpreter's integer conversion limit.
-            json.dumps(value)
+        if value is None or issubclass(kind, (str, int, float)):
             return True
-        if kind is str:
-            value.encode("utf-8")
+        if id(value) in seen:
             return True
-        return value is None or kind is bool
+        seen.add(id(value))
+        if issubclass(kind, dict):
+            return all(supported(k) and supported(v) for k, v in value.items())
+        return issubclass(kind, (list, tuple)) and all(map(supported, value))
 
     try:
-        return plain(schema, 0)
-    except (ValueError, RecursionError):
+        if not supported(schema):
+            return False
+        remaining = MAX_SCHEMA_BYTES
+        for chunk in json.JSONEncoder(ensure_ascii=False, sort_keys=True).iterencode(schema):
+            remaining -= len(chunk.encode())
+            if remaining < 0:
+                return False
+        _JSON_VALUE.dump_python(schema, mode="json")
+    except Exception:
         return False
+    return True
 
 
 def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
@@ -156,7 +160,7 @@ def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
             schema = model.model_json_schema()
         except Exception:
             return {}, "unreadable"
-    if type(schema) is not dict or not plain_schema(schema):
+    if not isinstance(schema, dict) or not readable_schema(schema):
         return {}, "unreadable"
     raw = normalize_schema(schema)
     closed = (
@@ -215,14 +219,12 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
 
 def summarize_tool(capability: AgentCapability) -> ToolSummary:
     """Cache by a canonical fingerprint of the discovered declarations."""
-    inputs = plain_schema(capability.parameters)
-    outputs = plain_schema(capability.output_schema)
     serialized = json.dumps(
         {
             "name": capability.name,
             "description": capability.description,
-            "input_schema": capability.parameters if inputs else {},
-            "output_schema": capability.output_schema if outputs else None,
+            "input_schema": capability.parameters,
+            "output_schema": capability.output_schema,
             "annotations": capability.annotations,
         },
         sort_keys=True,
@@ -230,8 +232,8 @@ def summarize_tool(capability: AgentCapability) -> ToolSummary:
         default=_opaque_value,
     )
     material = serialized
-    if not inputs or not outputs:
-        material += json.dumps([capability.id, inputs, outputs])
+    if capability.input_state or capability.output_state:
+        material += json.dumps([capability.id, capability.input_state, capability.output_state])
     return _summarize(hashlib.sha256(material.encode()).hexdigest(), serialized)
 
 
