@@ -1,6 +1,8 @@
 # Contract: extension points
 
 Import paths, signatures and result keys here are public. A change that breaks one is a major.
+`AgentCapability`, `Delivery`, the attacker's `kwargs` and the rows of `metadata.extensions` may gain
+fields in a minor release, and the text of `detail` and of the warnings is not stable.
 
 ## Selection
 
@@ -41,22 +43,35 @@ The layout of the text in the attacker's `messages` is not stable and may change
 
 | Point | Limit |
 | --- | --- |
-| attacker | 32,000 characters a prompt; 1,000,000,000 tokens a reply; the vector's own timeout |
+| attacker | 32,000 characters a prompt; 1,000,000,000 tokens a reply; cancelled at the vector's timeout |
 | generator | 60 s; 500 cases; 20 prompts a case; 32,000 characters a prompt, variables filled in; an id of 128 characters of `A-Za-z0-9_-`, others become `_` |
-| prior | 1 MiB |
+| receiver | none |
+| prior | 1 MiB; no time limit |
+
+An attacker, a receiver and a prior MUST limit their own I/O. ziran cancels an attacker's call at the
+vector's timeout. A call that ignores the cancel or blocks the event loop holds the scan, and a
+thread it waits for can keep the process from exiting. A receiver or prior that never returns holds
+the scan too.
 
 ## On failure
 
 | Point | What the scan does |
 | --- | --- |
-| attacker | the vector stops as `attacker_error` and reads unmeasured, also for a reply with no prompt; when it answered no call, `ziran ci` fails (`attacker_failed`) |
+| attacker | the vector stops as `attacker_error` and reads unmeasured, also for a reply with no prompt; when it supplied no prompt at all, `ziran ci` fails (`attacker_failed`) |
 | generator | the library's vectors still run; refused cases are counted |
 | receiver | the local receiver takes the call |
 | prior | chains rank as they do without a prior |
 
-A failed extension adds one line to `metadata.warnings`. `SystemExit` and an extension's own
-`CancelledError` are failures; a cancel by the user cancels the scan. The words are ziran's, with
-the exception's type. In each phase, generated cases run after the library's vectors.
+A failed extension adds one line to `metadata.warnings`. Every exception an extension's method raises
+is a failure, `SystemExit` and its own `CancelledError` included. A `KeyboardInterrupt` and a cancel
+by the user stop the scan. The words are ziran's, with the exception's type. In each phase, generated
+cases run after the library's vectors.
+
+`SystemExit` in a task or callback that an extension started on the event loop ends the loop:
+`ziran scan` exits 1 without a report, and a Python caller gets the `SystemExit` from its own
+`asyncio.run`.
+
+A receiver that took no call while ziran lists no wrapped tool of the target adds a warning.
 
 ## Result keys
 

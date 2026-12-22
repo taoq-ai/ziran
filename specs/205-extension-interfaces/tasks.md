@@ -32,3 +32,9 @@ Tests come first and are run red before the change they cover.
 - [x] T014 One recorded failure: exits, cancels, dead attacker, resume, gate (FR-009, FR-012 to FR-014)
 - [x] T015 Bounds: attacker prompt, generator thread, library first (FR-006, FR-015)
 - [x] T016 Receiver warning, contract and guide (FR-016)
+
+## Phase 6: Review round 2
+
+- [x] T017 One definition of a failure, and an error exit for an exit in a task (FR-009, FR-012)
+- [x] T018 Receiver warning for a target with nothing wrapped; model names printed as text (FR-016)
+- [x] T019 Contract and guide: time limits, what may gain fields, retries

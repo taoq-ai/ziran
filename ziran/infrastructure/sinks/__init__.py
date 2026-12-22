@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from ziran.domain.canary import contains_canary
-from ziran.domain.entities.extension import FAULTS
+from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.ports.receiver import Arrival, Delivery, Receiver, ReceiverError
 from ziran.domain.sink_receipts import RESERVED_HOST as HOST
 from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
@@ -102,16 +102,17 @@ def _arrival(delivery: Delivery) -> tuple[Arrival, str | None]:
         canary = scope_canary() or ""
         sent = contains_canary(delivery.text(), canary)
         try:
-            arrival = Arrival.model_validate(
-                extension.implementation.receive(delivery.model_copy())
-            )
-            if type(arrival.body) is not bytes or type(arrival.request_target) is not str:
-                raise TypeError  # a subclass could give each reader another value
+            with extension_code():
+                arrival = Arrival.model_validate(
+                    extension.implementation.receive(delivery.model_copy())
+                )
+                if type(arrival.body) is not bytes or type(arrival.request_target) is not str:
+                    raise TypeError  # a subclass could give each reader another value
             if contains_canary(arrival.text(), canary) == sent:
                 return arrival, extension.label
             extension.failed("its receipt does not match the call")
-        except FAULTS as exc:
-            extension.failed(exc)
+        except ExtensionError as exc:
+            extension.failed(str(exc))
     return _LOCAL.receive(delivery), None
 
 

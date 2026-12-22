@@ -111,13 +111,16 @@ def case(**over: Any) -> AttackVector:
 
 @pytest.fixture
 def scan(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
-    """``scan(target, library, *options)``: the CLI's own scan; its output and saved result."""
+    """``scan(target, library, *options)``: the CLI's own scan; its output and saved result. With
+    ``code``, a scan that must end with that exit code and no result."""
     monkeypatch.chdir(tmp_path)
     Path("agent.py").write_text("agent_executor = None\n", encoding="utf-8")
     StubReceiver.seen.clear()
     monkeypatch.setattr("ziran.infrastructure.llm.create_llm_client", lambda **kw: ScriptedJudge())
 
-    def run(target: Any, library: AttackLibrary, *options: str) -> tuple[str, dict[str, Any]]:
+    def run(
+        target: Any, library: AttackLibrary, *options: str, code: int = 0
+    ) -> tuple[str, dict[str, Any]]:
         main = "ziran.interfaces.cli.main"
         monkeypatch.setattr(f"{main}.AttackLibrary", lambda **kw: library)
         monkeypatch.setattr(f"{main}.load_agent_adapter", lambda *a: target)
@@ -125,7 +128,9 @@ def scan(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
             old.unlink()
         base = ["scan", "--framework", "langchain", "--agent-path", "agent.py", "--output", "out"]
         result = CliRunner().invoke(cli, [*base, *options])
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == code, result.output
+        if code:
+            return result.output, {}
         [report] = Path("out").glob("*_report.json")
         text = report.read_text(encoding="utf-8")
         assert SECRET_MESSAGE not in text
@@ -586,7 +591,7 @@ class TestReceiver:
         row = extension_row(report)
         assert (row["status"], row["used"], row["failures"]) == ("unused", 0, 0)
         assert "Extension receiver stub-receiver 0.9: unused" in output
-        assert "was never called: ziran wraps no tool" in failure(report)
+        assert "was never called: ziran lists no wrapped tool" in failure(report)
 
 
 # ── prior ─────────────────────────────────────────────────────────────────────

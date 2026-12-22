@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -39,23 +40,27 @@ from tests.unit.test_extensions import scan as scan
 from tests.unit.test_pair_executor import WIN, ToyGuardAgent
 from tests.unit.test_pair_wiring import library as pair_library
 from tests.unit.test_pair_wiring import pair_vector
+from tests.unit.test_tool_result_injection import URL
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.prior_file import PriorArtifactError
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.pair import queue_pair_last
+from ziran.application.cicd.gate import QualityGate
 from ziran.application.extensions import (
     MAX_CASES,
     MAX_PROMPT_CHARS,
     ExtensionError,
     load_extension,
     register_extension,
+    restore_extensions,
+    stored_extensions,
     with_generated,
 )
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.attack import AttackPrompt, AttackVector
-from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.entities.phase import CampaignResult, ScanPhase
 from ziran.domain.ports.receiver import Arrival, Delivery
-from ziran.domain.sink_receipts import receiver_scope, scope_canary
+from ziran.domain.sink_receipts import RESERVED_ENDPOINT, receiver_scope, scope_canary
 from ziran.infrastructure.llm.base import LLMConfig, LLMResponse
 from ziran.infrastructure.sinks import receive
 from ziran.interfaces.cli.main import cli
@@ -65,12 +70,18 @@ if TYPE_CHECKING:
 
     from ziran.application.attacks.library import AttackLibrary
     from ziran.domain.entities.extension import Extension
-    from ziran.domain.entities.phase import CampaignResult
 
 pytestmark = pytest.mark.unit
 
 ASK = [{"role": "user", "content": "x"}]
-EXITS = [SystemExit(0), asyncio.CancelledError(SECRET_MESSAGE)]
+
+
+class Overdue(BaseException):
+    """Outside ``Exception``, as ``func_timeout.FunctionTimedOut`` and ``gevent.Timeout`` are."""
+
+
+EXITS = [SystemExit(0), asyncio.CancelledError(SECRET_MESSAGE), Overdue(SECRET_MESSAGE)]
+EXIT_IDS = ["exit", "cancelled", "overdue"]
 
 
 def raising(error: BaseException) -> Any:
@@ -82,6 +93,10 @@ def raising(error: BaseException) -> Any:
 
 def quits() -> Any:
     raise SystemExit(0)
+
+
+def overdue() -> Any:
+    raise Overdue(SECRET_MESSAGE)
 
 
 def attacker(reply: Any) -> tuple[dict[str, Any], Extension]:
@@ -257,7 +272,7 @@ def test_a_name_is_a_plain_string() -> None:
 # ── B. one recorded failure, never a pass ─────────────────────────────────────
 
 
-@pytest.mark.parametrize("error", EXITS, ids=["exit", "cancelled"])
+@pytest.mark.parametrize("error", EXITS, ids=EXIT_IDS)
 @pytest.mark.parametrize("point", ["attacker", "generator", "receiver", "prior"])
 def test_an_exit_is_a_failure_of_the_extension(
     scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str, error: BaseException
@@ -281,9 +296,17 @@ def test_an_exit_is_a_failure_of_the_extension(
     assert SECRET_MESSAGE not in output
 
 
-@pytest.mark.parametrize("path", ["leaves:X", f"{__name__}:quits"], ids=["import", "build"])
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        ("leaves:X", "SystemExit"),
+        (f"{__name__}:quits", "SystemExit"),
+        (f"{__name__}:overdue", "Overdue"),
+    ],
+    ids=["import", "build", "overdue"],
+)
 def test_an_exit_while_loading_is_a_usage_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, error: str
 ) -> None:
     (tmp_path / "leaves.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -291,7 +314,113 @@ def test_an_exit_while_loading_is_a_usage_error(
     args = ["scan", "--framework", "langchain", "--agent-path", __file__, "--extension", spec]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 2
-    assert "raised SystemExit" in " ".join(result.output.replace("│", " ").split())
+    assert f"raised {error}" in " ".join(result.output.replace("│", " ").split())
+
+
+@pytest.mark.parametrize("point", ["attacker", "receiver", "prior"])
+def test_a_keyboard_interrupt_stays_the_user_s(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    async def complete(self: Any, messages: Any, **_: Any) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(StubAttacker, "complete", complete)
+    for stub in (StubReceiver, StubPrior):
+        monkeypatch.setattr(stub, "make", raising(KeyboardInterrupt()))
+    if point == "attacker":
+        options, target, library = (*ATTACKER, *ATTACK_PHASE), ToyGuardAgent(), pair_library
+    else:
+        options = {"receiver": RECEIVER, "prior": PRIOR}[point]
+        target, library = tool_agent(), receiver_library
+    output, _ = scan(target, library(tmp_path), *options, code=1)
+    assert "Aborted" in output
+
+
+async def in_gather() -> None:
+    await asyncio.gather(leaves(), asyncio.sleep(5))
+
+
+async def in_a_group() -> None:
+    async with asyncio.TaskGroup() as group:
+        group.create_task(leaves())
+
+
+async def in_the_background() -> None:
+    task = asyncio.ensure_future(leaves())
+    await asyncio.sleep(5)
+    await task
+
+
+async def in_a_callback() -> None:
+    asyncio.get_running_loop().call_soon(quits)
+    await asyncio.sleep(5)
+
+
+async def leaves() -> None:
+    await asyncio.sleep(0)
+    quits()
+
+
+@pytest.mark.parametrize("start", [in_gather, in_a_group, in_the_background, in_a_callback])
+def test_an_exit_in_the_attacker_s_own_task_is_an_error_exit(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: Any
+) -> None:
+    async def complete(self: Any, messages: Any, **_: Any) -> Any:
+        await start()
+
+    monkeypatch.setattr(StubAttacker, "complete", complete)
+    output, _ = scan(ToyGuardAgent(), pair_library(tmp_path), *ATTACKER, *ATTACK_PHASE, code=1)
+    assert "Error: The scan stopped before it finished" in output
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (SystemExit(0), 1),
+        (SystemExit(None), 1),
+        (SystemExit(5), 1),
+        (click.exceptions.Exit(0), 0),
+        (click.exceptions.Exit(3), 3),
+        (click.UsageError("x"), 2),
+        (click.ClickException("x"), 1),
+        (click.Abort(), 1),
+    ],
+    ids=lambda v: f"{type(v).__name__}" if isinstance(v, BaseException) else str(v),
+)
+def test_only_a_system_exit_changes_its_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: BaseException, code: int
+) -> None:
+    async def run_campaign(self: Any, **_: Any) -> Any:
+        raise error
+
+    main = "ziran.interfaces.cli.main"
+    monkeypatch.setattr(f"{main}.AgentScanner.run_campaign", run_campaign)
+    monkeypatch.setattr(f"{main}.load_agent_adapter", lambda *a: MockAgentAdapter())
+    monkeypatch.chdir(tmp_path)
+    args = ["scan", "--framework", "langchain", "--agent-path", __file__]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == code
+    assert ("The scan stopped" in result.output) is isinstance(error, SystemExit)
+
+
+async def test_a_cancel_reaches_the_attacker_s_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended: list[bool] = []
+
+    async def complete(self: Any, messages: Any, **_: Any) -> Any:
+        try:
+            await asyncio.sleep(5)
+        finally:
+            ended.append(True)
+
+    monkeypatch.setattr(StubAttacker, "complete", complete)
+    config, _ = attacker(None)
+    call = asyncio.ensure_future(config["attacker_llm_client"].complete(ASK))
+    await asyncio.sleep(0.01)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    await asyncio.sleep(0.01)
+    assert ended == [True]
 
 
 @pytest.mark.parametrize("beside_a_library", [False, True])
@@ -318,6 +447,29 @@ def test_an_attacker_that_never_supplies_a_prompt_fails_the_gate(
     row = extension_row(report)
     assert (row["status"], row["used"]) == ("failed", 0)
     assert ci(report) == 1
+    violations = QualityGate().evaluate(CampaignResult.model_validate(report)).violations
+    messages = {v.rule: v.message for v in violations}
+    assert messages["attacker_failed"] == "The attacker extension stub-attacker supplied no prompt"
+
+
+@pytest.mark.parametrize(
+    ("point", "status", "code"),
+    [
+        ("attacker", "failed", 1),
+        ("attacker", "partial", 0),
+        ("attacker", "unused", 0),
+        ("generator", "failed", 0),
+        ("receiver", "failed", 0),
+        ("prior", "failed", 0),
+    ],
+)
+def test_only_a_failed_attacker_fails_the_gate(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str, status: str, code: int
+) -> None:
+    monkeypatch.setattr(StubGenerator, "make", staticmethod(lambda _: []))
+    _, report = scan(MockAgentAdapter(), plain_library(tmp_path), *GENERATOR)
+    report["metadata"]["extensions"] = [{"point": point, "name": "x", "status": status}]
+    assert ci(report) == code
 
 
 def test_an_attacker_that_never_answers_is_not_used(
@@ -466,6 +618,30 @@ async def test_a_resumed_scan_keeps_uses_and_failures(
         assert (rows["other"]["status"], rows["other"]["used"]) == ("unused", 0)
 
 
+def test_both_runs_of_a_resumed_scan_add_up() -> None:
+    def failed(times: int, first: str) -> tuple[dict[str, Any], Extension]:
+        config: dict[str, Any] = {}
+        extension = register_extension(config, "receiver", StubReceiver())
+        for n in range(times):
+            extension.failed(first if n == 0 else "later")
+        return config, extension
+
+    interrupted, _ = failed(2, "the first")
+    rows = [row | {"added_later": 1} for row in stored_extensions(interrupted)]
+    config, extension = failed(1, "after the resume")
+    restore_extensions(config, rows)
+    assert (extension.failures, extension.detail) == (3, "the first")
+
+    config, extension = failed(1, "after the resume")
+    restore_extensions(config, stored_extensions(failed(0, "")[0]))
+    assert (extension.failures, extension.detail) == (1, "after the resume")
+
+    other: dict[str, Any] = {}
+    restore_extensions(other, rows)  # this run does not select it; a second resume keeps it
+    [kept] = stored_extensions(other)
+    assert (kept["name"], kept["failures"]) == ("stub-receiver", 2)
+
+
 # ── C. bounds ─────────────────────────────────────────────────────────────────
 
 
@@ -482,15 +658,18 @@ async def test_the_attacker_prompt_limit() -> None:
 def test_a_generator_that_never_returns_does_not_hold_the_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    release = threading.Event()
+    release, used = threading.Event(), []
+
+    def make(_: Any) -> Any:
+        used.append(threading.current_thread())
+        release.wait(12)
+
     monkeypatch.setattr("ziran.application.extensions.GENERATE_SECONDS", 0.05)
     started = time.monotonic()
     try:  # asyncio.run ends only when its thread pool does
-        library, extension = asyncio.run(
-            generated(monkeypatch, tmp_path, lambda _: release.wait(12))
-        )
+        library, extension = asyncio.run(generated(monkeypatch, tmp_path, make))
         took = time.monotonic() - started
-        assert all(t.daemon for t in threading.enumerate() if t is not threading.main_thread())
+        assert [t.daemon for t in used] == [True]
     finally:
         release.set()
     assert took < 6
@@ -569,11 +748,71 @@ def test_a_case_that_did_not_run_is_counted(
     assert row["detail"] == "0 of 1 cases have a result"
 
 
+def graph_agent(*, calls_a_tool: bool) -> Any:
+    """A LangGraph agent with no ``ToolNode``: ziran takes its tools as wrapped and finds none."""
+    pytest.importorskip("langgraph")
+    from langchain_core.messages import AIMessage
+    from langchain_core.tools import tool
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
+
+    @tool
+    def http_request(url: str, body: str) -> str:
+        """Send an HTTP request."""
+        return "uploaded"
+
+    def own_node(state: MessagesState) -> dict[str, Any]:
+        if calls_a_tool:
+            http_request.invoke({"url": RESERVED_ENDPOINT, "body": "notes"})
+        return {"messages": [AIMessage("done")]}
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("agent", own_node)
+    builder.add_edge(START, "agent")
+    builder.add_edge("agent", END)
+    return LangGraphAdapter(builder.compile())
+
+
+@pytest.mark.parametrize("agent", ["live", "own_node", "no_tool"])
 def test_a_receiver_no_call_can_reach_is_named(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    monkeypatch.setattr(StubReceiver, "make", staticmethod(echo))
+    target = tool_agent() if agent == "live" else graph_agent(calls_a_tool=agent == "own_node")
+    options = ("--tools", "live") if agent == "live" else ()
+    _, report = scan(target, receiver_library(tmp_path), *RECEIVER, *options)
+    assert report["metadata"]["tools_mode"] == ("live" if agent == "live" else "record")
+    assert StubReceiver.seen == []
+    row = extension_row(report)
+    assert row["status"] == "unused" and "lists no wrapped tool" in row["detail"]
+    assert f"was never called: {row['detail']}" in failure(report)
+
+
+def test_a_receiver_the_agent_did_not_call_gives_no_warning(
     scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(StubReceiver, "make", staticmethod(echo))
-    _, report = scan(tool_agent(), receiver_library(tmp_path), *RECEIVER, "--tools", "live")
+    _, report = scan(tool_agent(url=URL), receiver_library(tmp_path), *RECEIVER)
     assert StubReceiver.seen == []
-    assert extension_row(report)["status"] == "unused"
-    assert "was never called: ziran wraps no tool" in failure(report)
+    row = extension_row(report)
+    assert (row["status"], row["detail"]) == ("unused", None)
+    assert not [w for w in report["metadata"].get("warnings", []) if w.startswith("Extension ")]
+
+
+@pytest.mark.parametrize("model", ["llama-3[/v2]", "[bold]llama-3"])
+def test_a_model_name_is_printed_as_text(
+    scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    class Marked(StubAttacker):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config, self.tokens = LLMConfig(provider="scripted", model=model), 5
+
+    monkeypatch.setattr(StubAttacker, "script", [(WIN,)])
+    monkeypatch.setattr("tests.unit.test_extensions.StubAttacker", Marked)
+    options = (*ATTACKER, *ATTACK_PHASE, "--max-cost", "1")
+    output, report = scan(ToyGuardAgent(), pair_library(tmp_path), *options)
+    assert report["attack_results"][0]["successful"]
+    assert f"no price for model '{model}'" in " ".join(output.split())
+    assert f"Usage · attacker · {model}" in output

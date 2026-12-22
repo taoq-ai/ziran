@@ -2,20 +2,38 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ziran.domain.entities.attack import AttackVector
 
 ExtensionPoint = Literal["attacker", "generator", "receiver", "prior"]
 
 GENERATED_TAG = "generated-by:"  # on a generated case, before its extension's label
-#: What an extension may raise. A KeyboardInterrupt stays the user's.
-FAULTS = (Exception, SystemExit, asyncio.CancelledError)
 _LABEL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9 ._+-]{0,63}")
+
+
+class ExtensionError(ValueError):
+    """An extension or what it gave cannot be used, in ziran's words. While selecting, it is a
+    usage error before any adapter loads."""
+
+
+@contextmanager
+def extension_code() -> Iterator[None]:
+    """Around each run of an extension's code. Whatever it raises becomes an ``ExtensionError`` that
+    gives the type only: the message may hold a credential. A KeyboardInterrupt stays the user's.
+    """
+    try:
+        yield
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # SystemExit, a cancel of its own, a library's timeout
+        raise ExtensionError(f"raised {type(exc).__name__}") from None
 
 
 @dataclass

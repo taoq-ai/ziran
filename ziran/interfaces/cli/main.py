@@ -29,17 +29,14 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
 from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_family
 from ziran.application.detectors.pipeline import DetectorConfig
-from ziran.application.extensions import (
-    ExtensionError,
-    load_extension,
-    register_extension,
-)
+from ziran.application.extensions import load_extension, register_extension
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.exploitation import ExploitScope, check_start, load_scope, scope_record
+from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
@@ -1022,7 +1019,7 @@ def scan(
         for model in dict.fromkeys(c.config.model for c in tracked if c is not None):
             if prices.price_for(model) is None:
                 console.print(
-                    f"[yellow]Warning:[/yellow] no price for model '{model}': "
+                    f"[yellow]Warning:[/yellow] no price for model '{term(model)}': "
                     "its calls do not count towards --max-cost"
                 )
 
@@ -1123,6 +1120,11 @@ def scan(
                     defence_profile=_load_defence_profile(defence_profile),
                 )
             )
+    except SystemExit:  # asyncio lets an exit in any task end the loop, whatever its code
+        raise click.ClickException(
+            "The scan stopped before it finished: the agent or an extension called sys.exit(). "
+            "No report was saved."
+        ) from None
     finally:
         stop_proxy()
     if hostile_record is not None:
@@ -3003,7 +3005,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         for e in usage["entries"]:
             cost = "cost n/a" if e["cost_usd"] is None else f"${e['cost_usd']:.4f}"
             summary_table.add_row(
-                f"Usage · {e['stage']} · {e['model']}", f"{e['total_tokens']:,} tokens · {cost}"
+                f"Usage · {e['stage']} · {term(e['model'])}",
+                f"{e['total_tokens']:,} tokens · {cost}",
             )
         summary_table.add_row("All-Stage Tokens", f"{usage['total_tokens']:,}")
         total = usage["total_cost_usd"]

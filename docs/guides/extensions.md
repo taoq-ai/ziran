@@ -88,6 +88,13 @@ characters at most. One that holds the scan's canary is refused, because it woul
 tool call look like a leak. The layout of the text in `messages` is not stable: pass it to a model,
 do not parse it.
 
+One reply without a prompt ends the vector. If your model sometimes refuses or returns broken JSON,
+retry inside `complete` and return only a usable prompt.
+
+Give your own I/O a timeout. ZIRAN cancels the call at the vector's timeout. A call that
+ignores the cancel or blocks the event loop holds the scan. One that waits in a thread
+(`asyncio.to_thread`) delays the report and keeps the process from exiting until the thread ends.
+
 ## Generator
 
 The generator gets the capabilities ZIRAN discovered and returns single-turn cases. In each phase
@@ -133,8 +140,9 @@ in-process agent calls a tool with one, ZIRAN intercepts the call and hands it t
 other call reaches it. The receiver returns what arrived.
 
 This needs wrapped tools. With `--tools live`, on a remote target, or from Python without
-`adapter.intercept_tools("record")`, the receiver is never called, and a warning in the result says
-so.
+`adapter.intercept_tools("record")`, the receiver is never called. The same goes for a tool that a
+LangGraph node of your own runs, since ZIRAN [does not wrap it](adapters.md). When the receiver took
+no call and ZIRAN lists no wrapped tool, a warning in the result says so.
 
 ```python
 import httpx
@@ -161,7 +169,8 @@ blocks the agent's tool call, so give your own I/O a short timeout.
 ## Prior
 
 The prior source returns an exploit-prior artifact, the same JSON that `--exploit-prior` reads, of
-1 MiB at most. It is read once, before the campaign.
+1 MiB at most. It is read once, before the campaign. ZIRAN sets no time limit on `load`, so a call
+that never returns holds the scan: give your own I/O a timeout.
 
 ```python
 import httpx
@@ -188,14 +197,20 @@ warning gives an exception's type and never its message, which may hold a creden
 
 | Point | What the scan does |
 | --- | --- |
-| `attacker` | the vector stops and reads unmeasured, so the scan reads INCOMPLETE. When the attacker answered no call at all, `ziran ci` fails |
+| `attacker` | the vector stops and reads unmeasured, so the scan reads INCOMPLETE. When the attacker supplied no prompt at all, `ziran ci` fails |
 | `generator` | the attack library still runs; refused cases are counted |
 | `receiver` | the local receiver takes the call |
 | `prior` | chains are ranked without a prior |
 
 A reply with no `prompt` in it is a failure of the attacker, unlike with `--attacker-model`, where
-the attack loop tries again. `SystemExit` counts as a failure too. Stopping the scan yourself still
-stops it. A resumed scan keeps the uses and failures from before the interruption.
+the attack loop tries again. `SystemExit` counts as a failure too, and so does any other exception
+except `KeyboardInterrupt`. Stopping the scan yourself still stops it. A resumed scan keeps the uses
+and failures from before the interruption.
+
+One case ends the scan instead: `sys.exit()` in a task or callback that the extension started on the
+event loop. asyncio stops the whole loop for it. `ziran scan` then exits `1` with an error and saves
+no report. From Python, the `SystemExit` leaves your own `asyncio.run`, so catch it there. Otherwise
+your script ends with the extension's exit code, which may be 0.
 
 ## In the result
 

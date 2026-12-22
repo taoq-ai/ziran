@@ -486,7 +486,7 @@ class AgentScanner:
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
         )
-        record_extensions(campaign_result, self.config, self._attack_results)
+        record_extensions(campaign_result, self.config, self._attack_results, self.adapter)
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]
 

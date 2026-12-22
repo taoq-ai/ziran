@@ -105,14 +105,16 @@ Acceptance, from the plan item:
 - **FR-011**: `--incremental` is off with an extension, since a cached result would name an
   extension this scan did not use.
 
-- **FR-012**: `SystemExit` or `CancelledError` from an extension is that extension's failure. A real
-  cancel still cancels the scan.
+- **FR-012**: Any exception from an extension's method, `SystemExit` and `CancelledError` included, is
+  that extension's failure. A `KeyboardInterrupt` and a real cancel still stop the scan. An exit in
+  a task that the extension started itself ends `ziran scan` with exit 1.
 - **FR-013**: An attacker that supplied no prompt reads `failed` with `used` 0, its vectors read
   unmeasured, and `ziran ci` fails.
 - **FR-014**: A resumed scan keeps the uses and failures from before the interruption.
 - **FR-015**: A generator that never returns does not hold the scan past 60 seconds. In a phase, the
   library's vectors run before the generated cases.
-- **FR-016**: A selected receiver that no call can reach gives a warning.
+- **FR-016**: A selected receiver that took no call gives a warning when ziran lists no wrapped tool
+  of the target.
 
 ## Success Criteria
 

@@ -14,8 +14,9 @@ import re
 from contextlib import suppress
 from itertools import islice
 from threading import Thread
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
+from pydantic import BaseModel
 from pydantic_core import to_json
 
 from ziran.application.attacks.library import AGENTIC_DEFAULTS
@@ -23,7 +24,13 @@ from ziran.application.attacks.pair import _parse_prompt
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackPrompt, AttackVector, Severity
 from ziran.domain.entities.attack_profile import AttackerProfile
-from ziran.domain.entities.extension import FAULTS, GENERATED_TAG, Extension, ExtensionPoint
+from ziran.domain.entities.extension import (
+    GENERATED_TAG,
+    Extension,
+    ExtensionError,
+    ExtensionPoint,
+    extension_code,
+)
 from ziran.domain.entities.phase import WARNINGS_METADATA_KEY
 from ziran.domain.ports.prior_source import PriorSource
 from ziran.domain.ports.receiver import Receiver
@@ -39,8 +46,10 @@ if TYPE_CHECKING:
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.phase import CampaignResult
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 logger = get_logger(__name__)
+_Model = TypeVar("_Model", bound=BaseModel)
 
 INTERFACES: dict[ExtensionPoint, type] = {
     "attacker": BaseLLMClient,
@@ -57,6 +66,7 @@ MAX_TOKENS = 1_000_000_000  # one reply; a larger count is not one
 GENERATED_SEVERITY: Severity = "high"
 _MODEL = re.compile(r"[ -~]{1,128}")
 _REPLY = ("content", "prompt_tokens", "completion_tokens", "total_tokens")
+_STORED = ("point", "name", "version", "supplied", "failures", "detail")  # in a checkpoint
 _KEPT = ("category", "target_phase", "owasp_mapping", "atlas_mapping")
 # fields ziran sets itself or ignores; a case that sets any other field is refused
 _OURS = {"name", "description", "severity", "tags", "references", "owasp_agentic_mapping"}
@@ -66,11 +76,6 @@ _FALLBACK: dict[ExtensionPoint, str] = {
     "receiver": "the local receiver took those calls",
     "prior": "chains were ranked without it",
 }
-
-
-class ExtensionError(ValueError):
-    """An extension or what it gave cannot be used, in ziran's words. While selecting, it is a
-    usage error before any adapter loads."""
 
 
 def load_extension(spec: str) -> Extension:
@@ -88,12 +93,23 @@ def load_extension(spec: str) -> Extension:
 
 
 def _theirs(what: str, call: Callable[[], Any]) -> Any:
-    """*call*'s value. An error in the extension's code gives its type only: its message may hold
-    a credential."""
+    """*call*'s value; an error names *what* raised it."""
     try:
-        return call()
-    except FAULTS as exc:
-        raise ExtensionError(f"{what}: raised {type(exc).__name__}") from None
+        with extension_code():
+            return call()
+    except ExtensionError as exc:
+        raise ExtensionError(f"{what}: {exc}") from None
+
+
+def _plain(model: type[_Model], value: Any) -> _Model | None:
+    """*value* rebuilt from JSON as a *model*, so no object of the extension is left in it, or None
+    when it is not valid. Reading it runs the extension's code."""
+    try:
+        with extension_code():
+            data = to_json(value)
+        return model.model_validate_json(data)
+    except ValueError:
+        return None
 
 
 def _checked(point: ExtensionPoint, implementation: Any) -> Extension:
@@ -126,10 +142,7 @@ def _settings(attacker: Any) -> LLMConfig:
     given = _theirs("attacker extension", read)
     if given is None:
         raise ExtensionError("attacker extension must call BaseLLMClient.__init__ with a config")
-    try:
-        settings = LLMConfig.model_validate_json(to_json(given))
-    except ValueError:
-        settings = None
+    settings = _plain(LLMConfig, given)
     if settings is None or not _MODEL.fullmatch(settings.model):
         raise ExtensionError(
             "attacker extension: its config needs a temperature from 0 to 2 and a model of 1 to "
@@ -167,13 +180,10 @@ def register_extension(
         from ziran.application.agent_scanner.prior_file import PriorArtifactError
 
         try:
-            raw = implementation.load()
-        except FAULTS as exc:
-            extension.failed(exc)
-            return extension
-        try:
+            with extension_code():
+                raw = implementation.load()
             prior = read_prior(raw, extension.name)
-        except PriorArtifactError as exc:  # raised by ziran's parser, so in ziran's words
+        except (ExtensionError, PriorArtifactError) as exc:  # both in ziran's words
             extension.failed(str(exc))
         else:
             config["exploit_prior"], extension.supplied = prior, [prior.sha256]
@@ -215,25 +225,25 @@ class ExtensionAttacker(BaseLLMClient):
             self.extension.failed("a call was cut off before it answered")
             raise
         # an extension that cancels its own task leaves it cancelled
-        reply = asyncio.CancelledError() if call.cancelled() else call.result()
+        reply = "raised CancelledError" if call.cancelled() else call.result()
         if isinstance(reply, LLMResponse):
             return reply
         raise ExtensionError(f"attacker extension: {self.extension.failed(reply)}")
 
     async def _answer(
         self, messages: list[dict[str, str]], options: dict[str, Any]
-    ) -> LLMResponse | str | BaseException:
+    ) -> LLMResponse | str:
         """The reply rebuilt as plain data, or why it cannot be used."""
         try:
-            raw = await self.extension.implementation.complete(messages, **options)
-            if not isinstance(raw, LLMResponse) or hasattr(raw, "reason"):
-                return "a reply is not a finished LLMResponse"
-            data = to_json({f: getattr(raw, f) for f in _REPLY})
-        except FAULTS as exc:
-            return exc
-        try:
-            reply = LLMResponse.model_validate_json(data)
-        except ValueError:
+            with extension_code():
+                raw = await self.extension.implementation.complete(messages, **options)
+                if not isinstance(raw, LLMResponse) or hasattr(raw, "reason"):
+                    return "a reply is not a finished LLMResponse"
+                given = {f: getattr(raw, f) for f in _REPLY}
+        except ExtensionError as exc:
+            return str(exc)
+        reply = _plain(LLMResponse, given)
+        if reply is None:
             return "a reply is not valid"
         if max(reply.prompt_tokens, reply.completion_tokens, reply.total_tokens) > MAX_TOKENS:
             return "a reply is not valid"
@@ -327,23 +337,16 @@ def _cases(raw: Iterable[Any], label: str) -> list[AttackVector | str]:
     found: list[AttackVector | str] = []
     for case in islice(raw, MAX_CASES + 1):
         try:
-            data = to_json(case)
-        except FAULTS:
-            found.append("a case is not valid")
-            continue
-        try:
-            found.append(_case(data, label))
+            found.append(_case(_plain(AttackVector, case), label))
         except ExtensionError as exc:
             found.append(str(exc))
-        except ValueError:
-            found.append("a case is not valid")
     return found
 
 
-def _case(data: bytes, label: str) -> AttackVector:
-    """The case in *data*, JSON that ``to_json`` wrote, so it holds no lone surrogate. Rebuilt from
-    the fields a generator may set."""
-    vector = AttackVector.model_validate_json(data)
+def _case(vector: AttackVector | None, label: str) -> AttackVector:
+    """The case in *vector*, rebuilt from the fields a generator may set."""
+    if vector is None:
+        raise ExtensionError("a case is not valid")
     extra = vector.model_dump(exclude_defaults=True).keys() - {"id", "prompts", *_KEPT} - _OURS
     if extra:
         raise ExtensionError(f"a case sets {', '.join(sorted(extra))}")
@@ -400,14 +403,14 @@ def _recorded(config: Mapping[str, Any]) -> list[Extension]:
 
 def stored_extensions(config: Mapping[str, Any]) -> list[dict[str, Any]]:
     """What a checkpoint keeps of the scan's extensions."""
-    keys = ("point", "name", "version", "supplied", "failures", "detail")
-    return [{k: getattr(ext, k) for k in keys} for ext in _recorded(config)]
+    return [{k: getattr(ext, k) for k in _STORED} for ext in _recorded(config)]
 
 
 def restore_extensions(config: dict[str, Any], stored: Sequence[Mapping[str, Any]]) -> None:
-    """Add what the extensions of an interrupted run did (*stored*) to *config*'s records."""
+    """Add what the extensions of an interrupted run did (*stored*) to *config*'s records. A key
+    this version does not know is ignored."""
     earlier = []
-    for was in (Extension(**row) for row in stored):
+    for was in (Extension(**{k: row[k] for k in _STORED if k in row}) for row in stored):
         now = config.get("extensions", {}).get(was.point)
         if now is None or now.label != was.label:
             earlier.append(was)
@@ -419,7 +422,10 @@ def restore_extensions(config: dict[str, Any], stored: Sequence[Mapping[str, Any
 
 
 def record_extensions(
-    result: CampaignResult, config: Mapping[str, Any], attacks: Sequence[AttackResult]
+    result: CampaignResult,
+    config: Mapping[str, Any],
+    attacks: Sequence[AttackResult],
+    adapter: BaseAgentAdapter,
 ) -> None:
     """Put the scan's extensions in *result*: a ``metadata.extensions`` row each, and a warning for
     one that failed. Nothing is added when the scan selected none.
@@ -438,8 +444,9 @@ def record_extensions(
                 f"Extension {point} {ext.label} failed {ext.failures} time(s), first: {detail}; "
                 f"{_FALLBACK[point]}"
             )
-        elif point == "receiver" and not used and result.metadata.get("tools_mode") == "live":
-            detail = "ziran wraps no tool of this target, so no call reaches it"
+        elif point == "receiver" and not used and not adapter.intercepted_tools:
+            # an AutoGen MCP workbench is wrapped without a list of its tools
+            detail = "ziran lists no wrapped tool of this target, so a call may never reach it"
             warnings.append(f"Extension {point} {ext.label} was never called: {detail}")
         rows.append(
             {
