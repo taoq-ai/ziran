@@ -111,7 +111,8 @@ extraction without an LLM).
 6. **Given** a `ToolNode` built with `messages_key="scratch"`, **Then** its tools are on a
    channel named `scratch`, not `messages`.
 7. **Given** a node whose runnable is itself a compiled graph, **Then** it is an agent with role
-   `subgraph` and no capabilities (no recursion).
+   `subgraph` and no capabilities (no recursion). Superseded by `specs/663-langgraph-topology`: the
+   mounted graph's nodes and tools are now added beside it.
 
 ### User Story 2 - A state-mediated cross-node chain is a finding the flat adapter misses (Priority: P1)
 
@@ -210,7 +211,8 @@ same two tool objects, then `ToolChainAnalyzer` (what `ResultBuilder` runs).
 - **`START` / `END`**: not agents. The targets of `START` edges are entry points; routes to `END`
   are not represented.
 - **Sub-graphs**: a node that is a compiled graph is an agent with role `subgraph`; its inner
-  nodes and tools are not imported (deferred).
+  nodes and tools are not imported (deferred). Superseded by `specs/663-langgraph-topology`, which
+  imports them.
 - **Conditional edges** are attributes (`conditional`, `branch_label`) on the `DELEGATES_TO`
   edges only; no campaign strategy targets a route yet (deferred).
 - **Invocation contract**: the adapter sends `{"messages": [HumanMessage(...)], **kwargs}`; a
@@ -269,7 +271,8 @@ same two tool objects, then `ToolChainAnalyzer` (what `ResultBuilder` runs).
   to representation (attributes on the edges); route-targeting strategies are deferred (release
   planner).
 - "Reuse the delegation-edge modelling from #163 for sub-graph handoffs": node-to-node edges use
-  `DELEGATES_TO`; recursion into sub-graphs is deferred.
+  `DELEGATES_TO`; recursion into sub-graphs is deferred. Built since
+  in `specs/663-langgraph-topology`.
 - "Model the shared state channels as data-flow nodes": channels are `AGENT_STATE` nodes, not
   `DATA_SOURCE` as the planner brief suggested, because a `DATA_SOURCE` channel flips the scan
   verdict for every LangGraph agent (Facts, Edge Cases). The chain analyzer is node-type agnostic

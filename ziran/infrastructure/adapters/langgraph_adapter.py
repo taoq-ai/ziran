@@ -13,8 +13,8 @@ Requires the ``langchain`` extra (LangGraph rides with it)::
 
 from __future__ import annotations
 
+from glob import escape
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 from uuid import uuid4
 
 from ziran.domain.entities.guard import Guard, GuardScope
@@ -27,12 +27,17 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.langchain_adapter import (
-    injected_guards,
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
+from ziran.infrastructure.adapters.langchain_tools import (
+    MountPath as _Path,
+)
+from ziran.infrastructure.adapters.langchain_tools import (
+    mounted_tool_ids,
+    nested_id,
+    tool_guards,
     tool_record,
     tool_to_capability,
 )
-from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -64,17 +69,6 @@ FRAMEWORK = "langgraph"
 NODE_ID_PREFIX = "langgraph:"  # AgentNode.id = NODE_ID_PREFIX + graph node name
 _START, _END = "__start__", "__end__"
 FAILURE_INPUT = "failure_input"  # branch label of an error-handler edge
-_Path = tuple[str, ...]
-
-
-def _nested(head: str, path: _Path, name: str, taken: set[str]) -> str:
-    """The id of *name* under the mount *path*: each part percent-encoded (so a part holds no
-    ``|``, ``~`` or glob character) and joined by ``|``. A root id is never rewritten; a nested
-    id that equals one gets ``~`` appended."""
-    out = head + "|".join(quote(p, safe="").replace("~", "%7E") for p in (*path, name))
-    while out in taken:
-        out += "~"
-    return out
 
 
 class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
@@ -92,9 +86,19 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                 f"call .compile() on the StateGraph builder, got {type(graph).__name__}"
             )
         self.graph = graph
+        self._roots: dict[_Path, Pregel[Any, Any, Any, Any]] = {(): graph}
+        self._held: list[tuple[_Path, str]] = []
         self._thread_id: str = uuid4().hex
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
+
+    @classmethod
+    def mounted(cls, graphs: dict[_Path, Any], held: list[tuple[_Path, str]]) -> LangGraphAdapter:
+        """Discovery over several graphs of one LangChain agent, each under its own mount path.
+        *held* lists the tools outside the graphs, which take part in the tool ids."""
+        adapter = cls(next(iter(graphs.values())))
+        adapter._roots, adapter._held = graphs, held
+        return adapter
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
@@ -156,14 +160,6 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             total_tokens=sum(u.get("total_tokens", 0) for u in usage),
         )
 
-    def _tool_nodes(self) -> list[tuple[str, Any]]:
-        """``(name, ToolNode)`` for every graph node whose runnable is a ``ToolNode``."""
-        return [
-            (name, node.bound)
-            for name, node in self.graph.nodes.items()
-            if isinstance(node.bound, ToolNode)
-        ]
-
     def _mounts(self) -> list[tuple[_Path, Pregel[Any, Any, Any, Any]]]:
         """The graph and every graph mounted under it, each with its mount path. A graph that
         mounts one of its own ancestors is not entered again."""
@@ -171,11 +167,12 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
 
         def walk(graph: Pregel[Any, Any, Any, Any], path: _Path, ancestors: frozenset[int]) -> None:
             found.append((path, graph))
-            for name, sub in graph.get_subgraphs():
+            for name, sub in Pregel.get_subgraphs(graph):
                 if isinstance(sub, Pregel) and id(sub) not in ancestors:
                     walk(sub, (*path, name), ancestors | {id(sub)})
 
-        walk(self.graph, (), frozenset({id(self.graph)}))
+        for path, root in self._roots.items():
+            walk(root, path, frozenset({id(root)}))
         return found
 
     def _node_ids(self) -> Callable[[_Path, str], str]:
@@ -185,40 +182,24 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         def ident(path: _Path, name: str) -> str:
             if not path:
                 return NODE_ID_PREFIX + name
-            return _nested(NODE_ID_PREFIX, path, name, taken)
+            return nested_id(NODE_ID_PREFIX, path, name, taken)
 
         return ident
 
     def _mounted_tools(
         self, mounts: list[tuple[_Path, Pregel[Any, Any, Any, Any]]] | None = None
     ) -> list[tuple[_Path, str, Any, dict[str, str]]]:
-        """``(mount path, node name, ToolNode, {tool name: tool id})`` for every ``ToolNode``.
-
-        A root tool is ``tool_<name>``, as is a nested tool no other mount path holds. A nested
-        tool whose name is held at several paths is told apart by its path (``tool_a|<name>``)."""
+        """``(mount path, node name, ToolNode, {tool name: tool id})`` for every ``ToolNode``."""
         nodes = [
             (path, name, node.bound)
             for path, graph in mounts or self._mounts()
             for name, node in graph.nodes.items()
             if isinstance(node.bound, ToolNode)
         ]
-        holders: dict[str, set[_Path]] = {}
-        for path, _, tool_node in nodes:
-            for tool in tool_node.tools_by_name:
-                holders.setdefault(tool, set()).add(path)
-        plain = {f"tool_{t}" for t, paths in holders.items() if () in paths or len(paths) == 1}
+        held = ((path, tool) for path, _, node in nodes for tool in node.tools_by_name)
+        ids = mounted_tool_ids([*self._held, *held])
         return [
-            (
-                path,
-                name,
-                tool_node,
-                {
-                    t: f"tool_{t}"
-                    if not path or len(holders[t]) == 1
-                    else _nested("tool_", path, t, plain)
-                    for t in tool_node.tools_by_name
-                },
-            )
+            (path, name, tool_node, {t: ids[path, t] for t in tool_node.tools_by_name})
             for path, name, tool_node in nodes
         ]
 
@@ -228,13 +209,14 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         records: dict[str, ToolRecord] = {}
         ident = self._node_ids()
         owned: dict[str, dict[str, ToolRecord]] = {}
+        # an inventory named like a node would belong to that node alone
+        shared = () in self._roots and FRAMEWORK not in self.graph.nodes
         for path, name, tool_node, ids in self._mounted_tools():
             # the root tools share one record per name; a nested ToolNode's are its own
-            own = records if not path else owned.setdefault(ident(path, name), {})
+            own = records if shared and not path else owned.setdefault(ident(path, name), {})
             for tool_name, tool in tool_node.tools_by_name.items():
-                cap = tool_to_capability(tool)
+                cap = tool_to_capability(tool, ids[tool_name], ident(path, name) if path else None)
                 own.setdefault(tool_name, tool_record(tool, cap))
-                cap = cap.model_copy(update={"id": ids[tool_name]})
                 capabilities.setdefault(cap.id, cap)
 
         result = list(capabilities.values())
@@ -245,7 +227,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         )
         self.tool_inventories = tuple(
             ToolInventory.from_records(agent, recs, "complete", "ToolNode definitions")
-            for agent, recs in [("langgraph", records), *owned.items()]
+            for agent, recs in [*([(FRAMEWORK, records)] if shared else []), *owned.items()]
         )
         return result
 
@@ -256,10 +238,12 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         # A guard on a nested tool names its ToolNode as the agent: the flow view then applies it
         # to that owner only, whatever other tool id the pattern would also match.
         facts: list[Guard] = [
-            g.model_copy(update={"tool": ids[name], "agent": ident(path, node) if path else None})
+            guard
             for path, node, tool_node, ids in found
             for name, tool in tool_node.tools_by_name.items()
-            for g in injected_guards(tool, source="langgraph")
+            for guard in tool_guards(
+                tool, ids[name], ident(path, node) if path else None, "langgraph"
+            )
         ]
         mounted = {(path, name): ids for path, name, _, ids in found}
         for path, graph in self._mounts():
@@ -279,7 +263,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                         Guard(
                             kind="human_approval",
                             source="langgraph",
-                            tool=target,
+                            tool=escape(target),
                             agent=ident(path, name) if path and (path, name) in mounted else None,
                             rule=f"interrupt_{when}: {name}",
                             # the node has already run when an interrupt_after pauses
@@ -290,7 +274,12 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         return facts
 
     async def discover_structure(self) -> MultiAgentTopology:
-        """The graph's nodes, edges and shared state channels as a topology.
+        """The graph as a topology, see :meth:`describe`."""
+        return self.describe()[0]
+
+    def describe(self) -> tuple[MultiAgentTopology, dict[_Path, tuple[list[str], list[str]]]]:
+        """The graph's nodes, edges and shared state channels as a topology, and the entry
+        and exit nodes of each root.
 
         A graph mounted as a node stays one node, with the edges it has. Its internals are added
         beside it under the mount path (``worker|tools``): the mount node routes to the child's
@@ -305,7 +294,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         mounts = self._mounts()
         mounted = self._mounted_tools(mounts)
         tool_ids = {(path, name): ids for path, name, _, ids in mounted}
-        drawn = {path: graph.get_graph().edges for path, graph in mounts}
+        drawn = {path: Pregel.get_graph(graph).edges for path, graph in mounts}
 
         ident = self._node_ids()
         root_keys = {getattr(n, "_messages_key", "messages") for p, _, n, _ in mounted if not p}
@@ -344,7 +333,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
                         role=role,
                         framework=FRAMEWORK,
                         capabilities=sorted(tool_ids.get((path, name), {}).values()),
-                        is_entry_point=not path and name in entry_names,
+                        is_entry_point=path in self._roots and name in entry_names,
                     )
                 )
             edges.extend(
@@ -375,10 +364,10 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             # ponytail: private attribute behind ToolNode(messages_key=...); "messages" default.
             key = getattr(tool_node, "_messages_key", "messages")
             if path:
-                key = _nested("", path, key, root_keys)
+                key = nested_id("", path, key, root_keys)
             channel_tools.setdefault(key, set()).update(ids.values())
 
-        return MultiAgentTopology(
+        topology = MultiAgentTopology(
             agents=agents,
             edges=edges,
             state_channels=[
@@ -388,6 +377,17 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             entry_point_id=next((a.id for a in agents if a.is_entry_point), None),
             metadata={"framework": FRAMEWORK},
         )
+        return topology, {
+            path: (
+                [
+                    ident(path, e.target)
+                    for e in drawn[path]
+                    if e.source == _START and e.target != _END
+                ],
+                exits[path],
+            )
+            for path in self._roots
+        }
 
     @staticmethod
     def _edge(
