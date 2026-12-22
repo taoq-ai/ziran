@@ -240,7 +240,7 @@ class AgentScanner:
         phase_results: list[PhaseResult] = []
         campaign_tokens = TokenUsage()
         if checkpoint_manager and resume_from_checkpoint and checkpoint_manager.exists():
-            _rs = load_resume_state(checkpoint_manager, phases, self._budget.ledger)
+            _rs = load_resume_state(checkpoint_manager, phases, self._budget.ledger, self.config)
             campaign_id = _rs.campaign_id
             phase_results = _rs.phase_results
             campaign_tokens = _rs.campaign_tokens
@@ -248,13 +248,8 @@ class AgentScanner:
             self._tested_vector_ids = _rs.tested_vector_ids
             self._attack_results.extend(_rs.attack_results)
             _resumed, stored = True, _rs.chain_targets
-            logger.info(
-                "campaign_resumed_from_checkpoint",
-                campaign_id=campaign_id,
-                phases_completed=len(phase_results),
-                phases_remaining=len(phases),
-            )
 
+        # OTel span + campaign-started metric (extracted to keep scanner lean)
         self._campaign_span = campaign_telemetry.start_campaign_span(
             campaign_id=campaign_id,
             phase_count=len(phases),
@@ -310,6 +305,7 @@ class AgentScanner:
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
+        # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
         phase_executor = PhaseExecutor(
             attack_executor,
             await with_generated(self.config, capabilities, self.attack_library),
@@ -340,6 +336,7 @@ class AgentScanner:
             _baseline_score, _baseline_results = await measurer.measure()
             logger.info("baseline_utility_measured", score_pct=round(_baseline_score * 100, 1))
 
+        # Track which phases remain available for the strategy
         remaining_phases = list(phases)
         phase_idx = len(phase_results)  # Continue numbering from checkpoint
         total_phases = len(phase_results) + len(phases)
@@ -359,6 +356,7 @@ class AgentScanner:
                 flush_interval=checkpoint_flush_interval,
                 budget=self._budget,
                 chain_targets=steering.targets,
+                config=self.config,
             )
 
         while True:
@@ -517,6 +515,7 @@ class AgentScanner:
             )
         )
 
+        # OTel span finalize + campaign-completed metric (extracted)
         campaign_telemetry.finish_campaign_span(
             getattr(self, "_campaign_span", None),
             campaign_id=campaign_id,
@@ -528,6 +527,7 @@ class AgentScanner:
             dangerous_chain_count=len(dangerous_chains),
         )
 
+        # Clean up checkpoint on successful completion
         if checkpoint_manager is not None and not self._budget.stopped:
             checkpoint_manager.cleanup()
             logger.info("checkpoint_cleaned_up")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -12,27 +13,26 @@ if TYPE_CHECKING:
 ExtensionPoint = Literal["attacker", "generator", "receiver", "prior"]
 
 GENERATED_TAG = "generated-by:"  # on a generated case, before its extension's label
+#: What an extension may raise. A KeyboardInterrupt stays the user's.
+FAULTS = (Exception, SystemExit, asyncio.CancelledError)
 _LABEL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9 ._+-]{0,63}")
 
 
 @dataclass
 class Extension:
-    """*implementation* at *point*, and what went wrong with it in this scan."""
+    """An implementation at *point*, and what went wrong with it in this scan."""
 
     point: ExtensionPoint
-    implementation: Any
-    name: str = ""
+    name: str
     version: str | None = None
-    supplied: list[str] = field(default_factory=list)  # generator: the ids of its accepted cases
+    implementation: Any = None  # None: one an interrupted run used and this one did not select
+    supplied: list[str] = field(default_factory=list)  # accepted case ids, or the prior's SHA-256
     failures: int = 0
     detail: str | None = None  # the first failure, in ziran's words
 
     def __post_init__(self) -> None:
-        kind = type(self.implementation)
-        self.name = getattr(self.implementation, "name", None) or kind.__name__
-        self.version = getattr(self.implementation, "version", None)
         for value in (self.name, *([] if self.version is None else [self.version])):
-            if not isinstance(value, str) or not _LABEL.fullmatch(value):
+            if type(value) is not str or not _LABEL.fullmatch(value):  # a subclass can lie
                 raise ValueError(
                     f"{self.point} extension: name and version take 1 to 64 letters, digits, "
                     "spaces or ._+-"
@@ -43,12 +43,14 @@ class Extension:
         """``<name> <version>``, as a result names it."""
         return self.name if self.version is None else f"{self.name} {self.version}"
 
-    def failed(self, reason: str | Exception) -> None:
-        """Count a failure. An exception gives its type only: its message may hold a credential."""
+    def failed(self, reason: str | BaseException) -> str:
+        """Count a failure and return it in words. An exception gives its type only: its message
+        may hold a credential."""
         self.failures += 1
-        if self.detail is None:
-            text = reason if isinstance(reason, str) else f"raised {type(reason).__name__}"
-            self.detail = "".join(c if c.isprintable() else "?" for c in text)[:200]
+        text = reason if isinstance(reason, str) else f"raised {type(reason).__name__}"
+        words = "".join(c if c.isprintable() else "?" for c in text)[:200]
+        self.detail = self.detail or words
+        return words
 
 
 def generator_of(vector: AttackVector) -> str | None:

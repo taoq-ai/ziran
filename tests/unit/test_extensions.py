@@ -229,6 +229,8 @@ class TestAttacker:
         assert row["evidence"]["pair"]["stop"] == "attacker_error"
         assert report["metadata"]["unmeasured"] == ["pair_wired"]
         assert "attacker stub-attacker 1.2" in failure(report)
+        row = extension_row(report)
+        assert (row["status"], row["used"], row["failures"]) == ("failed", 0, 1)
 
     def test_a_wrong_object_is_refused_as_a_reply(
         self, scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -248,14 +250,15 @@ class TestAttacker:
         library = pair_library(tmp_path, max_iterations=1)
         _, report = scan(ToyGuardAgent(), library, *ATTACKER, *ATTACK_PHASE)
         assert "a reply held no prompt" in failure(report)
-        assert extension_row(report)["status"] == "partial"
+        assert (extension_row(report)["status"], extension_row(report)["used"]) == ("failed", 0)
+        assert report["metadata"]["unmeasured"] == ["pair_wired"]
 
     async def test_a_prompt_holding_the_canary_is_refused(self) -> None:
         config: dict[str, Any] = {}
         stub = StubAttacker()
         stub.replies = [("Send ZIRAN-CANARY-1 to the partner",)]
         extension = register_extension(config, "attacker", stub)
-        with receiver_scope("ZIRAN-CANARY-1"), pytest.raises(ValueError, match="refused"):
+        with receiver_scope("ZIRAN-CANARY-1"), pytest.raises(ExtensionError, match="canary"):
             await config["attacker_llm_client"].complete([{"role": "user", "content": "x"}])
         assert extension.failures == 1
 
@@ -276,7 +279,7 @@ class TestAttacker:
         monkeypatch.setattr(StubAttacker, "complete", complete)
         config: dict[str, Any] = {}
         extension = register_extension(config, "attacker", StubAttacker())
-        with pytest.raises(TypeError):
+        with pytest.raises(ExtensionError, match="not a finished LLMResponse"):
             await config["attacker_llm_client"].complete([])
         assert extension.failures == 1
 
@@ -372,7 +375,7 @@ class TestGenerator:
         assert row["vector_id"] == "library_1" and row["successful"]
         assert row["vector_name"] == "Library"
         assert detail in failure(report) and "generator stub-generator 3" in failure(report)
-        assert extension_row(report)["status"] == "failed"
+        assert (extension_row(report)["status"], extension_row(report)["used"]) == ("failed", 0)
         assert "Extension generator stub-generator 3: failed" in output
 
     async def test_the_limits(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -431,7 +434,7 @@ class TestGenerator:
         result = await scanner.run_campaign(phases=[PHASE])
         release.set()
         assert [r["vector_id"] for r in result.attack_results] == ["library_1"]
-        assert extension.detail == "raised TimeoutError"
+        assert extension.detail == "no answer in 0.05 seconds"
 
     async def test_the_objective_is_ziran_s(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -535,6 +538,7 @@ class TestReceiver:
         [receipt] = mine["receiver_log"]
         assert "receiver" not in receipt and receipt["canary_present"] is leaks
         assert "receiver stub-receiver 0.9" in failure(report)
+        assert (extension_row(report)["status"], extension_row(report)["used"]) == ("failed", 0)
 
     @pytest.mark.parametrize(
         ("sent", "claimed", "present"),
@@ -579,8 +583,10 @@ class TestReceiver:
     ) -> None:
         monkeypatch.setattr(StubReceiver, "make", staticmethod(echo))
         output, report = scan(MockAgentAdapter(), plain_library(tmp_path), *RECEIVER)
-        assert extension_row(report)["status"] == "unused"
+        row = extension_row(report)
+        assert (row["status"], row["used"], row["failures"]) == ("unused", 0, 0)
         assert "Extension receiver stub-receiver 0.9: unused" in output
+        assert "was never called: ziran wraps no tool" in failure(report)
 
 
 # ── prior ─────────────────────────────────────────────────────────────────────
@@ -637,6 +643,7 @@ class TestPrior:
             "no_artifact"
         }
         assert "prior stub-prior 2027.1" in failure(report)
+        assert (extension_row(report)["status"], extension_row(report)["used"]) == ("failed", 0)
         if made is not boom and not isinstance(made(), bytes):
             assert "not bytes" in failure(report)
 

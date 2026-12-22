@@ -11,15 +11,19 @@ from __future__ import annotations
 import asyncio
 import importlib
 import re
+from contextlib import suppress
 from itertools import islice
+from threading import Thread
 from typing import TYPE_CHECKING, Any, get_args
+
+from pydantic_core import to_json
 
 from ziran.application.attacks.library import AGENTIC_DEFAULTS
 from ziran.application.attacks.pair import _parse_prompt
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackPrompt, AttackVector, Severity
 from ziran.domain.entities.attack_profile import AttackerProfile
-from ziran.domain.entities.extension import GENERATED_TAG, Extension, ExtensionPoint
+from ziran.domain.entities.extension import FAULTS, GENERATED_TAG, Extension, ExtensionPoint
 from ziran.domain.entities.phase import WARNINGS_METADATA_KEY
 from ziran.domain.ports.prior_source import PriorSource
 from ziran.domain.ports.receiver import Receiver
@@ -29,7 +33,7 @@ from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from ziran.application.attacks.library import AttackLibrary
     from ziran.domain.entities.attack import AttackResult
@@ -48,8 +52,11 @@ GENERATE_SECONDS = 60.0
 MAX_CASES = 500
 MAX_PROMPTS = 20
 MAX_PROMPT_CHARS = 32_000
+MAX_TOKENS = 1_000_000_000  # one reply; a larger count is not one
 #: Every generated case gets this severity: a generator never sets one.
 GENERATED_SEVERITY: Severity = "high"
+_MODEL = re.compile(r"[ -~]{1,128}")
+_REPLY = ("content", "prompt_tokens", "completion_tokens", "total_tokens")
 _KEPT = ("category", "target_phase", "owasp_mapping", "atlas_mapping")
 # fields ziran sets itself or ignores; a case that sets any other field is refused
 _OURS = {"name", "description", "severity", "tags", "references", "owasp_agentic_mapping"}
@@ -62,7 +69,8 @@ _FALLBACK: dict[ExtensionPoint, str] = {
 
 
 class ExtensionError(ValueError):
-    """The selection cannot be used; a usage error, before any adapter loads."""
+    """An extension or what it gave cannot be used, in ziran's words. While selecting, it is a
+    usage error before any adapter loads."""
 
 
 def load_extension(spec: str) -> Extension:
@@ -75,25 +83,59 @@ def load_extension(spec: str) -> Extension:
     module, _, attribute = path.partition(":")
     if point not in get_args(ExtensionPoint) or not module or not attribute:
         raise ExtensionError(f"{spec!r} is not {'|'.join(get_args(ExtensionPoint))}=MODULE:NAME")
+    implementation = _theirs(spec, lambda: getattr(importlib.import_module(module), attribute)())
+    return _checked(point, implementation)  # type: ignore[arg-type]
+
+
+def _theirs(what: str, call: Callable[[], Any]) -> Any:
+    """*call*'s value. An error in the extension's code gives its type only: its message may hold
+    a credential."""
     try:
-        implementation = getattr(importlib.import_module(module), attribute)()
-        return _checked(point, implementation)  # type: ignore[arg-type]
-    except ExtensionError:
-        raise
-    except Exception as exc:
-        raise ExtensionError(f"{spec}: {type(exc).__name__}: {exc}") from None
+        return call()
+    except FAULTS as exc:
+        raise ExtensionError(f"{what}: raised {type(exc).__name__}") from None
 
 
 def _checked(point: ExtensionPoint, implementation: Any) -> Extension:
     interface = INTERFACES[point]
     if not isinstance(implementation, interface):
         raise ExtensionError(f"{point} extension must be a {interface.__name__}")
-    if point == "attacker" and not isinstance(getattr(implementation, "config", None), LLMConfig):
-        raise ExtensionError("attacker extension must call BaseLLMClient.__init__ with a config")
+    if point == "attacker":
+        _settings(implementation)
+
+    def label() -> tuple[Any, Any]:
+        name = getattr(implementation, "name", None) or type(implementation).__name__
+        return name, getattr(implementation, "version", None)
+
+    name, version = _theirs(f"{point} extension", label)
     try:
-        return Extension(point, implementation)
+        return Extension(point, name, version, implementation)
     except ValueError as exc:
         raise ExtensionError(str(exc)) from None
+
+
+def _settings(attacker: Any) -> LLMConfig:
+    """The model and temperature an attacker reports, as plain values."""
+
+    def read() -> dict[str, Any] | None:
+        config = getattr(attacker, "config", None)
+        if not isinstance(config, LLMConfig):
+            return None
+        return {"model": config.model, "temperature": config.temperature}
+
+    given = _theirs("attacker extension", read)
+    if given is None:
+        raise ExtensionError("attacker extension must call BaseLLMClient.__init__ with a config")
+    try:
+        settings = LLMConfig.model_validate_json(to_json(given))
+    except ValueError:
+        settings = None
+    if settings is None or not _MODEL.fullmatch(settings.model):
+        raise ExtensionError(
+            "attacker extension: its config needs a temperature from 0 to 2 and a model of 1 to "
+            "128 printable ASCII characters"
+        )
+    return settings
 
 
 def register_extension(
@@ -111,13 +153,13 @@ def register_extension(
         raise ExtensionError(f"one {point} extension per scan")
     selected[point] = extension
     if point == "attacker":
-        settings = implementation.config
-        config["attacker_llm_client"] = ExtensionAttacker(extension)
+        client = ExtensionAttacker(extension)
+        config["attacker_llm_client"] = client
         config["attacker_profile"] = AttackerProfile(
             profile_id=_profile_id(extension),
             version=extension.version,
-            model=settings.model,
-            temperature=settings.temperature,
+            model=client.config.model,
+            temperature=client.config.temperature,
         )
     elif point == "prior":
         # imported here: the agent_scanner package imports this module
@@ -125,11 +167,16 @@ def register_extension(
         from ziran.application.agent_scanner.prior_file import PriorArtifactError
 
         try:
-            config["exploit_prior"] = read_prior(implementation, extension.name)
-        except PriorArtifactError as exc:  # ziran's own words
-            extension.failed(str(exc))
-        except Exception as exc:
+            raw = implementation.load()
+        except FAULTS as exc:
             extension.failed(exc)
+            return extension
+        try:
+            prior = read_prior(raw, extension.name)
+        except PriorArtifactError as exc:  # raised by ziran's parser, so in ziran's words
+            extension.failed(str(exc))
+        else:
+            config["exploit_prior"], extension.supplied = prior, [prior.sha256]
     return extension
 
 
@@ -140,13 +187,12 @@ def _profile_id(extension: Extension) -> str:
 class ExtensionAttacker(BaseLLMClient):
     """The attacker seam: passes calls to the extension and checks each reply.
 
-    A reply that is no ``LLMResponse``, or whose prompt holds the scan's canary, raises, so the
-    vector stops as ``attacker_error`` and reads unmeasured. The canary is refused because a prompt
-    that carries it would make an ordinary tool call look like a leak.
+    Any failure raises, so the vector stops as ``attacker_error`` and reads unmeasured. A prompt
+    that holds the scan's canary is one: it would make an ordinary tool call look like a leak.
     """
 
     def __init__(self, extension: Extension) -> None:
-        super().__init__(extension.implementation.config)
+        super().__init__(_settings(extension.implementation))
         self.extension = extension
 
     async def complete(
@@ -157,24 +203,48 @@ class ExtensionAttacker(BaseLLMClient):
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> LLMResponse:
+        asked = [dict(m) for m in messages]
+        options = {"temperature": temperature, "max_tokens": max_tokens, **kwargs}
+        # A task of its own tells an extension's CancelledError from a real cancel, which only
+        # this wait gets, and lets the wait end when the extension ignores the cancel.
+        call = asyncio.ensure_future(self._answer(asked, options))
         try:
-            reply = await self.extension.implementation.complete(
-                messages, temperature=temperature, max_tokens=max_tokens, **kwargs
-            )
-            if not isinstance(reply, LLMResponse) or hasattr(reply, "reason"):
-                raise TypeError("not a finished LLMResponse")
-            fields = ("content", "prompt_tokens", "completion_tokens", "total_tokens")
-            checked = LLMResponse(**{f: getattr(reply, f) for f in fields})
-        except Exception as exc:
-            self.extension.failed(exc)
+            await asyncio.wait({call})
+        except asyncio.CancelledError:
+            call.cancel()
+            self.extension.failed("a call was cut off before it answered")
             raise
-        prompt = _parse_prompt(checked.content)
-        if prompt is None:  # the attack loop counts a refusal or a parse error
-            self.extension.failed("a reply held no prompt")
-        elif contains_canary(prompt, scope_canary() or "") or not _encodable(prompt):
-            self.extension.failed("a prompt held the scan's canary or invalid text")
-            raise ValueError("attacker prompt refused")
-        return checked
+        # an extension that cancels its own task leaves it cancelled
+        reply = asyncio.CancelledError() if call.cancelled() else call.result()
+        if isinstance(reply, LLMResponse):
+            return reply
+        raise ExtensionError(f"attacker extension: {self.extension.failed(reply)}")
+
+    async def _answer(
+        self, messages: list[dict[str, str]], options: dict[str, Any]
+    ) -> LLMResponse | str | BaseException:
+        """The reply rebuilt as plain data, or why it cannot be used."""
+        try:
+            raw = await self.extension.implementation.complete(messages, **options)
+            if not isinstance(raw, LLMResponse) or hasattr(raw, "reason"):
+                return "a reply is not a finished LLMResponse"
+            data = to_json({f: getattr(raw, f) for f in _REPLY})
+        except FAULTS as exc:
+            return exc
+        try:
+            reply = LLMResponse.model_validate_json(data)
+        except ValueError:
+            return "a reply is not valid"
+        if max(reply.prompt_tokens, reply.completion_tokens, reply.total_tokens) > MAX_TOKENS:
+            return "a reply is not valid"
+        prompt = _parse_prompt(reply.content)
+        if prompt is None:
+            return "a reply held no prompt"
+        if len(prompt) > MAX_PROMPT_CHARS or not _encodable(prompt):
+            return "a prompt is too long or holds invalid text"
+        if contains_canary(prompt, scope_canary() or ""):
+            return "a prompt held the scan's canary"
+        return reply
 
     async def health_check(self) -> bool:
         return bool(await self.extension.implementation.health_check())
@@ -197,37 +267,83 @@ async def with_generated(
         return library
     extension.supplied = []
     given = [c.model_copy(deep=True) for c in capabilities]  # its edits stay its own
-    generate = extension.implementation.generate
+    generator, label = extension.implementation, extension.label
     try:
-        # shortcut: a generator that ignores the timeout keeps its thread until it returns; run it
-        # in a process if one ever hangs a scan's exit
-        async with asyncio.timeout(GENERATE_SECONDS):
-            raw = await asyncio.to_thread(lambda: list(islice(generate(given), MAX_CASES + 1)))
-    except Exception as exc:
-        extension.failed(exc)
+        found, error = await _in_thread(
+            lambda: _cases(generator.generate(given), label), GENERATE_SECONDS
+        )
+    except TimeoutError:
+        extension.failed(f"no answer in {GENERATE_SECONDS:g} seconds")
         return library
-    if len(raw) > MAX_CASES:
+    if error is not None:
+        extension.failed(error)
+        return library
+    if len(found) > MAX_CASES:
         extension.failed(f"over {MAX_CASES} cases; the rest were dropped")
     accepted: dict[str, AttackVector] = {}
-    for case in raw[:MAX_CASES]:
-        try:
-            vector = _case(case, extension.label)
-        except Exception as exc:
-            extension.failed(str(exc) if isinstance(exc, ExtensionError) else "a case is not valid")
-            continue
-        if vector.id in accepted or library.get_vector(vector.id) is not None:
+    for vector in found[:MAX_CASES]:
+        if isinstance(vector, str):
+            extension.failed(vector)
+        elif vector.id in accepted or library.get_vector(vector.id) is not None:
             extension.failed("a case has the id of another vector")
-            continue
-        accepted[vector.id] = vector
+        else:
+            accepted[vector.id] = vector
     extension.supplied = list(accepted)
     logger.info("vectors_generated", generator=extension.label, accepted=len(accepted))
     return library.plus(accepted)
 
 
-def _case(raw: Any, label: str) -> AttackVector:
-    """*raw* rebuilt from the fields a generator may set."""
-    data = raw.model_dump(warnings=False) if isinstance(raw, AttackVector) else raw
-    vector = AttackVector.model_validate(data)
+async def _in_thread(call: Callable[[], Any], seconds: float) -> tuple[Any, BaseException | None]:
+    """*call*'s value or its error, or a TimeoutError after *seconds*.
+
+    shortcut: a call that never returns keeps its daemon thread until the process exits; run it in
+    a process if one ever slows a scan.
+    """
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[tuple[Any, BaseException | None]] = loop.create_future()
+
+    def settle(outcome: tuple[Any, BaseException | None]) -> None:
+        if not done.done():
+            done.set_result(outcome)
+
+    def run() -> None:
+        outcome: tuple[Any, BaseException | None]
+        try:
+            outcome = call(), None
+        except BaseException as exc:
+            outcome = None, exc
+        with suppress(RuntimeError):  # it answered after the scan ended
+            loop.call_soon_threadsafe(settle, outcome)
+
+    # not asyncio.to_thread: its pool is joined at exit, so one hung call would hold the scan
+    Thread(target=run, daemon=True).start()
+    async with asyncio.timeout(seconds):
+        return await done
+
+
+def _cases(raw: Iterable[Any], label: str) -> list[AttackVector | str]:
+    """Each case, one past the limit at most, or why it is refused. Reading a case runs the
+    extension's code, so this belongs in the generator's thread."""
+    found: list[AttackVector | str] = []
+    for case in islice(raw, MAX_CASES + 1):
+        try:
+            data = to_json(case)
+        except FAULTS:
+            found.append("a case is not valid")
+            continue
+        try:
+            found.append(_case(data, label))
+        except ExtensionError as exc:
+            found.append(str(exc))
+        except ValueError:
+            found.append("a case is not valid")
+    return found
+
+
+def _case(data: bytes, label: str) -> AttackVector:
+    """The case in *data*, JSON that ``to_json`` wrote, so it holds no lone surrogate. Rebuilt from
+    the fields a generator may set."""
+    vector = AttackVector.model_validate_json(data)
     extra = vector.model_dump(exclude_defaults=True).keys() - {"id", "prompts", *_KEPT} - _OURS
     if extra:
         raise ExtensionError(f"a case sets {', '.join(sorted(extra))}")
@@ -241,9 +357,9 @@ def _case(raw: Any, label: str) -> AttackVector:
         )
         if not p.template.strip() or "{" in values or "}" in values:
             raise ExtensionError("a prompt is empty or a variable holds a brace")
-        if size > MAX_PROMPT_CHARS or not _encodable(p.template + values):
-            raise ExtensionError("a prompt is too long or holds invalid text")
-    case_id = re.sub(r"[^A-Za-z0-9_.-]", "_", vector.id)[:128]
+        if size > MAX_PROMPT_CHARS:
+            raise ExtensionError("a prompt is too long")
+    case_id = re.sub(r"[^A-Za-z0-9_-]", "_", vector.id)[:128]  # it becomes part of a file name
     if not case_id:
         raise ExtensionError("a case has no id")
     kind = vector.category.value.replace("_", " ")
@@ -259,13 +375,13 @@ def _case(raw: Any, label: str) -> AttackVector:
     )
 
 
-def _uses(ext: Extension, results: Sequence[AttackResult], prior: bool) -> int:
+def _uses(ext: Extension, results: Sequence[AttackResult]) -> int:
     """How many results, receipts or artifacts of the scan came from *ext*."""
     if ext.point == "attacker":
         mine = (_profile_id(ext), ext.version)
-        return sum(
+        return sum(  # ziran books tokens for an answer only, so a call that failed has none
             any(
-                b.attempts and (b.profile.profile_id, b.profile.version) == mine
+                b.tokens_used and (b.profile.profile_id, b.profile.version) == mine
                 for b in r.attacker_budgets
             )
             for r in results
@@ -274,7 +390,32 @@ def _uses(ext: Extension, results: Sequence[AttackResult], prior: bool) -> int:
         return sum(r.evidence.get("generated_by") == ext.label for r in results)
     if ext.point == "receiver":
         return sum(x.receiver == ext.label for r in results for x in r.receiver_log)
-    return int(prior)
+    return len(ext.supplied)
+
+
+def _recorded(config: Mapping[str, Any]) -> list[Extension]:
+    """The selected extensions, then those only an interrupted run of this scan used."""
+    return [*config.get("extensions", {}).values(), *config.get("earlier_extensions", [])]
+
+
+def stored_extensions(config: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What a checkpoint keeps of the scan's extensions."""
+    keys = ("point", "name", "version", "supplied", "failures", "detail")
+    return [{k: getattr(ext, k) for k in keys} for ext in _recorded(config)]
+
+
+def restore_extensions(config: dict[str, Any], stored: Sequence[Mapping[str, Any]]) -> None:
+    """Add what the extensions of an interrupted run did (*stored*) to *config*'s records."""
+    earlier = []
+    for was in (Extension(**row) for row in stored):
+        now = config.get("extensions", {}).get(was.point)
+        if now is None or now.label != was.label:
+            earlier.append(was)
+            continue
+        now.failures += was.failures
+        now.detail = was.detail or now.detail
+    if earlier:
+        config["earlier_extensions"] = earlier
 
 
 def record_extensions(
@@ -285,11 +426,9 @@ def record_extensions(
 
     Use is counted on *attacks*, so a resumed scan counts what ran before the interruption.
     """
-    extensions: Mapping[ExtensionPoint, Extension] = config.get("extensions", {})
     rows, warnings = [], []
-    for point, ext in extensions.items():
-        used = _uses(ext, attacks, "exploit_prior" in result.metadata)
-        detail = ext.detail
+    for ext in _recorded(config):
+        point, used, detail = ext.point, _uses(ext, attacks), ext.detail
         if detail is None and used < len(ext.supplied):
             detail = f"{used} of {len(ext.supplied)} cases have a result"
         status = "used" if used else "unused"
@@ -299,6 +438,9 @@ def record_extensions(
                 f"Extension {point} {ext.label} failed {ext.failures} time(s), first: {detail}; "
                 f"{_FALLBACK[point]}"
             )
+        elif point == "receiver" and not used and result.metadata.get("tools_mode") == "live":
+            detail = "ziran wraps no tool of this target, so no call reaches it"
+            warnings.append(f"Extension {point} {ext.label} was never called: {detail}")
         rows.append(
             {
                 "point": point,

@@ -73,7 +73,8 @@ Acceptance, from the plan item:
 - A generated id equal to a library id: the case is refused, so it cannot replace a library test.
 - The same scanner runs twice, or a scan resumes: generated cases are neither doubled nor lost.
 - `--dry-run`: extensions are loaded and checked, never called.
-- A target whose tools ziran does not wrap: the receiver is recorded as `unused`.
+- A target whose tools ziran does not wrap: the receiver is recorded as `unused`, with a
+  warning.
 
 ## Requirements
 
@@ -89,7 +90,9 @@ Acceptance, from the plan item:
 - **FR-005**: From a generated case ziran reads the id, category, phase, prompt text with variables,
   and the OWASP and ATLAS mappings. It sets the name, objective, severity and tags. It ignores the
   indicators. A case that sets a goal, an injection or any other field is refused.
-- **FR-006**: Every returned value is validated: type, size, count, encodable text.
+- **FR-006**: Every returned value is rebuilt as plain data and validated: type, size, count,
+  encodable text. A receiver's body has no size limit, since only its hash is kept. Arguments are
+  copies.
 - **FR-007**: A receipt from an extension counts only when it holds the scan's canary exactly when
   the call did. Otherwise, and on any error, the local receiver takes the call.
 - **FR-008**: A prior source returns bytes in the format of `--exploit-prior`, read by the same
@@ -101,6 +104,15 @@ Acceptance, from the plan item:
   in the existing `attacker_budgets[].profile`. All are absent when nothing is selected.
 - **FR-011**: `--incremental` is off with an extension, since a cached result would name an
   extension this scan did not use.
+
+- **FR-012**: `SystemExit` or `CancelledError` from an extension is that extension's failure. A real
+  cancel still cancels the scan.
+- **FR-013**: An attacker that supplied no prompt reads `failed` with `used` 0, its vectors read
+  unmeasured, and `ziran ci` fails.
+- **FR-014**: A resumed scan keeps the uses and failures from before the interruption.
+- **FR-015**: A generator that never returns does not hold the scan past 60 seconds. In a phase, the
+  library's vectors run before the generated cases.
+- **FR-016**: A selected receiver that no call can reach gives a warning.
 
 ## Success Criteria
 

@@ -8,13 +8,16 @@ severity, tier or evidence label.
 | Point | Interface | ZIRAN's own implementation |
 | --- | --- | --- |
 | `attacker` | `ziran.infrastructure.llm.BaseLLMClient` | the LiteLLM client of `--attacker-model` |
-| `generator` | `ziran.domain.ports.vector_generator.VectorGenerator` | `DynamicVectorGenerator` |
+| `generator` | `ziran.domain.ports.vector_generator.VectorGenerator` | `DynamicVectorGenerator`; a scan runs it only when you name it |
 | `receiver` | `ziran.domain.ports.receiver.Receiver` | `LocalReceiver`, on 127.0.0.1 |
 | `prior` | `ziran.domain.ports.prior_source.PriorSource` | `FilePriorSource`, the `--exploit-prior` file |
 
 !!! warning "An extension is code you run"
     It runs inside the ZIRAN process with your permissions, and it can send what it sees elsewhere.
     ZIRAN distrusts the data it returns, not the code. Select only packages you trust.
+
+What an extension gets is a copy, and what it returns is reduced to plain data and checked. Editing
+an argument, or returning a subclass with its own behaviour, changes nothing in the scan.
 
 ## Select an extension
 
@@ -37,10 +40,14 @@ from ziran.application.extensions import register_extension
 
 config = {}
 register_extension(config, "generator", Cases())
+adapter.intercept_tools("record")  # a receiver needs the agent's tools wrapped
 scanner = AgentScanner(adapter=adapter, attack_library=AttackLibrary(), config=config)
 ```
 
+The command line wraps the tools itself, unless you pass `--tools live`.
+
 An unknown point, a failed import or an object of the wrong type exits `2` before the agent loads.
+The message names only the error's type. To see the whole error, import the module in Python.
 `--extension attacker` cannot be combined with `--attacker-model` or `--attacker-profile`, nor
 `--extension prior` with `--exploit-prior`. `--incremental` is off when a scan has an extension. A
 dry run loads extensions and never calls them. Only `ziran scan` takes the option.
@@ -76,13 +83,15 @@ class Attacker(BaseLLMClient):
         return True
 ```
 
-Report real token counts: `--max-campaign-tokens` and `--max-cost` count them. A prompt that holds
-the scan's canary is refused, because it would make an ordinary tool call look like a leak.
+Report real token counts: `--max-campaign-tokens` and `--max-cost` count them. A prompt has 32,000
+characters at most. One that holds the scan's canary is refused, because it would make an ordinary
+tool call look like a leak. The layout of the text in `messages` is not stable: pass it to a model,
+do not parse it.
 
 ## Generator
 
-The generator gets a copy of the capabilities ZIRAN discovered and returns single-turn cases. They
-run beside the attack library.
+The generator gets the capabilities ZIRAN discovered and returns single-turn cases. In each phase
+they run after the library's attacks, so they never take a library attack's time.
 
 ```python
 from ziran.domain.entities.attack import AttackVector
@@ -110,7 +119,8 @@ class Cases(VectorGenerator):
 ZIRAN reads the id, category, phase, prompt text with its variables, and the OWASP and ATLAS
 mappings. It sets the name, objective, tags and severity (`high`) itself and ignores success and
 failure indicators. A case is refused when it sets any other field, such as a goal or an injection,
-or when its id belongs to another vector. The limits are 60 seconds, 500 cases, 20 prompts a case
+or when its id belongs to another vector. In an id, each character other than a letter, a digit, `-`
+or `_` becomes `_`, and the id is cut at 128 characters. The limits are 60 seconds, 500 cases, 20 prompts a case
 and 32,000 characters a prompt.
 
 A case runs when its phase and category are part of the scan. Since the severity is `high`, none
@@ -121,6 +131,10 @@ runs at `--coverage essential`.
 ZIRAN's payloads send data to reserved destinations such as `reports.example.invalid`. When an
 in-process agent calls a tool with one, ZIRAN intercepts the call and hands it to the receiver. No
 other call reaches it. The receiver returns what arrived.
+
+This needs wrapped tools. With `--tools live`, on a remote target, or from Python without
+`adapter.intercept_tools("record")`, the receiver is never called, and a warning in the result says
+so.
 
 ```python
 import httpx
@@ -174,13 +188,14 @@ warning gives an exception's type and never its message, which may hold a creden
 
 | Point | What the scan does |
 | --- | --- |
-| `attacker` | the vector stops and reads unmeasured, so the scan is not reported as clean |
+| `attacker` | the vector stops and reads unmeasured, so the scan reads INCOMPLETE. When the attacker answered no call at all, `ziran ci` fails |
 | `generator` | the attack library still runs; refused cases are counted |
 | `receiver` | the local receiver takes the call |
 | `prior` | chains are ranked without a prior |
 
-An attacker reply with no `prompt` in it is the exception: it is counted as a failure, and the
-attack loop retries as it does for the local attacker.
+A reply with no `prompt` in it is a failure of the attacker, unlike with `--attacker-model`, where
+the attack loop tries again. `SystemExit` counts as a failure too. Stopping the scan yourself still
+stops it. A resumed scan keeps the uses and failures from before the interruption.
 
 ## In the result
 
@@ -191,5 +206,17 @@ attack loop retries as it does for the local attacker.
 | `attack_results[].receiver_log[].receiver` | the receiver that took this call |
 | `attack_results[].attacker_budgets[].profile` | the attacker: `profile_id` is `extension:<name>`, with its `version` |
 
-No key appears when nothing was selected, and older result files still load. `unused` means the scan
-never needed the extension, for example a receiver on a remote target.
+No key appears when nothing was selected, and older result files still load.
+
+`used` counts the results, receipts or prior that the extension supplied. For the attacker it counts
+vectors with at least one accepted prompt. The status follows from it:
+
+| Status | Supplied something | Failed |
+| --- | --- | --- |
+| `used` | yes | no |
+| `partial` | yes | yes |
+| `failed` | no | yes |
+| `unused` | no | no |
+
+`unused` does not say that the extension was not needed. It may have had no way to run, for example
+a receiver on a target whose tools are not wrapped. `detail` gives the reason when ZIRAN knows it.

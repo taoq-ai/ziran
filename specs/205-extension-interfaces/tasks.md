@@ -25,3 +25,10 @@ Tests come first and are run red before the change they cover.
 - [x] T010 `docs/guides/extensions.md`, nav, `docs/reference/api.md`, `docs/reference/cli.md`
 - [x] T011 Lint, types, full suite, docs build, line budget (SC-002, SC-003)
 - [x] T012 Mutation check of the seam validation
+
+## Phase 5: Review round 1
+
+- [x] T013 Plain data at each seam: copied arguments, rebuilt values, safe ids (FR-005 to FR-007)
+- [x] T014 One recorded failure: exits, cancels, dead attacker, resume, gate (FR-009, FR-012 to FR-014)
+- [x] T015 Bounds: attacker prompt, generator thread, library first (FR-006, FR-015)
+- [x] T016 Receiver warning, contract and guide (FR-016)

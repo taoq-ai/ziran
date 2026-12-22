@@ -27,6 +27,7 @@ from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
 from ziran.domain.entities.attack import CORROBORATION_RANK, AttackResult, TokenUsage
 from ziran.domain.entities.capability import CapabilityType, chain_key
+from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.goal import HallucinatedToolGoal
 from ziran.domain.entities.stage import AttemptRecord, StageOutcome
 from ziran.infrastructure.logging.logger import get_logger
@@ -176,6 +177,8 @@ class TrialRunner:
         )
         # in place: with k = 1 the executor's own result object is returned (spec 121)
         result.attempts, result.stages, result.queries = [record], record.stages, record.queries
+        if (generator := generator_of(attack)) is not None:  # spec 205
+            result.evidence["generated_by"] = generator
         return result
 
     def _sources(self, attack: AttackVector) -> EvidenceSources | None:

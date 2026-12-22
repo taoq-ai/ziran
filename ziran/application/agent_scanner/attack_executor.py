@@ -114,9 +114,10 @@ class AttackExecutor:
         self._budget = budget or CampaignBudget(UsageLedger(), UsageBudget())
         self._carrier = CarrierExecutor(adapter, carriers)
         self._campaign_id = campaign_id
-        self.canary = new_canary()
+        self.canary, self._receiver = new_canary(), receiver
         self.control_replay = control_replay
-        self._receiver = receiver
+
+    # -- public API --------------------------------------------------------
 
     @property
     def a2a_wire(self) -> A2AWire | None:

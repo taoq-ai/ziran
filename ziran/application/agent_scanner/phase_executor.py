@@ -195,6 +195,7 @@ class PhaseExecutor:
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
+        attacks = sorted(attacks, key=lambda a: bool(generator_of(a)))  # a cap cuts these first
 
         if decision is not None:
             if decision.attack_filter is not None:
@@ -282,9 +283,8 @@ class PhaseExecutor:
                     )
                     result = await runner.run(attack)
 
+                # Tag result with the phase for reporting
                 result.evidence.setdefault("phase", phase.value)
-                if (generator := generator_of(attack)) is not None:  # spec 205
-                    result.evidence["generated_by"] = generator
 
                 async with lock:
                     if len(attack_results) < max_results:

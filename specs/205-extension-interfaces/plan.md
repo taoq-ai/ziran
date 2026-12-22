@@ -41,13 +41,18 @@ Python 3.11 to 3.13, Pydantic 2.12, Click, pytest. No new dependency.
   scanners. They carry a `generated-by:` tag. They join after the chain plan, so they never take
   a library vector's place on a chain.
 
+- **A failure is one record.** The attacker's call runs in a task of its own, which tells an
+  extension's `CancelledError` from a real cancel. The generator runs in a daemon thread, because
+  `asyncio.to_thread` joins its pool at exit. The checkpoint keeps the records.
+
 ## Readers of the new keys
 
 - `SinkReceipt.receiver` (absent when unset) is read by `record_extensions`. `AttackResult` holds the
   receipts, so checkpoints and the scan cache round-trip it. Goal judging, attempt evidence and
   trials read other receipt fields.
 - `evidence.generated_by` is read by `record_extensions`. `evidence` is an open dict.
-- `metadata.extensions` is read by the `ziran scan` summary. The warnings go through
+- `metadata.extensions` is read by the `ziran scan` summary and by `QualityGate`, also through a
+  SARIF file (`attacker_failed`). The checkpoint has its own `extensions` list. The warnings go through
   `metadata.warnings`, which the CLI, HTML, SARIF and `ziran ci` already show.
 
 ## Files
