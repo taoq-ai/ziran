@@ -705,6 +705,68 @@ def test_a_chain_over_graph_edges_keeps_its_owners_guard(steps):
         assert rows == {"|b": ("evidenced", []), "|c": ("possible", ["c"])}
 
 
+def test_a_cycle_from_public_data_is_kept(tmp_path):
+    """The disclosure policy does not judge a public source, so its cycle rests on transport."""
+    public, note = "web_search", "format_note"
+    rows_file = tmp_path / "rows.yaml"
+    rows_file.write_text(
+        f"patterns:\n  - {{source: {public}, target: {SEND}, type: data_exfiltration,"
+        " risk: high, category: custom, policy: disclosure, description: d}\n"
+    )
+    graph = agents({"a": [public, SEND, note]})
+    for x, y in ((public, SEND), (SEND, note), (note, public)):
+        graph.add_edge(x, y, EdgeType.CAN_CHAIN_TO)
+    analyzer = ToolChainAnalyzer(graph, custom_patterns_path=rows_file)
+    found = analyzer.analyze_tiers(include_cycles=True)
+    assert "data_exfiltration" in {
+        c.vulnerability_type for c in found.evidenced + found.possible if c.chain_type == "cycle"
+    }
+
+
+def test_a_shared_tool_in_the_middle_is_read_with_the_owner_of_the_end():
+    source, middle = "loose_read_file", "format_note"
+    graph = agents({"b": [middle, SEND], "c": [middle, SEND]})
+    graph.add_tool(source)
+    for x, y in ((source, middle), (middle, SEND)):
+        graph.add_edge(x, y, EdgeType.CAN_CHAIN_TO)
+    graph.add_guards([Guard(kind="human_approval", tool=middle, agent="b", source="adapter")])
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: [g["agent"] for g in c.evidence.get("guards", [])]
+        for c in found.evidenced + found.possible
+        if c.graph_path == [source, middle, SEND]
+    }
+    assert rows == {"|b": ["b"], "|c": []}
+
+
+def test_splitting_cycles_per_owner_stops_at_the_endpoint_limit(monkeypatch):
+    from ziran.application.knowledge_graph import chain_analyzer
+
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", 3)
+    notes = [f"format_note_{i}" for i in range(4)]
+    graph = agents({o: [READ, SEND, *notes] for o in "abc"})
+    graph.add_edge(READ, SEND, EdgeType.CAN_CHAIN_TO)
+    for note in notes:
+        graph.add_edge(SEND, note, EdgeType.CAN_CHAIN_TO)
+        graph.add_edge(note, READ, EdgeType.CAN_CHAIN_TO)
+
+    def scopes():
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        rows = [c for c in found.evidenced + found.possible if c.chain_type == "cycle"]
+        rows = [c for c in rows if c.vulnerability_type == "data_exfiltration"]
+        return found.status, [
+            sorted(c.evidence.get("scope", "") for c in rows if note in c.tools) for note in notes
+        ]
+
+    status, rows = scopes()
+    assert status["complete"] and rows == [[""]] * 4
+    graph.add_guards([fixed("a")])
+    status, rows = scopes()
+    # one cycle fits the limit; the others stay whole, and the status says so
+    assert rows == [["a|a", "b|b", "c|c"], [""], [""], [""]]
+    assert not status["complete"] and status["reasons"] == ["endpoint_cap"]
+
+
 def test_a_code_tools_support_carries_its_owners_guard():
     code, support = "python_repl", "WebFetch"
     graph = agents({"a": [READ, code, support], "b": [READ, code, support]})
@@ -741,6 +803,17 @@ def test_a_trifecta_cover_moves_only_for_the_guarded_owner(order):
     )
     # no open egress is left for b: the cover no longer follows the discovery order
     assert covers() == {"a": first, "b": ("possible", ["http_request", "read_inbox"])}
+
+
+def test_a_moved_trifecta_cover_lists_the_guard_of_its_new_tool():
+    other = "send_slack_message"
+    graph = agents({"a": ["read_inbox", SEND, other]})
+    approval = Guard(kind="human_approval", tool=other, agent="a", source="adapter")
+    graph.add_guards([fixed("a"), approval])
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    [row] = [c for c in found.evidenced if c.chain_type == "trifecta"]
+    assert row.tools == ["read_inbox", other]
+    assert [g["tool"] for g in row.evidence["guards"]] == [other]
 
 
 def test_a_code_sink_keeps_the_support_of_its_own_agent(tmp_path):

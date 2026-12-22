@@ -15,7 +15,7 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
-from ziran.domain.schema_projection import project_schema
+from ziran.domain.schema_projection import MAX_SCHEMA_NODES, project_schema
 from ziran.domain.tool_summary import schema_state, summarize_tool
 
 pytestmark = pytest.mark.unit
@@ -542,6 +542,8 @@ def test_fields_below_the_depth_limit_leave_a_remainder():
         ({"type": "secret", "format": ["uuid"]}, {}),
         ({"type": ["secret", "null"]}, {}),
         ({"type": []}, {}),
+        ({"type": ["string", "null", "string"]}, {"type": ["string", "null"]}),
+        ({"pattern": ".*|^abc$"}, {}),
         ({"pattern": f"^{4094 * 'a'}$"}, {"x-ziran-bounded": True}),
         ({"pattern": f"^{4095 * 'a'}$"}, {}),
         ({"additionalProperties": {"const": "secret"}}, {}),
@@ -576,3 +578,39 @@ def test_a_reference_is_read_up_to_its_length_limit():
         name = "n" * length  # "#/$defs/" is 8 characters
         raw = {**obj(to={"$ref": f"#/$defs/{name}"}), "$defs": {name: {"const": 1}}}
         assert project_schema(raw) == obj(to=fact)
+
+
+def test_only_a_plain_local_reference_is_followed():
+    fixed, unknown = {"x-ziran-fixed": True}, {"x-ziran-unknown": True}
+    for ref, fact in (("#/$defs/0", fixed), ("x/$defs/0", unknown), ("#/$defs/000000000", unknown)):
+        raw = {**obj(to={"$ref": ref}), "$defs": [{"const": 1}]}
+        assert project_schema(raw) == obj(to=fact)
+    assert project_schema({"schema": obj(to=S)}) == obj(to=S)
+
+
+@pytest.mark.parametrize("keyword", ["type", "required"])
+def test_a_long_name_list_costs_its_length_and_not_its_square(keyword):
+    looked = 0
+
+    class Name(str):
+        """A name that counts how often it is hashed or compared."""
+
+        def __hash__(self):
+            nonlocal looked
+            looked += 1
+            return super().__hash__()
+
+        def __eq__(self, other):
+            nonlocal looked
+            looked += 1
+            return super().__eq__(other)
+
+    n = 4000
+    if keyword == "type":
+        raw = {"type": [Name("null") for _ in range(n)]}
+        raw["allOf"] = [{"type": [Name("string") for _ in range(n)]}]
+    else:
+        raw = {"required": [Name(f"n{i}") for i in range(n)], "allOf": [{"required": ["a"]}] * 250}
+    names = project_schema(raw)[keyword]
+    assert looked < 40 * n
+    assert len(names) <= MAX_SCHEMA_NODES + 1

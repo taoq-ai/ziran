@@ -101,7 +101,7 @@ def project_schema(schema: Any) -> Any:
             and kind
             and all(isinstance(k, str) and k in _TYPES for k in kind)
         ):
-            out["type"] = list(kind)
+            out["type"] = list(dict.fromkeys(kind))
         fmt = node.get("format")
         if isinstance(fmt, str) and fmt in _FORMATS:
             out["format"] = fmt
@@ -119,7 +119,8 @@ def project_schema(schema: Any) -> Any:
             if len(out["properties"]) != len(props):
                 out["x-ziran-unknown"] = True
         if isinstance(required := node.get("required"), list):
-            out["required"] = [k for k in required if isinstance(k, str)]
+            names = dict.fromkeys(k for k in required if isinstance(k, str))
+            out["required"] = list(names)[:MAX_SCHEMA_NODES]  # each merge copies the list
         if isinstance(node.get("additionalProperties"), bool):
             out["additionalProperties"] = node["additionalProperties"]
         if "items" in node:

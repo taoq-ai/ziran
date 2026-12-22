@@ -353,7 +353,10 @@ class ToolChainAnalyzer:
         chains.extend(self._find_unrestricted_execution(tool_nodes))
         if blocked:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
-        chains = [bound for c in chains for bound in self._bind_owners(c, scopes)]
+        bound: list[DangerousChain] = []
+        for i, c in enumerate(chains):  # len(bound) - i rows were added by splitting so far
+            bound.extend(self._bind_owners(c, scopes, room=MAX_ENDPOINTS - (len(bound) - i)))
+        chains = bound
 
         # A flat graph can reuse the same frozen operation fact in thousands of pairs.
         # Keep the cache local so tool names do not outlive this analysis.
@@ -418,9 +421,12 @@ class ToolChainAnalyzer:
         )
 
     def _bind_owners(
-        self, chain: DangerousChain, scopes: dict[str | None, dict[str, Proofs]]
+        self, chain: DangerousChain, scopes: dict[str | None, dict[str, Proofs]], *, room: int
     ) -> list[DangerousChain]:
         """One row per owner pair when a guard of one agent reads a tool of *chain*.
+
+        Past *room* added rows the row stays whole, with no agent's guard, and the analysis is
+        incomplete.
 
         A row found over graph edges names tools, which several agents can hold. A flow row
         carries its bindings already, and no other row needs them without such a guard.
@@ -446,6 +452,9 @@ class ToolChainAnalyzer:
             pairs = [(a, b) for a, b in pairs if a == b] or pairs
         rows = []
         pairs = list(dict.fromkeys(pairs))
+        if len(pairs) - 1 > room:
+            self._mark_incomplete("endpoint_cap")
+            return [chain]
         for pair in pairs:
             owners = {
                 n: next((o for o in pair if o in held), held[0]) for n, held in holders.items()
