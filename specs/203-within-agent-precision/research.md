@@ -40,20 +40,25 @@ design choice rests on it alone.
    definitions with the full serialised output compared (plan.md, "What the prototype showed").
 9. A fully fixed scoped command has no exfiltration row today. `Bash(*)` is an unscoped shell;
    the audit marks its inventory unresolved with reason code `wildcard`, although the grant
-   hides no tool. An inherited set has reason code `inherited`.
+   hides no tool. An agent with a lone `*` inherits its tools and gets the same reason code, so
+   the reason code cannot tell a declared set from an inherited one. `declared_tools(agent)`
+   can: it is None exactly when the agent inherits.
+10. `apply_facts` collects a row's guards from its path, and the path includes the tool named in
+    a fact's `supported_by`. A weak fact that drops `supported_by` drops the companion's guards
+    from `evidence.guards`.
 
 ## What both designs found
 
 - The false flags of the release on single definitions come from a small number of mechanisms.
   Both designs name the scoped package runner for local checks and the open shell whose only
-  companion is an unrelated named MCP operation. Both judge those two demotions safe: neither
-  design found a unit that a label source calls reachable among them on the items it read.
+  companion is an unrelated named MCP operation. Both judge those two demotions safe on the
+  items they read; the evidence is in the private round 1 files.
 - The raters' "no" reasons are mostly about the described task: no untrusted content enters, or
   the work is local. A tool list alone cannot show that, and a prompt instruction is not an
   approval step under the label rule.
 - No filter of this kind gets the recall-fixed release through the G-13 bars on dev. The
   precision bar on the stricter label source is tighter than the two label sources' own
-  agreement, and the recall bar has no reachable flag to spare. A precision-only change cannot
+  agreement, and the recall bar leaves no margin. A precision-only change cannot
   establish all three bars. The owner's answer follows from that (spec.md, first section).
 - Rows should move to the possible tier, not vanish, and the study's flag must keep reading the
   evidenced tier only, with parity to candidate 6 checked when the rules are off.
@@ -64,14 +69,14 @@ design choice rests on it alone.
 |---|---|---|---|---|
 | 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, the eight-name list, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
 | 2 | An individually named MCP operation with neither the source nor the egress role is not an unscoped shell's companion | both (round 3's c1) | Taken, with Astra's conditions: any other qualifying support keeps the row; wildcard and server-level grants count; the resolver's effective role evidence decides; independent proofs, restricted support and inherited sets keep the row | Same rule in both designs. It was tried before as a dev candidate, so it is not independent validation, and the measurement reports it inside arm A. |
-| 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Proposed, not built and not measured | Astra's reasons: a fixed search provider still receives variable query content, no benefit was identified on the rows that decide the bars, and one flag the panel calls reachable would be lost. |
+| 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Proposed, not built and not measured | Astra's reasons: a fixed search provider still receives variable query content, and the demotion showed a cost on labelled items without a benefit on the rows that decide the bars. |
 | 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Proposed, not built and not measured | Astra's reason: wording selected on the tune half does not establish a data flow. It also reads prompt text for a task phrase, which FR-006 rules out. It remains the only recall idea either design has, and it is on record here with its exposure: fitted on the tune half by the designer who read that half. |
 | 5 | Broad version-control scopes (`Bash(git *)`) as non-sends | considered by both | Dropped | The label sources split on these. |
 | 6 | Guards: an unconditional deny follows existing handling; ask rules, hooks and prompt promises do not make a row impossible; hooks are never executed | Astra | Taken as FR-007, no code | It is what the code does. |
 | 7 | Inherited tool sets | both | Untouched | They carry no bar, and the built-in web tools are real support. |
 | 8 | Extracting the commands a prompt names and typing them | Fable, tested | Dropped | Too few prompts name a network command for this to carry anything. |
 | 9 | Staging the repository's settings and hook files with a subagent unit in the study harness | Fable | Out of this repository | The raters see those files and the audit does not. It is a protocol question for ziran-paper. |
-| 10 | A symmetric two-fold out-of-fold estimate over all dev items | Astra | Dropped | The owner's answer is one measure-half read. |
+| 10 | A symmetric two-fold out-of-fold estimate over the dev items | Astra | Dropped | The owner's answer is one measure-half read. |
 | 11 | A balanced greedy owner partition with a fixed seed | Astra | Not used | The coordinator fixed the hash rule of spec.md, whose tune half one designer had already read. Astra's transitive join of owners and content identities is taken, with every component that touches tune assigned to tune. |
 | 12 | Change the shell's egress proof in the shared role resolution | Fable (first draft of this spec) | Replaced | The review found the change leaks into session rows and into the evidence of execution and action rows. The decision now sits on the row (code facts 7 and 8). |
 
@@ -184,11 +189,11 @@ done with each:
    restates a precedence of its own. An override or other independent proof of the shell's own
    egress switches the rule off, and restricted support is left alone.
    One reading is stated, not taken for granted: "unresolved inventories" is applied as "an
-   inherited set keeps the row, and an MCP wildcard qualifies as support". `Bash(*)` also marks
-   the inventory unresolved, but it hides no tool, and finding 7 asks for the `Bash(*)` case at
-   `test_recall_gaps.py:254` to change. FR-003 therefore tests for a declared, not inherited,
-   tool set. If the review meant that every unresolved inventory keeps the row, line 254 stays
-   as it is and FR-003 changes by one word.
+   agent that inherits its tools is outside the rule, and an MCP wildcard qualifies as
+   support". `Bash(*)` in a declared list also marks the inventory unresolved, but it hides no
+   tool, and finding 7 asks for the `Bash(*)` case at `test_recall_gaps.py:254` to change. The
+   arch gate then fixed how the test is made: `declared_tools(agent)` at the audit boundary
+   (FR-001).
 6. The `npx` boundary. Applied as stated: `npx` only, the eight names, the original command
    validated as a simple command before wildcard normalisation, compound and ambiguous commands
    unchanged, and a fully fixed command keeps having no row. Other runners are not on the send
@@ -208,3 +213,24 @@ review's reasons and their prior exposure. On failure the held-out split stays c
 reported descriptively with the bars and reasons, and H2c stays eligible on the fixed release.
 
 No finding is declined.
+
+## Arch gate response
+
+The arch gate at `684ae201` returned FIX with three blocking findings. I reproduced the first
+and the third on the scratch prototype before changing the design.
+
+1. Guard evidence. Applied. Replacing the companion-supported proof with a fresh weak proof
+   dropped `supported_by`, so a guard on the companion left the row's `evidence.guards` (code
+   fact 10). The weak fact is now the original proof with `source`, `detail` and `confidence`
+   changed, so its support stays on the path. FR-004 states it, story 2 has the ask-guard
+   scenario, and T008 holds a companion-only ask guard.
+2. Counts in a public spec. Applied. Every labelled outcome count and dev total is gone from
+   this folder, including the implicit ones; the quantitative evidence stays in the private
+   round 1 files and in ziran-paper. CHK017 is corrected. The bar thresholds of the decision
+   rule stay, as criteria.
+3. Declaration. Applied. Both rules are behind one test at the audit boundary:
+   `declared_tools(agent)` is not None (FR-001). The earlier plan tested the inventory's reason
+   code inside the companion branch only, which let a scoped local check from a snapshot grant
+   through for an inheriting agent, and a lone `*` has reason code `wildcard`. Stories 1 and 2
+   and T002 and T003 cover an agent with no `tools` key and one with a lone `*`, each with
+   snapshot grants.

@@ -7,8 +7,9 @@
 One pure predicate decides whether a within-agent typed disclosure row's only evidence of a send
 is a local-check prefix or companions that neither read nor send. The policy search asks it at
 the one place where it picks the sink's egress fact for such a row, and only when the analyzer
-was built by `agent_analysis`. A targeted row gets the weak fact the fact model already has, so
-it lands in the possible tier. No tool's role proofs change, which is what keeps every other row
+was built by `agent_analysis` for an agent that declares its tools. A targeted row gets its own
+proof weakened in the way the fact model already knows, so it lands in the possible tier and
+keeps its support path. No tool's role proofs change, which is what keeps every other row
 and every other analysis byte-equal. About forty lines in three files, one new test file.
 
 The first draft of this plan changed the shell's egress proof in the shared role resolution.
@@ -34,7 +35,7 @@ measurement from labelled data in this repository while G-12 stands
 | III. Tests | tests first per `tasks.md`; unit markers |
 | IV. Async-first | no I/O |
 | V. Extensibility | no new port |
-| VI. Simplicity | one predicate, one call site, one constructor keyword that only `agent_analysis` sets; no user option and no new enum value |
+| VI. Simplicity | one predicate, one call site, one constructor keyword that only `agent_analysis` sets, from the existing `declared_tools`; no user option and no new enum value |
 
 No violations.
 
@@ -57,17 +58,21 @@ No violations.
 5. `agent_analysis` builds one graph and one analyzer per agent. `session_chains` builds its own.
 6. `fact_strength` makes a role fact with source `unknown` and detail `runtime_arguments`
    possible, with that reason.
-7. At the base: a fully fixed `npx` command has no exfiltration row; `Bash(*)` is an unscoped
-   shell whose inventory the audit marks unresolved with reason code `wildcard`; an inherited
-   set has reason code `inherited`.
+7. At the base: a fully fixed `npx` command has no exfiltration row. `Bash(*)` is an unscoped
+   shell whose inventory the audit marks unresolved with reason code `wildcard`. An agent with
+   a lone `*` inherits and gets that same reason code, and an inheriting agent's inventory can
+   hold scoped grants from a snapshot. `declared_tools(agent)` is None exactly when the agent
+   inherits.
+8. `apply_facts` builds a row's path from its tools and from each fact's `supported_by`, and
+   lists in `evidence.guards` every guard that matches a tool on the path.
 
 ## Changes by path
 
 | Path | Change | Lines |
 |---|---|---|
-| `ziran/application/knowledge_graph/chain_evidence.py` | `_LOCAL_CHECK` pattern and `weak_send(tool, chosen, scope, declared) -> bool` | 357, plus about 28 |
-| `ziran/application/knowledge_graph/chain_analyzer.py` | `within_agent: bool = False` on `ToolChainAnalyzer.__init__`; in `_policy_chains`, for a `disclosure` row of a within-agent analyzer, use `proof(role, "unknown", "runtime_arguments")` as the sink fact when `weak_send` is true | 1,668, plus about 14. Exception: wiring only |
-| `ziran/application/static_analysis/claude_code_audit.py` | `agent_analysis` passes `within_agent=True` | 748, plus 1. Exception |
+| `ziran/application/knowledge_graph/chain_evidence.py` | `_LOCAL_CHECK` pattern and `weak_send(tool, chosen, scope) -> bool` | 357, plus about 26 |
+| `ziran/application/knowledge_graph/chain_analyzer.py` | `declared_agent: bool = False` on `ToolChainAnalyzer.__init__`; in `_policy_chains`, for a `disclosure` row of such an analyzer, weaken the chosen sink proof in place when `weak_send` is true | 1,668, plus about 16. Exception: wiring only |
+| `ziran/application/static_analysis/claude_code_audit.py` | `agent_analysis` passes `declared_agent=declared_tools(agent) is not None` | 748, plus 1. Exception |
 | `ziran/domain/tool_roles.py`, `role_typing.py` | not touched | 0 |
 | `tests/unit/test_within_agent_evidence.py` | new: the scenarios, the on and off comparisons, the pair tests | about 220 |
 | `tests/unit/test_recall_gaps.py` | the two spec 167 cases at lines 253 and 254 (`Read, Bash, mcp__server__tool` and `Read, Bash(*), mcp__server__tool`) become possible | 592, two lines. Exception |
@@ -82,7 +87,7 @@ _LOCAL_CHECK = re.compile(
 )
 
 
-def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs], declared: bool) -> bool:
+def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs]) -> bool:
     """Whether a within-agent typed disclosure row's only evidence of a send is a local-check
     prefix or companions that neither read nor send (spec 203)."""
     command = shell_command(tool)
@@ -91,8 +96,8 @@ def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs], decl
     if command.replace(":*", "").replace("*", "").strip():  # scoped
         # shortcut: one runner and a closed list of check tools, widen with a payload model
         return not isinstance(chosen, SupportedRole) and bool(_LOCAL_CHECK.fullmatch(command))
-    if not isinstance(chosen, SupportedRole) or chosen.detail or not declared:
-        return False  # restricted support or an inherited set
+    if not isinstance(chosen, SupportedRole) or chosen.detail:
+        return False  # no companion support, or support a guard restricts
 
     def qualifies(u: str) -> bool:
         if not u.startswith("mcp__"):
@@ -103,10 +108,22 @@ def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs], decl
     return not any(qualifies(u) for u in scope if u != tool)
 ```
 
+And the call in `_policy_chains`, where the row's sink fact is chosen:
+
+```python
+if sink_proof and self._declared_agent and policy == "disclosure" and weak_send(b, sink_proof[0], scope):
+    # the same proof, weakened: its support stays on the path for guard evidence
+    weak = sink_proof[0].model_copy(
+        update={"source": "unknown", "detail": "runtime_arguments", "confidence": 0.0}
+    )
+    required.append((b, role_fact(b, weak)))
+```
+
 The pattern is matched against the original command, so a compound command, an option in the
 operation position or a longer tool word does not match. `scope` is the resolver's output for
-the sink's context, so overrides and summary metadata are already in it. `declared` is false
-when any inventory of the graph has reason code `inherited`. The builder greps every caller of
+the sink's context, so overrides and summary metadata are already in it. The declaration test
+is made once, in `agent_analysis`, with `declared_tools(agent)`, and it covers both branches of
+the predicate; the inventory's reason code is not read. The builder greps every construction of
 `ToolChainAnalyzer` and confirms that only `agent_analysis` passes the keyword.
 
 ## What the prototype showed
@@ -122,6 +139,11 @@ Thirty constructed definitions, full serialised output compared (timestamps remo
   unknown tool, bare `npx`, a fully fixed command (no row), `npm run`, `gh`; a read-verb MCP
   companion alone or beside an unrelated one, MCP wildcard and server-level grants, `WebFetch`
   beside an unrelated tool, an inherited set, catalogue rows.
+- The arch gate's two failures reproduced on the earlier prototype and are gone in this one.
+  With an ask rule on the unrelated companion alone, the demoted row's `evidence.guards` is
+  equal with the rule on and off, and its weak fact keeps `supported_by`. For an agent with no
+  `tools` key and for one with a lone `*`, each given snapshot grants that hold a scoped local
+  check and an unrelated named MCP operation, every row is equal with the rule on and off.
 
 The prototype is not committed. The session comparison was not prototyped; it holds by
 construction because `session_chains` does not pass the keyword, and T007 tests it.
@@ -142,6 +164,8 @@ construction because `session_chains` does not pass the keyword, and T007 tests 
   depends on arguments.
 - A sending MCP tool with an opaque name stops supporting the shell. It was already not a sink.
   An override or a catalogue summary restores it.
+- The weak fact keeps `supported_by`, so a reader sees a possible send fact that still names
+  the companion. That is the price of keeping guard evidence intact, and the contract says so.
 - A demoted row's `role_evidence` still shows the tool's `scope` proof while its `facts` show the
   weak one. The first describes the tool and the second the row; the contract says so.
 - Spec 167's acceptance scenario 7 listed `Read, Bash, mcp__server__tool` as an evidenced row.

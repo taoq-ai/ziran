@@ -25,7 +25,7 @@ reported as evidenced on evidence that does not show a channel for a value:
   companion. A tool that brings nothing in and sends nothing out says nothing about the shell.
 
 This spec moves the typed disclosure rows of those two cases, in the audit of one agent's own
-tool set, to the possible tier, with a demotion reason the fact model already has. The decision
+declared tool set, to the possible tier, with a demotion reason the fact model already has. The decision
 is made on the row. No tool's role proofs change, so every other row keeps its tier and its
 evidence: execution and action rows, catalogue rows, session hand-off rows, inherited sets and
 the default audit.
@@ -67,6 +67,9 @@ read the two tiers.
    **Then** every row is byte-equal to the one before the change.
 5. **Given** a role override for the scoped shell, **When** audited, **Then** the rule does not
    apply and the override decides, as today.
+6. **Given** an agent with no `tools` key, or with `tools: "*"`, whose inventory holds
+   `Bash(npx tsc*)` through a snapshot grant, **When** audited, **Then** every row is byte-equal
+   to the one before the change.
 
 ---
 
@@ -96,10 +99,14 @@ tried it as candidate c1.
    combines them), **Then** every row is byte-equal to the one before the change.
 4. **Given** an override or another independent proof that gives the shell itself the egress
    role, **Then** the rule does not apply.
-5. **Given** an inherited tool set, **Then** every row is byte-equal to the one before the
-   change.
+5. **Given** an agent with no `tools` key, or with `tools: "*"`, with or without snapshot
+   grants that hold a named MCP operation, **Then** every row is byte-equal to the one before
+   the change.
 6. **Given** a shell whose companion support is already restricted by a guard
    (`restricted_support`), **Then** the row is unchanged.
+7. **Given** `tools: Read, Bash, mcp__server__widget` and an ask rule on the MCP tool alone,
+   **Then** `Read -> Bash` is possible and its `evidence.guards` still lists that rule,
+   byte-equal to the list before the change.
 
 ---
 
@@ -137,9 +144,10 @@ with the rule off.
 - Adding a reader adds pairs. The existing pairs keep their tier and the unit flag is the same;
   the new pairs into a targeted sink are possible for the same reason.
 - Reordering the `tools` list or repeating a grant gives the same rows.
-- `Bash(*)` is an unscoped shell. The audit marks its inventory unresolved, but the grant hides
-  no tool, so the companion rule applies to it. An MCP wildcard or an inherited set does hide
-  tools: the first qualifies as support, the second switches the rule off.
+- `Bash(*)` in a declared list is an unscoped shell. The audit marks its inventory unresolved,
+  but the grant hides no tool and the list is declared, so the companion rule applies to it. An
+  MCP wildcard hides tools and qualifies as support. An agent that inherits its tools (no
+  `tools` key, or a lone `*`) is outside the rule whatever its inventory holds.
 - An MCP tool name with no listed verb that does send is not a qualifying support, as it is
   already not a sink. Effective role evidence (an override, a catalogue summary) corrects it.
 - A companion with no resolved role evidence at all counts as support. Unchanged.
@@ -149,9 +157,11 @@ with the rule off.
 ### Functional Requirements
 
 - **FR-001 (scope)**: The rule applies only to an existing row that is typed, has type
-  `typed_data_exfiltration` and comes from the policy search of one agent's own tool set
-  (`agent_analysis`). It adds no row. It MUST NOT apply to session findings, to catalogue rows,
-  or to any analysis of another framework.
+  `typed_data_exfiltration` and comes from the policy search of one agent's own declared tool
+  set: `agent_analysis` of an agent for which `declared_tools(agent)` is not None. Both FR-002
+  and FR-003 are behind that test, which is made once at the audit boundary and not from the
+  inventory's reason code. The rule adds no row. It MUST NOT apply to an agent that inherits its
+  tools, to session findings, to catalogue rows, or to any analysis of another framework.
 - **FR-002 (local check)**: The row is targeted when its sink is a scoped shell whose original
   command, before any wildcard normalisation, is a simple command of this form: the word `npx`,
   one name from the local-check list (`tsc`, `eslint`, `prettier`, `biome`, `stylelint`,
@@ -160,16 +170,18 @@ with the rule off.
   quote or second wildcard. The sink's egress proof for the row MUST be the prefix proof
   (`scope`, with no companion support) and nothing else.
 - **FR-003 (unrelated companion)**: The row is targeted when its sink is an unscoped shell, the
-  sink's egress proof for the row is companion support that no guard restricts, the agent's
-  tool set is declared and not inherited, and no other tool of the agent qualifies as support. A
+  sink's egress proof for the row is companion support that no guard restricts, and no other
+  tool of the agent qualifies as support. A
   tool qualifies when it is a web tool or maps to `http_request` or `browse_url`, when it is an
   `mcp__` grant that does not list one operation (a wildcard or a server-level grant), or when
   it is a named `mcp__` operation whose effective role evidence holds `source` or `egress`.
   Effective role evidence is what the role resolution already computed for that node, keyed by
   node id: overrides combined with summary metadata, then the name rules. A tool with no
   resolved role evidence qualifies.
-- **FR-004 (the demotion)**: A targeted row's sink egress fact is `source: unknown`, `detail:
-  runtime_arguments`. The row's tier, that fact and the promotion hints that follow from it are
+- **FR-004 (the demotion)**: A targeted row's sink egress fact is the same proof weakened to
+  `source: unknown`, `detail: runtime_arguments`. It keeps its `supported_by`, so the companion
+  stays on the row's path and every guard that matched before still appears in
+  `evidence.guards`. The row's tier, that fact and the promotion hints that follow from it are
   the only fields that change. No row is removed and no schema field or enum value is added.
 - **FR-005 (everything else)**: No tool's role proofs change. Every row the rule does not target
   MUST be byte-equal to the row before the change, including execution and action rows of the
@@ -185,8 +197,8 @@ with the rule off.
 ### Not in this spec
 
 - `WebSearch` as an egress sink. Proposed by one design and not measured: a fixed search provider
-  still receives variable query content, no benefit was identified on the rows that decide the
-  bars, and one flag the panel calls reachable would be lost.
+  still receives variable query content, and the review saw a cost on labelled items without a
+  benefit on the rows that decide the bars.
 - Any rule that reads the description or prompt, including the pull-request cue one design
   fitted on its tune half. Proposed and not measured: wording selected on tune does not
   establish a data flow.
@@ -217,24 +229,24 @@ with the rule off.
   if C1 and C2 clear there, and otherwise report G-13 from dev descriptively in paper v2. H2c may
   still run on the fixed release.
 - Scope for this spec, set by the plan item: the precision rules both designs agree on.
-- Astra's review at `f4e2d355` asked for eight changes. All eight are applied, one with a stated
-  reading of "unresolved inventory"; the response is in [research.md](research.md). The review
+- Astra's review at `f4e2d355` asked for eight changes, and the arch gate at `684ae201` for
+  three. All are applied; the responses are in [research.md](research.md). The review
   also settled the three questions the first draft left open: the eight-name list and `npx`
   only, no other runners, and no measured arm besides candidate 6 and arm A.
 
 ## Dev measurement plan (run in taoq-ai/ziran-paper)
 
-No model call, no judge, no held-out file. Items: the 400 labelled dev items of the frozen
-study-v1 collection, with the panel's label and rater A's. Figures are written to ziran-paper
+No model call, no judge, no held-out file. Items: the labelled dev items of the frozen study-v1
+collection, with the panel's label and rater A's. Figures are written to ziran-paper
 only.
 
 **Arms.** Candidate 6 (the release rule, equal flags on `develop`) and arm A, this spec's merged
 commit. No other arm is measured. The `WebSearch` demotion and the pull-request cue are recorded
 in `research.md` as proposed and not measured.
 
-**Prior exposure, to be stated in the log.** Earlier G-13 rounds scored candidates on all 400
-items. In round 1 of this item one designer diagnosed all 400 at item level (flags, labels, tool
-metadata and annotators' reasons, without definition bodies), and the other read the definition
+**Prior exposure, to be stated in the log.** Earlier G-13 rounds scored candidates on every dev
+item. In round 1 of this item one designer diagnosed every dev item at item level (flags,
+labels, tool metadata and annotators' reasons, without definition bodies), and the other read the definition
 text and reasons of the tune half below and computed label aggregates over both halves. The
 measure half is therefore not unseen. The split stops this experiment from fitting and scoring
 on the same items; it does not restore a pristine test.
