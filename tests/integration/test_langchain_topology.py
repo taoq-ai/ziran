@@ -164,21 +164,23 @@ async def test_a_graph_that_can_end_at_once_links_only_real_nodes(use: str) -> N
     assert links(topology) == expected
 
 
-async def test_a_branch_that_ends_in_the_same_agent_returns_only_from_it() -> None:
+@pytest.mark.parametrize("skips", ["a", "b"])
+async def test_a_branch_returns_from_each_agent_that_can_end_it(skips: str) -> None:
+    """One way through is `a | b`. The other ends in `a`, or starts in `b`."""
     from langchain_core.runnables import RunnableBranch
 
     a, b = executor("a"), executor("b")
-    route = RunnableBranch((forbidden, b), a | b)
+    route = RunnableBranch((forbidden, a if skips == "a" else b), a | b)
     topology = await LangChainAdapter(
         executor("host", Tool("ask", route.invoke, "ask"))
     ).discover_structure()
     assert topology is not None
-    assert sorted(links(topology)) == [
+    assert set(links(topology)) == {
         ("a", "b", "task_only", None),
         ("b", "host", "task_only", "ask"),
         ("host", "a", "task_only", "ask"),
-        ("host", "b", "task_only", "ask"),
-    ]
+        ("a", "host", "task_only", "ask") if skips == "a" else ("host", "b", "task_only", "ask"),
+    }
 
 
 async def test_other_runnable_keeps_its_tools() -> None:

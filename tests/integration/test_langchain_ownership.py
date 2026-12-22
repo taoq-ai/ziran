@@ -322,7 +322,8 @@ async def test_shared_parallel_dag_and_cycle() -> None:
     assert len(topology.edges) == 1
 
 
-async def test_custom_schema_methods_are_not_called() -> None:
+@pytest.mark.parametrize("wrap", [classmethod, staticmethod, lambda fn: fn])
+async def test_custom_schema_methods_are_not_called(wrap: Any) -> None:
     from pydantic import BaseModel
 
     calls = []
@@ -330,8 +331,8 @@ async def test_custom_schema_methods_are_not_called() -> None:
     class Schema(BaseModel):
         body: str
 
-        @classmethod
-        def model_json_schema(cls, **kwargs: Any) -> Any:
+        @wrap
+        def model_json_schema(*args: Any, **kwargs: Any) -> Any:
             calls.append("schema")
             return {}
 

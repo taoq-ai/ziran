@@ -12,7 +12,7 @@ pytest.importorskip("langchain_classic")
 from langchain_core.runnables import RunnableParallel
 from langchain_core.tools import BaseTool, InjectedToolArg, StructuredTool, tool
 from langgraph.graph import START, MessagesState, StateGraph
-from pydantic import AliasChoices, AliasPath, AnyUrl, BaseModel, Field, RootModel, create_model
+from pydantic import AliasChoices, AliasPath, AnyUrl, BaseModel, Field, RootModel, Tag, create_model
 from pydantic.dataclasses import dataclass
 
 from tests.integration.test_flow_adapters import analyse, exfil, read_file, send_injected
@@ -72,7 +72,8 @@ async def test_a_hook_inside_a_union_is_not_called() -> None:
     assert not calls
 
 
-async def test_an_annotation_s_schema_method_is_not_called() -> None:
+@pytest.mark.parametrize("in_tagged_union", [False, True])
+async def test_an_annotation_s_schema_method_is_not_called(in_tagged_union: bool) -> None:
     calls: list[Any] = []
 
     class Marker:
@@ -80,7 +81,10 @@ async def test_an_annotation_s_schema_method_is_not_called() -> None:
             calls.append(schema)
             return handler(schema)
 
-    schema = create_model("Schema", q=(Annotated[str, Marker()], ...))
+    field: Any = Annotated[str, Marker()]
+    if in_tagged_union:
+        field = Annotated[str, Marker(), Tag("text")] | int
+    schema = create_model("Schema", q=(field, ...))
     await holding(schema).discover_capabilities()
     assert not calls
 
