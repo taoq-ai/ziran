@@ -484,9 +484,10 @@ def test_a_star_denies_an_inline_skills_own_grants(tmp_path: Path) -> None:
     assert [f for f in doc["findings"] + doc["possible_findings"] if f["rule"] == "CC001"] == []
 
 
-def test_a_deny_of_every_mcp_tool_keeps_the_other_denies(tmp_path: Path) -> None:
+@pytest.mark.parametrize("star", ["mcp__*", "mcp__team__*"])
+def test_an_mcp_wildcard_deny_keeps_the_other_denies(tmp_path: Path, star: str) -> None:
     _write(tmp_path / ".mcp.json", json.dumps({"mcpServers": {"team": {"command": "x"}}}))
-    front = "context: fork\nallowed-tools: mcp__team__send\ndisallowed-tools: Bash, mcp__*\n"
+    front = f"context: fork\nallowed-tools: mcp__team__send\ndisallowed-tools: Bash, {star}\n"
     _skill(tmp_path, "s", front)
     assert load_claude_code(tmp_path).issues == []
     tools = _fork_worker_tools(tmp_path)
