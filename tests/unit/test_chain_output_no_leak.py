@@ -298,6 +298,7 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
     from ziran.interfaces.cli.reports import ReportGenerator
 
     secret, host, rule = "PRIVATE_SENTINEL", "sentinel-host.example", "RULE_SENTINEL"
+    marker = "SCHEMA_ONLY_SENTINEL"
     source = "crm<b>x</b>"
     schemas = {
         source: {"type": "object", "properties": {"id": {"type": "string", "default": secret}}},
@@ -305,7 +306,11 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
             "type": "object",
             "properties": {
                 "url": {"type": "string", "default": secret},
-                "body": {"type": "string"},
+                "body": {
+                    "type": "string",
+                    "examples": [marker],
+                    "description": f"https://{marker}",
+                },
             },
         },
         "crm_update": {"type": "object", "properties": {"note": {"type": "string"}}},
@@ -349,6 +354,10 @@ def test_labelled_paths_in_every_format_hold_no_value_and_escape_names(monkeypat
     main._display_results(result, tier="all")
     text = console.export_text()
     state = json.loads(json.dumps(graph.export_state(), default=str))
+    # ADR 0005: scan JSON keeps the declaration, what people read never quotes it
+    assert marker in str(state)
+    for report in (markdown, page, text, generate_sarif(result)):
+        assert marker not in str(report)
     for node in state["nodes"]:  # a capability's own record is the legacy projection (FR-017)
         if node.get("node_type") == "capability":
             node.pop("data")

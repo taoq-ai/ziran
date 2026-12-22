@@ -279,6 +279,8 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             listed, complete = await _tools(agent)
             for capability, source in listed:
                 capabilities.setdefault(capability.id, capability)
+                if capability.name in records:
+                    continue  # AutoGen dispatches to the first matching workbench
                 records[capability.name] = ToolRecord.from_capability(
                     capability, source, "host" if source == "adapter" else "supplier"
                 )
