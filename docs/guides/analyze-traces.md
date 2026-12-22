@@ -132,9 +132,9 @@ hosts. Use `*` to match every host. Brackets also trigger a warning because
 they can form glob character classes. For example, `api[12].example.com`
 matches both `api1.example.com` and `api2.example.com`.
 
-A deny whose scope can be proven
-excludes the matching call from chain construction even if the trace shows
-that it ran.
+An entry that cannot be read is skipped with a warning. A deny whose scope can
+be proven excludes the matching call from chain construction even if the trace
+shows that it ran.
 
 ## Alerting
 
