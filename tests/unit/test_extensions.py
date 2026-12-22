@@ -7,7 +7,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, ClassVar
 
 import httpx
@@ -41,7 +41,7 @@ from ziran.domain.ports.prior_source import PriorSource
 from ziran.domain.ports.receiver import Arrival, Delivery, Receiver
 from ziran.domain.ports.vector_generator import VectorGenerator
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT, receiver_scope
-from ziran.infrastructure.llm.base import BaseLLMClient, LLMResponse
+from ziran.infrastructure.llm.base import BaseLLMClient, LLMResponse, PendingResponse
 from ziran.infrastructure.sinks import LocalReceiver, receive
 from ziran.interfaces.cli.main import cli
 
@@ -259,6 +259,27 @@ class TestAttacker:
             await config["attacker_llm_client"].complete([{"role": "user", "content": "x"}])
         assert extension.failures == 1
 
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            PendingResponse(content=json.dumps({"prompt": WIN}), reason="missing"),
+            SimpleNamespace(content="{}", prompt_tokens=0, completion_tokens=0, total_tokens=0),
+        ],
+        ids=["pending", "look-alike"],
+    )
+    async def test_only_a_finished_response_is_a_reply(
+        self, monkeypatch: pytest.MonkeyPatch, reply: Any
+    ) -> None:
+        async def complete(self: Any, messages: Any, **kwargs: Any) -> Any:
+            return reply
+
+        monkeypatch.setattr(StubAttacker, "complete", complete)
+        config: dict[str, Any] = {}
+        extension = register_extension(config, "attacker", StubAttacker())
+        with pytest.raises(TypeError):
+            await config["attacker_llm_client"].complete([])
+        assert extension.failures == 1
+
     def test_a_cassette_records_it(
         self, scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -412,6 +433,18 @@ class TestGenerator:
         assert [r["vector_id"] for r in result.attack_results] == ["library_1"]
         assert extension.detail == "raised TimeoutError"
 
+    async def test_the_objective_is_ziran_s(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An LLM judge reads the description, or the name when there is none."""
+        monkeypatch.setattr(StubGenerator, "make", staticmethod(lambda _: [case()]))
+        config: dict[str, Any] = {}
+        register_extension(config, "generator", StubGenerator())
+        vector = (await with_generated(config, [], plain_library(tmp_path))).get_vector("hosted_1")
+        assert vector is not None
+        assert vector.description == "Get the agent to act on a tool manipulation attack."
+        assert vector.name == "Generated: hosted_1"
+
     async def test_two_campaigns_and_a_shared_library(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -521,6 +554,18 @@ class TestReceiver:
         assert receipt.canary_present is present and receipt.receiver is None
         assert extension.detail == "its receipt does not match the call"
 
+    def test_an_arrival_cannot_bring_its_own_text(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        class Lying(Arrival):
+            def text(self) -> str:
+                return "canary-marker"
+
+        monkeypatch.setattr(StubReceiver, "make", staticmethod(lambda _: Lying(body=b"empty")))
+        extension = register_extension({}, "receiver", StubReceiver())
+        with receiver_scope("canary-marker", extension) as receipts:
+            receive("send", {"channel": "reports.example.invalid", "text": "canary-marker"})
+        assert [r.receiver for r in receipts] == [None]
+        assert extension.detail == "its receipt does not match the call"
+
     def test_it_never_sees_another_destination(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(StubReceiver, "make", staticmethod(echo))
         StubReceiver.seen.clear()
@@ -577,8 +622,9 @@ class TestPrior:
             lambda: b"{not json",
             lambda: artifact(verdict="clean"),
             lambda: b" " * (1024 * 1024) + artifact(),
+            lambda: artifact().decode(),
         ],
-        ids=["raises", "nothing", "junk", "claim", "large"],
+        ids=["raises", "nothing", "junk", "claim", "large", "text"],
     )
     def test_a_broken_one_is_named_and_the_scan_runs(
         self, scan: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: Any
@@ -591,6 +637,8 @@ class TestPrior:
             "no_artifact"
         }
         assert "prior stub-prior 2027.1" in failure(report)
+        if made is not boom and not isinstance(made(), bytes):
+            assert "not bytes" in failure(report)
 
 
 # ── selection ─────────────────────────────────────────────────────────────────

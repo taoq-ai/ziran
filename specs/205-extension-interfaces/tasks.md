@@ -23,5 +23,5 @@ Tests come first and are run red before the change they cover.
 ## Phase 4: Finish
 
 - [x] T010 `docs/guides/extensions.md`, nav, `docs/reference/api.md`, `docs/reference/cli.md`
-- [ ] T011 Lint, types, full suite, docs build, line budget (SC-002, SC-003)
-- [ ] T012 Mutation check of the seam validation
+- [x] T011 Lint, types, full suite, docs build, line budget (SC-002, SC-003)
+- [x] T012 Mutation check of the seam validation
