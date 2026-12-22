@@ -53,6 +53,14 @@ async def test_parallel_graphs_keep_local_state_and_reserve_literal_ids() -> Non
     assert {inv.agent for inv in graph.tool_inventories} == {x.owner for x in bindings(graph)}
 
 
+async def test_a_literal_name_shared_with_the_root_keeps_other_ids_apart() -> None:
+    peers = {name: executor(name, tool(forbidden)) for name in ("a", "b", "c")}
+    for name in ("a", "c"):
+        peers[name].tools = [tool("1|forbidden")(forbidden), *peers[name].tools]
+    capabilities = await LangChainAdapter(RunnableParallel(peers)).discover_capabilities()
+    assert len({c.id for c in capabilities}) == len(capabilities) == 5
+
+
 @pytest.mark.parametrize("name", ["same", "langchain:1"])
 async def test_display_name_cannot_steal_an_inventory(name: str) -> None:
     left = executor(name, tool(forbidden))

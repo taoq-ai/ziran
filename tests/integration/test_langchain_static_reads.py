@@ -64,6 +64,32 @@ async def test_a_root_model_hook_is_not_called() -> None:
     assert not calls
 
 
+async def test_a_type_s_own_schema_method_is_not_called() -> None:
+    calls: list[Any] = []
+
+    class Code(str):
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            return handler(str)
+
+        @classmethod
+        def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> Any:
+            calls.append(schema)
+            return handler(schema)
+
+    await holding(create_model("Schema", code=(Code, ...))).discover_capabilities()
+    assert not calls
+
+
+@pytest.mark.parametrize(("schema", "state"), [(dict, "unreadable"), ({}, None)])
+async def test_a_schema_that_is_no_model(schema: Any, state: str | None) -> None:
+    adapter = holding(schema)
+    [capability] = await adapter.discover_capabilities()
+    assert capability.parameters == {}
+    [inventory] = adapter.tool_inventories
+    assert (inventory.agent, inventory.records["ask"].input_state) == ("host", state)
+
+
 async def test_an_unbuilt_schema_is_unreadable() -> None:
     calls: list[Any] = []
     config: Any = {"defer_build": True, "model_title_generator": calls.append}

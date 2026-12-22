@@ -134,13 +134,10 @@ def _needs_own_rule(tool_id: str, agent: str | None) -> bool:
     return agent is not None or escape(tool_id) != tool_id
 
 
-def tool_to_capability(
-    tool: Any, tool_id: str | None = None, agent: str | None = None
-) -> AgentCapability:
+def tool_to_capability(tool: Any, tool_id: str, agent: str | None = None) -> AgentCapability:
     """Map a LangChain tool to a capability. The approval that a tool of one *agent* asks for is
     in :func:`tool_guards`."""
     name = stored(tool, "name")
-    tool_id = tool_id or f"tool_{name}"
     metadata = stored(tool, "metadata")
     hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
     annotations = (

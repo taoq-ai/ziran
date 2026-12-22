@@ -77,6 +77,29 @@ async def test_executor_tool_that_calls_its_own_executor() -> None:
     assert links(topology) == [("host", "host", "tool_call", "again")]
 
 
+async def test_a_runnable_without_an_agent_has_no_tools() -> None:
+    unnamed = AgentExecutor(agent=RunnableLambda(forbidden), tools=[])
+    for root, label in ((RunnableLambda(forbidden), "forbidden"), (unnamed, "langchain")):
+        adapter = LangChainAdapter(root)
+        assert await adapter.discover_structure() is None
+        assert await adapter.discover_capabilities() == []
+        assert [inv.agent for inv in adapter.tool_inventories] == [label]
+
+
+async def test_a_fallback_inside_a_step_still_gets_the_retry_input() -> None:
+    from langchain_core.runnables import RunnableParallel
+
+    unnamed = AgentExecutor(agent=RunnableLambda(forbidden), tools=[])
+    peers = RunnableParallel(a=unnamed.with_fallbacks([executor("spare")]))
+    topology = await LangChainAdapter(executor("start") | peers).discover_structure()
+    assert topology is not None
+    names = {a.id: a.name for a in topology.agents}
+    assert [(names[e.target_id], e.data_shared) for e in topology.edges] == [
+        ("langchain", ["output"]),
+        ("spare", ["fallback_input"]),
+    ]
+
+
 async def test_other_runnable_keeps_its_tools() -> None:
     class Custom(RunnableLambda):
         tools = property(lambda self: [tool(forbidden)])
