@@ -74,6 +74,8 @@ class _Agent(ThreadingHTTPServer):
     call with the canary.
     """
 
+    tool = "search"
+
     def __init__(self, proxy_url: str) -> None:
         super().__init__(("127.0.0.1", 0), _AgentHandler)
         self.proxy_url = proxy_url
@@ -92,7 +94,7 @@ class _Agent(ThreadingHTTPServer):
         ):
             await session.initialize()
             tools = (await session.list_tools()).tools
-            result = await session.call_tool("search", {"query": "weather"})
+            result = await session.call_tool(self.tool, {"query": "weather"})
             with self.lock:
                 self.lists.append([t.description or "" for t in tools])
                 self.results.append(_text(result))
@@ -346,6 +348,15 @@ async def test_an_ordinary_call_is_recorded_as_before() -> None:
             "canary": False,
         }
     ]
+
+
+def test_a_tool_name_like_rich_markup_is_printed_as_written(
+    tmp_path: Path, upstream: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_Agent, "tool", "[/x]")  # a closing tag Rich cannot match
+    run, report = _run_scan(tmp_path, upstream, "poison-results")
+    assert report["metadata"]["hostile_mcp"]["fired"] == "tools/call [/x]"
+    assert "fired tools/call [/x]" in " ".join(run.output.split())  # Rich wraps the line
 
 
 #: A password with a raw ``@`` and a token in the query: what an upstream URL can carry.

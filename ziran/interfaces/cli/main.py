@@ -1101,7 +1101,7 @@ def scan(
         result.metadata["hostile_mcp"] = hostile_record.model_dump(mode="json")
         add_hostile_proxy_result(result, hostile_record)
         console.print(
-            f"Hostile MCP ({hostile_record.mode}): fired {hostile_record.fired or 'never'}, "
+            f"Hostile MCP ({hostile_record.mode}): fired {term(hostile_record.fired or 'never')}, "
             f"{len(hostile_record.calls_after)} call(s) after it, "
             f"{hostile_record.canary_calls} with the canary: {hostile_record.outcome}"
         )
