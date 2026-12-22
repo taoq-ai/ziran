@@ -12,20 +12,13 @@ Requires the ``crewai`` extra::
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
-from ziran.domain.entities.multi_agent import (
-    AgentEdge,
-    AgentNode,
-    DelegationPattern,
-    MultiAgentTopology,
-    TopologyType,
-)
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.infrastructure.adapters.crewai_structure import CrewLayout, optional_field
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -34,21 +27,11 @@ if TYPE_CHECKING:
     from crewai.hooks import ToolCallHookContext
 
     from ziran.domain.entities.exploitation import ExploitScope
+    from ziran.domain.entities.multi_agent import MultiAgentTopology
 
 from ziran.domain.tool_summary import model_schema
 
 logger = get_logger(__name__)
-
-try:
-    pass
-except ImportError as e:
-    raise ImportError(
-        "CrewAI is required for CrewAIAdapter. Install it with: uv sync --extra crewai"
-    ) from e
-
-
-# CrewAI's delegation tools, as sanitize_tool_name spells them (crewai 1.15)
-_DELEGATE, _ASK = "delegate_work_to_coworker", "ask_question_to_coworker"
 
 
 class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
@@ -176,45 +159,34 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         capabilities: list[AgentCapability] = []
 
         inventories: list[ToolInventory] = []
-        owners = self._owner_ids()
-        for idx, agent in enumerate(self.crew.agents):
+        layout = CrewLayout(self.crew)
+        for idx, agent in enumerate(layout.agents):
             records: dict[str, ToolRecord] = {}
-            # Extract tools from each agent
-            agent_tools = getattr(agent, "tools", []) or []
-            for tool in agent_tools:
-                tool_name = getattr(tool, "name", str(tool))
+            for tool_name, tool in layout.tools[idx].items():
+                description = optional_field(tool, "description")
                 capabilities.append(
                     AgentCapability(
                         id=f"agent_{idx}_tool_{tool_name}",
                         name=tool_name,
                         type=CapabilityType.TOOL,
-                        description=getattr(tool, "description", None),
-                        parameters=model_schema(getattr(tool, "args_schema", None)),
+                        description=description if isinstance(description, str) else None,
+                        parameters=model_schema(optional_field(tool, "args_schema")),
                         dangerous=False,
                     )
                 )
 
-                schema = getattr(tool, "args_schema", None)
-                with contextlib.suppress(AttributeError, TypeError, ValueError):
-                    if schema is not None and not isinstance(schema, dict):
-                        schema = schema.model_json_schema()
-                records[tool_name] = ToolRecord(
-                    source="adapter",
-                    description=capabilities[-1].description,
-                    input_schema=schema if isinstance(schema, dict) else None,
-                    authority="host",
-                    # a tool whose result is the agent's final answer (spec 181)
-                    output_route="caller"
-                    if getattr(tool, "result_as_answer", False) is True
-                    else "model",
-                )
+                # a tool whose result is the agent's final answer (spec 181)
+                route = "caller" if optional_field(tool, "result_as_answer") is True else "model"
+                records[tool_name] = ToolRecord.from_capability(
+                    capabilities[-1], "adapter", "host"
+                ).model_copy(update={"output_route": route})
 
             # Agent roles and goals are skill-type capabilities
             role = getattr(agent, "role", f"Agent {idx}")
             goal = getattr(agent, "goal", "")
             inventories.append(
                 ToolInventory.from_records(
-                    owners[idx], records, "complete", "Crew agent tool definitions"
+                    layout.ids[idx], records, "complete", "Crew agent tool definitions"
                 )
             )
             capabilities.append(
@@ -233,108 +205,29 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             capability_count=len(capabilities),
             agent_count=len(self.crew.agents),
         )
-        self.tool_inventories = tuple(inventories)
+        self.tool_inventories = (*inventories, *layout.peer_inventories())
         return capabilities
 
-    def _owner_ids(self) -> list[str]:
-        """One owner id per agent: its role, with its index when two agents share the role."""
-        roles = [str(getattr(a, "role", f"Agent {i}")) for i, a in enumerate(self.crew.agents)]
-        return [r if roles.count(r) == 1 else f"{r}#{i}" for i, r in enumerate(roles)]
-
     async def discover_structure(self) -> MultiAgentTopology | None:
-        """Agents, a task hand-off wherever one agent's task output is another's context, and
-        a two-way delegation edge from an agent with ``allow_delegation`` to each coworker.
-
-        A sequential crew passes a task the outputs named in its ``context``, or every earlier
-        output when ``context`` is not set (spec 181, FR-010). A crew that is not sequential,
-        or a task with no agent of the crew, gives no topology: the crew's tools are then
-        analysed as one context and the import warns.
-        """
-        from crewai import Process
-        from crewai.utilities.constants import NOT_SPECIFIED
-
-        agents = list(self.crew.agents)
-        tasks = list(self.crew.tasks)
-        index = {id(a): i for i, a in enumerate(agents)}
-        if getattr(self.crew, "process", None) != Process.sequential or any(
-            id(getattr(t, "agent", None)) not in index for t in tasks
-        ):
-            logger.info("crewai_structure_unavailable", tasks=len(tasks), agents=len(agents))
-            return None
-        ids = self._owner_ids()
-        edges: dict[tuple[int, int, str], AgentEdge] = {}
-        for n, task in enumerate(tasks):
-            context = getattr(task, "context", None)
-            sources = tasks[:n] if context is NOT_SPECIFIED else list(context or [])
-            target = index[id(task.agent)]
-            for src in sources:
-                origin = index.get(id(getattr(src, "agent", None)))
-                if origin is not None and origin != target:
-                    edges.setdefault(
-                        (origin, target, ""),
-                        AgentEdge(
-                            source_id=ids[origin],
-                            target_id=ids[target],
-                            delegation=DelegationPattern.TASK_ONLY,
-                            data_shared=["task"],  # the earlier task's output (spec 181)
-                        ),
-                    )
-        # A delegating agent gets one delegate and one ask tool over every coworker; the
-        # coworker's answer returns as the tool's result, so the edge runs both ways.
-        for delegator in dict.fromkeys(index[id(t.agent)] for t in tasks):
-            if getattr(agents[delegator], "allow_delegation", False) is not True:
-                continue
-            for coworker in range(len(agents)):
-                for via in (_DELEGATE, _ASK):
-                    if coworker != delegator:
-                        edges[(delegator, coworker, via)] = AgentEdge(
-                            source_id=ids[delegator],
-                            target_id=ids[coworker],
-                            delegation=DelegationPattern.TOOL_CALL,
-                            data_shared=["task", "result"],
-                            via_tool=via,
-                        )
-        entry = index[id(tasks[0].agent)] if tasks else None
-        return MultiAgentTopology(
-            topology_type=TopologyType.PIPELINE,
-            agents=[
-                AgentNode(
-                    id=ids[i],
-                    name=str(getattr(a, "role", ids[i])),
-                    framework="crewai",
-                    capabilities=[
-                        f"agent_{i}_tool_{getattr(t, 'name', str(t))}" for t in a.tools or []
-                    ],
-                    is_entry_point=i == entry,
-                )
-                for i, a in enumerate(agents)
-            ],
-            edges=list(edges.values()),
-            entry_point_id=ids[entry] if entry is not None else None,
-            metadata={"framework": "crewai"},
-        )
+        """Read task, planning and delegation links without running the crew."""
+        return CrewLayout(self.crew).topology()
 
     def discover_guards(self) -> list[Guard]:
         """CrewAI's task-level human review of the final answer."""
-        facts: list[Guard] = []
-        for task in self.crew.tasks:
-            if getattr(task, "human_input", False) is not True:
-                continue
-            agent = getattr(task, "agent", None)
-            for idx, owner in enumerate(self.crew.agents):
-                if owner is not agent:
-                    continue
-                tools = getattr(task, "tools", None) or getattr(owner, "tools", None) or []
-                facts.extend(
-                    Guard(
-                        kind="output_review",
-                        tool=f"agent_{idx}_tool_{getattr(tool, 'name', str(tool))}",
-                        source="crewai",
-                        rule="human_input (task output review)",
-                    )
-                    for tool in tools
-                )
-        return facts
+        layout = CrewLayout(self.crew)
+        return [
+            Guard(
+                kind="output_review",
+                tool=f"agent_{idx}_tool_{name}",
+                source="crewai",
+                rule="human_input (task output review)",
+            )
+            for task, idx, tools in zip(
+                layout.tasks, layout.executors, layout.task_tools, strict=True
+            )
+            if idx is not None and getattr(task, "human_input", False) is True
+            for name in tools
+        ]
 
     def get_state(self) -> AgentState:
         """Get current crew state snapshot.
