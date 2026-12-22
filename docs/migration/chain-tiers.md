@@ -162,9 +162,9 @@ an allow list these rows do not appear in the default output.
 An operator guard with an `agent` follows that agent here. A guard for an agent type also binds
 every fork of that type, and one for `<session>` also binds an inline skill. A guard for the
 session does not bind a fork or a hook check, and a guard for one type does not bind another. Name
-the type as the agent file does, without the plugin prefix. A skill's own name binds none of these
-rows. When a plugin's agent shares a built-in type's name, a guard of that name binds the plugin's
-agent only.
+the type as the agent file does, without the plugin prefix. For a type the scan does not define,
+write it exactly as the skill's `agent` does. A skill's own name binds none of these rows. When a
+plugin's agent shares a built-in type's name, a guard of that name binds the plugin's agent only.
 
 As with subagents, a baseline holds none of these rows, so `--baseline` does not gate them. A
 skill's own rows are still reported in full there.

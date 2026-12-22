@@ -234,8 +234,8 @@ def extract_claude_code_routes(
 ) -> list[ClaudeCodeRoute]:
     """Every skill and agent hook that exchanges data with the session or a subagent.
 
-    Names resolve inside the scan only. Nothing a settings file, a matcher or an unresolved name
-    holds is kept in a route. The home settings are opt-in.
+    Names resolve inside the scan only. Nothing a settings file or a matcher holds is kept in a
+    route, and an unresolved name only as ``guard_owner``. The home settings are opt-in.
     """
     names = _Names(scan)
     lengths = set(map(len, scan.mcp_sources))
