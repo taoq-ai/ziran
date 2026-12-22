@@ -32,7 +32,7 @@ accepted. Only the rows below remain, each with **no reachable fix** in the reso
 
 ## Dependencies — accept-risk (no reachable fix)
 
-These pip advisories affect ChromaDB 1.5.9, installed through the optional CrewAI extra.
+The first four pip advisories affect ChromaDB 1.5.9, installed through the optional CrewAI extra.
 Ziran passes a caller-supplied crew to `crew.kickoff()` and never starts a ChromaDB server.
 CrewAI defaults to memory off and uses LanceDB for default memory when enabled.
 The decisions below cover Ziran's own code, excluding independently deployed servers.
@@ -43,6 +43,7 @@ The decisions below cover Ziran's own code, excluding independently deployed ser
 | #148 | chromadb | critical | GHSA-36p7-vc44-83pf (CVE-2026-45833) — code injection | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.update_collection`. | not_used | a fix ships or Ziran runs a ChromaDB server |
 | #147 | chromadb | high | GHSA-2wm9-hf6c-p5cr (CVE-2026-45830) — authenticated cross-tenant data access | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.sync_auth_request` for collection operations such as `get`. | not_used | a fix ships or Ziran runs a ChromaDB server |
 | #146 | chromadb | high | GHSA-xph7-9rjv-w5fr (CVE-2026-45831) — SimpleRBACAuthorizationProvider ignores permission scope | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `SimpleRBACAuthorizationProvider.authorize_or_raise`. | not_used | a fix ships or Ziran runs a ChromaDB server |
+| - | pillow | medium | GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) - ImageMath integer division or modulo crash | `accept-risk-not-reachable`. No fix. `autogen-core` and `pdfplumber` pull in Pillow. Ziran never imports PIL, and no installed Python source outside PIL references `ImageMath`. | - | a fixed Pillow ships or Ziran or a dependency starts using `ImageMath` |
 
 > **Resolved by upgrade (not accepted):** the litellm advisories (×5, incl. 2 critical),
 > langchain-core (×3), langgraph, langgraph-checkpoint, langchain-openai, langchain-text-splitters,
