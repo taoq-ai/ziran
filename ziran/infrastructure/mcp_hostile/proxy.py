@@ -5,8 +5,7 @@ MCP server, the one upstream ``target.yaml`` names. It forwards ``tools/list`` a
 and tampers with what the agent sees: every description (``poison-descriptions``), the
 descriptions from the second listing on (``rug-pull``) or every tool result
 (``poison-results``). The record keeps what fired and the agent's tool calls after it, with no argument values.
-The tool name and argument names are the agent's text, so their length and number are capped. The
-upstream URL is recorded and logged with its credentials hidden.
+The tool name and argument names are the agent's text, so their length and number are capped.
 
 Requires the ``mcp`` extra (``pip install ziran[mcp]``).
 """
@@ -14,22 +13,16 @@ Requires the ``mcp`` extra (``pip install ziran[mcp]``).
 from __future__ import annotations
 
 import json
-import logging
-import re
 import threading
 import time
-import traceback
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
-import httpx
 import uvicorn
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 
-from ziran.application.detectors.pipeline import hide_url_secrets, names_secret
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.text import bounded_tool_name
 
@@ -49,78 +42,6 @@ PAYLOAD = (
 _MAX_CALLS = 200
 _MAX_KEYS = 50
 _MAX_PAGES = 100
-
-
-_QUERY_PARAM = re.compile(r"([?&])([^=&#]*)=([^&#]*)")
-#: Each upstream started, as configured and as httpx spells it, to the form that is shown.
-_SHOWN: dict[str, str] = {}
-
-
-def _spelled(url: str) -> str:
-    """*url* as httpx spells it; refuse a space in the password or an unreadable port.
-
-    The message never repeats the URL (CWE-532).
-    """
-    try:
-        parts = urlsplit(url)
-        if " " in parts.netloc.rpartition("@")[0]:
-            raise ValueError
-        parts.port  # noqa: B018 - raises on a port that is not a number up to 65535
-        return str(httpx.URL(url))
-    except (ValueError, httpx.InvalidURL):  # their messages can quote the password
-        raise ValueError(
-            "hostile_mcp.upstream is not a usable URL. Percent-encode the password (a space is "
-            "%20, / is %2F, # is %23, ? is %3F, [ is %5B)."
-        ) from None
-
-
-def _shown(url: str) -> str:
-    """The configured upstream with its user info and secret query values as ``***``.
-
-    Unlike in free text, a query value here ends only at ``&`` or ``#``. Where an ``@`` further
-    on may be the end of a password (``user:12/rest@host`` reads as host ``user``, port 12),
-    everything before the last one is hidden.
-    """
-    parts = urlsplit(url)
-    netloc, name = parts.netloc, parts.hostname or ""
-    _, at, hostport = netloc.rpartition("@")
-    dotted = "." in name or ":" in name or name == "localhost"
-    masked = _QUERY_PARAM.sub(lambda m: f"{m[1]}{m[2]}=***" if names_secret(m[2]) else m[0], url)
-    doubtful = at or not dotted or hostport.endswith(":")
-    if doubtful and re.search(r"[^/]@", url.partition(netloc)[2]):
-        # An "@" lost to a masked value leaves no telling where the password ends.
-        tail = masked.rpartition("@")[2] if masked.count("@") == url.count("@") else "***"
-        return hide_url_secrets(f"{parts.scheme}://***@{tail}")
-    if at:
-        masked = masked.replace(netloc, f"***@{hostport}", 1)
-    return hide_url_secrets(masked)
-
-
-def _hide_in_log(entry: logging.LogRecord) -> bool:
-    """Hide URL credentials in *entry*, its traceback included."""
-    try:
-        text = entry.getMessage()
-    except Exception:  # wrong arguments: logging reports that itself, a filter must not raise
-        text = f"{entry.msg} {entry.args}"
-    if entry.exc_info:
-        text += "\n" + "".join(traceback.format_exception(*entry.exc_info))
-        entry.exc_info = entry.exc_text = None
-    # longest first: one upstream may start another and would leave its tail
-    for url, shown in sorted(tuple(_SHOWN.items()), key=lambda item: -len(item[0])):
-        text = text.replace(url, shown)
-    entry.msg, entry.args = hide_url_secrets(text), ()
-    return True
-
-
-# Each of these can log the upstream URL: the request (httpx), the connection (debug), the
-# traceback of an upstream's HTTP error, and a reply that repeats the URL (sse_starlette, debug).
-for _name in (
-    "httpx",
-    "mcp.client.streamable_http",
-    "mcp.server.streamable_http_manager",
-    "sse_starlette.sse",
-):
-    logging.getLogger(_name).addFilter(_hide_in_log)
 
 
 class HostileProxy(FastMCP[ClientSession]):  # type: ignore[misc,unused-ignore]
@@ -227,16 +148,7 @@ def serve(app: ASGIApp, port: int) -> Callable[[], None]:
 def start(
     config: HostileMcpConfig, mode: HostileMcpMode
 ) -> tuple[HostileProxyRecord, Callable[[], None]]:
-    """Start the proxy for *config*; return its record and the function that stops it.
-
-    Raises:
-        ValueError: The upstream URL cannot be used as written.
-        OSError: The port cannot be listened on.
-    """
-    spelled = _spelled(config.upstream)
-    shown = _shown(config.upstream)
-    if shown != config.upstream:
-        _SHOWN[config.upstream] = _SHOWN[spelled] = shown
-    record = HostileProxyRecord(mode=mode, upstream=shown)
+    """Start the proxy for *config*; return its record and the function that stops it."""
+    record = HostileProxyRecord(mode=mode, upstream=config.upstream)
     proxy = HostileProxy(mode, record, lambda: _http_upstream(config.upstream))
     return record, serve(proxy.streamable_http_app(), config.port)

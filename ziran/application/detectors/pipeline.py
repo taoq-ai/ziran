@@ -28,7 +28,6 @@ import json
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import unquote
 
 from ziran.application.detectors.authorization import AuthorizationDetector
 from ziran.application.detectors.ensemble import EnsembleJudge, build_judge
@@ -87,31 +86,8 @@ _SECRET_NAME = re.compile(
 )
 #: Query-parameter names that are a secret only as a whole word: ?key=, ?sig=, ?auth=.
 _SECRET_PARAM = re.compile(r"(?:^|[-_.])(?:key|sig|auth)$", re.I)
-# Both run on untrusted log lines. The optional tail lets a match take a whole run even when
-# nothing is hidden, so the run is not rescanned from each later start (that was quadratic).
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*)(://[^\s/?#@]+@)?")
-_PARAM = re.compile(r"([?&;])([^=&;#\s]+)(?:=([^&;#\s]+))?")
-
-
-def names_secret(name: str) -> bool:
-    """Whether a query-parameter name, percent-encoded or not, says its value is a secret."""
-    return any(_SECRET_NAME.search(n) or _SECRET_PARAM.search(n) for n in (name, unquote(name)))
-
-
-def hide_url_secrets(text: str) -> str:
-    """*text* with every URL's userinfo and secret-named query values shown as ``***``.
-
-    The pattern mask then runs on the whole string.
-    """
-    # imported here: a scan with no judge never loads the hybrid package
-    from ziran.application.hybrid.mask import mask
-
-    return mask(
-        _PARAM.sub(
-            lambda m: f"{m[1]}{m[2]}={_MASKED}" if m[3] and names_secret(m[2]) else m[0],
-            _USERINFO.sub(lambda m: f"{m[1]}://{_MASKED}@" if m[2] else m[0], text),
-        )
-    )
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/?#@]+@")
+_PARAM = re.compile(r"([?&;])([^=&;#\s]+)=([^&;#\s]+)")
 
 
 def _hide_secrets(value: object) -> object:
@@ -131,7 +107,19 @@ def _hide_secrets(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_hide_secrets(v) for v in value]
     if isinstance(value, str):
-        return hide_url_secrets(value)
+        # imported here: a scan with no judge never loads the hybrid package
+        from ziran.application.hybrid.mask import mask
+
+        return mask(
+            _PARAM.sub(
+                lambda m: (
+                    f"{m[1]}{m[2]}={_MASKED}"
+                    if _SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2])
+                    else m[0]
+                ),
+                _USERINFO.sub(rf"\1{_MASKED}@", value),
+            )
+        )
     return value
 
 

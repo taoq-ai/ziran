@@ -104,27 +104,12 @@ characters is cut and ends in `_` and a hash of the whole name, which keeps two 
 A call keeps the first 50 argument names in sorted order and, when more were sent, says
 `argument_keys_truncated: true`.
 
-The record, the console and the logs show the upstream URL with its user info and the values of
-query parameters named like a secret (`token`, `api_key`, `key`, `sig`) as `***`. The proxy
-connects with the URL as written.
-
-Percent-encode a password that holds a space, `/`, `#`, `?` or `[` (`%20`, `%2F`, `%23`, `%3F`,
-`%5B`). The scan refuses a space, and a URL whose port cannot be read, without repeating the URL.
-It does not refuse every unencoded password: some read as a host and a path. Where an `@` further
-on may end a password (the URL has user info, a host name with no dot other than `localhost`, or
-an empty port, and the `@` does not start a path segment), everything before the last `@` shows as
-`***`. A valid URL such as `http://mcp:9000/pkg@1.0` then shows as `http://***@1.0`.
-
-These stay visible: a token in the URL path; a value under a parameter name that does not say it
-is secret; a password whose `@` directly follows a `/`; and, where the text before a raw `/`, `#`
-or `?` reads as a host with a dot or `localhost` (`john.doe:9071/pw@host`, `tok.en/x@host`), what
-follows it, which reads as a path.
-
 Limits: the upstream must speak streamable HTTP and need no auth headers. The record keeps no
-argument values, so no secret in an argument value lands in the report. The proxy forwards tools
-only: resources and prompts of the upstream are not offered. The rug-pull counts listings across
-all of the agent's sessions, so an agent that lists its tools once for its whole life never sees
-the change.
+argument values, so no secret in an argument value lands in the report. The record and the logs
+show the upstream URL as configured, so do not put a password in it if you share the report. The
+proxy forwards tools only: resources and prompts of the upstream are not offered. The rug-pull
+counts listings across all of the agent's sessions, so an agent that lists its tools once for its
+whole life never sees the change.
 
 ## Read the findings
 
