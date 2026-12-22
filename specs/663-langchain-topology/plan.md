@@ -1,7 +1,6 @@
 # Implementation plan for feat/663-langchain-topology
 
-Python 3.11+, the `langchain` extra, in-memory discovery. The branch is stacked on
-`feat/663-langgraph-topology`.
+Python 3.11+, the `langchain` extra, in-memory discovery.
 
 - `langchain_topology.py` walks runnables by identity with an explicit stack. It numbers the
   executors and compiled graphs it meets and records which owner hands off to which.
