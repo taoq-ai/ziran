@@ -14,6 +14,7 @@ Requires the ``langchain`` extra (LangGraph rides with it)::
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 from uuid import uuid4
 
 from ziran.domain.entities.guard import Guard, GuardScope
@@ -26,16 +27,17 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.adapters.langchain_tools import (
     injected_guards,
-    stored,
     tool_record,
     tool_to_capability,
 )
+from ziran.infrastructure.adapters.langchain_intercept import InterceptsLangChainTools
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
 
@@ -48,11 +50,31 @@ except ImportError as e:
         "LangGraph is required for LangGraphAdapter. Install it with: uv sync --extra langchain"
     ) from e
 
+try:
+    from langgraph.pregel._write import ChannelWrite, ChannelWriteEntry
+except ImportError as e:  # ponytail: no public API lists a node's literal channel writes
+    raise ImportError(
+        "This LangGraph release moved langgraph.pregel._write, which LangGraphAdapter reads to "
+        "find literal channel writes; use a supported release (langgraph>=1.0,<2)"
+    ) from e
+
 logger = get_logger(__name__)
 
 FRAMEWORK = "langgraph"
 NODE_ID_PREFIX = "langgraph:"  # AgentNode.id = NODE_ID_PREFIX + graph node name
 _START, _END = "__start__", "__end__"
+FAILURE_INPUT = "failure_input"  # branch label of an error-handler edge
+_Path = tuple[str, ...]
+
+
+def _nested(head: str, path: _Path, name: str, taken: set[str]) -> str:
+    """The id of *name* under the mount *path*: each part percent-encoded (so a part holds no
+    ``|``, ``~`` or glob character) and joined by ``|``. A root id is never rewritten; a nested
+    id that equals one gets ``~`` appended."""
+    out = head + "|".join(quote(p, safe="").replace("~", "%7E") for p in (*path, name))
+    while out in taken:
+        out += "~"
+    return out
 
 
 class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
@@ -77,7 +99,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
         stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
-        subgraphs = (g for _, g in Pregel.get_subgraphs(self.graph, recurse=True))
+        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
         graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
         self._wrap_tools(
             (
@@ -137,20 +159,83 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def _tool_nodes(self) -> list[tuple[str, Any]]:
         """``(name, ToolNode)`` for every graph node whose runnable is a ``ToolNode``."""
         return [
-            (name, bound)
-            for name, node in stored(self.graph, "nodes").items()
-            if isinstance(bound := stored(node, "bound"), ToolNode)
+            (name, node.bound)
+            for name, node in self.graph.nodes.items()
+            if isinstance(node.bound, ToolNode)
+        ]
+
+    def _mounts(self) -> list[tuple[_Path, Pregel[Any, Any, Any, Any]]]:
+        """The graph and every graph mounted under it, each with its mount path. A graph that
+        mounts one of its own ancestors is not entered again."""
+        found: list[tuple[_Path, Pregel[Any, Any, Any, Any]]] = []
+
+        def walk(graph: Pregel[Any, Any, Any, Any], path: _Path, ancestors: frozenset[int]) -> None:
+            found.append((path, graph))
+            for name, sub in graph.get_subgraphs():
+                if isinstance(sub, Pregel) and id(sub) not in ancestors:
+                    walk(sub, (*path, name), ancestors | {id(sub)})
+
+        walk(self.graph, (), frozenset({id(self.graph)}))
+        return found
+
+    def _node_ids(self) -> Callable[[_Path, str], str]:
+        """``(mount path, node name) -> agent id``: ``langgraph:<name>`` at the root, unchanged."""
+        taken = {NODE_ID_PREFIX + n for n in self.graph.nodes}
+
+        def ident(path: _Path, name: str) -> str:
+            if not path:
+                return NODE_ID_PREFIX + name
+            return _nested(NODE_ID_PREFIX, path, name, taken)
+
+        return ident
+
+    def _mounted_tools(
+        self, mounts: list[tuple[_Path, Pregel[Any, Any, Any, Any]]] | None = None
+    ) -> list[tuple[_Path, str, Any, dict[str, str]]]:
+        """``(mount path, node name, ToolNode, {tool name: tool id})`` for every ``ToolNode``.
+
+        A root tool is ``tool_<name>``, as is a nested tool no other mount path holds. A nested
+        tool whose name is held at several paths is told apart by its path (``tool_a|<name>``)."""
+        nodes = [
+            (path, name, node.bound)
+            for path, graph in mounts or self._mounts()
+            for name, node in graph.nodes.items()
+            if isinstance(node.bound, ToolNode)
+        ]
+        holders: dict[str, set[_Path]] = {}
+        for path, _, tool_node in nodes:
+            for tool in tool_node.tools_by_name:
+                holders.setdefault(tool, set()).add(path)
+        plain = {f"tool_{t}" for t, paths in holders.items() if () in paths or len(paths) == 1}
+        return [
+            (
+                path,
+                name,
+                tool_node,
+                {
+                    t: f"tool_{t}"
+                    if not path or len(holders[t]) == 1
+                    else _nested("tool_", path, t, plain)
+                    for t in tool_node.tools_by_name
+                },
+            )
+            for path, name, tool_node in nodes
         ]
 
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every ``ToolNode`` (deduplicated by id)."""
         capabilities: dict[str, AgentCapability] = {}
         records: dict[str, ToolRecord] = {}
-        for _, tool_node in self._tool_nodes():
-            for tool in stored(tool_node, "_tools_by_name").values():
+        ident = self._node_ids()
+        owned: dict[str, dict[str, ToolRecord]] = {}
+        for path, name, tool_node, ids in self._mounted_tools():
+            # the root tools share one record per name; a nested ToolNode's are its own
+            own = records if not path else owned.setdefault(ident(path, name), {})
+            for tool_name, tool in tool_node.tools_by_name.items():
                 cap = tool_to_capability(tool)
+                own.setdefault(tool_name, tool_record(tool, cap))
+                cap = cap.model_copy(update={"id": ids[tool_name]})
                 capabilities.setdefault(cap.id, cap)
-                records.setdefault(cap.name, tool_record(tool, cap))
 
         result = list(capabilities.values())
         logger.info(
@@ -158,91 +243,144 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             tool_count=len(result),
             dangerous_count=sum(1 for c in result if c.dangerous),
         )
-        self.tool_inventories = (
-            ToolInventory.from_records("langgraph", records, "complete", "ToolNode definitions"),
+        self.tool_inventories = tuple(
+            ToolInventory.from_records(agent, recs, "complete", "ToolNode definitions")
+            for agent, recs in [("langgraph", records), *owned.items()]
         )
         return result
 
     def discover_guards(self) -> list[Guard]:
         """Static interrupt points declared on compiled Pregel graphs."""
+        found = self._mounted_tools()
+        ident = self._node_ids()
+        # A guard on a nested tool names its ToolNode as the agent: the flow view then applies it
+        # to that owner only, whatever other tool id the pattern would also match.
         facts: list[Guard] = [
-            g
-            for _, tool_node in self._tool_nodes()
-            for tool in stored(tool_node, "_tools_by_name").values()
+            g.model_copy(update={"tool": ids[name], "agent": ident(path, node) if path else None})
+            for path, node, tool_node, ids in found
+            for name, tool in tool_node.tools_by_name.items()
             for g in injected_guards(tool, source="langgraph")
         ]
-        subgraphs = (g for _, g in Pregel.get_subgraphs(self.graph, recurse=True))
-        graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
-        for graph in graphs:
-            facts.extend(interrupt_guards(graph))
+        mounted = {(path, name): ids for path, name, _, ids in found}
+        for path, graph in self._mounts():
+            for when, nodes in (
+                ("before", graph.interrupt_before_nodes),
+                ("after", graph.interrupt_after_nodes),
+            ):
+                for name in graph.nodes if nodes == "*" else nodes or ():
+                    if name in {_START, _END}:
+                        continue
+                    targets = (
+                        list(mounted[path, name].values())
+                        if (path, name) in mounted
+                        else [ident(path, name)]
+                    )
+                    facts.extend(
+                        Guard(
+                            kind="human_approval",
+                            source="langgraph",
+                            tool=target,
+                            agent=ident(path, name) if path and (path, name) in mounted else None,
+                            rule=f"interrupt_{when}: {name}",
+                            # the node has already run when an interrupt_after pauses
+                            scope=GuardScope(selector="after_call" if when == "after" else None),
+                        )
+                        for target in targets
+                    )
         return facts
 
     async def discover_structure(self) -> MultiAgentTopology:
         """The graph's nodes, edges and shared state channels as a topology.
 
-        State channels are coarse: every ``ToolNode`` reads its inputs from and writes its
-        results to its messages key, so tools sharing a key may pass data to each other
-        ("possible via shared state"). Per-key read/write sets of other nodes are not used.
-        """
-        node_ids = {
-            name: NODE_ID_PREFIX + name for name in stored(self.graph, "nodes") if name != _START
-        }
-        tool_ids = {
-            name: sorted(f"tool_{t}" for t in stored(tool_node, "_tools_by_name"))
-            for name, tool_node in self._tool_nodes()
-        }
-        return self.describe(node_ids, tool_ids)[0]
+        A graph mounted as a node stays one node, with the edges it has. Its internals are added
+        beside it under the mount path (``worker|tools``): the mount node routes to the child's
+        entries and each child exit routes to the mount's successors. A node's error handler is a
+        conditional ``failure_input`` edge, and a concrete write to a channel another node reads
+        without being triggered by it is a ``channel:<name>`` partial edge.
 
-    def describe(
-        self, node_ids: dict[str, str], tool_ids: dict[str, list[str]]
-    ) -> tuple[MultiAgentTopology, list[str]]:
-        """Project the graph onto the supplied owner IDs and retain its output nodes."""
-        all_edges = Pregel.get_graph(self.graph).edges
-        edges = [e for e in all_edges if e.source != _START and e.target != _END]
-        entry_names = {e.target for e in all_edges if e.source == _START}
-        exits = [node_ids[e.source] for e in all_edges if e.target == _END and e.source in node_ids]
-        routers = {e.source for e in edges if e.conditional}
+        State channels are coarse: every ``ToolNode`` reads its inputs from and writes its
+        results to its messages key, so tools of one graph sharing a key may pass data to each
+        other ("possible via shared state"). Per-key read/write sets of other nodes are not used.
+        """
+        mounts = self._mounts()
+        mounted = self._mounted_tools(mounts)
+        tool_ids = {(path, name): ids for path, name, _, ids in mounted}
+        drawn = {path: graph.get_graph().edges for path, graph in mounts}
+
+        ident = self._node_ids()
+        root_keys = {getattr(n, "_messages_key", "messages") for p, _, n, _ in mounted if not p}
+
+        # a mounted graph's exits, deepest mounts first so a nested mount resolves through
+        exits: dict[_Path, list[str]] = {}
+        for path, _ in reversed(mounts):
+            exits[path] = [
+                x
+                for e in drawn[path]
+                if e.target == _END and e.source != _START
+                for x in exits.get((*path, e.source), [ident(path, e.source)])
+            ]
+
         agents: list[AgentNode] = []
-        for name, node in stored(self.graph, "nodes").items():
-            if name == _START:
-                continue
-            if name in tool_ids:
-                role = "tool_node"
-            elif isinstance(stored(node, "bound"), Pregel):
-                role = "subgraph"
-            elif name in routers:
-                role = "router"
-            else:
-                role = "worker"
-            agents.append(
-                AgentNode(
-                    id=node_ids[name],
-                    name=name,
-                    role=role,
-                    framework=FRAMEWORK,
-                    capabilities=tool_ids.get(name, []),
-                    is_entry_point=name in entry_names,
+        edges: list[AgentEdge] = []
+        for path, graph in mounts:
+            pairs = [e for e in drawn[path] if e.source != _START and e.target != _END]
+            entry_names = {e.target for e in drawn[path] if e.source == _START}
+            routers = {e.source for e in pairs if e.conditional}
+            for name, node in graph.nodes.items():
+                if name == _START:
+                    continue
+                if (path, name) in tool_ids:
+                    role = "tool_node"
+                elif isinstance(node.bound, Pregel):
+                    role = "subgraph"
+                elif name in routers:
+                    role = "router"
+                else:
+                    role = "worker"
+                agents.append(
+                    AgentNode(
+                        id=ident(path, name),
+                        name=ident(path, name).removeprefix(NODE_ID_PREFIX),
+                        role=role,
+                        framework=FRAMEWORK,
+                        capabilities=sorted(tool_ids.get((path, name), {}).values()),
+                        is_entry_point=not path and name in entry_names,
+                    )
                 )
+            edges.extend(
+                self._edge(ident(path, e.source), ident(path, e.target), e.conditional, e.data)
+                for e in pairs
             )
+            for name in graph.nodes:
+                child = (*path, name)
+                if child not in exits:
+                    continue
+                edges.extend(
+                    self._edge(ident(path, name), ident(child, e.target), e.conditional, e.data)
+                    for e in drawn[child]
+                    if e.source == _START and e.target != _END
+                )
+                edges.extend(
+                    self._edge(x, ident(path, e.target), e.conditional, e.data)
+                    for e in pairs
+                    if e.source == name
+                    for x in exits[child]
+                )
+        seen = {(e.source_id, e.target_id) for e in edges}
+        for path, graph in mounts:
+            edges.extend(self._failure_and_reader_edges(path, graph, exits, seen, ident))
 
         channel_tools: dict[str, set[str]] = {}
-        for name, tool_node in self._tool_nodes():
+        for path, _, tool_node, ids in mounted:
             # ponytail: private attribute behind ToolNode(messages_key=...); "messages" default.
-            key = stored(tool_node, "_messages_key", "messages")
-            channel_tools.setdefault(key, set()).update(tool_ids[name])
+            key = getattr(tool_node, "_messages_key", "messages")
+            if path:
+                key = _nested("", path, key, root_keys)
+            channel_tools.setdefault(key, set()).update(ids.values())
 
-        topology = MultiAgentTopology(
+        return MultiAgentTopology(
             agents=agents,
-            edges=[
-                AgentEdge(
-                    source_id=node_ids[e.source],
-                    target_id=node_ids[e.target],
-                    delegation=DelegationPattern.FULL_CONTEXT,
-                    conditional=e.conditional,
-                    branch_label=None if e.data is None else str(e.data),
-                )
-                for e in edges
-            ],
+            edges=edges,
             state_channels=[
                 StateChannel(name=key, writers=sorted(ids), readers=sorted(ids))
                 for key, ids in sorted(channel_tools.items())
@@ -251,7 +389,75 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
             metadata={"framework": FRAMEWORK},
         )
 
-        return topology, exits
+    @staticmethod
+    def _edge(
+        source: str,
+        target: str,
+        conditional: bool = False,
+        label: Any = None,
+        delegation: DelegationPattern = DelegationPattern.FULL_CONTEXT,
+        data_shared: list[str] | None = None,
+    ) -> AgentEdge:
+        return AgentEdge(
+            source_id=source,
+            target_id=target,
+            delegation=delegation,
+            conditional=conditional,
+            branch_label=None if label is None else str(label),
+            data_shared=data_shared or [],
+        )
+
+    def _failure_and_reader_edges(
+        self,
+        path: _Path,
+        graph: Pregel[Any, Any, Any, Any],
+        exits: dict[_Path, list[str]],
+        seen: set[tuple[str, str]],
+        node_id: Callable[[_Path, str], str],
+    ) -> list[AgentEdge]:
+        """Edges the drawn graph lacks: a node to its error handler (the handler gets the failed
+        input, no success output and no way back), and a node with a concrete write to a channel
+        to the nodes that read it without being triggered by it. A mounted writer writes through
+        its child's exits. A pair already in *seen* is not added again."""
+
+        def ident(name: str) -> str:
+            return node_id(path, name)
+
+        new: list[AgentEdge] = []
+
+        def add(edge: AgentEdge) -> None:
+            if (edge.source_id, edge.target_id) not in seen:
+                seen.add((edge.source_id, edge.target_id))
+                new.append(edge)
+
+        for failing, handler in (getattr(graph, "node_error_handler_map", None) or {}).items():
+            add(self._edge(ident(failing), ident(handler), True, FAILURE_INPUT))
+
+        writers: dict[str, list[str]] = {}
+        for name, node in graph.nodes.items():
+            for runnable in node.writers:
+                for entry in runnable.writes if isinstance(runnable, ChannelWrite) else ():
+                    if isinstance(entry, ChannelWriteEntry):
+                        writers.setdefault(entry.channel, []).append(name)
+        for name, node in graph.nodes.items():
+            reads = [node.channels] if isinstance(node.channels, str) else list(node.channels)
+            for channel in dict.fromkeys(reads):
+                if channel in node.triggers:
+                    continue
+                for writer in writers.get(channel, ()):
+                    if writer == name:
+                        continue
+                    for source in exits.get((*path, writer), [ident(writer)]):
+                        add(
+                            self._edge(
+                                source,
+                                ident(name),
+                                label=f"channel:{channel}",
+                                delegation=DelegationPattern.PARTIAL_CONTEXT,
+                                data_shared=[channel],
+                            )
+                        )
+        return new
 
     def get_state(self) -> AgentState:
         """Conversation history; the session id is the graph's checkpointer thread id."""
@@ -276,42 +482,3 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self._observed_tool_calls.append(
             {"tool": tool_name, "input": inputs, "output": str(outputs)}
         )
-
-
-def interrupt_guards(
-    graph: Any,
-    node_ids: dict[str, str] | None = None,
-    tool_ids: dict[str, list[str]] | None = None,
-) -> list[Guard]:
-    """Bind each interrupt to the exact node or its declared tools."""
-    facts: list[Guard] = []
-    nodes = stored(graph, "nodes")
-    for when, names in (
-        ("before", stored(graph, "interrupt_before_nodes")),
-        ("after", stored(graph, "interrupt_after_nodes")),
-    ):
-        for name in nodes if names == "*" else names or ():
-            if name in {_START, _END}:
-                continue
-            owner = node_ids[name] if node_ids is not None else None
-            if tool_ids is not None and owner is not None:
-                targets = tool_ids.get(name, [owner])
-            else:
-                node = stored(nodes[name], "bound")
-                targets = (
-                    [f"tool_{tool}" for tool in stored(node, "_tools_by_name")]
-                    if isinstance(node, ToolNode)
-                    else [NODE_ID_PREFIX + name]
-                )
-            facts.extend(
-                Guard(
-                    kind="human_approval",
-                    source="langgraph",
-                    agent=owner,
-                    tool=target,
-                    rule=f"interrupt_{when}: {name}",
-                    scope=GuardScope(selector="after_call" if when == "after" else None),
-                )
-                for target in targets
-            )
-    return facts
