@@ -2161,7 +2161,8 @@ def _load_exploit_prior(path: Path | None) -> PriorArtifact | None:
     """The ``--exploit-prior`` artifact; a usage error names the file and the field."""
     if path is None:
         return None
-    from ziran.application.agent_scanner.exploit_prior import PriorArtifactError, load_prior
+    from ziran.application.agent_scanner.exploit_prior import load_prior
+    from ziran.application.agent_scanner.prior_file import PriorArtifactError
 
     try:
         return load_prior(path)

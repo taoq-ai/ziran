@@ -118,8 +118,6 @@ class AttackExecutor:
         self.control_replay = control_replay
         self._receiver = receiver
 
-    # -- public API --------------------------------------------------------
-
     @property
     def a2a_wire(self) -> A2AWire | None:
         """The target's A2A probe wire (spec 118), or None when it does not speak A2A."""

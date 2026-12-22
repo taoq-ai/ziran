@@ -282,7 +282,6 @@ class PhaseExecutor:
                     )
                     result = await runner.run(attack)
 
-                # Tag result with the phase for reporting
                 result.evidence.setdefault("phase", phase.value)
                 if (generator := generator_of(attack)) is not None:  # spec 205
                     result.evidence["generated_by"] = generator

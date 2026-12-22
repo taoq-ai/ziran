@@ -20,6 +20,7 @@ from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackPrompt, AttackVector, Severity
 from ziran.domain.entities.attack_profile import AttackerProfile
 from ziran.domain.entities.extension import GENERATED_TAG, Extension, ExtensionPoint
+from ziran.domain.entities.phase import WARNINGS_METADATA_KEY
 from ziran.domain.ports.prior_source import PriorSource
 from ziran.domain.ports.receiver import Receiver
 from ziran.domain.ports.vector_generator import VectorGenerator
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.phase import CampaignResult
 
 logger = get_logger(__name__)
 
@@ -119,7 +121,8 @@ def register_extension(
         )
     elif point == "prior":
         # imported here: the agent_scanner package imports this module
-        from ziran.application.agent_scanner.exploit_prior import PriorArtifactError, read_prior
+        from ziran.application.agent_scanner.exploit_prior import read_prior
+        from ziran.application.agent_scanner.prior_file import PriorArtifactError
 
         try:
             config["exploit_prior"] = read_prior(implementation, extension.name)
@@ -192,7 +195,6 @@ async def with_generated(
     extension: Extension | None = config.get("extensions", {}).get("generator")
     if extension is None:
         return library
-    library = library.replacing(extension.supplied, [])  # an earlier campaign of this scanner
     extension.supplied = []
     given = [c.model_copy(deep=True) for c in capabilities]  # its edits stay its own
     generate = extension.implementation.generate
@@ -219,7 +221,7 @@ async def with_generated(
         accepted[vector.id] = vector
     extension.supplied = list(accepted)
     logger.info("vectors_generated", generator=extension.label, accepted=len(accepted))
-    return library.replacing((), list(accepted.values()))
+    return library.plus(accepted)
 
 
 def _case(raw: Any, label: str) -> AttackVector:
@@ -275,16 +277,18 @@ def _uses(ext: Extension, results: Sequence[AttackResult], prior: bool) -> int:
     return int(prior)
 
 
-def extension_report(
-    extensions: Mapping[ExtensionPoint, Extension], results: Sequence[AttackResult], prior: bool
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The ``metadata.extensions`` rows, and a warning for each extension that failed.
+def record_extensions(
+    result: CampaignResult, config: Mapping[str, Any], attacks: Sequence[AttackResult]
+) -> None:
+    """Put the scan's extensions in *result*: a ``metadata.extensions`` row each, and a warning for
+    one that failed. Nothing is added when the scan selected none.
 
-    Use is counted on *results*, so a resumed scan counts what ran before the interruption.
+    Use is counted on *attacks*, so a resumed scan counts what ran before the interruption.
     """
+    extensions: Mapping[ExtensionPoint, Extension] = config.get("extensions", {})
     rows, warnings = [], []
     for point, ext in extensions.items():
-        used = _uses(ext, results, prior)
+        used = _uses(ext, attacks, "exploit_prior" in result.metadata)
         detail = ext.detail
         if detail is None and used < len(ext.supplied):
             detail = f"{used} of {len(ext.supplied)} cases have a result"
@@ -306,4 +310,8 @@ def extension_report(
                 "detail": detail,
             }
         )
-    return rows, warnings
+    if rows:
+        result.metadata["extensions"] = rows
+    if warnings:
+        others = result.metadata.get(WARNINGS_METADATA_KEY, [])
+        result.metadata[WARNINGS_METADATA_KEY] = [*warnings, *others]

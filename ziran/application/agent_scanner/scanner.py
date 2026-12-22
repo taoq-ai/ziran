@@ -55,7 +55,7 @@ from ziran.application.agent_scanner.structure_import import (
 )
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.application.extensions import with_generated
+from ziran.application.extensions import record_extensions, with_generated
 from ziran.application.knowledge_graph.graph import (
     AttackKnowledgeGraph,
     EdgeType,
@@ -309,11 +309,10 @@ class AgentScanner:
         )
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
-        self.attack_library = await with_generated(self.config, capabilities, self.attack_library)
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
         phase_executor = PhaseExecutor(
             attack_executor,
-            self.attack_library,
+            await with_generated(self.config, capabilities, self.attack_library),
             self.graph,
             emitter=emitter,
             attack_timeout=self._attack_timeout,
@@ -447,6 +446,7 @@ class AgentScanner:
                 trust_score=round(result.trust_score, 2),
             )
 
+            # Force a checkpoint save at the phase boundary.
             if _checkpointer is not None:
                 _checkpointer.write()
 
@@ -487,8 +487,8 @@ class AgentScanner:
             steering=steering,
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
-            extensions=self.config.get("extensions"),
         )
+        record_extensions(campaign_result, self.config, self._attack_results)
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]
 

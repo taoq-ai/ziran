@@ -10,7 +10,7 @@ Tests come first and are run red before the change they cover.
 ## Phase 2: User Stories 1 and 2, per point
 
 - [x] T003 Attacker: scan test, hostile stubs, reply check in `ExtensionAttacker` (FR-006)
-- [x] T004 Generator: scan test, hostile stubs, `with_generated`, library copy, planner skip (FR-005)
+- [x] T004 Generator: scan test, hostile stubs, `with_generated`, library copy, after the chain plan (FR-005)
 - [x] T005 Receiver: scan test, hostile stubs, `LocalReceiver`, canary match both ways (FR-007)
 - [x] T006 Prior: scan test, hostile stubs, `FilePriorSource`, `read_prior` (FR-008)
 - [x] T007 `--extension` on `ziran scan`; `--incremental` off; dry run calls nothing (FR-003, FR-011)

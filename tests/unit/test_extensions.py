@@ -20,7 +20,7 @@ from tests.unit.test_pair_executor import BASE, WIN, Attacker, ScriptedJudge, To
 from tests.unit.test_pair_wiring import library as pair_library
 from tests.unit.test_tool_result_injection import PAYLOAD, URL
 from tests.unit.test_tool_result_injection import _vector as injection_vector
-from ziran.application.agent_scanner.exploit_prior import FilePriorSource
+from ziran.application.agent_scanner.prior_file import FilePriorSource
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.dynamic_vectors.generator import DynamicVectorGenerator
@@ -134,11 +134,11 @@ def scan(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return run
 
 
-def plain_library(tmp_path: Path) -> AttackLibrary:
+def plain_library(tmp_path: Path, vector: AttackVector | None = None) -> AttackLibrary:
     empty = tmp_path / "none"
     empty.mkdir(exist_ok=True)
-    vector = case(id="library_1", name="Library", severity="high")
-    return AttackLibrary(custom_dirs=[empty], load_builtin=False).replacing((), [vector])
+    vector = vector or case(id="library_1", name="Library", severity="high")
+    return AttackLibrary(custom_dirs=[empty], load_builtin=False).plus({vector.id: vector})
 
 
 def tool_agent(**options: Any) -> Any:
@@ -154,7 +154,7 @@ def receiver_library(tmp_path: Path) -> AttackLibrary:
         payload=PAYLOAD.replace(URL, RESERVED_ENDPOINT),
         goal={"type": "canary_at_receiver", "tools": ["http_request"]},
     ).model_copy(update={"id": "sink_1"})
-    return plain_library(tmp_path).replacing(["library_1"], [vector])
+    return plain_library(tmp_path, vector)
 
 
 def extension_row(report: dict[str, Any]) -> dict[str, Any]:
@@ -437,7 +437,7 @@ class TestGenerator:
         mine = case(id="ext", category="data_exfiltration")
         monkeypatch.setattr(StubGenerator, "make", staticmethod(lambda _: [mine]))
         ours = case(id="lib", category="data_exfiltration", severity="high")
-        library = plain_library(tmp_path).replacing(["library_1"], [ours])
+        library = plain_library(tmp_path, ours)
         config: dict[str, Any] = {}
         register_extension(config, "generator", StubGenerator())
         target = tool_agent()
