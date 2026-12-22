@@ -507,3 +507,72 @@ def test_projection_keeps_structure_and_bounds():
         "type": "integer",
         "x-ziran-fixed": True,
     }
+
+
+def test_a_union_inside_a_union_stops_at_the_walk_budget():
+    choices = [{"type": "integer", "minLength": i} for i in range(60)]
+    raw = {**obj(to={"anyOf": choices}), "oneOf": [obj(to={}) for _ in range(60)]}
+    assert "*" in ins(ToolRecord(**HOST, input_schema=raw))
+
+
+def test_untouched_fields_are_walked_once(monkeypatch):
+    from ziran.application.knowledge_graph import flow_ports
+
+    raw = S
+    for level in range(3):
+        raw = {**obj(**{f"f{level}": raw}), "anyOf": [{"required": [str(i)]} for i in range(40)]}
+    calls = []
+    real = flow_ports.intersect
+    monkeypatch.setattr(flow_ports, "intersect", lambda a, b: calls.append(1) or real(a, b))
+    assert set(ins(ToolRecord(**HOST, input_schema=raw))) == {"/f2/f1/f0"}
+    assert len(calls) == 3 * 40
+
+
+def test_fields_below_the_depth_limit_leave_a_remainder():
+    raw = obj(e=S)
+    for name in "dcba":
+        raw = obj(**{name: raw})
+    assert set(ins(ToolRecord(**HOST, input_schema=raw))) == {"*"}
+
+
+@pytest.mark.parametrize(
+    ("field", "facts"),
+    [
+        ({"type": "string", "format": "email"}, S),
+        ({"type": "secret", "format": ["uuid"]}, {}),
+        ({"type": ["secret", "null"]}, {}),
+        ({"type": []}, {}),
+        ({"pattern": f"^{4094 * 'a'}$"}, {"x-ziran-bounded": True}),
+        ({"pattern": f"^{4095 * 'a'}$"}, {}),
+        ({"additionalProperties": {"const": "secret"}}, {}),
+        ({"required": ["a", 1]}, {"required": ["a"]}),
+        ({"allOf": [{"type": ["string", "null"]}, S]}, S),
+        ({"allOf": [{"type": "number"}, {"type": "integer"}]}, {"type": "integer"}),
+        ({"allOf": [{"anyOf": [S]}, {"anyOf": [S]}]}, {"anyOf": [S], "x-ziran-unknown": True}),
+    ],
+)
+def test_projection_of_one_field(field, facts):
+    assert project_schema(obj(to=field)) == obj(to=facts)
+
+
+def test_projection_keeps_the_fields_beside_a_cycle_and_stops_at_its_depth():
+    node = obj(to=S)
+    node["properties"]["next"] = node
+    assert project_schema(node) == obj(to=S, next={"x-ziran-unknown": True})
+    deep = S
+    for _ in range(31):
+        deep = {"items": deep}
+    assert "x-ziran-unknown" not in project_schema(deep)
+    assert project_schema({"items": deep}) == {"x-ziran-unknown": True}
+
+
+def test_a_format_on_the_whole_object_bounds_no_argument():
+    record = ToolRecord(**HOST, input_schema={**obj(to=S), "format": "date"})
+    assert ins(record) == {"/to": ("yes", "text", "schema")}
+
+
+def test_a_reference_is_read_up_to_its_length_limit():
+    for length, fact in ((4088, {"x-ziran-fixed": True}), (4089, {"x-ziran-unknown": True})):
+        name = "n" * length  # "#/$defs/" is 8 characters
+        raw = {**obj(to={"$ref": f"#/$defs/{name}"}), "$defs": {name: {"const": 1}}}
+        assert project_schema(raw) == obj(to=fact)

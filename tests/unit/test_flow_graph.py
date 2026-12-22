@@ -602,12 +602,14 @@ def test_unrelated_guard_does_not_duplicate_a_shared_shell():
         ]
 
     [before] = shells()
-    graph.add_guards([Guard(tool="other", kind="human_approval", agent="a", source="adapter")])
-    assert shells() == [before]
+    for tool, agent in (("other", "a"), ("Bash", "elsewhere")):
+        graph.add_guards([Guard(tool=tool, kind="ask", agent=agent, source="adapter")])
+        assert shells() == [before]
     graph.add_guards(
         [Guard(tool="Bash", kind="fixed_argument", port="command", agent="a", source="adapter")]
     )
     by_scope = {row.evidence["scope"]: row for row in shells()}
+    assert set(by_scope) == {"a|a", "b|b"}
     assert by_scope["a|a"].tier == "possible" and by_scope["b|b"].tier == "evidenced"
     assert not by_scope["b|b"].evidence.get("guards")
 
@@ -716,3 +718,59 @@ def test_a_code_tools_support_carries_its_owners_guard():
     assert {c.evidence["facts"][1]["supported_by"] for c in rows.values()} == {support}
     assert [g["tool"] for g in rows["a|a"].evidence["guards"]] == [support]
     assert not rows["b|b"].evidence.get("guards")
+
+
+@pytest.mark.parametrize("order", [[SEND, "http_request"], ["http_request", SEND]])
+def test_a_trifecta_cover_moves_only_for_the_guarded_owner(order):
+    graph = agents({"a": ["read_inbox", *order], "b": ["read_inbox", *order]})
+
+    def covers():
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+        rows = [c for c in found.evidenced + found.possible if c.chain_type == "trifecta"]
+        return {c.evidence["agent"]: (c.tier, c.tools) for c in rows}
+
+    first = ("evidenced", ["read_inbox", order[0]])
+    assert covers() == {"a": first, "b": first}
+    graph.add_guards([fixed("b", order[0])])
+    port = {"to": "to", "url": "url"}
+    assert covers()["a"] == first
+    graph.add_guards(
+        Guard(kind="fixed_argument", tool=t, port=p, agent="b", source="adapter")
+        for t in order
+        for p in port
+    )
+    # no open egress is left for b: the cover no longer follows the discovery order
+    assert covers() == {"a": first, "b": ("possible", ["http_request", "read_inbox"])}
+
+
+def test_a_code_sink_keeps_the_support_of_its_own_agent(tmp_path):
+    code = "python_repl"
+    rows_file = tmp_path / "rows.yaml"
+    rows_file.write_text(
+        f"patterns:\n  - {{source: {READ}, target: {code}, type: code_exfiltration, risk: high,"
+        " category: custom, description: d}\n"
+    )
+    graph = agents({"a": [READ, code, "WebFetch"], "b": [READ, code]})
+    graph.add_guards([Guard(kind="ask", tool=READ, agent="b", source="adapter")])
+    analyzer = ToolChainAnalyzer(graph, custom_patterns_path=rows_file)
+    found = analyzer.analyze_tiers(include_cycles=False)
+    rows = {
+        c.evidence["scope"]: c.evidence["facts"][1].get("supported_by")
+        for c in found.evidenced + found.possible
+        if c.tools == [READ, code] and "exfil" in c.vulnerability_type
+    }
+    assert rows == {"a|a": "WebFetch", "b|b": None}
+
+
+@pytest.mark.parametrize(("agent", "tier"), [("a", "possible"), ("b", "evidenced")])
+def test_a_typed_row_of_a_skill_reads_its_agents_guard(agent, tier):
+    """A skill has no place in the flow view, so its typed row comes from the agent's tool list."""
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("fetch_notes", cap("fetch_notes", CapabilityType.SKILL))
+    graph.add_capability(SEND, cap(SEND))
+    node = AgentNode(id="a", name="a", capabilities=["fetch_notes", SEND])
+    import_structure(graph, MultiAgentTopology(agents=[node], edges=[]))
+    graph.add_guards([fixed(agent)])
+    found = ToolChainAnalyzer(graph, typed=True).analyze_tiers(include_cycles=False)
+    [row] = [c for c in found.evidenced + found.possible if c.tools == ["fetch_notes", SEND]]
+    assert row.typed and row.tier == tier

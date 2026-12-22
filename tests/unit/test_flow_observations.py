@@ -192,6 +192,22 @@ def test_recipient_drift_invalidates_observed_body(key, change_summary):
     assert row.evidence["observed"]["count"] == 0
 
 
+def test_a_changed_output_schema_of_one_record_ends_the_observation():
+    from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
+
+    g = graph()
+    hop = IN + "%2Fbody"
+    live = cap(SEND, body={"type": "string"})
+    for output, observed in (({"type": "string"}, 1), ({"type": "object"}, 0)):
+        record = ToolRecord.from_capability(live, "adapter", "host")
+        record = record.model_copy(update={"output_schema": output})
+        g.tool_inventories = (ToolInventory.from_records("x", {SEND: record}, "complete", "x"),)
+        g.add_capability(SEND, live)  # rebuild the view
+        if observed:
+            mark_observed(g, hop, provenance="transfer", linked_by="harness")
+        assert (basis(g)[hop] == "observed") == bool(observed)
+
+
 @pytest.mark.parametrize("to", [{"const": "office"}, {"enum": ["office", "press"]}])
 def test_json_round_trip_keeps_schemas_fixed_facts_and_observed_inputs(to):
     import json

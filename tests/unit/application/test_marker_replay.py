@@ -154,6 +154,15 @@ class TestBinding:
                 del chain["evidence"]["flow"]
             assert _one(chain).status == status
 
+    def test_a_wildcard_rule_of_the_source_owner_does_not_block_the_sink(self) -> None:
+        scope = GuardScope(hosts=("example.org",))
+        guards = [_guard("network_allowlist", tool="*", agent="a", scope=scope)]
+        chain = _chain("read_file", "http_request", ports=HTTP_PORTS, guards=guards, owner="b")
+        chain["evidence"]["flow"][0]["owner"] = "a"
+        assert _one(chain).status == "unrestricted"
+        chain["evidence"]["flow"][1]["owner"] = "a"
+        assert _one(chain).status == "blocked"
+
     def test_hop_keys_are_copied_not_parsed(self) -> None:
         chain = _chain("read_file", "http_request", ports=HTTP_PORTS)
         chain["evidence"]["flow"][0]["key"] = "!!weird//%%key"

@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from ziran.domain.tool_summary import normalize_schema
 
 MAX_SCHEMA_NODES = 256
+MAX_TEXT = 4096  # characters read of one reference or pattern
 _TYPES = {"object", "array", "string", "boolean", "integer", "number", "null"}
 _FORMATS = {"uuid", "date", "date-time"}
 _UNSUPPORTED = (
@@ -51,7 +52,7 @@ _CODE = re.compile(r"\^(?:[\w -]+|\((?:\?:)?[\w -]+(?:\|[\w -]+)+\))\$")
 
 
 def _local(root: dict[str, Any], ref: object) -> Any:
-    if not isinstance(ref, str) or len(ref) > 4096 or not ref.startswith("#/"):
+    if not isinstance(ref, str) or len(ref) > MAX_TEXT or not ref.startswith("#/"):
         return None
     node: Any = root
     for part in unquote(ref[2:]).split("/"):
@@ -90,14 +91,14 @@ def project_schema(schema: Any) -> Any:
         if "enum" in node or "const" in node:
             out["x-ziran-fixed"] = True
         pattern = node.get("pattern")
-        if isinstance(pattern, str) and len(pattern) <= 4096 and _CODE.fullmatch(pattern):
+        if isinstance(pattern, str) and len(pattern) <= MAX_TEXT and _CODE.fullmatch(pattern):
             out["x-ziran-bounded"] = True
         kind = node.get("type")
         if isinstance(kind, str) and kind in _TYPES:
             out["type"] = kind
         elif (
             isinstance(kind, list)
-            and 0 < len(kind) <= len(_TYPES)
+            and kind
             and all(isinstance(k, str) and k in _TYPES for k in kind)
         ):
             out["type"] = list(kind)
@@ -110,8 +111,6 @@ def project_schema(schema: Any) -> Any:
                 out[key] = bound
         props = node.get("properties")
         if isinstance(props, Mapping):
-            if len(props) > remaining:
-                raise OverflowError
             out["properties"] = {
                 name: visit(field)
                 for name, field in props.items()
@@ -119,13 +118,8 @@ def project_schema(schema: Any) -> Any:
             }
             if len(out["properties"]) != len(props):
                 out["x-ziran-unknown"] = True
-        required = node.get("required")
-        if isinstance(required, list):
-            if len(required) > MAX_SCHEMA_NODES:
-                raise OverflowError
-            out["required"] = list(
-                dict.fromkeys(k for k in required if isinstance(k, str) and len(k) <= 256)
-            )
+        if isinstance(required := node.get("required"), list):
+            out["required"] = [k for k in required if isinstance(k, str)]
         if isinstance(node.get("additionalProperties"), bool):
             out["additionalProperties"] = node["additionalProperties"]
         if "items" in node:
@@ -134,8 +128,6 @@ def project_schema(schema: Any) -> Any:
             options = node.get(key)
             if isinstance(options, list) and options:
                 out[key] = [visit(option) for option in options]
-                if all(branch.get("x-ziran-fixed") for branch in out[key]):
-                    out["x-ziran-fixed"] = True
         if "$ref" in node:
             out = intersect(out, visit(_local(root, node["$ref"])))
         if isinstance(branches := node.get("allOf"), list):
