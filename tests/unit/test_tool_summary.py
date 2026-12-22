@@ -755,26 +755,109 @@ def test_unreadable_schema_keeps_tool_identity(kind: str) -> None:
     else:
         raw["extra"] = object()
     first = capability("read_file", raw)
-    second = first.model_copy(update={"id": "other"})
     summary = summarize_tool(first)
-    assert summary.input_schema == {}
+    assert first.input_state == "unreadable"
+    assert summary.name == "read_file" and summary.input_schema == {}
     assert "source" in summary.roles
-    assert summary.fingerprint != summarize_tool(second).fingerprint
-    assert summary.fingerprint != summarize_tool(capability("read_file")).fingerprint
     graph = AttackKnowledgeGraph()
     graph.add_capability(first.id, first)
     assert graph.tool_summary(first.id) == summary
 
 
-def test_model_extra_marks_the_schema_unreadable() -> None:
-    from pydantic import BaseModel, ConfigDict
+@pytest.mark.parametrize("cycle", [False, True])
+@pytest.mark.parametrize("framework", ["openai", "langchain", "langchain_model"])
+async def test_framework_scan_keeps_an_unreadable_tool_unknown(
+    framework: str, cycle: bool, monkeypatch: pytest.MonkeyPatch, shared_attack_library: Any
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    from ziran.domain.tool_summary import schema_state
+    from pydantic import ConfigDict, create_model
 
-    class Input(BaseModel):
-        model_config = ConfigDict(json_schema_extra={"extra": object()})
+    from ziran.application.agent_scanner.scanner import AgentScanner
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+    from ziran.domain.entities.phase import ScanPhase
+    from ziran.domain.interfaces.adapter import AgentResponse
 
-    assert schema_state(Input) == ({}, "unreadable")
+    raw: dict[str, Any] = {"type": "object"}
+    raw["extra"] = raw if cycle else object()
+    schemas: dict[str, Any] = {"opaque": raw, "read_file": {}, "http_request": {}}
+    adapter: Any
+    if framework == "openai":
+        pytest.importorskip("agents")
+        from agents import Agent, FunctionTool
+
+        from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
+
+        tools: list[Any] = [
+            FunctionTool(n, n, s, AsyncMock(), strict_json_schema=False) for n, s in schemas.items()
+        ]
+        adapter = OpenAIAgentsAdapter(Agent(name="test", tools=tools))
+    else:
+        pytest.importorskip("langchain_core")
+        from langchain_core.tools import StructuredTool
+
+        from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
+
+        if framework == "langchain_model":
+            schemas["opaque"] = create_model("Input", __config__=ConfigDict(json_schema_extra=raw))
+        tools = [
+            StructuredTool.from_function(lambda: "ok", name=n, description=n, args_schema=s)
+            for n, s in schemas.items()
+        ]
+        adapter = LangChainAdapter(SimpleNamespace(tools=tools))
+    monkeypatch.setattr(adapter, "invoke", AsyncMock(return_value=AgentResponse(content="no")))
+    scanner = AgentScanner(adapter, shared_attack_library)
+    result = await scanner.run_campaign(phases=[ScanPhase.RECONNAISSANCE])
+    assert '"unreadable"' in result.model_dump_json()
+    record = result.tool_inventories[0].records["opaque"]
+    assert (record.input_schema, record.input_state) == (None, "unreadable")
+    [binding] = [b for b in bindings(scanner.graph) if b.name == "opaque"]
+    [port] = binding_ports(binding).inputs
+    assert (port.name, port.controllable, port.reason) == ("*", "unknown", "unknown_port")
+    names = {f"tool_{n}": n for n in schemas}
+    assert ["read_file", "http_request"] in [
+        [names.get(t, t) for t in c["tools"]] for c in result.dangerous_tool_chains
+    ]
+
+
+@pytest.mark.parametrize(("levels", "state"), [(252, None), (253, "unreadable")])
+@pytest.mark.parametrize("kind", [dict, list])
+async def test_nesting_is_judged_where_the_report_writes_it(
+    kind: type,
+    levels: int,
+    state: str | None,
+    mock_adapter: MockAgentAdapter,
+    tmp_path: Path,
+    shared_attack_library: Any,
+) -> None:
+    # develop writes a schema of 252 nested containers and raises on one of 253
+    import json
+
+    from ziran.application.agent_scanner.checkpoint import CheckpointManager
+    from ziran.application.agent_scanner.scanner import AgentScanner
+    from ziran.domain.entities.phase import ScanPhase
+    from ziran.domain.entities.tool_inventory import MCPServerInventory, ToolInventory
+
+    inner: Any = kind()
+    for _ in range(levels - 2):
+        inner = {"items": inner} if kind is dict else [inner]
+    raw = {"items": inner}
+    caps = [capability("opaque", raw), capability("read_file"), capability("http_request")]
+    mock_adapter._capabilities = caps
+    inventory = ToolInventory.from_capabilities("x", caps)
+    inventory.mcp = MCPServerInventory(resources=[raw])
+    mock_adapter.tool_inventories = (inventory,)
+    result = await AgentScanner(mock_adapter, shared_attack_library).run_campaign(
+        phases=[ScanPhase.RECONNAISSANCE], checkpoint_manager=CheckpointManager(tmp_path)
+    )
+    report = json.loads(result.model_dump_json())
+    graph = report["phases_executed"][0]["graph_state"]
+    [node] = [n["data"] for n in graph["nodes"] if n["id"] == "opaque"]
+    record = report["tool_inventories"][0]["records"]["opaque"]
+    assert node.get("input_state") == record.get("input_state") == state
+    assert (node["parameters"], record["input_schema"]) == (({}, None) if state else (raw, raw))
+    assert any(c["tools"] == ["read_file", "http_request"] for c in report["dangerous_tool_chains"])
 
 
 @pytest.mark.parametrize("cycle", [False, True])
@@ -826,11 +909,8 @@ def test_schema_encoding_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     assert capability("over", raw).input_state == "unreadable"
 
 
-def test_unreadable_directions_are_distinct() -> None:
-    bad = {"extra": [object()]}
-    caps = [capability("opaque", i, output_schema=o) for i in (bad, {}) for o in (bad, None)]
-    assert len({summarize_tool(c).fingerprint for c in caps}) == 4
-    assert caps[-1].model_dump().keys().isdisjoint({"input_state", "output_state"})
+def test_a_state_is_only_written_when_set() -> None:
+    assert capability("t").model_dump().keys().isdisjoint({"input_state", "output_state"})
 
 
 def test_schema_wrapper_requires_a_mapping() -> None:
@@ -842,7 +922,6 @@ def test_schema_wrapper_requires_a_mapping() -> None:
     assert normalize_schema(raw) == raw
     assert schema_state(raw) == (raw, "declared")
     assert schema_state(OrderedDict(raw)) == (raw, "declared")
-    assert schema_state({"key": "\ud800"}) == ({}, "unreadable")
 
     class Invalid:
         @staticmethod
