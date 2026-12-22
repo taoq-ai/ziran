@@ -69,6 +69,8 @@ class ClaudeCodeAgent(BaseModel):
     #: ``disallowedTools``: removed from the inherited or the declared set (spec 139).
     disallowed_tools: list[str] | None = None
     model: str | None = None
+    #: skills preloaded into the subagent's context, as written (spec 204).
+    skills: list[str] = Field(default_factory=list)
     file: str
     key_lines: dict[str, int] = Field(default_factory=dict)
     system_prompt: str = ""
@@ -117,6 +119,9 @@ class ClaudeCodeSkill(ClaudeCodeAgent):
     """
 
     bundled: list[ClaudeCodeSkillFile] = Field(default_factory=list)
+    #: ``context: fork``: the skill runs in a subagent of type ``agent_type`` (spec 204).
+    fork: bool = False
+    agent_type: str = "general-purpose"
 
     @property
     def unrestricted(self) -> bool:
@@ -135,6 +140,39 @@ class ClaudeCodeHook(BaseModel):
     file: str
 
 
+class ClaudeCodeAgentHook(BaseModel):
+    """A ``type: agent`` hook. Its prompt is never kept; ``matcher`` must not be printed."""
+
+    event: str
+    matcher: str = ""
+    file: str
+    line: int = 1
+    #: the subagent whose frontmatter declares the hook; None when it fires in the session.
+    agent: str | None = None
+
+
+class ClaudeCodeRoute(BaseModel):
+    """A worker that exchanges data with ``caller``: a skill or an agent hook (spec 204)."""
+
+    kind: Literal["skill", "fork", "hook", "preload"]
+    caller: str
+    #: printable: a skill name or a documented hook event, never a settings value.
+    label: str
+    #: the worker's scope. Its name is an opaque id, its tools are canonical names.
+    worker: ClaudeCodeAgent
+    #: a fork's agent type, whose guards bind the worker. Never printed.
+    guard_owner: str | None = None
+    #: the line of ``worker.file`` that declares the route.
+    line: int = 1
+    #: MCP tools the worker may use besides an inherited set.
+    extra_tools: list[str] = Field(default_factory=list)
+    #: the listed tools are not the whole set.
+    unresolved: bool = False
+    returns: bool = True
+    #: the tool behind each link, so a deny of it removes the link; ``*`` when any tool may be.
+    via_tools: list[str] = Field(default_factory=list)
+
+
 class ClaudeCodePlugin(BaseModel):
     name: str = Field(min_length=1)
     version: str | None = None
@@ -148,6 +186,8 @@ class ClaudeCodeScan(BaseModel):
     agents: list[ClaudeCodeAgent] = Field(default_factory=list)
     skills: list[ClaudeCodeSkill] = Field(default_factory=list)
     hooks: list[ClaudeCodeHook] = Field(default_factory=list)
+    #: agent hooks of hook files, the manifest and frontmatter; settings files are read later.
+    agent_hooks: list[ClaudeCodeAgentHook] = Field(default_factory=list)
     #: as written: ``${VAR}`` is not expanded (a static read).
     mcp_servers: list[ServerEntry] = Field(default_factory=list)
     #: server name -> the config file that first defined it (spec 123).

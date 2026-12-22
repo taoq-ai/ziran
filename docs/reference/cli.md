@@ -514,7 +514,8 @@ When Claude Code definitions are detected, every JSON row (Python rows included)
 `agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in
 chain order for `CC001`, the first tool of each leg for `LT001`; `[]` when not applicable).
 Otherwise rows keep exactly the five keys above. Each `CC001` row is unique per `(agent, tools)`,
-and an agent has at most one `LT001` row.
+except rows that cross to a subagent, skill or hook, which `evidence.agents` tells apart. An agent
+has at most one `LT001` row.
 
 ```json
 {
@@ -541,6 +542,10 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   gets no `SA007`, `CC001` or `LT001` row. `allowed-tools: "*"` alone keeps `SA007`. Granted
   tools go through `SA003`, `SA004`, `CC001` and `LT001` as for an agent; messages start with
   `Skill '<name>'` (the `name` key, or the folder name).
+- With an allow list in the settings, or `--tier all`, a skill is also chained with the session:
+  its `allowed-tools` when it runs inline, or the result of its worker with `context: fork`.
+  Agent hooks (`type: agent`) are followed the same way. See the
+  [migration guide](../migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
 - Every bundled file is listed, except under the folders the Python checks skip (`.git`,
   `node_modules`, `.venv` and the rest of `skip_directories`). A `.py` file runs through the
   Python checks once: a directory audit's own Python pass skips each file the skill audit
@@ -555,7 +560,8 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   resolves outside `PATH`, a symlinked folder inside it (not followed), a `.py` file over 1 MiB,
   more than 1000 bundled files (refused files count), folders nested more than 8 levels, a
   file that is not a regular file, or a `.mcp.json` nested too deeply.
-- `--baseline` does not cover skills: skill rows are always reported in full. `--aibom`,
+- `--baseline` does not cover skills: a skill's own rows are always reported in full, and the
+  chains it forms with the session are left out, as for subagents. `--aibom`,
   `--baseline` and `--write-baseline` still need a plugin or an agent: skills alone exit `2`.
 
 ##### Lethal trifecta (`LT001`)

@@ -60,6 +60,7 @@ from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
     SESSION_AGENT,
     ClaudeCodeAgent,
+    ClaudeCodeRoute,
     ClaudeCodeScan,
     ClaudeCodeSkill,
     claude_code_tool_capability,
@@ -131,6 +132,10 @@ _SESSION_EVIDENCE_KEYS = frozenset(
 _REC_CC001_SESSION = (
     "Remove one tool of the chain from the session's allow list or the subagent's 'tools' "
     "list, or deny the Agent tool."
+)
+_REC_CC001_ROUTE = (
+    "Remove one tool of the chain from the caller or from the skill or hook, or deny the tool "
+    "that starts it."
 )
 _SKILL_ATLAS = (AtlasTechnique.AI_AGENT_TOOL_POISONING.value,)
 _REC_LT001 = (
@@ -280,10 +285,12 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     """``tools`` less the agent's ``disallowedTools``: a bare name removes every rule of that
     tool, an entry with a specifier only the same string (Claude Code removes the whole tool
     there, so ZIRAN over-reports). Claude Code drops the whole deny list when it holds ``*``,
-    so ziran does too."""
+    so ziran does too. In a skill's ``disallowed-tools`` a ``*`` denies every tool."""
     deny = set(agent.disallowed_tools or ())
     if "*" in deny:
-        return tools
+        return [] if isinstance(agent, ClaudeCodeSkill) else tools
+    if "mcp__*" in deny:
+        tools = [t for t in tools if not t.startswith("mcp__")]
     denied_servers = {entry.removesuffix("__*") for entry in deny if entry.startswith("mcp__")}
     return [
         tool
@@ -294,11 +301,56 @@ def _allowed(tools: list[str], agent: ClaudeCodeAgent) -> list[str]:
     ]
 
 
+def route_inventory(route: ClaudeCodeRoute, scan: ClaudeCodeScan) -> ToolInventory:
+    """The worker's own tools (spec 204). An unread remainder is unresolved, not the caller's."""
+    inventory = agent_inventory(route.worker, [*scan.mcp_snapshot_tools, *route.extra_tools])
+    if not route.unresolved:
+        return inventory
+    return inventory.model_copy(
+        update={
+            "completeness": "unresolved",
+            "reason": "Some of the worker's tools are unknown.",
+            "reason_code": "inherited",
+        }
+    )
+
+
+def _edges(route: ClaudeCodeRoute | None, workers: list[ToolInventory]) -> list[AgentEdge]:
+    if route is None:
+        return [
+            AgentEdge(
+                source_id=SESSION,
+                target_id=i.agent,
+                delegation=DelegationPattern.TOOL_CALL,
+                data_shared=["task"],
+                via_tool="Agent",
+            )
+            for i in workers
+        ]
+    # an inline skill joins the caller's conversation; a fork or a check may never run
+    inline = route.kind == "skill" and not route.unresolved
+    return [
+        AgentEdge(
+            source_id=route.caller,
+            target_id=route.worker.name,
+            delegation=DelegationPattern.FULL_CONTEXT
+            if inline
+            else DelegationPattern.PARTIAL_CONTEXT,
+            conditional=True,
+            bidirectional=route.returns,
+            data_shared=["context"],
+            via_tool=tool,
+        )
+        for tool in route.via_tools
+    ]
+
+
 def session_chains(
     scan: ClaudeCodeScan,
     parent_tools: Iterable[str] | None,
     inventories: list[ToolInventory],
     *,
+    route: ClaudeCodeRoute | None = None,
     typed: bool = False,
     guards: Iterable[Guard] = (),
     blast_radius: BlastRadiusConfig | None = None,
@@ -312,6 +364,9 @@ def session_chains(
     ``parent_tools`` is the settings' allow list; None leaves the session's set an unknown
     inventory (spec 180), so its chains are possible. Chains between two subagents through the
     session are not reported: only those that use a session tool or its unknown remainder.
+
+    With *route* (spec 204) the graph holds that worker and its caller alone, so a skill's
+    pre-approvals or a hook's tools reach no other scope.
     """
     tools = tuple(parent_tools or ())
     known = [t for t in tools if t != "*"]  # "*": an entry that named no known tool
@@ -328,7 +383,12 @@ def session_chains(
                 "reason_code": "inherited",
             }
         )
-    invs = [inventory, *inventories]
+    if route is None:
+        caller, workers = inventory, inventories
+    else:
+        caller = next((i for i in inventories if i.agent == route.caller), inventory)
+        workers = [route_inventory(route, scan)]
+    invs = [caller, *workers]
     graph = AttackKnowledgeGraph()
     graph.tool_inventories = tuple(invs)
     graph.add_guards(guards)
@@ -342,16 +402,7 @@ def session_chains(
         graph,
         MultiAgentTopology(
             agents=[AgentNode(id=i.agent, name=i.agent, capabilities=list(i.tools)) for i in invs],
-            edges=[
-                AgentEdge(
-                    source_id=SESSION,
-                    target_id=i.agent,
-                    delegation=DelegationPattern.TOOL_CALL,
-                    data_shared=["task"],
-                    via_tool="Agent",
-                )
-                for i in invs[1:]
-            ],
+            edges=_edges(route, workers),
         ),
     )
     analysis = ToolChainAnalyzer(graph, typed=typed).analyze_tiers(include_cycles=False)
@@ -359,9 +410,9 @@ def session_chains(
         c
         for c in analysis.evidenced + analysis.possible
         if (ends := c.evidence.get("scope", "|").split("|"))[0] != ends[1]
-        and quote(SESSION, safe="") in ends
+        and quote(caller.agent, safe="") in ends
     ]
-    if unlisted:  # spec 180: an unknown inventory leaves the tier
+    if unlisted and caller is inventory:  # spec 180: an unknown inventory leaves the tier
         unknown = ChainFact(
             kind="inventory",
             subject=SESSION,
@@ -391,6 +442,15 @@ def _public_guard(guard: Guard) -> Guard:
     )
 
 
+def _across(route: ClaudeCodeRoute) -> str:
+    if route.kind == "hook":
+        return f"the agent hook on {route.label}"
+    if route.kind == "skill":
+        return f"skill '{route.label}'"
+    unknown = " (its agent type is not defined in the scan)" if route.unresolved else ""
+    return f"forked skill '{route.label}'{unknown}"
+
+
 def _session_findings(
     scan: ClaudeCodeScan,
     parent_tools: Iterable[str] | None,
@@ -404,11 +464,21 @@ def _session_findings(
     warnings: list[str],
     statuses: list[dict[str, Any]],
     assumptions: list[dict[str, Any]],
+    route: ClaudeCodeRoute | None = None,
 ) -> list[StaticFinding]:
+    if route and route.kind == "skill":
+        # the graph holds the session and its own skill only, so the session's rules bind both
+        guards = owned_guards(guards, SESSION)
+    elif route and route.guard_owner:
+        name = {"agent": route.worker.name}
+        guards = tuple(
+            g.model_copy(update=name) if g.agent == route.guard_owner else g for g in guards
+        )
     chains, analysis = session_chains(
         scan,
         parent_tools,
         inventories,
+        route=route,
         typed=typed,
         guards=guards,
         blast_radius=blast_radius,
@@ -425,17 +495,22 @@ def _session_findings(
         public = [_public_guard(Guard.model_validate(g)) for g in c.evidence.get("guards", [])]
         if public:
             c.evidence["guards"] = [g.model_dump(mode="json", exclude_none=True) for g in public]
-        sub = next(a for a in c.evidence["agents"] if a != SESSION)
+        if route is None:
+            sub = next(a for a in c.evidence["agents"] if a != SESSION)
+            file, line = files.get(sub, scan.root), 1
+            who, across = "Session", f"the Agent tool to subagent '{sub}'"
+        else:
+            file, line, across = route.worker.file, route.line, _across(route)
+            who = "Session" if route.caller == SESSION else f"Agent '{route.caller}'"
         rows.append(
             _finding(
-                files.get(sub, scan.root),
-                1,
-                SESSION,
+                file,
+                line,
+                route.caller if route else SESSION,
                 CHAIN_RULE_ID,
                 c.risk_level,
-                f"Session: {c.vulnerability_type} via {' -> '.join(c.tools)}, "
-                f"across the Agent tool to subagent '{sub}'",
-                _REC_CC001_SESSION,
+                f"{who}: {c.vulnerability_type} via {' -> '.join(c.tools)}, across {across}",
+                _REC_CC001_ROUTE if route else _REC_CC001_SESSION,
                 tuple(c.tools),
                 tuple(public),
                 c,
@@ -638,6 +713,7 @@ def audit_claude_code(
     exploit_prior: PriorArtifact | None = None,
     parent_tools: Iterable[str] | None = None,
     tier: str = "evidenced",
+    routes: Iterable[ClaudeCodeRoute] = (),
 ) -> AnalysisReport:
     """Static findings for every agent in *scan*; files_analyzed = scan.files_analyzed.
 
@@ -646,7 +722,8 @@ def audit_claude_code(
     marks, which label the chain search (spec 182). ``config_valid`` False marks the chain
     analysis incomplete: the operator's file was invalid. ``parent_tools`` is the parent
     session's tool set from the settings (#663); None when they list none, and the session's
-    chains are then possible, so they are searched only with ``tier="all"``.
+    chains are then possible, so they are searched only with ``tier="all"``. ``routes`` are the
+    skills and agent hooks that exchange data with the session or a subagent (spec 204).
     """
     config = config or StaticAnalysisConfig.default()
     # one-shot iterables are read once, so every consumer sees the same sets
@@ -689,7 +766,16 @@ def audit_claude_code(
             denied,
             exploit_prior,
         )
-    if scan.agents and (parent_tools or tier == "all"):
+    links: list[ClaudeCodeRoute | None] = [None] if scan.agents else []
+    for route in routes:
+        if route.kind != "preload":
+            links.append(route)
+        elif tier == "all":  # a skill adds no tool to the subagent's own set, so no chain
+            warnings.append(
+                f"Agent '{route.caller}' preloads {route.label} not defined in the scan: "
+                "the instructions were not read"
+            )
+    for link in links if parent_tools or tier == "all" else ():
         findings += _session_findings(
             scan,
             parent_tools,
@@ -703,6 +789,7 @@ def audit_claude_code(
             warnings,
             statuses,
             assumptions,
+            link,
         )
     analyzed, python = 0, StaticAnalyzer(config)
     for skill in scan.skills:

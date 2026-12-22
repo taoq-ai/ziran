@@ -262,7 +262,7 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
     return None
 
 
-def _tool_name(rule: str, servers: Container[str], lengths: Container[int]) -> str:
+def tool_name(rule: str, servers: Container[str], lengths: Container[int]) -> str:
     """The tool name of an allow rule when it names a known tool, else ``*`` (unknown).
 
     A known client tool, or ``mcp__<server>[__<tool>]`` whose server the scan's MCP config
@@ -295,7 +295,7 @@ def _names_mcp_tool(rest: str, servers: Container[str], lengths: Container[int])
     return False
 
 
-def _settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
     plugin_root = claude_code_plugin_root(scan)
     files = []
     # A plugin's project settings do not govern installations of that plugin.
@@ -325,8 +325,8 @@ def extract_claude_code_parent_tools(
     """
     lengths = set(map(len, scan.mcp_sources))
     allowed = [
-        _tool_name(_string(node), scan.mcp_sources, lengths)
-        for path in _settings_files(scan, user_settings)
+        tool_name(_string(node), scan.mcp_sources, lengths)
+        for path in settings_files(scan, user_settings)
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
     ]
     return list(dict.fromkeys(allowed)) or None
@@ -336,7 +336,7 @@ def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = Fa
     """Project and local files plus PreToolUse plugin hooks. The home file is opt-in."""
     facts: list[Guard] = []
     sandbox: list[tuple[str, dict[str, Node], Node | None]] = []
-    for path in _settings_files(scan, user_settings):
+    for path in settings_files(scan, user_settings):
         file = str(path)
         fields = _settings(path)
         permissions = fields.get("permissions")

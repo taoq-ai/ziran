@@ -1869,6 +1869,7 @@ def audit(
         extract_claude_code_parent_tools,
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+    from ziran.infrastructure.config.claude_code_routes import extract_claude_code_routes
     from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
 
     if baseline_path and write_baseline_path:
@@ -1926,6 +1927,7 @@ def audit(
             exploit_prior=prior,
             parent_tools=extract_claude_code_parent_tools(scan, user_settings=user_settings),
             tier=tier,
+            routes=extract_claude_code_routes(scan, user_settings=user_settings),
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
