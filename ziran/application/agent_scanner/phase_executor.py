@@ -23,6 +23,7 @@ from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.infrastructure.logging.context import bind_phase
@@ -194,6 +195,7 @@ class PhaseExecutor:
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
+        attacks = sorted(attacks, key=lambda a: bool(generator_of(a)))  # a cap cuts these first
 
         if decision is not None:
             if decision.attack_filter is not None:

@@ -169,6 +169,17 @@ class QualityGate:
                 )
             )
 
+        # An attacker extension that supplied no prompt (spec 205): its vectors prove nothing either.
+        for row in result.metadata.get("extensions", []):
+            if row.get("point") == "attacker" and row.get("status") == "failed":
+                violations.append(
+                    GateViolation(
+                        rule="attacker_failed",
+                        message=f"The attacker extension {row.get('name')} supplied no prompt",
+                        severity="critical",
+                    )
+                )
+
         # 1. Trust-score check
         if (
             self.config.min_trust_score > 0

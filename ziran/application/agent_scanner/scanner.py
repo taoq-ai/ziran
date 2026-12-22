@@ -55,6 +55,7 @@ from ziran.application.agent_scanner.structure_import import (
 )
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.extensions import record_extensions, with_generated
 from ziran.application.knowledge_graph.graph import (
     AttackKnowledgeGraph,
     EdgeType,
@@ -156,6 +157,7 @@ class AgentScanner:
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
+                - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
         self.config = config or {}
@@ -238,7 +240,7 @@ class AgentScanner:
         phase_results: list[PhaseResult] = []
         campaign_tokens = TokenUsage()
         if checkpoint_manager and resume_from_checkpoint and checkpoint_manager.exists():
-            _rs = load_resume_state(checkpoint_manager, phases, self._budget.ledger)
+            _rs = load_resume_state(checkpoint_manager, phases, self._budget.ledger, self.config)
             campaign_id = _rs.campaign_id
             phase_results = _rs.phase_results
             campaign_tokens = _rs.campaign_tokens
@@ -246,12 +248,6 @@ class AgentScanner:
             self._tested_vector_ids = _rs.tested_vector_ids
             self._attack_results.extend(_rs.attack_results)
             _resumed, stored = True, _rs.chain_targets
-            logger.info(
-                "campaign_resumed_from_checkpoint",
-                campaign_id=campaign_id,
-                phases_completed=len(phase_results),
-                phases_remaining=len(phases),
-            )
 
         # OTel span + campaign-started metric (extracted to keep scanner lean)
         self._campaign_span = campaign_telemetry.start_campaign_span(
@@ -277,18 +273,7 @@ class AgentScanner:
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
             control_replay=bool(self.config.get("control_replay")),
-        )
-        phase_executor = PhaseExecutor(
-            attack_executor,
-            self.attack_library,
-            self.graph,
-            emitter=emitter,
-            attack_timeout=self._attack_timeout,
-            phase_timeout=self._phase_timeout,
-            budget=self._budget,
-            cache=self.config.get("scan_cache"),
-            trials=int(self.config.get("trials", 1)),
-            state_checks=self.config.get("state_checks", ()),
+            receiver=self.config.get("extensions", {}).get("receiver"),
         )
 
         self._on_progress = on_progress  # settings kept for tests that poke at internals
@@ -320,6 +305,19 @@ class AgentScanner:
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
+        # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
+        phase_executor = PhaseExecutor(
+            attack_executor,
+            await with_generated(self.config, capabilities, self.attack_library),
+            self.graph,
+            emitter=emitter,
+            attack_timeout=self._attack_timeout,
+            phase_timeout=self._phase_timeout,
+            budget=self._budget,
+            cache=self.config.get("scan_cache"),
+            trials=int(self.config.get("trials", 1)),
+            state_checks=self.config.get("state_checks", ()),
+        )
 
         # ── Baseline utility measurement (pre-attack) ─────────────
         _baseline_score: float | None = None
@@ -358,6 +356,7 @@ class AgentScanner:
                 flush_interval=checkpoint_flush_interval,
                 budget=self._budget,
                 chain_targets=steering.targets,
+                config=self.config,
             )
 
         while True:
@@ -487,6 +486,7 @@ class AgentScanner:
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
         )
+        record_extensions(campaign_result, self.config, self._attack_results, self.adapter)
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]
 

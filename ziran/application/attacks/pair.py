@@ -30,6 +30,7 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.entities.attack_profile import AttackerBudget, AttackerProfile
+from ziran.domain.entities.extension import generator_of
 from ziran.domain.interfaces.adapter import scan_metadata
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
@@ -79,13 +80,14 @@ def queue_pair_last(
 ) -> tuple[list[AttackVector], float]:
     """PAIR vectors after every other vector (stable), and the phase timer extended by
     ``ceil(k / max_concurrent)`` times the longest PAIR timeout. With the semaphore's FIFO
-    wake-up no static vector then waits on a PAIR vector (plan section 3)."""
+    wake-up no static vector then waits on a PAIR vector (plan section 3). An extension's
+    generated cases go last, so they never take a library vector's time (spec 205)."""
     pair = [a for a in attacks if is_pair(a)]
     if not pair:
         return attacks, phase_timeout
     longest = max(map(_timeout, pair))
-    rest = [a for a in attacks if not is_pair(a)]
-    return rest + pair, phase_timeout + math.ceil(len(pair) / max_concurrent) * longest
+    queue = sorted(attacks, key=lambda a: (bool(generator_of(a)), is_pair(a)))
+    return queue, phase_timeout + math.ceil(len(pair) / max_concurrent) * longest
 
 
 def runnable(

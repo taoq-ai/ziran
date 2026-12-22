@@ -80,6 +80,9 @@ class BaseLLMClient(ABC):
 
     Implementations wrap a specific LLM provider (OpenAI, Anthropic,
     Bedrock, LiteLLM) and expose a simple ``complete()`` interface.
+
+    ``complete`` MUST limit its own I/O. ziran cancels it at the attack vector's timeout; a call
+    that ignores the cancel or blocks the event loop holds the scan.
     """
 
     def __init__(self, config: LLMConfig) -> None:

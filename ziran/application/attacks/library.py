@@ -26,6 +26,7 @@ YAML Schema:
 
 from __future__ import annotations
 
+import copy
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -150,6 +151,13 @@ class AttackLibrary:
             self._by_phase[v.target_phase].append(v)
             self._by_category[v.category].append(v)
             self._by_severity[v.severity].append(v)
+
+    def plus(self, new: dict[str, AttackVector]) -> AttackLibrary:
+        """A copy with *new*, by id; this library, often shared, stays as it is."""
+        library = copy.copy(self)
+        library._vectors = self._vectors | new
+        library._rebuild_indices()
+        return library
 
     @property
     def vectors(self) -> list[AttackVector]:
