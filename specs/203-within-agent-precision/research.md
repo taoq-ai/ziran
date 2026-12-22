@@ -1,8 +1,9 @@
 # Research: spec 203 (ZIRAN-WITHIN-AGENT-PRECISION, goal G-13)
 
 Round 2 merge of two independent round 1 designs: Fable 5.2 and Astra 6.3 (gpt-6.3-astra), both
-at High. Astra reviews this merge next. Code facts were read at `5c783819` (develop) after the
-code graph was queried. Both round 1 designs worked on the labelled dev items of
+at High. Astra then reviewed the merge at `f4e2d355`, and this revision applies that review
+("Review response" below). Code facts were read at `5c783819` (develop) after the code graph
+was queried, and re-read for the review. Both round 1 designs worked on the labelled dev items of
 taoq-ai/ziran-paper with no model call and no held-out read. Their counts, rates and intervals
 stay there (`docs/G13-DEV-LOG.md` and the round 1 design files) while the G-12 hold stands; this
 file gives mechanisms and decisions only.
@@ -30,10 +31,16 @@ design choice rests on it alone.
    the context. The companion rule is the only stand-in for that test.
 6. `DemotionReason` is a closed list. `runtime_arguments` already means "whether this sends
    depends on what it is run with", which fits both cases of this spec, so no value is added.
-7. The default audit builds no exfiltration row from a shell's egress proof for these
-   definitions. Checked by probing sixteen constructed definitions before and after a scratch
-   copy of the change: the untyped output was identical, and in the typed output only the
-   targeted exfiltration rows changed tier.
+7. A tool's role proofs are shared. Every row that touches the tool copies them into its role
+   evidence, a delivery use reads them for its destination, and session findings read them
+   across hand-offs. A change to a proof therefore reaches rows this spec must not move.
+8. `ToolChainAnalyzer._policy_chains` is where a typed disclosure row picks the sink's egress
+   fact. Changing the fact there, for one agent's own analysis only, changes that row's tier,
+   facts and promotion hints and nothing else. Checked on a scratch copy over thirty constructed
+   definitions with the full serialised output compared (plan.md, "What the prototype showed").
+9. A fully fixed scoped command has no exfiltration row today. `Bash(*)` is an unscoped shell;
+   the audit marks its inventory unresolved with reason code `wildcard`, although the grant
+   hides no tool. An inherited set has reason code `inherited`.
 
 ## What both designs found
 
@@ -55,17 +62,18 @@ design choice rests on it alone.
 
 | # | Proposal | From | Decision | Why |
 |---|---|---|---|---|
-| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's narrower form: a recognised runner, a fixed tool word in the operation position, a closed list of check tools; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, and a removed row hides the residual. The narrow form is the part both judge safe. |
-| 2 | An individually named MCP operation with neither the source nor the egress role is not an unscoped shell's companion | both (round 3's c1) | Taken, with Astra's conditions: any other qualifying support keeps the row; wildcard and server-level grants count; overrides and catalogue roles decide before the name rules | Same rule in both designs. It was tried before as a dev candidate, so it is not independent validation, and the measurement reports it inside arm A. |
-| 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Dropped from the build; optional arm B in the measurement | Astra leaves search alone: a fixed endpoint with a variable query still carries information, and the demotion gives up one flag the panel calls reachable. It moves no item in the rows that decide the bars. Not agreed, so not built. |
-| 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Dropped from the build; optional arm C, labelled as fitted on tune | It reads prompt text for a task phrase, which Astra's design rules out as a feature, and its wording was chosen after reading the tune half. It is the only recall idea either design has; it gets one honest measurement and no code. |
+| 1 | A shell scoped to a package runner that starts a local check is not an evidenced send | both | Taken, in Astra's form: `npx` only, the eight-name list, a simple command validated before wildcard normalisation, a trailing wildcard; the row is kept as possible | Fable's form dropped `npx` from the send list for every tool word and removed the row. A runner with an unknown tool can be a deploy client, a compound command can hide a send, and a removed row hides the residual. |
+| 2 | An individually named MCP operation with neither the source nor the egress role is not an unscoped shell's companion | both (round 3's c1) | Taken, with Astra's conditions: any other qualifying support keeps the row; wildcard and server-level grants count; the resolver's effective role evidence decides; independent proofs, restricted support and inherited sets keep the row | Same rule in both designs. It was tried before as a dev candidate, so it is not independent validation, and the measurement reports it inside arm A. |
+| 3 | `WebSearch`'s egress goes to the possible tier because the recipient is fixed | Fable | Proposed, not built and not measured | Astra's reasons: a fixed search provider still receives variable query content, no benefit was identified on the rows that decide the bars, and one flag the panel calls reachable would be lost. |
+| 4 | An unscoped shell is a send when the definition names pull-request or merge review | Fable | Proposed, not built and not measured | Astra's reason: wording selected on the tune half does not establish a data flow. It also reads prompt text for a task phrase, which FR-006 rules out. It remains the only recall idea either design has, and it is on record here with its exposure: fitted on the tune half by the designer who read that half. |
 | 5 | Broad version-control scopes (`Bash(git *)`) as non-sends | considered by both | Dropped | The label sources split on these. |
-| 6 | Guards: an unconditional deny follows existing handling; ask rules, hooks and prompt promises do not make a row impossible; hooks are never executed | Astra | Taken as FR-008, no code | It is what the code does. |
+| 6 | Guards: an unconditional deny follows existing handling; ask rules, hooks and prompt promises do not make a row impossible; hooks are never executed | Astra | Taken as FR-007, no code | It is what the code does. |
 | 7 | Inherited tool sets | both | Untouched | They carry no bar, and the built-in web tools are real support. |
 | 8 | Extracting the commands a prompt names and typing them | Fable, tested | Dropped | Too few prompts name a network command for this to carry anything. |
 | 9 | Staging the repository's settings and hook files with a subagent unit in the study harness | Fable | Out of this repository | The raters see those files and the audit does not. It is a protocol question for ziran-paper. |
 | 10 | A symmetric two-fold out-of-fold estimate over all dev items | Astra | Dropped | The owner's answer is one measure-half read. |
-| 11 | A balanced greedy owner partition with a fixed seed | Astra | Not used | The coordinator fixed the hash rule of spec.md, whose tune half one designer had already read. Astra's content-identity check on the split is kept. |
+| 11 | A balanced greedy owner partition with a fixed seed | Astra | Not used | The coordinator fixed the hash rule of spec.md, whose tune half one designer had already read. Astra's transitive join of owners and content identities is taken, with every component that touches tune assigned to tune. |
+| 12 | Change the shell's egress proof in the shared role resolution | Fable (first draft of this spec) | Replaced | The review found the change leaks into session rows and into the evidence of execution and action rows. The decision now sits on the row (code facts 7 and 8). |
 
 ## Perspectives beyond the current rule
 
@@ -86,8 +94,8 @@ These go further than this spec builds. They are recorded so a later spec can st
    the row as possible.
 4. Count independent reasons, not pairs (Astra). Group rows by the grant or assumption that
    supplied egress. Removing one unsupported assumption can invalidate many pairs, while a second
-   independent reason must keep the unit flagged. The invariance tests in tasks.md (a redundant
-   reader, a reordered list, a duplicated grant, a second send) come from this.
+   independent reason must keep the unit flagged. The pair and order tests in tasks.md (an added
+   reader, a reordered list, a repeated grant, a second send) come from this.
 5. The label-agreement ceiling (Fable). One label source's own labels, used as flags, do not meet
    the precision bar when scored on the other source. A paper that reports a detector against two
    label sources should print that reference row beside the detector's.
@@ -132,7 +140,7 @@ These go further than this spec builds. They are recorded so a later spec can st
   before interpreting task intent; missing companion files stay unknown.
 - Grewal et al. Fine-Grained Policies for Nested Control and Scoped Data Flow in AI Agents. arXiv
   2612.17087. Record checked. Cited by Astra's design: denied, approval pending and permitted are
-  three outcomes, and without a trace an approval stays unresolved (FR-008).
+  three outcomes, and without a trace an approval stays unresolved (FR-007).
 - Agent Skills in the Wild. arXiv 2601.10338. Malicious Agent Skills in the Wild. arXiv
   2602.06547. Holzbauer et al. Context Matters: Repository-Aware Security Analysis of the Agent
   Skill Ecosystem. arXiv 2603.16572 (record checked). Context-free static rules over-flag, and
@@ -148,13 +156,55 @@ These go further than this spec builds. They are recorded so a later spec can st
   `openWorldHint` are untrusted hints. A later source for FR-003's roles at supplier strength.
   Summary only.
 
-## Open questions for the review
+## Review response
 
-1. Is the closed list of FR-001 the right boundary, or should any fixed tool word after `npx`
-   qualify? The list is by category (type checker, linter, formatter, unit-test runner). The dev
-   items showed some of its members; the others were added by category and not from data.
-2. Should other runners with the same shape (`pnpm exec`, `bunx`, `yarn dlx`) be in FR-001 now?
-   They are not on the send-command list today, so they are not evidenced sends today, and the
-   spec leaves them.
-3. Arm C reads prompt text. If the review holds that even one measured arm of that kind is out
-   of bounds, the measurement runs arms A and B only.
+Astra reviewed the merge at `f4e2d355` and asked for changes. The eight findings and what was
+done with each:
+
+1. Measurement order. Applied. The freeze now comes before any audit of arm A. The audit script
+   audits and summarises every labelled item today, so it first gains a restriction to the ids
+   of one half; the tune run audits tune ids only; candidate 6's parity on the measure ids is
+   checked inside the one locked measure run; scoring takes the frozen split as an explicit
+   input; descriptive tables keep the raw label states.
+2. Split leakage. Applied. Owners and content identities are joined transitively into
+   components, a component that holds any tune owner is tune as a whole, zero overlap is
+   verified before the freeze, and the log discloses the earlier item-level diagnosis of all
+   dev items.
+3. Scope. Applied. The first draft changed a shared proof, which the review's probes showed
+   demoting rows across session hand-offs. The rule now acts on existing within-agent typed
+   disclosure rows only (FR-001), and tasks T007 and T009 compare session, catalogue, inherited
+   and default outputs with the rule on and off.
+4. Evidence of other rows. Applied. No role proof changes, so role evidence, destination
+   evidence and promotion hints of execution and action rows cannot move (FR-005). The contract
+   lists the three fields that may change on a targeted row and separates the unit's flag from
+   its individual rows. My round 2 probe had compared tiers and pairs only and missed this; the
+   new prototype compares the full serialised output.
+5. Override precedence. Applied. The companion test reads the resolver's effective role evidence
+   for each node (overrides combined with summary metadata, then the name rules) and no longer
+   restates a precedence of its own. An override or other independent proof of the shell's own
+   egress switches the rule off, and restricted support is left alone.
+   One reading is stated, not taken for granted: "unresolved inventories" is applied as "an
+   inherited set keeps the row, and an MCP wildcard qualifies as support". `Bash(*)` also marks
+   the inventory unresolved, but it hides no tool, and finding 7 asks for the `Bash(*)` case at
+   `test_recall_gaps.py:254` to change. FR-003 therefore tests for a declared, not inherited,
+   tool set. If the review meant that every unresolved inventory keeps the row, line 254 stays
+   as it is and FR-003 changes by one word.
+6. The `npx` boundary. Applied as stated: `npx` only, the eight names, the original command
+   validated as a simple command before wildcard normalisation, compound and ambiguous commands
+   unchanged, and a fully fixed command keeps having no row. Other runners are not on the send
+   list, so they are out. My sketch would have demoted `npx tsc && curl*`; the pattern in
+   plan.md does not.
+7. Pair comparison. Applied. Adding a reader is tested as "existing pairs and the unit flag are
+   the same, the new pairs are asserted separately". Both cases at `test_recall_gaps.py:253-254`
+   are updated first (T001).
+8. Decision rule. Applied as the owner's answer reads. The tune veto is gone: tune regressions
+   are logged and nothing is retuned. The held-out split is authorised only by arm A, with an
+   unrounded C1 lower bound above -0.10 and a C2 lower bound of at least 0.20 on the reserve
+   declared measure rows for both label sources. C3 is reported separately.
+
+From the notes: only candidate 6 and arm A are measured. The `WebSearch` demotion and the
+pull-request cue are recorded as proposed and not measured (decisions 3 and 4), with the
+review's reasons and their prior exposure. On failure the held-out split stays closed, G-13 is
+reported descriptively with the bars and reasons, and H2c stays eligible on the fixed release.
+
+No finding is declined.

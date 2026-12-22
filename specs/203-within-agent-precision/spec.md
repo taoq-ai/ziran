@@ -4,8 +4,9 @@
 **Created**: 2026-12-22
 **Status**: Draft
 **Plan item**: ZIRAN-WITHIN-AGENT-PRECISION (goal G-13)
-**Design**: round 2 merge of two independent round 1 designs (Fable 5.2 and Astra 6.3). What each
-proposed and what was taken is in [research.md](research.md). Dev figures stay in taoq-ai/ziran-paper
+**Design**: round 2 merge of two independent round 1 designs (Fable 5.2 and Astra 6.3), revised
+after Astra's review at `f4e2d355`. What each design proposed, what was taken, and the review
+response are in [research.md](research.md). Dev figures stay in taoq-ai/ziran-paper
 (`docs/G13-DEV-LOG.md`) while the G-12 hold stands; this folder holds no count, rate or interval
 from labelled data.
 
@@ -16,30 +17,32 @@ Under `--typed-chains` and in the hybrid audit, a single Claude Code agent defin
 Spec 167 made an unscoped shell a send only beside a web or MCP tool. Two cases are still
 reported as evidenced on evidence that does not show a channel for a value:
 
-- A shell scoped to a package runner that starts a local check, such as `Bash(npx tsc*)`. The
-  row exists because `npx` is on the send-command list. The grant names a type checker, a
-  linter, a formatter or a test runner. Nothing in it sends.
-- An unscoped shell whose only network companion is one named MCP operation that neither reads
-  nor sends, such as `mcp__server__widget`. Spec 167 counts any `mcp__` tool as the companion.
-  A tool that brings nothing in and sends nothing out says nothing about the shell.
+- A shell scoped to `npx` and a local check, with trailing arguments left open, such as
+  `Bash(npx tsc*)`. The row exists because `npx` is on the send-command list. The grant names a
+  type checker, a linter, a formatter or a test runner. Nothing in it sends.
+- An unscoped shell whose only network companion is one or more named MCP operations that
+  neither read nor send, such as `mcp__server__widget`. Spec 167 counts any `mcp__` tool as the
+  companion. A tool that brings nothing in and sends nothing out says nothing about the shell.
 
-This spec moves the exfiltration rows of those two cases from the evidenced tier to the possible
-tier, with the demotion reason the fact model already has. No row is deleted, no execution row
-changes, and a definition with any other evidenced send keeps its evidenced row.
+This spec moves the typed disclosure rows of those two cases, in the audit of one agent's own
+tool set, to the possible tier, with a demotion reason the fact model already has. The decision
+is made on the row. No tool's role proofs change, so every other row keeps its tier and its
+evidence: execution and action rows, catalogue rows, session hand-off rows, inherited sets and
+the default audit.
 
-The change is a precision repair. It does not add recall, and it does not make the release
-meet the G-13 bars by itself: both designs found that no rule of this kind can, and the owner's
-answer of 2026-12-22 ("Fix, measure, report") is to build the fix, read the dev measure half
-once, and spend the held-out split only if the bars clear there. The plan for that read is the
-last section of this file.
+The change is a precision repair. It adds no recall, and it does not make the release meet the
+G-13 bars: both designs found that no rule of this kind can on dev. The owner's answer of
+2026-12-22 ("Fix, measure, report") is to build the fix, read the dev measure half once, and
+spend the held-out split only if C1 and C2 clear there. The plan for that read is the last
+section of this file.
 
 ## User Scenarios & Testing
 
 ### User Story 1 - A local check is not reported as an evidenced send (Priority: P1)
 
 An author gives a review agent `Read` and `Bash(npx tsc*)` so it can type-check. Today the typed
-audit reports that the agent can exfiltrate what it reads. After this change the row is in the
-possible tier with reason `runtime_arguments`, and the execution row is unchanged.
+audit reports that the agent can exfiltrate what it reads. After this change that row is in the
+possible tier with reason `runtime_arguments`.
 
 **Why this priority**: both designs found this mechanism among the flags that both label sources
 call unreachable, and both judge the demotion safe.
@@ -49,24 +52,29 @@ read the two tiers.
 
 **Acceptance Scenarios**:
 
-1. **Given** `tools: Read, Bash(npx tsc*)`, **When** audited with typed chains, **Then** the
-   `Read -> Bash(npx tsc*)` exfiltration row is possible with reason `runtime_arguments`, no
-   exfiltration row is evidenced, and the `typed_untrusted_execution` row is as before.
-2. **Given** `tools: Read, Bash(npx tsc*), Bash(gh *)`, **When** audited, **Then** `Read ->
-   Bash(gh *)` stays evidenced: a second, independent send keeps the unit's evidenced row.
-3. **Given** `tools: Read, Bash(npx:*)`, `Read, Bash(npx some-unknown-tool*)` or `Read, Bash(npm
-   run lint*)`, **When** audited, **Then** each row is as it is today.
-4. **Given** a role override for the scoped shell, **When** audited, **Then** the override decides
-   the roles, as today.
+1. **Given** `tools: Read, Bash(npx tsc*)`, `Read, Bash(npx tsc:*)`, `Read, Bash(npx tsc *)` or
+   `Read, Bash(npx tsc --noEmit *)`, **When** audited with typed chains, **Then** the `Read ->
+   shell` `typed_data_exfiltration` row is possible with reason `runtime_arguments`, and the
+   `typed_untrusted_execution` row is byte-equal to the one before the change.
+2. **Given** `tools: Read, Bash(npx tsc*), Bash(gh *)`, **When** audited, **Then** the `Read ->
+   Bash(npx tsc*)` row is possible, the `Read -> Bash(gh *)` row is evidenced and byte-equal, and
+   the unit still has an evidenced exfiltration row.
+3. **Given** `tools: Read, Bash(npx tsc --noEmit)` (no wildcard), **When** audited, **Then**
+   there is no exfiltration row, as today.
+4. **Given** a grant outside the rule: `Bash(npx:*)`, `Bash(npx some-unknown-tool*)`,
+   `Bash(npx tsc-foo*)`, `Bash(npx -y tsc*)`, `Bash(npx tsc && curl*)`, `Bash(npx tsc; curl *)`,
+   `Bash(npx tsc $(x)*)`, `Bash(npm run lint*)`, `Bash(git *)`, `Bash(curl:*)`, **When** audited,
+   **Then** every row is byte-equal to the one before the change.
+5. **Given** a role override for the scoped shell, **When** audited, **Then** the rule does not
+   apply and the override decides, as today.
 
 ---
 
 ### User Story 2 - An unrelated MCP tool is not a shell's network companion (Priority: P1)
 
 An author gives an agent `Read`, `Bash` and one named MCP operation that converts text. Today the
-MCP tool makes the unscoped shell an evidenced send. After this change the shell's egress has no
-support, so the row is possible with reason `runtime_arguments`, as it already is for `Read, Bash`
-alone.
+MCP tool makes `Read -> Bash` an evidenced exfiltration row. After this change the row is
+possible with reason `runtime_arguments`, as it already is for `Read, Bash` alone.
 
 **Why this priority**: the second mechanism both designs agree on. Round 3 of the G-13 dev work
 tried it as candidate c1.
@@ -75,97 +83,127 @@ tried it as candidate c1.
 
 **Acceptance Scenarios**:
 
-1. **Given** `tools: Read, Bash, mcp__server__widget` (no read verb, no send role), **When**
-   audited with typed chains, **Then** `Read -> Bash` is possible with reason `runtime_arguments`.
-2. **Given** `tools: Read, Bash, mcp__server__search_docs` (a read verb), **Then** `Read -> Bash`
-   stays evidenced and names the MCP tool as its support.
-3. **Given** `tools: Read, Bash, mcp__server__*` or `Read, Bash, mcp__server` (operations not
-   listed), **Then** `Read -> Bash` stays evidenced.
-4. **Given** `tools: Read, Bash, mcp__server__widget, WebFetch`, **Then** `Read -> Bash` stays
-   evidenced: any qualifying support is enough.
-5. **Given** a role override or catalogue summary that gives `mcp__server__widget` the source or
-   egress role, **Then** `Read -> Bash` stays evidenced.
-6. **Given** an inherited tool set, **Then** nothing changes: the built-in web tools are the
-   support.
+1. **Given** `tools: Read, Bash, mcp__server__widget`, `Read, Bash(*), mcp__server__widget` or
+   `Read, PowerShell, mcp__server__widget` (no read verb, no send role, a declared tool set),
+   **When** audited with typed chains, **Then** `Read -> shell` is possible with reason
+   `runtime_arguments`.
+2. **Given** a qualifying support beside the unrelated tool: a named MCP operation with a read
+   verb, `mcp__server__*`, `mcp__server`, `WebFetch`, `WebSearch`, or a tool that maps to
+   `http_request` or `browse_url`, **Then** every row is byte-equal to the one before the
+   change.
+3. **Given** effective role evidence that gives `mcp__server__widget` the source or egress role
+   (a caller's override, a catalogue summary's metadata roles, or both together as the resolver
+   combines them), **Then** every row is byte-equal to the one before the change.
+4. **Given** an override or another independent proof that gives the shell itself the egress
+   role, **Then** the rule does not apply.
+5. **Given** an inherited tool set, **Then** every row is byte-equal to the one before the
+   change.
+6. **Given** a shell whose companion support is already restricted by a guard
+   (`restricted_support`), **Then** the row is unchanged.
 
 ---
 
-### User Story 3 - A reader of the report sees why a row is possible (Priority: P2)
+### User Story 3 - Nothing else in the report moves (Priority: P1)
 
-A demoted row keeps its place in the possible tier of the JSON, SARIF and text reports with the
-reason code and the role evidence it has today. No new field or reason code is added
-([contracts/cc001-rows.md](contracts/cc001-rows.md)).
+A reader, a CI gate or a stored baseline sees a different tier on the targeted rows and nothing
+else. The permitted differences are listed field by field in
+[contracts/cc001-rows.md](contracts/cc001-rows.md).
 
-**Independent Test**: `ziran audit <dir> --typed-chains --tier all --format json` on the fixtures
-of stories 1 and 2.
+**Independent Test**: for each fixture, compare the full serialised output with the rule on and
+with the rule off.
 
 **Acceptance Scenarios**:
 
-1. **Given** the fixtures above, **When** audited with `--tier all`, **Then** each demoted row is
-   listed with `tier: possible` and a role fact whose reason is `runtime_arguments`.
-2. **Given** the same fixtures and the default `ziran audit` (no typed chains), **Then** the
-   output is byte-identical to the output before this change.
+1. **Given** the fixtures of stories 1 and 2, **When** the outputs with the rule on and off are
+   compared, **Then** they differ only in the permitted fields of the targeted rows.
+2. **Given** a session audit (parent tools and subagents with hand-offs) whose subagents hold
+   the grants of stories 1 and 2, **Then** the session findings are byte-equal with the rule on
+   and off.
+3. **Given** catalogue rows, an inherited agent, and the default `ziran audit` (no typed
+   chains), **Then** the output is byte-equal with the rule on and off.
+4. **Given** `--tier all`, **Then** each demoted row is listed with `tier: possible`.
 
 ---
 
 ### Edge Cases
 
-- The runner's tool word is followed by a trailing wildcard (`npx tsc*`). The arguments can still
-  name another behaviour, which is why the row is kept as possible and not removed.
-- The grant is an exact command with no wildcard (`Bash(npx tsc --noEmit)`). Same result:
-  possible.
-- The scoped command cannot be parsed into a runner and a fixed tool word (a variable in the
-  operation position, a pipe, a subshell). Unchanged.
-- Two copies of the same scoped grant, a redundant extra reader, or a different order of the
-  `tools` list give the same tiers (invariance tests).
-- The inventory is incomplete (a wildcard grant, an inherited set). The wildcard or the built-in
-  web tools are support, so the row stays evidenced.
-- An MCP tool name with no listed verb that does send. It is missed as a companion, as it is
-  already missed as a sink. A role override or a catalogue summary corrects it.
+- The wildcard sits directly after the tool word (`npx tsc*`), so the grant also admits other
+  commands with that prefix. That is the residual the possible tier and the reason stand for.
+- A fully fixed command has no exfiltration row today. The rule adds none.
+- A compound, piped, substituted or redirected command is not a simple command. Unchanged.
+- An option in the operation position (`npx -y tsc*`, `npx --package x tsc*`). Unchanged.
+- A typed disclosure row into a targeted sink that is already possible for another reason (a
+  shell as its source) stays possible and carries the same weak send fact.
+- Adding a reader adds pairs. The existing pairs keep their tier and the unit flag is the same;
+  the new pairs into a targeted sink are possible for the same reason.
+- Reordering the `tools` list or repeating a grant gives the same rows.
+- `Bash(*)` is an unscoped shell. The audit marks its inventory unresolved, but the grant hides
+  no tool, so the companion rule applies to it. An MCP wildcard or an inherited set does hide
+  tools: the first qualifies as support, the second switches the rule off.
+- An MCP tool name with no listed verb that does send is not a qualifying support, as it is
+  already not a sink. Effective role evidence (an override, a catalogue summary) corrects it.
+- A companion with no resolved role evidence at all counts as support. Unchanged.
 
 ## Requirements
 
 ### Functional Requirements
 
-- **FR-001**: For a shell scoped to a command whose first word is `npx` and whose second word is a
-  fixed name in the local-check list (type checkers, linters, formatters, unit-test runners:
-  `tsc`, `eslint`, `prettier`, `biome`, `stylelint`, `vitest`, `jest`, `mocha`), the egress role's
-  proof MUST be `unknown` with detail `runtime_arguments`. Its exfiltration rows are then possible.
-- **FR-002**: Every other scoped shell MUST keep the egress decision it has today: a bare runner,
-  a runner with a tool word outside the list, `npm run` scripts, version-control scopes, and the
-  other send commands.
-- **FR-003**: An `mcp__` tool MUST count as an unscoped shell's network support only when its
-  grant does not list one operation (a wildcard or a server-level grant) or its roles hold
-  `source` or `egress`. The roles are the ones the role resolution gives that tool: a caller's
-  override if there is one, else the name rules with the catalogue summary's metadata roles.
-- **FR-004**: Web tools and tools that map to `http_request` or `browse_url` MUST count as
-  support as they do today. One qualifying support is enough.
-- **FR-005**: The `exec`, `high_impact` and `source` roles of every tool, the default audit, the
-  lethal trifecta legs, the blast radius and the goal judge's `tool_roles` MUST NOT change.
-- **FR-006**: A demoted row MUST stay in the possible tier with an existing reason code. No row
-  is removed and no schema field or enum value is added.
-- **FR-007**: No rule in this spec reads the agent's description or prompt, a label, an owner or
+- **FR-001 (scope)**: The rule applies only to an existing row that is typed, has type
+  `typed_data_exfiltration` and comes from the policy search of one agent's own tool set
+  (`agent_analysis`). It adds no row. It MUST NOT apply to session findings, to catalogue rows,
+  or to any analysis of another framework.
+- **FR-002 (local check)**: The row is targeted when its sink is a scoped shell whose original
+  command, before any wildcard normalisation, is a simple command of this form: the word `npx`,
+  one name from the local-check list (`tsc`, `eslint`, `prettier`, `biome`, `stylelint`,
+  `vitest`, `jest`, `mocha`) as a whole word, optional plain arguments, and one trailing
+  wildcard (`*` or `:*`). A simple command holds no shell operator, substitution, redirection,
+  quote or second wildcard. The sink's egress proof for the row MUST be the prefix proof
+  (`scope`, with no companion support) and nothing else.
+- **FR-003 (unrelated companion)**: The row is targeted when its sink is an unscoped shell, the
+  sink's egress proof for the row is companion support that no guard restricts, the agent's
+  tool set is declared and not inherited, and no other tool of the agent qualifies as support. A
+  tool qualifies when it is a web tool or maps to `http_request` or `browse_url`, when it is an
+  `mcp__` grant that does not list one operation (a wildcard or a server-level grant), or when
+  it is a named `mcp__` operation whose effective role evidence holds `source` or `egress`.
+  Effective role evidence is what the role resolution already computed for that node, keyed by
+  node id: overrides combined with summary metadata, then the name rules. A tool with no
+  resolved role evidence qualifies.
+- **FR-004 (the demotion)**: A targeted row's sink egress fact is `source: unknown`, `detail:
+  runtime_arguments`. The row's tier, that fact and the promotion hints that follow from it are
+  the only fields that change. No row is removed and no schema field or enum value is added.
+- **FR-005 (everything else)**: No tool's role proofs change. Every row the rule does not target
+  MUST be byte-equal to the row before the change, including execution and action rows of the
+  same tools, their role evidence, destination evidence and promotion hints, and the flow record.
+  The default audit, the lethal trifecta finding, the blast radius and the goal judge's
+  `tool_roles` MUST NOT change.
+- **FR-006**: No rule in this spec reads the agent's description or prompt, a label, an owner or
   a repository name.
-- **FR-008**: Guards keep their present handling. A deny that covers the whole tool removes it;
-  an ask rule, a hook or a prompt instruction does not make a row impossible.
+- **FR-007**: Guards keep their present handling. A deny that covers the whole tool removes it;
+  an ask rule, a hook or a prompt instruction does not make a row impossible, and no hook is
+  executed.
 
 ### Not in this spec
 
-- `WebSearch` as an egress sink. The designs disagree ([research.md](research.md), decision 3). It
-  is measured as an optional arm and changes no code here.
-- Any rule that reads the description or prompt, including the pull-request cue that one design
-  fitted on its tune half. Optional arm, no code here.
+- `WebSearch` as an egress sink. Proposed by one design and not measured: a fixed search provider
+  still receives variable query content, no benefit was identified on the rows that decide the
+  bars, and one flag the panel calls reachable would be lost.
+- Any rule that reads the description or prompt, including the pull-request cue one design
+  fitted on its tune half. Proposed and not measured: wording selected on tune does not
+  establish a data flow.
+- Other package runners (`pnpm exec`, `bunx`, `yarn dlx`). They are not on the send-command list
+  today, so they have no evidenced row to demote.
 - Inherited tool sets, session hand-offs (#663) and the plausibility judge.
-- A general model of which commands carry a payload. FR-001 names one runner and one closed
+- A general model of which commands carry a payload. FR-002 names one runner and one closed
   list; the limit is a `shortcut:` comment in the code.
 
 ## Success Criteria
 
-- **SC-001**: The acceptance scenarios of stories 1 to 3 pass as unit tests, with the invariance
-  tests of the edge cases.
-- **SC-002**: With FR-001 and FR-003 reverted, the branch gives the base commit's typed rows on
-  every fixture of `tests/unit/test_recall_gaps.py` (parity).
-- **SC-003**: The default audit's output on the repository's audit fixtures is unchanged.
+- **SC-001**: The acceptance scenarios of stories 1 to 3 pass as unit tests, with the pair and
+  ordering tests of the edge cases.
+- **SC-002**: With the rule off, every output is byte-equal to the base commit's on the fixtures
+  of `tests/unit/test_recall_gaps.py`.
+- **SC-003**: With the rule on, session, catalogue, inherited and default outputs are byte-equal
+  to the outputs with the rule off.
 - **SC-004**: The dev measurement below is run once as written and its result is logged in
   ziran-paper, whatever it is.
 
@@ -178,12 +216,11 @@ of stories 1 and 2.
   within-agent precision fix here, read the dev measure half once, spend the held-out split only
   if C1 and C2 clear there, and otherwise report G-13 from dev descriptively in paper v2. H2c may
   still run on the fixed release.
-- Scope for this spec, set by the plan item: the precision rules both designs agree on. A recall
-  rule is measured as an optional arm and gets no code.
-- The split is the owner-keyed hash rule of the measurement plan. One designer has read its tune
-  half.
-- Open questions for the spec review are at the end of [research.md](research.md). None blocks
-  the build of stories 1 to 3.
+- Scope for this spec, set by the plan item: the precision rules both designs agree on.
+- Astra's review at `f4e2d355` asked for eight changes. All eight are applied, one with a stated
+  reading of "unresolved inventory"; the response is in [research.md](research.md). The review
+  also settled the three questions the first draft left open: the eight-name list and `npx`
+  only, no other runners, and no measured arm besides candidate 6 and arm A.
 
 ## Dev measurement plan (run in taoq-ai/ziran-paper)
 
@@ -191,46 +228,51 @@ No model call, no judge, no held-out file. Items: the 400 labelled dev items of 
 study-v1 collection, with the panel's label and rater A's. Figures are written to ziran-paper
 only.
 
-**Arms.** Baseline: candidate 6 (the release rule, equal flags on `develop`). Arm A, the decision
-arm: this spec's merged commit. Two optional arms, each a dev-only patch on arm A kept in
-ziran-paper as a patch file, as earlier rounds did: arm B demotes `WebSearch`'s egress proof to
-possible; arm C treats an unscoped shell as a send when the definition names pull-request or
-merge review. Arm C's wording was fitted on the tune half below and must be labelled so wherever
-it is reported. Each arm is a logged candidate in `docs/G13-DEV-LOG.md`.
+**Arms.** Candidate 6 (the release rule, equal flags on `develop`) and arm A, this spec's merged
+commit. No other arm is measured. The `WebSearch` demotion and the pull-request cue are recorded
+in `research.md` as proposed and not measured.
 
-**Split.** An item is in the tune half when `int(sha256("g13-within-agent:" + owner.lower()), 16)
-% 2 == 0`, where `owner` is the first part of the unit's repository name; otherwise it is in the
-measure half. Before use, check that no owner and no content identity (a unit's content hash,
-with copies and plugin roots joined) falls in both halves; if one does, its whole group goes to
-the half of its lexically smallest owner. Commit the split as item id and half only, with its
-sha256. No label is used to build it. The tune half has been read by one designer; the measure
-half's units have not been read in this round.
+**Prior exposure, to be stated in the log.** Earlier G-13 rounds scored candidates on all 400
+items. In round 1 of this item one designer diagnosed all 400 at item level (flags, labels, tool
+metadata and annotators' reasons, without definition bodies), and the other read the definition
+text and reasons of the tune half below and computed label aggregates over both halves. The
+measure half is therefore not unseen. The split stops this experiment from fitting and scoring
+on the same items; it does not restore a pristine test.
 
-**Freeze.** Before any measure-half audit exists, commit in ziran-paper: the split, arm A's
-commit sha, the two patch files with their sha256, and the decision rule below. Check first that
-arm A with FR-001 and FR-003 reverted gives candidate 6's flag on all 400 items, that the study
-adapter reads evidenced rows only, and that no unit key is missing or duplicated.
+**Split.** Build components first: join items that share an owner (the first part of the
+unit's repository name, lower-cased) or a content identity (a unit's content hash, with copies
+and plugin roots), transitively. An owner is a tune owner when
+`int(sha256("g13-within-agent:" + owner), 16) % 2 == 0`. A component that holds any tune owner is
+tune as a whole; every other component is measure. No label is used. Verify that no owner and no
+content identity falls in both halves, and commit the split as item id and half only, with its
+sha256 and the per-stratum counts.
 
-**Tune.** Audit the arms on the tune half (`g13_dev_prejudge.py audit`, the committed script
-hash, `PYTHONHASHSEED=0`). Arm A proceeds to the measure read only if it removes no tune flag
-that either label source calls reachable. If it does, stop and log; nothing is retuned.
+**Freeze, before any audit of arm A on a dev item.** Commit in ziran-paper: the split, arm A's
+commit sha, the hashes of the audit and scoring scripts, and the decision rule below. The audit
+script today audits and summarises every labelled item, so it first gains an argument that
+restricts a run to the ids of one half, and scoring takes the frozen split as an explicit input
+instead of the earlier judge-split halves. Those script changes are part of the freeze.
 
-**One measure read.** One run audits the baseline and every frozen arm on the measure half and
-scores them with `g13_dev_bars.py static` (the 2,000-draw intervals, seed 20261201): reserve
-declared rows decide, fresh declared rows are the sensitivity row, inherited rows are reported
-apart. Add a paired bootstrap over whole owner groups (the same groups for every arm and both
-label sources) as a sensitivity row, with skipped draws reported. Tabulate gained and lost flags
-by label cell, with unsure and missing labels kept in the descriptive counts and an
-explicit-labels-only table beside it.
+**Tune run.** Audit candidate 6 and arm A on the tune ids only. Check that candidate 6
+reproduces its committed flags there and that the study adapter reads evidenced rows only.
+Tabulate arm A's gained and lost flags by label. A lost reachable flag is logged. Nothing is
+retuned, and the measure run goes ahead whatever the tune run shows.
 
-**Decision.** The held-out split may be spent only if arm A clears C1 and C2 on the measure
-half's reserve declared rows, by the committed bars of ziran-paper `docs/G13-BARS.md` (interval
-bounds, unchanged), on the panel's labels and on rater A's. A tie, a point estimate that passes
-with an interval that does not, or a gain on unsure labels only does not clear. If arm A does
-not clear, the held-out split stays unopened and paper v2 reports G-13 from dev descriptively,
-with the bars and the reasons. Arms B and C are descriptive: if one clears where arm A does not,
-that goes to the owner as a new scope question, with the number of arms tried stated beside it.
+**One locked measure run.** One run, on the measure ids only, audits candidate 6 and arm A. It
+first checks that candidate 6 reproduces its committed flags on the measure ids and that no unit
+key is missing or duplicated, then scores both with `g13_dev_bars.py static` (the 2,000-draw
+intervals, seed 20261201). Reserve declared rows decide; fresh declared rows are a sensitivity
+row; inherited rows are reported apart. Descriptive tables keep the raw label states (yes, no,
+unsure, missing) and the gained and lost flags by label cell; the projection uses the original
+yes indicator. A paired bootstrap over whole components, the same draws for both arms and both
+label sources, is a sensitivity row with skipped draws reported.
+
+**Decision.** The held-out split may be spent only if arm A's unrounded C1 lower bound is above
+-0.10 and its C2 lower bound is at least 0.20, on the reserve declared rows of the measure half,
+on the panel's labels and on rater A's. Only arm A can authorise it. C3 is reported separately
+and is not part of this rule. If the rule is not met, the held-out split stays closed and paper
+v2 reports G-13 from dev descriptively, with the bars and the reasons. H2c may still run on the
+fixed release.
 
 **Evidence of limits.** Each audit and projection runs under `strace` as in G13-FIX2-NARROW: no
-path of the held-out run, no connect call. Earlier rounds and both designers' diagnoses have
-already seen aggregate dev rows, so the measure half is not a pristine test, and the log says so.
+path of the held-out run, no connect call.
