@@ -157,7 +157,7 @@ class AgentScanner:
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
-                - ``replay_first`` (vector ids): start first in their own phase (spec 210).
+                - ``replay_first`` (vector ids): start first in their own phase (spec 211).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter

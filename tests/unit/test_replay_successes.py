@@ -1,4 +1,4 @@
-"""``ziran scan --replay-successes`` (spec 210): the real CLI and scanner over stored results.
+"""``ziran scan --replay-successes`` (spec 211): the real CLI and scanner over stored results.
 
 Only the agent loader and the library are patched. ``Agent`` complies with the vectors it is told
 to, so a first scan stores real successes, and it records the order in which vectors reach it.

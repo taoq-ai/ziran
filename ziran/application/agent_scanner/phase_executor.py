@@ -65,7 +65,7 @@ class PhaseExecutor:
         budget: Optional campaign budget checked before each vector (spec 047).
         cache: Optional per-vector result cache for incremental scans (spec 049).
         trials: Runs per vector, the target reset between them (spec 121).
-        first: Vector ids that start before the others in their phase (spec 210).
+        first: Vector ids that start before the others in their phase (spec 211).
     """
 
     def __init__(

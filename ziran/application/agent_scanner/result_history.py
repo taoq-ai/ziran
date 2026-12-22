@@ -1,4 +1,4 @@
-"""A target's earlier successes in the local result history (spec 210).
+"""A target's earlier successes in the local result history (spec 211).
 
 The history is the JSON reports in the scan's output folder. Each names its target by
 ``metadata.target_key``. A report is data only: ids are compared with the attack library's, and

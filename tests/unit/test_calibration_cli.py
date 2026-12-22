@@ -80,7 +80,7 @@ def test_defaults(runner):
     assert result.exit_code == 0
     data = Path("out/test_campaign_001_report.json").read_bytes()
     assert b'"calibration"' not in data
-    # spec 210 names the target by a hash of its path, which differs per test folder
+    # spec 211 names the target by a hash of its path, which differs per test folder
     data, named = re.subn(rb',\n +"target_key": "[0-9a-f]{64}"', b"", data)
     assert named == 1
     assert (
