@@ -103,15 +103,11 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the tools of every ``ToolNode``, subgraphs included, so calls are recorded or
         stubbed (spec 143). A tool reached any other way is refused under ``stub``."""
-        subgraphs = (g for _, g in self.graph.get_subgraphs(recurse=True))
-        graphs = [self.graph, *(g for g in subgraphs if isinstance(g, Pregel))]
         self._wrap_tools(
             (
                 tool
-                for g in graphs
-                for node in g.nodes.values()
-                if isinstance(node.bound, ToolNode)
-                for tool in node.bound.tools_by_name.values()
+                for _, _, node, _ in self._mounted_tools()
+                for tool in node.tools_by_name.values()
             ),
             mode,
             scope,
