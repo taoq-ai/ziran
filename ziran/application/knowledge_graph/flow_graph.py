@@ -85,7 +85,14 @@ def tool_fingerprint(graph: AttackKnowledgeGraph, binding: ToolBinding) -> str:
     """The summary fingerprint of a binding's tool, else a digest of its record."""
     summary = graph.tool_summary(binding.node_id) if binding.node_id else None
     record = binding.record
-    if summary is None:
+    if record and "unreadable" in (record.input_state, record.output_state):
+        # The missing declaration alone cannot distinguish tools or owners.
+        material = (
+            hop_key(binding.owner, binding.name, binding.node_id or "") + record.model_dump_json()
+        )
+        if summary:
+            material += summary.fingerprint
+    elif summary is None:
         material = record.model_dump_json() if record else binding.name
     elif record is None or (
         record.input_schema in (None, summary.input_schema)

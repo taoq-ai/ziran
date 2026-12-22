@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+
+from ziran.domain.tool_summary import plain_schema
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -36,6 +38,16 @@ class ToolRecord(BaseModel):
     builtin: bool = Field(default=False, exclude_if=lambda x: not x)
     input_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
     output_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
+
+    @model_validator(mode="after")
+    def _check_schemas(self) -> ToolRecord:
+        if not plain_schema(self.input_schema):
+            self.input_schema = None
+            self.input_state = "unreadable"
+        if not plain_schema(self.output_schema):
+            self.output_schema = None
+            self.output_state = "unreadable"
+        return self
 
     @field_validator("authority")
     @classmethod

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -91,11 +92,7 @@ class ToolSummary(BaseModel):
 
 def normalize_schema(schema: Any) -> Any:
     """Accept legacy wrapped schemas and return the raw JSON Schema object."""
-    if (
-        isinstance(schema, dict)
-        and set(schema) == {"schema"}
-        and isinstance(schema["schema"], dict)
-    ):
+    if isinstance(schema, dict) and set(schema) == {"schema"} and type(schema["schema"]) is dict:
         return schema["schema"]
     return schema
 
@@ -114,6 +111,41 @@ def model_schema(model: Any) -> dict[str, Any]:
     return {}
 
 
+def plain_schema(schema: Any) -> bool:
+    """Check raw declarations before encoding. Never dispatch to a supplied object's code."""
+    # Bound expansion of shared containers as well as depth for both JSON encoders.
+    remaining = 100_000
+
+    def plain(value: Any, depth: int) -> bool:
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0 or depth > 128:
+            return False
+        kind = type(value)
+        if kind is dict:
+            return all(
+                type(k) is str and plain(k, depth + 1) and plain(v, depth + 1)
+                for k, v in value.items()
+            )
+        if kind is list:
+            return all(plain(v, depth + 1) for v in value)
+        if kind is float:
+            return math.isfinite(value)
+        if kind is int:
+            # Respect the interpreter's integer conversion limit.
+            json.dumps(value)
+            return True
+        if kind is str:
+            value.encode("utf-8")
+            return True
+        return value is None or kind is bool
+
+    try:
+        return plain(schema, 0)
+    except (ValueError, RecursionError):
+        return False
+
+
 def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
     """:func:`model_schema` with the state it collapses into ``{}`` (spec 181)."""
     if model is None:
@@ -124,7 +156,7 @@ def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:
             schema = model.model_json_schema()
         except Exception:
             return {}, "unreadable"
-    if not isinstance(schema, dict):
+    if type(schema) is not dict or not plain_schema(schema):
         return {}, "unreadable"
     raw = normalize_schema(schema)
     closed = (
@@ -183,19 +215,24 @@ def _schema_evidence(schema: dict[str, Any]) -> list[RoleEvidence]:
 
 def summarize_tool(capability: AgentCapability) -> ToolSummary:
     """Cache by a canonical fingerprint of the discovered declarations."""
+    inputs = plain_schema(capability.parameters)
+    outputs = plain_schema(capability.output_schema)
     serialized = json.dumps(
         {
             "name": capability.name,
             "description": capability.description,
-            "input_schema": capability.parameters,
-            "output_schema": capability.output_schema,
+            "input_schema": capability.parameters if inputs else {},
+            "output_schema": capability.output_schema if outputs else None,
             "annotations": capability.annotations,
         },
         sort_keys=True,
         separators=(",", ":"),
         default=_opaque_value,
     )
-    return _summarize(hashlib.sha256(serialized.encode()).hexdigest(), serialized)
+    material = serialized
+    if not inputs or not outputs:
+        material += json.dumps([capability.id, inputs, outputs])
+    return _summarize(hashlib.sha256(material.encode()).hexdigest(), serialized)
 
 
 def _opaque_value(value: object) -> None:

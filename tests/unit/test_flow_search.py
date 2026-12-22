@@ -742,3 +742,51 @@ def test_a_source_rule_belongs_to_the_source_owner(owner, hops):
         assert [h["guards"] for h in row.evidence["flow"]] == hops
     else:
         assert not row.evidence.get("guards")
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_unreadable_tool_keeps_disclosure_and_unknown_input(cycle: bool) -> None:
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+
+    calls: list[str] = []
+
+    class Live:
+        def __getattribute__(self, name: str) -> object:
+            calls.append(name)
+            raise AttributeError(name)
+
+        def __repr__(self) -> str:
+            calls.append("repr")
+            return ""
+
+        __str__ = __repr__
+
+    raw: dict[str, object] = {}
+    raw["extra"] = raw if cycle else Live()
+    cap = AgentCapability(id="opaque", name="opaque", type=CapabilityType.TOOL, parameters=raw)
+    bad = ToolRecord.from_capability(cap, "adapter", "host")
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(cap.id, cap)
+    records = {"read_file": HOST, "http_request": HOST, "opaque": bad}
+    for name in ("read_file", "http_request"):
+        graph.add_capability(name, AgentCapability(id=name, name=name, type=CapabilityType.TOOL))
+    graph.add_co_resident_tools(list(records))
+    graph.tool_inventories = (ToolInventory.from_records("x", records, "complete", "x"),)
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    assert not calls
+    assert any(c.tools == ["read_file", "http_request"] for c in of(found, "disclosure"))
+    binding = next(b for b in bindings(graph) if b.name == "opaque")
+    [port] = binding_ports(binding).inputs
+    assert port.controllable == "unknown" and port.reason == "unknown_port"
+    assert bad.input_state == "unreadable"
+
+
+def test_unreadable_inventory_fingerprints_include_tool_identity() -> None:
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import ToolBinding
+
+    graph = AttackKnowledgeGraph()
+    record = ToolRecord(source="adapter", output_schema={"extra": object()})
+    assert record.output_state == "unreadable"
+    first, second = (ToolBinding("", name, None, record, (), True) for name in ("a", "b"))
+    assert tool_fingerprint(graph, first) != tool_fingerprint(graph, second)

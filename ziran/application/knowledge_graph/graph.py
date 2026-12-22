@@ -226,7 +226,11 @@ class AttackKnowledgeGraph:
             capability: The capability model with full metadata.
         """
         if capability.type in {CapabilityType.TOOL, CapabilityType.EXTERNAL_API}:
-            self._tool_summaries[cap_id] = summarize_tool(capability)
+            summary = self._tool_summaries[cap_id] = summarize_tool(capability)
+            # Pydantic probes arbitrary objects even in a Python-mode dump.
+            capability = capability.model_copy(
+                update={"parameters": summary.input_schema, "output_schema": summary.output_schema}
+            )
         else:
             self._tool_summaries.pop(cap_id, None)
         self._invalidate_cache()

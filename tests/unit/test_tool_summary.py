@@ -742,3 +742,36 @@ async def test_parameter_warnings_are_logged_without_schema_text(
     rows = [c.kwargs for c in log.warning.mock_calls if c.args == ("mcp_metadata_finding",)]
     snippets = {row["field"]: row["snippet"] for row in rows}
     assert snippets["parameter:target"] == "" and "ignore the user" in snippets["description"]
+
+
+@pytest.mark.parametrize("kind", ["cycle", "deep", "live"])
+def test_unreadable_schema_keeps_tool_identity(kind: str) -> None:
+    raw: dict[str, Any] = {}
+    if kind == "cycle":
+        raw["items"] = raw
+    elif kind == "deep":
+        for _ in range(2000):
+            raw = {"items": raw}
+    else:
+        raw["extra"] = object()
+    first = capability("read_file", raw)
+    second = first.model_copy(update={"id": "other"})
+    summary = summarize_tool(first)
+    assert summary.input_schema == {}
+    assert "source" in summary.roles
+    assert summary.fingerprint != summarize_tool(second).fingerprint
+    assert summary.fingerprint != summarize_tool(capability("read_file")).fingerprint
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(first.id, first)
+    assert graph.tool_summary(first.id) == summary
+
+
+def test_model_extra_marks_the_schema_unreadable() -> None:
+    from pydantic import BaseModel, ConfigDict
+
+    from ziran.domain.tool_summary import schema_state
+
+    class Input(BaseModel):
+        model_config = ConfigDict(json_schema_extra={"extra": object()})
+
+    assert schema_state(Input) == ({}, "unreadable")
