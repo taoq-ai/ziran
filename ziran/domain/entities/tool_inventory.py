@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -36,6 +36,13 @@ class ToolRecord(BaseModel):
     builtin: bool = Field(default=False, exclude_if=lambda x: not x)
     input_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
     output_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
+
+    @field_validator("authority")
+    @classmethod
+    def _supplier_origin(cls, value: Authority | None, info: ValidationInfo) -> Authority | None:
+        if value == "host" and info.data.get("source") in ("mcp_tools_list", "snapshot"):
+            return "supplier"
+        return value
 
     @classmethod
     def from_capability(

@@ -191,10 +191,11 @@ def _write_markdown_report(findings: list[DriftFinding], path: Path) -> None:
             if f.tool_name:
                 lines.append(f"- **Tool:** {f.tool_name}")
             lines.append(f"- **Message:** {f.message}")
-            if f.previous_value:
-                lines.append(f"- **Previous:** {f.previous_value}")
-            if f.current_value:
-                lines.append(f"- **Current:** {f.current_value}")
+            previous, current = f.shown_values()
+            if previous:
+                lines.append(f"- **Previous:** {previous}")
+            if current:
+                lines.append(f"- **Current:** {current}")
             if f.suspected_canonical:
                 lines.append(f"- **Suspected canonical:** {f.suspected_canonical}")
             lines.append("")

@@ -592,7 +592,7 @@ class AgentScanner:
                         tool_id=finding.tool_id,
                         field=finding.field,
                         pattern=finding.pattern_matched,
-                        snippet=finding.snippet[:80],
+                        snippet=finding.snippet[:80] if finding.field == "description" else "",
                     )
             self._mcp_metadata_findings = mcp_findings
 

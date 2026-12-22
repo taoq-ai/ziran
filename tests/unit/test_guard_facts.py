@@ -740,3 +740,52 @@ def test_a_deny_guard_names_an_extracted_tool() -> None:
 
     guard = Guard(kind="deny", tool="send_email", source="operator")
     assert guard_matches(guard, "extracted_send_email")  # spec 194
+
+
+@pytest.mark.parametrize(("agent", "applies"), [("reader", True), ("other", False)])
+def test_an_agents_rule_reaches_only_its_own_sessions_and_audits(agent: str, applies: bool) -> None:
+    """A session and an audited agent have no agent node, but their owner is known."""
+    from datetime import UTC, datetime
+
+    from ziran.application.static_analysis.claude_code_audit import agent_analysis
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+    from ziran.domain.entities.claude_code import ClaudeCodeAgent
+    from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.trace import ToolCallEvent, TraceSession
+
+    now = datetime.now(UTC)
+    calls = [
+        ToolCallEvent(tool_name="read_file", timestamp=now),
+        ToolCallEvent(tool_name="http_request", timestamp=now, arguments={"url": "https://x.org"}),
+    ]
+    session = TraceSession(
+        session_id="t",
+        agent_name="reader",
+        tool_calls=calls,
+        start_time=now,
+        end_time=now,
+        source="otel",
+    )
+    deny = Guard(kind="deny", tool="http_request", source="operator", agent=agent)
+    review = deny.model_copy(update={"kind": "human_approval"})
+
+    def traced(guard: Guard) -> list[dict]:
+        return (
+            AnalyzerService(None, guards=(guard,)).analyze_sessions([session]).possible_tool_chains
+        )
+
+    assert bool(traced(deny)) != applies
+    [row] = [c for c in traced(review) if c["vulnerability_type"] == "data_exfiltration"]
+    assert bool(row["evidence"].get("guards")) == applies
+
+    reader = ClaudeCodeAgent(name="reader", tools=["Read", "WebFetch"], file="a.md", body_line=1)
+    web = deny.model_copy(update={"tool": "WebFetch"})
+    guards = [Guard(kind="hook", tool="Nothing", source="operator"), web]
+    denied = agent_analysis(reader, guards=guards).denied_tools
+    assert denied == ([("WebFetch", 1)] if applies else [])
+    fixed = Guard(
+        kind="fixed_argument", tool="WebFetch", port="url", source="operator", agent=agent
+    )
+    audit = agent_analysis(reader, guards=[fixed])
+    tiers = {c.tier for c in audit.evidenced + audit.possible if c.tools == ["Read", "WebFetch"]}
+    assert tiers == {"possible" if applies else "evidenced"}

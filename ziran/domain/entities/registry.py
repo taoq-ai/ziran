@@ -56,6 +56,12 @@ class DriftFinding(BaseModel):
         """Stable dedup key: ``(server, tool, drift-kind)``."""
         return drift_fingerprint(self.server_name, self.tool_name or "", self.drift_type)
 
+    def shown_values(self) -> tuple[str | None, str | None]:
+        """Before and after for a person. Schema text stays in the JSON report (ADR 0005)."""
+        if (self.field or "").startswith("parameter"):  # "parameters", or "parameter:<name>"
+            return None, None
+        return self.previous_value, self.current_value
+
     def to_alertable(self) -> AlertableFinding:
         """Map this drift finding to the normalized alerting shape.
 
@@ -70,10 +76,11 @@ class DriftFinding(BaseModel):
             fields["Tool"] = self.tool_name
         if self.field:
             fields["Field"] = self.field
-        if self.previous_value is not None:
-            fields["Previous"] = self.previous_value
-        if self.current_value is not None:
-            fields["Current"] = self.current_value
+        previous, current = self.shown_values()
+        if previous is not None:
+            fields["Previous"] = previous
+        if current is not None:
+            fields["Current"] = current
         if self.suspected_canonical:
             fields["Suspected canonical"] = self.suspected_canonical
 
