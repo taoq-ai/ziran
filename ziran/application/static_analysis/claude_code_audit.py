@@ -262,7 +262,12 @@ def agent_analysis(
         graph.add_capability(tool, claude_code_tool_capability(tool))
     graph.add_co_resident_tools(tools)
     # Cycle enumeration is exponential on a complete graph (12 tools never finish).
-    analyzer = ToolChainAnalyzer(graph, typed=typed, role_overrides=role_overrides)
+    analyzer = ToolChainAnalyzer(
+        graph,
+        typed=typed,
+        role_overrides=role_overrides,
+        within_agent=declared_tools(agent) is not None,
+    )
     analysis = analyzer.analyze_tiers(include_cycles=False)
     # a scoped rule's provenance is the agent file and the line of its ``tools`` entry
     line = agent.line_of("tools")

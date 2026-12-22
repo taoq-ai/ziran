@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.guards import denied, guard_matches, guard_reading
 from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
-from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
 from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
@@ -90,6 +90,33 @@ class SupportedRole(RoleEvidence):
     supported_by: str
 
 
+# shortcut: one runner and a closed list of checks, widen with a payload model.
+_LOCAL_CHECK = re.compile(
+    r"npx (?:tsc|eslint|prettier|biome|stylelint|vitest|jest|mocha)"
+    r"(?: [\w./=:@,+-]+)*(?: ?\*|:\*)"
+)
+
+
+def weak_send(tool: str, chosen: RoleEvidence, scope: Mapping[str, Proofs]) -> bool:
+    """Is the only send evidence a local check or unrelated named MCP operations?"""
+    command = shell_command(tool)
+    if command is None or chosen.role != "egress" or chosen.source != "scope":
+        return False
+    if not isinstance(chosen, SupportedRole):
+        return _LOCAL_CHECK.fullmatch(command) is not None
+    if chosen.detail or command.replace(":*", "").replace("*", "").strip():
+        return False  # Restricted support or a scoped shell.
+    for name, proofs in scope.items():
+        if name == tool or not has_network_tool([name]):
+            continue
+        parts = name.split("__", 2)
+        if len(parts) != 3 or parts[0] != "mcp" or not all(parts) or "*" in name:
+            return False
+        if not proofs or "source" in proofs or "egress" in proofs:
+            return False
+    return True
+
+
 def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
     summary = graph.tool_summary(t)
     name = summary.name if summary else t.removeprefix("tool_")
@@ -147,26 +174,6 @@ def code_egress(
             supported_by=tool,
         )
     return proof("egress", "unknown", "runtime_arguments")
-
-
-def calibrated_proofs(
-    graph: AttackKnowledgeGraph, tool: str, final: Proofs, overrides: Mapping[str, Any]
-) -> Proofs:
-    """Possible-strength proofs of roles a calibrated threshold adds (spec 199, FR-015, FR-016).
-
-    For the typed search only: the result never enters the scopes other logic reads. An override
-    holds the whole role set and a code tool's egress is removed on purpose, so neither gains one.
-    """
-    part = graph.calibration[0].role_typing if graph.calibration else None
-    scores = (graph.added_role_scores or {}).get(tool)
-    if not (graph.calibration and part and scores):
-        return {}
-    removed = ROLES if tool in overrides else ("egress",) if is_code(graph, tool) else ()
-    digest = graph.calibration[1].removeprefix("sha256:")[:12]
-    return {
-        role: (RoleEvidence(role=role, source="calibrated", detail=digest, confidence=score),)
-        for role, score in added_roles(final, scores, part.roles, removed).items()
-    }
 
 
 def role_fact(tool: str, item: RoleEvidence) -> ChainFact:

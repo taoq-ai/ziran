@@ -20,6 +20,8 @@ Most agents that build and test code declare a read tool and an unscoped `Bash`,
   `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, or `npm run` (for example `Bash(curl:*)`, `Bash(gh *)`,
   `PowerShell(curl:*)`).
 
+[Spec 203](within-agent-evidence.md) moves local `npx` checks and unscoped shells supported only by named MCP operations that neither read nor send to the possible disclosure tier for declared tool sets.
+
 ## What you will see
 
 - With `ziran audit --typed-chains`, an agent with `Read`, `Grep`, `Glob` and `Bash` gets no

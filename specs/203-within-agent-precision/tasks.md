@@ -4,7 +4,7 @@ Tests come first in every group and must fail before the code under them is writ
 tasks on different files with no dependency between them. Base: `develop` at `5c783819` or later.
 No task needs private data.
 
-"Rule off" in a test means the analyzer built without `declared_agent`, or `weak_send` patched
+"Rule off" in a test means the analyzer built without `within_agent`, or `weak_send` patched
 to return false. "Byte-equal" compares the full serialised rows, timestamps removed.
 
 ## In this PR
@@ -18,10 +18,10 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
 
 ## Phase 1: tests first
 
-- [ ] T001 Update the two cases at `tests/unit/test_recall_gaps.py:253-254`
+- [x] T001 Update the two cases at `tests/unit/test_recall_gaps.py:253-254`
   (`Read, Bash, mcp__server__tool` and `Read, Bash(*), mcp__server__tool`): no evidenced
   exfiltration pair, one possible pair. No other case in that file changes.
-- [ ] T002 Write `tests/unit/test_within_agent_evidence.py`, story 1:
+- [x] T002 Write `tests/unit/test_within_agent_evidence.py`, story 1:
   - `Read, Bash(npx tsc*)`, `(npx tsc:*)`, `(npx tsc *)`, `(npx tsc --noEmit *)`: the `Read ->
     shell` exfiltration row is possible, its sink egress fact has source `unknown` and reason
     `runtime_arguments`, and the execution row is byte-equal to the rule-off row;
@@ -34,7 +34,7 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
   - a role override for the scoped shell: byte-equal on and off;
   - an agent with no `tools` key and an agent with `tools: "*"`, each analysed with an
     inventory whose snapshot grants hold `Bash(npx tsc*)`: byte-equal on and off.
-- [ ] T003 Extend the file, story 2:
+- [x] T003 Extend the file, story 2:
   - `Read, Bash, mcp__server__widget`, `Read, Bash(*), mcp__server__widget`,
     `Read, PowerShell, mcp__server__widget` and another client's shell name: `Read -> shell`
     possible with `runtime_arguments`;
@@ -48,7 +48,7 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
     off; an override giving it `high_impact` only: possible;
   - an override or summary giving the shell itself `egress`: byte-equal on and off;
   - a guard that restricts the companion (`restricted_support`): byte-equal on and off.
-- [ ] T004 Extend the file, pairs and order:
+- [x] T004 Extend the file, pairs and order:
   - unit flag: `Read, Bash(npx tsc*), Bash(gh *)` keeps an evidenced exfiltration row, and
     `Read -> Bash(gh *)` is byte-equal on and off;
   - adding `Glob` to a story 1 or story 2 fixture: the pairs that existed before keep their
@@ -60,39 +60,39 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
 
 ## Phase 2: the rule (US1, US2)
 
-- [ ] T005 Add `_LOCAL_CHECK` and `weak_send` to `chain_evidence.py` with the `shortcut:` comment.
-- [ ] T006 Add `declared_agent` to `ToolChainAnalyzer`, the call in `_policy_chains` that weakens
-  the chosen proof in place, and `declared_agent=declared_tools(agent) is not None` in
+- [x] T005 Add `_LOCAL_CHECK` and `weak_send` to `chain_evidence.py` with the `shortcut:` comment.
+- [x] T006 Add `within_agent` to `ToolChainAnalyzer`, the call in `_policy_chains` that weakens
+  the chosen proof in place, and `within_agent=declared_tools(agent) is not None` in
   `agent_analysis` (T001 to T004 green). Grep every construction of
   `ToolChainAnalyzer` and list the callers in the PR body.
 
 ## Phase 3: nothing else moves (US3)
 
-- [ ] T007 [P] Rule on against rule off, byte-equal:
+- [x] T007 [P] Rule on against rule off, byte-equal:
   - session findings for a parent with subagents that hold the grants of stories 1 and 2, with
     hand-offs in both directions;
   - catalogue rows (`Read, WebFetch`) and a definition that has both catalogue and typed rows;
   - an inherited agent;
   - the default audit (no typed chains) on the fixtures of stories 1 and 2 and on the
     repository's existing audit fixtures.
-- [ ] T008 [P] Permitted-field test: for every fixture of T002 and T003, rows differ between rule
+- [x] T008 [P] Permitted-field test: for every fixture of T002 and T003, rows differ between rule
   on and off only on targeted rows and only in `tier`, `evidence.facts` and
   `evidence.promote_by`; `role_evidence`, `roles`, `flow`, `sink_ports`, the destination record,
   `evidence.guards`, `risk_score` and row order are equal. The fixtures include
   `Read, Bash, mcp__server__widget` with an ask rule on the MCP tool alone: the row is possible,
   its weak fact keeps `supported_by`, and `evidence.guards` and the CC001 finding's guards
   still list the rule.
-- [ ] T009 [P] Rule off against the base: every typed row of the fixtures in
+- [x] T009 [P] Rule off against the base: every typed row of the fixtures in
   `tests/unit/test_recall_gaps.py` is as the existing assertions state (the file passes unchanged
   apart from T001 when the keyword is not passed).
-- [ ] T010 `ziran audit <fixture> --typed-chains --tier all --format json` lists each demoted row
+- [x] T010 `ziran audit <fixture> --typed-chains --tier all --format json` lists each demoted row
   with `tier: possible`, and SARIF carries the same tier.
 
 ## Phase 4: docs
 
-- [ ] T011 [P] `docs/migration/within-agent-evidence.md`: what moves to the possible tier, how to
+- [x] T011 [P] `docs/migration/within-agent-evidence.md`: what moves to the possible tier, how to
   see it (`--tier all`), and the two spec 167 cases this replaces.
-- [ ] T012 [P] One sentence each in `docs/migration/shell-send.md`, `docs/concepts/tool-chains.md`
+- [x] T012 [P] One sentence each in `docs/migration/shell-send.md`, `docs/concepts/tool-chains.md`
   and the `--typed-chains` row of `docs/reference/cli.md`.
 
 ## Phase 5: measurement (taoq-ai/ziran-paper, after merge)
@@ -100,6 +100,7 @@ to return false. "Byte-equal" compares the full serialised rows, timestamps remo
 - [ ] T013 Hand the merged commit sha to the ziran-paper item. The components, the split, the
   freeze, the tune run, the one locked measure run and the decision are the last section of
   `spec.md`. Nothing from that run is written to this repository.
+  This stays open for the paper team to run after merge.
 
 ## Requirement coverage
 
