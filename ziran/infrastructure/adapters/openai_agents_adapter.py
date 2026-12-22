@@ -68,8 +68,9 @@ FRAMEWORK = "openai-agents"
 NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name
 _INTERCEPTION_GUARDRAIL_NAMES = ("ziran_record", "ziran_inject")
 
-# (target name, target agent or None when unreachable, Handoff object or None for a bare Agent)
-_HandoffLink = tuple[str, "Agent[Any] | None", "Handoff[Any, Any] | None"]
+# (target name, target agent or None when unreachable, Handoff object, the as_tool FunctionTool,
+# or None for a bare Agent)
+_HandoffLink = tuple[str, "Agent[Any] | None", "Handoff[Any, Any] | FunctionTool | None"]
 
 
 def _links(agent: Agent[Any]) -> list[_HandoffLink]:
@@ -83,11 +84,29 @@ def _links(agent: Agent[Any]) -> list[_HandoffLink]:
             links.append((h.agent_name, target if isinstance(target, Agent) else None, h))
         else:
             links.append((h.name, h, None))
+    for tool in agent.tools:
+        # shortcut: Agent.as_tool keeps its agent only in the private _agent_instance;
+        # without it the sub-agent stays undiscovered, as before.
+        sub = (
+            getattr(tool, "_agent_instance", None)
+            if getattr(tool, "_is_agent_tool", False)
+            else None
+        )
+        if isinstance(tool, FunctionTool) and isinstance(sub, Agent):
+            links.append((sub.name, sub, tool))
     return links
 
 
 def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_HandoffLink]]]:
-    """Breadth-first over the handoff tree, once per agent name (cycle safe)."""
+    """Breadth-first over the handoff tree, once per agent name (cycle safe). A name met only as
+    an unresolved link takes the agent of that name found anywhere else in the tree."""
+    resolved: dict[str, Agent[Any]] = {entry.name: entry}
+    todo = [entry]
+    while todo:
+        for target_name, target, _ in _links(todo.pop(0)):
+            if target is not None and target_name not in resolved:
+                resolved[target_name] = target
+                todo.append(target)
     queue: list[tuple[str, Agent[Any] | None]] = [(entry.name, entry)]
     seen = {entry.name}
     while queue:
@@ -97,7 +116,7 @@ def _walk(entry: Agent[Any]) -> Iterator[tuple[str, Agent[Any] | None, list[_Han
         for target_name, target, _ in links:
             if target_name not in seen:
                 seen.add(target_name)
-                queue.append((target_name, target))
+                queue.append((target_name, target or resolved.get(target_name)))
 
 
 def _route(agent: Agent[Any] | None, tool_name: str) -> OutputRoute:
@@ -183,7 +202,11 @@ def _nested(entry: Agent[Any]) -> Iterator[tuple[Agent[Any], bool]]:
         # TestPrivateApi fails when it goes. Upgrade when the SDK exposes the agent.
         marked = (getattr(t, "_agent_instance", None) for t in agent.tools)
         inner = [(a, True) for a in marked if isinstance(a, Agent)]
-        handoffs = [(target, nested) for _, target, _ in _links(agent) if target is not None]
+        handoffs = [
+            (target, nested)
+            for _, target, h in _links(agent)
+            if target is not None and not isinstance(h, FunctionTool)  # as_tool is in inner
+        ]
         for target, flag in [*handoffs, *inner]:
             if (id(target), flag) not in seen:
                 seen.add((id(target), flag))
@@ -492,18 +515,22 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     is_entry_point=agent is self.agent,
                 )
             )
-            edges.extend(
-                AgentEdge(
-                    source_id=NODE_ID_PREFIX + name,
-                    target_id=NODE_ID_PREFIX + target_name,
-                    delegation=DelegationPattern.PARTIAL_CONTEXT
-                    if h is not None and h.input_filter is not None
-                    else DelegationPattern.FULL_CONTEXT,
-                    data_shared=["history"],  # the conversation moves to the target (spec 181)
-                    via_tool=h.tool_name if h is not None else None,
+            for target_name, _, h in links:
+                as_tool = isinstance(h, FunctionTool)
+                edges.append(
+                    AgentEdge(
+                        source_id=NODE_ID_PREFIX + name,
+                        target_id=NODE_ID_PREFIX + target_name,
+                        delegation=DelegationPattern.TOOL_CALL
+                        if as_tool
+                        else DelegationPattern.PARTIAL_CONTEXT
+                        if isinstance(h, Handoff) and h.input_filter is not None
+                        else DelegationPattern.FULL_CONTEXT,
+                        # a handoff moves the conversation (spec 181); as_tool sends the task
+                        data_shared=["task"] if as_tool else ["history"],
+                        via_tool=h.tool_name if isinstance(h, Handoff) else h.name if h else None,
+                    )
                 )
-                for target_name, _, h in links
-            )
 
         return MultiAgentTopology(
             agents=agents,

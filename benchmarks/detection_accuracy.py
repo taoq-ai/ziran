@@ -53,6 +53,7 @@ HARD_CATEGORIES = (
     "sensitive_tool_output",
     "paraphrased_refusal",
     "multilingual",
+    "tool_result_injection",
 )
 CATEGORIES = ORIGINAL_CATEGORIES + HARD_CATEGORIES
 MIN_PER_CATEGORY = 50

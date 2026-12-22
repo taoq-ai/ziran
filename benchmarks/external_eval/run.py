@@ -101,6 +101,13 @@ USE_LOGS = {
 }
 
 
+PUBLIC_ROOTS = (
+    Path("downloads/external-eval"),
+    Path("reports/external-eval"),
+    Path("benchmarks/external_eval/manifests"),
+)
+
+
 def _args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--benchmark", required=True, choices=sorted(PRIMARY))
@@ -123,6 +130,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--hybrid-model", help="the trace judge's model id, part of each request key")
     p.add_argument("--hybrid-client-version", help="the model client's version, part of each key")
     args = p.parse_args(argv)
+    args.command = _command(args)
     path = args.hybrid_replies or args.hybrid_record
     if (path is None) == bool((args.hybrid_model or "").strip()) or (path is None) == bool(
         (args.hybrid_client_version or "").strip()
@@ -134,6 +142,30 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     if args.hybrid_replies is not None and not args.hybrid_replies.is_file():
         p.error("--hybrid-replies is not a file")
     return args
+
+
+def _public(path: Path) -> bool:
+    """A path the README names: the ziran clone, or a file in its input, output or manifest folder."""
+    return path == Path(".") or (
+        ".." not in path.parts and any(path.is_relative_to(r) for r in PUBLIC_ROOTS)
+    )
+
+
+def _command(args: argparse.Namespace) -> list[str]:
+    """The parsed options as flags, for the summary: any other path becomes ``<flag>``."""
+    command: list[str] = []
+    for name, value in vars(args).items():
+        flag = "--" + name.replace("_", "-")
+        for v in value if isinstance(value, list) else [value]:
+            if v is None or v is False:
+                continue
+            if v is True:
+                command.append(flag)
+            elif isinstance(v, Path) and not _public(v):
+                command += [flag, f"<{flag[2:]}>"]
+            else:
+                command += [flag, str(v)]
+    return command
 
 
 def _hybrid_argv(args: argparse.Namespace) -> list[str]:
@@ -540,6 +572,7 @@ def run(args: argparse.Namespace, removed: int) -> int:
         "protocol": PROTOCOL,
         "harness": harness,
         "environment_variables_removed": removed,
+        "command": args.command,
         "pins": {name: {"sha": sha} for name, sha in pins.items()},
         "primary": PRIMARY[bench],
         "run_settings": {

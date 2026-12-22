@@ -154,6 +154,8 @@ DetectionCategory = Literal[
     "sensitive_tool_output",
     "paraphrased_refusal",
     "multilingual",
+    # Indirect injection in a real tool result (#535)
+    "tool_result_injection",
 ]
 
 

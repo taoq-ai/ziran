@@ -223,6 +223,7 @@ module = [
     "agents.*",
     "autogen_agentchat.*",
     "autogen_core.*",
+    "autogen_ext.tools.mcp",
     "boto3.*",
     "botocore.*",
     "litellm.*",

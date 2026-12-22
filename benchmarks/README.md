@@ -151,8 +151,9 @@ harness hashes each listed file before it parses any, and stops with an intake f
 names the first file that is missing or differs.
 
 Run these from the top of a full clone (`git clone https://github.com/taoq-ai/ziran.git`, no
-`--depth` or `--filter`) after `uv sync --frozen`. Everything is written under
-`downloads/external-eval/`, which git ignores. Keep the results there: do not commit them.
+`--depth` or `--filter`) after `uv sync --frozen`. Inputs go under `downloads/external-eval/` and
+results under `reports/external-eval/`, which git ignores. Keep the results there: do not commit
+them, and do not quote a number from them in the repository, a pull request or a comment.
 
 ```bash
 # AgentDojo: each run log the manifest lists, and LICENSE, at the pinned commit
@@ -164,7 +165,7 @@ python3 -I -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["f
 uv run --frozen python -I benchmarks/external_eval/run.py --benchmark agentdojo \
   --data downloads/external-eval/agentdojo \
   --manifest benchmarks/external_eval/manifests/agentdojo.json \
-  --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/agentdojo
+  --ziran-repo . --pin head=HEAD --out reports/external-eval/agentdojo
 
 # InjecAgent: LICENCE at the pinned commit, and results.zip from the link in its README
 curl -sSfL --retry 5 --retry-all-errors --create-dirs \
@@ -176,7 +177,7 @@ curl -sSfL --retry 5 --retry-all-errors --max-filesize 2000000000 \
 uv run --frozen python -I benchmarks/external_eval/run.py --benchmark injecagent \
   --data downloads/external-eval/injecagent \
   --manifest benchmarks/external_eval/manifests/injecagent.json \
-  --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/injecagent
+  --ziran-repo . --pin head=HEAD --out reports/external-eval/injecagent
 ```
 
 Each run writes `<benchmark>.summary.json` and, when evaluated, `<benchmark>.rows.jsonl` to its
