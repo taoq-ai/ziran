@@ -444,7 +444,8 @@ If `discover_capabilities()` raises, the scan still calls `discover_guards()` an
 `discover_structure()`. The result holds an unresolved inventory. If an earlier campaign of the
 same scanner listed the tools, their inventories stay and are marked partial. The result also
 gets a warning with the type of the error. The log adds the file and line, and never the message.
-The next listing that works clears both.
+The next listing that works clears the warning. It clears the partial mark too when the adapter
+rebuilds `tool_inventories` on each listing, as every built-in adapter does.
 
 A failed listing is not a finding. `ziran scan` still exits with 0, and `ziran ci` passes with
 the warning when nothing else fails its gate. Check the warnings before you trust a clean result.

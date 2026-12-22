@@ -49,9 +49,9 @@ def record_listing(
     # an earlier campaign's failure is over, or replaced below
     graph.warnings[:] = [w for w in graph.warnings if not w.startswith(LISTING_FAILED)]
     if error is None:
-        adapter.tool_inventories = tuple(
-            i for i in adapter.tool_inventories if not i.reason.startswith(LISTING_FAILED)
-        )
+        kept = tuple(i for i in adapter.tool_inventories if not i.reason.startswith(LISTING_FAILED))
+        if kept != adapter.tool_inventories:  # an adapter can expose it read-only
+            adapter.tool_inventories = kept
         return []
     target, kind = type(adapter).__name__, type(error).__name__
     frame = traceback.extract_tb(error.__traceback__)[-1]

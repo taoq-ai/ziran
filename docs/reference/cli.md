@@ -586,7 +586,8 @@ that covers the three legs only together with the agents it delegates to (along 
 edges, transitively) gets a `lethal_trifecta_delegated` chain; its evidence names the agents
 (`agent`, `agents`), and the scan's SARIF carries it under rule `LT002`. When only a link with a
 confidence below 0.5 completes the legs, the chain is possible (`low_confidence_edge`), so it does
-not fail `ziran ci` by default.
+not fail `ziran ci` by default. A `lethal_trifecta` is possible too when a guard restricts the
+agent's own tools and only such a link reaches an unrestricted one.
 
 `ziran analyze-traces` adds the order: a session gets a `lethal_trifecta` (with `rule_id`
 `LT001` in its evidence) only when its calls cover the three legs and an egress call comes after

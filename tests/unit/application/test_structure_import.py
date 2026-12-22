@@ -408,6 +408,19 @@ async def test_a_partial_inventory_names_the_later_failure_too(
     assert inventory.reason == "Some. Capability discovery failed (OSError)"
 
 
+async def test_a_working_listing_leaves_read_only_inventories_alone(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    listed = ToolInventory.from_records("a", {}, "complete", "")
+
+    class ReadOnly(_StructureAdapter):
+        tool_inventories = property(lambda self: (listed,))  # type: ignore[assignment]
+
+    scanner = AgentScanner(adapter=ReadOnly(_topology()), attack_library=shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    assert scanner.graph.tool_inventories == (listed,)
+
+
 async def test_cancelled_capability_discovery_is_not_swallowed(
     shared_attack_library: AttackLibrary,
 ) -> None:
