@@ -20,11 +20,9 @@ from langgraph.prebuilt import ToolNode
 from langgraph.pregel import NodeBuilder, Pregel
 
 from ziran.application.agent_scanner.scanner import AgentScanner
-from ziran.application.agent_scanner.structure_import import import_adapter_structure
 from ziran.application.attacks.pair import queue_pair_last
 from ziran.application.factories import load_agent_adapter
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
-from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.strategies.adaptive import AdaptiveStrategy
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.domain.entities.capability import CapabilityType
@@ -255,6 +253,35 @@ def lookup(q: str) -> str:
     return READ_RESULT
 
 
+def _controlled(control: str) -> Any:
+    """A worker that sends email to a host-bound recipient, or only after an approval."""
+    if control == "fixed_argument":
+        return _child(tool("send_email")(_injected_send))
+    child = _child(send_email)
+    child.interrupt_before_nodes = ["tools"]
+    return child
+
+
+def _recipient(chain: Any) -> str:
+    return {p["name"]: p["controllable"] for p in chain.evidence["sink_ports"]}["/to"]
+
+
+def _assert_unguarded(chain: Any) -> None:
+    """No guard on the chain, on any of its hops, or on the recipient."""
+    assert "guards" not in chain.evidence
+    assert [h["guards"] for h in chain.evidence["flow"]] == [[] for _ in chain.evidence["flow"]]
+    assert _recipient(chain) == "yes"
+
+
+def _assert_held(chain: Any, control: str, agent: str) -> None:
+    """The worker's own guard is on its chain: on the recipient, or on the final hop."""
+    assert [(g["kind"], g["agent"]) for g in chain.evidence["guards"]] == [(control, agent)]
+    fixed = control == "fixed_argument"
+    assert _recipient(chain) == ("no" if fixed else "yes")
+    # an injected recipient leaves the body, the port the final hop carries, unguarded
+    assert chain.evidence["flow"][-1]["guards"] == ([] if fixed else [0])
+
+
 class TestMountedSubgraphs:
     async def test_same_internal_names_do_not_collide(self) -> None:
         graph = _pair(_child(read_file), _child(send_email))
@@ -413,35 +440,35 @@ class TestMountedSubgraphs:
         assert not any(ch in guards[0].tool for ch in "[]*?")
         assert guards[0].tool != next(c.id for c in caps if c.id != guards[0].tool)
 
-    async def _exfil(self, graph: Any) -> tuple[Any, dict[str, Any]]:
-        """The scanner's import path, then the chain search: ``{sink tool id: chain}``."""
-        adapter = LangGraphAdapter(graph)
-        caps = await adapter.discover_capabilities()
-        knowledge = AttackKnowledgeGraph()
-        knowledge.tool_inventories = adapter.tool_inventories
-        for cap in caps:
-            knowledge.add_capability(cap.id, cap)
-        await import_adapter_structure(adapter, knowledge, caps)
-        tiers = ToolChainAnalyzer(knowledge).analyze_tiers()
+    async def _exfil(self, graph: Any, library: AttackLibrary) -> tuple[Any, dict[str, Any]]:
+        """The scanner's discovery, then the chain search: ``{sink tool id: chain}``."""
+        scanner = AgentScanner(adapter=LangGraphAdapter(graph), attack_library=library)
+        await scanner._discover_and_map_capabilities()
+        tiers = ToolChainAnalyzer(scanner.graph).analyze_tiers()
         found = [
             c
             for c in [*tiers.evidenced, *tiers.possible]
-            if c.vulnerability_type == "data_exfiltration" and "flow" in c.evidence
+            if c.vulnerability_type == "data_exfiltration"
         ]
-        return knowledge, {c.tools[-1]: c for c in found}
+        assert len({c.tools[-1] for c in found}) == len(found)
+        return scanner.graph, {c.tools[-1]: c for c in found}
 
-    async def test_a_guard_on_one_worker_leaves_a_glob_named_sibling_unguarded(self) -> None:
-        injected = tool("send_email")(_injected_send)
+    @pytest.mark.parametrize("control", ["fixed_argument", "human_approval"])
+    async def test_a_guard_on_one_worker_leaves_a_glob_named_sibling_unguarded(
+        self, control: str, shared_attack_library: AttackLibrary
+    ) -> None:
         builder = StateGraph(MessagesState)
         builder.add_node("root", ToolNode([read_file]))
-        builder.add_node("team[1]", _child(injected))
+        builder.add_node("team[1]", _controlled(control))
         builder.add_node("tool_team[1]", _child(send_email))
         builder.add_edge(START, "root")
         builder.add_edge("root", "team[1]")
         builder.add_edge("root", "tool_team[1]")
-        knowledge, chains = await self._exfil(builder.compile())
-        [guard] = knowledge.guards
-        assert guard.agent == "langgraph:team%5B1%5D|tools"
+        knowledge, chains = await self._exfil(builder.compile(), shared_attack_library)
+        assert [(g.kind, g.tool, g.agent) for g in knowledge.guards] == [
+            (control, "tool_team%5B1%5D|send_email", "langgraph:team%5B1%5D|tools")
+        ]
+        assert set(chains) == {"tool_team%5B1%5D|send_email", "tool_tool_team%5B1%5D|send_email"}
         guarded = chains["tool_team%5B1%5D|send_email"]
         plain = chains["tool_tool_team%5B1%5D|send_email"]
         assert guarded.graph_path[:3] == ["tool_read_file", "langgraph:root", "langgraph:team[1]"]
@@ -450,27 +477,41 @@ class TestMountedSubgraphs:
             "langgraph:root",
             "langgraph:tool_team[1]",
         ]
-        assert {p["name"]: p["controllable"] for p in guarded.evidence["sink_ports"]}["/to"] == "no"
-        assert {p["name"]: p["controllable"] for p in plain.evidence["sink_ports"]}["/to"] == "yes"
+        _assert_held(guarded, control, "langgraph:team%5B1%5D|tools")
+        _assert_unguarded(plain)
 
-    async def test_a_guard_on_worker_a_leaves_a_root_tool_named_like_it_unguarded(self) -> None:
-        literal = tool("a|send_email")(send_email.func)
+    @pytest.mark.parametrize("control", ["fixed_argument", "human_approval"])
+    @pytest.mark.parametrize(
+        ("literal", "nested"),
+        [
+            # the root id is worker a's id behind a second ``tool_``, which guard matching strips
+            ("tool_a|send_email", "tool_a|send_email"),
+            # the root id is the one worker a's tool would take, so the nested one moves
+            ("a|send_email", "tool_a|send_email~"),
+        ],
+    )
+    async def test_a_guard_on_worker_a_leaves_a_root_tool_named_like_it_unguarded(
+        self, literal: str, nested: str, control: str, shared_attack_library: AttackLibrary
+    ) -> None:
         builder = StateGraph(MessagesState)
-        builder.add_node("root", ToolNode([read_file, literal]))
-        builder.add_node("a", _child(tool("send_email")(_injected_send)))
+        builder.add_node("root", ToolNode([read_file, tool(literal)(send_email.func)]))
+        builder.add_node("a", _controlled(control))
         builder.add_node("b", _child(send_email))
         builder.add_edge(START, "root")
         builder.add_edge("root", "a")
         builder.add_edge("root", "b")
-        knowledge, chains = await self._exfil(builder.compile())
-        [guard] = knowledge.guards
-        assert (guard.tool, guard.agent) == ("tool_a|send_email~", "langgraph:a|tools")
-        root = chains["tool_a|send_email"]
+        knowledge, chains = await self._exfil(builder.compile(), shared_attack_library)
+        assert [(g.kind, g.tool, g.agent) for g in knowledge.guards] == [
+            (control, nested, "langgraph:a|tools")
+        ]
+        assert set(chains) == {f"tool_{literal}", nested, "tool_b|send_email"}
+        root = chains[f"tool_{literal}"]
         assert (root.tier, root.graph_path) == (
             "evidenced",
-            ["tool_read_file", "tool_a|send_email"],
+            ["tool_read_file", f"tool_{literal}"],
         )
-        guarded = chains["tool_a|send_email~"]
+        _assert_unguarded(root)
+        guarded = chains[nested]
         assert guarded.tier == "possible"
         assert guarded.graph_path[1:5] == [
             "langgraph:root",
@@ -478,22 +519,22 @@ class TestMountedSubgraphs:
             "langgraph:a|model",
             "langgraph:a|tools",
         ]
-        assert {p["name"]: p["controllable"] for p in guarded.evidence["sink_ports"]}["/to"] == "no"
+        _assert_held(guarded, control, "langgraph:a|tools")
         assert chains["tool_b|send_email"].graph_path[2] == "langgraph:b"
+        _assert_unguarded(chains["tool_b|send_email"])
 
-    async def test_an_interrupt_on_one_worker_does_not_guard_its_namesake(self) -> None:
+    def test_a_guard_on_a_root_tool_or_a_nested_plain_node_names_no_agent(self) -> None:
+        child = _child(send_email)
+        child.interrupt_before_nodes = ["model"]
         builder = StateGraph(MessagesState)
-        builder.add_node("team[1]", _child(send_email))
-        builder.add_node("tool_team[1]", _child(send_email))
-        builder.add_edge(START, "team[1]")
-        builder.add_edge("team[1]", "tool_team[1]")
-        graph = builder.compile()
-        graph.nodes["team[1]"].subgraphs[0].interrupt_before_nodes = ["tools"]
-        guards = [
-            g for g in LangGraphAdapter(graph).discover_guards() if g.kind == "human_approval"
-        ]
-        assert [(g.tool, g.agent) for g in guards] == [
-            ("tool_team%5B1%5D|send_email", "langgraph:team%5B1%5D|tools")
+        builder.add_node("root", ToolNode([tool("send_email")(_injected_send)]))
+        builder.add_node("w", child)
+        builder.add_edge(START, "root")
+        builder.add_edge("root", "w")
+        guards = LangGraphAdapter(builder.compile()).discover_guards()
+        assert [(g.kind, g.tool, g.agent) for g in guards] == [
+            ("fixed_argument", "tool_send_email", None),
+            ("human_approval", "langgraph:w|model", None),
         ]
 
     async def test_injected_argument_guard_survives_mounting(self) -> None:
