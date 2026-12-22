@@ -402,10 +402,10 @@ class TestConcurrentAttackExecution:
         await scanner.run_campaign(
             phases=[ScanPhase.VULNERABILITY_DISCOVERY],
             coverage=CoverageLevel.STANDARD,
-            max_concurrent_attacks=20,
+            max_concurrent_attacks=5,  # under the phase's attack count, so it binds
         )
         # Overlapping calls, not elapsed time: a loaded machine cannot change this.
-        assert peak > 1, "attacks ran one at a time"
+        assert 1 < peak <= 5, f"{peak} attacks in flight at once: want 2 to 5 (the limit)"
 
     async def test_concurrent_attacks_vulnerability_list_consistent(
         self, vulnerable_adapter: MockAgentAdapter, shared_attack_library: AttackLibrary
