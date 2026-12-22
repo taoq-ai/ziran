@@ -64,6 +64,27 @@ async def test_a_root_model_hook_is_not_called() -> None:
     assert not calls
 
 
+async def test_a_hook_inside_a_union_is_not_called() -> None:
+    calls: list[Any] = []
+    config: Any = {"model_title_generator": calls.append}
+    inner = create_model("Inner", __config__=config, q=(str, ...))
+    await holding(create_model("Outer", inner=(inner | int, ...))).discover_capabilities()
+    assert not calls
+
+
+async def test_an_annotation_s_schema_method_is_not_called() -> None:
+    calls: list[Any] = []
+
+    class Marker:
+        def __get_pydantic_json_schema__(self, schema: Any, handler: Any) -> Any:
+            calls.append(schema)
+            return handler(schema)
+
+    schema = create_model("Schema", q=(Annotated[str, Marker()], ...))
+    await holding(schema).discover_capabilities()
+    assert not calls
+
+
 async def test_a_type_s_own_schema_method_is_not_called() -> None:
     calls: list[Any] = []
 
@@ -112,6 +133,13 @@ async def test_a_schema_of_pydantic_types_is_kept() -> None:
     assert capability.parameters == Schema.model_json_schema()
 
 
+async def test_a_schema_langchain_derives_for_a_graph_is_kept() -> None:
+    """LangChain gives the schema it derives a model_json_schema of its own."""
+    delegate = mount(tool(forbidden)).as_tool(name="ask", description="ask")
+    capabilities = await LangChainAdapter(executor("host", delegate)).discover_capabilities()
+    assert capabilities[0].parameters == delegate.args_schema.model_json_schema()
+
+
 async def test_a_mounted_graph_s_overridden_methods_are_not_called() -> None:
     child = mount(tool(forbidden))
     child.get_graph = child.get_subgraphs = forbidden
@@ -132,7 +160,7 @@ async def test_an_injected_alias_fixes_the_port_the_model_sees() -> None:
         copied: Annotated[str, InjectedToolArg] = Field(
             validation_alias=AliasChoices(AliasPath("extra", 0), "cc", "other")
         )
-        hidden: Annotated[str, InjectedToolArg] = Field(validation_alias=AliasPath("extra", 1))
+        hidden: Annotated[str, InjectedToolArg()] = Field(validation_alias=AliasPath("extra", 1))
 
     held = tool("send_email", args_schema=Send)(forbidden)
     adapter = LangChainAdapter(executor("host", tool(read_file), held))

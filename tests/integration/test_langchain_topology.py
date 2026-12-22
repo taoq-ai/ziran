@@ -29,6 +29,7 @@ def executor(name: str, *tools: Any) -> AgentExecutor:
 
 
 def links(topology: MultiAgentTopology) -> list[tuple[str, str, str, str | None]]:
+    """The edges by node name. An edge to a node that does not exist is a KeyError."""
     names = {node.id: node.name.rpartition("|")[2] for node in topology.agents}
     return [
         (names[e.source_id], names[e.target_id], e.delegation.value, e.via_tool)
@@ -56,11 +57,26 @@ async def test_executor_tool(kind: str) -> None:
     assert [c.id for c in await adapter.discover_capabilities()] == ["tool_ask", "tool_forbidden"]
 
 
-async def test_executor_tool_after_a_scan_wrapped_it() -> None:
+@pytest.mark.parametrize(
+    "method",
+    ["invoke", "ainvoke", "run", "arun", "stream", "astream", "batch", "abatch", "__call__"],
+)
+async def test_every_entry_point_of_an_executor_is_a_call(method: str) -> None:
+    call = getattr(executor("worker"), method)
+    topology = await LangChainAdapter(
+        executor("host", Tool("ask", call, "ask"))
+    ).discover_structure()
+    assert topology is not None
+    assert links(topology) == [("host", "worker", "tool_call", "ask")]
+
+
+@pytest.mark.parametrize("times", [1, 2])
+async def test_executor_tool_after_a_scan_wrapped_it(times: int) -> None:
     worker = executor("worker", tool(forbidden))
     later = Tool(name="later", description="later", func=None, coroutine=worker.ainvoke)
     adapter = LangChainAdapter(executor("host", Tool("ask", worker.invoke, "ask"), later))
-    adapter.intercept_tools("record")
+    for _ in range(times):
+        LangChainAdapter(adapter.agent).intercept_tools("record")
     topology = await adapter.discover_structure()
     assert topology is not None
     assert links(topology) == [
@@ -100,6 +116,71 @@ async def test_a_fallback_inside_a_step_still_gets_the_retry_input() -> None:
     ]
 
 
+def maybe() -> Any:
+    """A compiled graph that can end before its only node runs."""
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    graph = StateGraph(MessagesState)
+    graph.add_node("worker", forbidden)
+    graph.add_conditional_edges(START, forbidden, {"work": "worker", "stop": END})
+    graph.add_edge("worker", END)
+    return graph.compile()
+
+
+@pytest.mark.parametrize("use", ["tool", "step", "arm", "mount", "native"])
+async def test_a_graph_that_can_end_at_once_links_only_real_nodes(use: str) -> None:
+    from langchain_core.runnables import RunnableParallel
+    from langgraph.graph import START, MessagesState, StateGraph
+
+    root: Any = maybe()
+    expected: list[tuple[str, str, str, str | None]] = []
+    if use == "tool":
+        root = executor("host", Tool("ask", root.invoke, "ask"))
+        expected = [("host", "worker", "tool_call", "ask")]
+    elif use == "step":
+        root = executor("before") | root | executor("after")
+        expected = [
+            ("before", "worker", "task_only", None),
+            ("worker", "after", "task_only", None),
+        ]
+    elif use == "arm":
+        root = executor("before") | RunnableParallel(a=root, b=executor("peer"))
+        expected = [
+            ("before", "worker", "task_only", None),
+            ("before", "peer", "task_only", None),
+        ]
+    elif use == "mount":
+        outer = StateGraph(MessagesState)
+        outer.add_node("child", root)
+        outer.add_edge(START, "child")
+        root = executor("host", Tool("ask", outer.compile().invoke, "ask"))
+        expected = [
+            ("child", "worker", "full_context", None),
+            ("host", "child", "task_only", "ask"),
+            ("worker", "host", "task_only", "ask"),
+        ]
+    topology = await LangChainAdapter(root).discover_structure()
+    assert topology is not None
+    assert links(topology) == expected
+
+
+async def test_a_branch_that_ends_in_the_same_agent_returns_only_from_it() -> None:
+    from langchain_core.runnables import RunnableBranch
+
+    a, b = executor("a"), executor("b")
+    route = RunnableBranch((forbidden, b), a | b)
+    topology = await LangChainAdapter(
+        executor("host", Tool("ask", route.invoke, "ask"))
+    ).discover_structure()
+    assert topology is not None
+    assert sorted(links(topology)) == [
+        ("a", "b", "task_only", None),
+        ("b", "host", "task_only", "ask"),
+        ("host", "a", "task_only", "ask"),
+        ("host", "b", "task_only", "ask"),
+    ]
+
+
 async def test_other_runnable_keeps_its_tools() -> None:
     class Custom(RunnableLambda):
         tools = property(lambda self: [tool(forbidden)])
@@ -107,6 +188,30 @@ async def test_other_runnable_keeps_its_tools() -> None:
     adapter = LangChainAdapter(Custom(forbidden))
     assert await adapter.discover_structure() is None
     assert [c.id for c in await adapter.discover_capabilities()] == ["tool_forbidden"]
+
+
+async def test_a_hand_written_agent_keeps_tools_with_slots_or_a_name_property() -> None:
+    class Slots:
+        __slots__ = ("description", "name")
+
+        def __init__(self) -> None:
+            self.name = self.description = "slots"
+
+    class Computed:
+        @property
+        def name(self) -> str:
+            return "computed"
+
+    class Agent:
+        tools = (Slots(), Computed())
+
+    adapter = LangChainAdapter(Agent())
+    capabilities = await adapter.discover_capabilities()
+    assert [(c.id, c.name) for c in capabilities] == [
+        ("tool_slots", "slots"),
+        ("tool_computed", "computed"),
+    ]
+    assert adapter.discover_guards() == []
 
 
 async def test_a_prompt_before_the_agent_changes_no_id() -> None:
@@ -144,7 +249,8 @@ async def test_user_closure_is_opaque() -> None:
     assert await adapter.discover_structure() is None
 
 
-async def test_only_read_stored_callbacks() -> None:
+@pytest.mark.parametrize("method", ["plan", "aplan"])
+async def test_only_read_stored_callbacks(method: str) -> None:
     from langchain_core.tools import BaseTool
 
     class CustomTool(BaseTool):
@@ -160,7 +266,7 @@ async def test_only_read_stored_callbacks() -> None:
 
     worker = executor("worker")
     adapter = LangChainAdapter(
-        executor("host", CustomTool(), Tool("plan", worker.agent.plan, "plan"))
+        executor("host", CustomTool(), Tool("plan", getattr(worker.agent, method), "plan"))
     )
     topology = await adapter.discover_structure()
     assert topology is not None

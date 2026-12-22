@@ -20,8 +20,10 @@ last step's result. Parallel arms retain separate tools and state, even when
 their names coincide. A metadata method such as `get_name` declares no hand-off.
 The first agent's tools are `tool_<name>`. A name that another agent repeats becomes
 `tool_<agent>|<name>` there. When an executor lists two tools with one name, only the
-last one is read, because LangChain runs that one. Discovery runs no code of the
-agent, so a schema that needs such code to render is reported as unreadable.
+last one is read, because LangChain runs that one. Discovery runs no tool and does not
+call a schema's title, `json_schema_extra` or JSON schema hooks, so a schema that needs
+one is reported as unreadable. Rendering a field's default can still run user code, such
+as a nested model's custom serializer.
 
 For a compiled graph, discovery uses the LangGraph structure described below.
 Invocation through this adapter still expects an executor-style input.

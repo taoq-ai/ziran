@@ -23,7 +23,12 @@ from ziran.domain.entities.multi_agent import (
     MultiAgentTopology,
 )
 from ziran.infrastructure.adapters import langchain_intercept
-from ziran.infrastructure.adapters.langchain_tools import MountPath, mounted_tool_ids, stored
+from ziran.infrastructure.adapters.langchain_tools import (
+    MountPath,
+    mounted_tool_ids,
+    stored,
+    tool_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -38,7 +43,7 @@ def _target(fn: Any) -> Any:
     """The runnable a tool function calls: the owner of a bound entry point, or the cell of
     LangChain's two conversion factories."""
     # A scan wraps the tools before it discovers them (spec 143).
-    if isinstance(fn, FunctionType) and fn.__globals__ is vars(langchain_intercept):
+    while isinstance(fn, FunctionType) and fn.__globals__ is vars(langchain_intercept):
         fn = fn.__dict__["__wrapped__"]
     if isinstance(fn, MethodType) and fn.__func__.__name__ in {
         "invoke",
@@ -84,7 +89,7 @@ _EMPTY = _Ports([], [])
 
 def _by_name(tools: Any) -> dict[str, Any]:
     """An executor runs the last tool of a repeated name."""
-    return {stored(tool, "name"): tool for tool in tools}
+    return {tool_name(tool): tool for tool in tools}
 
 
 class LangChainTopology:

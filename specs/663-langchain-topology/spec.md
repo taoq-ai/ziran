@@ -11,8 +11,10 @@ Active. Extends spec 181 for #663. Compiled graphs follow `specs/663-langgraph-t
 3. A runnable sequence passes each step's output to the next agent, and its last step returns the
    result. Branches and joins keep their alternatives. Parallel peers never hand off to each
    other. A fallback receives the retry input.
-4. Discovery runs no tool, predicate or override of a nested agent, nor a hook that a schema
-   declares. A schema that only such a hook can render is unreadable.
+4. Discovery runs no tool, no predicate and no overridden method of a nested agent. It does not
+   call a schema's title, `json_schema_extra` or JSON schema hooks. A schema that needs one, or
+   that Pydantic has not built yet, is unreadable. Rendering a field's default can still run user
+   code, as before this spec: a nested model's custom serializer or an enum's overridden `value`.
 5. A repeated display name, tool name or channel key never merges two owners. An injected
    argument, an approval or an interrupt guards its own owner's tool only, by its literal name
    and by the argument name the model sees.

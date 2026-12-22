@@ -53,6 +53,20 @@ async def test_parallel_graphs_keep_local_state_and_reserve_literal_ids() -> Non
     assert {inv.agent for inv in graph.tool_inventories} == {x.owner for x in bindings(graph)}
 
 
+@pytest.mark.parametrize("compiled", [False, True])
+async def test_the_host_keeps_its_plain_id_when_another_owner_repeats_the_name(
+    compiled: bool,
+) -> None:
+    worker = mount(tool(read_file)) if compiled else executor("worker", tool(read_file))
+    host = executor("host", tool(read_file), Tool("ask", worker.invoke, "ask"))
+    graph, _ = await analyse(LangChainAdapter(host))
+    owner = "langgraph:1|tools" if compiled else "langchain:1"
+    assert {(b.owner, b.node_id) for b in bindings(graph) if b.name == "read_file"} == {
+        ("langchain:0", "tool_read_file"),
+        (owner, "tool_1|read_file"),
+    }
+
+
 async def test_a_literal_name_shared_with_the_root_keeps_other_ids_apart() -> None:
     peers = {name: executor(name, tool(forbidden)) for name in ("a", "b", "c")}
     for name in ("a", "c"):
@@ -188,6 +202,7 @@ async def test_an_inner_interrupt_leaves_the_outer_tool_unguarded() -> None:
     graph, _ = await analyse(LangChainAdapter(outer.compile()))
     guarded = {b.owner: bool(b.guards) for b in bindings(graph)}
     assert guarded == {"langgraph:child|inner": True, "langgraph:outer": False}
+    assert [g.agent for g in graph.guards] == ["langgraph:child|inner"]
 
 
 async def test_an_interrupt_on_a_glob_named_root_tool_is_literal() -> None:

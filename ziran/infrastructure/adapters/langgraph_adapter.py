@@ -379,7 +379,11 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         )
         return topology, {
             path: (
-                [ident(path, e.target) for e in drawn[path] if e.source == _START != e.target],
+                [
+                    ident(path, e.target)
+                    for e in drawn[path]
+                    if e.source == _START and e.target != _END
+                ],
                 exits[path],
             )
             for path in self._roots

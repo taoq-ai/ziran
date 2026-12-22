@@ -12,6 +12,7 @@
 - An inventory labelled `langgraph` would belong to a node of that name. In such a graph each
   ToolNode has its own inventory.
 - Not covered: a ToolNode's tool that calls another agent, and `RunnablePassthrough.assign`.
-- Known limit: the name rules know a few LangChain tool names, such as `executecommand`, only as
-  the whole ID. A second owner's copy, `tool_1|executecommand`, misses the pattern. This also
-  holds for mounted graphs, and the fix belongs in `ziran/domain/tool_aliases.py`.
+- Known limit: the name rules know `executecommand`, `readsecrets`, `recursiveurlloader` and
+  `tavilysearch` only as the whole ID. A second owner's copy, such as `tool_1|executecommand`,
+  loses the findings that need the name. This also holds for mounted graphs, and the fix belongs
+  in `ziran/domain/tool_aliases.py`.

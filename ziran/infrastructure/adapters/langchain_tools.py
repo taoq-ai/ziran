@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
 MountPath = tuple[str, ...]
 _UNREADABLE = object()  # a schema that only user code can render
+# The modules whose model_json_schema is library code: LangChain titles the schemas it derives.
+_RENDERERS = ("pydantic.main", "langchain_core.utils.pydantic")
 
 
 def nested_id(head: str, path: MountPath, name: str, taken: set[str]) -> str:
@@ -58,7 +60,9 @@ def stored(obj: Any, name: str, default: Any = None) -> Any:
     if obj is None:
         return default
     dictionary = getattr_static(type(obj), "__dict__", None)
-    if isinstance(dictionary, GetSetDescriptorType | MemberDescriptorType):
+    if isinstance(dictionary, GetSetDescriptorType | MemberDescriptorType) and issubclass(
+        type(obj), dictionary.__objclass__
+    ):  # a class with only __slots__ has no instance __dict__
         fields = dictionary.__get__(obj, type(obj))
         if name in fields:
             return fields[name]
@@ -67,6 +71,11 @@ def stored(obj: Any, name: str, default: Any = None) -> Any:
         return slot.__get__(obj, type(obj))
     # A class can state plain data, such as a tool's requires_confirmation.
     return slot if type(slot) in (str, bool) else default
+
+
+def tool_name(tool: Any) -> str:
+    """A LangChain tool stores its name. Only a hand-written one can compute it."""
+    return str(stored(tool, "name") or tool.name)
 
 
 def _runs_code(schema: type[BaseModel]) -> bool:
@@ -120,8 +129,8 @@ def _schema(tool: Any) -> Any:
     if (
         isinstance(schema, type)
         and issubclass(schema, BaseModel)
-        and getattr_static(schema, "model_json_schema")
-        is getattr_static(BaseModel, "model_json_schema")
+        and isinstance(render := getattr_static(schema, "model_json_schema"), classmethod)
+        and render.__func__.__module__ in _RENDERERS
         and not _runs_code(schema)
     ):
         return schema
@@ -137,7 +146,7 @@ def _needs_own_rule(tool_id: str, agent: str | None) -> bool:
 def tool_to_capability(tool: Any, tool_id: str, agent: str | None = None) -> AgentCapability:
     """Map a LangChain tool to a capability. The approval that a tool of one *agent* asks for is
     in :func:`tool_guards`."""
-    name = stored(tool, "name")
+    name = tool_name(tool)
     metadata = stored(tool, "metadata")
     hints = ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
     annotations = (
