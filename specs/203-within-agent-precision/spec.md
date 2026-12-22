@@ -169,6 +169,22 @@ of stories 1 and 2.
 - **SC-004**: The dev measurement below is run once as written and its result is logged in
   ziran-paper, whatever it is.
 
+## Clarifications
+
+### Session 2026-12-22
+
+- The owner chose "Fund a within-agent fix" when the dev check on `develop` left the release's
+  flags unchanged, and then "Fix, measure, report" after both round 1 designs: spec the
+  within-agent precision fix here, read the dev measure half once, spend the held-out split only
+  if C1 and C2 clear there, and otherwise report G-13 from dev descriptively in paper v2. H2c may
+  still run on the fixed release.
+- Scope for this spec, set by the plan item: the precision rules both designs agree on. A recall
+  rule is measured as an optional arm and gets no code.
+- The split is the owner-keyed hash rule of the measurement plan. One designer has read its tune
+  half.
+- Open questions for the spec review are at the end of [research.md](research.md). None blocks
+  the build of stories 1 to 3.
+
 ## Dev measurement plan (run in taoq-ai/ziran-paper)
 
 No model call, no judge, no held-out file. Items: the 400 labelled dev items of the frozen

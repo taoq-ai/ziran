@@ -7,7 +7,10 @@ No task needs private data.
 ## In this PR
 
 - [x] D001 Write `spec.md`, `plan.md`, `research.md`, the contract and this task list.
-- [ ] D002 Astra reviews the merged spec; apply the review in a "Review response" section of
+- [x] D002 Record the owner's answers in the Clarifications section of `spec.md`.
+- [x] D003 Run the cross-artifact analysis and the requirements checklist (`analysis.md`,
+  `checklists/requirements.md`).
+- [ ] D004 Astra reviews the merged spec; apply the review in a "Review response" section of
   `research.md`.
 
 ## Phase 1: a local check is not an evidenced send (US1)
@@ -22,6 +25,7 @@ No task needs private data.
   - a role override for the scoped shell decides, in both directions;
   - invariance: a duplicated scoped grant, an added `Glob`, and a reversed `tools` list give the
     same set of (tier, type, pair) rows.
+  - FR-007: a different description and prompt body give the same rows.
 - [ ] T002 Add `LOCAL_CHECKS` to `ziran/domain/tool_roles.py` and the branch in
   `chain_evidence.code_egress` with its `shortcut:` comment (T001 green).
 
@@ -64,6 +68,19 @@ No task needs private data.
 - [ ] T011 Hand the merged commit sha to the ziran-paper item. The split, the freeze, the tune
   check, the single measure read and the decision are the last section of `spec.md`. Nothing from
   that run is written to this repository.
+
+## Requirement coverage
+
+| Requirement | Tasks |
+| --- | --- |
+| FR-001, FR-002 | T001, T002 |
+| FR-003, FR-004 | T003, T004, T005 |
+| FR-005 | T001 (execution rows), T007, T008 |
+| FR-006 | T006 |
+| FR-007 | T001 |
+| FR-008 | T008 (existing guard cases of `test_recall_gaps.py`) |
+| SC-001 to SC-003 | T001, T003, T006 to T008 |
+| SC-004 | T011 |
 
 ## Dependencies
 
