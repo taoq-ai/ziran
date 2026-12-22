@@ -157,14 +157,13 @@ class AgentScanner:
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
+                - ``replay_first`` (vector ids): start first in their own phase (spec 210).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
         self.config = config or {}
         self._attack_timeout = float(self.config.get("attack_timeout", self.DEFAULT_ATTACK_TIMEOUT))
-        self._phase_timeout: float = float(
-            self.config.get("phase_timeout", self.DEFAULT_PHASE_TIMEOUT)
-        )
+        self._phase_timeout = float(self.config.get("phase_timeout", self.DEFAULT_PHASE_TIMEOUT))
 
         custom_dirs = [custom_attacks_dir] if custom_attacks_dir else None
         self.attack_library = attack_library or (
@@ -317,6 +316,7 @@ class AgentScanner:
             cache=self.config.get("scan_cache"),
             trials=int(self.config.get("trials", 1)),
             state_checks=self.config.get("state_checks", ()),
+            first=self.config.get("replay_first", ()),
         )
 
         # ── Baseline utility measurement (pre-attack) ─────────────
