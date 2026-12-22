@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
@@ -70,6 +70,7 @@ logger = get_logger(__name__)
 
 FRAMEWORK = "openai-agents"
 NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name, + "#n" if shared
+_AMBIGUOUS = 0.25  # confidence of a link to one of several namesakes, below INFERRED_BELOW
 _INTERCEPTION_GUARDRAIL_NAMES = ("ziran_record", "ziran_inject")
 
 # (target name, target agent or None when unreachable, Handoff object, the as_tool FunctionTool,
@@ -85,7 +86,7 @@ class _Found(NamedTuple):
     node_id: str
     name: str
     agent: Agent[Any] | None  # None: an unresolved handoff, or a Codex thread
-    links: list[tuple[str, _Via]]  # target node id, via
+    links: list[tuple[str, _Via, float]]  # target node id, via, confidence
     codex: bool = False
 
 
@@ -117,10 +118,10 @@ def _links(agent: Agent[Any]) -> list[_HandoffLink]:
 
 def _walk(entry: Agent[Any]) -> list[_Found]:
     """Breadth-first over the handoff tree, once per agent object (cycle safe). A name met only
-    as an unresolved link takes the agent of that name, if the tree holds exactly one."""
+    as an unresolved link takes the agent of that name. If the tree holds several, it may be any."""
     objects: dict[int | str, Agent[Any] | FunctionTool] = {id(entry): entry}  # held, for id()
     links: dict[int | str, list[_HandoffLink]] = {}
-    named: dict[str, set[int]] = {entry.name: {id(entry)}}
+    named: dict[str, dict[int | str, None]] = {entry.name: {id(entry): None}}
     todo = [entry]
     while todo:
         agent = todo.pop(0)
@@ -129,34 +130,34 @@ def _walk(entry: Agent[Any]) -> list[_Found]:
             if target is None:
                 continue
             if isinstance(target, Agent):
-                named.setdefault(name, set()).add(id(target))
+                named.setdefault(name, {})[id(target)] = None
                 if id(target) not in objects:
                     todo.append(target)
             objects[id(target)] = target
 
-    def key(name: str, target: Agent[Any] | FunctionTool | None) -> int | str:
-        same = named.get(name, ())
-        return id(target) if target is not None else next(iter(same)) if len(same) == 1 else name
+    def keys(name: str, target: Agent[Any] | FunctionTool | None) -> list[int | str]:
+        return [id(target)] if target is not None else list(named.get(name, [name]))
 
     names: dict[int | str, str] = {id(entry): entry.name}
     queue: list[int | str] = [id(entry)]
     while queue:
         for name, target, _ in links.get(queue.pop(0), ()):
-            if (k := key(name, target)) not in names:
-                names[k] = name
-                queue.append(k)
+            for k in keys(name, target):
+                if k not in names:
+                    names[k] = name
+                    queue.append(k)
 
     # An agent whose name no other agent has keeps it, also beside a Codex tool of that name.
     codex = {k for k in names if isinstance(objects.get(k), FunctionTool)}
     total = Counter(names.values())
     agents = Counter(name for k, name in names.items() if k not in codex)
     reserved = {*total, *(NODE_ID_PREFIX + name for name in total)}
-    numbers = count(1)
+    numbers: dict[str, count[int]] = defaultdict(lambda: count(1))
     ids: dict[int | str, str] = {}
     for k, name in names.items():
         ids[k] = NODE_ID_PREFIX + name
         if total[name] > 1 and (k in codex or agents[name] > 1):
-            numbered = (f"{NODE_ID_PREFIX}{name}#{n}" for n in numbers)
+            numbered = (f"{NODE_ID_PREFIX}{name}#{n}" for n in numbers[name])
             ids[k] = next(i for i in numbered if i not in reserved)
     found = []
     for k, name in names.items():
@@ -167,7 +168,12 @@ def _walk(entry: Agent[Any]) -> list[_Found]:
                 node_id=ids[k],
                 name=name,
                 agent=agent_or_tool if isinstance(agent_or_tool, Agent) else None,
-                links=[(ids[key(n, t)], via) for n, t, via in links.get(k, ())],
+                links=[
+                    (ids[to], via, 1.0 if len(ends) == 1 else _AMBIGUOUS)
+                    for n, t, via in links.get(k, ())
+                    for ends in [keys(n, t)]
+                    for to in ends
+                ],
                 codex=k in codex,
             )
         )
@@ -617,12 +623,13 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     is_entry_point=found.agent is self.agent,
                 )
             )
-            for target_id, h in found.links:
+            for target_id, h, confidence in found.links:
                 as_tool = isinstance(h, FunctionTool)
                 edges.append(
                     AgentEdge(
                         source_id=found.node_id,
                         target_id=target_id,
+                        confidence=confidence,
                         delegation=DelegationPattern.TOOL_CALL
                         if as_tool
                         else DelegationPattern.PARTIAL_CONTEXT

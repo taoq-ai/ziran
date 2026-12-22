@@ -12,9 +12,14 @@ with `_is_codex_tool` as its own target.
 A tool that an agent with a shared name holds gets its guards per owner, on every agent that
 holds it. The other guards name no agent, as before.
 
-`structure_import.py`: `unresolved_inventory` records a failed capability listing, and
+`structure_import.py`: `unresolved_inventory` records a failed capability listing by the rule of
+`ResultBuilder.refresh_inventory`: earlier inventories stay as partial. In the same module,
 `import_structure` warns about links with a missing end. `scanner.py` is at its 750-line cap
 (spec 050, FR-009), so it only calls the helper.
+
+`chain_analyzer.py`: the finding for an incomplete inventory finds its owner with
+`owner_of_inventory`, as the flow view does. A Codex worker can no longer stand in for an agent
+of the same name.
 
 `autogen_adapter.py` and `autogen_topology.py`: the existing warning names the agent and covers
 an unreadable workbench. An unreadable extension tool list is a gap for that agent only.
@@ -23,4 +28,5 @@ Assumptions:
 
 - Every agent with a shared name gets a number, the first one too. A guard or a stored result
   under the plain ID would otherwise point at one of them by accident.
-- An ambiguous unresolved handoff links to no known agent. It used to take the first one found.
+- An ambiguous unresolved handoff may reach any agent of its name. It used to take the first one
+  found, as a certain link.

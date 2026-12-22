@@ -11,6 +11,7 @@ nodes that share state become "possible via shared state" chain findings.
 
 from __future__ import annotations
 
+import traceback
 from typing import TYPE_CHECKING
 
 from ziran.application.knowledge_graph.chain_evidence import safe_id
@@ -41,13 +42,22 @@ def unresolved_inventory(
 ) -> list[AgentCapability]:
     """Record that *adapter* failed to list its tools, so its structure is still imported.
 
-    Only the error's type is reported: its message can hold an address or a credential.
+    What an earlier campaign listed stays, as partial (``ResultBuilder.refresh_inventory``).
+    Only the error's type and place are reported: its message can hold an address or a credential.
     """
     target, kind = type(adapter).__name__, type(error).__name__
-    logger.warning("capability_discovery_failed", adapter=target, error=kind)
+    frame = traceback.extract_tb(error.__traceback__)[-1]
+    at = f"{frame.filename}:{frame.lineno}"
+    logger.warning("capability_discovery_failed", adapter=target, error=kind, at=at)
     reason = f"Capability discovery failed ({kind})"
-    adapter.tool_inventories = (ToolInventory.from_records(target, {}, "unresolved", reason),)
-    _warn(graph, f"{reason}: the tools of the target are unknown")
+    stale = {"completeness": "partial", "reason_code": "refresh_failed"}
+    adapter.tool_inventories = tuple(
+        inv
+        if inv.completeness == "unresolved" or reason in inv.reason
+        else inv.model_copy(update={**stale, "reason": f"{inv.reason}. {reason}"})
+        for inv in adapter.tool_inventories
+    ) or (ToolInventory.from_records(target, {}, "unresolved", reason),)
+    _warn(graph, f"{reason}: the tool inventory of the target is incomplete")
     return []
 
 

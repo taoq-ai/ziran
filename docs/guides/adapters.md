@@ -291,15 +291,16 @@ the handoff tree:
 
 An agent is one object. Two agents that share a name, such as an agent and its `clone()`, get
 numbered IDs (`openai_agents:billing#1`, `openai_agents:billing#2`) in the order the handoffs
-reach them. Each keeps its own tools, inventory and guards. An agent with a name of its own
-keeps the plain ID. A handoff whose target is gone takes the agent of that name when there is
-exactly one. Otherwise it stays a separate agent with an unresolved inventory.
+reach them. The count starts at 1 for each name. Each keeps its own tools, inventory and guards. An agent with a name of its own
+keeps the plain ID. A handoff whose target is gone takes the agent of that name. When several
+agents have the name, it links to each of them with low confidence, so a chain through it is
+possible and not evidenced. When none has it, it is an agent with an unresolved inventory.
 
 If a tool definition or an MCP listing cannot be read, that agent's inventory becomes partial
 or unresolved. A warning in the log names the agent and leaves out the error text. The other
 agents and all handoffs stay.
 
-**Limits.** Tools from `mcp_servers`, guardrails, realtime and voice agents are not read.
+**Limits.** Realtime and voice agents are not read.
 Streaming falls back to one `invoke`. The SDK's own tracing
 stays as you configured it, so with tracing on, attack prompts appear in your traces. To
 turn it off, set `OPENAI_AGENTS_DISABLE_TRACING=1` or call
@@ -426,9 +427,15 @@ class MyAdapter(BaseAgentAdapter):
 ### When discovery fails
 
 If `discover_capabilities()` raises, the scan still calls `discover_guards()` and
-`discover_structure()`. The result then holds an unresolved inventory and a warning with the
-type of the error. A link in the structure whose source or target is not among its agents is
-left out, and the result gets a warning that names both ends.
+`discover_structure()`. The result holds an unresolved inventory. If an earlier campaign of the
+same scanner listed the tools, their inventories stay and are marked partial. The result also
+gets a warning with the type of the error. The log adds the file and line, and never the message.
+
+A failed listing is not a finding. `ziran scan` still exits with 0, and `ziran ci` passes with
+the warning when nothing else fails its gate. Check the warnings before you trust a clean result.
+
+A link in the structure whose source or target is not among its agents is left out, and the
+result gets a warning that names both ends.
 
 ### Tips
 

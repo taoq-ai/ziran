@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import linecache
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -350,22 +351,28 @@ async def test_guard_discovery_failure_logs_and_imports_topology() -> None:
 
 
 async def test_capability_failure_still_imports_the_structure(
-    shared_attack_library: AttackLibrary,
+    shared_attack_library: AttackLibrary, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Broken(_StructureAdapter):
         async def discover_capabilities(self) -> list[AgentCapability]:
             raise ConnectionError("https://user:secret-token@host.invalid")
 
+    # the scanner's structlog logger is cached by earlier tests
+    monkeypatch.setattr(si_mod, "logger", structlog.get_logger())
     adapter = Broken(_topology())
     scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
     with capture_logs() as logs:
         assert await scanner._discover_and_map_capabilities() == []
+    [event] = [e for e in logs if e["event"] == "capability_discovery_failed"]
+    assert event["error"] == "ConnectionError"
+    path, _, line = event["at"].rpartition(":")
+    assert path == __file__ and "raise ConnectionError" in linecache.getline(path, int(line))
     source, target = (_topology().edges[0].source_id, _topology().edges[0].target_id)
     assert scanner.graph.graph.has_edge(source, target)
     [inventory] = scanner.graph.tool_inventories
     assert (inventory.agent, inventory.completeness) == ("Broken", "unresolved")
     assert scanner.graph.warnings == [
-        "Capability discovery failed (ConnectionError): the tools of the target are unknown"
+        "Capability discovery failed (ConnectionError): the tool inventory of the target is incomplete"
     ]
     assert "secret-token" not in str([logs, scanner.graph.warnings, inventory])
 
@@ -399,6 +406,11 @@ def test_dangling_links_are_named_and_the_others_kept() -> None:
         "Hand-off links to agents the target did not report were left out (6): "
         "a -> gone0, a -> gone1, a -> gone2, a -> gone3, a -> gone4, ..."
     ]
+    token = "ghp_" + "a1B2" * 9
+    topology.edges = [AgentEdge(source_id="a", target_id=f"{token}{n}") for n in range(5)]
+    import_structure(graph, topology)
+    assert "(5)" in graph.warnings[1] and not graph.warnings[1].endswith("...")
+    assert token not in graph.warnings[1]
 
 
 def _build(graph: AttackKnowledgeGraph) -> tuple[Any, list[Any]]:

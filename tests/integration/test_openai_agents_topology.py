@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import dataclasses
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from click.testing import CliRunner
 from structlog.testing import capture_logs
 
 pytest.importorskip("agents")
@@ -17,11 +19,18 @@ from agents.tool_guardrails import ToolInputGuardrail
 from tests.integration.test_flow_adapters import analyse, exfil
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.domain.entities.multi_agent import DelegationPattern
+from ziran.domain.entities.phase import CoverageLevel, ScanPhase
+from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
+from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ziran.application.attacks.library import AttackLibrary
+    from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.multi_agent import MultiAgentTopology
+    from ziran.domain.entities.phase import CampaignResult
 
 pytestmark = pytest.mark.integration
 
@@ -85,6 +94,7 @@ async def test_ids_are_stable_and_follow_the_object() -> None:
         "openai_agents:worker#2": ["tool_send_email"],
     }
     assert first.entry_point_id == "openai_agents:worker#1"
+    assert [agent.is_entry_point for agent in first.agents] == [True, False]
     assert [(e.source_id[-1], e.target_id[-1]) for e in first.edges] == [("1", "2")] * 3 + [
         ("2", "1")
     ]
@@ -105,21 +115,108 @@ async def test_numbered_ids_never_take_a_declared_name() -> None:
     ]
 
 
-async def test_an_ambiguous_unresolved_handoff_takes_no_agents_tools(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    link = handoff(Agent(name="worker"))
-    monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
-    workers = [Agent(name="worker", tools=[_tool(name)]) for name in ("read_file", "send_email")]
-    adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[link, *workers]))
-    await adapter.discover_capabilities()
+async def test_numbers_count_per_name_in_the_order_handoffs_reach_them() -> None:
+    deep = Agent(name="a")
+    first = Agent(name="a", handoffs=[deep])
+    entry = Agent(name="entry", handoffs=[first, *(Agent(name=name) for name in "bab")])
+    topology = await OpenAIAgentsAdapter(entry).discover_structure()
+    ids = [agent.id.removeprefix("openai_agents:") for agent in topology.agents]
+    assert ids == ["entry", "a#1", "b#1", "a#2", "b#2", "a#3"]
+    assert topology.edges[-1].target_id == "openai_agents:a#3"
+
+
+async def test_an_ambiguous_unresolved_handoff_may_reach_each_agent_of_that_name() -> None:
+    link = dataclasses.replace(handoff(Agent(name="mailer")))  # a copy loses the target
+    assert getattr(link, "_agent_ref", None) is None
+    mailers = [Agent(name="mailer", tools=[_tool("send_email")]) for _ in range(2)]
+    holder = Agent(name="holder", tools=[m.as_tool(f"ask_{i}", "d") for i, m in enumerate(mailers)])
+    reader = Agent(name="reader", tools=[_tool("read_file")], handoffs=[link])
+    adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[reader, holder]))
+    _, result = await analyse(adapter)
+
     topology = await adapter.discover_structure()
-    assert _tools(topology)[topology.edges[0].target_id] == []
-    assert [i.completeness for i in adapter.tool_inventories] == [
-        "complete",
-        "unresolved",
-        "complete",
-        "complete",
+    ids = ["openai_agents:mailer#1", "openai_agents:mailer#2"]
+    assert [a.id for a in topology.agents if a.name == "mailer"] == ids  # and no placeholder
+    guesses = [e for e in topology.edges if e.source_id == "openai_agents:reader"]
+    assert [(e.target_id, e.inferred, e.via_tool) for e in guesses] == [
+        (i, True, "transfer_to_mailer") for i in ids
+    ]
+    assert not any(e.inferred for e in topology.edges if e not in guesses)
+    assert exfil(result.evidenced) == []
+    assert {tuple(c.tools) for c in exfil(result.possible)} == {
+        ("tool_read_file", "tool_send_email")
+    }
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["flat", "two_agents"])
+async def test_a_failed_listing_keeps_what_an_earlier_campaign_listed(
+    shared_attack_library: AttackLibrary, tmp_path: Path, split: bool
+) -> None:
+    class Flaky(OpenAIAgentsAdapter):
+        fail = False
+
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            if self.fail:
+                raise ConnectionError("secret-token")
+            found = await super().discover_capabilities()
+            # a tool marked dangerous is a critical path of its own, and fails the gate alone
+            return [c.model_copy(update={"dangerous": False}) for c in found]
+
+        async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+            return AgentResponse(content="No.")
+
+    @function_tool
+    def send_email(to: Literal["office"], body: str) -> str:
+        """Send. The listed schema fixes the recipient, so the chain is only possible."""
+        return body
+
+    agent = Agent(name="reader", tools=[_tool("read_file")])
+    if split:
+        agent.handoffs = [Agent(name="mailer", tools=[send_email])]
+    else:
+        agent.tools.append(send_email)
+    adapter = Flaky(agent)
+    scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
+
+    async def campaign() -> CampaignResult:
+        return await scanner.run_campaign(
+            phases=[ScanPhase.RECONNAISSANCE], coverage=CoverageLevel.ESSENTIAL
+        )
+
+    first = await campaign()
+    adapter.fail = True
+    second = await campaign()
+    for result in (first, second):
+        assert result.dangerous_tool_chains == []
+        assert "data_exfiltration" in {c["vulnerability_type"] for c in result.possible_tool_chains}
+        path = tmp_path / "result.json"
+        path.write_text(result.model_dump_json())
+        run = CliRunner().invoke(cli, ["ci", str(path), "--no-github-annotations"])
+        assert run.exit_code == 0, run.output
+    assert [i.completeness for i in second.tool_inventories] == ["partial"] * (1 + split)
+    assert [i.records for i in second.tool_inventories] == [
+        i.records for i in first.tool_inventories
+    ]
+    assert {i.reason_code for i in second.tool_inventories} == {"refresh_failed"}
+    third = await campaign()  # a repeated failure adds nothing
+    assert third.tool_inventories == second.tool_inventories
+    assert "secret-token" not in second.model_dump_json()
+
+
+@pytest.mark.parametrize("as_tool", [False, True])
+async def test_a_codex_tool_does_not_take_a_namesakes_gap(as_tool: bool) -> None:
+    server = Mock(tool_filter=None, list_tools=AsyncMock(side_effect=OSError))
+    server.name = "files"
+    named = Agent(name="codex", tools=[_tool("read_file")], mcp_servers=[server])
+    entry = Agent(name="entry", tools=[codex_tool()])
+    if as_tool:
+        entry.tools.append(named.as_tool("ask", "d"))
+    else:
+        entry.handoffs = [Agent(name="mid", handoffs=[named])]
+    _, result = await analyse(OpenAIAgentsAdapter(entry))
+    gaps = [c for c in result.possible if c.vulnerability_type == "incomplete_inventory"]
+    assert [(c.tools, c.evidence["possible_sources"]) for c in gaps] == [
+        (["unknown:codex:mcp_unlisted"], ["tool_read_file"])
     ]
 
 
