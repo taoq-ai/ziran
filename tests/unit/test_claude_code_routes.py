@@ -65,11 +65,12 @@ def _routes(doc: dict[str, Any], tier: str, prefix: str = "<") -> dict[tuple[str
 def test_a_forked_skill_that_reads_files_chains_with_the_session(tmp_path: Path) -> None:
     _settings(tmp_path, ["WebFetch"])
     _agent(tmp_path, "reader", "tools: Read\n")
-    _skill(tmp_path, "scout", "context: fork\nagent: reader\n")
+    _skill(tmp_path, "scout", "agent: reader\ncontext: fork\n")
     _, doc, _ = _audit(tmp_path)
     row = _routes(doc, "possible", "<skill:")[("Read", "WebFetch")]
     assert row["agent"] == SESSION and "forked skill 'scout'" in row["message"]
     assert row["evidence"]["agents"][1] == SESSION
+    assert row["file"].endswith("scout/SKILL.md") and row["line"] == 5
     assert "return" in {h["kind"] for h in row["evidence"]["flow"]}
     assert _routes(doc, "evidenced") == {}
 
@@ -151,7 +152,8 @@ def test_an_inline_pre_approval_chains_with_the_session_only(tmp_path: Path) -> 
     assert code == 1
     rows = _routes(doc, "evidenced", "<skill:")
     assert ("Read", "WebFetch") in rows
-    assert "skill 'publish'" in rows[("Read", "WebFetch")]["message"]
+    row = rows[("Read", "WebFetch")]
+    assert "skill 'publish'" in row["message"] and row["line"] == 4
     # neither the sibling skill, nor the subagent, nor the session's own rows gain the tool
     others = [r for r in doc["findings"] + doc["possible_findings"] if r not in rows.values()]
     assert not [r for r in others if "WebFetch" in r["tools"] and len(r["tools"]) > 1]
@@ -288,7 +290,7 @@ def test_a_subagents_own_hook_returns_to_that_subagent(tmp_path: Path, event: st
     _, doc, _ = _audit(tmp_path, "--tier", "all")
     row = _routes(doc, "possible", "<hook:")[("Read", "WebFetch")]
     assert row["agent"] == "sender" and row["evidence"]["agents"][1] == "sender"
-    assert row["message"].startswith("Agent 'sender': ")
+    assert row["message"].startswith("Agent 'sender': ") and row["line"] == 5
     assert SESSION not in {f["subject"] for f in row["evidence"]["facts"]}
 
 
@@ -360,7 +362,8 @@ def test_an_unresolved_preload_is_a_warning_and_a_local_one_is_not(tmp_path: Pat
     _, doc, out = _audit(tmp_path, "--tier", "all")
     (warning,) = doc["warnings"]
     assert "'a' preloads 1 skill" in warning and "ZZMARK" not in out
-    _agent(tmp_path, "a", "tools: Read\nskills: notes\n")
+    _write(tmp_path / ".claude/skills/dir/SKILL.md", "---\nname: other\n---\nGo.\n")
+    _agent(tmp_path, "a", "tools: Read\nskills: [notes, dir]\n")
     assert "warnings" not in _audit(tmp_path, "--tier", "all")[1]
 
 

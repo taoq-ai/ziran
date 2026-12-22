@@ -105,7 +105,8 @@ class _Names:
                 # a bare plugin name never replaces a built-in type; a project agent does
                 if not (self.in_plugin(agent) and name in _BUILTIN_TYPES):
                     self.agents[name] = agent
-        self.skills = {n for s in scan.skills for n in self.of(s)}
+        # the folder name invokes a skill too
+        self.skills = {n for s in scan.skills for n in (*self.of(s), Path(s.file).parent.name)}
 
     def in_plugin(self, component: ClaudeCodeAgent) -> bool:
         """Whether the plugin ships the file; ``.claude/`` belongs to the project."""
@@ -163,6 +164,7 @@ def _skill_routes(
                 caller=SESSION_AGENT,
                 label=skill.name,
                 worker=worker,
+                line=skill.line_of("context"),
                 extra_tools=[
                     t for t in (*whole, *scoped) if t != "*" and t not in CLAUDE_CODE_BUILTIN_TOOLS
                 ],
@@ -175,14 +177,8 @@ def _skill_routes(
             kind="skill",
             caller=SESSION_AGENT,
             label=skill.name,
-            worker=ClaudeCodeAgent.model_validate(
-                {
-                    "name": worker_id,
-                    "tools": tools,
-                    "key_lines": {"tools": skill.line_of("tools")},
-                    **base,
-                }
-            ),
+            worker=ClaudeCodeAgent.model_validate({"name": worker_id, "tools": tools, **base}),
+            line=skill.line_of("tools"),
             unresolved=unresolved,
             via_tools=["Skill"],
         )
@@ -226,9 +222,9 @@ def _hook_routes(
                 name=_opaque("hook", scan, hook.file, hook.event),
                 tools=list(_CHECK_TOOLS),
                 file=hook.file,
-                key_lines={"tools": hook.line},
                 body_line=1,
             ),
+            line=hook.line,
             unresolved=True,
             # a subagent's own Stop hook runs as SubagentStop and continues that subagent
             returns=hook.event in _RETURNS

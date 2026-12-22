@@ -489,7 +489,7 @@ def _session_findings(
             file, line = files.get(sub, scan.root), 1
             who, across = "Session", f"the Agent tool to subagent '{sub}'"
         else:
-            file, line, across = route.worker.file, route.worker.line_of("tools"), _across(route)
+            file, line, across = route.worker.file, route.line, _across(route)
             who = "Session" if route.caller == SESSION else f"Agent '{route.caller}'"
         rows.append(
             _finding(

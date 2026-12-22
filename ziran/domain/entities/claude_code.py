@@ -160,6 +160,8 @@ class ClaudeCodeRoute(BaseModel):
     label: str
     #: the worker's scope. Its name is an opaque id, its tools are canonical names.
     worker: ClaudeCodeAgent
+    #: the line of ``worker.file`` that declares the route.
+    line: int = 1
     #: MCP tools the worker may use besides an inherited set.
     extra_tools: list[str] = Field(default_factory=list)
     #: the listed tools are not the whole set.
