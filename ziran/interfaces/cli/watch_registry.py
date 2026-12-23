@@ -15,8 +15,9 @@ import signal
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import click
 import yaml
@@ -25,7 +26,12 @@ from rich.console import Console
 from rich.table import Table
 
 from ziran import __version__
-from ziran.application.registry_watch.watcher_service import emit_findings, watch
+from ziran.application.registry_watch.watcher_service import (
+    ServerTooLargeError,
+    emit_findings,
+    most_severe_per_server,
+    watch,
+)
 from ziran.domain.entities.alerting import AlertConfig
 from ziran.domain.entities.registry import DriftFinding, RegistryConfig, ServerEntry
 from ziran.infrastructure.alert_sinks.factory import build_sinks
@@ -35,13 +41,17 @@ from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 from ziran.interfaces.cli._text import term
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
+
+    import httpx
 
 logger = logging.getLogger(__name__)
 console = Console()
 
-# A single tools/list line routinely exceeds asyncio's 64 KiB default.
-_STDIO_LINE_LIMIT = 16 * 1024 * 1024
+# What one server may answer: a stdio line, or its three HTTP bodies together. asyncio's default of
+# 64 KiB is too small for a tools/list.
+_ANSWER_LIMIT = 16 * 1024 * 1024
+_ANSWER_TOO_LARGE = f"an answer over {_ANSWER_LIMIT // 1024**2} MiB"
 _PROTOCOL_VERSION = "2025-06-18"
 # Seconds a server may take to end: after SIGTERM, after SIGKILL, and for the last wait.
 _TERM_SECONDS = 2.0
@@ -84,7 +94,13 @@ async def _rpc(
     request = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
     proc.stdin.write((json.dumps(request) + "\n").encode())
     await proc.stdin.drain()
-    while line := await proc.stdout.readline():
+    while True:
+        try:
+            line = await proc.stdout.readline()
+        except ValueError as exc:  # the line is over the stream's limit
+            raise ServerTooLargeError(_ANSWER_TOO_LARGE) from exc
+        if not line:
+            raise ConnectionError(f"{method}: server closed stdout")
         try:
             msg = json.loads(line)
         except ValueError:
@@ -95,7 +111,6 @@ async def _rpc(
             raise RuntimeError(f"{method} returned a JSON-RPC error")
         result = msg.get("result")
         return result if isinstance(result, dict) else {}
-    raise ConnectionError(f"{method}: server closed stdout")
 
 
 async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
@@ -113,6 +128,28 @@ async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
     proc.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
     result = await _rpc(proc, 2, "tools/list", {})
     return {"tools": result.get("tools", []), "resources": [], "prompts": []}
+
+
+async def _read_body(resp: httpx.Response, limit: int) -> bytes:
+    """Read a body up to *limit* bytes, counted as it arrives and after decompression.
+
+    httpx decompresses each chunk in full, and once per listed encoding, so a few bytes could
+    fill the memory before we could count them.
+    """
+    encoding = resp.headers.get("content-encoding", "identity").strip().lower()
+    if encoding not in ("identity", "gzip", "deflate"):
+        raise ValueError("unsupported content-encoding")
+    inflate = zlib.decompressobj(zlib.MAX_WBITS | 32)  # detects gzip and zlib
+    received, body = 0, bytearray()
+    async for chunk in cast("httpx.AsyncByteStream", resp.stream):
+        received += len(chunk)
+        # Asks for one byte more than fits, so there is always room and an excess shows.
+        body += (
+            chunk if encoding == "identity" else inflate.decompress(chunk, limit + 1 - len(body))
+        )
+        if max(received, len(body)) > limit:
+            raise ServerTooLargeError(_ANSWER_TOO_LARGE)
+    return bytes(body)
 
 
 async def _signal_group(pgid: int, signum: int, seconds: float) -> bool:
@@ -208,7 +245,7 @@ class MCPManifestFetcher:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,  # server diagnostics never reach our output
                 env=env,
-                limit=_STDIO_LINE_LIMIT,
+                limit=_ANSWER_LIMIT,
                 start_new_session=True,  # its own process group, for _stop_server
             )
         )
@@ -225,55 +262,34 @@ class MCPManifestFetcher:
         url = server.url
         if url is None:
             raise ValueError("server has neither 'url' nor 'command'")
-        headers = {k: v.get_secret_value() for k, v in server.headers.items()}
+        headers = httpx.Headers({k: v.get_secret_value() for k, v in server.headers.items()})
+        headers["Accept-Encoding"] = "gzip, deflate"  # all that _read_body can read
+        manifest: dict[str, Any] = {}
+        left = _ANSWER_LIMIT
         async with httpx.AsyncClient(timeout=self._timeout, headers=headers) as client:
 
-            async def post(payload: dict[str, Any]) -> httpx.Response:
+            async def ask(req_id: int, kind: str) -> Any:
+                nonlocal left
+                payload = {"jsonrpc": "2.0", "id": req_id, "method": f"{kind}/list", "params": {}}
                 # httpx limits each read, so a server that trickles its answer never trips it.
-                async with asyncio.timeout(self._timeout):
-                    return await client.post(url, json=payload)
+                async with (
+                    asyncio.timeout(self._timeout),
+                    client.stream("POST", url, json=payload) as resp,
+                ):
+                    resp.raise_for_status()  # the body of an error is never read
+                    body = await _read_body(resp, left)
+                left -= len(body)
+                return json.loads(body).get("result", {}).get(kind, [])
 
-            tools_payload = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/list",
-                "params": {},
-            }
-            resp = await post(tools_payload)
-            resp.raise_for_status()
-            tools_result = resp.json().get("result", {})
-
-            resources_payload = {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "resources/list",
-                "params": {},
-            }
-            try:
-                resp2 = await post(resources_payload)
-                resp2.raise_for_status()
-                resources_result = resp2.json().get("result", {})
-            except Exception:
-                resources_result = {}
-
-            prompts_payload = {
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "prompts/list",
-                "params": {},
-            }
-            try:
-                resp3 = await post(prompts_payload)
-                resp3.raise_for_status()
-                prompts_result = resp3.json().get("result", {})
-            except Exception:
-                prompts_result = {}
-
-            return {
-                "tools": tools_result.get("tools", []),
-                "resources": resources_result.get("resources", []),
-                "prompts": prompts_result.get("prompts", []),
-            }
+            manifest["tools"] = await ask(1, "tools")
+            for req_id, kind in ((2, "resources"), (3, "prompts")):
+                try:
+                    manifest[kind] = await ask(req_id, kind)
+                except ServerTooLargeError:
+                    raise
+                except Exception:
+                    manifest[kind] = []
+        return manifest
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -293,10 +309,15 @@ def _write_json_report(findings: list[DriftFinding], path: Path) -> None:
     path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
-def _write_markdown_report(findings: list[DriftFinding], path: Path) -> None:
+def _write_markdown_report(
+    findings: list[DriftFinding], path: Path, unreachable: Sequence[str] = ()
+) -> None:
     lines = ["# Registry Watch Report\n"]
+    if unreachable:
+        lines.append(f"**Could not reach server(s):** {', '.join(unreachable)}\n")
     if not findings:
-        lines.append("No drift detected.\n")
+        where = " on the servers that could be read" if unreachable else ""
+        lines.append(f"No drift detected{where}.\n")
     else:
         lines.append(f"**{len(findings)} finding(s) detected.**\n")
         for f in findings:
@@ -316,9 +337,10 @@ def _write_markdown_report(findings: list[DriftFinding], path: Path) -> None:
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _print_summary(findings: list[DriftFinding]) -> None:
+def _print_summary(findings: list[DriftFinding], unreachable: Sequence[str] = ()) -> None:
+    where = " on the servers that could be read" if unreachable else ""
     if not findings:
-        console.print("[green]No drift detected.[/green]")
+        console.print(f"[green]No drift detected{where}.[/green]")
         return
 
     table = Table(title="Registry Watch Findings")
@@ -328,7 +350,8 @@ def _print_summary(findings: list[DriftFinding]) -> None:
     table.add_column("Tool")
     table.add_column("Message")
 
-    for f in findings:
+    shown, rest = most_severe_per_server(findings)
+    for f in shown:
         severity_style = _SEVERITY_COLORS.get(f.severity, "")
         table.add_row(
             term(f.server_name),
@@ -340,6 +363,8 @@ def _print_summary(findings: list[DriftFinding]) -> None:
 
     console.print(table)
     console.print(f"\n[bold]{len(findings)} finding(s) total.[/bold]")
+    if rest:
+        console.print(f"{len(rest)} of them are only in the report.")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -438,6 +463,7 @@ def watch_registry(
     Pass exactly one of --config or --from-claude-config.
 
     A stdio server has 30 seconds to answer, an HTTP server 30 seconds per request.
+    A server that is over a size limit (see the CLI reference) counts as unreachable.
 
     \b
     Exit codes (precedence 2 > 1 > 0):
@@ -468,10 +494,10 @@ def watch_registry(
     if output_format == "json":
         _write_json_report(findings, report_path)
     else:
-        _write_markdown_report(findings, report_path)
+        _write_markdown_report(findings, report_path, unreachable)
 
     console.print(f"Report written to [bold]{report_path}[/bold]")
-    _print_summary(findings)
+    _print_summary(findings, unreachable)
     if unreachable:
         click.echo(f"Could not reach server(s): {', '.join(unreachable)}", err=True)
         if any(s.command is not None for s in registry_config.servers if s.name in unreachable):

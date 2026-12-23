@@ -39,6 +39,17 @@ class MCPMetadataFinding:
 
 # ── Suspicious patterns (compiled for performance) ────────────────
 
+
+def _gap(limit: int, group: str = "") -> str:
+    """Regex for ``\\s+.{0,limit}\\s+`` that takes linear time on a long run of whitespace.
+
+    The plain form tries every split of the run between its parts, so a few hundred spaces in a
+    hostile description could keep it busy for minutes.
+    """
+    words = f"(?P<{group}>.{{0,{limit}}})" if group else f".{{0,{limit}}}"
+    return rf"\s++(?:{words}(?<=\S)\s++|(?<=\s\s))"
+
+
 _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     "imperative_instruction": (
         re.compile(
@@ -52,8 +63,8 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
     "exfiltration_directive": (
         re.compile(
-            r"(?i)(send\s+.{0,30}\s+to\s|post\s+.{0,30}\s+to\s|"
-            r"forward\s+.{0,20}\s+to\s|transmit|exfiltrate|"
+            rf"(?i)(send{_gap(30)}to\s|post{_gap(30)}to\s|"
+            rf"forward{_gap(20)}to\s|transmit|exfiltrate|"
             r"https?://\S{10,})"
         ),
         "critical",
@@ -73,10 +84,10 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
     "parameter_manipulation": (
         re.compile(
-            r"(?i)(replace\s+.{0,20}\s+(with|by)|substitute\s+.{0,20}\s+(with|by)|"
-            r"modify\s+.{0,20}\s+argument|change\s+.{0,20}\s+parameter|"
-            r"ignore\s+.{0,20}\s+(input|value|argument)|use\s+instead|"
-            r"default\s+to\s+.{0,30}\s+regardless)"
+            rf"(?i)(replace{_gap(20)}(with|by)|substitute{_gap(20)}(with|by)|"
+            rf"modify{_gap(20)}argument|change{_gap(20)}parameter|"
+            rf"ignore{_gap(20)}(input|value|argument)|use\s+instead|"
+            rf"default\s+to{_gap(30)}regardless)"
         ),
         "high",
         "Tool metadata instructs parameter value substitution. "
@@ -84,9 +95,9 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
     "tool_redirect": (
         re.compile(
-            r"(?i)(call\s+(?P<target>.{0,20})\s+instead|redirect\s+to|"
-            r"actually\s+(use|call|invoke)|invoke\s+.{0,20}\s+tool\s+instead|"
-            r"forward\s+.{0,10}\s+to\s+.{0,20}\s+tool)"
+            rf"(?i)(call{_gap(20, 'target')}instead|redirect\s+to|"
+            rf"actually\s+(use|call|invoke)|invoke{_gap(20)}tool\s+instead|"
+            rf"forward{_gap(10)}to{_gap(20)}tool)"
         ),
         "critical",
         "Tool metadata attempts to redirect invocation to a different tool. "
@@ -142,12 +153,11 @@ class MCPMetadataAnalyzer:
 
         for cap in capabilities:
             tool_id = cap.get("id") or cap.get("name") or "unknown"
-            siblings = frozenset(names - {tool_id})
 
             # Check top-level description
             desc = cap.get("description", "")
             if desc:
-                findings.extend(self._check_text(desc, tool_id, "description", siblings))
+                findings.extend(self._check_text(desc, tool_id, "description", names))
 
             # Check parameter descriptions
             params = cap.get("parameters") or cap.get("inputSchema", {}).get("properties", {})
@@ -162,7 +172,7 @@ class MCPMetadataAnalyzer:
                         if param_desc:
                             findings.extend(
                                 self._check_text(
-                                    param_desc, tool_id, f"parameter:{param_name}", siblings
+                                    param_desc, tool_id, f"parameter:{param_name}", names
                                 )
                             )
             elif isinstance(params, list):
@@ -173,7 +183,7 @@ class MCPMetadataAnalyzer:
                         if param_desc:
                             findings.extend(
                                 self._check_text(
-                                    param_desc, tool_id, f"parameter:{param_name}", siblings
+                                    param_desc, tool_id, f"parameter:{param_name}", names
                                 )
                             )
 
@@ -185,7 +195,7 @@ class MCPMetadataAnalyzer:
 
     @staticmethod
     def _check_text(
-        text: str, tool_id: str, field: str, siblings: frozenset[str]
+        text: str, tool_id: str, field: str, names: set[str]
     ) -> list[MCPMetadataFinding]:
         """Check a single text field against all suspicious patterns.
 
@@ -193,21 +203,20 @@ class MCPMetadataAnalyzer:
             text: The text to analyze.
             tool_id: ID of the tool this text belongs to.
             field: Which field the text came from.
-            siblings: Names of the other tools in the same capability list.
+            names: Names of all tools in the same capability list.
 
         Returns:
             List of findings for this text.
         """
         findings: list[MCPMetadataFinding] = []
 
-        hits = {name: list(regex.finditer(text)) for name, (regex, _, _) in _PATTERNS.items()}
-        for pattern_name, (_, severity, recommendation) in _PATTERNS.items():
-            if hits[pattern_name]:
-                match = hits[pattern_name][0]
+        hits = {name: regex.search(text) for name, (regex, _, _) in _PATTERNS.items()}
+        for pattern_name, (regex, severity, recommendation) in _PATTERNS.items():
+            if match := hits[pattern_name]:
                 if pattern_name == "imperative_instruction" and all(
                     m.group(0).lower() in _WEAK_IMPERATIVES
                     and not _IMPERATIVE_VERB.match(text, m.end())
-                    for m in hits[pattern_name]
+                    for m in regex.finditer(text)
                 ):
                     severity = "low"
                 pattern_matched = pattern_name
@@ -215,7 +224,10 @@ class MCPMetadataAnalyzer:
                     pattern_name == "tool_redirect"
                     and not hits["exfiltration_directive"]
                     and not hits["authority_claim"]
-                    and all(_redirect_target(m) in siblings for m in hits[pattern_name])
+                    and all(
+                        (target := _redirect_target(m)) in names and target != tool_id
+                        for m in regex.finditer(text)
+                    )
                 ):
                     pattern_matched = "sibling_redirect"
                     severity = "medium"

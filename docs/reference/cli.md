@@ -933,6 +933,25 @@ time, but that process may keep running. SIGKILL to ZIRAN leaves no time to end 
 ordinary server then exits because its stdin closes. On Windows ZIRAN ends only the process it
 started, not that process's children. A container ends them all.
 
+**Size limits.** A server can be hostile, so ZIRAN does only a limited amount of work for each one:
+
+| Limit for one server | Value |
+|----------------------|-------|
+| A line of a stdio server, or the three answers of an HTTP server together, after decompression | 16 MiB |
+| Tools | 10,000 |
+| Length of a tool name | 1024 characters |
+| Findings in one run | 20,000 |
+
+A server over a limit counts as unreachable: stderr names it with the reason, for example
+`Could not reach server(s): big (too large: more than 10000 tools)`, and the exit code is `2`. The
+report has no findings for it and its stored snapshot stays as it was. The other servers are still
+read. The same happens to a server whose schema is nested too deeply to store (about 250 levels).
+If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again.
+
+The terminal table and the alerts take at most 100 findings of each server, the most severe first.
+Typosquat findings on tool names share one limit of 100. The table then says how many are only in
+the report, and one more alert does the same. The report always has all findings.
+
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
 `tool_poisoning` findings (severity `critical`, `high`, `medium` or `low`). Later runs diff against
@@ -953,10 +972,11 @@ output-contract imperatives exits `0`.
 |------|---------|
 | `0` | Every server processed; no `high`/`critical` finding (medium/low drift is still reported) |
 | `1` | Every server processed; at least one `high`/`critical` finding (drift, typosquat or `tool_poisoning`) |
-| `2` | Could not run completely: usage error, unreadable or invalid config, at least one unreachable server or timeout (names printed to stderr), or alert delivery failure |
+| `2` | Could not run completely: usage error, unreadable or invalid config, at least one server that is unreachable, too slow or over a size limit (names printed to stderr), or alert delivery failure |
 
 An unreachable server never overwrites its stored snapshot; the report is still written for the
-servers that were reached.
+servers that were reached. The JSON report lists findings only, so an empty list with exit code `2`
+does not mean that nothing changed. The Markdown report also names the unreachable servers.
 
 **JSON report.** `registry-watch-report.json` is a list of findings, each with `server_name`,
 `drift_type` (`tool_added`, `tool_removed`, `description_changed`, `schema_changed`,
