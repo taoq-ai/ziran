@@ -11,8 +11,6 @@ next to it and gives `""` for an address that cannot be read.
 `ExploitScope.outside` compares the hosts with the sinks. `ToolIntercept` calls it on the arguments
 themselves, because JSON text doubles each backslash and escapes line breaks.
 
-`_shell_hosts` splits a command into its parts with one pattern, and quoted text, redirects and
-substitutions do not end a part. `_part_hosts` finds the network program, and `_request_hosts` reads
-`curl` and `wget` with one table of options each.
+A command gets no walk of its own: `named_hosts` reads it like any other text.
 
 `_origin` keeps `urlsplit` for the scheme and port and takes the host from the shared reader.

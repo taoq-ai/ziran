@@ -260,6 +260,7 @@ def test_a_model_argument_is_read_by_field() -> None:
         {"url": "http://[0:0:0:0:0:0:0:1]/"},
         {"url": "localhost:8000"},
         {"url": "/upload"},
+        {"url": "file:/etc/hostname"},
         {"url": "#top"},
         {"url": "?page=2"},
         {"url": "index.html"},

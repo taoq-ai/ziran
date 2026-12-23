@@ -205,7 +205,7 @@ _OPTION_FILE = re.compile(r"(?<!\S)-\w+\"@")  # curl -d"@notes.md" quotes a file
 _SHELL_PORT = re.compile(r":\$\{?\w+\Z")  # http://127.0.0.1:$PORT/
 #: A path on this machine or a part of a page names no host. More slashes would name one on Windows,
 #: and curl connects to the first name after the slashes of any scheme but ``file:``.
-_LOCAL = re.compile(r"(?:file://)?/(?![/\\])|[?#]|about:|data:", re.IGNORECASE)
+_LOCAL = re.compile(r"(?:file:(?://)?)?/(?![/\\])|[?#]|about:|data:", re.IGNORECASE)
 #: Endings of file names that are no top-level domain, unlike ``.md``, ``.py``, ``.sh``, ``.zip``.
 _FILE = re.compile(
     r"\.(?:bin|cfg|conf|csv|db|env|gz|html?|ini|jpe?g|json|key|log|pdf|pem|png|sql|tar|txt|xml|ya?ml)",
