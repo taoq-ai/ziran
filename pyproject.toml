@@ -236,6 +236,7 @@ module = [
     "prometheus_client.*",
     "langfuse.*",
     "mcp.*",
+    "sse_starlette.*",
     "cryptography.*",
 ]
 ignore_missing_imports = true

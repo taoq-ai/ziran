@@ -28,3 +28,14 @@
   the record's URL.
 - `load_target_config` reads YAML from the open file and hides inputs in validation errors, since
   both errors quoted the value.
+
+## The agent's text in library logs (FR-010)
+
+- `keep_logs_to_one_line` in `mcp_hostile/upstream_url.py` extends the record factory of FR-009: a
+  record whose `pathname` is inside the installed `mcp` or `sse_starlette` folder becomes one line.
+  It runs after the masking, which so reads the whole text before the cut, whichever was asked for
+  first. The spec 071 server's withholding filter runs later and still matches the leading text.
+- Filters on named loggers missed `mcp.server.streamable_http`, and on the root logger and `client`
+  they changed the application's own records.
+- Cutting the name in the proxy comes too late for the log call in the server library, and would
+  change what the upstream receives.

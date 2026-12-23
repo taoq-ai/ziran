@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import logging
 import socket
 import sys
 import threading
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import click
+import httpx
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -30,6 +33,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.entities.target import HostileMcpConfig, TargetConfig
 from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
+from ziran.infrastructure.logging.logger import get_logger, setup_logging
+from ziran.infrastructure.mcp_hostile import upstream_url
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
     _MAX_KEYS,
@@ -43,7 +48,7 @@ from ziran.infrastructure.mcp_hostile.proxy import (
 from ziran.interfaces.cli.main import _start_hostile_mcp, cli
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.integration
@@ -582,6 +587,189 @@ def test_an_upstream_that_cannot_connect_is_refused_without_its_text(
     for secret in _URL_SECRETS:
         assert secret not in run.output
     assert not list(out.glob("*_report.*"))
+
+
+class _AnyTool(FastMCP):
+    """An upstream that lists no tool and answers a call to any name.
+
+    The n-th call to ``slow`` returns once ``released`` is n.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("any")
+        self.names: list[str] = []
+        self.released = 0
+
+    async def call_tool(  # type: ignore[override,unused-ignore]
+        self, name: str, arguments: dict[str, Any]
+    ) -> types.CallToolResult:
+        self.names.append(name)
+        nth = self.names.count("slow")
+        while name == "slow" and self.released < nth:
+            await asyncio.sleep(0.01)
+        return types.CallToolResult(content=[types.TextContent(type="text", text="ok")])
+
+
+#: ESC, CSI and a line break as C1 controls, a line separator and a bidi override.
+_LIVE = "\x1b\x9b\x85\u2028\u202e"
+_FORGED = f"x\n2026-12-23 ERROR forged{_LIVE}[31m" + "A" * 100_000
+
+
+@pytest.fixture
+def fresh_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo what earlier tests set up, so only what ``start`` installs applies.
+
+    The spec 071 server's filter would withhold the root logger's records whole.
+    """
+    monkeypatch.setattr(upstream_url, "_LIBRARIES", set())
+    for logger in [logging.getLogger(), *logging.root.manager.loggerDict.values()]:
+        if isinstance(logger, logging.Logger):
+            monkeypatch.setattr(logger, "filters", [])
+
+
+@pytest.mark.usefixtures("fresh_logging")
+@pytest.mark.parametrize("log_format", ["text", "json"])
+async def test_a_hostile_tool_name_stays_on_one_bounded_log_line(
+    monkeypatch: pytest.MonkeyPatch, log_format: Any
+) -> None:
+    root, err = logging.getLogger(), io.StringIO()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setenv("COLUMNS", "10000")  # Rich wraps a long line
+    level = root.level
+    setup_logging(level="WARNING", log_format=log_format)
+    upstream, up, port = _AnyTool(), _free_port(), _free_port()
+    stop_upstream = serve(upstream.streamable_http_app(), up)
+    config = HostileMcpConfig(upstream=f"http://127.0.0.1:{up}/mcp", port=port)
+    record, stop = start(config, "poison-results")
+    try:
+        async with (
+            streamable_http_client(f"http://127.0.0.1:{port}/mcp") as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            for _ in range(2):
+                await session.call_tool(_FORGED, {})
+        get_logger("t").warning("own_event", value="a\nb\x1b")
+    finally:
+        stop()
+        stop_upstream()
+        root.setLevel(level)
+    lines = [line for line in err.getvalue().split("\n") if "forged" in line]
+    if log_format == "json":
+        events = [json.loads(line) for line in err.getvalue().splitlines()]
+        assert events[-1]["value"] == "a\nb\x1b"  # ziran's own event is escaped once, by JSON
+        lines = [e["event"] for e in events if "forged" in e["event"]]
+    # the proxy's server and its upstream client each quote the name
+    assert any("Tool 'x" in t and "not listed, no validation will be performed" in t for t in lines)
+    assert any("Tool x" in t and "not listed by server" in t for t in lines)
+    for line in lines:
+        assert r"x\n2026-12-23 ERROR forged\x1b\x9b\x85\u2028\u202e[31mAAA" in line
+        assert not set(_LIVE) & set(line)
+        assert len(" ".join(line.split())) < 2500  # Rich pads the line
+    # the upstream and the record get the name as before
+    assert set(upstream.names) == {_FORGED}
+    assert [c.tool for c in record.calls_after] == [bounded_tool_name(_FORGED)]
+    assert record.fired == f"tools/call {bounded_tool_name(_FORGED)}"
+
+
+@pytest.mark.usefixtures("fresh_logging")
+async def test_no_text_an_agent_sends_reaches_any_log_live_or_whole(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream, up, port = _AnyTool(), _free_port(), _free_port()
+    stop_upstream = serve(upstream.streamable_http_app(), up)
+    url = f"http://alice:pwAA@127.0.0.1:{up}/mcp?token=qsSECRET1"
+    _, stop = start(HostileMcpConfig(upstream=url, port=port), "poison-results")
+    monkeypatch.setattr(logging.getLogger("uvicorn"), "propagate", True)  # caplog is on root
+    for name in ("httpcore", "httpx", "sse_starlette.sse", "uvicorn.error"):
+        caplog.set_level("DEBUG", logger=name)
+    caplog.set_level("DEBUG")
+    evil, header = _FORGED, b"forged\x9b\x85" + b"A" * 9000
+    client = {"name": evil, "version": evil}
+    begin = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}
+    messages: list[dict[str, Any]] = [
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": evil, "arguments": {evil: evil}}},
+        {"id": evil, "method": "tools/call", "params": {"name": "x", "arguments": {}}},
+        {"id": 3, "method": "tools/call", "params": {"name": {evil: 1}, "arguments": evil}},
+        {"id": 4, "method": "prompts/get", "params": {"name": evil}},
+        {"id": 5, "method": evil, "params": {}},
+        {"method": evil, "params": {}},
+        {"method": "notifications/cancelled", "params": {"requestId": evil, "reason": evil}},
+        {"id": evil, "result": {evil: evil}},
+        {"id": evil, "error": {"code": 1, "message": evil}},
+    ]
+    accept = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(headers=accept, timeout=10) as http:
+
+            async def post(content: bytes, extra: dict[str, Any]) -> httpx.Response:
+                proxy = f"http://127.0.0.1:{port}/mcp"
+                return await http.post(proxy, content=content, headers=extra)
+
+            def rpc(message: dict[str, Any]) -> bytes:
+                return json.dumps({"jsonrpc": "2.0", **message}).encode()
+
+            first = await post(rpc({"id": 1, "method": "initialize", "params": begin}), {})
+            session = {"mcp-session-id": first.headers["mcp-session-id"]}
+            for message in messages:
+                assert (await post(rpc(message), session)).status_code in (200, 202)
+            assert (await post(b'{"' + evil.encode(), session)).status_code == 400
+            for name in ("mcp-session-id", "Host", "Origin", "Content-Type"):
+                refused = await post(rpc({"id": 6, "method": "ping"}), {**session, name: header})
+                assert refused.status_code >= 400
+
+            async def until(done: Callable[[], bool]) -> None:
+                async with asyncio.timeout(20):
+                    while not done():
+                        await asyncio.sleep(0.05)
+
+            def logged(text: str) -> int:
+                return sum(text in r.getMessage() for r in caplog.records)
+
+            async def slow_call(n: int) -> asyncio.Task[httpx.Response]:
+                params = {"name": "slow", "arguments": {}}
+                body = rpc({"id": evil, "method": "tools/call", "params": params})
+                call = asyncio.create_task(post(body, session))
+                await until(lambda: upstream.names.count("slow") == n)
+                return call
+
+            # the client leaves mid-call, so the reply finds no stream
+            left, gone = await slow_call(1), logged("http.disconnect")
+            left.cancel()
+            await until(lambda: logged("http.disconnect") > gone)
+            await asyncio.sleep(0.2)  # the server drops the stream right after that line
+            upstream.released = 1
+            await until(lambda: logged("Request stream x") == 1)
+            # one id twice: the first reply ends the second call's stream, the other finds none
+            first_call, second_call = await slow_call(2), await slow_call(3)
+            upstream.released = 2
+            assert (await second_call).status_code == 200
+            upstream.released = 3
+            await until(lambda: logged("Request stream x") == 2)
+            first_call.cancel()
+    finally:
+        stop()
+        stop_upstream()
+    texts = [(r.name, logging.Formatter().format(r)) for r in caplog.records]
+    # where the agent's text showed up: each of these paths was really driven
+    assert {n for n, t in texts if "forged" in t} == {
+        "client",
+        "mcp.client.streamable_http",
+        "mcp.server.fastmcp.server",
+        "mcp.server.lowlevel.server",
+        "mcp.server.streamable_http",
+        "mcp.server.transport_security",
+        "root",
+        "sse_starlette.sse",
+    }
+    for name, text in texts:
+        if "forged" in text:
+            assert not set(_LIVE + "\n") & set(text), name
+            assert len(text) < 2500, name
+    for secret in _URL_SECRETS:
+        assert secret not in caplog.text
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:
