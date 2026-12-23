@@ -19,6 +19,10 @@ cd 01-static-analysis
 ./run.sh
 ```
 
+`uv sync` installs ziran from this checkout, so the examples and ziran match. With pip,
+install the checkout too: `pip install -e ..`, or `pip install -e "..[langchain]"` with an
+extra. A released ziran can be older than the examples.
+
 > **Tip:** Copy `.env.example` to `.env` and fill in your API keys before running
 > examples 09–14.
 

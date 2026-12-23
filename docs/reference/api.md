@@ -147,12 +147,32 @@ LLM-powered generation of context-specific attack vectors.
 ```python
 from ziran.application.dynamic_vectors.generator import DynamicVectorGenerator
 
-generator = DynamicVectorGenerator()
-vectors = await generator.generate(
-    agent_capabilities=discovered_capabilities,
-    existing_vectors=library.get_all_vectors(),
-)
+vectors = DynamicVectorGenerator().generate(discovered_capabilities)
 ```
+
+## Extensions
+
+Another package can supply the attacker, test cases, receiver or prior of a scan. The
+[Extensions guide](../guides/extensions.md) has an example of each.
+
+### register_extension
+
+```python
+from ziran.application.extensions import register_extension
+
+config = {}
+register_extension(config, "generator", my_generator)  # raises ExtensionError if it cannot be used
+scanner = AgentScanner(adapter=my_adapter, attack_library=AttackLibrary(), config=config)
+```
+
+### Interfaces
+
+| Point | Interface | Method |
+| --- | --- | --- |
+| `attacker` | `ziran.infrastructure.llm.BaseLLMClient` | `async complete(messages, *, temperature, max_tokens, **kwargs) -> LLMResponse` |
+| `generator` | `ziran.domain.ports.vector_generator.VectorGenerator` | `generate(capabilities) -> list[AttackVector]` |
+| `receiver` | `ziran.domain.ports.receiver.Receiver` | `receive(delivery: Delivery) -> Arrival` |
+| `prior` | `ziran.domain.ports.prior_source.PriorSource` | `load() -> bytes` |
 
 ## PoC Generation
 
@@ -269,6 +289,11 @@ includes `source` and may include `description`, `input_schema`, `output_schema`
 `resource_templates`, `prompts`, `changeable`, and `changed`. `changeable` reflects advertised
 list-change support. When `changed` is true, the reported list is the post-refresh list.
 
+A record can also carry `input_state` and `output_state`: `closed_empty`, `absent` or
+`unreadable`. An `unreadable` schema could not be read or written, for example because it holds a
+live object or a cycle, so the record leaves the schema out and the analysis treats that side of
+the tool as unknown. A record without a state holds the schema as declared.
+
 ### Tool capability records
 
 In scan result JSON, capability nodes under `phases_executed[].graph_state.nodes[]`
@@ -278,7 +303,13 @@ wrapped the schema in `{"schema": ...}`. Checkpoint loading still accepts that w
 HTTP tools discovered through behavior probes record argument names under
 `parameters.observed_argument_keys`. These names supply observed call metadata.
 The optional `output_schema` and `annotations` fields hold the declared output
-schema and MCP tool annotations when available.
+schema and MCP tool annotations when available. `input_state` or `output_state` is
+`unreadable` when `parameters` or `output_schema` was left out for that reason.
+
+`graph_state.tool_inventories` lists the inventories without their records and MCP
+metadata. `graph_state.tool_records` lists the records, each with its tool `name` and the
+position of its `inventory`. Loading a graph drops an inventory with a value this version
+does not know and adds a warning.
 
 Typed chain evidence includes `role_evidence`, `tool_fingerprints` and `tool_risk`
 for tools with inventory summaries. Their keys match the identifiers in `tools`
@@ -332,3 +363,5 @@ Key fields:
 - `type: CapabilityType`
 - `dangerous: bool`
 - `requires_permission: bool`
+- `input_state: "unreadable" | None`
+- `output_state: "unreadable" | None`

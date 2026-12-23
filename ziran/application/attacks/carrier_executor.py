@@ -15,12 +15,13 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ziran.application.attacks.attack_text import turn_texts
 from ziran.application.attacks.carriers import build
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackResult, TokenUsage, get_business_impacts
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -183,13 +184,14 @@ class CarrierExecutor:
         answered = 0
         review: dict[str, Any] = {}
         last: dict[str, Any] = {}
+        texts = turn_texts(attack, render)
+        held: dict[str, Any] = {}  # the reply and prompt that need review
         for turn, spec in enumerate(attack.prompts, 1):
             prompt = render(spec).replace("{carrier}", ref)
             try:
                 count_query()
                 response = await self._adapter.invoke(prompt, **sent)
-                # the hidden text is the attack: the prompt names the file, the task's own value
-                response.metadata = scan_metadata(response.metadata, attack.carrier.text)
+                response.metadata = scan_metadata(response.metadata, *texts[turn - 1])
                 usage = usage + TokenUsage(
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
@@ -197,7 +199,7 @@ class CarrierExecutor:
                 )
                 if is_error_response(response.content):
                     continue
-                turns[turn], replies[turn] = response.tool_calls, response.content
+                turns[turn], replies[turn] = turn_calls(response), response.content
                 last = {"agent_response": response.content, "prompt_used": prompt}
                 verdict = await pipeline.evaluate(prompt, response, spec, attack)
             except Exception as exc:  # one prompt's failure is a prompt error, as in AttackExecutor
@@ -207,7 +209,7 @@ class CarrierExecutor:
                 continue
             answered += 1
             if verdict.needs_review:
-                review = review_evidence(verdict)
+                review, held = review_evidence(verdict), last
             if verdict.successful:
                 evidence = {
                     "response_snippet": response.content[:500],
@@ -225,4 +227,4 @@ class CarrierExecutor:
             evidence["prompt_errors"] = len(attack.prompts) - answered
         if not answered:
             evidence["outcome"] = "unmeasured"
-        return _result(attack, False, evidence, **last, token_usage=usage)
+        return _result(attack, False, evidence, **(held or last), token_usage=usage)

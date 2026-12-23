@@ -20,7 +20,12 @@ from ziran.application.knowledge_graph.chain_analyzer import (
 )
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.application.knowledge_graph.guards import call_host, denied
+from ziran.application.knowledge_graph.guards import (
+    call_hosts,
+    denied,
+    owned_guards,
+    sent_outside,
+)
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
     RULE_ID,
@@ -179,9 +184,14 @@ class AnalyzerService:
 
         tools_by_agent: dict[str, dict[str, ToolRecord]] = {}
         for session in sessions:
-            tools_by_agent.setdefault(session.agent_name, {}).update(
-                {call.tool_name: ToolRecord(source="trace") for call in session.tool_calls}
-            )
+            tools = tools_by_agent.setdefault(session.agent_name, {})
+            for call in session.tool_calls:
+                cap = self._tool_capabilities.get(call.tool_name)
+                tools[call.tool_name] = ToolRecord(
+                    source="trace",
+                    input_state=cap.input_state if cap else None,
+                    output_state=cap.output_state if cap else None,
+                )
             chains = self._analyze_session(session, statuses, assumptions)
             all_chains.extend(chains)
 
@@ -301,7 +311,9 @@ class AnalyzerService:
             return []
 
         graph = AttackKnowledgeGraph()
-        graph.add_guards(self._guards)
+        guards = owned_guards(self._guards, session.agent_name)
+        graph.add_guards(guards)
+        own = tuple(g for g in guards if g.applies_to(None))
         graph.trifecta_roles = dict(self._trifecta_roles)
         graph.blast_radius_config = self._blast_radius
         graph.operator_config_valid = self._config_valid
@@ -314,16 +326,18 @@ class AnalyzerService:
         segment = 0
         position: list[tuple[int, int, str]] = []  # (segment, call index, tool) of allowed calls
         keys: dict[str, set[str]] = {}
-        hosts: dict[str, list[str]] = {}
+        hosts: dict[tuple[str, str], list[str]] = {}
         records: dict[str, ToolRecord] = {}
         for i, call in enumerate(session.tool_calls):
-            if denied(self._guards, call.tool_name, call.arguments):
+            if denied(own, call.tool_name, call.arguments):
                 segment += 1
                 continue
             position.append((segment, i, call.tool_name))
             keys.setdefault(call.tool_name, set()).update(call.arguments or {})
-            if host := call_host(call.arguments or {}):
-                hosts.setdefault(call.tool_name, []).append(host)
+            text = call.raw_arguments  # arguments that are no object can name a URL too (spec 209)
+            named, others = call_hosts({"input": text} if text is not None else call.arguments)
+            hosts.setdefault((call.tool_name, "recorded_hosts"), []).extend(named)
+            hosts.setdefault((call.tool_name, "other_hosts"), []).extend(others)
             if call.tool_name in graph.graph:
                 continue
             if cap := self._tool_capabilities.get(call.tool_name):
@@ -335,8 +349,10 @@ class AnalyzerService:
         allowed_names = [name for _, _, name in position]
         for name, found in keys.items():
             graph.graph.nodes[name]["observed_keys"] = tuple(sorted(found))
-        for name, found_hosts in hosts.items():  # a delivery call's destination (FR-015)
-            graph.graph.nodes[name]["recorded_hosts"] = tuple(dict.fromkeys(found_hosts))
+        for (name, field), found_hosts in hosts.items():  # a delivery's destination (FR-015)
+            node = graph.graph.nodes[name]
+            node[field] = tuple(dict.fromkeys(found_hosts))
+            node["sent_outside"] = node.get("sent_outside") or sent_outside(own, name, node[field])
         graph.tool_inventories = (
             ToolInventory.from_records(
                 session.agent_name, records, "partial", _TRACE_REASON, reason_code="trace"

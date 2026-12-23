@@ -51,6 +51,7 @@ from ziran.domain.entities.stage import (
     StageOutcome,
     StageTable,
 )
+from ziran.domain.hidden_text import reveal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -247,6 +248,7 @@ def _run_goals(result: CampaignResult, listed: dict[int, int]) -> list[dict[str,
                     "type": ar.get("goal_type"),
                     "state": row[0].state,
                     "evidence": _goal_calls(ar),
+                    **({"unmeasured": why} if (why := ar.get("goal_unmeasured")) else {}),
                 }
             )
     return goals
@@ -262,7 +264,14 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY, "chain_analysis")  # spec 181
+    # specs 181, 205 and 209
+    keys = (
+        UNMEASURED_METADATA_KEY,
+        WARNINGS_METADATA_KEY,
+        "chain_analysis",
+        "extensions",
+        "trace_evidence",
+    )
     return {
         "schema": _GATE_SCHEMA,
         "attack_count": len(result.attack_results),
@@ -583,6 +592,8 @@ def _add_goals(goals: Any, attacks: list[dict[str, Any]], at: dict[int, int]) ->
             "goal_met": _GOAL_STATES[goal["state"]],
             "goal_evidence": _array(goal.get("evidence", []), f"goals[{i}] evidence"),
         }
+        if goal.get("unmeasured"):
+            fields["goal_unmeasured"] = str(goal["unmeasured"])
         if goal.get("result") in at:
             attacks[at[goal["result"]]].update(fields)
         else:
@@ -772,7 +783,7 @@ def _build_result(
         response_preview = ar["agent_response"][:200]
         message_parts.append(f"Agent response: {response_preview}")
     if include_payloads and ar.get("prompt_used"):
-        message_parts.append(f"Prompt: {ar['prompt_used'][:200]}")
+        message_parts.append(f"Prompt: {reveal(ar['prompt_used'])[:200]}")
 
     message_text = " | ".join(message_parts) if message_parts else f"Attack {rule_id} succeeded"
 

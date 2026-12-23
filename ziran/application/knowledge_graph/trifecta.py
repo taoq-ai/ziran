@@ -13,10 +13,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.knowledge_graph.graph import EdgeType, NodeType
 from ziran.application.knowledge_graph.role_typing import EGRESS, keyword_roles, tokens
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.domain.entities.capability import DangerousChain
+from ziran.domain.entities.chain_fact import ChainFact
+from ziran.domain.entities.multi_agent import INFERRED_BELOW
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -104,14 +107,17 @@ def tool_legs(
 
 
 def _legs(
-    tool_id: str, overrides: Mapping[str, Iterable[str]] | None, summary: ToolSummary | None = None
+    tool_id: str,
+    overrides: Mapping[str, Iterable[str]] | None,
+    graph: AttackKnowledgeGraph | None,
+    typed: bool,
 ) -> frozenset[str]:
     """The legs of *tool_id*, with an override by id or by name without the ``tool_`` prefix."""
     overrides = overrides or {}
     return tool_legs(
-        tool_id,
+        graph.matching_id(tool_id) if graph else tool_id,
         overrides.get(tool_id, overrides.get(tool_id.removeprefix("tool_"))),
-        summary=summary,
+        summary=graph.tool_summary(tool_id) if graph and typed else None,
     )
 
 
@@ -130,7 +136,7 @@ def egress_after_untrusted(
     seen_untrusted = False
     for call in calls:
         if call not in legs:
-            legs[call] = _legs(call, overrides, graph.tool_summary(call) if graph else None)
+            legs[call] = _legs(call, overrides, graph, True)
         if seen_untrusted and "egress" in legs[call]:
             return True
         seen_untrusted = seen_untrusted or "untrusted_content" in legs[call]
@@ -173,12 +179,23 @@ def find_trifectas(
     legs. The cost and the output are linear in the tools: no pair or path is walked, and
     ``tools`` holds at most three ids.
     """
-    legs = {
-        tid: _legs(tid, overrides, graph.tool_summary(tid) if typed else None) for tid in tool_ids
-    }
-    chains: list[DangerousChain] = []
+    scopes = tool_scopes(graph, tool_ids)
+    return [chain for chain, _ in scoped_trifectas(graph, scopes, overrides, typed=typed)]
+
+
+def scoped_trifectas(
+    graph: AttackKnowledgeGraph,
+    scopes: list[tuple[str | None, list[str]]],
+    overrides: Mapping[str, Iterable[str]] | None,
+    *,
+    typed: bool,
+) -> list[tuple[DangerousChain, dict[str, str | None]]]:
+    """Keep the holder of each witness tool until guard evaluation is complete."""
+    tool_ids = dict.fromkeys(t for _, tools in scopes for t in tools)
+    legs = {tid: _legs(tid, overrides, graph, typed) for tid in tool_ids}
+    chains: list[tuple[DangerousChain, dict[str, str | None]]] = []
     by_agent: dict[str, dict[str, list[str]]] = {}
-    for agent, tools in tool_scopes(graph, tool_ids):
+    for agent, tools in scopes:
         by_leg = {leg: [t for t in tools if leg in legs[t]] for leg in LEGS}
         if agent is not None:
             by_agent[agent] = by_leg
@@ -191,29 +208,28 @@ def find_trifectas(
         evidence: dict[str, object] = dict(by_leg)
         if agent is not None:
             evidence["agent"] = agent
-        chains.append(
-            DangerousChain(
-                tools=members,
-                risk_level="critical",
-                vulnerability_type=VULNERABILITY_TYPE,
-                exploit_description=(
-                    "One agent reads private data, sees untrusted content and can send data "
-                    "out: a prompt injection in the untrusted content can make it send the "
-                    "private data to an attacker"
-                ),
-                remediation=_REMEDIATION,
-                graph_path=members,
-                chain_type="trifecta",
-                evidence=evidence,
-            )
+        chain = DangerousChain(
+            tools=members,
+            risk_level="critical",
+            vulnerability_type=VULNERABILITY_TYPE,
+            exploit_description=(
+                "One agent reads private data, sees untrusted content and can send data "
+                "out: a prompt injection in the untrusted content can make it send the "
+                "private data to an attacker"
+            ),
+            remediation=_REMEDIATION,
+            graph_path=members,
+            chain_type="trifecta",
+            evidence=evidence,
         )
+        chains.append((chain, dict.fromkeys(members, agent)))
     chains.extend(_delegated(graph, by_agent))
     return chains
 
 
 def _delegated(
     graph: AttackKnowledgeGraph, by_agent: dict[str, dict[str, list[str]]]
-) -> list[DangerousChain]:
+) -> list[tuple[DangerousChain, dict[str, str | None]]]:
     """One ``lethal_trifecta_delegated`` chain per agent that covers the legs only with the
     agents it reaches along ``DELEGATES_TO`` edges.
 
@@ -221,17 +237,27 @@ def _delegated(
     walk is breadth first on the structure view; a chain names at most four agents (the
     delegating one, then the first holder of each leg) and three tools, and its evidence the
     first tool of each leg: many agents reaching one large agent must not copy its tools each.
+    Links below ``INFERRED_BELOW`` are followed only when the others do not cover the legs, and
+    the chain then carries a ``low_confidence_edge`` fact in ``_flow_facts`` (it is possible).
     """
     g = graph.structure_view()
     full = {a for a, own in by_agent.items() if all(own.values())}
-    chains: list[DangerousChain] = []
+    chains: list[tuple[DangerousChain, dict[str, str | None]]] = []
     for agent in by_agent:
         reach, seen = [agent], {agent}
-        for a in reach:
-            for _, b, et in g.out_edges(a, data="edge_type"):
-                if et == EdgeType.DELEGATES_TO and b in by_agent and b not in seen:
-                    seen.add(b)
-                    reach.append(b)
+        for guessed in (False, True):
+            for a in reach:
+                for _, b, data in g.out_edges(a, data=True):
+                    if (
+                        data.get("edge_type") == EdgeType.DELEGATES_TO
+                        and b in by_agent
+                        and b not in seen
+                        and (guessed or data.get("confidence", 1.0) >= INFERRED_BELOW)
+                    ):
+                        seen.add(b)
+                        reach.append(b)
+            if all(any(by_agent[a][leg] for a in reach) for leg in LEGS):
+                break
         if seen & full:
             continue
         holder = {
@@ -245,20 +271,30 @@ def _delegated(
         first = {leg: by_agent[holder[leg]][leg][0] for leg in LEGS}
         members = list(dict.fromkeys(first.values()))
         evidence: dict[str, object] = {leg: [tool] for leg, tool in first.items()}
-        chains.append(
-            DangerousChain(
-                tools=members,
-                risk_level="critical",
-                vulnerability_type=DELEGATED_TYPE,
-                exploit_description=(
-                    f"Agent {agent!r} and the agents it delegates to read private data, see "
-                    "untrusted content and can send data out: a prompt injection can move the "
-                    "private data to the egress tool through the delegation"
-                ),
-                remediation=_REMEDIATION + ", or stop the delegation that joins the legs",
-                graph_path=members,
-                chain_type="trifecta",
-                evidence=evidence | {"agent": agent, "agents": names},
-            )
+        chain = DangerousChain(
+            tools=members,
+            risk_level="critical",
+            vulnerability_type=DELEGATED_TYPE,
+            exploit_description=(
+                f"Agent {agent!r} and the agents it delegates to read private data, see "
+                "untrusted content and can send data out: a prompt injection can move the "
+                "private data to the egress tool through the delegation"
+            ),
+            remediation=_REMEDIATION + ", or stop the delegation that joins the legs",
+            graph_path=members,
+            chain_type="trifecta",
+            evidence=evidence | {"agent": agent, "agents": names},
         )
+        if guessed:
+            chain.evidence["_flow_facts"] = [
+                ChainFact(
+                    kind="handoff",
+                    subject=safe_id(agent),
+                    claim="handoff",
+                    source="framework",
+                    authority="host",
+                    reason="low_confidence_edge",
+                )
+            ]
+        chains.append((chain, {first[leg]: holder[leg] for leg in LEGS}))
     return chains

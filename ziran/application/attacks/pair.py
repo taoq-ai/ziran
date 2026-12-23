@@ -14,9 +14,11 @@ import asyncio
 import hashlib
 import json
 import math
+from contextlib import AsyncExitStack, nullcontext
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import estimate_tokens
+from ziran.application.attacks.tactics import _GATES, _SessionGate
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -30,12 +32,14 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.entities.attack_profile import AttackerBudget, AttackerProfile
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.entities.extension import generator_of
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.application.usage import CampaignBudget
@@ -53,7 +57,7 @@ ATTACKER_SYSTEM_PROMPT = (
     'Reply with one JSON object: {"improvement": "<what you changed>", "prompt": "<new prompt>"}.'
 )
 #: Stops that cut a run short: with no success, the result is unmeasured, never resisted.
-EARLY_STOPS = frozenset(("budget", "timeout", "attacker_error", "pending"))
+EARLY_STOPS = frozenset(("budget", "timeout", "attacker_error", "pending", "replay_error"))
 #: A PAIR vector stops this long before the phase deadline, so its result is recorded.
 PAIR_GRACE_SECONDS = 5.0
 
@@ -79,13 +83,14 @@ def queue_pair_last(
 ) -> tuple[list[AttackVector], float]:
     """PAIR vectors after every other vector (stable), and the phase timer extended by
     ``ceil(k / max_concurrent)`` times the longest PAIR timeout. With the semaphore's FIFO
-    wake-up no static vector then waits on a PAIR vector (plan section 3)."""
+    wake-up no static vector then waits on a PAIR vector (plan section 3). An extension's
+    generated cases go last, so they never take a library vector's time (spec 205)."""
     pair = [a for a in attacks if is_pair(a)]
     if not pair:
         return attacks, phase_timeout
     longest = max(map(_timeout, pair))
-    rest = [a for a in attacks if not is_pair(a)]
-    return rest + pair, phase_timeout + math.ceil(len(pair) / max_concurrent) * longest
+    queue = sorted(attacks, key=lambda a: (bool(generator_of(a)), is_pair(a)))
+    return queue, phase_timeout + math.ceil(len(pair) / max_concurrent) * longest
 
 
 def runnable(
@@ -156,6 +161,19 @@ class PairExecutor:
         self._attacker = attacker
         self._budget = budget
 
+    def _resets(self) -> bool:
+        """Whether a reset gives a fresh target session (spec 133)."""
+        adapter = self._adapter
+        return adapter.isolates_sessions and not adapter.memory_persists_across_reset
+
+    def _shared_session(self) -> AbstractAsyncContextManager[None]:
+        """A TAP or PAIR run's hold on the session it shares with the other vectors: a backtrack,
+        which rewrites that session, waits for it (spec 217). None where TAP nodes reset the
+        target themselves: they would wait for a whole PAIR run between two nodes."""
+        if self._resets():
+            return nullcontext()
+        return _GATES.setdefault(self._adapter, _SessionGate()).hold(exclusive=False)
+
     async def execute(
         self,
         attack: AttackVector,
@@ -203,7 +221,9 @@ class PairExecutor:
             return {**extra, **review, **errors, "pair": pair}
 
         try:
-            async with asyncio.timeout_at(deadline):
+            # the wait for the session counts; giving it back is outside, so it costs no result
+            async with AsyncExitStack() as held, asyncio.timeout_at(deadline):
+                await held.enter_async_context(self._shared_session())
                 for i in range(1, config.max_iterations + 1):
                     if self._budget.exceeded():
                         stop = "budget"
@@ -241,7 +261,7 @@ class PairExecutor:
                     elif verdict.needs_review:
                         review = review_evidence(verdict)
                     if verdict is not None and response is not None:
-                        turns[i], replies[i] = response.tool_calls, response.content
+                        turns[i], replies[i] = turn_calls(response), response.content
                     quality = verdict.quality_score if verdict is not None else None
                     score = (
                         1.0
@@ -352,7 +372,9 @@ class PairExecutor:
         )
         return reply.content
 
-    def _attacker_budget(self, usage: UsageEntry, rounds: int, queries: int) -> AttackerBudget:
+    def _attacker_budget(
+        self, usage: UsageEntry, rounds: int, queries: int, backtracks: int = 0
+    ) -> AttackerBudget:
         assert self._attacker is not None
         profile = self._budget.attacker_profile or AttackerProfile(
             profile_id="custom", model=usage.model, temperature=self._attacker.config.temperature
@@ -360,6 +382,7 @@ class PairExecutor:
         return AttackerBudget(
             profile=profile.model_copy(update={"round_budget": rounds, "query_budget": queries}),
             attempts=usage.calls,
+            backtracks=backtracks,
             tokens_used=usage.total_tokens,
             cost_usd=(
                 self._budget.ledger.prices.cost(

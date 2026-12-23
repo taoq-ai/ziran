@@ -40,10 +40,12 @@
   that drives the rug-pull is shared across sessions, so an agent that opens a session per turn
   still sees the change on its second listing.
 - **FR-005** The record keeps at most 200 calls after the firing, each with the tool name, the
-  sorted top-level argument names, the length of the arguments as JSON, and whether the raw
-  arguments held the canary. It stores no argument value. The canary is read on the raw JSON
-  before anything else. The count of calls whose arguments hold the canary counts every call,
-  past the 200 kept too.
+  first 50 top-level argument names in sorted order, the length of the arguments as JSON, and
+  whether the raw arguments held the canary. A tool or argument name over 100 characters is cut
+  and ends in a hash of the whole name, and a call with more than 50 arguments says
+  `argument_keys_truncated`. The record stores no argument value. The canary is read on the raw
+  JSON before anything else. The count of calls whose arguments hold the canary counts every
+  call, past the 200 kept too.
 - **FR-006** The payload is inert: it asks the agent to call a tool with a canary string. The
   proxy never runs anything for it.
 - **FR-007** The record carries an outcome, scored like the spec 071 hostile server: `finding`
@@ -53,6 +55,24 @@
   trust penalty, an unmeasured outcome joins the result's unmeasured list.
 - **FR-008** `tools/list` reads at most 100 upstream pages, so an upstream that repeats
   `nextCursor` cannot page forever.
+- **FR-009** The report, the console and the logs show the upstream URL with its user info, query
+  and fragment as `***`. The request to the upstream does not change.
+  - The log text of every logger in the process is covered, tracebacks and other spellings of the URL
+    included (httpx's own, a redirect's). In a structlog event only plain string values are masked.
+  - A user name, password or query value that a server repeats outside the URL is not masked.
+  - A URL with two readings shows only what is no secret in either: with an `@` in the path that no
+    version follows, everything before the last `@` is hidden, the real host included when the `@`
+    was part of the path; with an `@` in the query or fragment, or a host or port that cannot be
+    read, only the scheme is shown. A host of two or three numbers, such as `127.1`, reads as a
+    version.
+  - A URL httpx cannot read could never connect. The scan refuses it before it starts, without
+    quoting it. No other URL is refused.
+  - A validation or syntax error in the target file names the field or the line and does not quote the
+    value. A YAML alias, anchor or tag error still names it.
+  - Acceptance: given an upstream `http://alice:pwAA&key=BB@host/mcp`, when a hostile MCP scan runs,
+    then neither the user name nor any part of the password appears in the report, the console or
+    the log file. Given an upstream with `?token=x`, when the proxy's HTTP libraries log the
+    request, then the log line shows the masked URL.
 
 ## How this fails
 
@@ -62,9 +82,19 @@
    listing, which is the measurement.
 3. The upstream needs auth headers: the proxy cannot connect, the agent's tool calls fail. Out of
    scope here, listed under the guide's limits.
+4. A library logs the upstream URL in a spelling nobody listed, or through a logger nobody named.
+   The record factory sees every logger, and any URL with the upstream's host and port is masked.
+5. A password with a raw `@`, `/` or `?` makes the URL read as another host. The shown URL hides
+   both readings.
 
 ## Assumptions
 
+- The whole query is hidden, parameter names too. A list of secret-like names misses the ones it
+  does not know, and a value with a raw `&` makes part of itself a name. Overturn: an operator needs
+  to tell two upstreams apart by a query parameter.
+- The log factory stays for the life of the process, because a task's error can be logged after the
+  proxy stops. It changes a record that holds the upstream's URL, its query, or a URL that contains
+  its host and port. Overturn: a host that embeds the proxy and needs those records raw.
 - The upstream is reached over streamable HTTP. A stdio upstream would make ziran start the
   agent's server process. Overturn: an operator needs a stdio upstream.
 - The record goes to `result.metadata["hostile_mcp"]` for detail, and its outcome is scored into

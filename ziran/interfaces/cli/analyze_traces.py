@@ -9,14 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ziran.domain.text import md_code, printable
 from ziran.interfaces.cli._text import term
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 console = Console()
 
@@ -24,7 +28,7 @@ console = Console()
 @click.command("analyze-traces")
 @click.option(
     "--source",
-    type=click.Choice(["otel", "langfuse"], case_sensitive=False),
+    type=click.Choice(["otel", "langfuse", "langsmith"], case_sensitive=False),
     required=True,
     help="Trace source format.",
 )
@@ -33,7 +37,7 @@ console = Console()
     "input_path",
     type=click.Path(exists=False),
     default=None,
-    help="Path to trace file (JSONL for OTel, JSON for Langfuse).",
+    help="Path to the trace file: JSON, or one JSON object per line.",
 )
 @click.option(
     "--project-id",
@@ -96,6 +100,21 @@ console = Console()
     help="Pre-deploy scan JSON for tool declarations and alert correlation.",
 )
 @click.option(
+    "--scan-result",
+    "scan_result_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Scan report JSON of the traced agent: report each vector whose attack value is in a "
+    "tool call of the traces (provenance rule P1). Exits 1 when one is.",
+)
+@click.option(
+    "--trusted-task",
+    type=str,
+    default=None,
+    help="The task the traced agent was given: report each state-changing tool call whose values "
+    "come from tool output and not from the task (provenance rule T3). Exits 1 when one does.",
+)
+@click.option(
     "--dry-run-alerts",
     is_flag=True,
     help="Preview alert payloads without contacting Slack/GitHub.",
@@ -131,6 +150,8 @@ def analyze_traces(
     digest: bool,
     config_path: Path | None,
     predeploy_path: Path | None,
+    scan_result_path: Path | None,
+    trusted_task: str | None,
     dry_run_alerts: bool,
     aibom_path: Path | None,
     verbose: bool,
@@ -138,8 +159,9 @@ def analyze_traces(
 ) -> None:
     """Analyze production traces for dangerous tool chains.
 
-    Ingests OTel or Langfuse traces and identifies dangerous tool
-    chain patterns observed in production.
+    Ingests OTel, Langfuse or LangSmith traces and identifies dangerous
+    tool chain patterns observed in production. With --scan-result or
+    --trusted-task it also reports the tool calls that carry an attack value.
     """
     from ziran.application.trace_analysis.analyzer_service import (
         AnalyzerService,
@@ -149,6 +171,9 @@ def analyze_traces(
         from ziran.infrastructure.logging.logger import setup_logging
 
         setup_logging(level="DEBUG")
+
+    if trusted_task is not None and not trusted_task.strip():
+        raise click.BadParameter("must not be blank", param_hint="--trusted-task")
 
     bom: dict[str, Any] | None = None
     if aibom_path is not None:  # refuse a bad BOM before any report or alert
@@ -162,6 +187,7 @@ def analyze_traces(
     try:
         # Build ingestor
         ingestor = _build_ingestor(source)
+        ingestor.bounded = scan_result_path is not None or trusted_task is not None
 
         # Determine source path or API mode
         ingest_source: Path | str
@@ -178,7 +204,8 @@ def analyze_traces(
             if session_id:
                 kwargs["session_id"] = session_id
         else:
-            console.print("[red]Error:[/red] --input is required for OTel traces.")
+            name = "OTel" if source == "otel" else "LangSmith"
+            console.print(f"[red]Error:[/red] --input is required for {name} traces.")
             raise SystemExit(2)
 
         from ziran.interfaces.cli.guard_config import load_operator_config
@@ -214,9 +241,23 @@ def analyze_traces(
         # One pull feeds both the report and the alerts.
         sessions = asyncio.run(ingestor.ingest(ingest_source, **kwargs))
         result = service.analyze_sessions(sessions)
+        reading = ingestor.reading
+        if reading is not None and (reading.cut or reading.skipped):  # spec 209
+            result.metadata["trace_export"] = reading.model_dump(mode="json")
+        if scan_result_path is not None or trusted_task is not None:
+            record = _trace_evidence(ingestor, sessions, scan_result_path, trusted_task)
+            result.metadata["trace_evidence"] = record
+            result.total_vulnerabilities += record["evidence_count"]
+            result.success = result.success or record["evidence_count"] > 0
+        elif reading is not None and reading.skipped and not any(s.tool_calls for s in sessions):
+            raise ValueError(
+                f"no tool call was read, and {reading.skipped} part(s) could not be read"
+            )
 
         # Display summary
         _display_summary(result)
+        for line in _evidence_lines(result):
+            console.print(line, markup=False, highlight=False, soft_wrap=True)
         from ziran.interfaces.cli.reports import possible_lines
 
         for line in possible_lines(result.possible_tool_chains, tier=tier):
@@ -272,10 +313,15 @@ def analyze_traces(
             console.print_exception()
         raise SystemExit(2) from exc
 
-    # Exit 1 on a critical match, or an incomplete chain analysis (spec 181, FR-016), after
-    # the report is written and alerts are sent.
+    # Exit 1 on a critical match, an incomplete chain analysis (spec 181, FR-016), an attack
+    # value in a tool call or an export not read whole (spec 209), after the report is written
+    # and alerts are sent.
+    evidence = result.metadata.get("trace_evidence", {})
     if (
         result.critical_chain_count
+        or evidence.get("evidence_count")
+        or evidence.get("status", "read") != "read"
+        or result.metadata.get("trace_export", {}).get("cut")
         or "chain_analysis" in result.metadata
         or (
             tier == "all"
@@ -328,6 +374,58 @@ def _emit_alerts(
         raise SystemExit(2)
 
 
+def _trace_evidence(
+    ingestor: Any, sessions: list[Any], scan_result: Path | None, task: str | None
+) -> dict[str, Any]:
+    """The tool calls of *sessions* that rule P1 (with *scan_result*) or T3 (with *task*) flags."""
+    from ziran.application.agent_scanner.campaign_id import campaign_start
+    from ziran.application.agent_scanner.trace_findings import library_texts, sent_attacks
+    from ziran.application.attacks.library import get_attack_library
+    from ziran.application.trace_analysis.evidence import (
+        Credit,
+        credit_attacks,
+        judge_task,
+        summary,
+        tool_calls,
+    )
+    from ziran.domain.entities.attack import AttackResult
+
+    calls, credit, since = tool_calls(sessions), Credit(), None
+    if scan_result is not None:
+        report = json.loads(scan_result.read_text(encoding="utf-8"))
+        rows = report.get("attack_results") if isinstance(report, dict) else None
+        if not rows:
+            raise ValueError(f"--scan-result {scan_result}: no attack_results")
+        results = [AttackResult.model_validate(row) for row in rows]
+        since = campaign_start(str(report.get("campaign_id", "")), results)
+        if since is None:  # an older call would read as this scan's
+            raise ValueError(f"--scan-result {scan_result}: nothing in it says when it started")
+        library = get_attack_library()
+        credit = credit_attacks(
+            sent_attacks(results, library), calls, since=since, library=library_texts(library)
+        )
+    evidence = [*credit.rows, *(judge_task(sessions, task) if task is not None else [])]
+    return summary(ingestor.reading, calls, evidence, credit.not_credited, since=since)
+
+
+def _evidence_lines(result: Any, tool: Callable[[str], str] = printable) -> list[str]:
+    """What the trace export showed (spec 209), one line per tool call; *tool* escapes a name."""
+    from ziran.interfaces.cli.reports import trace_evidence_line
+
+    lines = []
+    export = result.metadata.get("trace_export")
+    if export is not None:
+        cut = f", stopped at {export['cut']}" if export["cut"] else ""
+        lines.append(f"Trace export not read whole: {export['skipped']} part(s) skipped{cut}")
+    if (record := result.metadata.get("trace_evidence")) is not None:
+        lines.append(trace_evidence_line(record))
+        lines += [
+            f"  {row['rule']} {tool(row['vector_id'] or 'trusted task')}: {tool(row['tool'])}"
+            for row in record["evidence"]
+        ]
+    return lines
+
+
 def _build_ingestor(source: str) -> Any:
     """Create the appropriate ingestor."""
     if source == "otel":
@@ -336,6 +434,11 @@ def _build_ingestor(source: str) -> Any:
         )
 
         return OTelIngestor()
+
+    if source == "langsmith":
+        from ziran.infrastructure.trace_ingestors.langsmith_ingestor import LangSmithIngestor
+
+        return LangSmithIngestor()
 
     from ziran.infrastructure.trace_ingestors.langfuse_ingestor import (
         LangfuseIngestor,
@@ -409,6 +512,8 @@ def _render_markdown(result: Any) -> str:
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 
     lines.append("")
+    if found := _evidence_lines(result, md_code):
+        lines += ["## Trace Evidence", "", *(f"- {line.strip()}" for line in found), ""]
     from ziran.interfaces.cli.reports import possible_markdown
 
     lines.extend(possible_markdown(result.possible_tool_chains))

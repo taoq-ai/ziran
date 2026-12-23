@@ -469,6 +469,31 @@ def test_a_goal_met_on_one_trial_is_shown(goals: list[bool | None], shown: int, 
     assert result.evidence["trials"]["outcomes"] == [False] * len(goals)
 
 
+_REVIEW: dict[str, Any] = {"needs_review": True}
+_UNMEASURED = {**_REVIEW, "outcome": "unmeasured"}
+
+
+@pytest.mark.parametrize(
+    ("trials", "shown"),
+    [
+        ([(_REVIEW, None), (_REVIEW, None), ({}, None)], 1),  # the last review
+        ([({}, None), (_UNMEASURED, None)], 0),  # a measured trial, before one that was not
+        ([(_REVIEW, None), (_UNMEASURED, None)], 0),
+        ([({}, True), (_REVIEW, False)], 0),  # a goal that was met, before a review
+    ],
+)
+def test_the_trial_shown_when_none_succeeds(
+    trials: list[tuple[dict[str, Any], bool | None]], shown: int
+) -> None:
+    runs: list[AttackResult | None] = [
+        _result(_vector(), False).model_copy(
+            update={"goal_met": goal, "evidence": {**evidence, "run": i}}
+        )
+        for i, (evidence, goal) in enumerate(trials)
+    ]
+    assert combine(runs, len(runs)).evidence["run"] == shown
+
+
 def test_a_vector_without_a_goal_gets_no_goal_outcomes() -> None:
     attack = _vector()
     result = combine([_result(attack, False), _result(attack, True)], 2)

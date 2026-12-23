@@ -2,14 +2,17 @@
 
 import contextlib
 import re
+from collections.abc import Iterable
 from fnmatch import fnmatchcase
+from ipaddress import ip_address
 from pathlib import PurePosixPath
 from typing import Literal, NamedTuple
-from urllib.parse import urlsplit
 
 from ziran.domain.entities.chain_fact import GuardEffect
 from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
-from ziran.domain.tool_summary import CODE_FIELDS, DESTINATION_FIELDS
+from ziran.domain.tool_roles import _SEND_COMMANDS
+from ziran.domain.tool_summary import _CONTENT, _PATHS, CODE_FIELDS, DESTINATION_FIELDS
+from ziran.domain.tool_words import _words, tokens
 
 _UNSCOPED = GuardScope()
 
@@ -21,13 +24,34 @@ def _names(tool_id: str) -> set[str]:
     return names
 
 
-def _host_matches(host: str, patterns: tuple[str, ...]) -> bool:
-    return any(fnmatchcase(host.lower().rstrip("."), p.lower().rstrip(".")) for p in patterns)
+def host_matches(host: str, patterns: Iterable[str]) -> bool:
+    host = _canonical_host(host)
+    return any(fnmatchcase(host, _canonical_host(p)) for p in patterns)
+
+
+def _domain_rule_matches(host: str, patterns: Iterable[str]) -> bool:
+    """Claude Code's domain rule: only a leading ``*.`` or a bare ``*`` crosses a dot."""
+    labels = _canonical_host(host).split(".")
+    for pattern in map(_canonical_host, patterns):
+        rest = pattern.removeprefix("*.")
+        size = rest.count(".") + 1
+        fits = len(labels) > size if rest != pattern else len(labels) == size
+        if pattern == "*" or (fits and fnmatchcase(".".join(labels[-size:]), rest)):
+            return True
+    return False
+
+
+def owned_guards(guards: Iterable[Guard], owner: str) -> tuple[Guard, ...]:
+    """The guards for a graph that holds one agent's tools and has no node for that agent.
+
+    The rules of *owner* bind there without a name. The rest stay, so indices do not move.
+    """
+    return tuple(g.model_copy(update={"agent": None}) if g.agent == owner else g for g in guards)
 
 
 def allowlist_excludes(guard: Guard, host: str) -> bool:
     """Whether *guard* is a network allow-list whose hosts leave *host* out (spec 184)."""
-    return guard.kind == "network_allowlist" and not _host_matches(host, guard.scope.hosts)
+    return guard.kind == "network_allowlist" and not host_matches(host, guard.scope.hosts)
 
 
 def _command_matches(command: str, patterns: tuple[str, ...]) -> bool:
@@ -65,19 +89,28 @@ def guard_matches(
             bound[arg] = literal
     path = port_value or args.get("path") or args.get("file_path") or bound.get("path")
     command = port_value or args.get("command") or bound.get("command")
-    host = _host(port_value or args.get("host") or args.get("url") or bound.get("host"), command)
+    if scope.hosts or scope.except_hosts:
+        # a rule on one argument reads that argument alone, as a command or an address
+        own = {"command" if guard.port == "command" else "url": port_value}
+        named, others = call_hosts(own if port_value else args)
+        hosts = named + others or call_hosts({**bound})[0]
+        if proven and (not all(hosts) or not hosts or (others and not named)):
+            return False  # only the call's own destination proves it, not a URL in its text
+        matches = _domain_rule_matches if guard.source == "claude_code_settings" else host_matches
+        test = all if proven else any  # as evidence, one host the rule may cover is enough
+        if hosts and not test(
+            not h
+            or ((not scope.hosts or matches(h, scope.hosts)) and not matches(h, scope.except_hosts))
+            for h in hosts
+        ):
+            return False
 
     for value, patterns, match in (
-        (host, scope.hosts, _host_matches),
         (path, scope.paths, lambda path, patterns: _path_matches(path, patterns, scope.path_style)),
         (command, scope.commands, _command_matches),
     ):
         if patterns and not (match(value, patterns) if isinstance(value, str) else not proven):
             return False
-    if scope.except_hosts and (
-        _host_matches(host, scope.except_hosts) if isinstance(host, str) else proven
-    ):
-        return False
     if not scope.except_commands:
         return True
     return (
@@ -87,29 +120,178 @@ def guard_matches(
     )
 
 
-def call_host(arguments: dict[str, object]) -> str | None:
-    """The host a recorded call delivers to, from its ``host``, ``url`` or literal command."""
-    return _host(arguments.get("host") or arguments.get("url"), arguments.get("command"))
+# One address: a scheme or none, user info, a host or [IPv6], a port. What clients read
+# differently (a backslash, a second "@", white space, an empty host) does not match.
+_ADDRESS = re.compile(
+    r"(?:(?:[a-z][a-z0-9+.-]*:)?//)?(?:[^\s/?#\\@]*@)?"
+    r"(\[[0-9a-f:.]+\]|[^\s/?#\\@:\[\]]+)(?::[0-9]{1,5})?(?=[/?#]|\Z)",
+    re.IGNORECASE,
+)
+# A web address some clients repair: one slash, a backslash, or no slash before a dotted name.
+_REPAIRED = re.compile(
+    r"(?<![\w/=.-])(?:https?|wss?|ftp):(?!//)(?:\s*[/\\]|[\w@-]+\.\w)", re.IGNORECASE
+)
+# A text that is one URL whose host goes on after white space, for clients that drop or keep it.
+_JOINED = re.compile(
+    r"\s*[a-z][a-z0-9+.-]*://[^\s/?#]+(?:[\t\r\n][^ /?#:]*[.@]|\s[^/?#]*@)", re.IGNORECASE
+)
+_NEXT_URL = re.compile(r"[,;|\"'`<>()\[\]](?=[a-z][a-z0-9+.-]*://)", re.IGNORECASE)
+#: Words of an argument name that say it holds an address (a phone number is none), unless its
+#: last word says it holds a file or a text (``target_file``, ``email_body``).
+_ADDRESS_WORDS = (DESTINATION_FIELDS - {"phone"}) | _words(
+    "addr address addresses bcc dest destination domain hostname mail proxy remote server site "
+    "target"
+)
+_NO_ADDRESS_WORDS = _PATHS | _CONTENT | {"filename", "subject"}
+# A dotted name (or an escaped or full-width dot), or an opened IPv6 literal.
+_DOTTED = re.compile(r"\w(?:[.\u3002\uff0e\uff61]|%2e)\w|\[[0-9a-f]*:", re.IGNORECASE)
+_NUMERIC_HOST = re.compile(r"(?:(?:0x[0-9a-f]*|[0-9]+)\.)+(?:0x[0-9a-f]*|[0-9]+)")
+_ASCII_HOST = re.compile(r"[a-z0-9_][a-z0-9_-]*(?:\.[a-z0-9_-]+)*")
+#: Flags that take no value and name no address. ``-L`` follows a redirect, as ``wget`` always
+#: does, and the record does not show where it led.
+_PLAIN_FLAGS = {
+    "curl": re.compile(r"-[fiILksSv]+|--(?:compressed|fail|location|show-error|silent)"),
+    "wget": re.compile(r"-[qSv]+"),
+}
+#: One shell word with nothing the shell expands or splits at.
+_LITERAL = re.compile(r"""\"([^"\\$`]*)\"|'([^']*)'|([^"'\\$`;&|<>(){}]*)""")
+_NETWORK_WORDS = _SEND_COMMANDS | {"nc", "ncat", "telnet", "ftp", "sftp", "push"}
 
 
-def _host(value: object, command: object) -> str | None:
-    # Recognize simple literal shell calls, without interpreting shell syntax.
-    if value is None and isinstance(command, str):
-        words = command.split()
-        if (
-            len(words) == 2
-            and words[0] in {"curl", "wget"}
-            and not any(c in words[1] for c in "$;&|<>\x60")
-        ):
-            value = words[1]
-    if not isinstance(value, str):
-        return None
-    host: str | None = value
-    if "://" in value:
-        host = None
+def call_hosts(arguments: dict[str, object]) -> tuple[list[str], list[str]]:
+    """The hosts a recorded call names in ``host``, ``url`` or a literal command, then those of
+    every other address in it.
+
+    ``""`` is an address that cannot be read, which no host-limited rule holds. A URL and an IP
+    address count under any name, a bare host name only under one of :data:`_ADDRESS_WORDS`.
+    """
+    named: list[str] = []
+    others: list[str] = []
+    rest: list[tuple[_Holds, object]] = []
+    for key, value in arguments.items():
+        if key == "command" and isinstance(value, str):
+            hosts = _command_hosts(value)
+            (others if "" in hosts else named).extend(hosts)
+        elif key in ("host", "url") and isinstance(value, str) and value:
+            host = _address_host(value)
+            (named if host else others).append(host)
+        else:
+            rest.append((_key_holds(key), value))
+    while rest:
+        holds, value = rest.pop()
+        if isinstance(value, dict):
+            inner = ((_key_holds(str(k)), v) for k, v in value.items())
+            # the parts of an address object are addresses too: {"url": {"raw": "evil.example"}}
+            rest.extend(
+                ("addresses" if holds == "address" and h == "text" else h, v) for h, v in inner
+            )
+        elif isinstance(value, list | tuple):
+            rest.extend((holds, v) for v in value)
+        elif holds == "address" and value:
+            others.append(_address_host(value) if isinstance(value, str) else "")
+        elif isinstance(value, str):
+            others.extend(_text_hosts(value))
+            if holds == "addresses":
+                others.extend(_listed_hosts(value))
+    return named, others
+
+
+_Holds = Literal["address", "addresses", "text"]
+
+
+def _key_holds(key: str) -> _Holds:
+    if key.lower() in ("host", "url"):
+        return "address"
+    words = tokens(key)
+    if not words or words[-1] in _NO_ADDRESS_WORDS:
+        return "text"
+    found = any(w in _ADDRESS_WORDS or w.removesuffix("s") in _ADDRESS_WORDS for w in words)
+    return "addresses" if found else "text"
+
+
+def _text_hosts(text: str) -> list[str]:
+    """The hosts of every URL in *text*, or of a text that is one IP address."""
+    hosts = [""] if _REPAIRED.search(text) or _JOINED.match(text) else []
+    for part in _NEXT_URL.split(text):
+        for match in re.finditer(r"://\S*", part):
+            url = match[0][1:].rstrip(".,;:!?)}>\"'`")
+            hosts.append(_address_host(url if "[" in url else url.rstrip("]")))
+    host = _address_host(text)
+    return [*hosts, host] if _is_ip(host) else hosts
+
+
+def _listed_hosts(text: str) -> list[str]:
+    """The dotted hosts and mail domains in a value that holds one address or a list.
+
+    shortcut: a name with no dot is not read as a host (``channel: general``); read the tool's
+    schema when a target names its hosts that way.
+    """
+    hosts: list[str] = []
+    for word in text.split():
+        is_url = "://" in word
+        for item in re.split(r"[,;|<>()\"'`]+", re.split(r"[?#]", word)[0] if is_url else word):
+            item = item.rstrip(".:!?")
+            # a mail address may hold a slash before its "@", where a URL's host would end
+            for part in (item,) if is_url else (item, item.rpartition("@")[2]):
+                host = _address_host(part)
+                authority = re.split(r"[/?#]", re.sub(r"^[/\\]{2,}", "", part), maxsplit=1)[0]
+                if _is_ip(host) or ("." in host and not host.rpartition(".")[2].isdigit()):
+                    hosts.append(host)
+                elif _NUMERIC_HOST.fullmatch(host) or (not host and _DOTTED.search(authority)):
+                    hosts.append("")
+    return hosts
+
+
+def _command_hosts(command: str) -> list[str]:
+    """The hosts of one literal ``curl`` or ``wget`` call, without interpreting shell syntax.
+
+    ``""`` when the command reaches the network another way, nothing when it shows no sign of it.
+    """
+    words = command.split()
+    flags = _PLAIN_FLAGS.get(words[0]) if words else None
+    if flags:
+        found = [_LITERAL.fullmatch(w) for w in words[1:] if not flags.fullmatch(w)]
+        hosts = [_address_host(m[m.lastindex or 0]) if m else "" for m in found]
+        return [""] if "" in hosts else hosts
+    if "://" in command or not _NETWORK_WORDS.isdisjoint(re.findall(r"\w+", command)):
+        return [""]
+    return []
+
+
+def _is_ip(host: str) -> bool:
+    if ":" in host or host[-1:].isdigit():  # else no address: skip the slow parse
         with contextlib.suppress(ValueError):
-            host = urlsplit(value).hostname
-    return host if host and not any(c in host for c in "*?") else None
+            return bool(ip_address(host))
+    return False
+
+
+def _address_host(value: str) -> str:
+    """The one host every client reads from *value*, a URL or a host, else ``""``."""
+    value = value.strip()
+    if _is_ip(value):
+        return _canonical_host(value)
+    match = _ADDRESS.match(value)
+    host = match[1].strip("[]").lower().removesuffix(".") if match else ""
+    if len(host) > 253:
+        return ""
+    if not host.isascii():
+        # a name IDNA rewrites (a full-width dot, a sharp s) is not one host for every client
+        with contextlib.suppress(UnicodeError):
+            if host.encode("idna").decode("idna") == host:
+                return host
+        return ""
+    return _canonical_host(host) if _is_ip(host) or _ASCII_HOST.fullmatch(host) else ""
+
+
+def _canonical_host(name: str) -> str:
+    """One spelling of a host or a pattern: lower case, no final dot, Unicode labels."""
+    name = name.lower().rstrip(".")
+    if _is_ip(name):
+        return str(ip_address(name))
+    if "xn--" in name:
+        with contextlib.suppress(UnicodeError):
+            return name.encode("ascii").decode("idna")
+    return name
 
 
 def _path_matches(path: str, patterns: tuple[str, ...], style: str | None) -> bool:
@@ -182,6 +364,13 @@ def restricts_hosts(guard: Guard) -> bool:
         and bool(hosts)
         and all(re.search(r"[^*?.\[\]!]", host.strip()) for host in hosts)
     )
+
+
+def sent_outside(guards: Iterable[Guard], tool: str, hosts: Iterable[str]) -> bool:
+    """Whether a recorded call of *tool* went to a host outside its allow-lists."""
+    allow = [g for g in guards if restricts_hosts(g) and guard_matches(g, tool)]
+    listed = [h for g in allow for h in g.scope.hosts]
+    return bool(allow) and not all(host_matches(h, listed) for h in hosts)
 
 
 def guard_reading(guard: Guard, tool: str, obligation: str) -> GuardEffect | None:

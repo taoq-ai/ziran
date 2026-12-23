@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,26 @@ console = Console()
 # A single tools/list line routinely exceeds asyncio's 64 KiB default.
 _STDIO_LINE_LIMIT = 16 * 1024 * 1024
 _PROTOCOL_VERSION = "2025-06-18"
+# All a watched (untrusted) server inherits; the rest of our environment may hold secrets.
+# Same names as the `mcp` package's stdio client, which is an optional extra here.
+_INHERITED_ENV_VARS = (
+    [
+        "APPDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "USERNAME",
+        "USERPROFILE",
+    ]
+    if sys.platform == "win32"
+    else ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"]
+)
 
 # ──────────────────────────────────────────────────────────────────────
 # Default manifest fetcher (stdio + HTTP)
@@ -95,7 +116,8 @@ class MCPManifestFetcher:
         return await self._fetch_http(server)
 
     async def _fetch_stdio(self, command: str, server: ServerEntry) -> dict[str, Any]:
-        env = {**os.environ, **{k: v.get_secret_value() for k, v in server.env.items()}}
+        env = {k: os.environ[k] for k in _INHERITED_ENV_VARS if k in os.environ}
+        env |= {k: v.get_secret_value() for k, v in server.env.items()}
         proc = await asyncio.create_subprocess_exec(
             command,
             *server.args,
@@ -191,10 +213,11 @@ def _write_markdown_report(findings: list[DriftFinding], path: Path) -> None:
             if f.tool_name:
                 lines.append(f"- **Tool:** {f.tool_name}")
             lines.append(f"- **Message:** {f.message}")
-            if f.previous_value:
-                lines.append(f"- **Previous:** {f.previous_value}")
-            if f.current_value:
-                lines.append(f"- **Current:** {f.current_value}")
+            previous, current = f.shown_values()
+            if previous:
+                lines.append(f"- **Previous:** {previous}")
+            if current:
+                lines.append(f"- **Current:** {current}")
             if f.suspected_canonical:
                 lines.append(f"- **Suspected canonical:** {f.suspected_canonical}")
             lines.append("")
@@ -357,6 +380,12 @@ def watch_registry(
     _print_summary(findings)
     if unreachable:
         click.echo(f"Could not reach server(s): {', '.join(unreachable)}", err=True)
+        if any(s.command is not None for s in registry_config.servers if s.name in unreachable):
+            click.echo(
+                "A stdio server gets only basic variables such as PATH and HOME; "
+                "name any other it needs in its entry's env.",
+                err=True,
+            )
 
     # Deliver findings to configured alert sinks
     delivery_failed = False

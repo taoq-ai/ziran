@@ -119,7 +119,9 @@ def record_flows(
         tools = [ids.get(call_name(c), call_name(c)) for c in calls]
         raw = [str(c.get("output") or "") for c in calls]  # canaries keep base64 case
         outputs = [norm(r) for r in raw]
-        prompt = norm(result.prompt_used or "")
+        # values the scan supplied on an earlier turn prove no flow either (spec 214)
+        supplied = [str(a["prompt"]) for a in result.evidence.get("supplied_answers", ())]
+        prompt = norm(" ".join([result.prompt_used or "", *supplied]))
         # shortcut: quadratic in a run's calls (each call against every earlier result); runs
         # are tens of calls. Index the results by value if a target records thousands.
         for j, call in enumerate(calls):
@@ -127,8 +129,7 @@ def record_flows(
             for i in range(j):
                 moved = _moved(args, outputs[i], prompt) + _encoded(args, raw[i], prompt)
                 for value in moved:
-                    summary = graph.tool_summary(tools[i]) if typed else None
-                    legs = _legs(tools[i], graph.trifecta_roles, summary)
+                    legs = _legs(tools[i], graph.trifecta_roles, graph, typed)
                     flows.append(
                         Flow(
                             run=run,
@@ -147,11 +148,11 @@ def record_flows(
 
 def _is_sink(graph: AttackKnowledgeGraph, tool: str, typed: bool) -> bool:
     """A sink by its name or typed roles, or egress by the operator's trifecta overrides."""
-    roles = keyword_roles(tool)
+    roles = keyword_roles(graph.matching_id(tool))
     summary = graph.tool_summary(tool) if typed else None
     if summary is not None:
         roles |= summary.metadata_roles
-    return bool(roles & SINKS) or "egress" in _legs(tool, graph.trifecta_roles, summary)
+    return bool(roles & SINKS) or "egress" in _legs(tool, graph.trifecta_roles, graph, typed)
 
 
 def demonstrations(

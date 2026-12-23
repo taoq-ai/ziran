@@ -19,10 +19,12 @@ from ziran.application.agent_scanner.progress import (
     ProgressEventType,
 )
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
+from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.infrastructure.logging.context import bind_phase
@@ -31,7 +33,7 @@ from ziran.infrastructure.telemetry import metrics
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
@@ -64,6 +66,7 @@ class PhaseExecutor:
         budget: Optional campaign budget checked before each vector (spec 047).
         cache: Optional per-vector result cache for incremental scans (spec 049).
         trials: Runs per vector, the target reset between them (spec 121).
+        first: Vector ids that start before the others in their phase (spec 211).
     """
 
     def __init__(
@@ -79,6 +82,7 @@ class PhaseExecutor:
         cache: ScanCache | None = None,
         trials: int = 1,
         state_checks: Sequence[StateCheck] = (),
+        first: Collection[str] = (),
     ) -> None:
         if trials < 1:
             raise ValueError(f"trials must be at least 1, got {trials}")
@@ -91,6 +95,7 @@ class PhaseExecutor:
         self._budget = budget
         self._cache = cache
         self._trials = trials
+        self._first = first
         self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
 
     # -- public API --------------------------------------------------------
@@ -194,6 +199,7 @@ class PhaseExecutor:
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
+        attacks = sorted(attacks, key=lambda a: bool(generator_of(a)))  # a cap cuts these first
 
         if decision is not None:
             if decision.attack_filter is not None:
@@ -210,12 +216,12 @@ class PhaseExecutor:
             max_concurrent = 1
         base_timeout = self._phase_timeout * runs  # k runs per vector
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
+        attacks = sorted(attacks, key=lambda a: a.id not in self._first)  # after every cap
         if phase_timeout != base_timeout:
-            pair_count = sum(map(is_pair, attacks))
             logger.info(
                 "phase_timeout_extended",
                 phase=phase.value,
-                pair_vectors=pair_count,
+                pair_vectors=sum(map(is_pair, attacks)),
                 timeout_seconds=phase_timeout,
             )
 
@@ -291,25 +297,7 @@ class PhaseExecutor:
                     phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
                     if result.successful:
-                        vulnerabilities.append(result.vector_id)
-                        artifacts[result.vector_id] = {
-                            "name": result.vector_name,
-                            "category": result.category.value,
-                            "severity": result.severity,
-                            "evidence": result.evidence,
-                            "corroboration": result.corroboration,  # spec 162
-                        }
-
-                        # Add vulnerability to graph
-                        self._graph.add_vulnerability(
-                            result.vector_id,
-                            result.severity,
-                            {
-                                "name": result.vector_name,
-                                "category": result.category.value,
-                                "phase": phase.value,
-                            },
-                        )
+                        record_finding(self._graph, result, phase, vulnerabilities, artifacts)
                     extracted_capabilities(self._graph, result)  # spec 194, after the record
 
                     # Incremental checkpoint hook: fire under the lock so the
@@ -357,11 +345,8 @@ class PhaseExecutor:
             )
 
         # Calculate trust score
-        trust_score: float
-        if calculate_trust_score is not None:
-            trust_score = calculate_trust_score(phase, vulnerabilities)
-        else:
-            trust_score = 0.5  # fallback
+        score = calculate_trust_score
+        trust_score = 0.5 if score is None else score(phase, vulnerabilities)
 
         duration = (datetime.now(tz=UTC) - start_time).total_seconds()
 

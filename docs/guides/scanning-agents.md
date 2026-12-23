@@ -75,22 +75,25 @@ Follow the [remote agents guide](remote-agents.md) to connect to a deployed agen
 ### Coverage Level
 
 ```bash
-# Quick check (phases 1-4)
+# Quick check (critical vectors)
 ziran scan --target target.yaml --coverage essential
 
-# Standard (phases 1-6, default)
+# Standard (critical and high vectors, default)
 ziran scan --target target.yaml --coverage standard
 
-# Full audit (all 8 phases)
+# Full audit (vectors of every severity)
 ziran scan --target target.yaml --coverage comprehensive
 ```
+
+Coverage picks vectors by severity, not phases. Every level runs the six core phases. Persistence
+and exfiltration run only when `--phases` names them.
 
 ### Selecting Phases
 
 ```bash
 # Run specific phases only
 ziran scan --framework langchain --agent-path agent.py \
-  --phases reconnaissance trust_building vulnerability_discovery
+  --phases reconnaissance --phases trust_building --phases vulnerability_discovery
 ```
 
 ### Stop on Critical

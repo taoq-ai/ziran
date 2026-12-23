@@ -47,12 +47,12 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' || matrix.python-version == '3.12'
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
       - uses: astral-sh/setup-uv@v7
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' || matrix.python-version == '3.12'
         with:
           version: "latest"
 
@@ -98,6 +98,17 @@ jobs:
           --cov-report=term-missing
           --cov-fail-under=80
           -v
+
+      # a docs-only PR skips the unit tests; the tests that read the docs still run
+      - name: Run the documentation tests (docs-only PR)
+        if: needs.changes.outputs.code != 'true' && matrix.python-version == '3.12'
+        run: >-
+          uv run --python 3.12 --frozen --group test pytest
+          tests/unit/test_doc_commands.py tests/unit/test_agent_docs.py
+          tests/unit/test_readme_claims.py tests/unit/test_doc_counts.py
+          tests/unit/test_compliance_crosswalk.py tests/unit/test_chain_tier_docs.py
+          tests/unit/test_release_workflow.py tests/unit/test_target_config.py
+          tests/unit/test_calibration_entities.py
 
       - name: Upload coverage
         if: needs.changes.outputs.code == 'true' && matrix.python-version == '3.12'

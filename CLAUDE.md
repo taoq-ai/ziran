@@ -22,6 +22,8 @@ Use type annotations and a 100-character line limit. Keep dependencies pointing 
 
 All non-trivial features, refactors, and bug fixes MUST follow spec-driven development using speckit. Trivial changes (typo fixes, single-line config changes, comment updates) are exempt.
 
+Apart from `/speckit-plan`, the `/speckit.*` commands below are not in this repository: they come from `spec-kit-template-claude-sh-v0.3.2.zip` in [GitHub Spec Kit's v0.3.2 release](https://github.com/github/spec-kit/releases/tag/v0.3.2). Copy its `.claude/commands/` into yours, but leave out `speckit.plan.md`, which calls a context script this repository removed.
+
 ### Required workflow order
 
 1. `/speckit.specify` — Create feature spec (what and why)

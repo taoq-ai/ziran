@@ -169,6 +169,17 @@ class QualityGate:
                 )
             )
 
+        # An attacker extension that supplied no prompt (spec 205): its vectors prove nothing either.
+        for row in result.metadata.get("extensions", []):
+            if row.get("point") == "attacker" and row.get("status") == "failed":
+                violations.append(
+                    GateViolation(
+                        rule="attacker_failed",
+                        message=f"The attacker extension {row.get('name')} supplied no prompt",
+                        severity="critical",
+                    )
+                )
+
         # 1. Trust-score check
         if (
             self.config.min_trust_score > 0
@@ -281,6 +292,20 @@ class QualityGate:
                         f"({', '.join(map(str, chain_analysis.get('reasons') or ['unknown']))}): "
                         f"{chain_analysis.get('dropped', 'an unknown number of')} chain(s) "
                         "were left out of the result"
+                    ),
+                    severity="high",
+                )
+            )
+
+        # 8. Neither is a trace export the scan was given and could not read whole (spec 209)
+        trace = result.metadata.get("trace_evidence") or {}
+        if trace.get("status", "read") != "read":
+            violations.append(
+                GateViolation(
+                    rule="trace_evidence_incomplete",
+                    message=(
+                        f"The target's trace evidence is {trace['status']} "
+                        f"({trace.get('reason', 'no reason given')})"
                     ),
                     severity="high",
                 )

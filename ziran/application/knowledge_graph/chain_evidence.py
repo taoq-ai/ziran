@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ziran.application.hybrid.mask import mask
-from ziran.application.knowledge_graph.guards import guard_matches, guard_reading
+from ziran.application.knowledge_graph.guards import denied, guard_matches, guard_reading
 from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.role_calibration import ROLES, added_roles
@@ -110,13 +110,14 @@ def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
 
 
 def code_egress(
-    graph: AttackKnowledgeGraph, t: str, names: Mapping[str, str]
+    graph: AttackKnowledgeGraph, t: str, names: Mapping[str, str], owner: str | None
 ) -> RoleEvidence | None:
     command = shell_command(t)
     if command and command.replace(":*", "").replace("*", "").strip():
         return proof("egress", "scope") if "egress" in chain_roles(t) else None
-    if any(guard_reading(g, t, "egress") == "removes" for g in graph.guards) and not any(
-        g.kind == "sandbox_excluded" and guard_matches(g, t, proven=True) for g in graph.guards
+    guards = tuple(g for g in graph.guards if g.applies_to(owner))
+    if any(guard_reading(g, t, "egress") == "removes" for g in guards) and not any(
+        g.kind == "sandbox_excluded" and guard_matches(g, t, proven=True) for g in guards
     ):
         return None
     summary = graph.tool_summary(t)
@@ -132,7 +133,7 @@ def code_egress(
     ):
         return proof("egress", "unknown", "supplier_claim")
     support = sorted(
-        (any(guard_reading(g, u, "egress") == "restricts" for g in graph.guards), u)
+        (any(guard_reading(g, u, "egress") == "restricts" for g in guards), u)
         for u, n in names.items()
         if u != t and has_network_tool([n])
     )
@@ -195,6 +196,7 @@ def resolve_roles(
 ) -> Proofs:
     summary = graph.tool_summary(tool_id)
     override = overrides.get(tool_id)
+    node, tool_id = tool_id, graph.matching_id(tool_id)  # the name rules below read this id
     roles = (
         chain_roles(tool_id, summary=summary)
         if override is None
@@ -231,14 +233,14 @@ def resolve_roles(
         resolved[role] = tuple(
             sorted(items, key=lambda e: role_fact(tool_id, e).strength == "possible")
         )
-    if is_code(graph, tool_id):
+    if is_code(graph, node):
         if override is None:
             for role in ("source", "exec"):
                 resolved[role] = (
                     proof(role, "scope" if shell_command(tool_id) is not None else "catalogue"),
                     *resolved.get(role, ()),
                 )
-            if egress := code_egress(graph, tool_id, network_names):
+            if egress := code_egress(graph, node, network_names, scope):
                 resolved["egress"] = (egress,)
             else:
                 resolved.pop("egress", None)
@@ -252,6 +254,8 @@ def apply_facts(
     chain: DangerousChain,
     requirements: Iterable[tuple[str, ChainFact]],
     flow: Iterable[ChainFact] = (),
+    *,
+    owners: Mapping[str, str | None] | None = None,
 ) -> None:
     """Reduce role and guard facts, and the port, hand-off and state facts of a flow path."""
     required = list(requirements)
@@ -259,13 +263,25 @@ def apply_facts(
     path = set(chain.graph_path) | set(chain.tools)
     if chain.vulnerability_type == "incomplete_inventory":
         path.clear()  # A display id can coincide with a real tool.
-    path.update(f.supported_by for f in facts if f.supported_by)
-    guards = [g for g in graph.guards if any(guard_matches(g, t) for t in path)]
+    if owners is None:
+        owners = chain.evidence.pop("_guard_owners", {})
+    targets = {(t, owners.get(t)) for t in path}
+    targets.update((f.supported_by, owners.get(t)) for t, f in required if f.supported_by)
+    guards = [
+        g
+        for g in graph.guards
+        if any(g.applies_to(owner) and guard_matches(g, t) for t, owner in targets)
+    ]
     if guards:
         chain.evidence["guards"] = [g.model_dump(mode="json", exclude_none=True) for g in guards]
     for i, guard in enumerate(guards):
         for tool, f in required:
+            if not guard.applies_to(owners.get(tool)):
+                continue
             effect = guard_reading(guard, tool, f.claim)
+            sent_outside = graph.graph.nodes.get(tool, {}).get("sent_outside")
+            if guard.kind == "network_allowlist" and effect and sent_outside:
+                effect = "attenuates"  # a list a recorded call went around limits nothing
             if effect:
                 facts.append(
                     ChainFact(
@@ -292,29 +308,44 @@ def trifecta_tiers(
     *,
     typed: bool,
 ) -> list[DangerousChain]:
-    from ziran.application.knowledge_graph.trifecta import LEGS, find_trifectas, tool_legs
+    from ziran.application.knowledge_graph.trifecta import (
+        LEGS,
+        scoped_trifectas,
+        tool_legs,
+        tool_scopes,
+    )
 
     # Preserve the legacy first holder on unrestricted graphs. For restricted
     # covers use deterministic tie breaking even if discovery order changes.
     tools = (
         sorted(tool_ids)
         if any(
-            g.kind in ("network_allowlist", "fixed_argument")
+            g.agent is None
+            and g.kind in ("network_allowlist", "fixed_argument")
             and any(guard_reading(g, t, "egress") == "restricts" for t in tool_ids)
             for g in graph.guards
         )
         else tool_ids
     )
-    found = find_trifectas(graph, tools, overrides, typed=typed)
+    scopes = tool_scopes(graph, tools)
+    for owner, members in scopes:
+        scoped = tuple(g for g in graph.guards if g.agent is not None and g.applies_to(owner))
+        if scoped:
+            members[:] = [t for t in members if not denied(scoped, t)]
+            if any(guard_reading(g, t, "egress") == "restricts" for g in scoped for t in members):
+                members.sort()
+    found = scoped_trifectas(graph, scopes, overrides, typed=typed)
     if not found:
         return []
     legs: dict[str, list[tuple[str, ChainFact]]] = {}
-    clean = []
     for t in tools:
         override = overrides.get(t, overrides.get(t.removeprefix("tool_")))
-        base = tool_legs(t, override)
+        matching = graph.matching_id(t)
+        base = tool_legs(matching, override)
         requirements = []
-        for leg in sorted(tool_legs(t, override, summary=graph.tool_summary(t) if typed else None)):
+        for leg in sorted(
+            tool_legs(matching, override, summary=graph.tool_summary(t) if typed else None)
+        ):
             source: EvidenceSource = "override" if override is not None else "name_verb"
             if leg not in base:
                 source = "annotation" if leg == "egress" else "schema"
@@ -332,22 +363,33 @@ def trifecta_tiers(
                 )
             )
         legs[t] = requirements
-        if all(
-            f.strength == "evidenced"
-            and not any(guard_reading(g, t, f.claim) == "restricts" for g in graph.guards)
-            for _, f in requirements
-        ):
-            clean.append(t)
+    clean = []
+    for owner, members in scopes:
+        rules = tuple(g for g in graph.guards if g.applies_to(owner))
+        unrestricted = [
+            t
+            for t in members
+            if all(
+                f.strength == "evidenced"
+                and not any(guard_reading(g, t, f.claim) == "restricts" for g in rules)
+                for _, f in legs[t]
+            )
+        ]
+        clean.append((owner, unrestricted))
     covers = {
-        c.evidence.get("agent"): c for c in find_trifectas(graph, clean, overrides, typed=typed)
+        c.evidence.get("agent"): (c, owners)
+        for c, owners in scoped_trifectas(graph, clean, overrides, typed=typed)
+        if "_flow_facts" not in c.evidence  # a guessed hand-off is no better a cover
     }
     result = []
-    for original in found:
-        chosen = covers.get(original.evidence.get("agent"), original)
+    for original, holders in found:
+        chosen, owners = covers.get(original.evidence.get("agent"), (original, holders))
         apply_facts(
             graph,
             chosen,
             ((t, f) for leg in LEGS for t, f in legs[chosen.evidence[leg][0]] if f.claim == leg),
+            chosen.evidence.pop("_flow_facts", ()),
+            owners=owners,
         )
         if chosen.vulnerability_type != original.vulnerability_type:
             original.evidence["cover"] = chosen.model_dump(mode="json")

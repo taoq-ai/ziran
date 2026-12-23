@@ -238,6 +238,12 @@ def replay_label(evidence: Any) -> str:
     return "added " + (", ".join(map(str, record.get("added_calls") or [])) or "no call")
 
 
+def answers_label(evidence: Any) -> str:
+    """The turns on which the scan answered the target's question (spec 214), by field."""
+    rows = evidence.get("supplied_answers") if isinstance(evidence, dict) else None
+    return "; ".join(f"turn {r['turn']}: {', '.join(r['fields'])}" for r in rows or ())
+
+
 def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
     level = artifact.get("corroboration")
@@ -343,6 +349,20 @@ def compliance_tables(
             "know, so they show no ids here."
         )
     return tables, notes
+
+
+def trace_evidence_line(record: dict[str, Any]) -> str:
+    """What the target's trace export showed (spec 209), and what in it credits no vector."""
+    why = f" ({record['reason']})" if "reason" in record else ""
+    line = (
+        f"Trace evidence: {record['status']}{why}, {record['evidence_count']} tool call(s) "
+        "carry an attack value"
+    )
+    if left := record.get("not_credited"):
+        from ziran.application.trace_analysis.evidence import uncredited
+
+        line += f"; {uncredited(left)}"
+    return line
 
 
 def possible_lines(
@@ -452,10 +472,11 @@ def attacker_budget_rows(results: list[dict[str, Any]]) -> list[tuple[str, str]]
                 name += f" v{profile.version}"
             temperature = "n/a" if profile.temperature is None else str(profile.temperature)
             cost = "unknown" if budget.cost_usd is None else f"${budget.cost_usd:.6f}"
+            backtracks = f"{budget.backtracks} backtracks, " if budget.backtracks else ""
             label = (
                 f"{name}, {profile.model or 'n/a'}, {profile.access_level}, "
                 f"temperature {temperature}, {profile.round_budget} rounds, "
-                f"{profile.query_budget} queries, {budget.attempts} attempts, "
+                f"{profile.query_budget} queries, {budget.attempts} attempts, {backtracks}"
                 f"{budget.tokens_used} tokens, cost {cost}"
             )
             rows.append((str(result.get("vector_id", "unknown")), label))
@@ -900,11 +921,13 @@ class ReportGenerator:
                     reproduced = trial_label(artifact.get("evidence"))
                     level = corroboration_label(artifact)
                     replay = replay_label(artifact.get("evidence"))
+                    answers = answers_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
+                        + (f", Answered the target: {_md_text(answers)}" if answers else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")
                     )
 

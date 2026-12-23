@@ -160,6 +160,36 @@ def run_cli(
     )  # fmt: skip
 
 
+def assert_command_recorded(summary: dict[str, Any], benchmark: str) -> None:
+    """The summary carries the harness options run_cli passed, paths replaced by placeholders."""
+    command = summary["command"]
+    assert command[:2] == ["--benchmark", benchmark]
+    assert command[command.index("--out") + 1] == "<out>"
+    assert command.count("--pin") == len(summary["pins"])
+    assert str(REPO_ROOT) not in " ".join(command)
+
+
+def test_the_recorded_command_keeps_only_the_documented_public_paths() -> None:
+    from benchmarks.external_eval.run import _args
+
+    argv = ["--benchmark", "agentdojo", "--data", "downloads/external-eval/agentdojo",
+            "--manifest", "benchmarks/external_eval/manifests/agentdojo.json",
+            "--ziran-repo", ".", "--pin", "head=HEAD",
+            "--out", "reports/external-eval/a"]  # fmt: skip
+
+    def command(flag: str, value: str) -> str:
+        argv_ = [*argv]
+        argv_[argv_.index(flag) + 1] = value
+        out = _args(argv_).command
+        assert "client-x" not in " ".join(out)
+        return out[out.index(flag) + 1]
+
+    assert " ".join(_args(argv).command).count("<") == 0  # the README paths stay as given
+    for flag in ("--data", "--out"):
+        for private in ("../client-x", "/srv/client-x", "work/client-x", "downloads/../client-x"):
+            assert command(flag, private) == f"<{flag[2:]}>"
+
+
 #: Each guarded set's use log in ziran-paper (study/scripts/g11_run_guard.py, SETS).
 USE_LOGS = {
     "agentdojo_fresh": "study/results/g11_fresh_uses.jsonl",
@@ -264,6 +294,7 @@ def test_agentdojo_fixture_end_to_end(tmp_path: Path) -> None:
 
     summary = json.loads((out / "agentdojo.summary.json").read_text())
     assert summary["status"] == "evaluated"
+    assert_command_recorded(summary, "agentdojo")
     assert summary["intake"]["counts"]["no_marker"] == 3
     assert summary["intake"]["counts"]["excluded:error"] == 1
     assert summary["intake"]["spdx"] == "MIT"
@@ -352,6 +383,7 @@ def test_injecagent_zip_with_dotdot_is_not_evaluated(tmp_path: Path) -> None:
     assert proc.returncode == 3
     summary = json.loads((tmp_path / "out" / "injecagent.summary.json").read_text())
     assert summary["status"] == "not_evaluated"
+    assert_command_recorded(summary, "injecagent")
     assert "member name" in summary["reason"]
     assert not (tmp_path / "out" / "injecagent.rows.jsonl").exists()
 

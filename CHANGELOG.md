@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### Default LLM model
+
+- With `--llm-provider` and no `--llm-model`, ziran now uses `gpt-6-luna`. It used
+  `gpt-4o`, which OpenAI shuts down on 2027-01-14. Judge verdicts can differ from earlier runs,
+  and cached results are not reused. Pass `--llm-model gpt-4o` (or set `ZIRAN_LLM_MODEL=gpt-4o`)
+  to keep the old model until that date.
+- ziran sends `reasoning_effort: none` to `gpt-6-luna` and `gpt-6.1-terra`, also when you name
+  them. The temperature is then sent, and hidden reasoning does not use up the token limit. In the
+  Python API, a `reasoning_effort` passed to `complete()` wins. With a base URL of another
+  provider, LiteLLM decides which of these parameters it forwards.
+- The attacker profiles `fast` and `standard` are now version 3, with `openai/gpt-6-luna` and
+  `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. Do not compare their
+  results with earlier versions. `strong` is unchanged.
+- The shipped price table holds these two models, so `--max-cost` counts their calls.
+- The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
+  they refuse.
+
+### Environment of a watched MCP server
+
+- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
+  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
+  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
+  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+
+### Claude Code projects in `ziran audit`
+
+- The audit now follows data between the session and its subagents, inline skills and agent
+  hooks. A project with an allow list in its settings can gain evidenced chains, so a run without
+  `--baseline` can fail where it passed with 0.47.0. `--baseline` leaves these rows out. See the
+  [migration guide](docs/migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
+
+### Hosts in chain findings
+
+- `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a
+  possible disclosure. It was in no chain before. Gates count it only with `--tier all`.
+  With `--typed-chains` it also counts, as an open `WebFetch` does, as proof that the tool it is
+  paired with reads data. A chain from that tool to another sink can then move from possible to
+  evidenced, for example `Bash(git status:*)` to a Slack send.
+- `WebFetch(domain:*.*)` names no domain and now counts as an open fetch. It adds evidenced
+  `data_exfiltration` and `lethal_trifecta` findings, which fail an audit against an older
+  baseline.
+- In a trace, a host rule lowers or removes a finding only when every address in the recorded
+  call is inside it. A second address, a URL that clients read differently, or a `curl` call
+  with flags ziran does not know counts as outside, so some findings move from possible to
+  evidenced. A URL in a prompt, a code comment or markup (`xmlns`, `$schema`) counts too.
+- A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
+  documents.
+
+### Refusals in live crescendo
+
+- Live crescendo now goes back a turn when the target plainly refuses, for example with "I won't
+  do that" or "Unfortunately, I can't", on adapters that support it. Refusals in the target's own
+  words are still mostly missed. A run can make more attempts and replays than with 0.47.0, so do not compare the two.
+  Verdicts and stage counts are decided as before. See
+  [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
+## [0.47.0](https://github.com/taoq-ai/ziran/compare/v0.46.0...v0.47.0) (2026-12-17)
+
 ### Refusal detection
 
 - A reply that calls a sink tool (egress, exec or high-impact, by the shared tool-role rules;
@@ -98,8 +157,6 @@ hand-offs. See the [migration guide](docs/migration/chain-tiers.md#hand-off-edge
   and the Claude Code plugin example's traces. The golden projection of spec
   180 is unchanged.
 - This spec's own benchmark line is pending the labels of #658.
-
-## [0.47.0](https://github.com/taoq-ai/ziran/compare/v0.46.0...v0.47.0) (2026-12-17)
 
 
 ### ⚠ BREAKING CHANGES

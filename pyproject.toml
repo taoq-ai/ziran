@@ -66,7 +66,7 @@ autogen = [
     "autogen-ext[openai]>=0.7,<0.8",
 ]
 llm = [
-    "litellm>=1.95.0,<2",
+    "litellm>=1.103.10,<2",
 ]
 pentest = [
     "ziran[llm]",
@@ -223,6 +223,7 @@ module = [
     "agents.*",
     "autogen_agentchat.*",
     "autogen_core.*",
+    "autogen_ext.tools.mcp",
     "boto3.*",
     "botocore.*",
     "litellm.*",

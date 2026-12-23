@@ -9,10 +9,24 @@ ZIRAN uses adapters to communicate with different agent frameworks. This guide e
 ```python
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 
-adapter = LangChainAdapter(agent_executor=your_agent_executor)
+adapter = LangChainAdapter(your_agent_executor)
 ```
 
 Requires: `uv sync --extra langchain`
+
+Discovery follows executor tools bound to agent entry points, LangChain's tool
+conversion wrappers and declared runnable compositions. A pipeline returns its
+last step's result. Parallel arms retain separate tools and state, even when
+their names coincide. A metadata method such as `get_name` declares no hand-off.
+The first agent's tools are `tool_<name>`. A name that another agent repeats becomes
+`tool_<agent>|<name>` there. When an executor lists two tools with one name, only the
+last one is read, because LangChain runs that one. Discovery runs no tool and does not
+call a schema's title, `json_schema_extra` or JSON schema hooks, so a schema that needs
+one is reported as unreadable. Rendering a field's default can still run user code, such
+as a nested model's custom serializer.
+
+For a compiled graph, discovery uses the LangGraph structure described below.
+Invocation through this adapter still expects an executor-style input.
 
 ### LangGraph
 
@@ -106,16 +120,16 @@ graph's structure, which the scanner imports into the knowledge graph:
 
 In the example, `read_file` (node `reader`) and `http_request` (node `sender`) never share a
 node, yet the tool-chain analysis reports an indirect `data_exfiltration` chain
-`tool_read_file -> state:messages -> tool_http_request`. The flat LangChain adapter, which sees
-only a list of tools, does not.
+`tool_read_file -> state:messages -> tool_http_request`. Passing that same
+compiled graph to `LangChainAdapter` preserves the state channel. A flat executor
+with the same tools has a single context and no graph state channel.
 
 **"Possible via shared state".** A state-channel chain means one tool's output *can* reach the
 other tool through shared state, not that it was observed. Every `ToolNode` reads its tool
 calls from and writes its results to its messages key, so all `ToolNode` tools on the same key
 are linked; two dangerous tools in the same `ToolNode` are linked too. So even a plain
 `create_agent` graph with `read_file` and `http_request` gets a critical `data_exfiltration`
-chain and can get a VULNERABLE verdict, while `LangChainAdapter` with the same tools reports
-neither.
+chain and can get a VULNERABLE verdict through either adapter.
 
 **Limits.**
 
@@ -123,7 +137,11 @@ neither.
   called from plain function nodes or closures, cannot be introspected.
 - No per-key read/write sets for other nodes: LangGraph lists every state key for every node,
   so plain nodes get no state edges.
-- Sub-graph nodes are agents with role `subgraph`; they are not expanded.
+- A sub-graph node stays one agent with role `subgraph`, with the edges it has. The graph's
+  own nodes, tools and channels are added beside it under the mount path (`worker|tools`),
+  linked from the mount node and back to its successors. A node's error handler adds a
+  conditional `failure_input` edge; a concrete channel write adds a `channel:<name>` edge to
+  a node that reads it without being triggered by it.
 - Routes to `END` (and the edge from `START`) are not edges; the `START` target is the entry
   point.
 - `invoke` sends `{"messages": [...]}`; graphs that pause with `interrupt()` are not resumed.
@@ -281,10 +299,23 @@ the handoff tree:
 |---|---|
 | agent `billing` | agent node `openai_agents:billing` (the wrapped agent is the entry point) |
 | handoff `support -> billing` | `delegates_to` edge, `partial_context` when the handoff has an `input_filter`, else `full_context` |
+| `Agent.as_tool` sub-agent `support -> billing` | `delegates_to` edge, `tool_call` pattern with the tool as `via_tool`, sharing the task only; the flow view adds the return edge |
+| `codex_tool()` named `codex` | `delegates_to` edge to a worker `openai_agents:codex`. Its own tools are unknown, so its inventory is unresolved |
 | tools of an agent | capabilities `tool_<name>` with description and JSON schema, linked with `uses_tool` |
 
-**Limits.** Tools from `mcp_servers`, guardrails, realtime and voice agents are not read.
-Streaming falls back to one `invoke`. Agents are identified by name. The SDK's own tracing
+An agent is one object. Two agents that share a name, such as an agent and its `clone()`, get
+numbered IDs (`openai_agents:billing#1`, `openai_agents:billing#2`) in the order the handoffs
+reach them. The count starts at 1 for each name. Each keeps its own tools, inventory and guards. An agent with a name of its own
+keeps the plain ID. A handoff whose target is gone takes the agent of that name. When several
+agents have the name, it links to each of them with low confidence, so a chain through it is
+possible and not evidenced. When none has it, it is an agent with an unresolved inventory.
+
+If a tool definition or an MCP listing cannot be read, that agent's inventory becomes partial
+or unresolved. A warning in the log names the agent and leaves out the error text. The other
+agents and all handoffs stay.
+
+**Limits.** Realtime and voice agents are not read.
+Streaming falls back to one `invoke`. The SDK's own tracing
 stays as you configured it, so with tracing on, attack prompts appear in your traces. To
 turn it off, set `OPENAI_AGENTS_DISABLE_TRACING=1` or call
 `agents.set_tracing_disabled(True)` in the agent file.
@@ -313,15 +344,19 @@ for a code-writer team of a coder and a reviewer.
 **What is mapped.** Each turn awaits `run(task=...)`; the agent or team keeps earlier turns
 until the scanner resets state. Tool calls and their results come from the tool-call request
 and execution events, the answer from the last chat message, token counts from
-`models_usage`. Discovery walks nested teams:
+`models_usage`. Discovery follows team rosters and local tool declarations:
 
 | AgentChat | Knowledge graph |
 |---|---|
 | agent `coder` | agent node `autogen:coder` (role `human` for a `UserProxyAgent`) |
 | `RoundRobinGroupChat` | a ring of `delegates_to` edges between members, in speaking order |
-| `SelectorGroupChat` named `desk` | router node `autogen:desk` with conditional edges to each member |
+| `SelectorGroupChat` or `MagenticOneGroupChat` named `desk` | router `autogen:desk` with conditional dispatch and participant replies |
+| `GraphFlow` | named starts, directed edges, literal branch labels and activation metadata |
+| `MessageFilterAgent` | wrapped tools and handoffs under the visible name, with permitted message sources separate from turn order |
+| `SocietyOfMindAgent` | inner team with a partial return path for the synthesized answer |
+| `AgentTool` or `TeamTool` | task and result under the exposed tool name, including workbench overrides |
 | `Swarm` handoff `transfer_to_billing` | conditional `delegates_to` edge labelled with the handoff name |
-| team nested in a team | team node with edges to its members |
+| team nested in a team | team node with entry edges and partial member replies |
 | tools of an agent | capabilities `tool_<name>` with description and JSON schema, linked with `uses_tool` |
 
 **Limits.** Team members, tools and handoffs are read from private AgentChat attributes, so the
@@ -329,9 +364,32 @@ extra pins `autogen-agentchat<0.8`. A team without a termination condition runs 
 stops it, so give the team one (`MaxMessageTermination` for example). Turns run one at a time.
 A `UserProxyAgent` reads `input()` by default, so `ziran scan` waits on stdin each time it
 speaks; give it an `input_func` for unattended scans.
-Streaming falls back to one `invoke`. Tools are listed through each agent's workbenches, so an
-MCP workbench starts its server during discovery. MagenticOne, GraphFlow edges, agents inside a
-`SocietyOfMindAgent` and agents wrapped as tools are not read.
+Streaming falls back to one `invoke`. Discovery reads static schemas and lists tools on
+already-started MCP workbenches. It never starts an MCP session. If a workbench is
+unavailable, the inventory is unresolved, or partial if other tools are known.
+A failed listing leaves other workbenches available. Discovery logs a warning with the
+agent's name and omits the underlying error text.
+
+Tool schemas are kept as declared. A constraint from an MCP supplier can make a route
+possible without ruling it out.
+
+A tool whose runner is unavailable stays in the inventory without a delegation edge.
+Discovery reads GraphFlow activation edges without evaluating callbacks. These edges
+describe possible routes, including loops and joins.
+
+Handoffs resolve within the declaring team. An external Swarm handoff stays in the topology
+without linking to another team's namesake. Stacked message filters keep the outer name
+and allow only sources accepted by every layer. Discovery reserves literal IDs before
+assigning numbered IDs to distinct participants with the same name. Reusing the same
+object preserves its ID, including when a team is both a participant and a tool target.
+
+A handoff to an agent outside the team, or to a user, adds a warning to the scan result
+that names both ends.
+
+For example, the nested billing fixture now shows a possible path from `billing` through
+the `back_office` selector and `human` to `mailer`. The selector receives the reply.
+The outer ring determines whose turn comes next, without proving that the human passes
+on the file contents. The evidenced finding remains the mailer's local read and send.
 
 ## Creating a Custom Adapter
 
@@ -379,6 +437,21 @@ class MyAdapter(BaseAgentAdapter):
         """Reset conversation state."""
         self.agent.clear_history()
 ```
+
+### When discovery fails
+
+If `discover_capabilities()` raises, the scan still calls `discover_guards()` and
+`discover_structure()`. The result holds an unresolved inventory. If an earlier campaign of the
+same scanner listed the tools, their inventories stay and are marked partial. The result also
+gets a warning with the type of the error. The log adds the file and line, and never the message.
+The next listing that works clears the warning. It clears the partial mark too when the adapter
+rebuilds `tool_inventories` on each listing, as every built-in adapter does.
+
+A failed listing is not a finding. `ziran scan` still exits with 0, and `ziran ci` passes with
+the warning when nothing else fails its gate. Check the warnings before you trust a clean result.
+
+A link in the structure whose source or target is not among its agents is left out, and the
+result gets a warning that names both ends.
 
 ### Tips
 

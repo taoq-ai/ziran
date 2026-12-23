@@ -108,6 +108,86 @@ To review the change:
    whether to keep it or to pass `--typed-chains --predeploy-result`.
 3. Search reports for `chain_analysis_incomplete` before raising thresholds.
 
+### Claude Code subagents (#663)
+
+`ziran audit` used to analyse each Claude Code subagent alone, so no chain crossed
+the Agent (Task) tool. It now adds the parent session as one more agent, named
+`<session>`, that reaches every subagent through the Agent tool: a hand-off
+carries the task into the subagent and a return carries its output back. A chain
+that uses a session tool and crosses a subagent is a `CC001` finding with
+`agent` set to `<session>` and `evidence.agents` naming both ends.
+
+The session's tools are the `permissions.allow` rules of the project settings
+(`.claude/settings.json` and `settings.local.json`, plus the home file with
+`--user-settings`). With none listed, the session's set is unknown: it gets the
+built-ins and every chain through it is in the possible tier, so the default
+`--tier evidenced` output and exit code do not change for a project without an
+allow list. Under `--tier all` these chains appear. A project that lists
+allowed tools can gain evidenced chains. A scoped rule such as `Bash(npm test:*)`
+counts as its whole tool, and no session finding carries a rule's selector or any other
+settings value (a scoped guard shows `scope.selector: scoped`). An allow entry that
+is not a known tool name is the unknown tool `*` and is never echoed: the known grants
+stay evidenced and the session's inventory is marked partial. An `mcp__<server>__<tool>`
+entry counts as a tool only when the project's MCP config names that server. An agent file named `<session>` is rejected with a parse issue. A `deny` of `Agent` in the settings
+removes the hand-off. Per-agent findings, SA007 and baselines are unchanged. A baseline holds no
+session chain, so `--baseline` does not gate the `<session>` rows.
+
+To review the change, run `ziran audit PATH --tier all` once and compare the
+`<session>` rows with the per-agent ones.
+
+### Claude Code skills and agent hooks (#663)
+
+`ziran audit` now follows data that a skill or an agent hook exchanges with the session. Each
+one is searched beside its caller only, so its tools never count for the session, a subagent or
+another skill. The rows are `CC001` with `agent` set to the caller, and `evidence.agents` names
+the worker by an opaque id (`<skill:...>` or `<hook:...>`). `file` is the file that defines it.
+
+- **Inline skill.** Its `allowed-tools` chain with the session's allow list. A whole-tool grant
+  gives an evidenced chain, so a project that has both an allow list and such a skill can fail
+  where it passed before. A scoped grant such as `Bash(git status *)` is named by its tool and
+  stays possible.
+- **`context: fork`.** The skill runs in a worker with the tools of its `agent` type
+  (`general-purpose` when absent), less `disallowed-tools`. A grant does not add a tool that type
+  lacks. The chains are possible.
+- **`type: agent` hook.** The check has `Read`, `Grep`, `Glob` and an unknown remainder. The
+  chains are possible, and only events that hand the reason back to Claude have a return. Settings
+  files, plugin hook files, the manifest and frontmatter are read. A plugin's agent files are not,
+  because Claude Code ignores `hooks` there.
+
+A deny of the tool, of `Skill`, of `Skill(name)`, or of every tool a hook matches removes the
+route. A name that the scan does not define is never printed: an `agent` type gives possible
+chains over the built-in tools, and a preloaded skill gives a warning with `--tier all`. Without
+an allow list these rows do not appear in the default output.
+
+An operator guard with an `agent` follows that agent here. A guard for an agent type also binds
+every fork of that type, and one for `<session>` also binds an inline skill. A guard for the
+session does not bind a fork or a hook check, and a guard for one type does not bind another. Name
+the type as the agent file does, without the plugin prefix. For a type the scan does not define,
+write it exactly as the skill's `agent` does. A skill's own name binds none of these rows. When a
+plugin's agent shares a built-in type's name, a guard of that name binds the plugin's agent only.
+
+As with subagents, a baseline holds none of these rows, so `--baseline` does not gate them. A
+skill's own rows are still reported in full there.
+
+Two changes apply with or without an allow list. A tool in a skill's `disallowed-tools` no longer
+counts in that skill's own chains, and `*` there denies every tool. An agent's `disallowedTools`
+may now hold `mcp__*`, which used to make the whole list unreadable.
+
+A skill's `disallowed-tools` that cannot be read as a tool list is now a `CC000` row. A baseline
+cannot record that row, so `--baseline` and `--write-baseline` exit 1 where they passed before.
+These forms cause it:
+
+- a literal block scalar (`disallowed-tools: |`) with a name on each line
+- any `|` or `>` block with another key after it, because its text then ends in a line break
+- a partial MCP glob such as `mcp__gh__get_*`
+- a map, or a list with an entry that is not text
+
+Write the names on one line or as a YAML list. For MCP, name each tool, or deny the whole server
+with `mcp__gh` or `mcp__gh__*`.
+
+To review the change, run `ziran audit PATH --tier all` once and read the rows whose
+`evidence.agents` holds `<skill:` or `<hook:`.
+
 ## Chain labels (spec 182)
 
 Chains are now judged by what the data is and where it goes. Every tool result
@@ -237,9 +317,9 @@ trusted or public.
 - A "Flow paths" block in the scan's text, Markdown and HTML reports: each
   flow finding as its hops, the label at each hop (integrity and readers, `?`
   where the label is only possible) and its destination. Hosts stay `host#<i>`.
-- Trace analysis judges a delivery call on its recorded host: inside a
-  `network_allowlist` the flow is possible and names the rule, outside it the
-  flow is evidenced.
+- Trace analysis judges a delivery call on every address it recorded. When all
+  of them are inside a `network_allowlist` the flow is possible and names the
+  rule. When one is outside, the flow is evidenced.
 - SARIF chain results add `policy`, `destination`, `assumptions`
   and `witness` (the hop keys) to `properties`.
 

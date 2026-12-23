@@ -11,6 +11,11 @@ _MAX_SPAN_FENCE = 80
 _MAX_BLOCK_FENCE = 255
 
 
+def well_formed(value: str) -> str:
+    """*value* with each lone surrogate, which no UTF-8 report can hold, spelled as its escape."""
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def printable(value: str) -> str:
     """``value`` with every non-printable character (C0, C1, ESC, bidi) backslash-escaped.
 

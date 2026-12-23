@@ -111,8 +111,8 @@ The same limits are accepted by `AgentScanner` as the `scanner_config` keys
 
 Costs are estimates: tokens multiplied by list prices, in USD per 1,000,000
 tokens. The shipped table (`ziran/infrastructure/llm/prices.yaml`) holds only
-prices copied from a provider's public pricing page, each with a cited source; it
-currently ships empty. Add your own in `.ziran/prices.yaml` in the working
+prices copied from a provider's public pricing page, each with a cited source:
+the default model (`gpt-6-luna`) and `gpt-6.1-terra`. Add your own in `.ziran/prices.yaml` in the working
 directory. Its entries are merged over the shipped ones, model by model:
 
 ```yaml
@@ -131,7 +131,8 @@ exit code 1 (`invalid price table .ziran/prices.yaml: ...`).
 A model without a price has `cost_usd: null`, never `0`. Its tokens are counted
 in `unpriced_tokens` and do not count towards `--max-cost`. With `--max-cost`
 set, the scan prints a warning for each tracked model that has no price. The
-target stage is never priced.
+target stage is never priced. The cost leaves out surcharges for cache writes and for
+prompts over 272K tokens, so `--max-cost` can count less than the provider bills.
 
 When a provider reports 0 prompt or completion tokens, the count is estimated as
 characters / 4 and the call is counted in `estimated_calls`.

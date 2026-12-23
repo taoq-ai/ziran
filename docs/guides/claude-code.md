@@ -255,8 +255,9 @@ and `--alert` sends matches to Slack or GitHub ([Alerting](analyze-traces.md#ale
 `ziran watch-registry --from-claude-config FILE` reads the MCP servers from a project `.mcp.json`,
 a plugin `.mcp.json` or user settings, starts or reaches each one and fetches its `tools/list`.
 `${CLAUDE_PLUGIN_ROOT}` defaults to the config file's directory. Values of `env` and `headers` are
-used only to reach the server and are never written or logged. On the first run (no snapshot)
-the tool metadata is scanned for `tool_poisoning`; later runs diff against the snapshot, so delete
+used only to reach the server and are never written or logged. A started server does not receive
+your shell's other variables: [name the ones it needs](../reference/cli.md#ziran-watch-registry)
+in its `env`. On the first run (no snapshot) the tool metadata is scanned for `tool_poisoning`; later runs diff against the snapshot, so delete
 `reports/snapshots` to repeat the first-run result.
 
 Each example plugin's `.mcp.json` starts the local stand-in server `mcp_server.py` (needs
@@ -302,5 +303,14 @@ incomplete, for example an unreachable server. Details:
   in a baseline.
 - The audit covers the tools an agent declares, not what a prompt makes it do with them; traces
   cover that.
+- An agent hook is chained with the conversation that fires it. A settings hook that fires inside
+  a subagent is not linked to that subagent.
+- A fork that a subagent starts is not linked to that subagent.
+- A skill's `disallowed-tools` limits that skill's tools, not the session's: Claude Code lifts it
+  after the turn, while the content stays in the conversation.
+- `Skill(<folder>)` in a deny does not match a skill whose `name` differs from its folder.
+- `disableAllHooks` and `skillOverrides` are not read, so a disabled hook or skill can still give
+  rows. A project with settings hooks and no agent, skill or plugin is not detected.
+- Files under `.claude/commands/` are not read as skills.
 - Hook commands are not audited, and ZIRAN ships no hook script that emits traces.
 - Upgrading ZIRAN can add `BL003` rows for unchanged agents.

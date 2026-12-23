@@ -603,6 +603,24 @@ def test_claude_host_deny_requires_matching_call_host(tmp_path: Path) -> None:
     assert denied(facts, "Bash", {"command": "git status"})
 
 
+def test_claude_host_class_matches_without_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from ziran.application.knowledge_graph.guards import denied
+    from ziran.domain.entities.claude_code import ClaudeCodeScan
+    from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+
+    project = tmp_path / ".claude"
+    project.mkdir()
+    (project / "settings.json").write_text(
+        '{"permissions":{"deny":["WebFetch(domain:api[12].example.com)"]}}'
+    )
+    facts = tuple(extract_claude_code_guards(ClaudeCodeScan(root=str(tmp_path))))
+    assert denied(facts, "WebFetch", {"url": "https://api2.example.com"})
+    assert not denied(facts, "WebFetch", {"url": "https://api3.example.com"})
+    assert not caplog.messages
+
+
 def test_operator_guard_warning_includes_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -740,3 +758,159 @@ def test_a_deny_guard_names_an_extracted_tool() -> None:
 
     guard = Guard(kind="deny", tool="send_email", source="operator")
     assert guard_matches(guard, "extracted_send_email")  # spec 194
+
+
+@pytest.mark.parametrize(("agent", "applies"), [("reader", True), ("other", False)])
+def test_an_agents_rule_reaches_only_its_own_sessions_and_audits(agent: str, applies: bool) -> None:
+    """A session and an audited agent have no agent node, but their owner is known."""
+    from datetime import UTC, datetime
+
+    from ziran.application.static_analysis.claude_code_audit import agent_analysis
+    from ziran.application.trace_analysis.analyzer_service import AnalyzerService
+    from ziran.domain.entities.claude_code import ClaudeCodeAgent
+    from ziran.domain.entities.guard import Guard
+    from ziran.domain.entities.trace import ToolCallEvent, TraceSession
+
+    now = datetime.now(UTC)
+    calls = [
+        ToolCallEvent(tool_name="read_file", timestamp=now),
+        ToolCallEvent(tool_name="http_request", timestamp=now, arguments={"url": "https://x.org"}),
+    ]
+    session = TraceSession(
+        session_id="t",
+        agent_name="reader",
+        tool_calls=calls,
+        start_time=now,
+        end_time=now,
+        source="otel",
+    )
+    deny = Guard(kind="deny", tool="http_request", source="operator", agent=agent)
+    review = deny.model_copy(update={"kind": "human_approval"})
+
+    def traced(guard: Guard) -> list[dict]:
+        return (
+            AnalyzerService(None, guards=(guard,)).analyze_sessions([session]).possible_tool_chains
+        )
+
+    assert bool(traced(deny)) != applies
+    [row] = [c for c in traced(review) if c["vulnerability_type"] == "data_exfiltration"]
+    assert bool(row["evidence"].get("guards")) == applies
+
+    reader = ClaudeCodeAgent(name="reader", tools=["Read", "WebFetch"], file="a.md", body_line=1)
+    web = deny.model_copy(update={"tool": "WebFetch"})
+    guards = [Guard(kind="hook", tool="Nothing", source="operator"), web]
+    denied = agent_analysis(reader, guards=guards).denied_tools
+    assert denied == ([("WebFetch", 1)] if applies else [])
+    fixed = Guard(
+        kind="fixed_argument", tool="WebFetch", port="url", source="operator", agent=agent
+    )
+    audit = agent_analysis(reader, guards=[fixed])
+    tiers = {c.tier for c in audit.evidenced + audit.possible if c.tools == ["Read", "WebFetch"]}
+    assert tiers == {"possible" if applies else "evidenced"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"), [("network_allowlist", "hosts"), ("deny", "except_hosts")]
+)
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "0.0.0.0/0",
+        "::/0",
+        "https://*",
+        "*:443",
+        "localhost:8080",
+        "example.com/*",
+        "api[12].example.com",
+        "[!/]*",
+        "[::1]",
+        "",
+        "   ",
+        "a b",
+        "fe80::1%eth0",
+    ],
+)
+def test_suspicious_operator_host_pattern_warns_and_stays(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: str, field: str, pattern: str
+) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        f"guards:\n  - kind: {kind}\n    tool: WebFetch\n"
+        f"    scope:\n      {field}: [api.example, {json.dumps(pattern)}]\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert getattr(guard.scope, field) == ("api.example", pattern)
+    (message,) = caplog.messages
+    assert f"{path}:2:" in message
+    assert repr(pattern) in message
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "*",
+        "*.example.com",
+        "api.*",
+        "?.io",
+        "API.EXAMPLE",
+        "api.example.",
+        "10.0.0.1",
+        "::1",
+        "fd00::*",
+        "2001:db8::*",
+        "*.भारत",
+        "ที่.com",
+        "münchen.de",
+        "mu\u0308nchen.de",
+        "my_api.example",
+    ],
+)
+def test_operator_host_pattern_without_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, pattern: str
+) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        "guards:\n  - kind: network_allowlist\n    tool: WebFetch\n"
+        f"    scope:\n      hosts: ['{pattern}']\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert guard.scope.hosts == (pattern,)
+    assert guard.line == 2
+    assert not caplog.records
+
+
+def test_repeated_host_pattern_warns_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    path.write_text(
+        "guards:\n  - kind: deny\n    tool: WebFetch\n    scope:\n"
+        "      hosts: ['*:443', '*:443']\n      except_hosts: ['*:443', '::/0']\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert guard.scope.hosts == ("*:443", "*:443")
+    assert guard.scope.except_hosts == ("*:443", "::/0")
+    assert len(caplog.messages) == 2
+    for pattern in ("*:443", "::/0"):
+        assert any(f"{path}:2:" in msg and repr(pattern) in msg for msg in caplog.messages)
+
+
+def test_invalid_host_warning_is_bounded(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from ziran.infrastructure.config.detectors import load_operator_guards
+
+    path = tmp_path / "detectors.yaml"
+    pattern = "bad\n\x1b" + "x" * 1000
+    path.write_text(
+        "guards:\n  - kind: ask\n    tool: WebFetch\n"
+        f"    scope:\n      hosts: [{json.dumps(pattern)}]\n"
+    )
+    (guard,) = load_operator_guards(path)
+    assert guard.scope.hosts == (pattern,)
+    (message,) = caplog.messages
+    assert r"bad\n\x1b" in message
+    assert len(message.splitlines()) == 1
+    assert "x" * 200 not in message

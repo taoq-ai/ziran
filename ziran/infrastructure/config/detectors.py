@@ -19,6 +19,7 @@ loader, for parity with other ZIRAN config files.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 import yaml
@@ -99,6 +100,10 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
         raise DetectorConfigError(f"{config_path}: {_format_validation_error(exc)}") from exc
 
 
+# A single colon suggests a port. IPv6 literals and wildcards have at least two.
+_SUSPICIOUS_HOST_PATTERN = re.compile(r"^$|[\s/%\[]|^[^:]*:[^:]*$")
+
+
 def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule], list[int]]:
     if section is None:
         return [], []
@@ -118,6 +123,17 @@ def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule]
         except (yaml.YAMLError, ValueError, RecursionError):
             logger.warning("%s:%d: invalid guard YAML skipped", path, line)
         else:
+            patterns = rule.scope.hosts + rule.scope.except_hosts
+            for pattern in dict.fromkeys(patterns):
+                if _SUSPICIOUS_HOST_PATTERN.search(pattern):
+                    logger.warning(
+                        "%s:%d: host pattern %.120r may not match as intended. "
+                        "Use a host name, a wildcard such as *.example.com, or a plain IP "
+                        "address without brackets, port, path or range.",
+                        path,
+                        line,
+                        pattern,
+                    )
             rules.append(rule)
             lines.append(line)
     return rules, lines

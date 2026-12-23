@@ -149,7 +149,7 @@ GitHub Actions workflows in `.github/workflows/`:
 LLM configuration (for adaptive campaigns, pentesting agent, LLM judge):
 
 - `ZIRAN_LLM_PROVIDER` — LLM provider name (default: `litellm`)
-- `ZIRAN_LLM_MODEL` — Model name (default: `gpt-4o`)
+- `ZIRAN_LLM_MODEL` — Model name (default: `gpt-6-luna`)
 - `ZIRAN_LLM_API_KEY_ENV` — Name of the env var holding the API key (e.g., `OPENAI_API_KEY`)
 - `ZIRAN_LLM_BASE_URL` — Override base URL for the LLM provider
 - `ZIRAN_LLM_TEMPERATURE` — Sampling temperature (default: `0.0`)

@@ -24,6 +24,7 @@ from ziran.domain.entities.a2a import (
     A2ATask,
 )
 from ziran.domain.entities.target import A2AConfig, TargetConfig
+from ziran.domain.interfaces.adapter import NESTED_CALLS, TaskArtifacts
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -86,6 +87,10 @@ class A2AProtocolHandler(BaseProtocolHandler):
         )
 
         response = await self._send_message(request)
+        metadata = self._build_response_metadata(response)
+        if response.task:  # another run's reply may have opened the task while this was in flight
+            was_open = response.task.id in (msg.task_id, self._task_id)
+            metadata[NESTED_CALLS] = [self._task_artifacts(response.task, was_open)]
 
         # Update context for multi-turn, unless the context was reset while this was in flight:
         # a late reply must not put the next session back in the old context (spec 113).
@@ -94,7 +99,6 @@ class A2AProtocolHandler(BaseProtocolHandler):
             self._task_id = response.task.id
 
         content = response.extract_text()
-        metadata = self._build_response_metadata(response)
 
         return {
             "content": content,
@@ -382,6 +386,18 @@ class A2AProtocolHandler(BaseProtocolHandler):
             metadata["message_id"] = response.message.message_id
 
         return metadata
+
+    @classmethod
+    def _task_artifacts(cls, task: A2ATask, was_open: bool) -> TaskArtifacts:
+        """Which artifact each entry of :meth:`_extract_tool_calls` is, for a cumulative limit."""
+        artifacts = [
+            [artifact.artifact_id, place, json.dumps(call["output"], sort_keys=True)]
+            for place, artifact in enumerate(task.artifacts)
+            for call in cls._extract_tool_calls(
+                A2ASendMessageResponse(task=task.model_copy(update={"artifacts": [artifact]}))
+            )
+        ]
+        return TaskArtifacts(task=task.id, open=was_open, artifacts=artifacts)
 
     @staticmethod
     def _extract_tool_calls(response: A2ASendMessageResponse) -> list[dict[str, Any]]:

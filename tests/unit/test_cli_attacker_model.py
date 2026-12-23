@@ -16,6 +16,7 @@ from click.testing import CliRunner
 from tests.unit.test_pair_executor import BASE, SECRET, WIN, Attacker, ScriptedJudge, ToyGuardAgent
 from tests.unit.test_pair_wiring import library
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
+from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -35,6 +36,10 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     def create(**kw: Any) -> Attacker | ScriptedJudge:
         if kw["model"] == "judge":  # --llm-model: the quality judge that scores each attempt
             return ScriptedJudge()
+        if kw["model"] == DEFAULT_LLM_MODEL:  # --llm-provider with no --llm-model
+            judge = ScriptedJudge()
+            judge.config.model = kw["model"]
+            return judge
         made.append(kw)
         attacker.config.model = kw["model"]
         return attacker
@@ -156,6 +161,13 @@ def test_other_attacker_build_errors_are_readable(
     assert result.exit_code == 1
     assert "--attacker-model m-att: Unsupported LLM provider: nope" in result.output
     assert result.exception is None or isinstance(result.exception, SystemExit)
+
+
+def test_report_names_the_default_judge_and_its_cost(env: dict[str, Any]) -> None:
+    _, report = _scan("--attacker-profile", "standard", "--llm-provider", "openai")
+    entries = {e["stage"]: e for e in report["metadata"]["usage"]["entries"]}
+    assert entries["judge"]["model"] == DEFAULT_LLM_MODEL
+    assert entries["judge"]["cost_usd"] > 0
 
 
 def test_attacker_profile_records_profile_and_budget(env: dict[str, Any]) -> None:

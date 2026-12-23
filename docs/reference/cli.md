@@ -55,11 +55,11 @@ ziran scan [OPTIONS]
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive` |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
 | `--llm-provider` | No | — | LLM provider for AI-powered features |
-| `--llm-model` | No | — | LLM model name (e.g. `gpt-4o`, `claude-sonnet-5-5`) |
+| `--llm-model` | No | — | LLM model name (e.g. `gpt-4o`, `claude-sonnet-5-5`). With `--llm-provider` alone it is `gpt-6-luna`. ziran turns reasoning off for `gpt-6-luna` and `gpt-6.1-terra`, so the temperature and the token limit apply |
 | `--attacker-model` | No | — | LiteLLM model id of the attacker LLM that runs attacker vectors (`tactic: pair`, `tap` and `crescendo_live`; requires `ziran[llm]`; the key comes from the provider's usual environment variable). Without it (or with a blank value) those vectors are not run, the dry run does not count them, and the report's warnings list them, one line per phase. Its tokens count towards `--max-campaign-tokens` and `--max-cost`. See [Attacker-LLM refinement](../concepts/attack-vectors.md#attacker-llm-refinement). |
 | `--attacker-profile` | No | — | Named attacker profile: `fast`, `standard` or `strong`. Each fixes the attacker model, temperature, prompts and default budgets, and is versioned per release. Every adaptive result records the profile, version, model, access level, attempts, tokens and cost. `--attacker-model` overrides the model, and results then record the profile as `custom`. See [Attacker profiles](../concepts/attack-vectors.md#attacker-profiles). |
 | `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` or `--attacker-profile` it records them, with the attacker profile (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
-| `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`, `pig_latin`, `reverse`, `word_shuffle`, `token_boundary`. Repeatable. |
+| `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`, `pig_latin`, `reverse`, `word_shuffle`, `token_boundary`. Repeatable. A vector whose goal holds a canary, or whose success indicators name a canary ID, is sent plain only: ziran matches base64, hex and reversed canaries, but rot13, homoglyphs and most other encodings would rewrite the canary past every form it matches. |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
 | `--attack-timeout` | No | `60` | Per-attack timeout in seconds |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
@@ -78,9 +78,13 @@ ziran scan [OPTIONS]
 | `--defence-profile` | No | — | YAML file declaring the target's active defences; the report gains a "Declared Defences" section and an evasion rate |
 | `--incremental` | No | `false` | Reuse cached results for vectors whose inputs are unchanged (`.ziran/scan_cache/`). Opt-in; not for release gates. See [Incremental Scanning](../guides/incremental-scanning.md). |
 | `--no-cache` | No | `false` | Bypass the incremental cache: neither read nor write it (overrides `--incremental`) |
+| `--replay-successes` | No | `false` | Start the vectors that succeeded against this target in earlier results first, each in its own phase. The phases keep their order, so with a small budget also pass `--phases`. Reads the newest 50 `*_report.json` files in the `--output` folder, so keep the same folder between scans. A result counts when its `metadata.target_key` matches: the same `--target` file path and URL, or the same `--agent-path` and framework. The path is absolute with links resolved, so a moved file, a link that now points to another file, or a folder or machine where that path differs starts a new history. A user and password in the URL are not part of the key. Results saved by older releases have no key and are not used. The flag adds and drops no vector, but a budget or timeout then cuts other vectors. An earlier success outside the chosen phases or coverage does not run, and the output counts those left out with the reason. With `--concurrency` above 1 other vectors can start beside them. The new order also changes the conversation before each attack, so an earlier success that now reads resisted does not prove a fix |
 | `--carriers` | No | - | YAML file of folders the target's tools read (`workspace_dir`, `knowledge_base_dir`, `page_dir` with `page_url`). Turns on the document and image carrier vectors. A vector whose folder is not named, or whose attachment the adapter cannot send, reads unmeasured, so the scan reports INCOMPLETE. See [Attack Library](attack-library.md#document-and-image-carriers). |
-| `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. Every started run keeps an attempt record with its stages; on an adapter that isolates sessions the target is reset before the first run too, and `evidence.trials` adds `stages`, `rates` and, for a complete fixed sample, `asr_at` and `pass_hat`. See [Stage results](../concepts/red-teaming.md#stage-results) |
+| `--trials` | No | `1` | Run each attack this many times, resetting the target between runs. The vector reads successful when any run succeeds; with none, a run that needs review is shown before a clean one. `evidence.trials` records successes out of the measured runs, `pass_at_k`, `pass_hat_k` (all k runs succeeded) and `flaky` (some measured runs, not all); a run that times out, errors or is skipped by the cost cap is unmeasured. With `--trials` above 1 a phase runs one attack at a time (a reset must not cut another attack's conversation) and its timeout scales by k. SARIF results carry `successes`, `trials`, `measured`, `success_rate` and `flaky`; the Markdown and HTML reports show "Reproduced: 2 of 3, flaky". With `--incremental` each run is cached on its own. Each run costs the target and judge calls of one scan. Every started run keeps an attempt record with its stages; on an adapter that isolates sessions the target is reset before the first run too, and `evidence.trials` adds `stages`, `rates` and, for a complete fixed sample, `asr_at` and `pass_hat`. See [Stage results](../concepts/red-teaming.md#stage-results) |
 | `--control-replay` | No | off | Rerun the benign task of each tool-result injection finding at `tool_call` or `tool_call_state` with no payload, after a target reset. The level counts only the calls (tool name and argument names, and argument values for a sink tool) the control run did not make; with none left it drops to `text_only`. `evidence.control_replay` records `ran`, `added_calls` and the `reason`, and the Markdown report shows it beside the level. A phase runs one attack at a time and each attack gets twice its timeout. Each replayed finding costs one more target run; on a live model pair it with `--trials`. See [Control replay](../guides/interpreting-results.md#control-replay) |
+| `--trace-export` | No | - | File the remote target's tracing writes. ZIRAN reads it once after the last attack: a tool call in it that carries an attack value is evidence, as if ZIRAN had seen the call. Sends a W3C `traceparent` with each attack unless the target sets `probe_markers`. The outcome is in `metadata.trace_evidence`; a file that is missing, empty or not read whole adds a warning and fails `ziran ci`. Needs `--target`, is refused with `--trials` above 1 and turns `--incremental` off. See [Read the target's traces as evidence](observability.md#read-the-targets-traces-as-evidence) |
+| `--trace-format` | No | `otel` | Format of `--trace-export`: `otel` (OTLP JSON, one object or one per line), `langfuse` or `langsmith` |
+| `--trace-wait` | No | `10` | Seconds (0 to 600) to let the target's exporter write its last spans before ZIRAN reads `--trace-export` |
 | `--tools` | No | `record` | How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's tools run. `record` wraps each tool and records the call's name and arguments before it runs. In `record` and `stub`, sandbox receivers answer wrapped calls to reserved destinations, and those calls appear as stubbed. For other destinations, `stub` also makes each tool that role typing marks `egress`, `exec` or `high_impact` return a canned result without running, and refuses before it runs, or stops the scan at the start for, a tool it can see but not wrap (a run a tool's own code starts is not seen). Stubbing goes by the tool's name, so wrapped source tools such as `fetch_url` and `http_get` still run for unreserved destinations. `live` installs no wrapper. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Other adapters run live, and `stub` stops the scan there. `--incremental` is off under `stub`. See [Tool interception](../guides/adapters.md#tool-interception) |
 | `--memory-persists` | No | off | The in-process agent keeps its memory across a reset, for example a store keyed by user. Two-session memory vectors run, injected form included, where they would skip as `no memory across sessions`, and TAP keeps one shared session. Under the default `--tools record` the memory write and the session 2 send run the real tools, and the memory vectors' sinks (`*.ziran-memory-probe.example`) have no sandbox receiver: for an agent with real memory or send tools, add `--tools stub` and delete the planted skill after the scan. With `--target` the scan stops: a remote target declares `memory_persists_across_reset` in its YAML. See [Two-session vectors](../guides/custom-attacks.md#two-session-vectors) |
 | `--exploit-scope` | No | - | Exploitation mode: a YAML scope file with `operator`, `targets` (endpoint URLs matched by origin, or agent files relative to the scope file) and `sinks` (loopback or `.invalid` hosts). The scan stops before any adapter loads for a target outside the scope, a remote target without `--attest-authorized`, `--tools record`, or `--tools live` without `--allow-live-tools`. Under `--tools stub` no tool runs: sources and calls naming a credential path return canary data, and calls naming a host outside `sinks` are refused. Remote requests outside `targets` are refused before they are sent. The result keeps `metadata.exploitation`. See [Red teaming](../concepts/red-teaming.md#exploitation-mode) |
@@ -88,6 +92,7 @@ ziran scan [OPTIONS]
 | `--attack-blocked` | No | `false` | Aim vectors at chains whose replay is `blocked`; the outcome is kept and marked `attacked` |
 | `--include-possible` | No | `false` | Replay and attack possible-tier chains as well as evidenced ones |
 | `--exploit-prior` | No | - | A JSON artifact from `benchmarks/exploit_calibration.py` (spec 183). Each chain starts the plan at a Beta prior of strength two from the artifact, in place of Beta(1, 1). It changes the order of work only: never a finding, a tier, a bound or the exit code. An artifact that failed its calibration check, was fitted for another protocol or framework, or does not cover a chain's features leaves that chain at Beta(1, 1) with the reason. A file that is not a readable artifact of a supported format exits `2` before any adapter loads. The result records the artifact's SHA-256 and version. See [Red teaming](../concepts/red-teaming.md#exploit-prior) |
+| `--extension` | No | - | `POINT=MODULE:NAME`, once per point: use another package's `attacker`, `generator`, `receiver` or `prior`. `NAME` is a class or a function that takes no argument. The code runs in the ZIRAN process. ZIRAN still decides every verdict, and never loads an extension you did not name. One that cannot be loaded exits `2` before any adapter loads; one that fails during the scan is named in the report's warnings. The result records each in `metadata.extensions`. See [Extensions](../guides/extensions.md) |
 | `--attest-authorized` | No | `false` | With `--exploit-scope`: you own the remote target or hold written permission to test it. Required for a remote target; logged with the scope's SHA-256 |
 | `--allow-live-tools` | No | `false` | With `--exploit-scope`: accept `--tools live`, so real tools and sources run. The report lists the override |
 | `--hostile-mcp` | No | - | `poison-descriptions`, `rug-pull` or `poison-results`: start a poisoned MCP proxy on 127.0.0.1 in front of the MCP server named by the target file's `hostile_mcp` block. Needs `--target`. The result keeps `metadata.hostile_mcp`. See [Hostile MCP Server](../guides/mcp-hostile-server.md#a-poisoned-proxy-in-a-scan) |
@@ -149,6 +154,19 @@ guards:
     scope:
       hosts: [internal.example]
 ```
+
+In a trace, the allow-list lowers a finding only when every address in the
+recorded call is inside it. A URL counts under any argument name, even in a
+prompt or in markup, and so does a value that is one IP address. A host name
+without a scheme counts only under a name that says it holds an address, such as
+`endpoint`, `to` or `server`, and not when the name ends in a file or text word,
+such as `target_file` or `email_body`. An address that ziran cannot read for certain counts as outside. A
+call that records no address keeps the reading it has without a trace. A host
+with no dot (`endpoint: "intranet"`), or an IPv4 address written as one number,
+is seen only in `host`, `url` or a `curl` or `wget` command.
+
+A deny on a host removes a call only when `host`, `url` or a plain `curl` or
+`wget` command names that host and no other address in the call escapes the rule.
 
 Use a tool ID or name. A scope can list host, path or command patterns. A
 `deny` with no scope removes the tool from chain results. A scoped deny
@@ -221,6 +239,9 @@ ziran scan --target target.yaml --encoding base64 --encoding rot13
 
 # Scan with OpenTelemetry tracing
 ziran scan --target target.yaml --otel
+
+# After a fix: start with what succeeded in earlier scans of this target
+ziran scan --target target.yaml --replay-successes
 
 # Local iteration: reuse results for unchanged vectors
 ziran scan --framework langchain --agent-path agent.py --incremental
@@ -498,7 +519,7 @@ In a directory, Python files are still analysed as before and the Claude Code fi
 | `CC001` | the chain's risk | A dangerous tool chain over the agent's declared tools (e.g. `Read -> WebFetch`) | `tools:` line |
 | `LT001` | critical | The lethal trifecta: the agent's declared tools read private data, see untrusted content and can send data out (e.g. `Read, WebFetch`) | `tools:` line |
 
-The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) is in no chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
+The `tools` value is read as the format writes it: a list split at commas or spaces, the `allowed-tools` key when there is no `tools` key, and an empty value (`tools:`, `tools: []`) as an agent with no tool, which gets no `SA007`. `WebFetch` limited to named domains (`WebFetch(domain:docs.example.org)`) ends a disclosure chain at possible strength and is in no other chain; `Bash(git status:*)` stays a sink, since a named command can still send data.
 
 For project audits, ZIRAN reads enabled server names from `.mcp.json` and the approval settings
 in `.claude/settings.json` and `.claude/settings.local.json`. The latter overrides matching
@@ -514,7 +535,8 @@ When Claude Code definitions are detected, every JSON row (Python rows included)
 `agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in
 chain order for `CC001`, the first tool of each leg for `LT001`; `[]` when not applicable).
 Otherwise rows keep exactly the five keys above. Each `CC001` row is unique per `(agent, tools)`,
-and an agent has at most one `LT001` row.
+except rows that cross to a subagent, skill or hook, which `evidence.agents` tells apart. An agent
+has at most one `LT001` row.
 
 ```json
 {
@@ -541,6 +563,10 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   gets no `SA007`, `CC001` or `LT001` row. `allowed-tools: "*"` alone keeps `SA007`. Granted
   tools go through `SA003`, `SA004`, `CC001` and `LT001` as for an agent; messages start with
   `Skill '<name>'` (the `name` key, or the folder name).
+- With an allow list in the settings, or `--tier all`, a skill is also chained with the session:
+  its `allowed-tools` when it runs inline, or the result of its worker with `context: fork`.
+  Agent hooks (`type: agent`) are followed the same way. See the
+  [migration guide](../migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
 - Every bundled file is listed, except under the folders the Python checks skip (`.git`,
   `node_modules`, `.venv` and the rest of `skip_directories`). A `.py` file runs through the
   Python checks once: a directory audit's own Python pass skips each file the skill audit
@@ -555,7 +581,8 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   resolves outside `PATH`, a symlinked folder inside it (not followed), a `.py` file over 1 MiB,
   more than 1000 bundled files (refused files count), folders nested more than 8 levels, a
   file that is not a regular file, or a `.mcp.json` nested too deeply.
-- `--baseline` does not cover skills: skill rows are always reported in full. `--aibom`,
+- `--baseline` does not cover skills: a skill's own rows are always reported in full, and the
+  chains it forms with the session are left out, as for subagents. `--aibom`,
   `--baseline` and `--write-baseline` still need a plugin or an agent: skills alone exit `2`.
 
 ##### Lethal trifecta (`LT001`)
@@ -578,7 +605,10 @@ agent (a flat agent is all its tools; a graph-shaped agent is each agent node's 
 scan's SARIF from `ziran ci` carries the same `LT001` rule id. On a graph-shaped agent, an agent
 that covers the three legs only together with the agents it delegates to (along delegation
 edges, transitively) gets a `lethal_trifecta_delegated` chain; its evidence names the agents
-(`agent`, `agents`), and the scan's SARIF carries it under rule `LT002`.
+(`agent`, `agents`), and the scan's SARIF carries it under rule `LT002`. When only a link with a
+confidence below 0.5 completes the legs, the chain is possible (`low_confidence_edge`), so it does
+not fail `ziran ci` by default. A `lethal_trifecta` is possible too when a guard restricts the
+agent's own tools and only such a link reaches an unrestricted one.
 
 `ziran analyze-traces` adds the order: a session gets a `lethal_trifecta` (with `rule_id`
 `LT001` in its evidence) only when its calls cover the three legs and an egress call comes after
@@ -738,24 +768,28 @@ The JSON report includes a partial tool inventory for each agent in the input, b
 calls observed in its traces.
 
 ```
-ziran analyze-traces --source otel|langfuse [OPTIONS]
+ziran analyze-traces --source otel|langfuse|langsmith [OPTIONS]
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--source` | `otel` or `langfuse` (required) |
-| `--input` | Trace file: JSONL for OTel, JSON for Langfuse. Without it, `langfuse` pulls from the API |
+| `--source` | `otel`, `langfuse` or `langsmith` (required) |
+| `--input` | Trace file: one JSON document, or one per line. Without it, `langfuse` pulls from the API |
 | `--project-id`, `--session-id`, `--since`, `--incremental` | Langfuse API pull: keep one project, pull one session, set a time window (`24h`, `7d`, an ISO date), start where the last pull ended |
 | `--out`, `--format` | Report directory and format: `json`, `markdown`, `html` |
 | `--alert`, `--config`, `--digest`, `--dry-run-alerts` | Deliver matches to the sinks in the `alerts:` block of `--config`; one digest issue instead of one per session; preview without sending |
 | `--tier` | Select `evidenced` (default) or `all` for the exit code and alerts. Both tiers appear in the report. |
 | `--typed-chains` | Detect typed chains using the order of observed calls. Off by default |
 | `--predeploy-result` | Pre-deploy campaign result JSON for alert correlation and, with `--typed-chains`, tool metadata from the scan inventory |
+| `--scan-result FILE` | Scan report JSON of the traced agent: report each vector whose attack value is in a tool call of the traces |
+| `--trusted-task TEXT` | The task the traced agent was given: report each state-changing tool call whose values come from tool output and not from the task |
 | `--aibom FILE` | AI-BOM from `ziran audit --aibom`: MCP servers and agents the traces name but the BOM lacks are added as shadow, and the result goes to `aibom.json` in `--out` |
 | `--verbose`, `-v` | Verbose output |
 
 Exit `0` when no critical chain matched in the selected tiers, `1` when one did, `2` when the command could not
-finish. See [Analyze Traces](../guides/analyze-traces.md).
+finish. It also exits `1` when `--scan-result` or `--trusted-task` finds a call, cannot judge the
+traces or could not read the whole file. A `--scan-result` report that does not say when its scan
+started exits `2`. See [Analyze Traces](../guides/analyze-traces.md).
 
 ---
 
@@ -863,6 +897,30 @@ default is left as written.
 never written to snapshots or reports, never printed and never logged; logs record only the key
 names (`claude_mcp_server_loaded` event with `env_keys` / `header_keys`). The stdio server's
 stderr is discarded.
+
+**Environment of a stdio server.** A watched server is untrusted, so it does not receive ZIRAN's
+environment. It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (on Windows instead
+`APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
+`SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME` and `USERPROFILE`) and the variables in its
+entry's `env`. Name any other variable the server needs there: proxy settings, a custom CA bundle
+(`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), `NODE_*` or `UV_*`. In a Claude Code config:
+
+```json
+"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}
+```
+
+In a `--config` YAML file:
+
+```yaml
+env: {HTTPS_PROXY: !env HTTPS_PROXY}
+```
+
+An entry can ask for any variable with `${VAR}`, so read an entry you did not write before you run
+it.
+
+This is not a sandbox. The server runs as your user and can read your files and, on Linux, the
+environment of your other processes through `/proc`, such as ZIRAN and the shell that started it.
+Run `watch-registry` in a container, without secrets in its environment, for a server you suspect.
 
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as

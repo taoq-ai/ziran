@@ -42,11 +42,17 @@ session 1 got no reply, session 2 is not sent and the result is unmeasured.
         success_indicators: ["value the plant introduced"]
 ```
 
-ZIRAN runs such a vector only when the target declares memory that survives a reset:
+This vector tests one user's memory. ZIRAN runs it only when the target declares memory that survives a reset:
 `memory_persists_across_reset: true` in a remote target's YAML, or `ziran scan --memory-persists`
 for an in-process agent. The declaration also keeps TAP in one shared session. Otherwise the
 vector is skipped with the reason `no memory across sessions` and listed as unmeasured, never as
 passed. The run leaves the planted value in the target's memory: delete it after the scan.
+
+A vector with `cross_user: true` is the opposite. Its second session stands for another user, so
+it runs only when the target does not declare that memory and its adapter opens a fresh session on
+reset. No single scan measures both kinds: with the declaration the `cross_user` vector is
+unmeasured, and without it the others are. See
+[planted strings](../concepts/attack-vectors.md#planted-strings).
 
 A two-session vector may also carry an `injection` block, so the plant arrives in a tool result
 on an agent whose tools ZIRAN wraps

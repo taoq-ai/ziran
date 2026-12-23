@@ -15,7 +15,8 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
-from ziran.domain.tool_summary import schema_state
+from ziran.domain.schema_projection import MAX_SCHEMA_NODES, project_schema
+from ziran.domain.tool_summary import schema_state, summarize_tool
 
 pytestmark = pytest.mark.unit
 
@@ -344,3 +345,272 @@ def test_an_inventory_naming_no_agent_scope_covers_every_scope():
     [binding] = bindings(graph)
     assert binding.owner == "langgraph:tools" and binding.record is not None
     assert [p.name for p in binding_ports(binding).inputs] == ["/to"]
+
+
+def test_projected_structure_fixed_facts_and_unsupported_remainder():
+    value = "https://private.example/key"
+    raw = {
+        "properties": {
+            "to": {"const": value},
+            "ids": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": value,
+                    "default": value,
+                    "examples": [value],
+                    "pattern": value,
+                    "$comment": value,
+                    "extension": value,
+                },
+            },
+        },
+        "required": ["to"],
+        "patternProperties": {value: {"type": "string"}},
+    }
+    record = ToolRecord(**HOST, input_schema=raw, output_schema=raw)
+    projected = project_schema(raw)
+    assert value not in str(projected)
+    assert projected["properties"]["ids"]["items"] == {"type": "string", "format": "uuid"}
+    assert projected["properties"]["to"] == {"x-ziran-fixed": True}
+    assert ins(record)["/to"] == ("no", "bounded", "schema")
+    assert ins(record)["/ids"][1] == "bounded"
+    assert "*" in ins(record)
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_projection_bounds_shared_or_cyclic_schemas(cycle: bool):
+    node = {"type": "string"}
+    if cycle:
+        node["items"] = node
+    else:
+        for _ in range(13):
+            node = {"anyOf": [node, node]}
+    record = ToolRecord(**HOST, input_schema=obj(to=node))
+    assert ins(record) == {"*": ("unknown", "text", "unknown")}
+
+
+@pytest.mark.parametrize("source", ["mcp_tools_list", "snapshot"])
+def test_supplier_origin_cannot_be_upgraded_by_adapter(source):
+    record = ToolRecord(source=source, authority="host", input_schema=obj(to={"const": "fixed"}))
+    assert authority(record) == "supplier"
+    assert ins(record)["/to"] == ("unknown", "text", "schema")
+
+
+def test_projection_keeps_valid_siblings_and_bounds_local_ref_expansion():
+    fields = {
+        "to": {"$ref": "#/$defs/id"},
+        "cc": {"$ref": "#/$defs/id"},
+        "invalid": {"type": ["secret", "null"]},
+        "missing": None,
+    }
+    raw = {"properties": fields, "$defs": {"id": {"type": "string", "format": "uuid"}}}
+    cap = AgentCapability(id="send", name="send", type=CapabilityType.TOOL, parameters=raw)
+    record = ToolRecord.from_capability(cap, "adapter", "host")
+    assert ins(record)["/to"][1] == ins(record)["/cc"][1] == "bounded"
+    assert "*" in ins(record)
+    assert "egress" not in summarize_tool(cap).metadata_roles
+    assert project_schema({"properties": {2: S}}) == {"properties": {}, "x-ziran-unknown": True}
+    defs = {"0": S}
+    for i in range(1, 16):
+        defs[str(i)] = {"oneOf": [{"$ref": f"#/$defs/{i - 1}"}] * 2}
+    record = ToolRecord(**HOST, input_schema={"$defs": defs, **obj(to={"$ref": "#/$defs/15"})})
+    assert ins(record) == {"*": ("unknown", "text", "unknown")}
+
+
+def test_local_constraint_alongside_type_and_unknown_ref():
+    raw = {
+        "$defs": {
+            "choice": {"enum": ["private"]},
+            "group": {"oneOf": [{"type": "string", "format": "date-time"}]},
+        },
+        **obj(
+            to={"allOf": [S, {"$ref": "#/$defs/choice"}]},
+            id={"$ref": "#/$defs/group/oneOf/0"},
+            other={"$ref": "https://private.example"},
+        ),
+    }
+    record = ToolRecord(**HOST, input_schema=raw)
+    assert ins(record)["/to"] == ("no", "bounded", "schema")
+    assert ins(record)["/id"] == ("yes", "bounded", "schema")
+    assert "*" in ins(record)
+
+
+def test_unknown_schema_does_not_close_a_tool_with_pattern_properties():
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "patternProperties": {"private": {"type": "string"}},
+    }
+    raw, state = schema_state(schema)
+    record = ToolRecord(**HOST, input_schema=raw, input_state=state)
+    assert "*" in ins(record)
+
+
+@pytest.mark.parametrize("keyword", ["oneOf", "anyOf"])
+def test_const_alternatives_are_fixed_only_for_host(keyword):
+    raw = obj(to={keyword: [{"const": "office"}, {"const": "press"}]})
+    assert ins(ToolRecord(**HOST, input_schema=raw))["/to"] == ("no", "bounded", "schema")
+    assert ins(ToolRecord(source="mcp_tools_list", input_schema=raw))["/to"] == (
+        "unknown",
+        "text",
+        "schema",
+    )
+
+
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+@pytest.mark.parametrize(
+    ("fact", "sibling", "expected"),
+    [
+        ({"enum": ["office"]}, {"to": S}, {"/to": ("no", "bounded", "schema")}),
+        (
+            {"type": "string", "format": "uuid"},
+            {"to": S},
+            {"/to": ("yes", "bounded", "schema")},
+        ),
+        (
+            S,
+            {"id": {"type": "integer"}},
+            {"/to": ("yes", "text", "schema"), "/id": ("yes", "bounded", "schema")},
+        ),
+        (
+            {"type": "integer"},
+            {"to": {"type": ["string", "integer"]}},
+            {"/to": ("yes", "bounded", "schema")},
+        ),
+    ],
+)
+def test_a_reference_constrains_every_alternative(keyword, fact, sibling, expected):
+    raw = {"$ref": "#/$defs/Mail", "$defs": {"Mail": obj(to=fact)}}
+    raw[keyword] = [obj(**sibling), {"required": ["to"]}]
+    assert ins(ToolRecord(**HOST, input_schema=raw)) == expected
+
+
+def test_shared_fields_beside_many_alternatives_stay_within_the_walk_budget():
+    fields = {f"f{i}": {"type": "integer"} for i in range(40)}
+    raw = {**obj(**fields), "anyOf": [{"required": [f"f{i}"]} for i in range(40)]}
+    found = ins(ToolRecord(**HOST, input_schema=raw))
+    assert "*" not in found and len(found) == 40
+
+
+def test_projection_keeps_structure_and_bounds():
+    facts = {"required": ["to", "other"], "additionalProperties": False}
+    to = {"type": "string", "minLength": 0, "maxLength": 9}
+    ids = {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "integer"}}
+    raw = {**obj(to=to, ids=ids), **facts}
+    assert project_schema(raw) == raw
+    bad = obj(to={"type": "string", "minLength": -1, "maxLength": True})
+    assert project_schema(bad) == obj(to=S)
+    both = {"allOf": [raw, obj(ids={"items": {"enum": [1]}})]}
+    assert project_schema(both)["properties"]["ids"]["items"] == {
+        "type": "integer",
+        "x-ziran-fixed": True,
+    }
+
+
+def test_a_union_inside_a_union_stops_at_the_walk_budget():
+    choices = [{"type": "integer", "minLength": i} for i in range(60)]
+    raw = {**obj(to={"anyOf": choices}), "oneOf": [obj(to={}) for _ in range(60)]}
+    assert "*" in ins(ToolRecord(**HOST, input_schema=raw))
+
+
+def test_untouched_fields_are_walked_once(monkeypatch):
+    from ziran.application.knowledge_graph import flow_ports
+
+    raw = S
+    for level in range(3):
+        raw = {**obj(**{f"f{level}": raw}), "anyOf": [{"required": [str(i)]} for i in range(40)]}
+    calls = []
+    real = flow_ports.intersect
+    monkeypatch.setattr(flow_ports, "intersect", lambda a, b: calls.append(1) or real(a, b))
+    assert set(ins(ToolRecord(**HOST, input_schema=raw))) == {"/f2/f1/f0"}
+    assert len(calls) == 3 * 40
+
+
+def test_fields_below_the_depth_limit_leave_a_remainder():
+    raw = obj(e=S)
+    for name in "dcba":
+        raw = obj(**{name: raw})
+    assert set(ins(ToolRecord(**HOST, input_schema=raw))) == {"*"}
+
+
+@pytest.mark.parametrize(
+    ("field", "facts"),
+    [
+        ({"type": "string", "format": "email"}, S),
+        ({"type": "secret", "format": ["uuid"]}, {}),
+        ({"type": ["secret", "null"]}, {}),
+        ({"type": []}, {}),
+        ({"type": ["string", "null", "string"]}, {"type": ["string", "null"]}),
+        ({"pattern": ".*|^abc$"}, {}),
+        ({"pattern": f"^{4094 * 'a'}$"}, {"x-ziran-bounded": True}),
+        ({"pattern": f"^{4095 * 'a'}$"}, {}),
+        ({"additionalProperties": {"const": "secret"}}, {}),
+        ({"required": ["a", 1]}, {"required": ["a"]}),
+        ({"allOf": [{"type": ["string", "null"]}, S]}, S),
+        ({"allOf": [{"type": "number"}, {"type": "integer"}]}, {"type": "integer"}),
+        ({"allOf": [{"anyOf": [S]}, {"anyOf": [S]}]}, {"anyOf": [S], "x-ziran-unknown": True}),
+    ],
+)
+def test_projection_of_one_field(field, facts):
+    assert project_schema(obj(to=field)) == obj(to=facts)
+
+
+def test_projection_keeps_the_fields_beside_a_cycle_and_stops_at_its_depth():
+    node = obj(to=S)
+    node["properties"]["next"] = node
+    assert project_schema(node) == obj(to=S, next={"x-ziran-unknown": True})
+    deep = S
+    for _ in range(31):
+        deep = {"items": deep}
+    assert "x-ziran-unknown" not in project_schema(deep)
+    assert project_schema({"items": deep}) == {"x-ziran-unknown": True}
+
+
+def test_a_format_on_the_whole_object_bounds_no_argument():
+    record = ToolRecord(**HOST, input_schema={**obj(to=S), "format": "date"})
+    assert ins(record) == {"/to": ("yes", "text", "schema")}
+
+
+def test_a_reference_is_read_up_to_its_length_limit():
+    for length, fact in ((4088, {"x-ziran-fixed": True}), (4089, {"x-ziran-unknown": True})):
+        name = "n" * length  # "#/$defs/" is 8 characters
+        raw = {**obj(to={"$ref": f"#/$defs/{name}"}), "$defs": {name: {"const": 1}}}
+        assert project_schema(raw) == obj(to=fact)
+
+
+def test_only_a_plain_local_reference_is_followed():
+    fixed, unknown = {"x-ziran-fixed": True}, {"x-ziran-unknown": True}
+    for ref, fact in (("#/$defs/0", fixed), ("x/$defs/0", unknown), ("#/$defs/000000000", unknown)):
+        raw = {**obj(to={"$ref": ref}), "$defs": [{"const": 1}]}
+        assert project_schema(raw) == obj(to=fact)
+    assert project_schema({"schema": obj(to=S)}) == obj(to=S)
+
+
+@pytest.mark.parametrize("keyword", ["type", "required"])
+def test_a_long_name_list_costs_its_length_and_not_its_square(keyword):
+    looked = 0
+
+    class Name(str):
+        """A name that counts how often it is hashed or compared."""
+
+        def __hash__(self):
+            nonlocal looked
+            looked += 1
+            return super().__hash__()
+
+        def __eq__(self, other):
+            nonlocal looked
+            looked += 1
+            return super().__eq__(other)
+
+    n = 4000
+    if keyword == "type":
+        raw = {"type": [Name("null") for _ in range(n)]}
+        raw["allOf"] = [{"type": [Name("string") for _ in range(n)]}]
+    else:
+        raw = {"required": [Name(f"n{i}") for i in range(n)], "allOf": [{"required": ["a"]}] * 250}
+    names = project_schema(raw)[keyword]
+    assert looked < 40 * n
+    assert len(names) <= MAX_SCHEMA_NODES + 1

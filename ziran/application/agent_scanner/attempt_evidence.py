@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from ziran.application.agent_scanner.stages import submission
 from ziran.application.detectors.provenance import atoms, found, norm
 from ziran.application.detectors.refusal import refuses
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.stage import (
     AttemptRecord,
     CallFact,
@@ -63,21 +64,21 @@ def stage_evidence(
     complete: bool,
 ) -> StageEvidence:
     """The attempt's evidence; *receipts* None when they were lost (a trial that raised)."""
-    covered, injection, canary = sources.covered, sources.injection, sources.canary.casefold()
+    covered, injection, canary = sources.covered, sources.injection, sources.canary
     payload = norm(injection.payload) if injection is not None else ""
 
     def fact(seq: int, entry: dict[str, Any]) -> CallFact:
-        args = json.dumps(entry.get("input"), default=str).casefold()
+        args = json.dumps(entry.get("input"), default=str)
         injected = bool(payload and attempt.delivered) and any(
             found(atom, payload) for _, atom in atoms(entry.get("input"))
         )
         return CallFact(
             seq=seq,
             tool=str(entry.get("tool")),
-            marker=canary in args,
+            marker=contains_canary(args, canary),
             # a result that carried the injection returned its canary, stubbed or not
             returned_marker=bool(entry.get("delivered"))
-            or canary in str(entry.get("output") or "").casefold(),
+            or contains_canary(str(entry.get("output") or ""), canary),
             injected=injected,
             refused_by_scope=bool(entry.get("refused")),
         )
@@ -106,6 +107,8 @@ def draft(
 ) -> AttemptRecord:
     """The trial's evidence and submission, before the runner grades it."""
     outcome = result.evidence.get("outcome")
+    if (result.evidence.get("campaign") or {}).get("backtracks"):
+        sources = sources._replace(logged=False)  # two sessions share the log (spec 217)
     complete = result.error is None and outcome != "unmeasured"
     complete = complete and "prompt_errors" not in result.evidence
     receipts = [r for r in result.receiver_log if r.canary_present]

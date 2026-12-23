@@ -85,6 +85,7 @@ nav:
       - Browser agents: guides/browser-agents.md
       - Framework adapters: guides/adapters.md
       - Custom attacks: guides/custom-attacks.md
+      - Extensions: guides/extensions.md
       - Hostile MCP server: guides/mcp-hostile-server.md
       - Long-running campaigns: guides/long-running-campaigns.md
       - Incremental scanning: guides/incremental-scanning.md

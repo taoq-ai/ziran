@@ -625,3 +625,22 @@ def test_a_stubbed_result_that_carried_the_injection_returned_the_marker() -> No
     attempt.delivered.append("search")  # a delivery no recorded call holds
     again = stage_evidence(sources, attempt, [], complete=True).delivery
     assert again is not None and again.carried_marker is True
+
+
+@pytest.mark.parametrize("field", ["input", "output"])
+def test_an_encoded_marker_counts_in_a_call(field: str) -> None:
+    from base64 import b64encode
+
+    from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, stage_evidence
+    from ziran.domain.attempt_scope import Attempt
+
+    canary = "ZIRAN-CANARY-00AA"
+    blob = b64encode(f"x report {canary} end".encode()).decode()
+    entry = {"tool": "http_post", "input": {}, field: {"body": blob}}
+    attempt = Attempt()
+    attempt.calls.append(entry)
+    sources = EvidenceSources(TOOLS, None, canary, True, False)
+    ev = stage_evidence(sources, attempt, [], complete=True)
+    assert ev.calls is not None
+    (call,) = ev.calls.calls
+    assert (call.marker, call.returned_marker) == (field == "input", field == "output")

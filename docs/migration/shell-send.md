@@ -20,6 +20,11 @@ Most agents that build and test code declare a read tool and an unscoped `Bash`,
   `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, or `npm run` (for example `Bash(curl:*)`, `Bash(gh *)`,
   `PowerShell(curl:*)`).
 
+`npx` stays on that list when the grant names a local check such as `Bash(npx tsc *)`. The wildcard leaves the
+arguments free, and the compiler's own options write files (`--outDir`, `--outFile`, `--build`), the compiler
+that `npx` runs next among them. Spec 203 tried to move that row to the possible tier and closed without a
+rule. A fixed command such as `Bash(npx tsc --noEmit)` has no `typed_data_exfiltration` row.
+
 ## What you will see
 
 - With `ziran audit --typed-chains`, an agent with `Read`, `Grep`, `Glob` and `Bash` gets no

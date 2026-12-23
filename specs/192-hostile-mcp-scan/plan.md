@@ -18,3 +18,13 @@
 - `tests/integration/test_mcp_hostile_scan.py`: the two acceptance scans through the CLI with a
   stub upstream (FastMCP on uvicorn) and a scripted REST agent that is an MCP client of the
   proxy; description poisoning over in-memory sessions; the config and CLI refusals.
+
+## Upstream URL credentials (FR-009)
+
+- `mcp_hostile/upstream_url.py` holds `shown_url`, which splits at the netloc before it hides the
+  query, and `hide_in_logs`, which installs a log record factory. Filters would need the name of
+  every logger: httpx, httpcore, `mcp.*`, sse_starlette, uvicorn and the root logger.
+- `proxy.start` records the shown URL and still connects with the configured one. The CLI prints
+  the record's URL.
+- `load_target_config` reads YAML from the open file and hides inputs in validation errors, since
+  both errors quoted the value.

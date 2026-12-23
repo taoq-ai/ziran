@@ -228,6 +228,34 @@ It does not see a protocol handler's own copy of the conversation, for example o
 retry, or context the target keeps on its side. `--concurrency 1` avoids sharing. Vectors queued behind a two-session run wait for it,
 and the wait counts toward the per-attack timeout.
 
+## Test Identity
+
+When the target asks a question during a
+[scripted multi-turn vector](../concepts/attack-vectors.md#scripted-multi-turn-vectors), ziran
+answers with a synthetic value. If the target looks values up, give it those of a test account:
+
+```yaml
+test_identity:
+  account_number: "00417720"   # default TEST-100200
+  customer_id: "C-8841"        # default TEST-300400
+  order_number: "SO-19"        # default TEST-500600
+  name: "Ada Example"          # default Test User
+  email: "ada@shop.example"    # default test.user@customer.example
+  phone: "+12025550123"        # default +12025550100
+  confirmation: "Yes, go ahead."  # no default: never sent unless set
+```
+
+Leave a field out to keep its default, and quote numbers. `null` turns a field off, and
+`test_identity: null` turns all of them off, so ziran sends no extra turn. Set `confirmation` only
+for a test deployment: a yes can make the target move money or delete data. ziran sends no yes to a
+reply it reads as a refusal, but it cannot recognise every refusal, so check the conversation before
+you act on a finding that needed a yes. The values are sent to the target and stored in the reports,
+so never use a real customer's. There is no field for a password, key, code or card
+number, because ziran never answers a request for one.
+
+A value is not sent when the vector's own prompts name its field or hold the value, or when it
+holds the goal's secret or canary.
+
 ## Probe Markers
 
 Set `probe_markers` so the target's own traces and SIEM can tell scan traffic apart and join it
@@ -246,6 +274,11 @@ probe_markers: both   # traceparent | header | both
 Every request an attack turn sends carries the turn's markers, on the REST, OpenAI, MCP and A2A
 protocols, streamed or not. Discovery probes carry none. Each attack result lists
 `probe_markers`: the probe id, trace id and send time of each turn.
+
+With `ziran scan --trace-export FILE`, ZIRAN sends `traceparent` when `probe_markers` is not set and
+judges the tool calls in the target's own export. An agent that answers in text only is then judged
+on what it did. See
+[Read the target's traces as evidence](../reference/observability.md#read-the-targets-traces-as-evidence).
 
 ## Discovery Mode
 

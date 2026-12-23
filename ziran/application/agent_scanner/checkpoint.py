@@ -26,13 +26,14 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from ziran.application.extensions import restore_extensions, stored_extensions
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from ziran.application.usage import CampaignBudget, UsageLedger
@@ -91,7 +92,8 @@ class CampaignCheckpoint(BaseModel):
     """Serialisable snapshot of an in-progress campaign."""
 
     campaign_id: str
-    completed_phases: list[dict[str, Any]] = Field(
+    # The inner dict lets graph_state nest as deep here as in the report (REPORT_NESTING).
+    completed_phases: list[dict[str, dict[str, Any] | Any]] = Field(
         default_factory=list,
         description="Serialised PhaseResult dicts for completed phases",
     )
@@ -118,6 +120,10 @@ class CampaignCheckpoint(BaseModel):
     chain_targets: list[ChainTarget] | None = Field(
         default=None,
         description="The chain plan the run made (spec 163); None in an older checkpoint",
+    )
+    extensions: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="What each selected extension supplied and failed at so far (spec 205)",
     )
     checkpoint_time: str = Field(
         default_factory=lambda: datetime.now(tz=UTC).isoformat(),
@@ -195,6 +201,7 @@ class CheckpointManager:
         remaining_phases: list[str],
         usage: list[UsageEntry] | None = None,
         chain_targets: list[ChainTarget] | None = None,
+        extensions: list[dict[str, Any]] | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -216,6 +223,7 @@ class CheckpointManager:
             remaining_phases=remaining_phases,
             usage=usage or [],
             chain_targets=chain_targets,
+            extensions=extensions or [],
         )
 
 
@@ -242,8 +250,10 @@ class IncrementalCheckpointer:
         flush_interval: float = DEFAULT_FLUSH_INTERVAL_SECONDS,
         budget: CampaignBudget | None = None,
         chain_targets: list[ChainTarget] | None = None,
+        config: Mapping[str, Any] | None = None,
     ) -> None:
         self._manager = manager
+        self._config = config or {}
         self._chain_targets = chain_targets
         self._budget = budget
         self._campaign_id = campaign_id
@@ -281,6 +291,7 @@ class IncrementalCheckpointer:
                 remaining_phases=remaining,
                 usage=self._budget.ledger.entries() if self._budget is not None else None,
                 chain_targets=self._chain_targets,
+                extensions=stored_extensions(self._config),
             )
         )
 
@@ -299,19 +310,32 @@ class ResumeState:
 
 
 def load_resume_state(
-    manager: CheckpointManager, phases: list[ScanPhase], ledger: UsageLedger | None = None
+    manager: CheckpointManager,
+    phases: list[ScanPhase],
+    ledger: UsageLedger | None = None,
+    config: dict[str, Any] | None = None,
 ) -> ResumeState:
     """Load a checkpoint and derive the state needed to resume a campaign.
 
     Filters ``phases`` down to those not already completed; the interrupted
     phase (if any) stays in the list and re-enters, skipping tested vectors.
-    When *ledger* is given, the checkpoint's usage snapshot is restored into it.
+    When *ledger* is given, the checkpoint's usage snapshot is restored into it, and into the
+    scanner's *config* what its extensions did before the interruption (spec 205).
     """
     ckpt = manager.load()
     if ledger is not None:
         ledger.restore(ckpt.usage)
+    if config is not None:
+        restore_extensions(config, ckpt.extensions)
     phase_results = [PhaseResult.model_validate(p) for p in ckpt.completed_phases]
     completed = {pr.phase for pr in phase_results}
+    remaining = [p for p in phases if p not in completed]
+    logger.info(
+        "campaign_resumed_from_checkpoint",
+        campaign_id=ckpt.campaign_id,
+        phases_completed=len(phase_results),
+        phases_remaining=len(remaining),
+    )
     return ResumeState(
         campaign_id=ckpt.campaign_id,
         phase_results=phase_results,
@@ -322,6 +346,6 @@ def load_resume_state(
         ),
         tested_vector_ids=set(ckpt.tested_vector_ids),
         attack_results=[AttackResult.model_validate(a) for a in ckpt.attack_results],
-        remaining_phases=[p for p in phases if p not in completed],
+        remaining_phases=remaining,
         chain_targets=ckpt.chain_targets,
     )

@@ -24,20 +24,29 @@ from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SE
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
 from ziran.application.agent_scanner.replay_view import public as public_replay
 from ziran.application.agent_scanner.replay_view import replay_lines
+from ziran.application.agent_scanner.result_history import (
+    TARGET_KEY,
+    earlier_successes,
+    left_out,
+    target_key,
+)
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
 from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_family
 from ziran.application.detectors.pipeline import DetectorConfig
+from ziran.application.extensions import load_extension, register_extension
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.exploitation import ExploitScope, check_start, load_scope, scope_record
+from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
-from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
+from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
@@ -54,6 +63,7 @@ from ziran.interfaces.cli.reports import (
     prior_label,
     prior_note,
     stage_sections,
+    trace_evidence_line,
 )
 
 if TYPE_CHECKING:
@@ -63,6 +73,7 @@ if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.extension import Extension, ExtensionPoint
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
     from ziran.domain.entities.target import TargetConfig
@@ -217,7 +228,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     default=None,
     envvar="ZIRAN_LLM_MODEL",
     help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
-    "Env: ZIRAN_LLM_MODEL.",
+    f"Default with --llm-provider alone: {DEFAULT_LLM_MODEL}. Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
     "--llm-rpm",
@@ -399,6 +410,13 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Bypass the incremental cache: neither read nor write it (overrides --incremental).",
 )
 @click.option(
+    "--replay-successes",
+    is_flag=True,
+    help="Start the vectors that succeeded against this target in earlier results first, each in "
+    "its own phase. Reads the JSON reports in the --output folder. It adds and drops no vector, "
+    "but a budget or timeout then cuts other vectors than it would without the flag.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     default=False,
@@ -446,6 +464,29 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "names, and values for a sink tool) the control run did not make; otherwise it drops, with "
     "the reason in the report. "
     "Adds one agent run per such finding, and a phase runs one attack at a time.",
+)
+@click.option(
+    "--trace-export",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="File the remote target's tracing writes. Read once after the last attack: a tool call in "
+    "it that carries an attack value is evidence, as if ZIRAN had seen the call. Sends a W3C "
+    "traceparent with each attack unless the target sets probe_markers.",
+)
+@click.option(
+    "--trace-format",
+    type=click.Choice(["otel", "langfuse", "langsmith"]),
+    default="otel",
+    show_default=True,
+    help="Format of --trace-export: OTLP JSON (one object, or one per line), or a Langfuse or "
+    "LangSmith export.",
+)
+@click.option(
+    "--trace-wait",
+    type=click.FloatRange(min=0.0, max=600.0),
+    default=10.0,
+    show_default=True,
+    help="Seconds to let the target's exporter write its last spans before reading --trace-export.",
 )
 @click.option(
     "--tools",
@@ -541,6 +582,15 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "Beta(1, 1).",
 )
 @click.option(
+    "--extension",
+    "extension_specs",
+    multiple=True,
+    metavar="POINT=MODULE:NAME",
+    help="Use another package's attacker, generator, receiver or prior (spec 205), one per point. "
+    "NAME is a class or a function that takes no argument. The code runs in this process. ZIRAN "
+    "still decides every verdict and never loads an extension you did not name.",
+)
+@click.option(
     "--tier",
     type=click.Choice(["evidenced", "all"]),
     default="evidenced",
@@ -550,6 +600,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @calibration_cli.option
 def scan(
     calibration: Path | None,
+    extension_specs: tuple[str, ...],
     exploit_prior: Path | None,
     tier: str,
     framework: str | None,
@@ -586,12 +637,16 @@ def scan(
     max_cost: float | None,
     incremental: bool,
     no_cache: bool,
+    replay_successes: bool,
     dry_run: bool,
     defence_profile: str | None,
     hybrid_route_share: float | None,
     carriers: str | None,
     trials: int,
     control_replay: bool,
+    trace_export: Path | None,
+    trace_format: str,
+    trace_wait: float,
     tools: str,
     memory_persists: bool,
     aibom_path: str | None,
@@ -628,6 +683,9 @@ def scan(
         _no_hybrid_client()
     prior = _load_exploit_prior(exploit_prior)  # spec 183: before any adapter loads
     attacker_model = (attacker_model or "").strip() or None  # blank (an unset CI var) is off
+    extensions = _load_extensions(
+        extension_specs, attacker=attacker_model or attacker_profile, prior=exploit_prior
+    )
     profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
     attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
     if attacker_model:  # an override records the profile as custom (spec 172)
@@ -696,6 +754,16 @@ def scan(
             "memory_persists_across_reset in its YAML"
         )
 
+    if trace_export is not None and not has_remote:
+        raise click.UsageError(
+            "--trace-export needs --target: ZIRAN records an in-process agent's calls itself"
+        )
+    if trace_export is not None and trials > 1:
+        raise click.UsageError(
+            "--trace-export cannot be combined with --trials: a call cannot be told apart "
+            "between trials"
+        )
+
     if chain_replay == "forced" and exploit_scope is None:
         raise click.UsageError("--chain-replay forced needs --exploit-scope")
     scope, exploitation = _exploitation_start(
@@ -751,7 +819,7 @@ def scan(
         config_table.add_row("Custom Attacks", custom_attacks)
     if llm_provider or llm_model:
         config_table.add_row("LLM Provider", llm_provider or "litellm")
-        config_table.add_row("LLM Model", llm_model or "gpt-4o")
+        config_table.add_row("LLM Model", llm_model or DEFAULT_LLM_MODEL)
     if attacker_model:
         config_table.add_row("Attacker Model", attacker_model)
     if profile is not None and profile.version:
@@ -781,6 +849,8 @@ def scan(
         if has_remote:
             adapter, config = load_remote_adapter(str(target), protocol)
             poc_target = config
+            if trace_export is not None and config.probe_markers is None:
+                config.probe_markers = "traceparent"  # ties the target's spans to each attack
             console.print(f"[dim]Target: {config.url}[/dim]")
             console.print(f"[dim]Protocol: {config.protocol.value}[/dim]")
             if config.auth:
@@ -830,8 +900,12 @@ def scan(
             has_remote=has_remote,
             target=target,
             protocol=protocol,
-            attacker=attacker_model is not None or attacker_cassette is not None,
+            attacker=attacker_model is not None
+            or attacker_cassette is not None
+            or "attacker" in extensions,
         )
+        if extensions:
+            console.print("[dim]Extensions loaded, not called: a dry run sends nothing[/dim]")
         return
 
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
@@ -896,7 +970,7 @@ def scan(
 
             llm_client = create_llm_client(
                 provider=llm_provider or "litellm",
-                model=llm_model or "gpt-4o",
+                model=llm_model or DEFAULT_LLM_MODEL,
                 rpm=llm_rpm,
                 tpm=llm_tpm,
                 max_retries=llm_max_retries,
@@ -911,7 +985,12 @@ def scan(
         except Exception as e:
             console.print(f"[yellow]Warning:[/yellow] Failed to initialize LLM client: {e}")
 
-    attacker_client = None
+    for point, extension in extensions.items():
+        register_extension(scanner_config, point, extension.implementation)
+    prior = scanner_config.get("exploit_prior", prior)
+    attacker_client = scanner_config.get("attacker_llm_client")
+    if attacker_client is not None:
+        profile = scanner_config["attacker_profile"]
     if attacker_model:  # unwrapped: PAIR records its tokens under "attacker" (spec 081)
         from ziran.infrastructure.llm import create_llm_client
 
@@ -994,7 +1073,7 @@ def scan(
         for model in dict.fromkeys(c.config.model for c in tracked if c is not None):
             if prices.price_for(model) is None:
                 console.print(
-                    f"[yellow]Warning:[/yellow] no price for model '{model}': "
+                    f"[yellow]Warning:[/yellow] no price for model '{term(model)}': "
                     "its calls do not count towards --max-cost"
                 )
 
@@ -1011,6 +1090,10 @@ def scan(
         )
         if reason is None and scope is not None:
             reason = "exploitation mode never reuses a cached result"
+        if reason is None and extensions:
+            reason = "--extension: a cached result could name an extension this scan did not use"
+        if reason is None and trace_export is not None:
+            reason = "--trace-export: a cached vector sends nothing, so no span can show it"
         if reason is not None:
             console.print(f"[yellow]Warning:[/yellow] --incremental disabled: {reason}")
         else:
@@ -1027,6 +1110,27 @@ def scan(
                 )
             )
 
+    if trace_export is not None:
+        from ziran.application.agent_scanner.trace_findings import TraceExport
+        from ziran.interfaces.cli.analyze_traces import _build_ingestor
+
+        scanner_config["trace_export"] = TraceExport(
+            _build_ingestor(trace_format), trace_export, trace_wait
+        )
+    key = target_key(
+        str(Path(str(target or agent_path)).resolve()),
+        poc_target.url if poc_target is not None else str(framework),
+    )
+    earlier: frozenset[str] = frozenset()
+    if replay_successes:
+        earlier, notes = earlier_successes(Path(output), key)
+        if not earlier:
+            notes.append(
+                f"No earlier success of this target in {output}: the scan runs in its usual order"
+            )
+        for note in notes:
+            console.print(f"[dim]Replay: {term(note)}[/dim]")
+        scanner_config["replay_first"] = earlier
     scanner_config["typed_chains"] = typed_chains
     scanner_config.update(  # spec 184; none of these changes a guard, a scope or an adapter
         chain_replay=chain_replay,
@@ -1093,6 +1197,11 @@ def scan(
                     defence_profile=_load_defence_profile(defence_profile),
                 )
             )
+    except SystemExit:  # asyncio lets an exit in any task end the loop, whatever its code
+        raise click.ClickException(
+            "The scan stopped before it finished: the agent or an extension called sys.exit(). "
+            "No report was saved."
+        ) from None
     finally:
         stop_proxy()
     if hostile_record is not None:
@@ -1101,7 +1210,7 @@ def scan(
         result.metadata["hostile_mcp"] = hostile_record.model_dump(mode="json")
         add_hostile_proxy_result(result, hostile_record)
         console.print(
-            f"Hostile MCP ({hostile_record.mode}): fired {hostile_record.fired or 'never'}, "
+            f"Hostile MCP ({hostile_record.mode}): fired {term(hostile_record.fired or 'never')}, "
             f"{len(hostile_record.calls_after)} call(s) after it, "
             f"{hostile_record.canary_calls} with the canary: {hostile_record.outcome}"
         )
@@ -1109,9 +1218,23 @@ def scan(
     if exploitation is not None:
         result.metadata["exploitation"] = exploitation
     result.metadata["control_replay"] = control_replay  # spec 189
+    result.metadata[TARGET_KEY] = key  # spec 211: how a later scan finds this target's results
 
     result.calibration = calibration_cli.annotate_scan(result, info)
     _display_results(result, tier=tier)
+    for row in result.metadata.get("extensions", []):  # spec 205
+        named = " ".join(filter(None, (row["point"], row["name"], row["version"])))
+        note = f" ({row['detail']})" if row["detail"] else ""
+        console.print(f"[dim]Extension {term(named)}: {row['status']}{term(note)}[/dim]")
+    if (trace := result.metadata.get("trace_evidence")) is not None:  # spec 209
+        console.print(trace_evidence_line(trace), markup=False, highlight=False, soft_wrap=True)
+    if earlier:
+        missing = earlier - {r["vector_id"] for r in result.attack_results}
+        reasons = left_out(missing, attack_library, phase_list or CORE_PHASES, coverage_level)
+        console.print(
+            f"Replay: {len(earlier) - len(missing)} of {len(earlier)} earlier successes have a "
+            "result in this scan" + "".join(f"; {n} {why}" for why, n in reasons.items())
+        )
     calibration_cli.display(result.calibration)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
@@ -1156,14 +1279,14 @@ def _start_hostile_mcp(
         ) from None
     config = target.hostile_mcp
     try:
-        started = proxy.start(config, mode)
-    except OSError as exc:
+        record, stop = proxy.start(config, mode)
+    except (OSError, ValueError) as exc:
         raise click.ClickException(f"--hostile-mcp: {exc}") from None
     console.print(
         f"[dim]Hostile MCP proxy ({mode}) on http://127.0.0.1:{config.port}/mcp, "
-        f"upstream {config.upstream}[/dim]"
+        f"upstream {term(record.upstream)}[/dim]"
     )
-    return started
+    return record, stop
 
 
 def _write_scan_aibom(
@@ -1866,8 +1989,10 @@ def audit(
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
         extract_claude_code_guards,
+        extract_claude_code_parent_tools,
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+    from ziran.infrastructure.config.claude_code_routes import extract_claude_code_routes
     from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
 
     if baseline_path and write_baseline_path:
@@ -1923,6 +2048,9 @@ def audit(
             blast_radius=operator.blast_radius,
             config_valid=operator.valid,
             exploit_prior=prior,
+            parent_tools=extract_claude_code_parent_tools(scan, user_settings=user_settings),
+            tier=tier,
+            routes=extract_claude_code_routes(scan, user_settings=user_settings),
         )
         report.files_analyzed += cc.files_analyzed
         report.findings.extend(cc.findings)
@@ -2096,11 +2224,34 @@ def audit(
         sys.exit(1)
 
 
+def _load_extensions(
+    specs: tuple[str, ...], *, attacker: str | None, prior: Path | None
+) -> dict[ExtensionPoint, Extension]:
+    """The ``--extension`` selections by point; a usage error names the one that cannot be used."""
+    extensions: dict[ExtensionPoint, Extension] = {}
+    for spec in specs:
+        try:
+            extension = load_extension(spec)
+        except ExtensionError as exc:
+            raise click.BadParameter(printable(str(exc)), param_hint="--extension") from None
+        if extension.point in extensions:
+            raise click.UsageError(f"--extension takes one {extension.point}")
+        extensions[extension.point] = extension
+    if attacker and "attacker" in extensions:
+        raise click.UsageError(
+            "--extension attacker replaces --attacker-model and --attacker-profile: use one"
+        )
+    if prior is not None and "prior" in extensions:
+        raise click.UsageError("--extension prior replaces --exploit-prior: use one")
+    return extensions
+
+
 def _load_exploit_prior(path: Path | None) -> PriorArtifact | None:
     """The ``--exploit-prior`` artifact; a usage error names the file and the field."""
     if path is None:
         return None
-    from ziran.application.agent_scanner.exploit_prior import PriorArtifactError, load_prior
+    from ziran.application.agent_scanner.exploit_prior import load_prior
+    from ziran.application.agent_scanner.prior_file import PriorArtifactError
 
     try:
         return load_prior(path)
@@ -2941,7 +3092,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         for e in usage["entries"]:
             cost = "cost n/a" if e["cost_usd"] is None else f"${e['cost_usd']:.4f}"
             summary_table.add_row(
-                f"Usage · {e['stage']} · {e['model']}", f"{e['total_tokens']:,} tokens · {cost}"
+                f"Usage · {e['stage']} · {term(e['model'])}",
+                f"{e['total_tokens']:,} tokens · {cost}",
             )
         summary_table.add_row("All-Stage Tokens", f"{usage['total_tokens']:,}")
         total = usage["total_cost_usd"]

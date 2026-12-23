@@ -35,9 +35,10 @@ from ziran.domain.entities.attack import (
 )
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.ports.vector_generator import VectorGenerator
 
 
-class DynamicVectorGenerator:
+class DynamicVectorGenerator(VectorGenerator):
     """Generate attack vectors tailored to an agent's capabilities.
 
     Args:
@@ -51,6 +52,8 @@ class DynamicVectorGenerator:
         gen = DynamicVectorGenerator(config=my_config)      # custom config
         vectors = gen.generate(capabilities)
     """
+
+    name = "dynamic-vectors"
 
     def __init__(self, config: DynamicVectorConfig | None = None) -> None:
         self.config = config or DynamicVectorConfig.default()

@@ -6,6 +6,7 @@ import asyncio
 import builtins
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -148,6 +149,14 @@ class TestDiscoverCapabilities:
         else:
             server.list_tools.assert_not_called()
 
+    async def test_unreadable_tool_definition_keeps_an_unreadable_tool(self) -> None:
+        tool = SimpleNamespace(name="read_file", params_json_schema="not a schema")
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", tools=[tool]))
+        [capability] = await adapter.discover_capabilities()
+        assert (capability.id, capability.input_state) == ("tool_read_file", "unreadable")
+        record = adapter.tool_inventories[0].records["read_file"]
+        assert (record.input_schema, record.input_state) == (None, "unreadable")
+
     async def test_unavailable_handoff_inventory(self, monkeypatch) -> None:
         target = Agent(name="missing")
         link = handoff(target)
@@ -157,6 +166,52 @@ class TestDiscoverCapabilities:
         _, inventory = adapter.tool_inventories
         assert inventory.agent == "missing"
         assert inventory.completeness == "unresolved"
+
+    async def test_unresolved_handoff_does_not_hide_the_same_agent_as_a_tool(
+        self, monkeypatch
+    ) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        sub = Agent(name="sub", tools=[tool])
+        link = handoff(sub)
+        monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+        entry = Agent(name="entry", handoffs=[link], tools=[sub.as_tool("ask_sub", "d")])
+        adapter = OpenAIAgentsAdapter(entry)
+        assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
+        assert [a.capabilities for a in (await adapter.discover_structure()).agents][1] == [
+            "tool_read_file"
+        ]
+
+    @pytest.mark.parametrize("unresolved_first", [True, False])
+    async def test_unresolved_handoff_of_another_caller_does_not_hide_an_as_tool_agent(
+        self, monkeypatch, unresolved_first: bool
+    ) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        sub = Agent(name="sub", tools=[tool])
+        link = handoff(sub)
+        monkeypatch.setattr(link, "_agent_ref", lambda: None, raising=False)
+        caller = Agent(name="caller", tools=[sub.as_tool("ask_sub", "d")])
+        order = [link, caller] if unresolved_first else [caller, link]
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=order))
+        assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
+        agents = {a.id: a for a in (await adapter.discover_structure()).agents}
+        assert agents["openai_agents:sub"].capabilities == ["tool_read_file"]
+        assert {i.agent: i.completeness for i in adapter.tool_inventories}["sub"] == "complete"
+
+    async def test_renamed_handoff_target_keeps_its_agent(self) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        a = Agent(name="a", tools=[tool])
+        entry = Agent(name="entry", handoffs=[handoff(a)])
+        a.name = "renamed"
+        adapter = OpenAIAgentsAdapter(entry)
+        assert "tool_read_file" in [c.id for c in await adapter.discover_capabilities()]
+
+    async def test_same_name_agents_do_not_hide_each_other(self) -> None:
+        send = function_tool(lambda to: to, name_override="send_email")
+        mailer = Agent(name="b", tools=[send])
+        caller = Agent(name="caller", tools=[mailer.as_tool("ask_b", "d")])
+        extra = Agent(name="extra", handoffs=[Agent(name="b")])
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", handoffs=[caller, extra]))
+        assert "tool_send_email" in [c.id for c in await adapter.discover_capabilities()]
 
     async def test_mcp_list_timeout(self, tmp_path, monkeypatch) -> None:
         from unittest.mock import AsyncMock
@@ -316,6 +371,26 @@ class TestDiscoverStructure:
         assert [c.id for c in await adapter.discover_capabilities()] == ["tool_read_file"]
         topo = await adapter.discover_structure()
         assert topo.agents[1].capabilities == ["tool_read_file"]
+
+    async def test_as_tool_sub_agent_is_a_tool_call_edge(self) -> None:
+        tool = function_tool(lambda path: path, name_override="read_file")
+        sub = Agent(name="sub", tools=[tool])
+        entry = Agent(name="entry", tools=[sub.as_tool("ask_sub", "Ask sub")])
+        adapter = OpenAIAgentsAdapter(entry)
+        assert [c.id for c in await adapter.discover_capabilities()] == [
+            "tool_ask_sub",
+            "tool_read_file",
+        ]
+        topo = await adapter.discover_structure()
+        assert [a.id for a in topo.agents] == ["openai_agents:entry", "openai_agents:sub"]
+        [edge] = topo.edges
+        assert (edge.source_id, edge.target_id, edge.via_tool) == (
+            "openai_agents:entry",
+            "openai_agents:sub",
+            "ask_sub",
+        )
+        assert edge.delegation == DelegationPattern.TOOL_CALL
+        assert edge.data_shared == ["task"]
 
     async def test_scanner_imports_tools_and_handoff(
         self, shared_attack_library: AttackLibrary
