@@ -17,7 +17,7 @@ One accepted risk remains: orjson has open advisories and no fixed release. Scan
 LangGraph graph decode the server's responses with it, and LangSmith tracing, when it is on, writes
 the traced data with it. Scan only remote graphs you trust, and leave tracing off for untrusted
 targets. See the
-[risk acceptances](docs/security/risk-acceptances.md#dependencies-owner-accepted-reached-risks).
+[risk acceptances](docs/security/risk-acceptances.md#dependencies--owner-accepted-reached-risks).
 
 ### What can make a passing run fail
 
