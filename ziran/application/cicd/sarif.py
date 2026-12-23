@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from ziran import __version__
 from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
 from ziran.application.agent_scanner.stage_summary import rates
+from ziran.application.cicd.github_actions import atlas_ids
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT002
@@ -120,7 +121,7 @@ def generate_sarif(
         # Register rule (deduplicated)
         if vector_id not in seen_rule_ids:
             seen_rule_ids.add(vector_id)
-            rule = _build_rule(vector_id, vector_name, severity, category, owasp)
+            rule = _build_rule(vector_id, vector_name, severity, category, owasp, atlas_ids(ar))
             if review:
                 rule["defaultConfiguration"]["level"] = _REVIEW_LEVEL
             rules.append(rule)
@@ -679,9 +680,11 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
         if level is not None and (not isinstance(level, str) or level not in CORROBORATION_RANK):
             msg = f"SARIF results[{i}] has an unknown corroboration {str(level)[:40]!r}"
             raise ValueError(msg)
+        atlas = _array(props.get("atlas", []), f"results[{i}].properties.atlas")
         at[i] = len(attacks)
         attacks.append(
             {
+                **({"atlas_mapping": [str(t) for t in atlas]} if atlas else {}),
                 "vector_id": row["ruleId"],
                 "vector_name": rule.get("name", row["ruleId"]),
                 "category": tags[0] if tags else "unknown",
@@ -746,6 +749,7 @@ def _build_rule(
     severity: str,
     category: str,
     owasp: list[str],
+    atlas: list[str],
 ) -> dict[str, Any]:
     """Create a SARIF ``reportingDescriptor`` (rule)."""
     help_text = f"Category: {category.replace('_', ' ').title()}"
@@ -754,6 +758,8 @@ def _build_rule(
             f"{o}: {OWASP_LLM_DESCRIPTIONS.get(OwaspLlmCategory(o), o)}" for o in owasp
         )
         help_text += f" | OWASP: {owasp_text}"
+    if atlas:
+        help_text += f" | ATLAS: {', '.join(atlas)}"
 
     rule: dict[str, Any] = {
         "id": vector_id,
@@ -809,6 +815,8 @@ def _build_result(
         sarif_result["properties"]["payload_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
     if budgets := ar.get("attacker_budgets"):
         sarif_result["properties"]["attacker_budgets"] = budgets
+    if atlas := atlas_ids(ar):  # same key as the audit SARIF
+        sarif_result["properties"]["atlas"] = atlas
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level

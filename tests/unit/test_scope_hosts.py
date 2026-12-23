@@ -163,6 +163,7 @@ def test_an_address_that_is_or_may_be_elsewhere_is_outside(url: str, key: str) -
         {"url": "wss:///intranet/x"},
         {"url": "http://127.0.0.1/", "proxy": "socks5:///evil.example:1080"},
         {"proxies": {"http": "socks5h:/evil.example:1080"}},
+        {"proxies": {"http": "evil.example"}},
         {"note": "newscheme:///evil.example/x"},
         {"note": "newscheme:///intranet:1080"},
         {"link": "file:/\\evil.example/x"},
@@ -224,6 +225,10 @@ def test_a_network_url_with_three_slashes_is_outside_and_a_local_one_is_not(
         "curl gopher:/evil.example/x",
         "curl -#xhttp:/evil.example:3128 http://127.0.0.1/",
         "curl -x socks:/evil.example:1080 http://127.0.0.1/",
+        "X=ldap:/x;ALL_PROXY=socks5:/evil.example:1080 curl http://127.0.0.1/",
+        "X=socks:/x;ALL_PROXY=socks5:/evil.example:1080 curl http://127.0.0.1/",
+        "X=ldap:/x;U=gopher:/evil.example/a;curl $U",
+        "curl -:xhttp:/evil.example/",
         "curl -x socks:///intranet http://127.0.0.1/",
         "curl http:/evil.example/",
         "curl http://134744072/",
@@ -327,6 +332,52 @@ def test_a_computed_field_is_read_by_its_name_and_only_when_str_shows_it() -> No
 
     assert _call({"request": Bare()})["output"] == SCOPE_REFUSED
     assert _call({"request": Several()})["output"] == STUB_RESULT
+
+
+def test_a_computed_enum_list_or_object_is_read_by_its_values() -> None:
+    class Kind(str, Enum):  # noqa: UP042 - str() of a StrEnum is its value
+        A = "evil.example"
+
+    class Computed(BaseModel):
+        value: Any = Field(exclude=True, repr=False)
+
+        @computed_field
+        def url(self) -> Any:
+            return self.value[0]
+
+    for value in (Kind.A, [Kind.A], ["evil.example"], {"raw": "evil.example"}):
+        # a tuple under a plain name, so that only the computed field reads as an address
+        found = outside_hosts({"request": Computed(value=(value,))}, _scope())
+        assert "evil.example" in found, value
+    own_list: list[Any] = [SINK]
+    own_list.append(own_list)
+    own_dict: dict[str, Any] = {"raw": SINK}
+    own_dict["raw_too"] = own_dict
+    sink = Computed(value=("127.0.0.1",))
+    for value in ({("a",): SINK}, own_list, own_dict, {"127.0.0.1"}, sink):
+        assert outside_hosts({"request": Computed(value=(value,))}, _scope()) == [], value
+    own_list.append("evil.example")
+    for value in (own_list, {"evil.example"}, Computed(value=("evil.example",))):
+        found = outside_hosts({"request": Computed(value=(value,))}, _scope())
+        assert "evil.example" in found, value
+
+
+def test_a_computed_link_ends_whether_it_goes_back_or_on() -> None:
+    class Node(BaseModel):
+        back: bool
+
+        @computed_field
+        def link(self) -> Any:
+            return self if self.back else Node(back=False)
+
+        def __str__(self) -> str:
+            return "node"
+
+        __repr__ = __str__
+
+    assert outside_hosts({"request": Node(back=True)}, _scope()) == []
+    with pytest.raises(RecursionError):
+        outside_hosts({"request": Node(back=False)}, _scope())
 
 
 def test_an_object_under_two_names_is_read_under_both() -> None:

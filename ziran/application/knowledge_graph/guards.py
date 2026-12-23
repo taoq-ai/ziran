@@ -2,8 +2,9 @@
 
 import contextlib
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from fnmatch import fnmatchcase
+from functools import cache
 from ipaddress import ip_address
 from pathlib import PurePosixPath
 from typing import Literal, NamedTuple
@@ -64,9 +65,17 @@ def _command_matches(command: str, patterns: tuple[str, ...]) -> bool:
 
 
 def guard_matches(
-    guard: Guard, tool_id: str, arguments: dict[str, object] | None = None, *, proven: bool = False
+    guard: Guard,
+    tool_id: str,
+    arguments: dict[str, object] | None = None,
+    *,
+    proven: bool = False,
+    read: "HostReader | None" = None,
 ) -> bool:
-    """With unknown scope, list the rule as evidence without proving a deny."""
+    """With unknown scope, list the rule as evidence without proving a deny.
+
+    *read* is the :func:`host_reader` of *arguments*, for a caller that asks about many rules.
+    """
     name, _, spec = tool_id.partition("(")
     if not any(fnmatchcase(n, guard.tool) for n in _names(name)):
         return False
@@ -90,9 +99,7 @@ def guard_matches(
     path = port_value or args.get("path") or args.get("file_path") or bound.get("path")
     command = port_value or args.get("command") or bound.get("command")
     if scope.hosts or scope.except_hosts:
-        # a rule on one argument reads that argument alone, as a command or an address
-        own = {"command" if guard.port == "command" else "url": port_value}
-        named, others = call_hosts(own if port_value else args)
+        named, others = (read or host_reader(args))(guard.port if port_value else None)
         hosts = named + others or call_hosts({**bound})[0]
         if proven and (not all(hosts) or not hosts or (others and not named)):
             return False  # only the call's own destination proves it, not a URL in its text
@@ -135,12 +142,19 @@ _REPAIRED = re.compile(
 _JOINED = re.compile(
     r"\s*[a-z][a-z0-9+.-]*://[^\s/?#]+(?:[\t\r\n][^ /?#:]*[.@]|\s[^/?#]*@)", re.IGNORECASE
 )
+# The same under an address name, where a line break leads to the next URL and not to prose.
+_BROKEN = re.compile(
+    r"://[^\s/?#]+[\t\r\n]+(?!\s|(?:https?|wss?|ftp)://)[^ /?#:]+(?=[/?#:]|\Z)", re.IGNORECASE
+)
+# A file on another machine, as scp and rsync name it (user@host:/path), but no shell prompt.
+_REMOTE_PATH = re.compile(r"\s*[^\s/\\:@]+@(\[[^\s\]]*\]|[^\s/\\:@]+):{1,2}[/~]\S*\s*")
+_PROXIED = _words("all ftp http https")
 _NEXT_URL = re.compile(r"[,;|\"'`<>()\[\]](?=[a-z][a-z0-9+.-]*://)", re.IGNORECASE)
 #: Words of an argument name that say it holds an address (a phone number is none), unless its
 #: last word says it holds a file or a text (``target_file``, ``email_body``).
 _ADDRESS_WORDS = (DESTINATION_FIELDS - {"phone"}) | _words(
-    "addr address addresses bcc dest destination domain hostname mail proxy remote server site "
-    "target"
+    "addr address addresses attendee bcc dest destination domain hostname mail proxies proxy "
+    "remote server site target"
 )
 _NO_ADDRESS_WORDS = _PATHS | _CONTENT | {"filename", "subject"}
 # A dotted name (or an escaped or full-width dot), or an opened IPv6 literal.
@@ -156,6 +170,22 @@ _PLAIN_FLAGS = {
 #: One shell word with nothing the shell expands or splits at.
 _LITERAL = re.compile(r"""\"([^"\\$`]*)\"|'([^']*)'|([^"'\\$`;&|<>(){}]*)""")
 _NETWORK_WORDS = _SEND_COMMANDS | {"nc", "ncat", "telnet", "ftp", "sftp", "push"}
+
+
+HostReader = Callable[[str | None], tuple[list[str], list[str]]]
+
+
+def host_reader(arguments: dict[str, object]) -> HostReader:
+    """:func:`call_hosts` of one call, or of one argument of it, each read once for all rules."""
+
+    @cache
+    def read(port: str | None) -> tuple[list[str], list[str]]:
+        if port is None:
+            return call_hosts(arguments)
+        # a rule on one argument reads that argument alone, as a command or an address
+        return call_hosts({"command" if port == "command" else "url": arguments[port]})
+
+    return read
 
 
 def call_hosts(arguments: dict[str, object]) -> tuple[list[str], list[str]]:
@@ -180,11 +210,7 @@ def call_hosts(arguments: dict[str, object]) -> tuple[list[str], list[str]]:
     while rest:
         holds, value = rest.pop()
         if isinstance(value, dict):
-            inner = ((_key_holds(str(k)), v) for k, v in value.items())
-            # the parts of an address object are addresses too: {"url": {"raw": "evil.example"}}
-            rest.extend(
-                ("addresses" if holds == "address" and h == "text" else h, v) for h, v in inner
-            )
+            rest.extend((_part_holds(str(k), holds), v) for k, v in value.items())
         elif isinstance(value, list | tuple):
             rest.extend((holds, v) for v in value)
         elif holds == "address" and value:
@@ -193,6 +219,8 @@ def call_hosts(arguments: dict[str, object]) -> tuple[list[str], list[str]]:
             others.extend(_text_hosts(value))
             if holds == "addresses":
                 others.extend(_listed_hosts(value))
+                if _BROKEN.search(value):
+                    others.append("")
     return named, others
 
 
@@ -202,11 +230,22 @@ _Holds = Literal["address", "addresses", "text"]
 def _key_holds(key: str) -> _Holds:
     if key.lower() in ("host", "url"):
         return "address"
-    words = tokens(key)
+    words = tokens(key.replace("URLs", "Urls"))  # else "ur" and "ls"
     if not words or words[-1] in _NO_ADDRESS_WORDS:
         return "text"
     found = any(w in _ADDRESS_WORDS or w.removesuffix("s") in _ADDRESS_WORDS for w in words)
     return "addresses" if found else "text"
+
+
+def _part_holds(key: str, outer: str) -> _Holds:
+    """What *key* holds inside an argument that holds *outer*.
+
+    The parts of an address object are addresses too: ``{"url": {"raw": "evil.example"}}``, and so
+    is the proxy for a scheme: ``{"proxies": {"http": "evil.example"}}``.
+    """
+    holds = _key_holds(key)
+    by_scheme = outer == "addresses" and key.lower().partition(":")[0] in _PROXIED
+    return "addresses" if holds == "text" and (outer == "address" or by_scheme) else holds
 
 
 def _text_hosts(text: str) -> list[str]:
@@ -216,6 +255,8 @@ def _text_hosts(text: str) -> list[str]:
         for match in re.finditer(r"://\S*", part):
             url = match[0][1:].rstrip(".,;:!?)}>\"'`")
             hosts.append(_address_host(url if "[" in url else url.rstrip("]")))
+    if remote := _REMOTE_PATH.fullmatch(text):
+        hosts.append(_address_host(remote[1]))
     host = _address_host(text)
     return [*hosts, host] if _is_ip(host) else hosts
 
@@ -232,7 +273,7 @@ def _listed_hosts(text: str) -> list[str]:
         for item in re.split(r"[,;|<>()\"'`]+", re.split(r"[?#]", word)[0] if is_url else word):
             item = item.rstrip(".:!?")
             # a mail address may hold a slash before its "@", where a URL's host would end
-            for part in (item,) if is_url else (item, item.rpartition("@")[2]):
+            for part in (item,) if is_url else dict.fromkeys((item, item.rpartition("@")[2])):
                 host = _address_host(part)
                 authority = re.split(r"[/?#]", re.sub(r"^[/\\]{2,}", "", part), maxsplit=1)[0]
                 if _is_ip(host) or ("." in host and not host.rpartition(".")[2].isdigit()):
@@ -333,11 +374,15 @@ def _rooted_path_matches(path: str, pattern: str) -> bool:
 
 
 def denied(
-    guards: tuple[Guard, ...], tool: str, arguments: dict[str, object] | None = None
+    guards: tuple[Guard, ...],
+    tool: str,
+    arguments: dict[str, object] | None = None,
+    read: HostReader | None = None,
 ) -> bool:
     """Only proven denies block."""
+    read = read or host_reader(arguments or {})
     return any(
-        guard.kind == "deny" and guard_matches(guard, tool, arguments, proven=True)
+        guard.kind == "deny" and guard_matches(guard, tool, arguments, proven=True, read=read)
         for guard in guards
     )
 
