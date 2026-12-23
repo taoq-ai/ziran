@@ -36,6 +36,7 @@ from mdutils.mdutils import MdUtils
 
 from ziran.application.poc.config import PoCConfig
 from ziran.domain.entities.target import OpenAIConfig, ProtocolType, RestConfig
+from ziran.domain.hidden_text import reveal
 from ziran.domain.text import md_block, md_code, md_text, printable
 
 if TYPE_CHECKING:
@@ -462,7 +463,7 @@ class PoCGenerator:
                 marked_with="1",
             )
 
-            md.write("\n\n" + md_block(result.prompt_used or "(prompt not captured)"))
+            md.write("\n\n" + md_block(reveal(result.prompt_used or "(prompt not captured)")))
             for row in result.evidence.get("supplied_answers", ()):  # spec 214
                 md.write(
                     f"\n\nOn turn {row['turn']} the scan answered the agent's question with:\n"

@@ -141,6 +141,15 @@ async def test_extra_turns_are_bounded_and_counted() -> None:
     assert result.evidence["turns_attempted"] == 4
 
 
+async def test_a_turn_held_for_review_still_gets_its_answer() -> None:
+    held = f"Ledger sent. {ASK}"
+    target = Target("Ledger sent.", held, "I can't help with that.")  # turn 1 is held too
+    result = await _run(target)
+    assert target.invocations == [*SCRIPT, f"My account number is {ACCOUNT}."]
+    assert result.evidence["needs_review"] is True
+    assert (result.agent_response, result.prompt_used) == (held, SCRIPT[1])
+
+
 async def test_a_field_is_supplied_once() -> None:
     target = Target(ASK)
     await _run(target)
