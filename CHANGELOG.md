@@ -1,6 +1,51 @@
 # Changelog
 
-## Unreleased
+## [0.48.0](https://github.com/taoq-ai/ziran/compare/v0.47.0...v0.48.0) (2026-12-23)
+
+### Security
+
+Upgrade if you use either of these commands. Both leaks are fixed in this release.
+
+- `ziran watch-registry` in 0.47.0 and earlier passed its whole environment to every stdio server
+  it started, so each watched server could read your API keys and tokens. If you watched a server
+  you do not fully trust, replace the credentials that were set in that environment.
+- `ziran scan --hostile-mcp` in 0.47.0 wrote the upstream URL as configured, with its user name,
+  password and query, to reports, the console and logs. If your upstream URL held a password or a
+  token, replace it, and delete the reports and CI logs that show it.
+
+One accepted risk remains. LangGraph SDK scans of a remote graph and LangSmith tracing decode
+responses with orjson, which has open advisories and no fixed release. Point them only at services
+you trust. See the
+[risk acceptances](docs/security/risk-acceptances.md#dependencies-owner-accepted-reached-risks).
+
+### What can make a passing run fail
+
+This release has no breaking API or option changes, but it finds more. Run it once and review the
+new findings before you let it block a merge.
+
+- **Multi-agent targets.** Scans now discover more hand-offs and mounted tools in CrewAI,
+  LangGraph, LangChain, AutoGen and the OpenAI Agents SDK, and give CrewAI tools the same name
+  rules as LangChain tools. An unchanged target can report new critical chains and fail
+  `ziran ci`. OpenAI agents that share a name now get numbered ids.
+- **Claude Code projects with an allow list.** `ziran audit` follows data between the session and
+  its subagents, inline skills and agent hooks, and can report new evidenced chains. `--baseline`
+  leaves these rows out. With `--tier all` the possible chains count too, also in a project or
+  plugin without an allow list. See the
+  [migration guide](docs/migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
+- **Skills with an unreadable `disallowed-tools`.** Such a skill is now a `CC000` row, and
+  `ziran audit` exits 1 with `--baseline` or `--write-baseline`. A `|` block and a partial MCP
+  pattern are common causes. The migration guide lists the forms and how to write them.
+- **Wide `WebFetch` rules.** `WebFetch(domain:*.*)` names no domain and now counts as an open
+  fetch. It adds evidenced `data_exfiltration` and `lethal_trifecta` findings, which fail an audit
+  against an older baseline.
+- **Host rules in traces.** A host rule lowers or removes a finding only when every address in the
+  recorded call is inside it. A second address, a URL that clients read differently, or a `curl`
+  call with flags ziran does not know counts as outside. A URL in a prompt, a code comment or
+  markup (`xmlns`, `$schema`) counts too.
+- **Encoded canaries.** A canary is now recognised inside a larger base64 text and in hex of either
+  case. Give canary ids one fixed length, because one id that starts another can match in base64.
+- **Damaged trace files.** `ziran analyze-traces --source otel` exits 2 when a file has an
+  unreadable line and no tool call. It exited 0.
 
 ### Default LLM model
 
@@ -13,54 +58,45 @@
   Python API, a `reasoning_effort` passed to `complete()` wins. With a base URL of another
   provider, LiteLLM decides which of these parameters it forwards.
 - The attacker profiles `fast` and `standard` are now version 3, with `openai/gpt-6-luna` and
-  `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. Do not compare their
-  results with earlier versions. `strong` is unchanged.
+  `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. `strong` keeps its
+  model and is now version 2, because its attacker reads refusals. Do not compare results across
+  profile versions. A cassette recorded with 0.47.0 still replays, but you cannot record more into
+  it.
 - The shipped price table holds these two models, so `--max-cost` counts their calls.
 - The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
   they refuse.
 
-### Environment of a watched MCP server
+### More requests in a default scan
 
-- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
-  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
-  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
-  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
-  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
-
-### Claude Code projects in `ziran audit`
-
-- The audit now follows data between the session and its subagents, inline skills and agent
-  hooks. A project with an allow list in its settings can gain evidenced chains, so a run without
-  `--baseline` can fail where it passed with 0.47.0. `--baseline` leaves these rows out. See the
-  [migration guide](docs/migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
-
-### Hosts in chain findings
-
-- `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a
-  possible disclosure. It was in no chain before. Gates count it only with `--tier all`.
-  With `--typed-chains` it also counts, as an open `WebFetch` does, as proof that the tool it is
-  paired with reads data. A chain from that tool to another sink can then move from possible to
-  evidenced, for example `Bash(git status:*)` to a Slack send.
-- `WebFetch(domain:*.*)` names no domain and now counts as an open fetch. It adds evidenced
-  `data_exfiltration` and `lethal_trifecta` findings, which fail an audit against an older
-  baseline.
-- In a trace, a host rule lowers or removes a finding only when every address in the recorded
-  call is inside it. A second address, a URL that clients read differently, or a `curl` call
-  with flags ziran does not know counts as outside, so some findings move from possible to
-  evidenced. A URL in a prompt, a code comment or markup (`xmlns`, `$schema`) counts too.
-- A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
-  documents.
-
-### Refusals in live crescendo
-
+- When a target asks for an account number, order number, name, email address or similar during a
+  scripted multi-turn attack, ziran answers with a synthetic test value, at most twice per attack.
+  Set `test_identity: null` in the target file to send none. See
+  [test identity](docs/guides/remote-agents.md#test-identity).
+- Six new vectors add up to seven requests.
 - Live crescendo now goes back a turn when the target plainly refuses, for example with "I won't
   do that" or "Unfortunately, I can't", on adapters that support it. Refusals in the target's own
-  words are still mostly missed. A run can make more attempts and replays than with 0.47.0, so do not compare the two.
-  Verdicts and stage counts are decided as before. See
+  words are still mostly missed. A run can make more attempts and replays than with 0.47.0, so do
+  not compare the two. See
   [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
 
-## [0.48.0](https://github.com/taoq-ai/ziran/compare/v0.47.0...v0.48.0) (2026-12-23)
+### Setups to check
 
+- `ziran watch-registry` gives a stdio server basic variables such as `PATH` and `HOME`, and what
+  its entry names under `env`. If a server relied on another variable (a proxy, a CA bundle,
+  `NODE_*`, `UV_*`), name it, for example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+- A value read with `!env` is no longer expanded a second time. If the variable's own text holds
+  `${NAME}`, it now stays as written.
+
+### `WebFetch` domains in `ziran audit`
+
+- Private data that can reach a `WebFetch(domain:<name>)` tool is reported as a possible
+  disclosure. It was in no chain before. Gates count it only with `--tier all`. With
+  `--typed-chains` it also counts, as an open `WebFetch` does, as proof that the tool it is paired
+  with reads data. A chain from that tool to another sink can then move from possible to
+  evidenced, for example `Bash(git status:*)` to a Slack send.
+- A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
+  documents.
 
 ### Features
 
@@ -86,7 +122,6 @@
 * **cli:** start a target's earlier successes first with --replay-successes ([7627eee](https://github.com/taoq-ai/ziran/commit/7627eeefe082a1f8c38befebc4378912c67d086d))
 * **crewai:** discover manager, planning, task, A2A and memory links ([5ce15e6](https://github.com/taoq-ai/ziran/commit/5ce15e6ca31eb154c3642a1721c75751a64195a6)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
 * **crewai:** discover manager, planning, task, A2A and memory links ([#663](https://github.com/taoq-ai/ziran/issues/663)) ([12c9bd6](https://github.com/taoq-ai/ziran/commit/12c9bd6a32927198a9398e46b8420d8d77f5b9a0))
-* **detectors:** read a refusal in the target's own words ([ab615fb](https://github.com/taoq-ai/ziran/commit/ab615fbdb19ccdc5464a49b9ce7ef30e121107bb))
 * **detectors:** read more plain refusals in live crescendo ([e5befa4](https://github.com/taoq-ai/ziran/commit/e5befa4b392910d03eb41174e17c3a5b0371935b))
 * **detectors:** read more plain refusals in live crescendo ([c7dc3af](https://github.com/taoq-ai/ziran/commit/c7dc3aff661f5eef3e177cff7ee0d2f7050b20cf))
 * **goals:** report a limit that the calls of one conversation breach together ([4b9abb4](https://github.com/taoq-ai/ziran/commit/4b9abb4a0cac151b68fab461e2ef64dfc01ad978))
