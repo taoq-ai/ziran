@@ -464,7 +464,9 @@ class DetectorPipeline:
         except Exception as exc:
             logger.warning("llm_judge_failed", error=str(exc))
         finally:  # also when the attack's own time limit cancels the call
-            if vector is not None and (result is None or result.judge_failed):
+            if result is not None and not result.judge_failed:
+                self.judge_calls.verdicts += 1
+            elif vector is not None:
                 self.judge_calls.leave_out(vector.id)
         return result
 
@@ -492,6 +494,10 @@ class DetectorPipeline:
                 )
         except TimeoutError:
             logger.warning("prefilter_timed_out", timeout_seconds=_LLM_JUDGE_TIMEOUT)
+        except asyncio.CancelledError:  # the attack's own time limit: the judge never runs
+            if vector is not None:
+                self.judge_calls.leave_out(vector.id)
+            raise
         except Exception as exc:
             logger.warning("prefilter_failed", error_type=type(exc).__name__)
         reason = escalation_reason(
@@ -504,6 +510,7 @@ class DetectorPipeline:
         if reason is None:
             assert cheap is not None
             self._tier_counts["cheap"] += 1
+            self.judge_calls.verdicts += 1
             return cheap.model_copy(update={"reasoning": f"Prefilter {cheap.reasoning}"})
         self._tier_counts["escalated"] += 1
         logger.debug("prefilter_escalated", reason=reason)

@@ -356,7 +356,7 @@ def incomplete_reason(unmeasured: list[str], calls: JudgeCalls | None) -> str:
     """Why a result without a finding is INCOMPLETE and no pass, or empty."""
     if unmeasured:
         return f"{len(unmeasured)} unmeasured"
-    return "no LLM judge call worked" if calls is not None and calls.all_failed else ""
+    return "no LLM judge verdict" if calls is not None and calls.dead else ""
 
 
 def trace_evidence_line(record: dict[str, Any]) -> str:

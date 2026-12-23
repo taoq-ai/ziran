@@ -127,7 +127,7 @@ Important rules:
 )
 
 
-def _error_name(exc: BaseException) -> str:
+def error_name(exc: BaseException) -> str:
     """The provider's error as type and status. Its text can hold a key, a URL with credentials
     or the target's reply, so no part of it is kept."""
     while isinstance(exc, LLMError) and exc.__cause__ is not None:  # ziran's own wrappers
@@ -229,7 +229,7 @@ class LLMJudgeDetector:
             raise
         except Exception as exc:
             logger.warning("llm_judge_failed", error=str(exc))
-            name = _error_name(exc)
+            name = error_name(exc)
             if not answered:
                 timed_out = "timeout" in name.lower()  # the provider client's own limit
                 self._fail("timeouts" if timed_out else "errors", name)

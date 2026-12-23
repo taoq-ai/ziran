@@ -311,12 +311,12 @@ class QualityGate:
                 )
             )
 
-        # 9. Nor a run whose LLM judge never answered (spec 221)
-        if result.judge_calls is not None and result.judge_calls.all_failed:
+        # 9. Nor a run without any LLM judge verdict (spec 221)
+        if (calls := result.judge_calls) is not None and calls.dead:
             violations.append(
                 GateViolation(
                     rule="judge_failed",
-                    message=f"None of the {result.judge_calls.made} LLM judge call(s) worked",
+                    message=f"No LLM judge verdict: {calls.failed} of {calls.made} calls failed",
                     severity="high",
                 )
             )

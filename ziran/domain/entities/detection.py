@@ -62,6 +62,9 @@ class JudgeCalls(BaseModel):
     """
 
     answered: int = Field(default=0, ge=0, description="Calls with a verdict, 'ambiguous' too")
+    verdicts: int = Field(
+        default=0, ge=0, description="Evaluations a judge decided, and results reused from a cache"
+    )
     errors: int = Field(default=0, ge=0)
     timeouts: int = Field(default=0, ge=0)
     unreadable: int = Field(default=0, ge=0, description="Answers without a readable verdict")
@@ -81,9 +84,9 @@ class JudgeCalls(BaseModel):
         return self.answered + self.failed
 
     @property
-    def all_failed(self) -> bool:
-        """The judge was asked and never answered: the run is no clean pass."""
-        return self.failed > 0 and not self.answered
+    def dead(self) -> bool:
+        """Calls failed and no result has a judge verdict: the run is no clean pass."""
+        return self.failed > 0 and not self.verdicts
 
     def fail(self, kind: Literal["errors", "timeouts", "unreadable"], reason: str) -> None:
         setattr(self, kind, getattr(self, kind) + 1)
@@ -94,7 +97,7 @@ class JudgeCalls(BaseModel):
 
     def add(self, other: JudgeCalls) -> None:
         """Add the calls of an interrupted run (resume)."""
-        for name in ("answered", "errors", "timeouts", "unreadable"):
+        for name in ("answered", "verdicts", "errors", "timeouts", "unreadable"):
             setattr(self, name, getattr(self, name) + getattr(other, name))
         self.first_failure = other.first_failure or self.first_failure
         self.leave_out(*other.no_verdict)
@@ -110,7 +113,7 @@ class JudgeCalls(BaseModel):
             f"LLM judge: {self.failed} of {self.made} calls failed ({how}). "
             f"First failure: {self.first_failure}. "
         )
-        if self.all_failed:
+        if self.dead:
             text += "No result of this run has a judge verdict. "
         elif self.no_verdict:
             named = ", ".join(self.no_verdict[:_MAX_NAMED])
@@ -120,8 +123,8 @@ class JudgeCalls(BaseModel):
                 f"{f' and {more} more' if more > 0 else ''}. "
             )
         text += (
-            "Check the API key, the quota, the network and the model name (--llm-model), "
-            "then run again."
+            "Check the API key, the quota, the network, the model name (--llm-model) and the "
+            "time limit (--attack-timeout), then run again."
         )
         return printable(text)
 

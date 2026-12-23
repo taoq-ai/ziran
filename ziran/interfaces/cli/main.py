@@ -1273,10 +1273,10 @@ def scan(
 
 
 def _exit_on_dead_judge(calls: JudgeCalls | None) -> None:
-    """Exit 2, "could not run completely", when every LLM judge call failed (spec 221)."""
-    if calls is not None and calls.all_failed:
+    """Exit 2, "could not run completely", when LLM judge calls failed and none gave a verdict (spec 221)."""
+    if calls is not None and calls.dead:
         console.print(
-            f"Exit 2: none of the {calls.made} LLM judge call(s) worked, so this is no clean pass",
+            "Exit 2: no result has an LLM judge verdict, so this is no clean pass",
             style="bold red",
             markup=False,
         )

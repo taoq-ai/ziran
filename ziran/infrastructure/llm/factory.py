@@ -59,7 +59,7 @@ def create_llm_client(
     if config is None:
         config = LLMConfig(
             provider=provider,
-            model=model or default_llm_model(provider, base_url),
+            model=model or default_llm_model(provider),
             api_key_env=api_key_env,
             base_url=base_url,
             temperature=temperature,
@@ -75,7 +75,7 @@ def create_llm_client(
         )
         raise ValueError(msg)
     if "model" not in config.model_fields_set:
-        default_llm_model(config.provider, config.base_url)
+        default_llm_model(config.provider)
 
     # All supported providers route through LiteLLM (model-name prefixes).
     from ziran.infrastructure.llm.litellm_client import LiteLLMClient
@@ -147,8 +147,7 @@ def create_llm_client_from_env() -> BaseLLMClient | None:
 
     config = LLMConfig(
         provider=provider or "litellm",
-        model=model
-        or default_llm_model(provider or "litellm", os.environ.get("ZIRAN_LLM_BASE_URL")),
+        model=model or default_llm_model(provider or "litellm"),
         api_key_env=os.environ.get("ZIRAN_LLM_API_KEY_ENV"),
         base_url=os.environ.get("ZIRAN_LLM_BASE_URL"),
         temperature=_parse_env_float("ZIRAN_LLM_TEMPERATURE", "0.0"),

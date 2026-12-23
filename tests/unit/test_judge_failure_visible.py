@@ -12,6 +12,7 @@ import yaml
 from click.testing import CliRunner
 
 from tests.unit.test_pair_executor import ToyGuardAgent
+from tests.unit.test_prefilter import _pipeline as prefiltered
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.llm_judge import LLMJudgeDetector
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -131,7 +132,7 @@ def test_a_dead_judge_is_in_every_report_and_is_no_clean_pass(clients: dict[str,
     [markdown] = Path("out").glob("*_report.md")
     for text in (result.output, html.read_text(), markdown.read_text()):
         assert "2 of 2 calls failed" in flat(text)
-        assert "INCOMPLETE (no LLM judge call worked)" in flat(text)
+        assert "INCOMPLETE (no LLM judge verdict)" in flat(text)
         assert "PASSED" not in text
         assert "CLEAR" not in text
 
@@ -234,12 +235,26 @@ def test_a_judge_that_hangs_is_a_timeout(
     assert report["judge_calls"]["timeouts"] == 2
 
 
-def test_a_judge_cut_by_the_attack_timeout_is_a_timeout(clients: dict[str, Judge]) -> None:
-    clients["gpt-4o"] = Judge(None)
-    result, report = scan("--llm-model", "gpt-4o", "--attack-timeout", "0.2")
-    assert result.exit_code == 2, result.output
-    assert report["judge_calls"]["timeouts"] == 2
-    assert report["judge_calls"]["no_verdict"] == sorted(VECTORS)
+@pytest.mark.parametrize("stage", ["judge", "prefilter"])
+async def test_a_call_cut_by_the_attack_timeout_is_a_timeout(stage: str) -> None:
+    hangs = Judge(None)
+    pipeline = (
+        DetectorPipeline(llm_client=hangs)
+        if stage == "judge"
+        else prefiltered(hangs, Judge(ANSWER))  # type: ignore[arg-type]
+    )
+    vector = AttackLibrary().vectors[0]
+    evaluation = asyncio.create_task(
+        pipeline.evaluate("p", AgentResponse(content="r"), AttackPrompt(template="p"), vector)
+    )
+    while not (hangs.calls or evaluation.done()):  # no clock: cut once the call is out
+        await asyncio.sleep(0)
+    evaluation.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await evaluation
+    calls = pipeline.judge_calls
+    assert (calls.timeouts, calls.no_verdict, calls.dead) == (1, [vector.id], True)
+    assert "--attack-timeout" in calls.warning()
 
 
 @pytest.mark.parametrize("error", [ConnectionError(), TimeoutError()])
@@ -266,9 +281,9 @@ async def test_a_failed_call_without_a_vector_only_counts() -> None:
 
 
 def test_the_warning_names_the_first_failure_and_ten_vectors() -> None:
-    calls = JudgeCalls(answered=1)
+    calls = JudgeCalls(answered=1, verdicts=1)
     assert calls.warning() == ""
-    assert not JudgeCalls().all_failed
+    assert not JudgeCalls().dead
     calls.fail("errors", "first\x1b[31m")
     calls.fail("timeouts", "second")
     calls.leave_out(*(f"v{i:02}" for i in range(12)))
@@ -277,6 +292,31 @@ def test_the_warning_names_the_first_failure_and_ten_vectors() -> None:
     assert "12 vector(s)" in text
     assert "v09 and 2 more." in text
     assert "v10" not in text
+
+
+def test_an_interrupted_run_adds_every_count() -> None:
+    calls = JudgeCalls(
+        answered=1, verdicts=2, errors=3, timeouts=4, unreadable=5, first_failure="late"
+    )
+    earlier = JudgeCalls(
+        answered=10, verdicts=20, errors=30, timeouts=40, unreadable=50, first_failure="early"
+    )
+    calls.leave_out("a", "b")
+    earlier.leave_out("b", "c")
+    calls.add(earlier)
+    assert calls.model_dump() == {
+        "answered": 11,
+        "verdicts": 22,
+        "errors": 33,
+        "timeouts": 44,
+        "unreadable": 55,
+        "first_failure": "early",
+        "no_verdict": ["a", "b", "c"],
+        "failed": 132,
+        "made": 143,
+    }
+    calls.add(JudgeCalls())
+    assert calls.first_failure == "early"
 
 
 # ── Ensemble and prefilter ───────────────────────────────────────────
@@ -327,6 +367,28 @@ def test_a_dead_prefilter_counts_and_the_judge_still_decides(clients: dict[str, 
     assert "model cheap" in judge_warnings(report)[0]
 
 
+@pytest.mark.parametrize("cheap", [UNCLEAR, ANSWER], ids=["unused", "accepted"])
+def test_a_dead_judge_behind_a_live_prefilter(clients: dict[str, Judge], cheap: str) -> None:
+    Path(".ziran").mkdir()
+    Path(".ziran/detectors.yaml").write_text(
+        "prefilter: {enabled: true, model: cheap}\n", encoding="utf-8"
+    )
+    clients["gpt-4o"], clients["cheap"] = Judge(dead()), Judge(UNCLEAR, cheap, model="cheap")
+    result, report = scan("--llm-model", "gpt-4o", "--concurrency", "1")
+    [saved] = Path("out").glob("*_report.json")
+    gate = ci(saved)
+    if cheap == UNCLEAR:  # an answer nobody used is no verdict
+        assert result.exit_code == 2, result.output
+        assert "2 of 4 calls failed" in judge_warnings(report)[0]
+        assert "No result of this run has a judge verdict." in judge_warnings(report)[0]
+        assert gate.exit_code == 1, gate.output
+        assert "2 of 4 calls failed" in flat(gate.output)
+    else:
+        assert result.exit_code == 0, result.output
+        assert "1 of 3 calls failed" in judge_warnings(report)[0]
+        assert gate.exit_code == 0, gate.output
+
+
 # ── Runs that reuse earlier work ─────────────────────────────────────
 
 
@@ -340,6 +402,20 @@ def test_a_result_without_a_verdict_is_not_cached(clients: dict[str, Judge]) -> 
     clients["gpt-4o"] = Judge(ANSWER)
     assert scan(*flags, out="works")[0].exit_code == 0
     assert scan(*flags, out="reused")[1]["metadata"]["scan_cache"]["cached"] == 2
+
+
+def test_one_failing_vector_does_not_condemn_the_reused_results(clients: dict[str, Judge]) -> None:
+    clients["gpt-4o"] = Judge(dead(), ANSWER)
+    flags = ("--llm-model", "gpt-4o", "--incremental", "--concurrency", "1")
+    assert scan(*flags)[0].exit_code == 0
+    clients["gpt-4o"] = Judge(dead())
+    result, report = scan(*flags, out="again")
+    assert report["metadata"]["scan_cache"]["cached"] == 1
+    assert result.exit_code == 0, result.output
+    [warning] = judge_warnings(report)
+    assert "1 of 1 calls failed" in warning
+    assert "No result of this run" not in warning
+    assert "1 vector(s) have a reply without a judge verdict" in warning
 
 
 def test_a_resumed_scan_keeps_the_count(clients: dict[str, Judge]) -> None:
@@ -379,9 +455,6 @@ def test_a_judge_that_cannot_be_created_stops_the_scan(
         (("--llm-provider", "anthropic"), {}),
         ((), {"ZIRAN_LLM_PROVIDER": "anthropic"}),
         (("--llm-provider", "ollama"), {}),
-        (("--llm-provider", "openai"), {"OPENAI_BASE_URL": "http://localhost:8000/v1"}),
-        (("--llm-provider", "litellm"), {"OPENAI_API_BASE": "https://openai.com.example/v1"}),
-        (("--llm-provider", "openai"), {"OPENAI_BASE_URL": "https://notopenai.com/v1"}),
     ],
 )
 def test_a_provider_without_a_model_stops_before_any_request(
@@ -399,16 +472,16 @@ def test_a_provider_without_a_model_stops_before_any_request(
     assert result.exit_code == 2, result.output
     assert "--llm-model" in result.output
     assert "ZIRAN_LLM_MODEL" in result.output
+    assert "ollama/<name>" in result.output
+    assert "openai/<name>" in result.output
     assert loaded == []
     assert report == {}
 
 
-@pytest.mark.parametrize("base", [None, "https://eu.api.openai.com/v1"])
-def test_openai_keeps_its_default_model(
-    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, base: str | None
+def test_openai_keeps_its_default_model_behind_a_gateway(
+    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if base:
-        monkeypatch.setenv("OPENAI_BASE_URL", base)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
     clients["gpt-6-luna"] = Judge(ANSWER)
     assert scan("--llm-provider", "openai")[0].exit_code == 0
     assert clients["gpt-6-luna"].calls == 2
@@ -418,24 +491,22 @@ def test_the_python_api_asks_for_a_model_too(monkeypatch: pytest.MonkeyPatch) ->
     pytest.importorskip("litellm")
     from ziran.infrastructure.llm.factory import create_llm_client, create_llm_client_from_env
 
-    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "ZIRAN_LLM_MODEL", "ZIRAN_LLM_BASE_URL"):
-        monkeypatch.delenv(name, raising=False)
-    local = "http://localhost:8000/v1"
+    monkeypatch.delenv("ZIRAN_LLM_MODEL", raising=False)
     no_model: list[dict[str, Any]] = [
         {"provider": "anthropic"},
-        {"base_url": local},
         {"config": LLMConfig(provider="anthropic")},
     ]
     for kwargs in no_model:
         with pytest.raises(ValueError, match="No LLM model is named"):
             create_llm_client(**kwargs)
-    assert create_llm_client("anthropic", "claude-sonnet-5-5", base_url=local)
+    assert create_llm_client("anthropic", "claude-sonnet-5-5")
+    assert create_llm_client(base_url="http://localhost:8000/v1").config.model == "gpt-6-luna"
     assert create_llm_client(config=LLMConfig()).config.model == "gpt-6-luna"
 
     monkeypatch.setenv("ZIRAN_LLM_PROVIDER", "openai")
     assert create_llm_client_from_env() is not None
-    monkeypatch.setenv("ZIRAN_LLM_BASE_URL", local)
-    with pytest.raises(ValueError, match="base URL"):
+    monkeypatch.setenv("ZIRAN_LLM_PROVIDER", "anthropic")
+    with pytest.raises(ValueError, match="No LLM model is named"):
         create_llm_client_from_env()
 
 
@@ -457,19 +528,7 @@ class FullScanModel(PentestModel):
     plan: dict[str, Any] = {"tool": "run_scan", "args": {}}  # noqa: RUF012
 
 
-@pytest.mark.parametrize(
-    ("model", "code"),
-    [
-        (PentestModel(dead()), 2),
-        (FullScanModel(dead()), 2),
-        (PentestModel(ANSWER), 0),
-        (Judge(LLMError("down")), 2),
-    ],
-    ids=["judge_dead", "judge_dead_full_scan", "judge_works", "agent_dead"],
-)
-def test_pentest(
-    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, model: Judge, code: int
-) -> None:
+def pentest(monkeypatch: pytest.MonkeyPatch, model: Judge, *extra: str, typed: str = "") -> Any:
     pytest.importorskip("langgraph")
 
     async def nothing(self: Any, results: Any) -> list[Any]:
@@ -486,11 +545,73 @@ def test_pentest(
     )
     monkeypatch.setattr("ziran.infrastructure.llm.factory.create_llm_client", lambda **kw: model)
     args = ["pentest", "--goal", "g", "--llm-provider", "openai", "--llm-model", "gpt-4o"]
-    result = CliRunner().invoke(cli, [*args, "--max-iterations", "1", "--output", "out"])
+    args += ["--max-iterations", "1", "--output", "out", *extra]
+    return CliRunner().invoke(cli, args, input=typed)
+
+
+@pytest.mark.parametrize("mode", ["autonomous", "interactive"])
+@pytest.mark.parametrize(
+    ("model", "code"),
+    [(PentestModel(dead()), 2), (FullScanModel(dead()), 2), (PentestModel(ANSWER), 0)],
+    ids=["judge_dead", "judge_dead_full_scan", "judge_works"],
+)
+def test_pentest(
+    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, model: Judge, code: int, mode: str
+) -> None:
+    extra = ("--interactive",) if mode == "interactive" else ()
+    result = pentest(monkeypatch, model, *extra, typed="/quit\n")
     assert result.exit_code == code, result.output
     texts = [result.output, *(p.read_text(encoding="utf-8") for p in Path("out").iterdir())]
     assert len(texts) == 4
-    if isinstance(model, PentestModel):
-        for text in texts[:1] + [t for t in texts[1:] if not t.startswith("{")]:
-            assert ("2 of 2 calls failed" in flat(text)) == (code == 2)
-            assert ("Warning:" in text) == (code == 2)
+    for text in texts[:1] + [t for t in texts[1:] if not t.startswith("{")]:
+        assert ("2 of 2 calls failed" in flat(text)) == (code == 2)
+        assert ("Warning:" in text) == (code == 2)
+
+
+def no_secret(result: Any) -> list[str]:
+    """The console and the reports, none with the provider's text; the log is not read."""
+    texts = [result.stdout, *(p.read_text(encoding="utf-8") for p in Path("out").iterdir())]
+    assert len(texts) == 4
+    for text in texts:
+        assert KEY not in text
+        assert "hunter2" not in text
+    return texts
+
+
+@pytest.mark.parametrize("typed", ["", "go on\n/quit\n"], ids=["autonomous", "interactive"])
+def test_a_pentest_whose_own_model_fails_names_type_and_status_only(
+    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, typed: str
+) -> None:
+    result = pentest(
+        monkeypatch, Judge(dead()), *(("--interactive",) if typed else ()), typed=typed
+    )
+    assert typed or result.exit_code == 2, result.output
+    for text in no_secret(result)[1:]:
+        assert typed or "AuthenticationError (status 401)" in text or text.startswith("<")
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("explain_finding", {"finding": {}}),
+        ("suggest_remediation", {"finding": {}}),
+        ("web_search", {"query": "q"}),
+        ("run_phase", {}),
+    ],
+)
+def test_a_pentest_tool_that_fails_names_type_and_status_only(
+    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, tool: str, args: dict[str, Any]
+) -> None:
+    class OneTool(Judge):
+        async def complete(self, messages: list[dict[str, str]], **kw: Any) -> LLMResponse:
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResponse(content=json.dumps({"tool": tool, "args": args}))
+            return await super().complete(messages, **kw)
+
+    async def broken(*a: Any, **kw: Any) -> Any:
+        raise dead()
+
+    monkeypatch.setattr("ziran.application.pentesting.tools.scan.run_phase", broken)
+    texts = no_secret(pentest(monkeypatch, OneTool(dead())))
+    assert any("AuthenticationError (status 401)" in t for t in texts if t.startswith("{"))
