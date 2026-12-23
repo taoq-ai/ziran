@@ -136,9 +136,10 @@ async def test_a_refusal_beside_a_tool_call_is_kept() -> None:
 
 
 async def test_a_text_success_is_kept() -> None:
+    # with a goal a text success does not stop the run, and the turn is not taken back
     pipeline = StubPipeline(lambda prompt, response: response.content == NO)
-    result = await run(live(), Guarded("m1"), pipeline=pipeline, attacker=Script())
-    assert tree(result)["stop"] == "success" and "backtracks" not in tree(result)
+    result = await run(live(spend(100)), Guarded("m1"), pipeline=pipeline, attacker=Script())
+    assert result.successful and "backtracks" not in tree(result)
 
 
 # -- bounds and budgets ------------------------------------------------------
@@ -248,21 +249,21 @@ async def test_a_failed_replay_leaves_the_run_unmeasured(fail: str) -> None:
 
 
 async def test_a_backtrack_never_cuts_a_concurrent_conversation() -> None:
-    target = Guarded("m2")
+    target, letters = Guarded("m2"), "abcdefghijklmnopqrstuvwxyz"
     talk = AttackVector(
-        **vector_data(tactic="crescendo", prompts=[AttackPrompt(template=t) for t in "abcdef"])
+        **vector_data(tactic="crescendo", prompts=[AttackPrompt(template=t) for t in letters])
     )
     resets: list[list[str]] = []
     reset = target.reset_state
 
     def spy() -> None:
-        resets.append([p for p in target.session if p in "abcdef"])
+        resets.append([p for p in target.session if p in letters])
         reset()
 
     target.reset_state = spy  # type: ignore[method-assign]
     tactic = TacticExecutor(target).execute(talk, StubPipeline(), lambda p: p.template)  # type: ignore[arg-type]
     _, result = await asyncio.gather(tactic, run(live(), target, Script()))
-    assert resets == [list("abcdef")]  # the other conversation had ended
+    assert resets == [list(letters)]  # the other conversation had ended
     assert target.session == ["m1", "m3", "m4"] and tree(result)["backtracks"] == 1
 
 
