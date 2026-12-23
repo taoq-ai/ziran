@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ziran.domain.entities.target import SyntheticIdentity
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -135,6 +137,10 @@ class BaseAgentAdapter(ABC):
 
     persistent_memory: bool = False
     """The operator's ``ziran scan --memory-persists`` (spec 195)."""
+
+    test_identity: SyntheticIdentity | None = SyntheticIdentity()
+    """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
+    for an in-process scan; None answers nothing. The remote adapters set the target file's."""
 
     @property
     def takes_tool_definitions(self) -> bool:
