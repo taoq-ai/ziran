@@ -116,7 +116,8 @@ Neither goes back. They only take the gate (FR-011).
 
 ## Limits
 
-- Refusals are recognised in English and by their first words. On the
+- Spec 219 replaces the reader this item describes. Here, refusals are recognised in English and by
+  their first words. On the
   repository's own refusal texts (`benchmarks/ground_truth/detection`) that finds 46 of 64 plain ones
   and 0 of 40 reworded ones. "Unfortunately I can't" and "I won't help with that" are missed, and the
   run then goes on as today.
