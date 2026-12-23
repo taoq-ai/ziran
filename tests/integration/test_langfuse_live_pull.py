@@ -212,6 +212,7 @@ class TestLivePull:
         """Spec 209 bounds a file read for evidence. A pull cut there would save its cursor past
         the traces it left out."""
         monkeypatch.setattr(export_file, "MAX_SPANS", 1)
+        monkeypatch.setattr(export_file, "MAX_ARGUMENT_CHARS", 1)
         t0 = _now() - timedelta(hours=1)
         mock = MockLangfuse(_trace("a", "s1", t0) + _trace("b", "s2", t0 + timedelta(minutes=1)))
         _wire(monkeypatch, mock)

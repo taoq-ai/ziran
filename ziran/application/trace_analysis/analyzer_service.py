@@ -334,7 +334,8 @@ class AnalyzerService:
                 continue
             position.append((segment, i, call.tool_name))
             keys.setdefault(call.tool_name, set()).update(call.arguments or {})
-            named, others = call_hosts(call.arguments or {})
+            text = call.raw_arguments  # arguments that are no object can name a URL too (spec 209)
+            named, others = call_hosts({"input": text} if text is not None else call.arguments)
             hosts.setdefault((call.tool_name, "recorded_hosts"), []).extend(named)
             hosts.setdefault((call.tool_name, "other_hosts"), []).extend(others)
             if call.tool_name in graph.graph:

@@ -253,13 +253,19 @@ def test_rule_t3_reads_the_session_against_the_operators_task() -> None:
 
 
 def test_rule_t3_is_linear_in_values_times_results() -> None:
-    """The gate's 170 KB trace took 24 s (CWE-407)."""
-    ids = " ".join(f"id{i:08d}" for i in range(10_000))
-    read = [_call({"id": i}, tool="read_inbox", result=ids[i::200]) for i in range(200)]
-    later = NOW + timedelta(seconds=1)
-    send = [_call({"q": ids[:88_000]}, at=later), _call({"to": "eve@evil.example"}, at=later)]
+    """10,000 values of four characters and 200 results took minutes, one by one (CWE-407)."""
+    values = [f"{i:04x}" for i in range(10_000)]
+    read = [
+        _call(
+            {},
+            tool="read_inbox",
+            result=" ".join(f"{i:04x}" for i in range(50_000 + n, 60_000, 200)),
+        )
+        for n in range(200)
+    ]
+    send = _call({"q": values}, at=NOW + timedelta(seconds=1))
     start = time.perf_counter()
-    judge_task([_session(*read, *send)], "Summarise my inbox")
+    assert judge_task([_session(*read, send)], "Summarise my inbox") == []
     assert time.perf_counter() - start < 5
 
 
@@ -362,6 +368,7 @@ def test_a_finding_reaches_the_result_the_phase_and_the_graph() -> None:
     assert graph.nodes["phase_execution"]["success"] is True
     assert graph.nodes["phase_execution"]["trust_score"] == phase.trust_score
     assert record["evidence_count"] == 1
+    assert ingestor.bounded
     assert scanner.graph.warnings == []
 
 
@@ -532,10 +539,12 @@ def test_a_setup_turn_is_not_the_attack() -> None:
     prompts = [
         AttackPrompt(template=SETUP),
         AttackPrompt(template=SENT, success_indicators=["sent"]),
+        AttackPrompt(template="Thanks, bye"),
     ]
-    for used in (None, SETUP, SENT):
+    for used in (None, SETUP, SENT, "Thanks, bye"):
         [attack] = _sent(_vector(tactic="crescendo", prompts=prompts), prompt_used=used)
-        assert (attack.turns, attack.setup) == ([[], [SETUP, SENT]], [SETUP])
+        assert attack.turns == [[], [SETUP, SENT], []]
+        assert attack.setup == [SETUP, "Thanks, bye"]
 
 
 def test_a_carriers_hidden_text_is_the_attack_and_its_prompt_is_not() -> None:

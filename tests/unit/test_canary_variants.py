@@ -200,14 +200,18 @@ def test_looking_up_many_canaries_at_once_agrees_with_one_by_one() -> None:
     rng = random.Random(209)
     for _ in range(300):
         values = ["".join(rng.choices("aAß-1", k=rng.randint(0, 9))) for _ in range(150)]
-        values = list({v.casefold(): v for v in values if v}.values())
+        values = [v for v in values if v]
         texts = []
         for _ in range(rng.randint(0, 5)):
             forms = [v for value in rng.choices(values, k=3) for v in (value, *encodings(value))]
             texts.append(" ".join(rng.choices([*forms, "aA", "a\nb", "ß"], k=6)))
         found = canaries_in(texts, values)
-        assert found == {
-            i: held
-            for i, text in enumerate(texts)
-            if (held := [j for j, v in enumerate(values) if contains_canary(text, v)])
-        }
+        assert all(rows == sorted(rows) for rows in found.values())
+        for i, text in enumerate(texts):
+            held = {v.casefold() for v in values if contains_canary(text, v)}
+            assert {values[j].casefold() for j in found.get(i, [])} == held
+
+
+def test_each_spelling_of_a_canary_has_its_own_encodings() -> None:
+    encoded = b64encode(TOKEN.encode()).decode()
+    assert canaries_in([encoded, TOKEN.lower()], [TOKEN.lower(), TOKEN]) == {0: [1], 1: [0]}
