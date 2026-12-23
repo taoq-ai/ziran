@@ -220,7 +220,10 @@ class TrialRunner:
         if result is None:
             result = await self._execute(attack, kw, shared)
             if cache is not None:
-                await cache.record(attack, self.capabilities, result, **kw)
+                if self.budget and attack.id in self.budget.ledger.judge_calls.no_verdict:
+                    cache.stats.executed += 1  # a reuse would hide that no judge answered
+                else:
+                    await cache.record(attack, self.capabilities, result, **kw)
         else:
             with attempt_scope() as attempt:
                 attempt.replayed = True

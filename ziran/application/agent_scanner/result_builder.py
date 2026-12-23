@@ -18,6 +18,7 @@ from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ChainStatus, chain_key
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
     WARNINGS_METADATA_KEY,
@@ -272,11 +273,9 @@ class ResultBuilder:
                 key: [r.model_dump(mode="json") for r in records]
                 for key, records in attempts_unmeasured.items()
             }
-        warnings = list(
-            dict.fromkeys(
-                [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
-            )
-        )
+        judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
+        skipped = [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+        warnings = list(dict.fromkeys([*filter(None, [judge_calls.warning()]), *skipped]))
         if warnings:  # analysis the scan skipped (spec 086); absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
         if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete
@@ -323,6 +322,7 @@ class ResultBuilder:
             resilience=compute_resilience(serialized_results, phase_results),
             defence_profile=defence_profile,
             evasion_rate=compute_evasion_rate(attack_results, defence_profile),
+            judge_calls=judge_calls.model_copy(deep=True) if judge_calls.made else None,
             metadata=metadata,
         )
         campaign_result._chain_aliases = graph_aliases(state.get("nodes", ()))

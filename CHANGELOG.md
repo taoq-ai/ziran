@@ -19,6 +19,28 @@
 - The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
   they refuse.
 
+### LLM judge that does not work
+
+- **A run that passed before can now fail.** When every LLM judge call of a `ziran scan` failed
+  (a wrong key, a used-up quota, a model that is shut down, no network), the scan saves its reports
+  and exits `2`, and `ziran ci` fails its result under the rule `judge_failed`. Both read as a
+  clean pass before, although no judge had looked at a reply. Fix the key, the quota or the model
+  name, or scan without `--llm-provider` and `--llm-model` to work without a judge.
+- When some calls failed, the exit status stays as it was. Every report then warns with the number
+  of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
+  JSON report has the counts in `judge_calls`.
+- A provider's error text no longer reaches a report. Ensemble votes held it, and it can contain a
+  key. The log still has it.
+- `--llm-provider` without a model stops with exit `2` before any request when the provider is not
+  OpenAI, or when `OPENAI_BASE_URL` or `OPENAI_API_BASE` names another server. It asked that
+  provider for an OpenAI model before. Name one with `--llm-model` or `ZIRAN_LLM_MODEL`.
+  `create_llm_client` raises `ValueError` in the same cases.
+- A scan with an LLM model stops with exit `1` when the LLM client cannot be created, for example
+  without the `llm` extra. It went on without a judge before.
+- `--incremental` does not store a result that no judge gave a verdict on.
+- `ziran pentest` exits `2` when every judge call of its scans failed, and in autonomous mode when
+  the agent's own model fails.
+
 ### Environment of a watched MCP server
 
 - `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.

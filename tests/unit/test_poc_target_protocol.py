@@ -471,10 +471,11 @@ def test_scan_hands_the_detected_protocol_to_the_pocs(tmp_path: Path) -> None:
     with (
         patch("ziran.interfaces.cli.main.load_remote_adapter", return_value=(adapter, config)),
         patch("ziran.interfaces.cli.main.AgentScanner"),
-        patch("ziran.interfaces.cli.main.asyncio"),
+        patch("ziran.interfaces.cli.main.asyncio") as loop,
         patch("ziran.interfaces.cli.main._display_results"),
         patch("ziran.interfaces.cli.main._save_results") as save,
     ):
+        loop.run.return_value.judge_calls = None
         run = CliRunner().invoke(
             cli, ["scan", "--target", str(target_file), "--output", str(tmp_path / "out")]
         )

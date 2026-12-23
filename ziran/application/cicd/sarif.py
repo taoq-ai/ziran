@@ -283,6 +283,7 @@ def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, An
         "phase_vulnerabilities": _phase_vulnerabilities(result),
         "metadata": {k: result.metadata[k] for k in keys if k in result.metadata},
         "goals": _run_goals(result, listed),  # spec 130; an older SARIF has no such key
+        **({"judge_calls": calls.model_dump()} if (calls := result.judge_calls) else {}),
     }
 
 
@@ -709,6 +710,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
     return CampaignResult.model_validate(
         {
             "calibration": run_props.get("calibration"),
+            "judge_calls": gate_inputs.get("judge_calls"),
             "campaign_id": gate_inputs.get("campaign_id", "sarif"),
             "target_agent": gate_inputs["target_agent"],
             "phases_executed": [

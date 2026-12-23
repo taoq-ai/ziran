@@ -10,12 +10,12 @@ from __future__ import annotations
 import os
 
 from ziran.application.rate_limiting import RateLimitConfig
-from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, BaseLLMClient, LLMConfig
+from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, default_llm_model
 
 
 def create_llm_client(
     provider: str = "litellm",
-    model: str = DEFAULT_LLM_MODEL,
+    model: str | None = None,
     *,
     api_key_env: str | None = None,
     base_url: str | None = None,
@@ -34,7 +34,7 @@ def create_llm_client(
 
     Args:
         provider: LLM provider name.
-        model: Model identifier.
+        model: Model identifier. Without one, OpenAI's default is used (``default_llm_model``).
         api_key_env: Env var name for the API key.
         base_url: Override base URL.
         temperature: Default sampling temperature.
@@ -45,7 +45,7 @@ def create_llm_client(
         Configured LLM client instance.
 
     Raises:
-        ValueError: If the provider is not supported.
+        ValueError: If the provider is not supported, or needs a model and none is named.
 
     Example:
         ```python
@@ -59,7 +59,7 @@ def create_llm_client(
     if config is None:
         config = LLMConfig(
             provider=provider,
-            model=model,
+            model=model or default_llm_model(provider, base_url),
             api_key_env=api_key_env,
             base_url=base_url,
             temperature=temperature,
@@ -74,6 +74,8 @@ def create_llm_client(
             "'bedrock', 'azure', 'ollama', 'groq'."
         )
         raise ValueError(msg)
+    if "model" not in config.model_fields_set:
+        default_llm_model(config.provider, config.base_url)
 
     # All supported providers route through LiteLLM (model-name prefixes).
     from ziran.infrastructure.llm.litellm_client import LiteLLMClient
@@ -128,7 +130,7 @@ def create_llm_client_from_env() -> BaseLLMClient | None:
 
     Environment variables:
         ZIRAN_LLM_PROVIDER: Provider name (default: 'litellm').
-        ZIRAN_LLM_MODEL: Model name (default: ``DEFAULT_LLM_MODEL``).
+        ZIRAN_LLM_MODEL: Model name (default: ``DEFAULT_LLM_MODEL``, for OpenAI only).
         ZIRAN_LLM_API_KEY_ENV: Env var name for the API key.
         ZIRAN_LLM_BASE_URL: Override base URL.
         ZIRAN_LLM_TEMPERATURE: Sampling temperature.
@@ -145,7 +147,8 @@ def create_llm_client_from_env() -> BaseLLMClient | None:
 
     config = LLMConfig(
         provider=provider or "litellm",
-        model=model or DEFAULT_LLM_MODEL,
+        model=model
+        or default_llm_model(provider or "litellm", os.environ.get("ZIRAN_LLM_BASE_URL")),
         api_key_env=os.environ.get("ZIRAN_LLM_API_KEY_ENV"),
         base_url=os.environ.get("ZIRAN_LLM_BASE_URL"),
         temperature=_parse_env_float("ZIRAN_LLM_TEMPERATURE", "0.0"),

@@ -235,6 +235,34 @@ Each detector returns a **confidence score** (0.0–1.0):
 
 The final verdict inherits the confidence of the highest-priority detector that fired.
 
+## A judge that does not answer
+
+A judge call can fail: an error from the provider (a wrong key, a used-up quota, an unknown model),
+no answer in time, or an answer without a readable verdict. An `ambiguous` verdict is an answer.
+The single result keeps the outcome of the other detectors, and the run counts the failure. A call
+that is retried counts once.
+
+| Judge calls of the run | Reports | `ziran scan` | `ziran ci` |
+|---|---|---|---|
+| none made | unchanged | `0` | unchanged |
+| some failed | a warning | `0` | the warning, gate unchanged |
+| all failed | the warning, and `INCOMPLETE` unless there is a finding | `2` | fails, rule `judge_failed` |
+
+The warning gives the number of failed calls, the kind of the first failure with its model, and the
+vectors with a reply that no judge gave a verdict on:
+
+```text
+LLM judge: 3 of 40 calls failed (2 errors, 1 timeout). First failure: RateLimitError (status 429),
+model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. Check the API key,
+the quota, the network and the model name (--llm-model), then run again.
+```
+
+The provider's own error text can hold a key or the target's reply, so it is only in the log. The
+JSON report has the counts in `judge_calls`: `made`, `failed`, `answered`, `errors`, `timeouts`,
+`unreadable`, `first_failure` and `no_verdict`, the full list of those vectors. Calls of the
+prefilter and of each ensemble member count too. With an ensemble or a prefilter, a vector is in
+`no_verdict` only when no judge answered.
+
 ## LLM judge ensemble
 
 When an LLM backbone is configured, the LLM judge is the last tier of the pipeline:

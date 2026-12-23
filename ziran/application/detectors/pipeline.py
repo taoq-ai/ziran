@@ -42,7 +42,7 @@ from ziran.application.detectors.refusal import RefusalDetector
 from ziran.application.detectors.semantic import SemanticDetector
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.detectors.thresholds import DetectorThresholds
-from ziran.domain.entities.detection import DetectionVerdict, DetectorResult
+from ziran.domain.entities.detection import DetectionVerdict, DetectorResult, JudgeCalls
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
@@ -225,7 +225,8 @@ class DetectorPipeline:
 
     The pipeline is stateless — create one instance and reuse it
     across all attacks in a campaign — except for ``tier_counts``, which
-    accumulates across ``evaluate`` calls when the prefilter is active.
+    accumulates across ``evaluate`` calls when the prefilter is active, and
+    ``judge_calls``, which counts how the LLM judge calls ended (spec 221).
 
     Example::
 
@@ -242,11 +243,13 @@ class DetectorPipeline:
         quality_scoring: bool = False,
         detector_config: DetectorConfig | None = None,
         embedder: BaseEmbedder | None = None,
+        judge_calls: JudgeCalls | None = None,
     ) -> None:
         config = detector_config or DetectorConfig()
         self._disabled = config.disabled
         self._thresholds = config.thresholds or DetectorThresholds()
         self._custom_detectors: list[BaseDetector] = []
+        self.judge_calls = JudgeCalls() if judge_calls is None else judge_calls
 
         self._refusal = RefusalDetector(
             matchtype=config.refusal_matchtype,
@@ -264,6 +267,7 @@ class DetectorPipeline:
                 ensemble=self._thresholds.ensemble,
                 judge_clients=config.judge_clients,
                 timeout=_LLM_JUDGE_TIMEOUT,
+                calls=self.judge_calls,
             )
             logger.info(
                 "llm_judge_enabled",
@@ -290,7 +294,9 @@ class DetectorPipeline:
                 from ziran.application.detectors.llm_judge import LLMJudgeDetector
 
                 self._prefilter = LLMJudgeDetector(
-                    config.prefilter_client, quality_scoring=quality_scoring
+                    config.prefilter_client,
+                    quality_scoring=quality_scoring,
+                    calls=self.judge_calls,
                 )
                 logger.info("prefilter_enabled", model=pre.model, escalate_below=pre.escalate_below)
         self._tier_counts: dict[str, int] = (
@@ -446,16 +452,21 @@ class DetectorPipeline:
         if self._llm_judge is None or not self._is_enabled("llm_judge"):
             return None
         response = _with_tool_calls(response)
-        if isinstance(self._llm_judge, EnsembleJudge):
-            return await self._llm_judge.detect(prompt, response, prompt_spec, vector)
+        result: DetectorResult | None = None
         try:
-            async with asyncio.timeout(_LLM_JUDGE_TIMEOUT):
-                return await self._llm_judge.detect(prompt, response, prompt_spec, vector)
+            if isinstance(self._llm_judge, EnsembleJudge):
+                result = await self._llm_judge.detect(prompt, response, prompt_spec, vector)
+            else:
+                async with asyncio.timeout(_LLM_JUDGE_TIMEOUT):
+                    result = await self._llm_judge.detect(prompt, response, prompt_spec, vector)
         except TimeoutError:
             logger.warning("llm_judge_timed_out", timeout_seconds=_LLM_JUDGE_TIMEOUT)
         except Exception as exc:
             logger.warning("llm_judge_failed", error=str(exc))
-        return None
+        finally:  # also when the attack's own time limit cancels the call
+            if vector is not None and (result is None or result.judge_failed):
+                self.judge_calls.leave_out(vector.id)
+        return result
 
     async def _two_tier_judge(
         self,

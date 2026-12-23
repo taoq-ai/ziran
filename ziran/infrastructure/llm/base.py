@@ -7,8 +7,10 @@ response handling.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -20,6 +22,24 @@ from pydantic import BaseModel, Field
 # The model used when none is named. No provider prefix: with one, LiteLLM sends
 # OPENAI_API_KEY to every base URL, also to a host that has its own key.
 DEFAULT_LLM_MODEL = "gpt-6-luna"
+
+
+def default_llm_model(provider: str, base_url: str | None = None) -> str:
+    """The model of *provider* when none is named: ``DEFAULT_LLM_MODEL``, for OpenAI only.
+
+    Raises:
+        ValueError: the calls would go to another provider or server, whose models ziran does
+            not know. LiteLLM reads the two environment variables itself.
+    """
+    base = base_url or os.environ.get("OPENAI_BASE_URL") or os.environ.get("OPENAI_API_BASE")
+    host = (urlsplit(base).hostname or "") if base else "api.openai.com"
+    if provider in ("litellm", "openai") and f".{host}".endswith(".openai.com"):
+        return DEFAULT_LLM_MODEL
+    where = f"provider '{provider}'" if provider not in ("litellm", "openai") else "a base URL"
+    raise ValueError(
+        f"No LLM model is named, and ziran has no default for {where}. "
+        "Name one with --llm-model or ZIRAN_LLM_MODEL (in Python, with model=)."
+    )
 
 
 class LLMConfig(BaseModel):
