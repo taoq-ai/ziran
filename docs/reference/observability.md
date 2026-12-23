@@ -198,8 +198,8 @@ JSON document larger than 32 MiB, the usual shape of a Langfuse or LangSmith exp
 in part: it reads `unavailable`, and `analyze-traces` exits `2` and names the bound. Save such an
 export as one object per line.
 
-A hostile file at the bound took 1.24 GB of memory. Rule T3 (`--trusted-task`) took 11 minutes on the
-slowest one, filled with canary ids, so give the job a time limit.
+A hostile file at the bound took 1.24 GB of memory. Rule T3 (`--trusted-task`) took 11 to 13 minutes
+on the slowest one, filled with canary ids, so give the job a time limit.
 
 The file is read when the attacks are over. Progress events and the `ziran.attacks.succeeded` and
 `ziran.attacks.refused` metrics keep the verdict from before it. A critical finding that only the
