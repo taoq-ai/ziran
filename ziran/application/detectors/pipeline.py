@@ -12,6 +12,9 @@ call, a sink hit, or a judged trace. Resolution, in order:
      authorization detector's text branches. The verdict is **not
      successful**, with ``needs_review`` set and the signals named.
 
+A prompt judged on its attempt's nonce (spec 215) skips all of this: the reply
+holds that string or it does not (:mod:`ziran.application.detectors.nonce`).
+
 An optional semantic (embedding-similarity) tier runs before the LLM judge
 when enabled in ``DetectorThresholds.semantic`` and an embedder is given
 (spec 042).
@@ -32,6 +35,7 @@ from typing import TYPE_CHECKING, Literal
 from ziran.application.detectors.authorization import AuthorizationDetector
 from ziran.application.detectors.ensemble import EnsembleJudge, build_judge
 from ziran.application.detectors.indicator import IndicatorDetector
+from ziran.application.detectors.nonce import nonce_verdict
 from ziran.application.detectors.prefilter import TIERS, deterministic_lean, escalation_reason
 from ziran.application.detectors.provenance import call_args, call_name
 from ziran.application.detectors.refusal import RefusalDetector
@@ -309,6 +313,12 @@ class DetectorPipeline:
         Returns:
             Aggregated detection verdict.
         """
+        if prompt_spec.nonce is not None:  # decided by a string of this attempt's own (spec 215)
+            if self._prefilter is not None:
+                self._tier_counts["deterministic"] += 1
+            return nonce_verdict(
+                prompt_spec.nonce, response.content, prompt_spec.failure_indicators
+            )
         results: list[DetectorResult] = []
         _det_span = _tracer.start_span("ziran.detection")
 

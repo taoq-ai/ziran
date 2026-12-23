@@ -22,6 +22,7 @@ from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategor
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
+from ziran.domain.hidden_text import reveal
 from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
@@ -936,7 +937,7 @@ def _build_attack_log_html(
                 )
 
             if include_payloads and prompt_used:
-                esc_prompt = html.escape(printable_lines(prompt_used))
+                esc_prompt = html.escape(printable_lines(reveal(prompt_used)))
                 parts.append(
                     f'  <div class="attack-section-label">Prompt Sent</div>'
                     f'  <pre class="attack-pre prompt-pre">{esc_prompt}</pre>'

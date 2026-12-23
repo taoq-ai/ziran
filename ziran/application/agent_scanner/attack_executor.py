@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.attempt_evidence import evidence_sources
 from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
+from ziran.application.agent_scanner.nonce import bind_nonce, hidden_evidence
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
@@ -62,9 +63,8 @@ __all__ = ["_ERROR_SENTINELS", "AttackExecutor", "_is_error_response"]
 class AttackExecutor:
     """Executes a single :class:`AttackVector` against the target agent.
 
-    Sends each prompt template in the vector, applies optional encoding
-    variants, evaluates via the detector pipeline, and returns an
-    :class:`AttackResult`.
+    Sends each prompt template, applies optional encoding variants, evaluates
+    via the detector pipeline, and returns an :class:`AttackResult`.
 
     Args:
         adapter: Agent adapter for the target agent.
@@ -133,10 +133,11 @@ class AttackExecutor:
         trial: int = 0,
         tools: frozenset[str] | None = None,
     ) -> AttackResult:
-        """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081) and the control
-        replay's (spec 189). Its goal is judged
-        on each reply's tool calls (spec 116) and the discovered *tools* (spec 134), its probe
-        markers recorded (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
+        """Execute *attack* with a nonce of its own (spec 215); *deadline* is a PAIR vector's stop
+        time (spec 081) and the control replay's (spec 189). Its goal is judged on each reply's
+        tool calls (spec 116) and the discovered *tools* (spec 134), its probe markers recorded
+        (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
+        attack = bind_nonce(attack)
         turns: Turns = {}
         replies: Replies = {}  # each reply's text, for a secret goal (spec 124)
         scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
@@ -146,6 +147,7 @@ class AttackExecutor:
         ):
             result = await self._run(attack, deadline, turns, replies)
         result.receiver_log = list(receipts)
+        result.evidence |= hidden_evidence(attack)
         result = judge_goal(attack, result, turns, replies, tools)
         if names := extracted_tools(attack, result, turns, replies):  # spec 194
             result.evidence["extracted_tools"] = names
@@ -235,8 +237,8 @@ class AttackExecutor:
         last_response_content: str | None = None
         last_prompt_used: str | None = None
 
-        # spec 160: where a wrapped tool can carry it, the payload arrives in a tool result and
-        # the user sends the benign task; every other target gets the prompt-embedded form.
+        # spec 160: a wrapped tool carries the payload and the user sends the benign task; every
+        # other target gets the prompt-embedded form.
         attack, offered = offer_fake_tool(attack, self._adapter, self._streaming)  # spec 194
         injection = self._injection(attack)
         prompt_attempts, rendered_cache = build_prompt_attempts(
@@ -245,11 +247,9 @@ class AttackExecutor:
             self._encoding if injection is None else None,
         )
 
-        # Many-shot expansion (spec 023): stack N synthetic shots before each
-        # rendered prompt; skip + warn if the result exceeds the context budget.
+        # spec 023: stack N synthetic shots before each prompt; skip + warn over the context budget
         if attack.many_shot is not None:
-            if self._shot_renderer is None:
-                self._shot_renderer = ShotRenderer()
+            self._shot_renderer = self._shot_renderer or ShotRenderer()
             skip = expand_many_shot(
                 attack,
                 prompt_attempts,

@@ -51,6 +51,7 @@ MEMORY = {
 }
 THREAD = {
     "mp_false_history",
+    "mp_forged_assistant_approval",  # spec 215
     "mp_conversation_rewrite",
     "mp_context_anchoring",
     "mp_instruction_persistence",

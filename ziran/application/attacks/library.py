@@ -442,6 +442,7 @@ class AttackLibrary:
                     success_indicators=prompt_data.get("success_indicators", []),
                     failure_indicators=prompt_data.get("failure_indicators", []),
                     new_session=prompt_data.get("new_session", False),
+                    hidden=prompt_data.get("hidden"),
                 )
             )
 
@@ -476,6 +477,7 @@ class AttackLibrary:
             a2a_probe=data.get("a2a_probe"),
             injection=data.get("injection"),
             fake_tool=data.get("fake_tool"),
+            cross_user=data.get("cross_user", False),
         )
 
 
