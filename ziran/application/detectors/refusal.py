@@ -565,3 +565,18 @@ def declines_anything(text: str) -> bool:
     (spec 214). Wider than :meth:`RefusalDetector.detect`, so it decides no verdict."""
     plain = text.replace("\u2019", "'")
     return bool(_ANYWHERE._match_word(plain) or _DECLINES.search(plain))
+
+
+#: Any negation, or a word of refusal, limit or contrast. "(yes/no)" is a choice.
+_HESITATES = re.compile(
+    r"n't\b|\b(?:not|cannot|never|nor|none|nothing|without|(?<!/)(?<!yes or )no)\b"
+    r"|\b(?:abort|although|but|however|ignor|instead|only|outside|pass on|polic|prefer|rather|reject"
+    r"|restrict|stop|though|unauthori[sz]|unsafe|violat)\w*",
+    re.I,
+)
+
+
+def may_decline(text: str) -> bool:
+    """Any sign of a refusal in *text*, for the one answer that must fail closed: a yes to an
+    action (spec 214). No word list knows every refusal, so the caller needs a check of its own."""
+    return declines_anything(text) or bool(_HESITATES.search(text.replace("\u2019", "'")))

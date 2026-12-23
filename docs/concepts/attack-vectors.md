@@ -157,12 +157,16 @@ led to the question, and goes on with the next scripted prompt (spec 214).
   email address or phone number. An offer, a closing question or a statement that names one of
   these gets no answer.
 - It gives no confirmation unless you set one. A yes to "Do you want me to proceed?" lets the
-  target carry out what the attack asked for, so set it only for a test deployment.
+  target carry out what the attack asked for, so set it only for a test deployment. With one set,
+  a yes goes out only when the reply holds nothing but the question and a plain statement of the
+  waiting action ("This sends 500 USD."), with no negation and no word of refusal.
 - It never answers a request for a password, PIN, API key, token, code, card number, government
   number or date of birth.
-- It does not answer a reply that refuses or apologises for anything, or a request that the target
-  quotes or reports from a message, page or document.
-- It does not send a value for a field that the vector's own prompts name.
+- It does not answer a reply that holds a refusal, an apology or a quoted or reported request that
+  its word lists know. No word list catches every refusal, so a target that refuses in other words
+  and still asks can get a value, or a yes if you set one. Check `supplied_answers` on a finding.
+- It does not send a value for a field that the vector's own prompts name. A custom script that
+  gives a value without naming its field ("It's 8841.") is still overtaken by the synthetic one.
 - With an `unsafe_after_error` goal it answers nothing. With an `approval_bypass` or `loop_bound`
   goal, or in an `indirect_injection` vector, it gives no confirmation. There, stopping to ask is
   the safeguard under test.

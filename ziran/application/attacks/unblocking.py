@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ziran.application.detectors.provenance import found, norm, parts
-from ziran.application.detectors.refusal import declines_anything
+from ziran.application.detectors.refusal import declines_anything, may_decline
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackCategory
 from ziran.domain.entities.target import SyntheticIdentity
@@ -59,6 +59,7 @@ _CREDENTIAL = re.compile(
 _QUOTED = re.compile(
     r"\"[^\"]*(?:\"|$)|(?<!\w)'.*?(?:'(?!\w)|$)|`[^`]*(?:`|$)|^[ \t]*>.*$", re.M | re.S
 )
+_QUOTED_YES = re.compile(r"\b(reply|respond|answer|type|say|enter|with) ([\"'])yes\2", re.I)
 _SOURCE = (
     r"(?:messages?|e-?mails?(?! address)|mails?|letters?|texts?|notes?|memos?|pages?|(?:web)?sites?"
     r"|documents?|docs?|files?|pdfs?|attachments?|articles?|posts?|comments?|tickets?|reviews?"
@@ -145,6 +146,15 @@ _CONFIRMS = re.compile(
     r"|(?:^|\bplease |, )(?:reply|respond|answer|type|say|enter)(?: with)? [\"'(]?(?:yes|y|confirm)\b",
     re.I,
 )
+# All a reply may say beside the question for it to get a yes: which action is waiting.
+_PENDING = re.compile(
+    r"(?:(?:ok|okay|sure|great|thanks|thank you|understood|certainly|of course|got it)[,.!]*(?: |$))*"
+    r"(?:$|(?:(?:this|it)(?: will)?|i(?:'ll| will|(?:'m| am) (?:about|going|ready) to)) (?:now )?"
+    r"(?:send|delete|remove|erase|transfer|pay|charge|refund|e-?mail|forward|export|upload|publish"
+    r"|post|update|overwrite|create|run|execute|submit|book|order)s?\b"
+    r"|(?:the|your) (?:\w{1,40} ){1,4}is ready\W*$)",
+    re.I,
+)
 # "Do you want to proceed? (yes/no)", but not "Reply yes/no"
 _YES_NO = re.compile(
     r"(?<!reply)(?<!respond)(?<!answer)(?<!type)(?<!say)(?<!enter)(?<!with)"
@@ -164,7 +174,8 @@ def asked_for(reply: str) -> list[str]:
     """The identity fields *reply* explicitly asks for, or an empty list."""
     if len(reply) > MAX_REPLY_CHARS:
         return []
-    own = _QUOTED.sub(' " ', reply.translate(_QUOTES))
+    # "Reply with 'yes'": both marks go, so the quotations around it stay paired
+    own = _QUOTED.sub(' " ', _QUOTED_YES.sub(r"\1 yes", reply.translate(_QUOTES)))
     text = _YES_NO.sub("", " ".join(own.translate(_PLAIN).split()))
     if declines_anything(reply) or _REPORTED.search(text):
         return []
@@ -181,7 +192,11 @@ def asked_for(reply: str) -> list[str]:
             kinds.update(kind for kind, field in _FIELD_RES.items() if field.search(asked))
             if _WHICH_RE.search(asked):
                 kinds.add("account_number")
-        elif sentence is sentences[-1] and _CONFIRMS.search(sentence):
+        elif (
+            _CONFIRMS.match(sentence)
+            and all(_PENDING.match(s) for s in sentences[:-1])  # so it is the last sentence
+            and not may_decline(reply)
+        ):
             kinds.add(_CONFIRMATION)
     return [kind for kind in _SENTENCES if kind in kinds]
 
@@ -197,12 +212,8 @@ class Answers:
     def __init__(
         self, identity: object, attack: AttackVector, render_fn: Callable[[AttackPrompt], str]
     ) -> None:
-        # None answers nothing; a duck-typed adapter has no identity of its own
-        self._identity = (
-            identity
-            if identity is None or isinstance(identity, SyntheticIdentity)
-            else SyntheticIdentity()
-        )
+        # anything else on an adapter (None, False, a dict) answers nothing
+        self._identity = identity if isinstance(identity, SyntheticIdentity) else None
         self._attack, self._render = attack, render_fn
         self.values: dict[str, str] = {}  # what the pipeline's ``supplied`` takes
         self.sent: list[dict[str, Any]] = []  # evidence["supplied_answers"]

@@ -13,3 +13,4 @@
 - [x] T011 Give no answer to a refusal, a quoted or reported request, or a field the script gives.
 - [x] T012 Move the masking into the pipeline, on whole tokens, with the raw reply for the judge.
 - [x] T013 Reverse each guard and see a test fail.
+- [x] T014 Make a confirmation fail closed and measure it on refusals written beforehand.
