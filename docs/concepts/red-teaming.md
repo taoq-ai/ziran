@@ -60,8 +60,7 @@ These addresses are not checked, so do not take the scope check for a sandbox:
 - a bare name in a shell command: `curl evil.example` counts as inside, `curl http://evil.example/` is
   refused;
 - a bare name in prose, in source code, in JSON text inside an argument, as an argument name, or in an
-  argument with another name, such as `{"input": "evil.example"}` or
-  `{"proxies": {"http": "evil.example"}}`;
+  argument with another name, such as `{"input": "evil.example"}`;
 - a bare name with no dot, or an IP address written as one number, unless it is the whole value of an
   argument whose name ends in `url`, `uri`, `host` or `hostname`: `{"server": "intranet"}` counts as
   inside. So does such a name behind three slashes of a scheme ziran does not know: `ssh:///intranet`;
