@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
+import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.logging import RichHandler
@@ -105,3 +108,77 @@ class TestGetLogger:
         get_logger("ziran.scanner").info("evt")
         record = json.loads(capsys.readouterr().err.strip().splitlines()[-1])
         assert record["logger"] == "ziran.scanner"
+
+
+_ESC = "\x1b[31m\x9b\u202e\ud800"
+_FORGED = f"x\n2026-12-23T00:00:00Z [error    ] forged{_ESC}"
+
+
+class TestTextFormatEscapes:
+    """Text format escapes control characters in what a log event carries (CWE-150)."""
+
+    def _log(self, monkeypatch: pytest.MonkeyPatch, log_format: Any, case: str) -> str:
+        root, err = logging.getLogger(), io.StringIO()
+        monkeypatch.setattr(root, "handlers", [])
+        monkeypatch.setattr(sys, "stderr", err)
+        monkeypatch.setenv("COLUMNS", "1000")  # Rich wraps a long line
+        setup_logging(level="INFO", log_format=log_format)
+        self._emit(case)
+        return err.getvalue()
+
+    @staticmethod
+    def _emit(case: str) -> None:
+        log, plain = get_logger("t"), logging.getLogger("third.party")
+        try:
+            raise ValueError(_FORGED)
+        except ValueError as exc:
+            if case == "value":
+                log.error("evt", value=_FORGED)
+            elif case == "bare-value":
+                log.error("evt", value=_ESC + "forged")
+            elif case == "object":
+                log.error("evt", value=exc)
+            elif case == "key":
+                log.error("evt", **{_FORGED: 1})
+            elif case == "event":
+                log.error(_FORGED)
+            elif case == "traceback":
+                log.exception("evt")
+            elif case == "stdlib":
+                plain.error("got %s", _FORGED)
+            else:
+                plain.exception("got %s", _FORGED)
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "value",
+            "bare-value",
+            "object",
+            "key",
+            "event",
+            "traceback",
+            "stdlib",
+            "stdlib-traceback",
+        ],
+    )
+    def test_no_live_control_and_no_forged_line(
+        self, monkeypatch: pytest.MonkeyPatch, case: str
+    ) -> None:
+        text = self._log(monkeypatch, "text", case)
+        assert "forged" in text
+        assert r"\x1b[31m\x9b\u202e\ud800" in text
+        assert not [c for c in text if c != "\n" and not c.isprintable()]
+        lines = [line for line in text.split("\n") if line.strip()]
+        if case.endswith("traceback"):
+            assert any("Traceback (most recent call last)" in line for line in lines)
+            assert any('File "' in line and line.startswith("    ") for line in lines)
+            assert len(lines) > 4
+            assert all(line.startswith("    ") for line in lines[1:])  # none looks like an event
+        else:
+            assert len(lines) == 1
+
+    @pytest.mark.parametrize("case", ["event", "traceback"])
+    def test_json_format_keeps_the_text(self, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+        (line,) = self._log(monkeypatch, "json", case).splitlines()
+        assert _FORGED in json.loads(line)["event" if case == "event" else "exception"]

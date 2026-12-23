@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Text from a target that no file or terminal can take
+
+- A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`
+  session or a `ziran watch-registry` run, or drops a result under `--incremental`.
+- Text-format logs escape control characters, print each event on one line and indent tracebacks.
+
 ### Default LLM model
 
 - With `--llm-provider` and no `--llm-model`, ziran now uses `gpt-6-luna`. It used
