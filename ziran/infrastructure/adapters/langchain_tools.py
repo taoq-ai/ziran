@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from glob import escape
 from inspect import getattr_static
 from types import FunctionType, GetSetDescriptorType, MemberDescriptorType, MethodType
@@ -68,7 +69,10 @@ def stored(obj: Any, name: str, default: Any = None) -> Any:
             return fields[name]
     slot = getattr_static(type(obj), name, None)
     if isinstance(slot, MemberDescriptorType):
-        return slot.__get__(obj, type(obj))
+        try:
+            return slot.__get__(obj, type(obj))
+        except AttributeError:  # a declared slot that was never set
+            return default
     # A class can state plain data, such as a tool's requires_confirmation.
     return slot if type(slot) in (str, bool) else default
 
@@ -76,6 +80,13 @@ def stored(obj: Any, name: str, default: Any = None) -> Any:
 def tool_name(tool: Any) -> str:
     """A LangChain tool stores its name. Only a hand-written one can compute it."""
     return str(stored(tool, "name") or tool.name)
+
+
+def _runs_in(fn: Any, module: str) -> bool:
+    """Whether *fn* is a function of the loaded *module*. ``functools.wraps`` copies
+    ``__module__``, so only the globals tell."""
+    loaded = sys.modules.get(module)
+    return type(fn) is FunctionType and loaded is not None and fn.__globals__ is vars(loaded)
 
 
 def _runs_code(schema: type[BaseModel]) -> bool:
@@ -86,7 +97,12 @@ def _runs_code(schema: type[BaseModel]) -> bool:
 
     def foreign(fn: Any) -> bool:
         fn = fn.__func__ if isinstance(fn, MethodType) else fn
-        return not (isinstance(fn, FunctionType) and fn.__module__.startswith("pydantic."))
+        return not (
+            type(fn) is FunctionType
+            and type(fn.__module__) is str
+            and fn.__module__.startswith("pydantic.")
+            and _runs_in(fn, fn.__module__)
+        )
 
     pending = [getattr_static(schema, "__pydantic_core_schema__", None)]
     if type(pending[0]) is not dict:
@@ -129,8 +145,8 @@ def _schema(tool: Any) -> Any:
     if (
         isinstance(schema, type)
         and issubclass(schema, BaseModel)
-        and isinstance(render := getattr_static(schema, "model_json_schema"), classmethod)
-        and render.__func__.__module__ in _RENDERERS
+        and type(render := getattr_static(schema, "model_json_schema")) is classmethod
+        and any(_runs_in(render.__func__, module) for module in _RENDERERS)
         and not _runs_code(schema)
     ):
         return schema
@@ -186,9 +202,10 @@ def tool_record(tool: Any, capability: AgentCapability) -> ToolRecord:
     schema, state = schema_state(_schema(tool))
     if state == "declared" and schema.get("type") == "object" and not schema.get("properties"):
         state = "closed_empty"
-    return ToolRecord.from_capability(capability, "adapter", "host").model_copy(
-        update={"output_route": route, "input_state": None if state == "declared" else state}
-    )
+    record = ToolRecord.from_capability(capability, "adapter", "host")
+    if state != "declared" and record.input_state is None:
+        record.input_state = state
+    return record.model_copy(update={"output_route": route})
 
 
 def _port(name: str, field: FieldInfo) -> str:

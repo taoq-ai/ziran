@@ -92,7 +92,8 @@ class CampaignCheckpoint(BaseModel):
     """Serialisable snapshot of an in-progress campaign."""
 
     campaign_id: str
-    completed_phases: list[dict[str, Any]] = Field(
+    # The inner dict lets graph_state nest as deep here as in the report (REPORT_NESTING).
+    completed_phases: list[dict[str, dict[str, Any] | Any]] = Field(
         default_factory=list,
         description="Serialised PhaseResult dicts for completed phases",
     )

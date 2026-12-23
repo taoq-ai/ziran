@@ -6,9 +6,23 @@ fixture without the flag is checked too.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
+import pathlib
+import re
+from collections import OrderedDict, deque
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from enum import Enum, IntEnum, StrEnum
+from ipaddress import ip_address, ip_network
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import pytest
+from pydantic import AnyUrl, BaseModel, SecretStr
+from pydantic_core import MultiHostUrl, Url
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -18,6 +32,10 @@ from ziran.domain.entities.claude_code import ClaudeCodeAgent
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.schema_projection import project_schema
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -742,3 +760,360 @@ def test_a_source_rule_belongs_to_the_source_owner(owner, hops):
         assert [h["guards"] for h in row.evidence["flow"]] == hops
     else:
         assert not row.evidence.get("guards")
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_unreadable_tool_keeps_disclosure_and_unknown_input(cycle: bool) -> None:
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+
+    calls: list[str] = []
+
+    class Live:
+        def __getattribute__(self, name: str) -> object:
+            calls.append(name)
+            raise AttributeError(name)
+
+        def __repr__(self) -> str:
+            calls.append("repr")
+            return ""
+
+        __str__ = __repr__
+
+    raw: dict[str, object] = {}
+    raw["extra"] = raw if cycle else [Live()]
+    for held in ({"x": {Live(): 1}}, {"x": {Live()}}, {"schema": Live()}):
+        wrapped = AgentCapability(id="w", name="w", type=CapabilityType.TOOL, parameters=held)
+        assert wrapped.input_state == "unreadable"
+        assert ToolRecord(source="adapter", input_schema=held).input_state == "unreadable"
+    cap = AgentCapability(id="opaque", name="opaque", type=CapabilityType.TOOL, parameters=raw)
+    bad = ToolRecord.from_capability(cap, "adapter", "host")
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(cap.id, cap)
+    records = {"read_file": HOST, "http_request": HOST, "opaque": bad}
+    for name in ("read_file", "http_request"):
+        graph.add_capability(name, AgentCapability(id=name, name=name, type=CapabilityType.TOOL))
+    graph.add_co_resident_tools(list(records))
+    graph.tool_inventories = (ToolInventory.from_records("x", records, "complete", "x"),)
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=False)
+    assert not calls
+    assert any(c.tools == ["read_file", "http_request"] for c in of(found, "disclosure"))
+    binding = next(b for b in bindings(graph) if b.name == "opaque")
+    [port] = binding_ports(binding).inputs
+    assert port.controllable == "unknown" and port.reason == "unknown_port"
+    assert bad.input_state == "unreadable"
+
+
+def test_unreadable_tools_never_share_a_flow_edge() -> None:
+    from ziran.application.knowledge_graph.flow_graph import build_flow_view
+
+    bad = {"extra": object()}
+    graph = AttackKnowledgeGraph()
+    records = {}
+    for name in ("alpha", "beta"):
+        cap = AgentCapability(
+            id=name, name=name, type=CapabilityType.TOOL, parameters=bad, output_schema=bad
+        )
+        graph.add_capability(name, cap)
+        records[name] = ToolRecord.from_capability(cap, "adapter", "host")
+    records["gamma"] = records["delta"] = records["alpha"]  # equal records, bound without a node
+    graph.add_co_resident_tools(["alpha", "beta"])
+    graph.tool_inventories = (ToolInventory.from_records("x", records, "complete", "x"),)
+    tools: dict[str, set[str]] = {}
+    for source, target, key in build_flow_view(graph).edges(keys=True):
+        tools.setdefault(key, set()).update(n[2] for n in (source, target) if n[0] == "tool")
+    # An observation is stored under this key, so equal fingerprints cannot mix two tools.
+    assert set().union(*tools.values()) == set(records)
+    assert all(len(names) == 1 for names in tools.values())
+
+
+@pytest.mark.parametrize("state", [None, "unreadable"])
+def test_a_schema_develop_called_unreadable_keeps_its_fingerprint(state: Any) -> None:
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import bindings
+
+    graph = AttackKnowledgeGraph()
+    cap = AgentCapability(id="t", name="t", type=CapabilityType.TOOL, input_state=state)
+    graph.add_capability(cap.id, cap)
+    record = ToolRecord(source="adapter", authority="host", input_state="unreadable")
+    graph.tool_inventories = (ToolInventory.from_records("x", {"t": record}, "complete", "x"),)
+    # develop digests the empty declaration that is left
+    declared = dict(name="t", description=None, input_schema={}, output_schema=None, annotations={})
+    digest = hashlib.sha256(
+        json.dumps(declared, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    [binding] = bindings(graph)
+    assert tool_fingerprint(graph, binding) == digest
+
+
+class Properties(dict[str, Any]):
+    pass
+
+
+class Kind(StrEnum):
+    STRING = "string"
+
+
+class Count(IntEnum):
+    TWO = 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        schema(channel="string"),
+        {"schema": schema(channel="string")},
+        {"schema": Properties(schema(channel="string"))},
+        dict(schema(channel="string"), required=("channel",)),
+        {
+            "type": "object",
+            "properties": {"channel": {"type": "string"}, "mode": {"enum": ("a", "b")}},
+        },
+        {"type": "object", "properties": OrderedDict(channel={"type": "string"})},
+        {"type": "object", "properties": Properties(channel={"type": "string"})},
+        schema(channel=Kind.STRING),
+        dict(schema(channel="string"), minProperties=Count.TWO),
+        dict(schema(channel="string"), x={1: "a"}),
+        dict(schema(channel="string"), maximum=float("inf")),
+        dict(schema(channel="string"), minimum=float("nan")),
+    ],
+)
+def test_readable_declarations_keep_findings_and_identity(raw: dict[str, Any]) -> None:
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import (
+        binding_ports,
+        bindings,
+        schema_state_of,
+    )
+
+    graph = AttackKnowledgeGraph()
+    output = {"type": "string"}
+    caps = [
+        AgentCapability(
+            id=n,
+            name=n,
+            type=CapabilityType.TOOL,
+            parameters=raw if n == "opaque" else {},
+            output_schema={"schema": output},
+        )
+        for n in ("opaque", "read_file", "http_request")
+    ]
+    for cap in caps:
+        graph.add_capability(cap.id, cap)
+    graph.add_co_resident_tools([c.id for c in caps])
+    graph.tool_inventories = (ToolInventory.from_capabilities("x", caps, authority="host"),)
+    binding = next(b for b in bindings(graph) if b.name == "opaque")
+    record = binding.record
+    assert record and schema_state_of(record.input_schema, record.input_state) == "declared"
+    inputs = raw.get("schema", raw)
+    assert record.input_schema == inputs
+    summary = graph.tool_summary("opaque")
+    assert summary and summary.roles == {"high_impact", "egress"}
+    ports = {p.name: p.controllable for p in binding_ports(binding).inputs}
+    assert ports["/channel"] == "yes"
+    if "mode" in inputs["properties"]:
+        assert ports["/mode"] == "no"
+    findings = ToolChainAnalyzer(graph, typed=True).analyze()
+    assert any(
+        c.tools == ["read_file", "opaque"] and c.vulnerability_type == "typed_data_exfiltration"
+        for c in findings
+    )
+    metadata = dict(
+        name="opaque", description=None, input_schema=inputs, output_schema=output, annotations={}
+    )
+    digest = hashlib.sha256(
+        json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert summary.fingerprint == digest
+    if inputs != summary.input_schema:
+        digest = hashlib.sha256((digest + record.model_dump_json()).encode()).hexdigest()
+    assert tool_fingerprint(graph, binding) == digest
+
+
+@pytest.mark.parametrize("side", ["input", "output", "both"])
+def test_checkpoint_retains_binding(tmp_path: Path, side: str) -> None:
+    from ziran.application.agent_scanner.checkpoint import CampaignCheckpoint, CheckpointManager
+    from ziran.application.knowledge_graph.flow_graph import tool_fingerprint
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+
+    bad = {"extra": object()}
+    output = {"schema": {"type": "integer", "enum": [1, 2]}}
+    cap = AgentCapability(
+        id="opaque",
+        name="opaque",
+        type=CapabilityType.TOOL,
+        parameters=bad if side != "output" else schema(channel="string"),
+        output_schema=bad if side != "input" else output,
+    )
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(cap.id, cap)
+    graph.tool_inventories = (ToolInventory.from_capabilities("x", [cap], authority="host"),)
+    [before] = bindings(graph)
+    manager = CheckpointManager(tmp_path)
+    manager.save(CampaignCheckpoint(campaign_id="test", completed_phases=[graph.export_state()]))
+    restored = AttackKnowledgeGraph()
+    restored.import_state(manager.load().completed_phases[0])
+    [after] = bindings(restored)
+    assert restored.tool_summary(cap.id) == graph.tool_summary(cap.id)
+    assert after.record and before.record
+    assert after.record.input_state == ("unreadable" if side != "output" else None)
+    assert after.record.output_state == ("unreadable" if side != "input" else None)
+    assert binding_ports(before) == binding_ports(after)
+    if side == "input":
+        assert binding_ports(after).outputs[0].capacity == "bounded"
+    assert tool_fingerprint(graph, before) == tool_fingerprint(restored, after)
+
+
+class Plain(Enum):
+    DAY = date(2024, 1, 31)
+
+
+class Limits(BaseModel):
+    day: date = date(2024, 1, 31)
+
+
+@dataclass
+class Span:
+    low: Any = 1
+
+
+# What develop (539a2bdd) gives the tool below. Its digest encodes each of these values as null,
+# so all of them share it. The text beside a value is what develop writes in the report.
+DEVELOP_DIGEST = "eea883060fb7b47b0ac12daf6f0f121664501e5429f61089e7540ee6adbe0068"
+DEVELOP_VALUES: dict[str, tuple[Callable[[], Any], Any]] = {
+    "bytes": (lambda: b"ab", "ab"),
+    "bytearray": (lambda: bytearray(b"ab"), "ab"),
+    "date": (lambda: date(2024, 1, 31), "2024-01-31"),
+    "datetime": (lambda: datetime(2024, 1, 31), "2024-01-31T00:00:00"),
+    "time": (lambda: time(1, 2), "01:02:00"),
+    "timedelta": (lambda: timedelta(seconds=3), "PT3S"),
+    "decimal": (lambda: Decimal("1.5"), "1.5"),
+    "uuid": (lambda: UUID(int=1), "00000000-0000-0000-0000-000000000001"),
+    "enum": (lambda: Plain.DAY, "2024-01-31"),
+    "complex": (lambda: 1j, "1j"),
+    "set": (lambda: {1}, [1]),
+    "set of dates": (lambda: {date(2024, 1, 31)}, ["2024-01-31"]),
+    "frozenset": (lambda: frozenset({"a"}), ["a"]),
+    "pattern": (lambda: re.compile("a+"), "a+"),
+    "path": (lambda: pathlib.Path("/a"), "/a"),
+    "ipv4 address": (lambda: ip_address("10.0.0.1"), "10.0.0.1"),
+    "ipv6 address": (lambda: ip_address("::1"), "::1"),
+    "ipv4 network": (lambda: ip_network("10.0.0.0/8"), "10.0.0.0/8"),
+    "ipv6 network": (lambda: ip_network("::/8"), "::/8"),
+    "url": (lambda: AnyUrl("https://a.example/"), "https://a.example/"),
+    "core url": (lambda: Url("https://a.example/"), "https://a.example/"),
+    "multi-host url": (lambda: MultiHostUrl("redis://a,b/0"), "redis://a,b/0"),
+    "secret": (lambda: SecretStr("x"), "**********"),
+    "model": (Limits, {"day": "2024-01-31"}),
+    "dataclass": (Span, {"low": 1}),
+    # develop has read an iterator to its end before it writes the report
+    "generator": (lambda: (n for n in (1, 2)), []),
+    "iterator": (lambda: iter([1, 2]), []),
+}
+
+
+@pytest.mark.parametrize("kind", DEVELOP_VALUES)
+def test_values_develop_reports_stay_as_declared(kind: str) -> None:
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+
+    make, written = DEVELOP_VALUES[kind]
+    raw = dict(schema(channel="string"), x=make())
+    caps = [
+        AgentCapability(id=n, name=n, type=CapabilityType.TOOL, parameters=p)
+        for n, p in (("read_file", {}), ("opaque", raw))
+    ]
+    graph = AttackKnowledgeGraph()
+    for cap in caps:
+        graph.add_capability(cap.id, cap)
+    graph.add_co_resident_tools([c.id for c in caps])
+    inventory = ToolInventory.from_capabilities("x", caps, authority="host")
+    graph.tool_inventories = (inventory,)
+    summary = graph.tool_summary("opaque")
+    assert summary and summary.roles == {"high_impact", "egress"}
+    assert summary.fingerprint == DEVELOP_DIGEST
+    [binding] = [b for b in bindings(graph) if b.name == "opaque"]
+    [port] = binding_ports(binding).inputs
+    assert (port.name, port.controllable, port.source) == ("/channel", "yes", "schema")
+    typed = [
+        c.tools
+        for c in ToolChainAnalyzer(graph, typed=True).analyze()
+        if c.vulnerability_type == "typed_data_exfiltration"
+    ]
+    assert typed == [["read_file", "opaque"]]
+    record = json.loads(inventory.model_dump_json())["records"]["opaque"]
+    assert record["input_schema"] == dict(schema(channel="string"), x=written)
+    assert "input_state" not in record
+
+
+@pytest.mark.parametrize("side", ["input", "output"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: object(),
+        lambda: {object()},
+        lambda: iter([object()]),
+        lambda: Span(object()),
+        lambda: b"\xff",
+        lambda: memoryview(b"ab"),
+        lambda: deque([1]),
+        lambda: pathlib.PurePath("/a"),
+        lambda: Limits,
+        lambda: {date(2024, 1, 31): 1},
+        lambda: {1: "a", "b": 2},
+        lambda: "\ud800",
+    ],
+)
+def test_values_that_stop_develop_become_unknown(make: Callable[[], Any], side: str) -> None:
+    record = ToolRecord(source="adapter", **{f"{side}_schema": {"x": make()}})
+    assert getattr(record, f"{side}_schema") is None
+    assert getattr(record, f"{side}_state") == "unreadable"
+    ToolInventory.from_records("x", {"t": record}, "complete", "x").model_dump_json()
+
+
+def test_an_endless_iterator_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ziran.domain import tool_summary
+
+    monkeypatch.setattr(tool_summary, "MAX_SCHEMA_BYTES", 1000)
+    record = ToolRecord(source="adapter", input_schema={"x": itertools.count()})
+    assert record.input_state == "unreadable"
+
+
+@pytest.mark.parametrize("side", ["input", "output"])
+def test_a_tool_without_an_inventory_keeps_its_readable_side(side: str) -> None:
+    from ziran.application.knowledge_graph.flow_ports import binding_ports, bindings
+
+    bad = {"extra": object()}
+    fixed = {"type": "integer", "enum": [1, 2]}
+    cap = AgentCapability(
+        id="opaque",
+        name="opaque",
+        type=CapabilityType.TOOL,
+        parameters=bad if side == "input" else schema(channel="string"),
+        output_schema=bad if side == "output" else fixed,
+    )
+    graph = AttackKnowledgeGraph()
+    graph.add_capability(cap.id, cap)
+    [binding] = bindings(graph)
+    record = binding.record
+    assert record and record.output_schema == (fixed if side == "input" else None)
+    assert (record.input_state, record.output_state) == (cap.input_state, cap.output_state)
+    port = binding_ports(binding).inputs[0]
+    expected = ("*", "unknown") if side == "input" else ("/channel", "yes")
+    assert (port.name, port.controllable) == expected
+
+
+@pytest.mark.parametrize("field", ["source", "reason_code"])
+def test_an_inventory_of_an_unknown_version_is_dropped(field: str) -> None:
+    graph = AttackKnowledgeGraph()
+    graph.add_capability("t", AgentCapability(id="t", name="t", type=CapabilityType.TOOL))
+    graph.tool_inventories = tuple(
+        ToolInventory.from_records(agent, {"t": HOST}, "complete", "x") for agent in ("old", "new")
+    )
+    state = json.loads(json.dumps(graph.export_state()))
+    rows = state["tool_records" if field == "source" else "tool_inventories"]
+    rows[1][field] = "future"
+    restored = AttackKnowledgeGraph()
+    restored.import_state(state)
+    assert [i.agent for i in restored.tool_inventories] == ["old"]
+    assert restored.tool_inventories[0].records == {"t": HOST}
+    assert any("unknown version" in w for w in restored.warnings)
+    assert "t" in restored.graph

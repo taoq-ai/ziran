@@ -512,6 +512,28 @@ def walker_guard(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     return calls
 
 
+@pytest.fixture
+def graph_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Counts adjacency rows read on every NetworkX graph created after this fixture."""
+    reads = [0]
+
+    class Counted(dict[Any, Any]):
+        def __getitem__(self, key: Any) -> Any:
+            reads[0] += 1
+            return super().__getitem__(key)
+
+        def __iter__(self) -> Any:
+            reads[0] += len(self)
+            return super().__iter__()
+
+        def items(self) -> Any:
+            reads[0] += len(self)
+            return super().items()
+
+    monkeypatch.setattr(nx.Graph, "adjlist_outer_dict_factory", Counted)
+    return reads
+
+
 class TestCoResidentTools:
     """Spec 086: tools no structure links are co-resident and get CAN_CHAIN_TO edges."""
 
@@ -723,7 +745,10 @@ class TestCoResidentTools:
         assert walker_guard["betweenness_centrality"] and walker_guard["all_simple_paths"]
 
     async def test_thousand_tool_mcp_scan_stays_bounded(
-        self, shared_attack_library: AttackLibrary
+        self,
+        shared_attack_library: AttackLibrary,
+        graph_reads: list[int],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         import json
 
@@ -749,16 +774,30 @@ class TestCoResidentTools:
         adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(server))
         adapter._handler = MCPProtocolHandler(adapter._client, config)
         scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
-        start = time.perf_counter()
+        matched = [0]
+        match = ToolChainAnalyzer._pattern_matches
+
+        def counted_match(*args: Any) -> bool:
+            matched[0] += 1
+            return match(*args)
+
+        monkeypatch.setattr(ToolChainAnalyzer, "_pattern_matches", staticmethod(counted_match))
         try:
             await scanner._discover_and_map_capabilities()
         finally:
             await adapter._client.aclose()
         assert _edges(scanner.graph, "can_chain_to") == []
         _build(scanner.graph)
-        # develop took ~2.7 s locally and ~9.5 s on GitHub's Python 3.13 runner.
-        # 10 s left no headroom. 15 s still fails a run several times slower than develop.
-        assert time.perf_counter() - start < 15.0
+        # Work, not time. Today: ~355,000 rows, most for the capped findings, and 66,000 pattern
+        # matches (distinct patterns x tools). One row per read/send pair adds 250,000.
+        assert graph_reads[0] < 500_000, (
+            f"{graph_reads[0]} graph rows read: look for a graph walk per tool or per tool pair "
+            "(raise the limit only if a findings cap was raised)"
+        )
+        assert matched[0] < 200_000, (
+            f"{matched[0]} pattern matches: _candidate_pairs must match each pattern once per tool "
+            "(raise the limit only if the pattern catalogue grew)"
+        )
 
     def test_cycle_search_never_runs_on_co_resident_graph(
         self, monkeypatch: pytest.MonkeyPatch

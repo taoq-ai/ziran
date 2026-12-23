@@ -4,10 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections.abc import Iterator
+from dataclasses import is_dataclass
+from datetime import date, time, timedelta
+from decimal import Decimal
+from enum import Enum
 from functools import lru_cache
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+from itertools import islice
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic_core import MultiHostUrl, Url
 
 from ziran.domain.tool_aliases import canonical_tool_name
 from ziran.domain.tool_roles import EGRESS, EXEC, HIGH, _own_name, tool_roles
@@ -94,7 +105,7 @@ def normalize_schema(schema: Any) -> Any:
     if (
         isinstance(schema, dict)
         and set(schema) == {"schema"}
-        and isinstance(schema["schema"], dict)
+        and issubclass(type(schema["schema"]), dict)
     ):
         return schema["schema"]
     return schema
@@ -112,6 +123,76 @@ def model_schema(model: Any) -> dict[str, Any]:
         if isinstance(schema, dict):
             return schema
     return {}
+
+
+MAX_SCHEMA_BYTES = 32 * 1024 * 1024
+# The report holds a schema inside graph_state as nodes[] > node > data.
+REPORT_NESTING = 3
+_JSON_VALUE = TypeAdapter(Any)
+# What pydantic writes in an Any field, beside containers, dataclasses and its own types.
+_SCALARS = (
+    str,
+    int,
+    float,
+    complex,
+    bytes,
+    bytearray,
+    date,
+    time,
+    timedelta,
+    Decimal,
+    UUID,
+    Enum,
+    re.Pattern,
+    Path,
+    IPv4Address,
+    IPv4Network,
+    IPv6Address,
+    IPv6Network,
+    Url,
+    MultiHostUrl,
+)
+
+
+def readable_schema(schema: Any) -> bool:
+    """Whether the summary and the report can both write *schema*, in ``MAX_SCHEMA_BYTES``."""
+    if schema is None:
+        return True
+    seen: set[int] = set()
+
+    def supported(value: Any) -> bool:
+        # Both encoders read attributes of an unknown object, so look at its type only.
+        kind = type(value)
+        if value is None or issubclass(kind, _SCALARS):
+            return True
+        if hasattr(kind, "__pydantic_serializer__") or is_dataclass(kind):
+            return True
+        if id(value) in seen:
+            return True
+        seen.add(id(value))
+        if issubclass(kind, dict):
+            return all(map(supported, (*value, *value.values())))
+        if issubclass(kind, Iterator):  # reading empties it, as the report does; it may not end
+            return (
+                all(map(supported, islice(value, MAX_SCHEMA_BYTES))) and next(value, seen) is seen
+            )
+        return issubclass(kind, (list, tuple, set, frozenset)) and all(map(supported, value))
+
+    try:
+        if not supported(schema):
+            return False
+        remaining = MAX_SCHEMA_BYTES
+        encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, default=_opaque_value)
+        for chunk in encoder.iterencode(schema):
+            remaining -= len(chunk.encode())
+            if remaining < 0:
+                return False
+        for _ in range(REPORT_NESTING):
+            schema = [schema]
+        _JSON_VALUE.dump_json(schema)
+    except Exception:
+        return False
+    return True
 
 
 def schema_state(model: Any) -> tuple[dict[str, Any], SchemaState]:

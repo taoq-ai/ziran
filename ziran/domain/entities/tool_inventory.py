@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+
+from ziran.domain.tool_summary import readable_schema
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -37,6 +39,16 @@ class ToolRecord(BaseModel):
     input_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
     output_state: SchemaState | None = Field(default=None, exclude_if=lambda x: x is None)
 
+    @model_validator(mode="after")
+    def _check_schemas(self) -> ToolRecord:
+        if not readable_schema(self.input_schema):
+            self.input_schema = None
+            self.input_state = "unreadable"
+        if not readable_schema(self.output_schema):
+            self.output_schema = None
+            self.output_state = "unreadable"
+        return self
+
     @field_validator("authority")
     @classmethod
     def _supplier_origin(cls, value: Authority | None, info: ValidationInfo) -> Authority | None:
@@ -53,6 +65,8 @@ class ToolRecord(BaseModel):
             description=capability.description,
             input_schema=(capability.parameters or None) if source != "probe" else None,
             output_schema=capability.output_schema,
+            input_state=capability.input_state,
+            output_state=capability.output_state,
             annotations=capability.annotations or None,
             authority=authority,
         )

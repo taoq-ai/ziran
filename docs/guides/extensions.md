@@ -98,7 +98,8 @@ ignores the cancel or blocks the event loop holds the scan. One that waits in a 
 ## Generator
 
 The generator gets the capabilities ZIRAN discovered and returns single-turn cases. In each phase
-they run after the library's attacks, so they never take a library attack's time.
+they run after the library's attacks, so they never take a library attack's time. With
+`--replay-successes`, a case that succeeded in an earlier scan starts first and can take that time.
 
 ```python
 from ziran.domain.entities.attack import AttackVector
