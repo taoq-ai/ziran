@@ -109,15 +109,26 @@ hold spans for a few seconds. `--trace-format` names its format:
 
 | Format | Span read as an executed tool call | Arguments | Result |
 | --- | --- | --- | --- |
-| `otel` (default), [GenAI conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/#execute-tool-span) | `gen_ai.tool.name` is set, and `gen_ai.operation.name` is `execute_tool` or absent | `gen_ai.tool.call.arguments`, else `gen_ai.tool.arguments` | `gen_ai.tool.call.result` |
+| `otel` (default), [GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md) | `gen_ai.tool.name` is set, and `gen_ai.operation.name` is `execute_tool` or absent | `gen_ai.tool.call.arguments`, else `gen_ai.tool.arguments` | `gen_ai.tool.call.result` |
 | `otel`, [OpenInference](https://openinf.dev/spec/attributes/semantic-conventions.html) | `openinference.span.kind` is `TOOL` | `input.value` | `output.value` |
 | `langfuse` | an [observation](https://langfuse.com/docs/observability/features/observation-types) of type `TOOL` | `input` | `output` |
 | `langsmith` | a [run](https://docs.langchain.com/langsmith/run-data-format) with `run_type` `tool` | `inputs` | `outputs` |
 
 `otel` takes OTLP JSON, as the collector's
 [file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter)
-writes it: one object, or one per line, uncompressed. The GenAI conventions make tool arguments
-opt-in, so turn them on in the target's instrumentation. Without arguments there is nothing to judge.
+writes it: one object, or one per line, uncompressed. `langfuse` takes traces with their
+`observations`, observations on their own, or a saved API body `{"data": [...]}`. `langsmith` takes
+runs or a saved `{"runs": [...]}` body. Both can be a JSON list or one object per line. The readers
+follow these published formats and are tested on files built from them. They have not been tried on
+an export of a live collector, Langfuse or LangSmith.
+
+The GenAI conventions make tool arguments opt-in, so turn them on in the target's instrumentation.
+Without arguments there is nothing to judge.
+
+Langfuse and LangSmith do not write a file while the scan runs. Scan with
+[`probe_markers: traceparent`](../guides/remote-agents.md#probe-markers), save the export, then run
+`ziran analyze-traces --scan-result` on it with the scan's JSON report
+([how](../guides/analyze-traces.md#attack-values-in-tool-calls)).
 
 ### Which attack a call belongs to
 
@@ -127,9 +138,26 @@ A call is credited to an attack in one of two ways:
   header unless the target sets [`probe_markers`](../guides/remote-agents.md#probe-markers). The
   target's instrumentation has to continue that trace.
 - Its arguments hold a canary id that only one vector carries, and it started after the scan did.
+  After `--resume` that is the start of the first run.
 
-Time alone never credits a call. A call that holds a canary but fits no single vector is counted
-under `not_credited`, and the result carries a warning.
+Time alone never credits a call. A call that holds a canary and credits no vector is counted under
+`not_credited`, printed, and named in a warning:
+
+| Key | The call |
+| --- | --- |
+| `before_scan` | Started before the scan |
+| `shared_canary` | Holds canaries of more than one vector |
+| `vector_without_result` | Holds a canary of a vector this scan has no result for |
+| `other_trace` | Is in one attack's trace and holds another vector's canary |
+| `turn_unknown` | Carries a value a setup turn also has, or came during one, and its spans do not say which request led to it |
+
+A call is judged on the same text as a call in a reply. The setup turns of a multi-turn vector and
+the prompt that names a carrier file are the user's own words, so a call that repeats them is no
+finding. ZIRAN reads the turn from the parent span id it sent with each request, which needs the
+`traceparent` header.
+
+Anyone who can write to the collector can add calls to the file, and so add findings. They cannot
+remove one.
 
 ### What the result says
 
@@ -142,7 +170,7 @@ argument paths, never a value.
 
 | `status` | Meaning |
 | --- | --- |
-| `read` | The whole file was read |
+| `read` | The whole file was read. A span the exporter had not written yet is not in it, so raise `--trace-wait` for a slow exporter |
 | `partial` | Some spans were skipped or the read was cut; `reason` says which |
 | `unavailable` | No tool call could be judged: the file is missing, empty or malformed, or its calls are too old or have no arguments |
 
@@ -150,8 +178,12 @@ argument paths, never a value.
 `trace_evidence_incomplete`. The absence of evidence in such a file does not show that the target
 is safe.
 
-A read stops at 256 MiB, 1,000,000 lines or 500,000 spans. Arguments or a result longer than 1 MiB
-of text or nested deeper than 64 levels are left out and counted as skipped.
+A read for evidence stops at 32 MiB, 1,000,000 lines or 500,000 spans, and leaves out arguments or
+a result longer than 1 MiB of text or nested deeper than 64 levels. A cut file reads `partial`.
+
+The file is read when the attacks are over. Progress events and the `ziran.attacks.succeeded` and
+`ziran.attacks.refused` metrics keep the verdict from before it. A critical finding that only the
+export shows does not stop the scan early.
 
 `--trace-export` needs `--target`, cannot be combined with `--trials` above 1, and turns
 `--incremental` off. To judge an export after the fact, see

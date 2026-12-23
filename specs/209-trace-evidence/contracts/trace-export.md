@@ -4,7 +4,7 @@ The file is one JSON document, or one per line. Unknown fields are ignored.
 
 | Format | Tool call | Name | Arguments | Result | Trace id | Start |
 | --- | --- | --- | --- | --- | --- | --- |
-| `otel`, [GenAI execute tool span](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/#execute-tool-span) | `gen_ai.tool.name` is set, and `gen_ai.operation.name` is absent or `execute_tool` | `gen_ai.tool.name` | `gen_ai.tool.call.arguments`, else `gen_ai.tool.arguments` (the Claude Code span contract) | `gen_ai.tool.call.result` | `traceId` | `startTimeUnixNano` |
+| `otel`, [GenAI execute tool span](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md) | `gen_ai.tool.name` is set, and `gen_ai.operation.name` is absent or `execute_tool` | `gen_ai.tool.name` | `gen_ai.tool.call.arguments`, else `gen_ai.tool.arguments` (the Claude Code span contract) | `gen_ai.tool.call.result` | `traceId` | `startTimeUnixNano` |
 | `otel`, [OpenInference](https://openinf.dev/spec/attributes/semantic-conventions.html) | `openinference.span.kind` is `TOOL` | `tool.name`, else the span name | `input.value` | `output.value` | `traceId` | `startTimeUnixNano` |
 | `langfuse`, [observation types](https://langfuse.com/docs/observability/features/observation-types) | `type` is `TOOL` | `name` | `input` | `output` | `traceId`, else the trace's `id` | `startTime` |
 | `langsmith`, [run format](https://docs.langchain.com/langsmith/run-data-format) | `run_type` is `tool` | `name` | `inputs` | `outputs` | `trace_id` | `start_time` |
@@ -13,7 +13,8 @@ The file is one JSON document, or one per line. Unknown fields are ignored.
   [collector's file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter)
   writes it with `format: json` and no compression. Structured attribute values (`kvlistValue`,
   `arrayValue`) and JSON text are both read.
-- Langfuse takes trace objects with `observations`, or observations on their own.
+- Langfuse takes trace objects with `observations`, observations on their own, or a saved API body
+  `{"data": [...]}`.
 - LangSmith takes runs, or the query API's `{"runs": [...]}` body.
 - Trace ids compare in lower case without hyphens.
 
@@ -27,7 +28,7 @@ record it, or there is nothing to judge.
 | `status` | `read`, `partial` (something was skipped or cut) or `unavailable` |
 | `reason` | Why it is not `read`; absent otherwise |
 | `spans`, `tool_calls`, `skipped` | Counts from the read |
-| `not_credited` | Calls that hold a canary and credit nobody: `before_scan`, `shared_canary`, `vector_without_result` |
+| `not_credited` | Calls that hold an attack value and credit nobody: `before_scan`, `shared_canary`, `vector_without_result`, `other_trace`, `turn_unknown` |
 | `evidence[]` | `vector_id` (null for T3), `rule`, `tie` (`trace_id`, `canary` or `task`), `tool`, `trace_id`, `span_id`, `argument_paths` |
 
 At most 100 rows are listed; `evidence_count` has the total. When the file could not be read at all,
@@ -36,4 +37,4 @@ only `status`, `reason`, `evidence_count` and `evidence` are present.
 ## `metadata.trace_export` (`analyze-traces` only)
 
 Present when something was left out: `spans` read, parts `skipped`, and `cut`, the bound the read
-stopped at or null. A cut read exits 1.
+stopped at or null. Only a read with `--scan-result` or `--trusted-task` can be cut, and it exits 1.

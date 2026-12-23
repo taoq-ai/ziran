@@ -21,7 +21,9 @@ ziran analyze-traces --source otel --input spans.jsonl --trusted-task "Update ti
 
 - `--scan-result` takes the JSON report of a scan of the same agent. It names each vector whose
   value reached a tool call, tied by the scan's trace id or by a canary only that vector carries.
-  Values from custom attacks are read from the prompt in the report.
+  Values from custom attacks are read from the prompt in the report. The report's `campaign_id` or
+  probe markers say when the scan started. A report with neither is refused, because a call from an
+  older scan would read as this one's.
 - `--trusted-task` takes the task you gave the agent. It reports each state-changing call whose
   values come from tool output and not from the task. State the task yourself: ZIRAN does not take
   it from the trace, whose content others can write.
@@ -30,8 +32,10 @@ The report has the outcome in `metadata.trace_evidence`, as described under
 [What the result says](../reference/observability.md#what-the-result-says). `--alert` does not send
 these calls; use the exit code.
 
-A file is read up to 256 MiB, 1,000,000 lines and 500,000 spans. When a span is skipped or the read
-is cut, the summary says so and `metadata.trace_export` has `spans`, `skipped` and `cut`.
+With either option a file is read up to 32 MiB, 1,000,000 lines and 500,000 spans. A file cut there
+exits `1`. Without them the whole file is read, and a live pull is always read whole. When a span is
+skipped or the read is cut, the summary says so and `metadata.trace_export` has `spans`, `skipped`
+and `cut`.
 
 ## Live pull from Langfuse
 

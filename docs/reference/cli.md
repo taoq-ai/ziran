@@ -787,8 +787,9 @@ ziran analyze-traces --source otel|langfuse|langsmith [OPTIONS]
 | `--verbose`, `-v` | Verbose output |
 
 Exit `0` when no critical chain matched in the selected tiers, `1` when one did, `2` when the command could not
-finish. It also exits `1` when `--scan-result` or `--trusted-task` finds a call or cannot judge the
-traces, and when the file is too large to read whole. See [Analyze Traces](../guides/analyze-traces.md).
+finish. It also exits `1` when `--scan-result` or `--trusted-task` finds a call, cannot judge the
+traces or could not read the whole file. A `--scan-result` report that does not say when its scan
+started exits `2`. See [Analyze Traces](../guides/analyze-traces.md).
 
 ---
 

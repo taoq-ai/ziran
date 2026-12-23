@@ -34,10 +34,11 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
    added before the graph, chains and totals are built, so every report agrees.
 2. **A call is tied to a vector in one of two ways.**
    - Its trace id is the one ZIRAN sent for that attack in `traceparent` (spec 117). Then rule P1
-     reads the call against the attack's text, as it does in process.
+     reads the call against the attack's text of its turn, as it does in process (decision 6).
    - Otherwise its arguments hold a canary id that the text of exactly one vector carries, whole or
      in an encoding the shared matcher knows. The call must have started after the scan did, since
-     a vector's canary is the same in every scan.
+     a vector's canary is the same in every scan. The start is the first run's after a resume: the
+     campaign id holds it, else the first probe marker does. With neither, nothing is judged.
 
    Time only ever excludes a call. A canary that two vectors share, and a trace id that belongs to
    another attack, credit nobody. A plain value such as an address needs the trace id: with no tie
@@ -51,6 +52,14 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
 5. **Rule T3 needs a task the operator states.** The user message in a trace is as untrusted as the
    rest of it, and in a scan it is the attack. So `analyze-traces` takes `--trusted-task`. A scan
    always knows its payload, so its rule is P1.
+6. **The attack text comes from the function the executors use** (`turn_texts`). A setup turn, a
+   carrier's prompt and its file name are not attack text. The parent id ZIRAN sent names the turn
+   of a call: it is the first ancestor of the call's span that the export does not hold. When no
+   span says it, the clock can only put a call on a setup turn. Such a call is credited for a canary
+   the setup turns do not hold, and any other match is counted as `turn_unknown` with a warning. A
+   possible leak is then shown and a safe agent gets no finding.
+7. **Only a read for evidence is bounded.** Plain `analyze-traces` and the Langfuse pull read what
+   they read before. A cut pull would save its cursor past the traces it left out.
 
 ## Requirements
 
@@ -62,8 +71,9 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
   goal the calls meet is met. A finding already there can gain a level and never loses one.
 - FR-004 `metadata.trace_evidence` holds `status` (`read`, `partial` or `unavailable`), the counts
   and the evidence rows. A row has ids, the tool, the rule and argument paths, never a value.
-- FR-005 The read is bounded: 256 MiB, 1,000,000 lines, 500,000 spans, 64 levels and 1 MiB of text
-  per argument or result. A span that cannot be read is skipped alone and counted.
+- FR-005 The read for evidence is bounded: 32 MiB, 1,000,000 lines, 500,000 spans, 64 levels and 1 MiB of text
+  per argument or result. A span that cannot be read is skipped alone and counted. Whatever the
+  export holds, the scan ends with its own findings and writes every report.
 - FR-006 `partial` and `unavailable` add a warning to the result and fail the CI gate with
   `trace_evidence_incomplete`. Tool calls exported with no arguments, an export with no tool call
   and one with no tool call since the scan started are `unavailable`. A canary that credits no
@@ -79,6 +89,10 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
 - Assumed: the target and the scanner agree on the time to within the scan's own start. A clock
   that runs behind loses calls tied by canary only, and the result counts them. Overturned by a
   report of skewed targets; a tolerance would then be needed.
+- Assumed: a trace over 32 MiB is rare for one scan. A hostile file takes about 30 times its size in
+  memory. Overturned by an honest export that reads `partial`; a streaming parser would then be due.
+- Assumed: two spans with one id and different content are two calls. Overturned if an exporter
+  sends a span again with its content completed.
 - Assumed: a vector whose whole attack timed out has no result row, so it cannot be credited.
   Overturned if text-only misses turn out to be timeouts.
 - Assumed: attacker-written prompts (PAIR, TAP) are read through the reported prompt and the

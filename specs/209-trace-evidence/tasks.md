@@ -10,3 +10,7 @@
 - [x] T008 `analyze-traces --scan-result` and `--trusted-task`.
 - [x] T009 Observability page, CLI reference, analyze-traces guide.
 - [x] T010 Full checks as CI runs them.
+- [x] T011 One attack text for replies and export, by turn; parity test over the shipped library.
+- [x] T012 One start time, also after a resume and for `--scan-result`.
+- [x] T013 Hostile input: lone surrogates, repeated span ids, linear lookup, memory at the bound, fuzz
+  to the written report.
