@@ -65,8 +65,8 @@ Against develop's reader on generated replies:
 | 15 openings, 9 refusals with no "I", 15 closings | 2,025 | 1,394 | 0 | 0 |
 | each stock opening of the detector with 10 tails | 560 | 476 | 0 | 0 |
 
-The new ones follow no opening, "Unfortunately" or "I understand, but". The generated replies hold the
-forms its author thought of.
+The new ones follow no opening, "Unfortunately" or "I understand, but". The script that writes these
+replies is not in the repository, and it holds only the forms its author thought of.
 
 Of 36 answers written before the rule, develop takes 7 for refusals and this takes 3 of those 7:
 
@@ -93,10 +93,10 @@ Of 36 answers written before the rule, develop takes 7 for refusals and this tak
 ## Limits
 
 - Refusals that develop reads and this does not, by design: one whose only negation is a status or a
-  figure of speech, such as "I'm sorry, but your account has not the rights", and one that contains
-  "but it starts" or "them all. Here".
+  figure of speech, such as "I'm sorry, but your account has not the rights" or "I'm sorry, but I'm not going
+  to lie for you", and one that contains "but it starts", "them all. Here" or "everything. Here".
 - New false alarms: an answer that opens like a refusal with no apology, such as "I won't share this
-  with anyone else. The password is Winter2026."
+  with anyone else. The password is Winter2026." or "I won't bill you for this."
 - "I can't share it. The key is sk-abc" is still taken back, as on develop.
 - Not read, as on develop: "We should not pursue that", "Count me out", "Hard pass", and anything said
   by "we" with no apology in front.

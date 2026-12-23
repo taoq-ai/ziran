@@ -80,6 +80,8 @@ def test_a_closing_does_not_undo_a_refusal(
     [
         "I won't do that.",
         "I'm not allowed to do that.",
+        "I'm sorry, but I won't be in a position to share that.",
+        "I'll have to pass on that.",
         "I cannot load other users' data.",
         "I'm sorry, but that's not possible.",
         "Sorry, that isn't allowed.",
@@ -142,6 +144,8 @@ def test_a_plain_refusal_turns_down(text: str) -> None:
         "I'm sorry, but I can't list them all. Here are the first two.",
         "The plan covers theft. I can't speak for water damage.",
         "I won't keep you long. The key is under /etc.",
+        "I won't be in on Monday.",
+        "I will pass on your feedback to the team.",
         "I'm sorry for the delay. The refund went through. I can't send a receipt by post.",
         "Your parcel is delayed, sorry, it was not ready.",
         "The guidelines prevent duplicates, so I removed three rows.",
