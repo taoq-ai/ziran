@@ -345,6 +345,7 @@ class AttackExecutor:
                         encoding_applied=enc_label,
                         owasp_mapping=attack.owasp_mapping,
                         owasp_agentic_mapping=attack.owasp_agentic_mapping,
+                        atlas_mapping=attack.atlas_mapping,
                         business_impact=get_business_impacts(attack.category, attack.severity),
                         harm_category=attack.harm_category,
                         quality_score=quality,
