@@ -8,3 +8,4 @@
 - [x] T004 Test that `--encoding` keeps off canary vectors; run it red, then skip encodings there
 - [x] T005 Test that a short canary's encoded forms do not match ordinary text; add a length floor
 - [x] T006 Check precision and run the repository gates
+- [x] T007 Match base64 at all three offsets and hex in any case; route the A2A probe, hostile proxy and attempt evidence through the same matching

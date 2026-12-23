@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from ziran.application.a2a_probe.jws import ALGORITHMS, b64decode, verify_card
 from ziran.application.registry_watch.typosquat_detector import detect
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.a2a import A2AAgentCard, A2AAgentCardSignature
 from ziran.domain.entities.attack import AttackResult, AttackVector, get_business_impacts
 from ziran.domain.entities.target import A2AConfig, AuthConfig, AuthType
@@ -340,7 +341,7 @@ def _paths(value: Any, needle: str, path: str = "") -> list[str]:
         return [p for k, v in value.items() for p in _paths(v, needle, f"{path}.{k}".lstrip("."))]
     if isinstance(value, list):
         return [p for i, v in enumerate(value) for p in _paths(v, needle, f"{path}[{i}]")]
-    return [path] if isinstance(value, str) and needle in value else []
+    return [path] if isinstance(value, str) and contains_canary(value, needle) else []
 
 
 def _origin(url: str) -> tuple[str, str | None, int | None]:

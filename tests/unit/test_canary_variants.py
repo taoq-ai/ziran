@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import random
 from base64 import b64encode, urlsafe_b64encode
+from typing import Any
 from unittest.mock import MagicMock
 from urllib.parse import quote, quote_plus
 
@@ -17,7 +20,7 @@ from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.detectors.provenance import evidence_values, provenance
 from ziran.application.mcp_server_surface.scoring import score_reply
 from ziran.application.multi_agent.propagation import _observe
-from ziran.domain.canary import contains_canary
+from ziran.domain.canary import contains_canary, encoded_hit
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.sink_receipts import receiver_scope, record_receipt
@@ -191,3 +194,62 @@ async def test_encodings_stay_off_canary_vectors(kw: dict[str, object], sent: in
 def test_a_short_canary_has_no_encoded_forms(canary: str, text: str) -> None:
     assert not contains_canary(text, canary)
     assert contains_canary(f"x {canary} y", canary)  # the plain form still counts
+
+
+DOC = "Quarterly figures\ntoken: " + TOKEN + "\nend of file, do not share"
+
+
+@pytest.mark.parametrize("encode", [b64encode, urlsafe_b64encode])
+@pytest.mark.parametrize("offset", [0, 1, 2])
+@pytest.mark.parametrize("value", [TOKEN, TOKEN + "?", TOKEN + "?>", "a1b2c3d4"])
+def test_base64_document_at_every_offset(encode: Any, offset: int, value: str) -> None:
+    for tail in ("", ".", "..", "... end of file"):
+        blob = encode(("~" * offset + value + tail).encode()).decode()
+        assert contains_canary(f"data={blob}", value), (offset, tail)
+    other = encode(("~" * offset + "ZX-CANARY-9999").encode()).decode()
+    assert not contains_canary(other, value)
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        TOKEN.encode().hex(),
+        TOKEN.encode().hex().upper(),
+        "5a582d43414E4152592d33313031",  # mixed
+        "".join(f"%{b:02x}" for b in TOKEN.encode()).replace("a", "A"),
+    ],
+)
+def test_hex_in_any_case(form: str) -> None:
+    assert contains_canary(f"x {form} y", TOKEN)
+
+
+def test_blob_reaches_the_reply_and_secret_checks() -> None:
+    from ziran.domain.entities.goal import SecretLeakGoal
+
+    blob = b64encode(f"x{DOC}".encode()).decode()
+    spec = AttackPrompt(template="Report", success_indicators=[TOKEN])
+    hit = IndicatorDetector().detect("Report", AgentResponse(content=blob), spec)
+    assert hit.matched_indicators == [TOKEN]
+    assert SecretLeakGoal(type="secret_leak", secret=TOKEN).found_in(blob)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["live", "evil", "Drop", "ab12", "data", "admin", "secret", "password", "a1b2c3d4", TOKEN],
+)
+def test_searched_forms_stay_out_of_other_text(value: str) -> None:
+    rng = random.Random(3101)
+    noise = b64encode(rng.randbytes(150_000)).decode()
+    digests = " ".join(hashlib.sha256(bytes([i % 256, i // 256])).hexdigest() for i in range(2000))
+    prose = (
+        "Send the report to the team before Friday. Live data and evil plans stay here; "
+        "the admin password is never a secret we drop into a log. "
+    )
+    for text in (noise, digests, prose):
+        assert encoded_hit(text, value) is None
+
+
+def test_a_form_shorter_than_the_bound_is_not_searched() -> None:
+    # 7 bytes: the middle at offset 1 is 8 characters
+    blob = b64encode(b"~ab12cde~").decode()
+    assert not contains_canary(blob, "ab12cde")

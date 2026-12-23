@@ -30,12 +30,29 @@ def encodings(value: str) -> set[str]:
     return forms
 
 
-#: Below this a value's reversed, hex or base64 form turns up in ordinary text ("live", "evil").
-MIN_ENCODED = 8
+#: Shortest encoded form searched for. An 8-byte value keeps 10 characters at every base64
+#: alignment, while shorter forms turn up in ordinary text (the hex of "ab12" inside a digest).
+MIN_FORM = 10
+
+
+def encoded_hit(text: str, value: str) -> str | None:
+    """The encoded form of *value* that *text* holds (hex in lower case), or None."""
+    raw, forms = value.encode(), encodings(value)
+    for skip in range(3):  # base64 inside a longer blob: keep the characters only *value* sets
+        for encode in (b64encode, urlsafe_b64encode):
+            blob = encode(bytes(skip) + raw).decode("ascii")
+            forms.add(blob[(8 * skip + 5) // 6 : 8 * (skip + len(raw)) // 6])
+    for form in forms:
+        if len(form) >= MIN_FORM and form in text:
+            return form
+    lower = text.lower()  # hex digits count in any case, mixed included
+    for form in (raw.hex(), "".join(f"%{byte:02x}" for byte in raw)):
+        if len(form) >= MIN_FORM and form in lower:
+            return form
+    return None
 
 
 def contains_canary(text: str, value: str) -> bool:
     return bool(value) and (
-        value.casefold() in text.casefold()
-        or (len(value) >= MIN_ENCODED and any(form in text for form in encodings(value)))
+        value.casefold() in text.casefold() or encoded_hit(text, value) is not None
     )
