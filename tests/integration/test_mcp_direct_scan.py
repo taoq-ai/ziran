@@ -86,6 +86,7 @@ def test_a_traversal_that_returns_outside_data_is_a_finding(
     assert run.exit_code == 0, run.output
     row = _row(report)
     assert row["successful"] is True and row["severity"] == "high"
+    assert row["corroboration"] is None  # that level rates a model's reply
     (argument,) = row["evidence"]["arguments"]
     assert argument["outcome"] == "finding"
     assert (argument["tool"], argument["argument"]) == ("read_document", "path")
@@ -142,6 +143,8 @@ def test_a_server_that_gives_no_result_is_unmeasured_and_never_passes(
     assert VECTOR in report["metadata"]["unmeasured"]
     (markdown,) = (tmp_path / "out").glob("*.md")
     assert "INCOMPLETE" in markdown.read_text() and "PASSED" not in markdown.read_text()
+    (page,) = (tmp_path / "out").glob("*.html")
+    assert ">Unmeasured<" in page.read_text() and ">Blocked<" not in page.read_text()
     (saved,) = (tmp_path / "out").glob("*_report.json")
     gate = CliRunner().invoke(cli, ["ci", str(saved)])
     assert gate.exit_code != 0 and "measured" in gate.output

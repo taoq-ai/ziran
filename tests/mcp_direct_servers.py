@@ -62,7 +62,7 @@ class RawServer:
         self.status, self.headers = status, headers or {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.call_headers: list[dict[str, str]] = []
-        self.times: list[float] = []
+        self.streams = 0
 
     def __enter__(self) -> RawServer:
         outer = self
@@ -76,7 +76,7 @@ class RawServer:
                 if body["method"] == "initialize":
                     message["result"] = {
                         "protocolVersion": "2025-11-25",
-                        "capabilities": {"tools": {}},
+                        "capabilities": {"tools": {"listChanged": True}},
                         "serverInfo": {"name": "raw", "version": "1"},
                     }
                 elif body["method"] == "tools/list":
@@ -85,7 +85,6 @@ class RawServer:
                     name, arguments = body["params"]["name"], body["params"]["arguments"]
                     outer.calls.append((name, arguments))
                     outer.call_headers.append({k.lower(): v for k, v in self.headers.items()})
-                    outer.times.append(time.monotonic())
                     status, headers = outer.status, outer.headers
                     answer = outer.answer(name, arguments)
                     if isinstance(answer, bytes):
@@ -109,6 +108,10 @@ class RawServer:
                     self.wfile.write(data)
                 except (BrokenPipeError, ConnectionResetError):
                     return
+
+            def do_GET(self) -> None:
+                outer.streams += 1
+                self.send_error(405)
 
             def log_message(self, *args: Any) -> None:
                 return

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.a2a_probe.probes import probe_result
 from ziran.application.mcp_direct.safety import description, names_root, refusal, shown, takes_path
-from ziran.application.mcp_direct.schema import MAX_TEXT, InputSchema, SchemaError, declared
+from ziran.application.mcp_direct.schema import InputSchema, SchemaError, declared
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import McpConfig
@@ -199,8 +199,7 @@ def _payloads(folder: str) -> Iterator[tuple[_Outside, str]]:
 def _folder(value: str) -> str:
     """The folder of the harmless *value*, so a check of the prefix sees what it expects."""
     head, _, last = value.rstrip("/").rpartition("/")
-    folder = head if "." in last else value.rstrip("/")
-    return folder if len(folder) <= MAX_TEXT // 2 else ""
+    return head if "." in last else value.rstrip("/")
 
 
 def _no_room(schema: dict[str, Any]) -> str:

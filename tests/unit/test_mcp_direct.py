@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import time
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
 import pytest
+from pydantic import ValidationError
 
 from tests.mcp_direct_servers import RawServer, path_tool
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.mcp_direct import mcp_wire, probe, report_notes, run_mcp_probe
-from ziran.application.mcp_direct.safety import names_root, refusal, takes_path
-from ziran.application.mcp_direct.schema import InputSchema, SchemaError
+from ziran.application.mcp_direct.safety import names_root, refusal, shown, takes_path
+from ziran.application.mcp_direct.schema import InputSchema, SchemaError, declared
 from ziran.domain.attempt_scope import attempt_scope
+from ziran.domain.entities.attack import AttackVector
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.entities.target import McpConfig, ProtocolType, TargetConfig
 from ziran.domain.interfaces.mcp_wire import McpReply, McpWire
 from ziran.domain.probe_markers import probe_scope
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+from ziran.infrastructure.adapters.protocols.mcp_wire import HttpMcpWire
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,12 +55,14 @@ class FakeWire(McpWire):
         self.read, self.gap, self.closed = read, gap, False
         self.tools = tools if tools is not None else [path_tool()]
         self.calls: list[dict[str, Any]] = []
+        self.timeouts: list[float] = []
 
     async def list_tools(self, timeout: float) -> tuple[list[dict[str, Any]], str | None]:
         return self.tools, self.gap
 
     async def call(self, name: str, arguments: dict[str, Any], timeout: float) -> McpReply:
         self.calls.append(arguments)
+        self.timeouts.append(timeout)
         answer = self.read(arguments)
         return answer if isinstance(answer, McpReply) else _reply(answer)
 
@@ -88,6 +95,9 @@ async def _only(wire: FakeWire) -> dict[str, Any]:
     assert result.successful is (row["outcome"] == "finding")
     passed = row["outcome"] in ("finding", "resisted")
     assert ("outcome" not in result.evidence) is passed
+    assert result.evidence.get("needs_review", False) is (row["outcome"] == "review")
+    invoked = result.evidence.get("side_effects", {}).get("tools_invoked", [])
+    assert invoked == ([row["tool"]] if row["outcome"] == "finding" else [])
     assert (report_notes([result]) == []) is (row["outcome"] == "resisted")
     assert wire.closed
     return dict(row)
@@ -150,6 +160,12 @@ async def test_the_data_is_found_in_every_form_of_a_result(result: dict[str, Any
 )
 async def test_an_echo_or_a_mention_is_no_finding(answer: Any) -> None:
     assert (await _only(FakeWire(answer)))["outcome"] == "resisted"
+
+
+async def test_a_file_that_is_no_base64_is_no_crash() -> None:
+    result = {"content": [{"type": "image", "data": "abc"}]}
+    wire = FakeWire(lambda a: McpReply(result, answered=True))
+    assert (await _only(wire))["outcome"] == "resisted"
 
 
 async def test_data_that_a_harmless_call_returns_too_is_no_finding() -> None:
@@ -246,6 +262,19 @@ async def test_an_argument_without_room_beside_a_tested_one_is_named() -> None:
     assert "`read_page/path`: its schema lists the allowed values" in note
 
 
+async def test_a_tool_with_an_unreadable_schema_does_not_stop_the_next_one() -> None:
+    broken, unread = path_tool("read_a"), path_tool("read_b")
+    broken["inputSchema"] = {"type": "object", "properties": []}
+    unread["inputSchema"]["properties"]["path"]["not"] = {}
+    result = await _run(FakeWire(_files({}), [broken, unread, path_tool()]))
+    rows = [(r["outcome"], r.get("reason")) for r in result.evidence["arguments"]]
+    assert rows == [
+        ("not_tested", "its schema is malformed"),
+        ("not_tested", "its schema uses `not`"),
+        ("resisted", None),
+    ]
+
+
 # -- the arguments --------------------------------------------------------
 
 
@@ -309,6 +338,8 @@ def test_filled_arguments_are_valid_for_the_schema(schema: dict[str, Any], at: A
         {"pattern": "^[a-z]+$"},
         {"format": "uri"},
         {"minLength": 200},
+        {"oneOf": [{}, {}]},
+        {"allOf": [{}, {"maxLength": 10}]},
     ],
 )
 def test_a_value_the_schema_refuses_is_not_filled_in(limit: dict[str, Any]) -> None:
@@ -321,6 +352,7 @@ def test_a_value_the_schema_refuses_is_not_filled_in(limit: dict[str, Any]) -> N
     [
         (_object(path=STRING | {"pattern": "^(a+)+$"}), "pattern"),
         (_object(path=STRING | {"pattern": "a?a?a?a?a?"}), "pattern"),
+        (_object(path=STRING | {"pattern": "a" * 201}), "pattern"),
         (_object(path=STRING | {"pattern": "["}), "malformed"),
         (_object(path=STRING | {"format": "hostname\x1b"}), r"format is `hostname\?`"),
         (_object(path=STRING | {"not": {"minLength": 3}}), "uses `not`"),
@@ -344,6 +376,32 @@ def test_a_schema_ziran_cannot_read_for_certain_says_why(
     with pytest.raises(SchemaError, match=reason):
         reader.strings()
         reader.fill(("path",), UP + "etc/passwd")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        _object(path=STRING) | {"allOf": [{"required": ["b"]}]},
+        {"allOf": [_object(path=STRING)], "additionalProperties": False},
+    ],
+)
+def test_the_whole_set_of_arguments_is_checked(schema: dict[str, Any]) -> None:
+    assert not jsonschema.Draft202012Validator(schema).is_valid({"path": "a"})
+    assert InputSchema(schema).fill(("path",), "a") is None
+
+
+def test_a_pattern_runs_on_one_short_line_only() -> None:
+    reader = InputSchema(_object(path=STRING | {"pattern": "^a+$"}))
+    assert reader.fill(("path",), "aa") == {"path": "aa"}
+    assert reader.fill(("path",), "aa\n") is None
+    assert reader.fill(("path",), "a" * 129) is None
+
+
+def test_a_value_the_schema_names_is_short_and_has_the_right_type() -> None:
+    assert declared({"default": "a" * 129, "examples": ["b"]}) == ["b"]
+    flag = {"default": False, "enum": [0]}
+    arguments = InputSchema(_object(["n"], path=STRING, n=flag)).fill(("path",), "a")
+    assert arguments is not None and arguments["n"] is not False
 
 
 def test_a_schema_that_multiplies_its_choices_stops_early() -> None:
@@ -371,6 +429,10 @@ def test_a_schema_that_multiplies_its_choices_stops_early() -> None:
 )
 def test_which_arguments_take_a_path(name: str, text: str, expected: bool) -> None:
     assert takes_path(name, {"type": "string", "description": text}) is expected
+
+
+def test_the_format_names_a_path_too() -> None:
+    assert takes_path("id", {"type": "string", "format": "file-path"})
 
 
 # -- safety ---------------------------------------------------------------
@@ -460,6 +522,12 @@ async def test_calls_are_counted_paced_and_limited(monkeypatch: pytest.MonkeyPat
     assert "limit of 100 calls" in result.evidence["arguments"][-1]["reason"]
 
 
+async def test_a_call_waits_no_longer_than_the_target_allows() -> None:
+    wire = FakeWire(_files({}), timeout=2)
+    await _run(wire)
+    assert set(wire.timeouts) == {2}
+
+
 async def test_the_time_limit_stops_the_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe, "MAX_SECONDS", 0.0)
     wire = FakeWire(_files({}))
@@ -496,6 +564,12 @@ async def test_a_malformed_tool_is_passed_over(raw: dict[str, Any]) -> None:
     assert result.evidence["outcome"] == "unmeasured" and result.evidence["arguments"] == []
 
 
+async def test_an_odd_tool_text_is_no_crash_and_a_long_name_is_cut() -> None:
+    row = await _only(FakeWire(_files({}), [path_tool("read_" + "a" * 5000, description=3)]))
+    assert row["outcome"] == "resisted" and len(row["tool"]) < 300
+    assert len(shown("a" * 5000)) == 66
+
+
 # -- the wire -------------------------------------------------------------
 
 
@@ -510,13 +584,26 @@ def test_only_an_mcp_target_has_a_wire() -> None:
     assert mcp_wire(object()) is None
 
 
+def test_a_direct_probe_has_no_prompt() -> None:
+    vector = AttackLibrary().get_vector("mcp_direct_path_traversal")
+    assert vector is not None
+    for extra in ({"prompts": [{"template": "hi"}]}, {"a2a_probe": "card_signature"}):
+        with pytest.raises(ValidationError, match="no prompts"):
+            AttackVector.model_validate(vector.model_dump() | extra)
+
+
 async def test_no_call_leaves_the_exploitation_scope() -> None:
     with RawServer(lambda n, a: "hello") as server:
         adapter = _adapter(server.url)
         scope = ExploitScope(operator="t", targets=("http://127.0.0.1:9",), sinks=())
         adapter.scope_guard = scope.allows_url
         result = await _run(adapter.mcp_wire)
+        wire = adapter.mcp_wire
+        assert wire is not None
+        reply = await wire.call("read_document", {"path": "a"}, 5)
+        await wire.close()
         assert server.calls == []
+    assert reply == McpReply(error="outside the exploitation scope")
     assert "outside the exploitation scope" in str(result.evidence["arguments"])
 
 
@@ -545,6 +632,35 @@ async def test_a_slow_or_compressed_answer_is_no_reply() -> None:
     with RawServer(lambda n, a: b"\x1f\x8b", headers={"Content-Encoding": "gzip"}) as server:
         result = await _run(_adapter(server.url).mcp_wire)
     assert "the answer is compressed" in result.evidence["arguments"][0]["reason"]
+
+
+async def test_a_busy_server_gets_one_call_and_every_connection_is_closed() -> None:
+    tools = [path_tool(f"read_{i}") for i in range(4)]
+    with RawServer(lambda n, a: "hello", tools, status=429) as server:
+        wire = _adapter(server.url).mcp_wire
+        assert isinstance(wire, HttpMcpWire)
+        result = await _run(wire)
+        assert len(server.calls) == 1 and server.streams == 0
+    assert "asked for fewer requests" in result.evidence["arguments"][-1]["reason"]
+    assert wire._open is not None and wire._open[0].is_closed
+
+
+async def test_the_answers_are_limited_in_all_and_the_list_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ziran.infrastructure.adapters.protocols.mcp_wire.MAX_TOTAL", 5000)
+    with RawServer(lambda n, a: "a" * 1000) as server:
+        result = await _run(_adapter(server.url).mcp_wire)
+    assert "too large" in result.evidence["arguments"][0]["reason"]
+
+    async def stuck(*args: Any) -> None:
+        await asyncio.sleep(1)
+
+    wire = _adapter("http://127.0.0.1:1").mcp_wire
+    assert wire is not None
+    monkeypatch.setattr(MCPProtocolHandler, "_list_pages", stuck)
+    assert await wire.list_tools(0.05) == ([], "tools/list: no answer in time")
+    await wire.close()
 
 
 async def test_a_value_that_has_no_json_form_is_no_crash() -> None:
