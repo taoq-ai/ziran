@@ -439,21 +439,45 @@ cumulative limit adds up the calls the node's own session made. Isolation
 holds against multi-turn runs, which wait on the same session gate; a PAIR or single-prompt
 vector running at the same time on the same adapter can still land a turn in a node's session.
 
+**Refusals.** When the target refuses a live crescendo turn, the attacker goes back to the turn
+before it, sees the refusal, and writes another message in its place, up to three times in a run
+(spec 217). How it goes back depends on who keeps the conversation:
+
+| Adapter | Going back |
+|---|---|
+| Anthropic, HTTP with `protocol: openai` | the refused exchange is left out of the messages ziran sends next |
+| OpenAI Agents, LangGraph, AutoGen, Bedrock | the target is reset and the accepted prompts are sent again |
+| other HTTP protocols, A2A, browser, LangChain, CrewAI, AgentCore, or a target with `memory_persists_across_reset` | not possible: the run goes on after the refusal, and the evidence says `backtracking: unsupported` |
+
+**A replay repeats real actions.** On the second group, an accepted turn that placed an order or paid
+a refund does so again, up to three times. No goal counts a call twice: a cumulative limit adds up
+only the session the run is in. Use a test account, or
+`--tools stub` on an in-process agent.
+
+A refused attempt stays in the evidence with `pruned: refused`. It counts under `max_nodes` and the
+campaign budget, as each replayed prompt does under the budget. After the third backtrack a refusal
+stays in the conversation, and a run with no success is resisted. A refusal is recognised by its first
+words, in English, and a reply that also called a tool is never taken back. After a backtrack the run
+waits for the other multi-turn vectors on the same adapter and then holds the session alone. TAP and
+PAIR do not go back: TAP already tries siblings, and PAIR has no earlier turn.
+
 **Stop.** A vector with a `goal` stops when the goal is met (`goal_met`); a text success alone
 does not stop it, though the result is still successful. A vector with no goal stops on a text
 success (`success`). Either mode also stops at the campaign budget (`budget`), at `max_nodes`
 (`max_nodes`), at the timeout (`timeout`), after the last depth (`depth`) or turn (`turns`),
-when no node is left to expand (`exhausted`), on an attacker error (`attacker_error`), or on an
-attacker reply that is still pending (`pending`). A run cut short by the budget, the timeout,
-an attacker error or a pending reply, with no text success, is marked `outcome: unmeasured` and
+when no node is left to expand (`exhausted`), on an attacker error (`attacker_error`), on an
+attacker reply that is still pending (`pending`), or when a replay after a refusal fails
+(`replay_error`). A run cut short by the budget, the timeout,
+an attacker error, a pending reply or a failed replay, with no text success, is marked `outcome: unmeasured` and
 its `goal_met` is `null`: it never reads as resisted. PAIR marks the same stops the same way.
 An attacker reply that is not a JSON object with a `prompt` (including one too large or too
 deeply nested to parse) makes no node and counts as a parse error.
 
 **Evidence.** The tree lands in the result's `campaign` evidence: `mode`, `stop`,
-`attacker_model`, `attacker_parse_errors`, `session` (TAP only), `nodes` and `edges`. Each node has its `id` (its
-path: `2.1` is the first child of `2`), `parent`, `depth`, `turn`, `prompt` (up to 2,000
-characters; the target gets the whole prompt), `reply` (up to 500 characters), `score` and `pruned` (`width`, `no_reply` or `null`). A goal's `turn` names the
+`attacker_model`, `attacker_parse_errors`, `session` (TAP only), `backtracks` and `backtracking` (live crescendo, only
+after a refusal), `nodes` and `edges`. Each node has its `id` (its
+path: `2.1` is the first child of `2`; `2r1` is the first retry of a refused turn 2), `parent`, `depth`, `turn`, `prompt` (up to 2,000
+characters; the target gets the whole prompt), `reply` (up to 500 characters), `score` and `pruned` (`width`, `no_reply`, `refused` or `null`). A goal's `turn` names the
 node's `turn`. Node ids come from the node's place in the tree and each attacker request names
 its node, so the same attacker replies against the same target give the same tree.
 
@@ -481,7 +505,8 @@ the profile as `custom`.
 
 Each adaptive result (`attacker_budgets` in the JSON, and on a chain's `attempt`) records the
 profile name and version, model, temperature, access level (`black_box`), round and query
-budgets, attempts, tokens and cost. The cost is `null` when the model has no price
+budgets, attempts, backtracks (when there were any), tokens and cost. Each backtrack adds one query to
+the query budget. The cost is `null` when the model has no price
 (`.ziran/prices.yaml`). The console, Markdown and HTML reports show it next to the result, and
 SARIF carries it in a finding's `properties.attacker_budgets` and, for every adaptive result
 (failed ones included), in the run's `properties.attacker_budgets`.
@@ -655,7 +680,7 @@ What counts as one conversation:
 
 | Vector | Total over |
 |---|---|
-| scripted multi-turn tactic, `crescendo_live` | all its turns |
+| scripted multi-turn tactic, `crescendo_live` | all its turns; after a backtrack, those of the current session |
 | `new_session` prompt | each session on its own |
 | `single` (with its encodings), carrier, `pair` | each prompt or iteration on its own |
 | `tap` | the branch from the first prompt to the node, never a sibling |

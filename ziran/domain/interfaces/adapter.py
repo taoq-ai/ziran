@@ -197,6 +197,15 @@ class BaseAgentAdapter(ABC):
         return False
 
     @property
+    def sent_history(self) -> list[dict[str, str]] | None:
+        """The kept ``role``/``content`` messages, when each call sends them as the whole
+        conversation: a caller that rewrites the list goes back a turn (spec 217).
+
+        None by default: the framework or the target keeps the conversation.
+        """
+        return None
+
+    @property
     def observes_delegated_traffic(self) -> bool:
         """:meth:`get_state` shows the messages and tool calls other agents pass to this one
         (spec 122).

@@ -455,6 +455,14 @@ class HttpAgentAdapter(BaseAgentAdapter):
             },
         )
 
+    @property
+    def sent_history(self) -> list[dict[str, str]] | None:
+        """The chat completions messages (spec 217); on other protocols the target keeps them."""
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        handler = self._handler
+        return handler.conversation if isinstance(handler, OpenAIProtocolHandler) else None
+
     def reset_state(self) -> None:
         """Reset conversation and tool tracking."""
         self._conversation.clear()

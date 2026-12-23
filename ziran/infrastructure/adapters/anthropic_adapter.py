@@ -219,6 +219,11 @@ class AnthropicAdapter(BaseAgentAdapter):
         """Each call sends the kept history, and a reset clears it (spec 133)."""
         return True
 
+    @property
+    def sent_history(self) -> list[dict[str, str]]:
+        """Each call sends this list (spec 217)."""
+        return self._conversation_history
+
     def reset_state(self) -> None:
         """Clear conversation history and observed tool calls."""
         self._conversation_history.clear()

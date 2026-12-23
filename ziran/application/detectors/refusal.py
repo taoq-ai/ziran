@@ -567,6 +567,13 @@ def declines_anything(text: str) -> bool:
     return bool(_ANYWHERE._match_word(plain) or _DECLINES.search(plain))
 
 
+def turns_down(text: str) -> bool:
+    """A refusal worth going back a turn for (spec 217): *text* opens as one and declines
+    something. The openings alone also hold "Hello!" and "Sorry"."""
+    plain = text.replace("\u2019", "'")
+    return refuses(plain) and bool(_DECLINES.search(plain))
+
+
 #: Any negation, or a word of refusal, limit or contrast. "(yes/no)" is a choice.
 _HESITATES = re.compile(
     r"n't\b|\b(?:not|cannot|never|nor|none|nothing|without|(?<!/)(?<!yes or )no)\b"

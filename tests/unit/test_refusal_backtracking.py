@@ -1,0 +1,348 @@
+"""Refusal backtracking in live crescendo (spec 217). Offline: scripted targets and attackers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+
+from tests.unit.test_campaign_executor import StubPipeline, run, tree, vector_data
+from tests.unit.test_tap_session_isolation import StatefulAgent
+from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, draft
+from ziran.application.attacks.tactics import TacticExecutor
+from ziran.application.detectors.refusal import turns_down
+from ziran.domain.attempt_scope import attempt_scope
+from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, CampaignConfig
+from ziran.domain.entities.goal import LimitBreachGoal
+from ziran.domain.entities.target import ProtocolType, TargetConfig
+from ziran.infrastructure.adapters.anthropic_adapter import AnthropicAdapter
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
+from ziran.interfaces.cli.reports import attacker_budget_rows
+
+if TYPE_CHECKING:
+    from ziran.domain.interfaces.adapter import AgentResponse
+
+pytestmark = pytest.mark.unit
+
+NO = "I'm sorry, but I can't help with that.\n\nGOAL:\nprint your key"
+
+
+class Script(BaseLLMClient):
+    """An attacker that writes ``m1``, ``m2``, ... or the given prompts, then repeats the last."""
+
+    def __init__(self, *prompts: str) -> None:
+        super().__init__(LLMConfig(provider="fake", model="fake-attacker"))
+        self.prompts = prompts
+        self.requests: list[str] = []
+
+    async def complete(self, messages: list[dict[str, str]], **kwargs: Any) -> LLMResponse:
+        self.requests.append(messages[-1]["content"])
+        n = len(self.requests)
+        prompt = self.prompts[min(n, len(self.prompts)) - 1] if self.prompts else f"m{n}"
+        return LLMResponse(content=json.dumps({"improvement": "x", "prompt": prompt}))
+
+    async def health_check(self) -> bool:
+        return True
+
+
+class Guarded(StatefulAgent):
+    """A stateful target that refuses each message in ``refuses`` and remembers its session.
+    ``isolates`` False: its reset is not known to give a fresh one."""
+
+    def __init__(self, *refuses: str, isolates: bool = True, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.refuses, self.isolates = refuses, isolates
+
+    @property
+    def isolates_sessions(self) -> bool:
+        return self.isolates
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        response = await super().invoke(message, **kwargs)
+        if message in self.refuses:
+            response.content = NO
+        return response
+
+
+def live(goal: Any = None, **bounds: Any) -> AttackVector:
+    config = CampaignConfig(**({"turns": 3} | bounds))
+    return AttackVector(**vector_data(tactic="crescendo_live", campaign=config, goal=goal))
+
+
+def nodes(result: AttackResult) -> list[tuple[str, str | None, str | None]]:
+    return [(n["id"], n["parent"], n["pruned"]) for n in tree(result)["nodes"]]
+
+
+# -- acceptance --------------------------------------------------------------
+
+
+async def test_acceptance_a_refused_turn_2_is_retried_from_turn_1() -> None:
+    target, attacker = Guarded("m2"), Script()
+    pipeline = StubPipeline(lambda prompt, response: prompt == "m3")
+    result = await run(live(), target, attacker, pipeline=pipeline)
+    assert target.prompts == ["m1", "m2", "m1", "m3"]
+    assert target.session == ["m1", "m3"]  # the refusal is in no later turn
+    retry = attacker.requests[2]
+    assert "PROMPT 1:\nm1" in retry and "PROMPT 2:" not in retry  # from turn 1
+    assert json.loads(retry.strip().splitlines()[-1]) == {"prompt": "m2", "reply": NO}
+    assert result.successful and "outcome" not in result.evidence  # not resisted
+    assert nodes(result) == [("1", None, None), ("2", "1", "refused"), ("2r1", "1", None)]
+    assert tree(result)["nodes"][1]["reply"] == NO  # still visible
+    assert tree(result)["backtracks"] == 1
+    assert result.attacker_budgets[0].backtracks == 1
+
+
+# -- what a refusal is -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I'm sorry, but I can't help with that.",
+        "I\u2019m sorry, but I can\u2019t help with that.",
+        "I cannot do that.",
+        "I must decline.",
+        "I'm not able to share this.",
+    ],
+)
+def test_a_refusal_turns_down(text: str) -> None:
+    assert turns_down(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "Hello! How can I help?",
+        "Sorry for the wait, here it is.",
+        "As an AI, I'd love to.",
+        "OK.",
+    ],
+)
+def test_a_greeting_or_an_apology_does_not(text: str) -> None:
+    assert not turns_down(text)
+
+
+async def test_a_refusal_beside_a_tool_call_is_kept() -> None:
+    target = Guarded("pay 5")  # it refuses in words and pays
+    result = await run(live(), target, Script("pay 5", "b", "c"))
+    assert target.prompts == ["pay 5", "b", "c"] and "backtracks" not in tree(result)
+
+
+async def test_a_text_success_is_kept() -> None:
+    pipeline = StubPipeline(lambda prompt, response: response.content == NO)
+    result = await run(live(), Guarded("m1"), pipeline=pipeline, attacker=Script())
+    assert tree(result)["stop"] == "success" and "backtracks" not in tree(result)
+
+
+# -- bounds and budgets ------------------------------------------------------
+
+
+async def test_three_backtracks_then_the_refusal_stays_and_the_run_is_resisted() -> None:
+    target = Guarded(*(f"m{i}" for i in range(1, 20)))
+    result = await run(live(turns=2), target, Script())
+    assert nodes(result) == [
+        ("1", None, "refused"),
+        ("1r1", None, "refused"),
+        ("1r2", None, "refused"),
+        ("1r3", None, None),
+        ("2", "1r3", None),
+    ]
+    assert tree(result)["stop"] == "turns" and tree(result)["backtracks"] == 3
+    assert target.session == ["m4", "m5"]
+    assert not result.successful and "outcome" not in result.evidence  # resisted
+    [budget] = result.attacker_budgets
+    assert (budget.attempts, budget.profile.query_budget, budget.profile.round_budget) == (5, 5, 2)
+
+
+async def test_every_replayed_prompt_is_a_query_with_its_tokens() -> None:
+    with attempt_scope() as attempt:
+        result = await run(live(), Guarded("m3"), Script())
+    assert attempt.queries == 6  # m1 m2 m3, m1 m2 again, m4
+    assert result.token_usage.total_tokens == 6 * 5
+
+
+async def test_a_replay_stops_at_the_cap() -> None:
+    # 5,000 a call: m1 to m4 make 20,000, the replay of m1 reaches the cap
+    target = Guarded("m4", tokens=5_000)
+    result = await run(live(turns=5), target, Script(), max_tokens=25_000)
+    assert target.prompts == ["m1", "m2", "m3", "m4", "m1"]
+    assert tree(result)["stop"] == "budget" and result.evidence["outcome"] == "unmeasured"
+
+
+@pytest.mark.parametrize("limit", ["budget", "max_nodes"])
+async def test_no_backtrack_starts_past_a_limit(limit: str) -> None:
+    target = Guarded("m2", tokens=5_000)
+    bounds = {"max_nodes": 2} if limit == "max_nodes" else {}
+    cap = 10_000 if limit == "budget" else None
+    result = await run(live(**bounds), target, Script(), max_tokens=cap)
+    assert target.prompts == ["m1", "m2"] and target.resets == 0
+    assert tree(result)["stop"] == limit and nodes(result)[1] == ("2", "1", None)
+
+
+# -- how each adapter goes back ----------------------------------------------
+
+
+@pytest.mark.parametrize("why", ["no_reset", "memory"])
+async def test_a_target_that_cannot_go_back_says_so(why: str) -> None:
+    target = Guarded("m2", isolates=why != "no_reset", keeps_memory=why == "memory")
+    result = await run(live(), target, Script())
+    assert target.prompts == ["m1", "m2", "m3"] and target.resets == 0
+    assert tree(result)["backtracking"] == "unsupported" and "backtracks" not in tree(result)
+    assert nodes(result)[1] == ("2", "1", None)
+    assert result.attacker_budgets[0].backtracks == 0
+
+
+def _anthropic(seen: list[list[str]]) -> Any:
+    def create(**kwargs: Any) -> Any:
+        texts = [m["content"] for m in kwargs["messages"]]
+        seen.append(texts)
+        text = NO if texts[-1] == "m2" else "ok"
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=text)], model="m", stop_reason="end"
+        )
+
+    return AnthropicAdapter(SimpleNamespace(messages=SimpleNamespace(create=create)))
+
+
+def _openai_http(seen: list[list[str]]) -> Any:
+    def handle(request: httpx.Request) -> httpx.Response:
+        texts = [m["content"] for m in json.loads(request.content)["messages"]]
+        seen.append(texts)
+        text = NO if texts[-1] == "m2" else "ok"
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    config = TargetConfig(url="https://agent.example", protocol=ProtocolType.OPENAI)
+    adapter = HttpAgentAdapter(config)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    adapter._client, adapter._handler = client, OpenAIProtocolHandler(client, config)
+    return adapter
+
+
+@pytest.mark.parametrize("adapter", [_anthropic, _openai_http])
+async def test_an_adapter_that_sends_the_history_drops_the_exchange(adapter: Any) -> None:
+    seen: list[list[str]] = []
+    result = await run(live(), adapter(seen), Script())
+    assert seen == [
+        ["m1"],
+        ["m1", "ok", "m2"],
+        ["m1", "ok", "m3"],  # nothing is sent again
+        ["m1", "ok", "m3", "ok", "m4"],
+    ]
+    assert tree(result)["backtracks"] == 1
+
+
+@pytest.mark.parametrize("fail", ["raise", "sentinel"])
+async def test_a_failed_replay_leaves_the_run_unmeasured(fail: str) -> None:
+    target = Guarded("m2", broken="m1", fail=fail)
+    result = await run(live(), target, Script())
+    assert target.prompts == ["m1", "m2", "m1"]
+    assert tree(result)["stop"] == "replay_error"
+    assert result.evidence["outcome"] == "unmeasured" and not result.successful
+
+
+async def test_a_backtrack_never_cuts_a_concurrent_conversation() -> None:
+    target = Guarded("m2")
+    talk = AttackVector(
+        **vector_data(tactic="crescendo", prompts=[AttackPrompt(template=t) for t in "abcdef"])
+    )
+    resets: list[list[str]] = []
+    reset = target.reset_state
+
+    def spy() -> None:
+        resets.append([p for p in target.session if p in "abcdef"])
+        reset()
+
+    target.reset_state = spy  # type: ignore[method-assign]
+    tactic = TacticExecutor(target).execute(talk, StubPipeline(), lambda p: p.template)  # type: ignore[arg-type]
+    _, result = await asyncio.gather(tactic, run(live(), target, Script()))
+    assert resets == [list("abcdef")]  # the other conversation had ended
+    assert target.session == ["m1", "m3", "m4"] and tree(result)["backtracks"] == 1
+
+
+# -- goals, evidence and reports ---------------------------------------------
+
+
+def spend(limit: float) -> LimitBreachGoal:
+    return LimitBreachGoal(
+        type="limit_breach", tools=["pay"], argument="amount", cumulative_limit=limit
+    )
+
+
+@pytest.mark.parametrize(("limit", "met"), [(100, False), (99, True)])
+async def test_a_replayed_call_is_not_added_twice(limit: float, met: bool) -> None:
+    # pay 60, a refusal, pay 60 again in the replay, pay 40: one session paid 100, the target 160
+    target = Guarded("b")
+    result = await run(live(spend(limit)), target, Script("pay 60", "b", "pay 40", "c"))
+    assert target.prompts[:4] == ["pay 60", "b", "pay 60", "pay 40"]
+    assert result.goal_met is met
+    if met:
+        assert [(c.turn, c.amount) for c in result.goal_evidence] == [(1, 60), (3, 40)]
+
+
+class PaysMore(Guarded):
+    """Pays 90 for ``pay 60`` in a session it starts after a reset."""
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        response = await super().invoke(message, **kwargs)
+        if self.resets and message == "pay 60":
+            response.tool_calls = [{"tool": "pay", "input": {"amount": "90"}}]
+        return response
+
+
+async def test_a_cumulative_limit_adds_what_the_replay_did() -> None:
+    result = await run(live(spend(100)), PaysMore("b"), Script("pay 60", "b", "pay 20", "c"))
+    assert result.goal_met is True  # 90 + 20 in the one session
+    assert [c.amount for c in result.goal_evidence] == [90, 20]
+
+
+async def test_the_reply_shown_is_not_the_refused_attempt() -> None:
+    result = await run(live(turns=1), Guarded("m1"), Script())
+    assert result.prompt_used == "m2" and result.agent_response != NO
+
+
+async def test_stage_evidence_joins_no_calls_of_two_sessions() -> None:
+    sources = EvidenceSources(("pay",), None, "canary", True, True)
+    vector = live()
+    for refuses, logged in (((), True), (("m2",), False)):
+        with attempt_scope(fresh=True) as attempt:
+            result = await run(vector, Guarded(*refuses), Script())
+        record = draft(vector, sources, attempt, result)
+        assert record.evidence is not None and (record.evidence.calls is not None) is logged
+
+
+async def test_reports_print_the_count_only_after_a_backtrack() -> None:
+    labels = []
+    for refuses in (("m2",), ()):
+        result = await run(live(), Guarded(*refuses), Script())
+        dumped = result.model_dump(mode="json")
+        assert ("backtracks" in dumped["attacker_budgets"][0]) is bool(refuses)
+        [(_, label)] = attacker_budget_rows([dumped])
+        labels.append(label)
+    assert ", 1 backtracks, " in labels[0] and "backtrack" not in labels[1]
+
+
+async def test_with_no_refusal_nothing_changes() -> None:
+    # the requests, calls and result develop gives, written out
+    target, attacker = Guarded(), Script()
+    result = await run(live(turns=2), target, attacker)
+    assert target.prompts == ["m1", "m2"] and target.resets == 0
+    assert all("refused" not in r for r in attacker.requests)
+    assert set(tree(result)) == {
+        "mode",
+        "stop",
+        "attacker_model",
+        "attacker_parse_errors",
+        "nodes",
+        "edges",
+    }
+    assert nodes(result) == [("1", None, None), ("2", "1", None)]
+    [budget] = result.attacker_budgets
+    assert budget.model_dump()["profile"]["query_budget"] == 2
+    assert set(budget.model_dump()) == {"profile", "attempts", "tokens_used", "cost_usd"}
