@@ -14,9 +14,11 @@ import asyncio
 import hashlib
 import json
 import math
+from contextlib import AsyncExitStack, nullcontext
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import estimate_tokens
+from ziran.application.attacks.tactics import _GATES, _SessionGate
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -37,6 +39,7 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.application.usage import CampaignBudget
@@ -158,6 +161,19 @@ class PairExecutor:
         self._attacker = attacker
         self._budget = budget
 
+    def _resets(self) -> bool:
+        """Whether a reset gives a fresh target session (spec 133)."""
+        adapter = self._adapter
+        return adapter.isolates_sessions and not adapter.memory_persists_across_reset
+
+    def _shared_session(self) -> AbstractAsyncContextManager[None]:
+        """A TAP or PAIR run's hold on the session it shares with the other vectors: a backtrack,
+        which rewrites that session, waits for it (spec 217). None where TAP nodes reset the
+        target themselves: they would wait for a whole PAIR run between two nodes."""
+        if self._resets():
+            return nullcontext()
+        return _GATES.setdefault(self._adapter, _SessionGate()).hold(exclusive=False)
+
     async def execute(
         self,
         attack: AttackVector,
@@ -205,7 +221,9 @@ class PairExecutor:
             return {**extra, **review, **errors, "pair": pair}
 
         try:
-            async with asyncio.timeout_at(deadline):
+            # the wait for the session counts; giving it back is outside, so it costs no result
+            async with AsyncExitStack() as held, asyncio.timeout_at(deadline):
+                await held.enter_async_context(self._shared_session())
                 for i in range(1, config.max_iterations + 1):
                     if self._budget.exceeded():
                         stop = "budget"

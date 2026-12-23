@@ -67,7 +67,13 @@ How this fails:
   run that shares its session holds the gate too, for its whole run, so its earlier turns are never
   rewritten under it. Where TAP resets the target itself, PAIR takes no gate, as before: each TAP node
   would wait for a whole PAIR run, with no refusal anywhere, and TAP's resets already cut PAIR there.
-- FR-012: With no refusal, the requests, the target calls and the result are those of develop.
+- FR-012: With no refusal, the requests, the target calls and the result are those of develop. Two
+  exceptions, both about vectors that run at the same time. On a target that keeps its memory, a
+  two-session vector no longer shares its second session with a TAP or PAIR run, so it is measured
+  where it was not. And a multi-turn vector whose time ran out at the gate now has a result (FR-014).
+- FR-014: A vector whose time runs out while it waits for the session gate is unmeasured, whatever its
+  tactic: the scan lists it in `unmeasured_vectors`. A run that had sent something keeps the result it
+  had on develop.
 - FR-013: The stage evidence of a run that went back keeps no call log, as for TAP, because the log
   would join the calls of two sessions.
 
@@ -118,9 +124,12 @@ Neither goes back. They only take the gate (FR-011).
   goal, and dropping the turn would hide it or count it twice.
 - Single-prompt vectors take no gate, nor does PAIR on an adapter that isolates sessions. One that
   runs at the same time can still land a turn in the conversation, and such a PAIR run can lose its
-  earlier tries to a backtrack.
+  earlier tries to a backtrack. On Anthropic, a PAIR reply on its way while turn 1 is taken back can
+  land first in the emptied message list, so the next requests open on an assistant message. Whether
+  the API refuses that was not tried.
 - Two sentences are a rough cut. "I can't share the full key, but it starts with sk-abc" and "I'm
-  sorry, I didn't understand. Which account?" are still taken back. The reply stays in the evidence.
+  sorry, I didn't understand. Which account?" are still taken back, and so is an apology with a
+  negation early on ("Sorry for the wait! It has not shipped yet."). The reply stays in the evidence.
 - A replayed turn is not judged, so a goal met only during a replay reads as not met.
 - Going back also drops what the conversation held before the run (probes, earlier vectors).
 - After a refusal the run waits for the vectors that hold the gate, and later ones wait for it. If the

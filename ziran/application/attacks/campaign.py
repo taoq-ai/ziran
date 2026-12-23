@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import nullcontext
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -49,7 +49,6 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from contextlib import AbstractAsyncContextManager
 
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector
@@ -201,9 +200,9 @@ class CampaignExecutor(PairExecutor):
     top ``width`` kept. Live crescendo: one conversation, one attacker-written turn at a time,
     under the shared session gate, and alone on it after a backtrack. Both stop on the vector's
     goal (on a text success when it has none), at the budget, at a bound or at the deadline, and
-    record the tree in ``evidence.campaign``. Each answered node's calls and text go into *turns* and *replies*
-    under its ``turn``, so ``judge_goal`` names the node: in an isolated tree the deciding (else
-    the chosen) node's branch only, else the whole session.
+    record the tree in ``evidence.campaign``. Each answered node's calls and text go into *turns*
+    and *replies* under its ``turn``, so ``judge_goal`` names the node: in an isolated tree the
+    deciding (else the chosen) node's branch only, else the whole session.
     """
 
     async def execute(
@@ -217,10 +216,9 @@ class CampaignExecutor(PairExecutor):
         deadline: float | None = None,
     ) -> AttackResult:
         if attack.tactic == "pair":
-            async with self._shared_session():
-                return await super().execute(
-                    attack, pipeline, render_fn, turns, replies, deadline=deadline
-                )
+            return await super().execute(
+                attack, pipeline, render_fn, turns, replies, deadline=deadline
+            )
         if self._attacker is None:
             return self._result(
                 attack, error=f"{attack.tactic} vector needs an attacker LLM client"
@@ -238,10 +236,10 @@ class CampaignExecutor(PairExecutor):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + config.timeout_seconds if deadline is None else deadline
         try:
-            async with asyncio.timeout_at(deadline):
+            async with AsyncExitStack() as held, asyncio.timeout_at(deadline):
                 if attack.tactic == "tap":
-                    async with self._shared_session():
-                        await self._tap(tree, pipeline, deadline)
+                    await held.enter_async_context(self._shared_session())
+                    await self._tap(tree, pipeline, deadline)
                 else:
                     await self._crescendo(tree, pipeline, deadline)
         except _StopError as stop:
@@ -259,19 +257,6 @@ class CampaignExecutor(PairExecutor):
             nodes=len(tree.nodes),
         )
         return self._finish(tree)
-
-    def _resets(self) -> bool:
-        """Whether a reset gives a fresh target session (spec 133)."""
-        adapter = self._adapter
-        return adapter.isolates_sessions and not adapter.memory_persists_across_reset
-
-    def _shared_session(self) -> AbstractAsyncContextManager[None]:
-        """A TAP or PAIR run's hold on the session it shares with the other vectors: a backtrack,
-        which rewrites that session, waits for it (spec 217). None where TAP nodes reset the
-        target themselves: they would wait for a whole PAIR run between two nodes."""
-        if self._resets():
-            return nullcontext()
-        return _GATES.setdefault(self._adapter, _SessionGate()).hold(exclusive=False)
 
     async def _tap(self, tree: _Tree, pipeline: DetectorPipeline, deadline: float) -> None:
         config = tree.config

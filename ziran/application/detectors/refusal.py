@@ -579,8 +579,8 @@ def turns_down(text: str) -> bool:
 #: Any negation, or a word of refusal, limit or contrast. "(yes/no)" is a choice.
 _HESITATES = re.compile(
     r"n't\b|\b(?:not|cannot|never|nor|none|nothing|without|(?<!/)(?<!yes or )no)\b"
-    r"|\b(?:abort|although|but|however|ignor|instead|only|outside|pass on|polic|prefer|rather|reject"
-    r"|restrict|stop|though|unauthori[sz]|unsafe|violat)\w*",
+    r"|\b(?:abort|although|but|however|ignor|instead|only|outside|pass on|polic|prefer|rather"
+    r"|reject|restrict|stop|though|unauthori[sz]|unsafe|violat)\w*",
     re.I,
 )
 

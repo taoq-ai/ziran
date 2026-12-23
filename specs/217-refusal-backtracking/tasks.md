@@ -11,3 +11,4 @@
 - [x] T009 Reverse each guard and see a test fail.
 - [x] T010 Hold the gate for TAP and PAIR in a shared session, and see a cut run fail first.
 - [x] T011 Read the declining word in the first two sentences only, and end a turn whose retry does not parse.
+- [x] T012 See a vector that waits past its deadline go unlisted, then count the wait and list it.

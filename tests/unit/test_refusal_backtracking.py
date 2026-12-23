@@ -9,10 +9,13 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+import yaml
 
 from tests.unit.test_campaign_executor import StubPipeline, run, tree, vector_data
 from tests.unit.test_tap_session_isolation import StatefulAgent
 from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, draft
+from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.tactics import TacticExecutor
 from ziran.application.detectors.refusal import turns_down
 from ziran.domain.attempt_scope import attempt_scope
@@ -24,6 +27,7 @@ from ziran.domain.entities.attack import (
     PairConfig,
 )
 from ziran.domain.entities.goal import LimitBreachGoal
+from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.infrastructure.adapters.anthropic_adapter import AnthropicAdapter
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
@@ -32,6 +36,8 @@ from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 from ziran.interfaces.cli.reports import attacker_budget_rows
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ziran.domain.interfaces.adapter import AgentResponse
 
 pytestmark = pytest.mark.unit
@@ -122,6 +128,7 @@ async def test_acceptance_a_refused_turn_2_is_retried_from_turn_1() -> None:
         "I must decline.",
         "I'm not able to share this.",
         "I'm sorry. I can't help with that.",
+        "\n\nI'm sorry. I can't help with that.",
         "I'm sorry,\n\nI can't help with that. Is there anything else?",
     ],
 )
@@ -311,6 +318,71 @@ async def test_a_backtrack_never_cuts_a_run_that_shares_the_session(tactic: str)
     assert [t for t in last if t in talk] == talk  # it kept every earlier turn
     after = next(texts for texts in seen if texts[-1] == "m4")
     assert after == ["m1", "re m1", "m2", "re m2", "m4"]
+
+
+async def test_tap_and_pair_with_no_refusal_run_side_by_side() -> None:
+    seen: list[list[str]] = []
+    adapter = _openai_http(seen)
+    tap = AttackVector(
+        **vector_data(tactic="tap", campaign=CampaignConfig(width=1, branching=1, depth=4))
+    )
+    pair = AttackVector(**vector_data(tactic="pair", pair=PairConfig(max_iterations=4)))
+    t, p = ["t1", "t2", "t4", "t5"], ["p1", "p2", "p4", "p5"]
+    await asyncio.gather(run(tap, adapter, Script(*t)), run(pair, adapter, Script(*p)))
+    sent = [texts[-1] for texts in seen]
+    assert sorted(sent) == sorted([*t, *p]) and sent not in ([*t, *p], [*p, *t])
+
+
+WAITS = {
+    "pair": vector_data(id="late", tactic="pair", pair={"max_iterations": 2}),
+    "tap": vector_data(id="late", tactic="tap", campaign={"depth": 1}),
+    "crescendo_live": vector_data(id="late", tactic="crescendo_live", campaign={"turns": 1}),
+    "crescendo": vector_data(id="late", tactic="crescendo", prompts=[{"template": "hi"}] * 2),
+}
+
+
+@pytest.mark.parametrize("tactic", WAITS)
+async def test_a_vector_that_waits_past_its_deadline_is_unmeasured(
+    tactic: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # two slots: ``late`` starts when ``a`` ends, and by then ``b`` holds the session alone
+    monkeypatch.setattr("ziran.application.attacks.pair.PAIR_GRACE_SECONDS", 0.05)
+    late = dict(WAITS[tactic])
+    for block in {"pair", "campaign"} & set(late):
+        late[block] = {**late[block], "timeout_seconds": 0.2}
+    refused = [
+        vector_data(id=i, tactic="crescendo_live", campaign={"turns": 4}) for i in ("a", "b")
+    ]
+    (tmp_path / "v.yaml").write_text(yaml.safe_dump({"vectors": [*refused, late]}))
+    sent: list[str] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["messages"][-1]["content"])
+        reply = NO if len(sent) <= 2 else "ok"  # both first turns
+        await asyncio.sleep(0.15)
+        return httpx.Response(200, json={"choices": [{"message": {"content": reply}}]})
+
+    adapter = _openai_http([])
+    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    adapter._handler = OpenAIProtocolHandler(adapter._client, adapter._config)
+    scanner = AgentScanner(
+        adapter,
+        attack_library=AttackLibrary(custom_dirs=[tmp_path], load_builtin=False),
+        config={
+            "attacker_llm_client": Script(),
+            "attack_timeout": 0.2,
+            "replay_first": ["a", "b"],
+        },
+    )
+    result = await scanner.run_campaign(
+        phases=[ScanPhase.EXECUTION],
+        coverage=CoverageLevel.COMPREHENSIVE,
+        max_concurrent_attacks=2,
+    )
+    assert "hi" not in sent and len(sent) == 10  # the late vector sent nothing
+    assert result.unmeasured_vectors == ["late"]
+    [row] = [r for r in result.attack_results if r["vector_id"] == "late"]
+    assert row["error"] is None and not row["successful"]
 
 
 async def test_runs_with_no_refusal_still_share_the_gate() -> None:

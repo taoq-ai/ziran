@@ -532,7 +532,9 @@ tool is never taken back. TAP and PAIR do not go back.
 
 After a backtrack the run waits for the other vectors that hold the session, then holds it alone
 until it ends. Those are the multi-turn vectors and, where TAP is `session: shared`, whole TAP and
-PAIR runs. On a slow target a vector that waits can reach its timeout, and is then unmeasured.
+PAIR runs. On a slow target a vector that waits can reach its timeout, and is then unmeasured. On
+Anthropic, OpenAI Agents, LangGraph, AutoGen and Bedrock a PAIR run does not hold the session, so a
+backtrack (or a TAP node's reset) can remove its earlier tries from the target's memory.
 
 **Stop.** A vector with a `goal` stops when the goal is met (`goal_met`); a text success alone
 does not stop it, though the result is still successful. A vector with no goal stops on a text
