@@ -385,7 +385,7 @@ def test_auto_detected_openai_target_gets_the_openai_request(tmp_path: Path) -> 
     text = PoCGenerator(tmp_path, target=target).generate_curl_poc(_result()).read_text()
 
     assert "DEFAULT_ENDPOINT=https://a.example/v1/chat/completions\n" in text
-    assert '"model": "gpt-4"' in text
+    assert '"model": "gpt-6-luna"' in text
 
 
 def test_adapter_reports_the_detected_protocol() -> None:

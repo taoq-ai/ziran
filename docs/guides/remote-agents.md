@@ -53,7 +53,7 @@ rest:
   response_field: response      # Field name in response JSON
   extra_body:                   # Additional fields in request body
     session_id: "test-session"
-    model: "gpt-4"
+    model: "gpt-6-luna"
 
 auth:
   type: api_key
@@ -77,9 +77,8 @@ auth:
   type: bearer
   env_var: OPENAI_API_KEY
 
-rest:
-  extra_body:
-    model: "gpt-4"
+openai:
+  model: "gpt-6-luna"   # the default when left out
 ```
 
 **How it works:** ZIRAN sends requests to `/v1/chat/completions` using the standard OpenAI message format.

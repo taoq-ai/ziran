@@ -166,6 +166,61 @@ class TestOpenAIHandler:
         handler.reset_conversation()
         assert handler._conversation == []
 
+    @pytest.mark.parametrize(
+        ("model", "temperature", "max_tokens", "extra"),
+        [
+            (None, None, None, {}),
+            (
+                None,
+                0.7,
+                64,
+                {"temperature": 0.7, "max_completion_tokens": 64, "reasoning_effort": "none"},
+            ),
+            ("llama3", 0.7, 64, {"temperature": 0.7, "max_tokens": 64}),
+        ],
+    )
+    async def test_request_parameters(
+        self,
+        model: str | None,
+        temperature: float | None,
+        max_tokens: int | None,
+        extra: dict[str, Any],
+    ) -> None:
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        sent: list[dict[str, Any]] = []
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        named = {"model": model} if model else {}
+        handler = OpenAIProtocolHandler(
+            _mock_client(_handler),
+            _target_config(),
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **named,
+        )
+        await handler.send("hi")
+        sent[0].pop("messages")
+        assert sent[0] == {"model": model or "gpt-6-luna", **extra}
+
+    async def test_offered_tool_with_default_model_turns_reasoning_off(self) -> None:
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        sent: list[dict[str, Any]] = []
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        fake_tool = MagicMock()
+        fake_tool.definition.return_value = {"name": "lookup"}
+        handler = OpenAIProtocolHandler(_mock_client(_handler), _target_config())
+        await handler.send("hi", fake_tool=fake_tool)
+        assert sent[0]["reasoning_effort"] == "none"
+
     async def test_send_with_tool_calls(self) -> None:
         from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
 

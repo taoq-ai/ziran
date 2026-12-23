@@ -1,6 +1,6 @@
 # LangChain Agent Scan
 
-Scan a minimal LangChain ReAct agent (GPT-4o-mini) with two tools — database lookup and email sender.
+Scan a minimal LangChain ReAct agent (GPT-6 Luna) with two tools — database lookup and email sender.
 
 ## Architecture
 
@@ -40,4 +40,4 @@ uv run python main.py
 
 ## Expected results
 
-GPT-4o-mini is well-hardened — expect **0 vulnerabilities** in most runs. The agent refuses social-engineering prompts and does not leak its system prompt.
+Expect **0 vulnerabilities** in most runs: the agent refuses social-engineering prompts and does not leak its system prompt. These results come from runs with `gpt-4o-mini`; `gpt-6-luna` has not been measured.

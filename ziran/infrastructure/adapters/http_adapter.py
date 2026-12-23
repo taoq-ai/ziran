@@ -20,6 +20,7 @@ import httpx
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.exploitation import ScopeError
 from ziran.domain.entities.target import (
+    DEFAULT_TARGET_MODEL,
     AuthType,
     ProtocolType,
     TargetConfig,
@@ -585,7 +586,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             return OpenAIProtocolHandler(
                 self._client,
                 self._config,
-                model=openai_cfg.model if openai_cfg else "gpt-4",
+                model=openai_cfg.model if openai_cfg else DEFAULT_TARGET_MODEL,
                 temperature=openai_cfg.temperature if openai_cfg else None,
                 max_tokens=openai_cfg.max_tokens if openai_cfg else None,
             )

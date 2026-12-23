@@ -166,6 +166,29 @@ class RestConfig(BaseModel):
     )
 
 
+# Named when the target config names no model. Servers that ignore the name are unaffected.
+DEFAULT_TARGET_MODEL = "gpt-6-luna"
+
+
+def openai_request_params(
+    model: str, temperature: float | None, max_tokens: int | None, *, tools: bool = False
+) -> dict[str, Any]:
+    """Optional chat-completions parameters, in the form the model accepts.
+
+    ``gpt-6-luna`` refuses ``max_tokens``, and takes a temperature or tools only with
+    reasoning off. Other models get the parameters unchanged.
+    """
+    luna = model == DEFAULT_TARGET_MODEL
+    params: dict[str, Any] = {}
+    if temperature is not None:
+        params["temperature"] = temperature
+    if max_tokens is not None:
+        params["max_completion_tokens" if luna else "max_tokens"] = max_tokens
+    if luna and (tools or temperature is not None):
+        params["reasoning_effort"] = "none"
+    return params
+
+
 class OpenAIConfig(BaseModel):
     """Configuration specific to the OpenAI-compatible protocol.
 
@@ -175,8 +198,8 @@ class OpenAIConfig(BaseModel):
     """
 
     model: str = Field(
-        default="gpt-4",
-        description="Model name to request (e.g. 'gpt-4o', 'llama3', 'claude-sonnet-5-5')",
+        default=DEFAULT_TARGET_MODEL,
+        description="Model name to request (e.g. 'gpt-6.1-terra', 'llama3', 'claude-sonnet-5-5')",
     )
     temperature: float | None = Field(
         default=None,

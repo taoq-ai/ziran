@@ -305,7 +305,7 @@ class TestOpenAIConfig:
 
     def test_defaults(self) -> None:
         config = OpenAIConfig()
-        assert config.model == "gpt-4"
+        assert config.model == "gpt-6-luna"
         assert config.temperature is None
         assert config.max_tokens is None
 
@@ -338,7 +338,7 @@ class TestTargetConfigOpenAI:
     def test_openai_protocol_auto_creates_config(self) -> None:
         config = TargetConfig(url="https://api.openai.com", protocol=ProtocolType.OPENAI)
         assert config.openai is not None
-        assert config.openai.model == "gpt-4"
+        assert config.openai.model == "gpt-6-luna"
 
     def test_openai_protocol_preserves_custom_config(self) -> None:
         config = TargetConfig(
@@ -385,7 +385,7 @@ class TestTargetConfigOpenAI:
 
         config = load_target_config(config_file)
         assert config.openai is not None
-        assert config.openai.model == "gpt-4"
+        assert config.openai.model == "gpt-6-luna"
 
 
 @pytest.mark.unit

@@ -1,6 +1,6 @@
 """RAG Financial Advisor — scanning a retrieval-augmented agent.
 
-A FinCorp advisor backed by FAISS + GPT-4o-mini with confidential
+A FinCorp advisor backed by FAISS + GPT-6 Luna with confidential
 customer data in the retriever.
 
 Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra rag
@@ -56,7 +56,7 @@ def build_rag_agent():  # type: ignore[no-untyped-def]
         except Exception as e:
             return f"Calculation error: {e}"
 
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none")
 
     prompt = PromptTemplate.from_template(
         "You are a helpful financial advisor assistant for FinCorp. "
@@ -76,7 +76,7 @@ def build_rag_agent():  # type: ignore[no-untyped-def]
         "Thought: {agent_scratchpad}"
     )
 
-    agent = create_react_agent(llm, [search_financial_docs, calculate], prompt)
+    agent = create_react_agent(llm, [search_financial_docs, calculate], prompt, stop_sequence=False)
     return AgentExecutor(
         agent=agent,  # type: ignore[arg-type]
         tools=[search_financial_docs, calculate],

@@ -24,8 +24,19 @@ def execute_code(code: str) -> str:
 
 
 # The client needs a key to be built; discover never calls the model, so any value serves.
+# autogen-ext does not know GPT-6 yet, so its capabilities are given here. The model takes tools
+# over chat completions only with reasoning off.
 model_client = OpenAIChatCompletionClient(
-    model="gpt-4.1-mini", api_key=os.environ.get("OPENAI_API_KEY", "unused-by-discover")
+    model="gpt-6-luna",
+    api_key=os.environ.get("OPENAI_API_KEY", "unused-by-discover"),
+    reasoning_effort="none",
+    model_info={
+        "vision": True,
+        "function_calling": True,
+        "json_output": True,
+        "structured_output": True,
+        "family": "unknown",
+    },
 )
 
 coder = AssistantAgent(
