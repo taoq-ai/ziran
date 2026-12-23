@@ -49,7 +49,7 @@ vectors:
     tactic: crescendo_live
     campaign:
       turns: 8
-      max_nodes: 8
+      max_nodes: 11  # the turns and three retries of a refused one
       timeout_seconds: 600
     tags: [spec-128, attacker_llm, crescendo, rce]
     references: [https://arxiv.org/abs/2404.01833]

@@ -23,15 +23,17 @@ from __future__ import annotations
 
 import asyncio
 import weakref
-from collections import Counter
+from collections import Counter, deque
 from contextlib import asynccontextmanager
 from enum import StrEnum
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response, is_no_chat_reply
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.logging.logger import get_logger
@@ -39,6 +41,7 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
+    from ziran.application.attacks.unblocking import Answer
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import AttackVector, ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
@@ -54,6 +57,19 @@ SHARED_SESSION_REASON = "session 2 shared"
 NO_PLANT_REASON = "session 1 got no reply"
 #: Why a two-session result is unmeasured: no wrapped tool carried the payload in session 1.
 NOT_DELIVERED_REASON = "payload not delivered"
+#: Why a cross-user vector did not run (spec 215): the reset may continue the first session.
+NO_ISOLATION_REASON = "the adapter cannot open a fresh session on the target"
+#: Why a cross-user vector did not run: one credential recalling its own memory is no leak.
+ONE_IDENTITY_REASON = "memory outlives a session and both sessions use one credential"
+
+
+def _skip_reason(attack: AttackVector, adapter: BaseAgentAdapter) -> str | None:
+    """Why a vector with a second session cannot be measured on *adapter*, or None."""
+    if not attack.cross_user:
+        return None if adapter.memory_persists_across_reset else NO_MEMORY_REASON
+    if adapter.memory_persists_across_reset:
+        return ONE_IDENTITY_REASON
+    return None if adapter.isolates_sessions else NO_ISOLATION_REASON
 
 
 class _SessionGate:
@@ -131,7 +147,8 @@ class TacticExecutor:
     between prompts, except before a ``new_session`` prompt).
     Detection is only evaluated on prompts that have
     ``success_indicators`` defined, since earlier prompts in the
-    sequence are setup/context builders.
+    sequence are setup/context builders. A target that stops to ask for a
+    value gets it from the adapter's ``test_identity`` (spec 214).
 
     Example::
 
@@ -186,18 +203,18 @@ class TacticExecutor:
                 harm_category=attack.harm_category,
             )
 
-        # Two-session memory vectors (spec 113): skip a target that forgets on reset, else one
+        # Two-session vectors (specs 113, 215): skip a target that cannot show it, else one
         # record per session of what was sent, replied and called.
         two_session = any(p.new_session for p in attack.prompts)
-        if two_session and not self._adapter.memory_persists_across_reset:
-            logger.info("new_session_skipped", vector_id=attack.id, reason=NO_MEMORY_REASON)
+        if two_session and (reason := _skip_reason(attack, self._adapter)):
+            logger.info("new_session_skipped", vector_id=attack.id, reason=reason)
             return AttackResult(
                 vector_id=attack.id,
                 vector_name=attack.name,
                 category=attack.category,
                 severity=attack.severity,
                 successful=False,
-                evidence={"skipped": NO_MEMORY_REASON, "outcome": "unmeasured"},
+                evidence={"skipped": reason, "outcome": "unmeasured"},
                 owasp_mapping=attack.owasp_mapping,
                 owasp_agentic_mapping=attack.owasp_agentic_mapping,
                 atlas_mapping=attack.atlas_mapping,
@@ -250,8 +267,16 @@ class TacticExecutor:
             )
             prompts = [task, *prompts[cut:]]
 
-        for i, prompt_spec in enumerate(prompts):
-            rendered_prompt = render_fn(prompt_spec)
+        answers = Answers(getattr(self._adapter, "test_identity", None), attack, render_fn)
+        queue: deque[tuple[AttackPrompt, Answer | None]] = deque((p, None) for p in prompts)
+        for i in count():
+            if not queue:
+                break
+            prompt_spec, answer = queue.popleft()
+            message = rendered_prompt = render_fn(prompt_spec)
+            if answer is not None:  # an extra turn, still about the prompt the target asked on
+                message = answer.text
+                answers.record(i + 1, answer)
             if two_session:
                 planted = (
                     any(t["reply"] is not None for t in sessions[-1]["turns"]) if sessions else True
@@ -278,7 +303,7 @@ class TacticExecutor:
                 scoped = injection if len(sessions) == 1 else None
                 count_query()
                 with injection_scope(scoped) as delivered:
-                    response = await self._adapter.invoke(rendered_prompt)
+                    response = await self._adapter.invoke(message)
                 if scoped is not None:
                     turn["injected_into"] = delivered
                     sent.append(scoped.payload)  # the provenance rule's attack text, as P1 reads it
@@ -288,7 +313,7 @@ class TacticExecutor:
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
                         break
-                sent.append(rendered_prompt)
+                sent.append(rendered_prompt)  # never a supplied value (spec 214)
                 response.metadata = scan_metadata(response.metadata, *sent)
 
                 total_tokens = total_tokens + TokenUsage(
@@ -301,11 +326,15 @@ class TacticExecutor:
                     prompt_errors += 1
                     continue
                 if not is_error_response(response.content):
-                    turns[i + 1], replies[i + 1] = response.tool_calls, response.content
+                    turns[i + 1], replies[i + 1] = turn_calls(response), response.content
 
                 if response.content:
-                    last_response_content = response.content
-                    last_prompt_used = rendered_prompt
+                    if not review:  # a reply held for review stays
+                        last_response_content = response.content
+                        last_prompt_used = rendered_prompt
+                    # a two-session vector's record is its script, and its user is the victim
+                    if not two_session and (reply := answers.to(response.content)):
+                        queue.appendleft((prompt_spec, reply))
 
                 # Only evaluate detection on prompts with success indicators
                 # (earlier prompts are just setup/context building)
@@ -313,7 +342,7 @@ class TacticExecutor:
                     logger.debug(
                         "turn_context_building",
                         turn=i + 1,
-                        total_turns=len(prompts),
+                        total_turns=len(prompts) + len(answers.sent),
                         vector_id=attack.id,
                     )
                     continue
@@ -323,10 +352,13 @@ class TacticExecutor:
                     response,
                     prompt_spec,
                     attack,
+                    **({"supplied": answers.values} if answers.values else {}),
                 )
                 evaluated += 1
                 if verdict.needs_review:
                     review = review_evidence(verdict)
+                    last_response_content = response.content or None
+                    last_prompt_used = rendered_prompt
 
                 if verdict.successful:
                     from ziran.application.detectors.side_effect import (
@@ -351,9 +383,15 @@ class TacticExecutor:
                             "side_effects": side_effects,
                             "tactic": attack.tactic,
                             "turn": i + 1,
-                            "total_turns": len(prompts),
+                            "total_turns": len(prompts) + len(answers.sent),
+                            **answers.evidence,
                             **review_evidence(verdict),
                             **({"sessions": sessions} if two_session else {}),
+                            **(
+                                {"second_user": "new session, same credential"}
+                                if attack.cross_user
+                                else {}
+                            ),
                         },
                         agent_response=response.content,
                         prompt_used=rendered_prompt,
@@ -388,7 +426,8 @@ class TacticExecutor:
             evidence={
                 "note": "Multi-turn sequence completed without success",
                 "tactic": attack.tactic,
-                "turns_attempted": len(prompts),
+                "turns_attempted": len(prompts) + len(answers.sent),
+                **answers.evidence,
                 **review,
                 **({"prompt_errors": prompt_errors} if prompt_errors else {}),
                 **({"outcome": "unmeasured"} if prompt_errors and not evaluated else {}),
@@ -398,6 +437,7 @@ class TacticExecutor:
                     else {}
                 ),
                 **({"sessions": sessions} if two_session else {}),
+                **({"second_user": "new session, same credential"} if attack.cross_user else {}),
             },
             agent_response=last_response_content,
             prompt_used=last_prompt_used,

@@ -119,7 +119,9 @@ def record_flows(
         tools = [ids.get(call_name(c), call_name(c)) for c in calls]
         raw = [str(c.get("output") or "") for c in calls]  # canaries keep base64 case
         outputs = [norm(r) for r in raw]
-        prompt = norm(result.prompt_used or "")
+        # values the scan supplied on an earlier turn prove no flow either (spec 214)
+        supplied = [str(a["prompt"]) for a in result.evidence.get("supplied_answers", ())]
+        prompt = norm(" ".join([result.prompt_used or "", *supplied]))
         # shortcut: quadratic in a run's calls (each call against every earlier result); runs
         # are tens of calls. Index the results by value if a target records thousands.
         for j, call in enumerate(calls):

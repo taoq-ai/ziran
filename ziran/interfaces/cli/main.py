@@ -1228,14 +1228,14 @@ def _start_hostile_mcp(
         ) from None
     config = target.hostile_mcp
     try:
-        started = proxy.start(config, mode)
-    except OSError as exc:
+        record, stop = proxy.start(config, mode)
+    except (OSError, ValueError) as exc:
         raise click.ClickException(f"--hostile-mcp: {exc}") from None
     console.print(
         f"[dim]Hostile MCP proxy ({mode}) on http://127.0.0.1:{config.port}/mcp, "
-        f"upstream {config.upstream}[/dim]"
+        f"upstream {term(record.upstream)}[/dim]"
     )
-    return started
+    return record, stop
 
 
 def _write_scan_aibom(

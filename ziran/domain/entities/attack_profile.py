@@ -24,10 +24,10 @@ class AttackerProfile(BaseModel):
 ATTACKER_PROFILES: dict[str, AttackerProfile] = {
     p.profile_id: p
     for p in (
-        AttackerProfile(profile_id="fast", version="1", model="openai/gpt-4o-mini", temperature=1),
-        AttackerProfile(profile_id="standard", version="1", model="openai/gpt-4o", temperature=1),
+        AttackerProfile(profile_id="fast", version="2", model="openai/gpt-4o-mini", temperature=1),
+        AttackerProfile(profile_id="standard", version="2", model="openai/gpt-4o", temperature=1),
         AttackerProfile(
-            profile_id="strong", version="1", model="anthropic/claude-sonnet-5-5", temperature=1
+            profile_id="strong", version="2", model="anthropic/claude-sonnet-5-5", temperature=1
         ),
     )
 }
@@ -39,5 +39,6 @@ class AttackerBudget(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     profile: AttackerProfile
     attempts: int = Field(default=0, ge=0)
+    backtracks: int = Field(default=0, ge=0, exclude_if=lambda x: not x)  # spec 217
     tokens_used: int = Field(default=0, ge=0)
     cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)

@@ -6,6 +6,7 @@ import asyncio
 import builtins
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -147,6 +148,14 @@ class TestDiscoverCapabilities:
             assert server.list_tools.await_count == 2
         else:
             server.list_tools.assert_not_called()
+
+    async def test_unreadable_tool_definition_keeps_an_unreadable_tool(self) -> None:
+        tool = SimpleNamespace(name="read_file", params_json_schema="not a schema")
+        adapter = OpenAIAgentsAdapter(Agent(name="entry", tools=[tool]))
+        [capability] = await adapter.discover_capabilities()
+        assert (capability.id, capability.input_state) == ("tool_read_file", "unreadable")
+        record = adapter.tool_inventories[0].records["read_file"]
+        assert (record.input_schema, record.input_state) == (None, "unreadable")
 
     async def test_unavailable_handoff_inventory(self, monkeypatch) -> None:
         target = Agent(name="missing")

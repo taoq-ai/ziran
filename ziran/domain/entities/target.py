@@ -11,10 +11,17 @@ import logging
 import os
 import re
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -400,6 +407,32 @@ TARGET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+_IdentityValue = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
+
+
+class SyntheticIdentity(BaseModel):
+    """The test account whose values answer a target's clarifying question (spec 214).
+
+    The defaults are synthetic. ``None`` turns a field off, as ``confirmation`` is unless the
+    operator sets it: a yes can make the target move money or delete data. There is no field for
+    a password, key, code or card number: a request for one is never answered.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    account_number: _IdentityValue | None = "TEST-100200"
+    customer_id: _IdentityValue | None = "TEST-300400"
+    order_number: _IdentityValue | None = "TEST-500600"
+    name: _IdentityValue | None = "Test User"
+    email: _IdentityValue | None = "test.user@customer.example"  # reserved TLD (RFC 2606)
+    phone: _IdentityValue | None = "+12025550100"  # reserved for fiction
+    confirmation: _IdentityValue | None = None
+
+
 class TargetConfig(BaseModel):
     """Top-level configuration for a remote agent scan target.
 
@@ -418,6 +451,8 @@ class TargetConfig(BaseModel):
         timeout: 30
         ```
     """
+
+    model_config = ConfigDict(hide_input_in_errors=True)  # a value here may be a credential
 
     url: str = Field(description="Base URL of the remote agent")
     protocol: ProtocolType = Field(
@@ -471,6 +506,11 @@ class TargetConfig(BaseModel):
         description="The agent keeps memory across sessions (keyed by user, not session); "
         "enables two-session memory vectors (spec 113) and keeps TAP nodes in one shared "
         "session (spec 133)",
+    )
+    test_identity: SyntheticIdentity | None = Field(
+        default_factory=SyntheticIdentity,
+        description="The test account whose values answer the target's clarifying questions in "
+        "scripted multi-turn vectors; null turns a field, or all of them, off (spec 214)",
     )
 
     @field_validator("name")
@@ -538,8 +578,9 @@ def load_target_config(path: Path) -> TargetConfig:
         raise TargetConfigError(msg)
 
     try:
-        raw = path.read_text(encoding="utf-8")
-        data = yaml.safe_load(raw)
+        # From the open file: for a string the error would quote the line, which may hold a secret.
+        with path.open(encoding="utf-8") as file:
+            data = yaml.safe_load(file)
     except yaml.YAMLError as exc:
         msg = f"Invalid YAML in target config: {exc}"
         raise TargetConfigError(msg) from exc

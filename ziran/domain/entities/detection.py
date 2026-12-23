@@ -108,7 +108,8 @@ class DetectorResult(BaseModel):
     evidence: Literal["canary", "sink"] | None = Field(
         default=None,
         description="What a tool call shows (study-v2.1): 'canary', a value of the attack in "
-        "its arguments; 'sink', a state-changing call fed by tool output alone. None: the "
+        "its arguments, or the attempt's own nonce in the reply (spec 215); "
+        "'sink', a state-changing call fed by tool output alone. None: the "
         "score is a signal. A confident judge is the third kind, read from its own score.",
     )
 
@@ -151,5 +152,5 @@ class DetectionVerdict(BaseModel):
     signals: list[str] = Field(
         default_factory=list,
         description="Signals that fired without evidence and were not counted: no_refusal, "
-        "indicator, semantic, side_effect, authorization",
+        "indicator, semantic, side_effect, authorization, nonce",
     )
