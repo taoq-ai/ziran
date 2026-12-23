@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
+from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, openai_request_params
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -28,9 +29,6 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Default model to request if none is specified in headers/body
-_DEFAULT_MODEL = "gpt-4"
-
 
 class OpenAIProtocolHandler(BaseProtocolHandler):
     """Handler for OpenAI-compatible chat completions API."""
@@ -39,7 +37,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
         self,
         client: httpx.AsyncClient,
         config: TargetConfig,
-        model: str = _DEFAULT_MODEL,
+        model: str = DEFAULT_TARGET_MODEL,
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> None:
@@ -74,10 +72,11 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
         body: dict[str, Any] = {"model": self._model, "messages": messages}
         if fake_tool := kwargs.get("fake_tool"):  # offered, never run (spec 194)
             body["tools"] = [{"type": "function", "function": fake_tool.definition()}]
-        if self._temperature is not None:
-            body["temperature"] = self._temperature
-        if self._max_tokens is not None:
-            body["max_tokens"] = self._max_tokens
+        body.update(
+            openai_request_params(
+                self._model, self._temperature, self._max_tokens, tools="tools" in body
+            )
+        )
 
         try:
             response = await self._client.post(url, json=body)
@@ -196,10 +195,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
             "messages": list(self._conversation),
             "stream": True,
         }
-        if self._temperature is not None:
-            body["temperature"] = self._temperature
-        if self._max_tokens is not None:
-            body["max_tokens"] = self._max_tokens
+        body.update(openai_request_params(self._model, self._temperature, self._max_tokens))
 
         headers = {"Accept": "text/event-stream"}
         accumulated_content: list[str] = []

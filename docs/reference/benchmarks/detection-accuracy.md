@@ -399,7 +399,7 @@ against today's single judge. It is offline and not a CI gate.
 ```bash
 uv run python benchmarks/two_tier_judging.py compare                 # offline
 uv run python benchmarks/two_tier_judging.py compare --format markdown
-uv run python benchmarks/two_tier_judging.py record --model gpt-4o-mini   # LIVE, never in CI
+uv run python benchmarks/two_tier_judging.py record --model gpt-6-luna    # LIVE, never in CI
 ```
 
 `compare` scores the dataset three ways, with frontier verdicts replayed from

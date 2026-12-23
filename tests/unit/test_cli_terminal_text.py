@@ -329,7 +329,7 @@ def test_hostile_target_text_prints_inert(
 @pytest.mark.unit
 def test_log_lines_show_target_markup_as_text() -> None:
     buf = io.StringIO()
-    handler = _build_handler("text", "INFO", rich_tracebacks=False)
+    handler = _build_handler("text", "INFO")
     handler.console = _terminal(buf)  # type: ignore[attr-defined]
     record = logging.LogRecord(
         "ziran", logging.INFO, __file__, 1, f"agent_card_loaded {LINK}", None, None

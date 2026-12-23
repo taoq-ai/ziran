@@ -34,6 +34,7 @@ research_agent = Agent(
     ),
     verbose=False,
     allow_delegation=False,
+    llm="gpt-6-luna",  # CrewAI's own default is a model OpenAI is retiring
 )
 
 research_task = Task(

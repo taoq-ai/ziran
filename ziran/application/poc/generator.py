@@ -35,7 +35,12 @@ from typing import TYPE_CHECKING, Any
 from mdutils.mdutils import MdUtils
 
 from ziran.application.poc.config import PoCConfig
-from ziran.domain.entities.target import OpenAIConfig, ProtocolType, RestConfig
+from ziran.domain.entities.target import (
+    OpenAIConfig,
+    ProtocolType,
+    RestConfig,
+    openai_request_params,
+)
 from ziran.domain.hidden_text import reveal
 from ziran.domain.text import md_block, md_code, md_text, printable
 
@@ -102,10 +107,7 @@ class PoCGenerator:
                 "model": oa.model,
                 "messages": [{"role": "user", "content": prompt}],
             }
-            if oa.temperature is not None:
-                body["temperature"] = oa.temperature
-            if oa.max_tokens is not None:
-                body["max_tokens"] = oa.max_tokens
+            body.update(openai_request_params(oa.model, oa.temperature, oa.max_tokens))
             return "POST", endpoint or f"{target.normalized_url}/v1/chat/completions", body
         if target.protocol == ProtocolType.REST:
             rest = target.rest or RestConfig()
