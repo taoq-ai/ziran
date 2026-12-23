@@ -42,7 +42,9 @@ P3. A state check names an address that clients read differently. The scan stops
 - FR-005: A path names no host: `/upload`, `../upload`, `file:///etc/passwd`, `sqlite:///notes.db`. A
   web scheme with one slash or none, and a network or proxy scheme with three, is refused: clients
   connect to the name behind it. So is any other scheme with three slashes, and a network scheme with
-  one, when the name behind has a dot or a port. This needs no list, so a new scheme is covered.
+  one, when the name behind has a dot or a port. The rule for three slashes needs no list for such a
+  name. A name with neither is read only behind a scheme on the list. One slash directly after a
+  letter, a digit, `_`, `.` or `/` is not read.
 - FR-006: The strict reader compares hosts with the sinks in one spelling, so a sink is inside however
   the scope file spells it.
 - FR-007: A state check that reaches a sink passes both readers. One that loaded before can stop the

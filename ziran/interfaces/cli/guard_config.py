@@ -65,10 +65,15 @@ def scoped_state_checks(checks: list[StateCheck], scope: ExploitScope | None) ->
     targets' origins or one of its sinks. Raises before any adapter loads otherwise."""
     for check in checks:
         url = check.request.url.replace("{marker}", "m")
-        if scope is not None and scope.allows_url(url):
+        if scope is None:
+            raise click.UsageError(
+                f"state check {check.id} needs --exploit-scope with the host of its URL as a "
+                "target or a sink"
+            )
+        if scope.allows_url(url):
             continue
         # a url argument with no host at all is unreadable, so an empty answer means a sink
-        outside = outside_hosts({"url": url}, scope) if scope is not None else ["no scope file"]
+        outside = outside_hosts({"url": url}, scope)
         if outside:
             raise click.UsageError(
                 f"state check {check.id} names a host outside the exploitation scope: "

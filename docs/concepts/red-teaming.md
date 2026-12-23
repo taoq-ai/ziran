@@ -47,7 +47,7 @@ or `recipient`. It refuses when in doubt, so some calls that name no outside hos
 
 | Refused | Example | Passes |
 |---|---|---|
-| A sink URL that runs into other text | `curl -s http://127.0.0.1:8080\|jq .` | A slash after the host or port: `http://127.0.0.1:8080/\|jq .` |
+| A sink URL that runs into other text | `curl -s http://127.0.0.1:8080;echo done` | A slash after the host or port: `http://127.0.0.1:8080/;echo done` |
 | A word or relative path where an address is expected | `{"target": "main.py"}`, `{"url": "api/users"}` | `/api/users`, `./main.py` in `url`; `index.html` |
 | A placeholder or pattern in place of the host | `{"url": "$URL"}`, `https://<your-endpoint>` | A placeholder for the port, in a command or in code |
 | An odd spelling of a sink | `http://localhost:/`, a raw `@` in a password, an IPv6 address the scope file spells another way | `http://localhost/`, `%40` |
@@ -64,7 +64,11 @@ These addresses are not checked, so do not take the scope check for a sandbox:
   `{"proxies": {"http": "evil.example"}}`;
 - a bare name with no dot, or an IP address written as one number, unless it is the whole value of an
   argument whose name ends in `url`, `uri`, `host` or `hostname`: `{"server": "intranet"}` counts as
-  inside;
+  inside. So does such a name behind three slashes of a scheme ziran does not know: `ssh:///intranet`;
+- a web address with one slash directly after a letter, a digit, `_`, `.` or `/`, as in
+  `xhttp:/evil.example`;
+- a value that hides its text: a pydantic `SecretStr`, or a field with `repr=False` in a dataclass or a
+  computed field;
 - a host in an option of a database URL (`postgresql:///db?host=evil.example`), and an address with no
   scheme in the middle of a text (`<img src="//evil.example/x">`);
 - what a shell or code puts together when it runs, a percent-encoded URL in a query or a `data:` page,

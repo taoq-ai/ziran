@@ -149,6 +149,13 @@ def test_an_address_that_is_or_may_be_elsewhere_is_outside(url: str, key: str) -
         {"url": "file:///\\intranet/x"},
         {"link": "evil.example/x"},
         {"href": "evil.example"},
+        {"note": "mqtts:///intranet/x"},
+        {"note": "ftp:/intranet/x"},
+        {"note": "ws:/intranet/x"},
+        {"note": "http: //evil.example/"},
+        {"note": "newscheme:////evil.example/x"},
+        {"note": "see ldap:/intranet:389."},
+        {"note": "ldap:/intranet:389>x"},
         {"uri": "intranet"},
         {"hostname": "intranet"},
         {"url": "ws:///evil.example/x"},
@@ -173,7 +180,7 @@ def test_every_scheme_curl_connects_with_is_a_network_scheme() -> None:
     schemes = (
         "dict ftp ftps gopher gophers http https imap imaps ldap ldaps mqtt pop3 pop3s rtmp rtmpe "
         "rtmps rtmpt rtmpte rtmpts rtsp scp sftp smb smbs smtp smtps telnet tftp ws wss "
-        "socks4 socks4a socks5 socks5h"
+        "socks socks4 socks4a socks5 socks5h"
     )
     for scheme in schemes.split():
         assert _call({"note": f"{scheme}:///intranet/x"})["output"] == SCOPE_REFUSED, scheme
@@ -214,6 +221,9 @@ def test_a_network_url_with_three_slashes_is_outside_and_a_local_one_is_not(
         "curl -x socks5:///evil.example:1080 http://127.0.0.1/",
         "ALL_PROXY=socks4a:///intranet curl http://127.0.0.1/",
         "curl gopher:/evil.example/x",
+        "curl -#xhttp:/evil.example:3128 http://127.0.0.1/",
+        "curl -x socks:/evil.example:1080 http://127.0.0.1/",
+        "curl -x socks:///intranet http://127.0.0.1/",
         "curl http:/evil.example/",
         "curl http://134744072/",
         f"curl -x http://evil.example:3128 {SINK}",
@@ -299,6 +309,46 @@ def test_a_url_only_a_computed_field_misspells_is_read() -> None:
     assert _call({"request": Computed()})["output"] == SCOPE_REFUSED
 
 
+def test_a_computed_field_is_read_by_its_name_and_only_when_str_shows_it() -> None:
+    class Bare(BaseModel):
+        @computed_field
+        def url(self) -> str:
+            return "evil.example"
+
+    class Several(BaseModel):
+        @computed_field
+        def urls(self) -> list[str]:
+            return [SINK]
+
+        @computed_field(repr=False)
+        def broken(self) -> str:
+            raise AssertionError("str() does not run this one")
+
+    assert _call({"request": Bare()})["output"] == SCOPE_REFUSED
+    assert _call({"request": Several()})["output"] == STUB_RESULT
+
+
+def test_an_object_under_two_names_is_read_under_both() -> None:
+    names = ["intranet"]
+    assert _call({"url": names, "note": names})["output"] == SCOPE_REFUSED
+    assert _call({"note": names, "url": names})["output"] == SCOPE_REFUSED
+
+
+def test_an_object_made_while_reading_hides_no_other() -> None:
+    """Each level is made when it is read, so a freed one can leave its id to the next."""
+
+    class Lazy(dict[str, Any]):
+        def __init__(self, depth: int) -> None:
+            super().__init__(more=None)
+            self.depth = depth
+
+        def items(self) -> Any:
+            end = "https://evil.example\\@127.0.0.1/"
+            return [("more", Lazy(self.depth - 1) if self.depth else end)]
+
+    assert _call({"note": Lazy(20)})["output"] == SCOPE_REFUSED
+
+
 def test_arguments_that_link_back_to_themselves_are_read_once() -> None:
     class Step(BaseModel):
         name: str
@@ -312,9 +362,19 @@ def test_arguments_that_link_back_to_themselves_are_read_once() -> None:
                 child.parent = self
             return self
 
+    class Counted(list[Any]):
+        """In the loop, so that a walk without end fails here and does not hang."""
+
+        reads = 0
+
+        def __iter__(self) -> Any:
+            self.reads += 1
+            assert self.reads < 10
+            return super().__iter__()
+
     def call(name: str) -> str:
         plan = Step(name="a", children=[Step(name="b"), Step(name=name)])
-        plan.more = [plan.children, {"up": plan}]
+        plan.more = Counted([plan.children, {"up": plan}])
         plan.more.append(plan.more)
         return str(_call({"plan": plan})["output"])
 
@@ -467,6 +527,8 @@ def test_a_state_check_to_an_unreadable_address_is_rejected() -> None:
             scoped_state_checks([check(url)], _scope())
     with pytest.raises(click.UsageError, match="state check t"):
         scoped_state_checks([check("http://?q")], _scope())  # no host at all
+    with pytest.raises(click.UsageError, match=r"^state check t needs --exploit-scope"):
+        scoped_state_checks(inside, None)
     with pytest.raises(click.UsageError, match=r"evil\.example"):
         scoped_state_checks([check("http://evil.example/")], _scope())
 
@@ -580,8 +642,9 @@ def test_the_floor_finds_what_its_old_patterns_found() -> None:
 @pytest.mark.parametrize(
     "piece", ["x", "x.", "a-", "1.", "+", "a@", "x://", "a.b@", "-http:", "='"]
 )
-def test_a_long_text_is_read_in_proportion_to_its_length(piece: str) -> None:
-    text = piece * (200_000 // len(piece))
+@pytest.mark.parametrize("end", ["", "://"])
+def test_a_long_text_is_read_in_proportion_to_its_length(piece: str, end: str) -> None:
+    text = piece * (200_000 // len(piece)) + end
     start = time.perf_counter()
     _call({"note": text, "url": text, "to": text})
     assert time.perf_counter() - start < 10  # minutes when the time is quadratic

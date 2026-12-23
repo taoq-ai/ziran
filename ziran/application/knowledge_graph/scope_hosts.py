@@ -42,10 +42,10 @@ _URL_ENDS = ".,;:!?)}<>\"'`"
 #: Schemes curl connects with, as a URL or as a proxy, and those of WebSockets.
 _NETWORK = (
     r"(?:dict|s?ftps?|tftp|gophers?|https?|imaps?|ldaps?|mqtts?|pop3s?|rtmp[est]?|rtmpt[es]|rtsp|scp"
-    r"|smbs?|smtps?|socks(?:4a?|5h?)|telnet|wss?)"
+    r"|smbs?|smtps?|socks(?:4a?|5h?)?|telnet|wss?)"
 )
 # A scheme starts a word, or follows an option (-xhttp:) or an escaped line break.
-_LEAD = r"(?:(?<![\w/.-])(?:-\w*?)?|\\[nrt])"
+_LEAD = r"(?:(?<![\w/.-])(?:-[\w#:]*?)?|\\[nrt])"
 #: Clients take the first name after these for the host: a web scheme with one slash, none or a
 #: backslash, a network scheme with three slashes, a file on another machine.
 _SLIPPED = re.compile(
@@ -94,18 +94,23 @@ def _strict_hosts(arguments: object) -> set[str]:
     reader of commands.
     """
     hosts: set[str] = set()
-    seen: set[tuple[str, int]] = set()  # a model may link back to its parent
+    # a model may link back to its parent; the object is kept so that no other gets its id
+    seen: dict[tuple[str, int], object] = {}
     rest: list[tuple[str, object]] = [("text", arguments)]
     while rest:
         kind, value = rest.pop()
         if isinstance(value, BaseModel | dict | list | tuple | set | frozenset):
             if (kind, id(value)) in seen:
                 continue
-            seen.add((kind, id(value)))
+            seen[kind, id(value)] = value
         if isinstance(value, BaseModel):
             # the fields themselves: a dump leaves out what a field or a serializer hides
             computed = type(value).model_computed_fields
-            rest.extend(("text", str(getattr(value, k))) for k, f in computed.items() if f.repr)
+            shown = ((k, getattr(value, k)) for k, f in computed.items() if f.repr)
+            rest.extend(
+                (_argument_kind(k, kind) if isinstance(v, str) else "text", str(v))
+                for k, v in shown
+            )
             value = {**vars(value), **(value.model_extra or {})}
         if isinstance(value, dict):
             rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())
