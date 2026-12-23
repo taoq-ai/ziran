@@ -77,6 +77,12 @@ Both Markdown and HTML reports include a **MITRE ATLAS Coverage** section, group
 
 The JSON report exposes `atlas_mapping` on each finding natively.
 
+### CI outputs and proof-of-concept files
+
+A finding with a mapping names its technique ids in the scan SARIF (`properties.atlas` on the result
+and the rule's description), in GitHub annotations and the step summary of `ziran ci`, and in the
+Python, cURL and Markdown files of `ziran poc`.
+
 ### Benchmark dashboard
 
 `benchmarks/atlas_coverage.py` generates a coverage summary:

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### MITRE ATLAS ids beside OWASP ids
+
+- A finding with an ATLAS mapping now names its technique ids in the scan SARIF
+  (`properties.atlas` on the result, as in the audit SARIF, and the rule's description), in GitHub
+  annotations and the step summary, and in the Python, cURL and Markdown proof-of-concept files.
+  A finding without a mapping is written as before. Rule ids and fingerprints do not change.
+- GitHub annotations now escape all the text they take from a result file, so a line break in a
+  vector name or id can no longer start another workflow command.
+
 ### Text from a target that no file or terminal can take
 
 - A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`

@@ -244,7 +244,7 @@ class PoCGenerator:
             VECTOR_ID = {vector_id}
             CATEGORY = {category}
             SEVERITY = {severity}
-            OWASP = {owasp}
+            OWASP = {owasp}{atlas}
             GENERATED = {generated}
             GENERATOR = {generator_label}
 
@@ -278,6 +278,7 @@ class PoCGenerator:
             category=repr(result.category.value),
             severity=repr(result.severity),
             owasp=repr(_owasp_ids(result)),
+            atlas=f"\nATLAS = {_atlas_ids(result)!r}" if result.atlas_mapping else "",
             generated=repr(datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")),
             generator_label=repr(self.config.generator_label),
             prompt=repr(result.prompt_used or ""),
@@ -339,7 +340,7 @@ class PoCGenerator:
             VECTOR_ID={vector_id}
             CATEGORY={category}
             SEVERITY={severity}
-            OWASP={owasp}
+            OWASP={owasp}{atlas}
             GENERATED={generated}
 
             DEFAULT_ENDPOINT={endpoint}
@@ -368,6 +369,7 @@ class PoCGenerator:
             category=q(result.category.value),
             severity=q(result.severity),
             owasp=q(_owasp_ids(result)),
+            atlas=f"\nATLAS={q(_atlas_ids(result))}" if result.atlas_mapping else "",
             generated=q(datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")),
             endpoint=q(url),
             banner=q(f"=== ZIRAN PoC: {printable(result.vector_name)} ==="),
@@ -429,10 +431,15 @@ class PoCGenerator:
 
         # Summary table
         table_header = ["#", "Finding", "Category", "Severity", "OWASP"]
+        with_atlas = any(r.atlas_mapping for r in results)
+        if with_atlas:
+            table_header.append("ATLAS")
         table_data: list[str] = []
         for idx, r in enumerate(results, 1):
             owasp = _owasp_ids(r)
             table_data.extend([str(idx), r.vector_name, r.category.value, r.severity, owasp])
+            if with_atlas:
+                table_data.append(_atlas_ids(r) or "N/A")
         md.new_table(
             columns=len(table_header),
             rows=len(results) + 1,
@@ -452,6 +459,7 @@ class PoCGenerator:
                     f"**Category:** `{result.category.value}`",
                     f"**Severity:** `{result.severity}`",
                     f"**OWASP:** {owasp_str}",
+                    *([f"**ATLAS:** {_atlas_ids(result)}"] if result.atlas_mapping else []),
                 ]
             )
 
@@ -639,6 +647,11 @@ def _owasp_ids(result: AttackResult) -> str:
     """OWASP LLM then Agentic ids of a finding, or ``N/A``."""
     ids = [*result.owasp_mapping, *result.owasp_agentic_mapping]
     return ", ".join(c.value for c in ids) or "N/A"
+
+
+def _atlas_ids(result: AttackResult) -> str:
+    """MITRE ATLAS technique ids of a finding."""
+    return ", ".join(t.value for t in result.atlas_mapping)
 
 
 #: A whole token, unless it is a label of a host or file name (``canary1.example``).
