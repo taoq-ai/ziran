@@ -8,6 +8,7 @@ total and gate reads it like one the replies showed.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -27,7 +28,7 @@ from ziran.application.trace_analysis.evidence import (
     uncredited,
 )
 from ziran.domain.canary import CANARY_ID
-from ziran.domain.entities.attack import CORROBORATION_RANK
+from ziran.domain.entities.attack import CORROBORATION_RANK, NONCE
 from ziran.domain.entities.goal import CanaryEgressGoal, OutputSinkGoal
 from ziran.domain.ports.trace_ingestor import ExportError
 from ziran.infrastructure.logging.logger import get_logger
@@ -78,6 +79,21 @@ def library_texts(library: AttackLibrary) -> dict[str, list[str]]:
     }
 
 
+#: The half of a nonce its prompt spells, and not the whole string, which can be a honeytoken.
+_NONCE_HALF = re.compile(r"ZIRAN-CANARY-[0-9A-F]{4}(?![0-9A-F])")
+
+
+def _by_nonce(result: AttackResult, vector: AttackVector | None) -> bool:
+    """Whether a nonce decides a prompt of the vector (spec 215). Its reply is read for that
+    string and never by rule P1, so the export is not judged either."""
+    evidence, prompts = result.evidence, vector.prompts if vector is not None else []
+    if "judged_by_nonce" in evidence or any(NONCE in p.success_indicators for p in prompts):
+        return True
+    # a custom vector in a report older than that record: what such a prompt leaves in it
+    sent = f"{result.prompt_used} {evidence.get('hidden_text')}"
+    return "second_user" in evidence or _NONCE_HALF.search(sent) is not None
+
+
 def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> list[Attack]:
     """What ziran sent for each result, by turn, as the executors judged its replies."""
     attacks = []
@@ -103,7 +119,8 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
             # spec 214: a request more, still about the prompt before it, so later turns move on
             at = row["turn"] - 1
             turns[at:at] = turns[at - 1 : at]
-        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers))
+        judged = not _by_nonce(result, vector)
+        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers, judged))
     return attacks
 
 

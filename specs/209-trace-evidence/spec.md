@@ -62,8 +62,11 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
    So a call that its turn does not explain is judged again on the text that turn and the setup do
    not hold, in the same way: a canary is credited, a plain value is counted. An answer the scan
    supplied to the target (`supplied_answers`, spec 214) is one more turn, about the prompt before it.
-   A prompt decided by its nonce (spec 215) has no attack text, since a reply to it is not judged by
-   rule P1 either.
+   A vector with a prompt decided by its nonce (spec 215) is left out whole: its replies are judged as
+   before, and its exported calls are counted as `nonce_vector` with a warning. Such a prompt is never
+   judged by rule P1, and the report holds one prompt without saying which turn it was. The executor
+   records `judged_by_nonce` in the result. A custom vector in an older report is recognised by the
+   half of a nonce in its prompt or hidden text, or by its second user.
 7. **Only a read for evidence is bounded.** Plain `analyze-traces` and the Langfuse pull read what
    they read before. A cut pull would save its cursor past the traces it left out.
 
@@ -83,8 +86,8 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
 - FR-006 `partial` and `unavailable` add a warning to the result and fail the CI gate with
   `trace_evidence_incomplete`. Tool calls exported with no arguments, an export with no tool call
   and one with no tool call since the scan started are `unavailable`. A canary that credits no
-  vector, a value on another turn, and an export with no tool call in a trace ZIRAN sent
-  (`outside_trace`) add a warning, and the gate does not fail on them.
+  vector, a value on another turn, a call of a vector with a nonce prompt, and an export with no tool
+  call in a trace ZIRAN sent (`outside_trace`) add a warning, and the gate does not fail on them.
 - FR-007 Without the option, a scan gives the result it gave before.
 - FR-008 `--trace-export` is refused with `--framework`, whose calls ZIRAN already reads, and with
   `--trials` above 1. It turns `--incremental` off.

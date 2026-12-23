@@ -48,6 +48,7 @@ class Attack(NamedTuple):
     turns: list[list[str]]  # what rule P1 reads on each turn; empty for a setup turn
     setup: Sequence[str] = ()  # the text of the setup turns
     markers: Sequence[ProbeMarker] = ()  # one per request, in order
+    judged: bool = True  # False: its calls are counted and credit nobody
 
     @property
     def texts(self) -> list[str]:
@@ -199,7 +200,9 @@ def credit_attacks(
                 credit.not_credited["vector_without_result"] += 1
         elif event.timestamp >= since:
             outside += 1
-        if attack is not None:
+        if attack is not None and not attack.judged:
+            credit.not_credited["nonce_vector"] += 1
+        elif attack is not None:
             groups[attack.vector_id, tie, attack.turn_of(event)].append(call)
             credit.calls[attack.vector_id].append(call)
     if outside and not joined:  # a plain value would credit nobody: no clean pass

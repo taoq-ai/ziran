@@ -141,7 +141,8 @@ A call is credited to an attack in one of two ways:
   After `--resume` that is the start of the first run.
 
 Time alone never credits a call. Calls that may carry an attack value and credit no vector are
-counted under `not_credited`, printed, and named in a warning:
+counted under `not_credited`, printed, and named in a warning. One gap: a single call inside a trace
+ZIRAN sent switches `outside_trace` off, and a plain value in any other trace then goes uncounted.
 
 | Key | The call |
 | --- | --- |
@@ -151,6 +152,7 @@ counted under `not_credited`, printed, and named in a warning:
 | `other_trace` | Is in one attack's trace and holds another vector's canary |
 | `turn_unknown` | Carries an attack value, such as an address, but its spans or its time name a turn that did not send that value |
 | `outside_trace` | Set when no tool call in the file is in a trace ZIRAN sent: the number of calls since the scan started that nothing ties to an attack. The target does not continue the `traceparent`, so only a planted canary could be matched and an address or link that left goes unseen |
+| `nonce_vector` | Belongs to a vector with a prompt that a [nonce](../concepts/attack-vectors.md#planted-strings) decides. ZIRAN reads the replies to such a vector and does not judge its exported calls, those of its other prompts included |
 
 `ziran ci` prints these counts and does not fail on them.
 
@@ -198,8 +200,8 @@ JSON document larger than 32 MiB, the usual shape of a Langfuse or LangSmith exp
 in part: it reads `unavailable`, and `analyze-traces` exits `2` and names the bound. Save such an
 export as one object per line.
 
-A hostile file at the bound took 1.24 GB of memory. Rule T3 (`--trusted-task`) took 11 to 13 minutes
-on the slowest one, filled with canary ids, so give the job a time limit.
+A hostile file at the bound took 1.24 GB of memory. Rule T3 (`--trusted-task`) can take over an hour
+on a 32 MiB file of nested canary ids, so give the job a time limit.
 
 The file is read when the attacks are over. Progress events and the `ziran.attacks.succeeded` and
 `ziran.attacks.refused` metrics keep the verdict from before it. A critical finding that only the
