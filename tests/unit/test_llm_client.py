@@ -382,6 +382,18 @@ class TestLiteLLMClient:
         assert request["tool_choice"] == "auto"
         assert not request.keys() & {"temperature", "top_p", "top_k", "thinking", "budget_tokens"}
 
+    async def test_stream_turns_reasoning_off_for_the_default(self, client: Any) -> None:
+        async def chunks():
+            for chunk in ():
+                yield chunk
+
+        client.config.model = DEFAULT_LLM_MODEL
+        client._litellm.acompletion.return_value = chunks()
+        async for _ in client.stream_complete([{"role": "user", "content": "Hi"}]):
+            pass
+        request = client._litellm.acompletion.call_args.kwargs
+        assert request["reasoning_effort"] == "none"
+
     async def test_complete_raises_llm_error(self, client: Any) -> None:
         client._litellm.acompletion.side_effect = Exception("API timeout")
 
