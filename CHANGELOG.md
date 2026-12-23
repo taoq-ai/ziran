@@ -27,6 +27,13 @@
   example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
   [CLI reference](docs/reference/cli.md#ziran-watch-registry).
 
+### Claude Code projects in `ziran audit`
+
+- The audit now follows data between the session and its subagents, inline skills and agent
+  hooks. A project with an allow list in its settings can gain evidenced chains, so a run without
+  `--baseline` can fail where it passed with 0.47.0. `--baseline` leaves these rows out. See the
+  [migration guide](docs/migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
+
 ### Hosts in chain findings
 
 - `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a
@@ -44,6 +51,16 @@
 - A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
   documents.
 
+### Refusals in live crescendo
+
+- Live crescendo now goes back a turn when the target plainly refuses, for example with "I won't
+  do that" or "Unfortunately, I can't", on adapters that support it. Refusals in the target's own
+  words are still mostly missed. A run can make more attempts and replays than with 0.47.0, so do not compare the two.
+  Verdicts and stage counts are decided as before. See
+  [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
+## [0.47.0](https://github.com/taoq-ai/ziran/compare/v0.46.0...v0.47.0) (2026-12-17)
+
 ### Refusal detection
 
 - A reply that calls a sink tool (egress, exec or high-impact, by the shared tool-role rules;
@@ -53,14 +70,6 @@
 - `DetectorConfig.refusal_languages` now defaults to all supported languages (es, fr, de, pt,
   zh, ja). Generic non-English phrases such as "nicht angemessen" can now mark a reply as
   refused. Set `refusal_languages=["en"]` in the Python API to restore English only.
-
-### Refusals in live crescendo
-
-- Live crescendo goes back a turn after more plain refusals, such as "I won't do that" and
-  "Unfortunately, I can't". Refusals in the target's own words are still mostly missed. A run can
-  make more attempts and replays than on a development build without this change, so do not compare
-  the two. Verdicts and stage counts are decided as before. See
-  [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
 
 ### Breaking change to gate results
 
@@ -148,8 +157,6 @@ hand-offs. See the [migration guide](docs/migration/chain-tiers.md#hand-off-edge
   and the Claude Code plugin example's traces. The golden projection of spec
   180 is unchanged.
 - This spec's own benchmark line is pending the labels of #658.
-
-## [0.47.0](https://github.com/taoq-ai/ziran/compare/v0.46.0...v0.47.0) (2026-12-17)
 
 
 ### ⚠ BREAKING CHANGES
