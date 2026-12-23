@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### MITRE ATLAS ids beside OWASP ids
+
+- A finding with an ATLAS mapping now names its technique ids in the scan SARIF
+  (`properties.atlas` on the result, as in the audit SARIF, and the rule's description), in GitHub
+  annotations and the step summary, and in the Python, cURL and Markdown proof-of-concept files.
+  A finding without a mapping is written as before. Rule ids and fingerprints do not change.
+- GitHub annotations now escape all the text they take from a result file, so a line break in a
+  vector name or id can no longer start another workflow command.
+
 ### Text from a target that no file or terminal can take
 
 - A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`
@@ -39,6 +48,9 @@
 - A state check whose URL names a sink stops the scan when clients may read the URL differently, as
   in `http://localhost:/q`, or when it names another host in its query. The error names the host.
 - A long argument with no spaces no longer stalls the scan in the scope check.
+- The scope check also refuses an outside name in a second one-slash address of the same word
+  (`X=ldap:/x;ALL_PROXY=socks5:/evil.example:1080`), a bare host under `proxies`, `attendees` or
+  `URLs`, and one that a computed field returns in an enum, a list or an object.
 
 ### Default LLM model
 
@@ -110,6 +122,14 @@
   call is inside it. A second address, a URL that clients read differently, or a `curl` call
   with flags ziran does not know counts as outside, so some findings move from possible to
   evidenced. A URL in a prompt, a code comment or markup (`xmlns`, `$schema`) counts too.
+- In a trace, these also count as addresses: a bare host under `proxies`, `attendees` or `URLs`, a
+  file on another machine (`user@host:/path`), and a URL under a name such as `uri` whose host goes
+  on after a tab or a line break.
+- A deny rule that removed a call may now keep the finding, because one of these addresses is
+  outside the rule. An example is a rule on `evil.example` and the call
+  `{"url": "https://evil.example/", "proxies": {"http": "proxy.corp.example"}}`.
+- Trace analysis reads the hosts of each call once, whatever the number of host rules. A long call
+  took up to 50 times as long with 50 rules.
 - A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
   documents.
 

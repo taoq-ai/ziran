@@ -321,6 +321,10 @@ wrote it.
 
 ## GitHub Actions Features
 
+A finding with a MITRE ATLAS mapping names its technique ids beside its OWASP ids: in the
+annotation, in the step summary's OWASP cell, and in SARIF as `properties.atlas` on the result
+and in the rule's description. A finding without a mapping is written as before.
+
 ### Annotations
 
 ZIRAN emits GitHub Actions annotations for findings:

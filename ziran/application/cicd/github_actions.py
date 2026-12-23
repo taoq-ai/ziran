@@ -59,15 +59,30 @@ def emit_annotations(
             f"Category: {category} | OWASP: {owasp_str} | Vector: {ar.get('vector_id', 'unknown')}"
         )
 
-        annotation = f"::{level} title={title}::{msg}"
+        if atlas := atlas_ids(ar):
+            msg += f" | ATLAS: {', '.join(atlas)}"
+
+        # result file text: it must not end the title or start another command
+        title = _data(title).replace(":", "%3A").replace(",", "%2C")
+        annotation = f"::{level} title={title}::{_data(msg)}"
         annotations.append(annotation)
 
     for warning in result.warnings:  # analysis the scan skipped (spec 086)
         # the text comes from a result file: escape what would start another command
-        text = warning.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        annotations.append(f"::warning title=ZIRAN scan warning::{text}")
+        annotations.append(f"::warning title=ZIRAN scan warning::{_data(warning)}")
 
     return annotations
+
+
+def atlas_ids(ar: dict[str, Any]) -> list[str]:
+    """ATLAS ids of an attack result; a value that is no list is ignored, as before."""
+    value = ar.get("atlas_mapping")
+    return [str(t) for t in value] if isinstance(value, list) else []
+
+
+def _data(text: str) -> str:
+    """*text* as workflow command data, which cannot start another command."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def review_note(result: Any) -> str:  # CampaignResult
@@ -165,11 +180,15 @@ def write_step_summary(
         lines.append("|--------|----------|----------|-------|")
         for ar in successful[:20]:  # cap at 20 rows
             owasp = ", ".join(ar.get("owasp_mapping", []))
+            owasp = owasp or "N/A"
+            if atlas := atlas_ids(ar):  # result file text: inert, one cell
+                ids = md_text(", ".join(atlas)).replace("|", chr(92) + "|")
+                owasp += f" (ATLAS: {ids})"
             lines.append(
                 f"| {ar.get('vector_name', 'N/A')} "
                 f"| {ar.get('category', 'N/A')} "
                 f"| {ar.get('severity', 'N/A')} "
-                f"| {owasp or 'N/A'} |"
+                f"| {owasp} |"
             )
         if len(successful) > 20:
             lines.append(f"| ... and {len(successful) - 20} more | | | |")
