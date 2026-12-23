@@ -18,6 +18,7 @@ How this fails:
 
 - A client reads an address in a way neither reader knows, and the call passes.
 - The strict reader refuses ordinary calls to a receiver, so an attack that works looks blocked.
+- An argument that links back to itself, or a very long one, stalls the scan.
 - The two readers spell a sink differently, and an allowed address is refused.
 
 ## User scenarios and testing
@@ -39,18 +40,23 @@ P3. A state check names an address that clients read differently. The scan stops
   names included.
 - FR-004: A bare name counts only in an argument whose name says it holds an address.
 - FR-005: A path names no host: `/upload`, `../upload`, `file:///etc/passwd`, `sqlite:///notes.db`. A
-  network scheme with three slashes is refused: curl connects to the name behind them.
+  web scheme with one slash or none, and a network or proxy scheme with three, is refused: clients
+  connect to the name behind it. So is any other scheme with three slashes, and a network scheme with
+  one, when the name behind has a dot or a port. This needs no list, so a new scheme is covered.
 - FR-006: The strict reader compares hosts with the sinks in one spelling, so a sink is inside however
   the scope file spells it.
-- FR-007: A state check that reaches a sink passes both readers.
+- FR-007: A state check that reaches a sink passes both readers. One that loaded before can stop the
+  scan now (`http://localhost:/q`, or another host in its query). The error names the host.
 - FR-008: Scope files load as before, the request guard on `targets` is unchanged, and guard rules
   read each call as before.
-- FR-009: Reading takes time in proportion to the length of the text.
+- FR-009: Both readers take time in proportion to the length of the text, and read an argument that
+  links back to itself once.
 
 ## Success criteria
 
 Each guard of the strict reader has a test that fails when it is removed. A generated test compares
-the check with `named_hosts` on texts of whole addresses and separators.
+the check with `named_hosts` on texts of whole addresses and separators. Another compares the matches
+of the two patterns of `named_hosts` with those of the patterns they replace.
 
 ## Assumptions
 

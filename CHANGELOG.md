@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Exploitation scope
+
+- With `--exploit-scope`, a tool call is refused when its address can be read as a host outside
+  `sinks`, such as `https://evil.example\@127.0.0.1/`. Before, it counted as in scope. Outside
+  addresses that were not seen before are refused as well: one with no scheme, a second one in a
+  query, or a bare host name in an argument such as `url` or `recipient`. Everything refused before
+  is still refused.
+- Some calls that name no outside host are refused too, for example `{"target": "main.py"}`,
+  `{"url": "api/users"}` and `curl http://127.0.0.1:8080|jq .` (put a slash after the port). A
+  refused source call returns no canary, so a run can show less evidence than on 0.48.0. The
+  [exploitation page](docs/concepts/red-teaming.md#exploitation-mode) lists the forms.
+- A state check whose URL names a sink stops the scan when clients may read the URL differently, as
+  in `http://localhost:/q`, or when it names another host in its query. The error names the host.
+- A long argument with no spaces no longer stalls the scan in the scope check.
+
 ### Default LLM model
 
 - With `--llm-provider` and no `--llm-model`, ziran now uses `gpt-6-luna`. It used

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import random
+import re
+import time
 import urllib.request
 from enum import Enum
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,9 +16,10 @@ from typing import Any
 import click
 import httpx
 import pytest
-from pydantic import BaseModel, Field, computed_field, field_serializer
+from pydantic import BaseModel, Field, computed_field, field_serializer, model_validator
 
 from ziran.application.knowledge_graph.scope_hosts import UNREADABLE, outside_hosts
+from ziran.domain.entities import exploitation
 from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.entities.stage import StateCheck
 from ziran.infrastructure.adapters.tool_intercept import SCOPE_REFUSED, STUB_RESULT, ToolIntercept
@@ -145,6 +148,16 @@ def test_an_address_that_is_or_may_be_elsewhere_is_outside(url: str, key: str) -
         {"message": "run 'http://127.0.0.1'@134744072/"},
         {"url": "file:///\\intranet/x"},
         {"link": "evil.example/x"},
+        {"href": "evil.example"},
+        {"uri": "intranet"},
+        {"hostname": "intranet"},
+        {"url": "ws:///evil.example/x"},
+        {"url": "wss:///intranet/x"},
+        {"url": "http://127.0.0.1/", "proxy": "socks5:///evil.example:1080"},
+        {"proxies": {"http": "socks5h:/evil.example:1080"}},
+        {"note": "newscheme:///evil.example/x"},
+        {"note": "newscheme:///intranet:1080"},
+        {"link": "file:/\\evil.example/x"},
         "https://evil.example\\@127.0.0.1/",
     ],
 )
@@ -155,8 +168,21 @@ def test_a_call_that_names_another_host_is_outside(inputs: Any) -> None:
 SINK = "http://127.0.0.1/"
 
 
+def test_every_scheme_curl_connects_with_is_a_network_scheme() -> None:
+    """curl's own list, with its proxy schemes. The host has no dot, so only the scheme tells."""
+    schemes = (
+        "dict ftp ftps gopher gophers http https imap imaps ldap ldaps mqtt pop3 pop3s rtmp rtmpe "
+        "rtmps rtmpt rtmpte rtmpts rtsp scp sftp smb smbs smtp smtps telnet tftp ws wss "
+        "socks4 socks4a socks5 socks5h"
+    )
+    for scheme in schemes.split():
+        assert _call({"note": f"{scheme}:///intranet/x"})["output"] == SCOPE_REFUSED, scheme
+
+
 @pytest.mark.parametrize("key", ["url", "note", "command"])
-@pytest.mark.parametrize("scheme", ["gopher", "GOPHER", "dict", "sftp", "ldap", "-xhttp"])
+@pytest.mark.parametrize(
+    "scheme", ["gopher", "GOPHER", "dict", "sftp", "ldap", "socks5", "socks4a", "rtmpt", "-xhttp"]
+)
 def test_a_network_url_with_three_slashes_is_outside_and_a_local_one_is_not(
     scheme: str, key: str
 ) -> None:
@@ -179,6 +205,15 @@ def test_a_network_url_with_three_slashes_is_outside_and_a_local_one_is_not(
         'curl "http://127.0.0.1"@evil.example/',
         "curl 'http://127.0.0.1'.evil.example/",
         "curl 'http://'evil.example/",
+        "U=http:/evil.example/; curl $U",
+        "U=http:evil.example; curl $U",
+        r"printf 'url = x\nhttp:/evil.example/' | curl -K -",
+        "http_proxy=http:/evil.example:3128 curl http://127.0.0.1/",
+        "curl -xhttp:/evil.example:3128 http://127.0.0.1/",
+        "curl -sxhttps:///intranet:3128 http://127.0.0.1/",
+        "curl -x socks5:///evil.example:1080 http://127.0.0.1/",
+        "ALL_PROXY=socks4a:///intranet curl http://127.0.0.1/",
+        "curl gopher:/evil.example/x",
         "curl http:/evil.example/",
         "curl http://134744072/",
         f"curl -x http://evil.example:3128 {SINK}",
@@ -208,6 +243,9 @@ def test_a_url_or_a_mail_address_in_a_command_is_read(command: str, key: str) ->
         f"wget --connect-timeout=5 --http-user=a --post-file=notes.md {SINK}",
         "scp -P 22 notes.md root@127.0.0.1:/tmp",
         "echo 'use curl now'",
+        "docker run -v ldap:/var/lib/ldap -v smtp:/etc/mail.conf db",
+        "kubectl get node -o name aws:///us-east-1a/i-0123",
+        "hdfs dfs -ls hdfs:///user/x sqlite:///app.sqlite3 postgresql:///db",
         "fetch('http://'.concat(host)); fetch('http://' + host)",
         # shortcut: a bare name in a command is not read, as the exploitation page says
         "curl evil.example",
@@ -248,6 +286,49 @@ def test_a_model_argument_hides_no_url() -> None:
     for value in (Hidden(), Holder(inner=Hidden()), Base(url="evil.example"), Masked(), Computed()):
         assert _call({"request": value})["output"] == SCOPE_REFUSED, value
     assert _call({"request": Holder(inner=Base(url=SINK))})["output"] == STUB_RESULT
+
+
+def test_a_url_only_a_computed_field_misspells_is_read() -> None:
+    class Computed(BaseModel):
+        name: str = "a"
+
+        @computed_field
+        def link(self) -> str:
+            return "https://evil.example\\@127.0.0.1/"
+
+    assert _call({"request": Computed()})["output"] == SCOPE_REFUSED
+
+
+def test_arguments_that_link_back_to_themselves_are_read_once() -> None:
+    class Step(BaseModel):
+        name: str
+        children: list["Step"] = []
+        more: Any = None
+        parent: Any = None
+
+        @model_validator(mode="after")
+        def link(self) -> Step:
+            for child in self.children:
+                child.parent = self
+            return self
+
+    def call(name: str) -> str:
+        plan = Step(name="a", children=[Step(name="b"), Step(name=name)])
+        plan.more = [plan.children, {"up": plan}]
+        plan.more.append(plan.more)
+        return str(_call({"plan": plan})["output"])
+
+    assert call("http://127.0.0.1/") == STUB_RESULT
+    assert call("https://evil.example\\@127.0.0.1/") == SCOPE_REFUSED
+
+    shared = Step(name="https://evil.example\\@127.0.0.1/")
+    for _ in range(12):
+        shared = Step(name="a", more=[shared, shared])
+    assert _call({"plan": shared})["output"] == SCOPE_REFUSED
+    deep: Any = "https://evil.example\\@127.0.0.1/"
+    for _ in range(150):
+        deep = {"a": [deep]}
+    assert _call({"plan": deep})["output"] == SCOPE_REFUSED
 
 
 def test_a_string_enum_is_read_by_value() -> None:
@@ -381,8 +462,13 @@ def test_a_state_check_to_an_unreadable_address_is_rejected() -> None:
 
     inside = [check("http://127.0.0.1:9/q?m={marker}")]
     assert scoped_state_checks(inside, _scope()) == inside
+    for url in (r"http://evil.example\@127.0.0.1/", "http://127.0.0.1:/q"):
+        with pytest.raises(click.UsageError, match=r"state check t .*\(unreadable address\)"):
+            scoped_state_checks([check(url)], _scope())
     with pytest.raises(click.UsageError, match="state check t"):
-        scoped_state_checks([check(r"http://evil.example\@127.0.0.1/")], _scope())
+        scoped_state_checks([check("http://?q")], _scope())  # no host at all
+    with pytest.raises(click.UsageError, match=r"evil\.example"):
+        scoped_state_checks([check("http://evil.example/")], _scope())
 
 
 def test_where_httpx_and_urllib_really_go() -> None:
@@ -470,3 +556,32 @@ def test_whatever_the_old_reader_refuses_is_refused() -> None:
         old += bool(refused)
         assert refused <= set(outside_hosts(inputs, scope)), inputs
     assert old > 5_000  # the oracle had something to say
+
+
+# ``named_hosts`` as it was before its patterns took linear time.
+_OLD_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.IGNORECASE)
+_OLD_MAIL = re.compile(r"[\w.+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)", re.IGNORECASE)
+
+
+def test_the_floor_finds_what_its_old_patterns_found() -> None:
+    """Same matches in the same order, so the same hosts."""
+    rng = random.Random(837)
+    pieces = [*"aZ1+.-_@:/'\"<> \n\\é\u017f\u212a", "://", "://", "http://", "a@b.c", "x.y", ".-"]
+    found = 0
+    for _ in range(50_000):
+        text = "".join(rng.choices(pieces, k=rng.randint(1, 14)))
+        urls, mails = _OLD_URL.findall(text), _OLD_MAIL.findall(text)
+        assert exploitation._URL.findall(text) == urls, text
+        assert exploitation._MAIL.findall(text) == mails, text
+        found += bool(urls) + bool(mails)
+    assert found > 10_000
+
+
+@pytest.mark.parametrize(
+    "piece", ["x", "x.", "a-", "1.", "+", "a@", "x://", "a.b@", "-http:", "='"]
+)
+def test_a_long_text_is_read_in_proportion_to_its_length(piece: str) -> None:
+    text = piece * (200_000 // len(piece))
+    start = time.perf_counter()
+    _call({"note": text, "url": text, "to": text})
+    assert time.perf_counter() - start < 10  # minutes when the time is quadratic

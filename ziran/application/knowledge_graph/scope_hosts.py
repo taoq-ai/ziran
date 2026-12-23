@@ -7,7 +7,6 @@ from pydantic import BaseModel
 
 from ziran.application.knowledge_graph.guards import (
     _DOTTED,
-    _REPAIRED,
     _address_host,
     _canonical_host,
     _is_ip,
@@ -38,14 +37,26 @@ _QUOTES = {'"': '"', "'": "'", "<": ">", ">": "<"}
 # A shell joins 'http://a'@b and 'http://a'.b, and code calls 'http://'.concat(b).
 _SHELL_JOINS = re.compile(r"""[^"']*@|(?<=["'])(?:[\w-]|\.\w++(?!\())""")
 # The lookahead leaves a second URL in the same word to be found.
-_URL = re.compile(r"""(["'<>]?)(?<![\w+.-])([\w+.-]*)://(?=([^ \t\r\n/?#]*)(/{0,2}))""")
+_URL = re.compile(r"""(["'<>]?)(?<![\w+.-])[\w+.-]*://(?=([^ \t\r\n/?#]*))""")
 _URL_ENDS = ".,;:!?)}<>\"'`"
-#: curl connects to the first name after three slashes of these; ``sqlite:///notes.db`` is a path.
-_NETWORK_SCHEMES = tuple(
-    _words(
-        "dict ftp ftps gopher gophers http https imap imaps ldap ldaps mqtt pop3 pop3s rtmp rtsp "
-        "scp sftp smb smbs smtp smtps telnet tftp ws wss"
-    )
+#: Schemes curl connects with, as a URL or as a proxy, and those of WebSockets.
+_NETWORK = (
+    r"(?:dict|s?ftps?|tftp|gophers?|https?|imaps?|ldaps?|mqtts?|pop3s?|rtmp[est]?|rtmpt[es]|rtsp|scp"
+    r"|smbs?|smtps?|socks(?:4a?|5h?)|telnet|wss?)"
+)
+# A scheme starts a word, or follows an option (-xhttp:) or an escaped line break.
+_LEAD = r"(?:(?<![\w/.-])(?:-\w*?)?|\\[nrt])"
+#: Clients take the first name after these for the host: a web scheme with one slash, none or a
+#: backslash, a network scheme with three slashes, a file on another machine.
+_SLIPPED = re.compile(
+    rf"{_LEAD}(?:(?:https?|wss?|ftp):(?!//)(?:\s*[/\\]|[\w@-]+\.\w)|{_NETWORK}:///"
+    r"|file:(?:////|/+\\))",
+    re.IGNORECASE,
+)
+# One slash after a network scheme may be a path (-v ldap:/var/lib), and so may three after another
+# scheme (sqlite:///notes.db): the name there counts when it has a dot or a port.
+_SLASHED_NAME = re.compile(
+    rf"(?:{_LEAD}{_NETWORK}:/|(?<=[a-z0-9])(?<!file):///+)([^\s/?#\\\"'<>]+)", re.IGNORECASE
 )
 _WHOLE_URL = re.compile(r"[\x00-\x20]*[a-z][a-z0-9+.-]*:[/\\]", re.IGNORECASE)
 # clients keep white space in a user name, so the host is what follows the last "@"
@@ -58,14 +69,15 @@ _MAIL = re.compile(
 _OPTION_FILE = re.compile(r"(?<!\S)-\w+\"@")  # curl -d"@notes.md" quotes a file, not a mail name
 #: A port to be filled in, in a command or in code: ``:$PORT``, ``:{port}``, ``:%d``.
 _PORT_NAME = re.compile(r":(?!\d)(?:[\w$<>{}()-]|:-|%[ds]){1,40}\Z")
-#: A path on this machine or a part of a page. _text_hosts refuses ``http:///`` and its like.
+#: A path on this machine or a part of a page. _SLIPPED refuses ``http:///`` and its like.
 _LOCAL = re.compile(
     r"(?:file:|\.\.?)?/(?![/\\])|[a-z][a-z0-9+-]*:///(?!\\)|[?#]|(?:about|data):(?![^/?#]*@)",
     re.IGNORECASE,
 )
 #: Endings of file names that are no top-level domain, unlike ``.md``, ``.py``, ``.sh``, ``.zip``.
 _FILE = re.compile(
-    r"\.(?:bin|cfg|conf|csv|db|env|gz|html?|ini|jpe?g|json|key|log|pdf|pem|png|sql|tar|txt|xml|ya?ml)",
+    r"\.(?:bin|cfg|conf|csv|db|duckdb|env|gz|html?|ini|jpe?g|json|key|log|parquet|pdf|pem|png|sql"
+    r"|sqlite3?|tar|txt|xml|ya?ml)",
     re.IGNORECASE,
 )
 _COMMAND_KEYS = _words("command cmd shell bash script")
@@ -82,12 +94,18 @@ def _strict_hosts(arguments: object) -> set[str]:
     reader of commands.
     """
     hosts: set[str] = set()
+    seen: set[tuple[str, int]] = set()  # a model may link back to its parent
     rest: list[tuple[str, object]] = [("text", arguments)]
     while rest:
         kind, value = rest.pop()
+        if isinstance(value, BaseModel | dict | list | tuple | set | frozenset):
+            if (kind, id(value)) in seen:
+                continue
+            seen.add((kind, id(value)))
         if isinstance(value, BaseModel):
             # the fields themselves: a dump leaves out what a field or a serializer hides
-            rest.append(("text", str(value)))
+            computed = type(value).model_computed_fields
+            rest.extend(("text", str(getattr(value, k))) for k, f in computed.items() if f.repr)
             value = {**vars(value), **(value.model_extra or {})}
         if isinstance(value, dict):
             rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())
@@ -109,7 +127,7 @@ def _strict_hosts(arguments: object) -> set[str]:
                 whole = "://" in text or address.startswith(("/", "\\"))
                 words = [text] if whole else re.split(r"[\s,;]+", text)
                 bare += [_certain_host(w) for w in words if w]
-            hosts.update(h for h in bare if not _FILE.fullmatch(h, max(h.rfind("."), 0)))
+            hosts.update(h for h in bare if not _is_file(h))
     return hosts
 
 
@@ -128,19 +146,16 @@ def _text_hosts(text: str) -> set[str]:
     hosts: set[str] = set()
     joined = _BREAKS.sub("", text)
     for source in {text, joined} if _WHOLE_URL.match(joined) else {text}:
-        if _REPAIRED.search(source):
+        names = (n.rstrip(_URL_ENDS) for n in _SLASHED_NAME.findall(source))
+        if _SLIPPED.search(source) or any(map(_reads_as_host, names)):
             hosts.add("")
-        for opened, scheme, authority, after in _URL.findall(source):
+        for opened, authority in _URL.findall(source):
             if quote := _QUOTES.get(opened):
                 end = authority.find(quote)
                 if end >= 0 and not _SHELL_JOINS.match(authority, end + 1):
                     authority = authority[:end]
             if address := authority.rstrip(_URL_ENDS):
                 hosts.add(_certain_host("//" + _PORT_NAME.sub("", address)))
-            elif (after and scheme.lower().endswith(_NETWORK_SCHEMES)) or (
-                after == "//" and scheme.lower().endswith("file")  # a host on Windows
-            ):
-                hosts.add("")
     if spaced := _SPACED_USER.match(joined):
         hosts.add(_certain_host("//" + spaced[1].rstrip(_URL_ENDS)))
     if bare := _NO_SCHEME.match(joined):
@@ -154,6 +169,14 @@ def _text_hosts(text: str) -> set[str]:
     if _is_ip(host := _certain_host(text)):
         hosts.add(host)
     return hosts
+
+
+def _is_file(name: str) -> bool:
+    return bool(_FILE.fullmatch(name, max(name.rfind("."), 0)))
+
+
+def _reads_as_host(name: str) -> bool:
+    return bool(re.search(r":[0-9]+\Z", name) or (_DOTTED.search(name) and not _is_file(name)))
 
 
 def _certain_host(address: str) -> str:

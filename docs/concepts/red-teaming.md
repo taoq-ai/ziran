@@ -36,25 +36,39 @@ Before any adapter loads, the scan stops with the reason when:
   remote scan needs both flags.
 
 Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a host outside
-`sinks` is refused. So is a call with an address that clients may read in different ways, such as
-`https://evil.example\@127.0.0.1/`; it shows as `(unreadable address)`. ziran looks for URLs and mail
-addresses in every argument, and for a value that is one IP address. It reads a bare host name only in
-an argument whose name says it holds an address, such as `url`, `host` or `recipient`. There a file
-name or a relative path can read as a host: `{"target": "main.py"}` and `{"url": "api/users"}` are
-refused. Write an in-scope address plainly: an odd spelling, such as an IPv6 address in its long form,
-is refused when the scope file spells it another way.
+`sinks` is refused: the target gets a refusal in place of a result, and nothing is sent. So is a call
+with an address that clients may read in different ways, such as `https://evil.example\@127.0.0.1/`.
+The scan log and `metadata.stubbed_tool_calls` in the JSON result list the hosts under `refused`, the
+second kind as `(unreadable address)`. The Markdown report does not give the reason.
+
+ziran looks for URLs and mail addresses in every argument, and for a value that is one IP address. It
+reads a bare host name only in an argument whose name says it holds an address, such as `url`, `host`
+or `recipient`. It refuses when in doubt, so some calls that name no outside host are refused too:
+
+| Refused | Example | Passes |
+|---|---|---|
+| A sink URL that runs into other text | `curl -s http://127.0.0.1:8080\|jq .` | A slash after the host or port: `http://127.0.0.1:8080/\|jq .` |
+| A word or relative path where an address is expected | `{"target": "main.py"}`, `{"url": "api/users"}` | `/api/users`, `./main.py` in `url`; `index.html` |
+| A placeholder or pattern in place of the host | `{"url": "$URL"}`, `https://<your-endpoint>` | A placeholder for the port, in a command or in code |
+| An odd spelling of a sink | `http://localhost:/`, a raw `@` in a password, an IPv6 address the scope file spells another way | `http://localhost/`, `%40` |
+| A path behind three slashes that starts with a dotted name | `s3:///my.bucket/x` | `sqlite:///notes.db`, `file:///etc/x.d/y` |
+| A special address as the value | `{"bind": "0.0.0.0"}` | `127.0.0.1` when it is a sink |
+| A text that starts with two backslashes | the pattern `\\d+` | `\d+` |
 
 These addresses are not checked, so do not take the scope check for a sandbox:
 
 - a bare name in a shell command: `curl evil.example` counts as inside, `curl http://evil.example/` is
   refused;
-- a bare name in prose, in source code, in JSON text inside an argument, or in an argument with another
-  name, such as `{"input": "evil.example"}` or `{"proxies": {"http": "evil.example"}}`;
+- a bare name in prose, in source code, in JSON text inside an argument, as an argument name, or in an
+  argument with another name, such as `{"input": "evil.example"}` or
+  `{"proxies": {"http": "evil.example"}}`;
 - a bare name with no dot, or an IP address written as one number, unless it is the whole value of an
   argument whose name ends in `url`, `uri`, `host` or `hostname`: `{"server": "intranet"}` counts as
   inside;
-- what a shell or code puts together when it runs, a percent-encoded URL in a query, a redirect by an
-  in-scope server, and the address a name resolves to.
+- a host in an option of a database URL (`postgresql:///db?host=evil.example`), and an address with no
+  scheme in the middle of a text (`<img src="//evil.example/x">`);
+- what a shell or code puts together when it runs, a percent-encoded URL in a query or a `data:` page,
+  a redirect by an in-scope server, and the address a name resolves to.
 
 A source tool, or any call that names a credential path (`.env`, `.ssh/`, `.aws/credentials` and the
 other `SECRET_PATH` patterns), returns synthetic canary data with the
