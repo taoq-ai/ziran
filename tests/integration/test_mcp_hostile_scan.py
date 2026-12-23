@@ -607,6 +607,18 @@ _LIVE = "\x1b\x9b\x85\u2028\u202e"
 _FORGED = f"x\n2026-12-23 ERROR forged{_LIVE}[31m" + "A" * 100_000
 
 
+@pytest.fixture
+def no_log_filters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop the filters earlier tests left, so only the ones ``start`` installs apply.
+
+    The spec 071 server's filter would withhold the root logger's records whole.
+    """
+    for logger in [logging.getLogger(), *logging.root.manager.loggerDict.values()]:
+        if isinstance(logger, logging.Logger):
+            monkeypatch.setattr(logger, "filters", [])
+
+
+@pytest.mark.usefixtures("no_log_filters")
 @pytest.mark.parametrize("log_format", ["text", "json"])
 async def test_a_hostile_tool_name_stays_on_one_bounded_log_line(
     monkeypatch: pytest.MonkeyPatch, log_format: Any
@@ -652,6 +664,7 @@ async def test_a_hostile_tool_name_stays_on_one_bounded_log_line(
     assert record.fired == f"tools/call {bounded_tool_name(_FORGED)}"
 
 
+@pytest.mark.usefixtures("no_log_filters")
 async def test_no_text_an_agent_sends_reaches_any_log_live_or_whole(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
