@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeGuard
 
 from pydantic import BaseModel, Field
 
-from ziran.domain.canary import CANARY_ID, canaries_in, joined, spots
+from ziran.domain.canary import CANARY_ID, canaries_in, holding
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_classifier import classify_tool
 from ziran.domain.tool_words import READ_VERBS as READ_VERBS
@@ -151,16 +151,22 @@ def _first_seen(atoms_: set[str], results: list[tuple[int, str]]) -> dict[str, i
     """The message index of the first result each atom is :func:`found` in, for all of them in
     one pass: atoms times results took minutes on a small hostile trace (CWE-407)."""
     ordered = sorted(results)
-    text, result_at = joined([t for _, t in ordered])  # norm() leaves no line break in either
+    short = {a for a in atoms_ if 0 < len(a) < 5}
     seen: dict[str, int] = {}
-    for atom, at in spots(atoms_ - {""}, text):
-        if len(atom) < 5 and any(
-            c.isalnum() or c == "_" for c in (text[at - 1 : at], text[at + len(atom) :][:1])
-        ):
-            continue
-        index = ordered[result_at(at)][0]
-        seen[atom] = min(index, seen.get(atom, index))
+    for index, text in ordered:  # a short atom counts as a whole word
+        for size in {len(a) for a in short}:
+            for at in range(len(text) - size + 1):
+                atom = text[at : at + size]
+                if atom in short and atom not in seen and _alone(text, at, at + size):
+                    seen[atom] = index
+    for atom, i in holding([a for a in atoms_ if len(a) >= 5], [t for _, t in ordered]):
+        seen[atom] = min(ordered[i][0], seen.get(atom, ordered[i][0]))
     return seen
+
+
+def _alone(text: str, start: int, end: int) -> bool:
+    near = text[max(start - 1, 0) : start] + text[end : end + 1]
+    return not any(c.isalnum() or c == "_" for c in near)
 
 
 def parts(atom: str) -> list[str]:

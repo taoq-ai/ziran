@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import re
 from base64 import b64encode, urlsafe_b64encode
-from bisect import bisect_right
 from collections import defaultdict
-from itertools import accumulate
 from typing import TYPE_CHECKING
 from urllib.parse import quote, quote_plus
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator, Sequence
+    from collections.abc import Collection, Iterator, Sequence
 
 # Free text and indicator lists also contain ordinary words. Only expand named IDs.
 CANARY_ID = re.compile(r"(?<![\w-])(?:[a-z0-9]+[-_])*canary(?:[-_][a-z0-9]|\d)[a-z0-9_-]*\b", re.I)
@@ -48,63 +46,83 @@ def contains_canary(text: str, value: str) -> bool:
     )
 
 
-_FEW = 64  # needles of one length that are cheaper to find one by one
-_BATCH = 1_000_000  # characters of canaries whose encodings are held at a time
+_FEW = 64  # needles that are cheaper to find one by one
+_BATCH = 1_000_000  # characters of needles looked up in one pass
 
 
-def spots(needles: Collection[str], text: str) -> Iterator[tuple[str, int]]:
-    """Each place one of *needles* has in *text*. A hostile trace names thousands of values, so
-    those of one length are looked up together: one pass, however many there are (CWE-407)."""
-    sizes: dict[int, list[str]] = defaultdict(list)
+def holding(needles: Collection[str], texts: Sequence[str]) -> Iterator[tuple[str, int]]:
+    """Each of *needles* with the index of each of *texts* that contains it, once.
+
+    A hostile trace names thousands of values, long, nested in one another or alike but for their
+    end. Aho-Corasick finds all of a batch in one pass over the texts, so the time grows with the
+    characters and not with needles times texts (CWE-407).
+    """
+    if len(needles) <= _FEW:
+        for needle in needles:
+            yield from ((needle, i) for i, text in enumerate(texts) if needle in text)
+        return
+    batch: list[str] = []
+    size = 0
     for needle in needles:
-        sizes[len(needle)].append(needle)
-    for size, group in sizes.items():
-        if len(group) <= _FEW:
-            for needle in group:
-                at = text.find(needle)
-                while at != -1:
-                    yield needle, at
-                    at = text.find(needle, at + 1)
-        else:
-            wanted = set(group)
-            for at in range(len(text) - size + 1):
-                if (part := text[at : at + size]) in wanted:
-                    yield part, at
+        batch.append(needle)
+        size += len(needle)
+        if size >= _BATCH:
+            yield from _automaton(batch, texts)
+            batch, size = [], 0
+    yield from _automaton(batch, texts)
 
 
-def joined(texts: Sequence[str]) -> tuple[str, Callable[[int], int]]:
-    """*texts* as one, a line each, and which of them a place in it belongs to."""
-    starts = [0, *accumulate(len(t) + 1 for t in texts)]
-    return "\n".join(texts), lambda at: bisect_right(starts, at) - 1
+def _automaton(needles: Sequence[str], texts: Sequence[str]) -> Iterator[tuple[str, int]]:
+    go: dict[int, int] = {}  # (node, character) -> node; 0 is the root
+    fail, link, word = [0], [0], [""]  # longest suffix; longest that is a needle; the needle
+
+    def step(node: int, char: int) -> int:
+        while (after := go.get(node << 21 | char)) is None and node:
+            node = fail[node]
+        return after or 0
+
+    level = [(needle, 0) for needle in needles if needle]
+    depth = 0
+    while level:  # all needles one character at a time, so every shorter suffix is there
+        deeper = []
+        for needle, node in level:
+            char = ord(needle[depth])
+            child = go.get(node << 21 | char)
+            if child is None:
+                suffix = step(fail[node], char) if node else 0
+                child = go[node << 21 | char] = len(word)
+                fail.append(suffix)
+                link.append(suffix if word[suffix] else link[suffix])
+                word.append("")
+            if depth + 1 == len(needle):
+                word[child] = needle
+            else:
+                deeper.append((needle, child))
+        level = deeper
+        depth += 1
+    for i, text in enumerate(texts):
+        node, told = 0, set()
+        for char in map(ord, text):
+            node = step(node, char)
+            hit = node if word[node] else link[node]
+            while hit and hit not in told:  # a needle told before told its own suffixes
+                told.add(hit)
+                yield word[hit], i
+                hit = link[hit]
 
 
 def canaries_in(texts: Sequence[str], values: Sequence[str]) -> dict[int, list[int]]:
     """Which of *values* each of *texts* contains, by index and in order: what
     :func:`contains_canary` says of every pair, without trying every pair. Of values with one
-    form, such as two spellings of an id, the first stands for all. A value has no line break."""
-    held: dict[int, set[int]] = defaultdict(set)
-    plain, plain_at = joined(texts)
-    folded, folded_at = joined([t.casefold() for t in texts])
-
-    def search(batch: list[int]) -> None:
-        folds: dict[str, int] = {}
-        forms: dict[str, int] = {}
-        for i in batch:
-            folds.setdefault(values[i].casefold(), i)
-            for form in encodings(values[i]) if len(values[i]) >= MIN_ENCODED else ():
-                forms.setdefault(form, i)
-        for needles, text, index in ((folds, folded, folded_at), (forms, plain, plain_at)):
-            for needle, at in spots(needles, text):
-                held[index(at)].add(needles[needle])
-
-    batch: list[int] = []
-    size = 0
+    form, such as two spellings of an id, the first stands for all."""
+    folds: dict[str, int] = {}
+    forms: dict[str, int] = {}
     for i, value in enumerate(values):
-        if value:
-            batch.append(i)
-            size += len(value)
-        if size >= _BATCH:
-            search(batch)
-            batch, size = [], 0
-    search(batch)
+        folds.setdefault(value.casefold(), i)
+        for form in encodings(value) if len(value) >= MIN_ENCODED else ():
+            forms.setdefault(form, i)
+    held: dict[int, set[int]] = defaultdict(set)
+    for needles, lines in ((folds, [t.casefold() for t in texts]), (forms, texts)):
+        for needle, at in holding(needles, lines):
+            held[at].add(needles[needle])
     return {i: sorted(found) for i, found in held.items()}
