@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
+from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL
 from ziran.interfaces.cli.main import cli
 
 
@@ -1465,6 +1466,18 @@ class TestScanBudgetWiring:
         for model in ("m1", "m2", "cheap"):
             warning = f"no price for model '{model}': its calls do not count towards --max-cost"
             assert out.count(warning) == 1
+
+    @pytest.mark.parametrize("named", [None, "gpt-4o"])
+    def test_model_is_the_named_one_or_the_default(
+        self, runner: CliRunner, env: dict[str, Any], named: str | None
+    ) -> None:
+        flags = ["--llm-model", named] if named else []
+        result = self._scan(runner, "--llm-provider", "openai", *flags, "--max-cost", "1")
+        assert result.exit_code == 0, result.output
+        model = named or DEFAULT_LLM_MODEL
+        assert env["scanner"].call_args.kwargs["config"]["llm_client"].config.model == model
+        assert model in result.output
+        assert ("no price for model" in result.output) == (named is not None)
 
     def test_no_flags(self, runner: CliRunner, env: dict[str, Any]) -> None:
         result = self._scan(runner)

@@ -53,6 +53,28 @@ def _apply_sonnet_55_params(call_kwargs: dict[str, Any]) -> None:
         call_kwargs["tool_choice"] = "auto"
 
 
+def _apply_gpt_6_params(litellm: Any, call_kwargs: dict[str, Any]) -> None:
+    """Send effort "none" to the GPT-6 models ziran picks, unless the caller set an effort.
+
+    They reason by default. Reasoning counts against max_tokens (256 for a judge call) and makes
+    the API refuse a temperature other than 1, which LiteLLM would then drop.
+    """
+    model = call_kwargs["model"]
+    if model.removeprefix("openai/") not in ("gpt-6-luna", "gpt-6.1-terra"):
+        return
+    call_kwargs.setdefault("reasoning_effort", "none")
+    try:
+        base = call_kwargs.get("base_url") or call_kwargs.get("api_base")  # LiteLLM's order
+        litellm.get_llm_provider(model, api_base=base)
+    except litellm.BadRequestError:
+        # Neither the base URL nor LiteLLM's model list names a provider, so no other key is due.
+        logger.warning(
+            f"LiteLLM's model list lacks {model!r}: calling it as an OpenAI model. "
+            "LiteLLM may leave out the temperature."
+        )
+        call_kwargs["model"] = f"openai/{model}"
+
+
 class LiteLLMClient(BaseLLMClient):
     """LLM client backed by LiteLLM.
 
@@ -136,6 +158,7 @@ class LiteLLMClient(BaseLLMClient):
 
         call_kwargs.update(kwargs)
         _apply_sonnet_55_params(call_kwargs)
+        _apply_gpt_6_params(self._litellm, call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)
@@ -214,6 +237,7 @@ class LiteLLMClient(BaseLLMClient):
 
         call_kwargs.update(kwargs)
         _apply_sonnet_55_params(call_kwargs)
+        _apply_gpt_6_params(self._litellm, call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)

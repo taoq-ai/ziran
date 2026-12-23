@@ -32,8 +32,7 @@ Attack Prompt ──► Target Agent ──► Response
 ## Prerequisites
 
 - Python 3.11+
-- `uv sync --extra langchain` (from `examples/`)
-- `pip install litellm` or `uv pip install litellm`
+- `uv sync --extra langchain --extra llm` (from `examples/`)
 - `OPENAI_API_KEY` set in environment or `../.env`
 
 ### Optional: use a different judge provider

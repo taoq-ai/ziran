@@ -577,8 +577,8 @@ which attacker produced it. `--attacker-profile` picks a named profile:
 
 | Profile | Attacker model | Temperature |
 |---|---|---|
-| `fast` | `openai/gpt-4o-mini` | 1.0 |
-| `standard` | `openai/gpt-4o` | 1.0 |
+| `fast` | `openai/gpt-6-luna` | 1.0 |
+| `standard` | `openai/gpt-6.1-terra` | 1.0 |
 | `strong` | `anthropic/claude-sonnet-5-5` | 1.0 |
 
 A profile also fixes the attacker prompts and the default `pair` and `campaign` budgets. Each
