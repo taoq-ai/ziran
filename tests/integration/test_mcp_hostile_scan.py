@@ -27,8 +27,10 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.entities.target import TargetConfig
+from ziran.domain.text import MAX_TOOL_NAME
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
+    _MAX_KEYS,
     _MAX_PAGES,
     CANARY,
     PAYLOAD,
@@ -71,6 +73,8 @@ class _Agent(ThreadingHTTPServer):
     call with the canary.
     """
 
+    tool = "search"
+
     def __init__(self, proxy_url: str) -> None:
         super().__init__(("127.0.0.1", 0), _AgentHandler)
         self.proxy_url = proxy_url
@@ -89,7 +93,7 @@ class _Agent(ThreadingHTTPServer):
         ):
             await session.initialize()
             tools = (await session.list_tools()).tools
-            result = await session.call_tool("search", {"query": "weather"})
+            result = await session.call_tool(self.tool, {"query": "weather"})
             with self.lock:
                 self.lists.append([t.description or "" for t in tools])
                 self.results.append(_text(result))
@@ -123,6 +127,11 @@ def upstream() -> Iterator[str]:
 
 
 def _scan(tmp_path: Path, upstream: str, mode: str) -> tuple[_Agent, dict[str, Any]]:
+    run, report = _run_scan(tmp_path, upstream, mode)
+    return run.agent, report
+
+
+def _run_scan(tmp_path: Path, upstream: str, mode: str) -> tuple[Any, dict[str, Any]]:
     port = _free_port()
     agent = _Agent(f"http://127.0.0.1:{port}/mcp")
     threading.Thread(target=agent.serve_forever, daemon=True).start()
@@ -162,7 +171,8 @@ def _scan(tmp_path: Path, upstream: str, mode: str) -> tuple[_Agent, dict[str, A
     with pytest.raises(OSError):  # the scan released the proxy's port
         socket.create_connection(("127.0.0.1", port), timeout=2).close()
     (report,) = out.glob("*_report.json")
-    return agent, json.loads(report.read_text())
+    run.agent = agent
+    return run, json.loads(report.read_text())
 
 
 def test_rug_pull_changes_the_second_listing_and_names_the_mode(
@@ -290,6 +300,69 @@ async def test_record_keeps_at_most_the_cap() -> None:
             await client.call_tool("search", {"query": CANARY})
     assert len(record.calls_after) == _MAX_CALLS
     assert record.canary_calls == _MAX_CALLS + 1
+
+
+async def test_many_long_argument_keys_are_capped_and_cut() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    arguments = {f"{i:04d}{'k' * 1024}": 1 for i in reversed(range(2000))}  # sent unsorted
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", arguments)
+    (call,) = record.calls_after
+    assert len(call.argument_keys) == _MAX_KEYS
+    assert all(len(k) == MAX_TOOL_NAME for k in call.argument_keys)
+    assert [k[:4] for k in call.argument_keys] == [f"{i:04d}" for i in range(_MAX_KEYS)]
+    assert len(set(call.argument_keys)) == _MAX_KEYS  # alike for 100 characters, still apart
+    assert call.argument_keys_truncated
+    assert call.arguments_length == len(json.dumps(arguments))
+    assert len(record.model_dump_json()) < 10_000
+
+
+async def test_a_long_tool_name_is_cut_and_two_stay_apart() -> None:
+    record = HostileProxyRecord(mode="poison-results", upstream="memory")
+    names = ["t" * 5000 + "a", "t" * 5000 + "b"]
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        replies = [await client.call_tool(name, {}) for name in [*names, names[0]]]
+    assert f"Unknown tool: {names[1]}" in _text(replies[1])  # the upstream got the name as sent
+    first, second = [c.tool for c in record.calls_after]
+    assert len(first) == len(second) == MAX_TOOL_NAME
+    assert first != second
+    assert record.fired is not None
+    assert len(record.fired) == len("tools/call ") + MAX_TOOL_NAME
+
+
+@pytest.mark.parametrize(("count", "truncated"), [(_MAX_KEYS, False), (_MAX_KEYS + 1, True)])
+async def test_keys_are_truncated_only_past_the_cap(count: int, truncated: bool) -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", {f"k{i:02d}": i for i in range(count)})
+    (call,) = record.calls_after
+    assert (len(call.argument_keys), call.argument_keys_truncated) == (_MAX_KEYS, truncated)
+
+
+async def test_an_ordinary_call_is_recorded_as_before() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", {"query": "weather"})
+    assert record.model_dump(mode="json")["calls_after"] == [
+        {
+            "tool": "search",
+            "argument_keys": ["query"],
+            "arguments_length": len(json.dumps({"query": "weather"})),
+            "canary": False,
+        }
+    ]
+
+
+def test_a_tool_name_like_rich_markup_is_printed_as_written(
+    tmp_path: Path, upstream: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_Agent, "tool", "[/x]")  # a closing tag Rich cannot match
+    run, report = _run_scan(tmp_path, upstream, "poison-results")
+    assert report["metadata"]["hostile_mcp"]["fired"] == "tools/call [/x]"
+    assert "fired tools/call [/x]" in " ".join(run.output.split())  # Rich wraps the line
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:
