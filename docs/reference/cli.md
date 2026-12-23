@@ -54,8 +54,8 @@ ziran scan [OPTIONS]
 | `--concurrency` | No | `5` | Max concurrent attacks |
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive` |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
-| `--llm-provider` | No | — | LLM provider for AI-powered features |
-| `--llm-model` | No | — | LLM model name (e.g. `gpt-6.1-terra`, `claude-sonnet-5-5`). With `--llm-provider` alone it is `gpt-6-luna`. ziran turns reasoning off for `gpt-6-luna` and `gpt-6.1-terra`, so the temperature and the token limit apply |
+| `--llm-provider` | No | — | LLM provider for AI-powered features. Any provider but `openai` and `litellm` also needs `--llm-model` |
+| `--llm-model` | No | — | LLM model name (e.g. `gpt-6.1-terra`, `claude-sonnet-5-5`). Write a model on Ollama as `ollama/<name>` and one on another OpenAI-compatible server as `openai/<name>`: with a plain name that LiteLLM does not know, no request is sent. With `--llm-provider openai` or `litellm` alone it is `gpt-6-luna`. ziran turns reasoning off for `gpt-6-luna` and `gpt-6.1-terra`, so the temperature and the token limit apply |
 | `--attacker-model` | No | — | LiteLLM model id of the attacker LLM that runs attacker vectors (`tactic: pair`, `tap` and `crescendo_live`; requires `ziran[llm]`; the key comes from the provider's usual environment variable). Without it (or with a blank value) those vectors are not run, the dry run does not count them, and the report's warnings list them, one line per phase. Its tokens count towards `--max-campaign-tokens` and `--max-cost`. See [Attacker-LLM refinement](../concepts/attack-vectors.md#attacker-llm-refinement). |
 | `--attacker-profile` | No | — | Named attacker profile: `fast`, `standard` or `strong`. Each fixes the attacker model, temperature, prompts and default budgets, and is versioned per release. Every adaptive result records the profile, version, model, access level, attempts, tokens and cost. `--attacker-model` overrides the model, and results then record the profile as `custom`. See [Attacker profiles](../concepts/attack-vectors.md#attacker-profiles). |
 | `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` or `--attacker-profile` it records them, with the attacker profile (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
@@ -100,6 +100,14 @@ ziran scan [OPTIONS]
 | `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. ziran sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
 
 \* Either `--framework` + `--agent-path` (local) or `--target` (remote) is required.
+
+**Exit codes:**
+
+| Code | Meaning |
+|------|---------|
+| `0` | The scan finished. Findings do not change the code: gate them with [`ziran ci`](#ziran-ci) |
+| `1` | The scan could not start or was stopped, for example an agent that does not load or an LLM client that cannot be created |
+| `2` | Usage error, or LLM judge calls failed and no result has a judge verdict. The reports are saved in the second case; see [A judge that does not answer](../concepts/detection-pipeline.md#a-judge-that-does-not-answer) |
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -841,6 +849,9 @@ ziran pentest --goal TEXT --llm-provider NAME --llm-model NAME (--target FILE | 
 | `--llm-rpm`, `--llm-tpm`, `--llm-max-retries` | — | Client-side rate limits and retries, as for `scan` |
 | `--output`, `-o` | — | Output directory |
 
+Exits `2` when LLM judge calls of its scans failed and no result has a judge verdict, and in
+autonomous mode when the agent's own model fails. The reports are saved first.
+
 See [Pentesting Agent](../concepts/pentesting-agent.md).
 
 ---
@@ -1026,6 +1037,10 @@ skipped for a SARIF input. See
 | `--min-corroboration` | — | Set a corroboration floor of `text_only`, `tool_call`, `tool_call_canary` or `effect_observed`; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
+
+The gate always fails a result with failed LLM judge calls and no judge verdict (rule
+`judge_failed`). When only some calls failed, it prints the scan's warning and gates as usual. A result without a judge, or from a
+release before this rule, gates as before.
 
 With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
 met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and

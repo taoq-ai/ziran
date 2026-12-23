@@ -172,12 +172,13 @@ class AgentScanner:
         self._attack_results: list[AttackResult] = []
         self._tested_vector_ids: set[str] = set()
         self._max_results: int = int(self.config.get("max_attack_results", 10_000))
+        self._budget = CampaignBudget.from_config(self.config)
         self._detector_pipeline = DetectorPipeline(
             llm_client=self.config.get("llm_client"),
             quality_scoring=bool(self.config.get("quality_scoring")),
             detector_config=self.config.get("detector_config"),
+            judge_calls=self._budget.ledger.judge_calls,
         )
-        self._budget = CampaignBudget.from_config(self.config)
 
     async def run_campaign(
         self,
@@ -208,8 +209,7 @@ class AgentScanner:
             stop_on_critical: Stop on a critical from exploitation_setup or later.
             reset_between_phases: Reset agent state between phases.
             on_progress: Optional callback invoked with ProgressEvent on
-                each campaign, phase, and attack lifecycle event. Useful
-                for progress bars and real-time monitoring.
+                each campaign, phase, and attack lifecycle event.
             coverage: Controls how many vectors run per phase.
             max_concurrent_attacks: Maximum parallel attacks within a phase.
             strategy: Campaign execution strategy controlling phase ordering,

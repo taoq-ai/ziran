@@ -25,6 +25,7 @@ class Attempt:
     delivered: list[str] = field(default_factory=list)  # tools whose result carried the injection
     replayed: bool = False  # a cache hit: no query was sent
     blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
+    judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
 
 
 _scope: ContextVar[Attempt | None] = ContextVar("ziran_attempt", default=None)
@@ -50,6 +51,12 @@ def count_query() -> None:
     """Count one target invocation; call it just before the invocation is sent."""
     if (attempt := _scope.get()) is not None:
         attempt.queries += 1
+
+
+def record_verdict() -> None:
+    """Note that an LLM judge gave the attempt a verdict (spec 221)."""
+    if (attempt := _scope.get()) is not None:
+        attempt.judged = True
 
 
 def record_call(entry: dict[str, Any]) -> None:
