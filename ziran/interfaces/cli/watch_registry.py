@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 import yaml
@@ -33,6 +33,9 @@ from ziran.infrastructure.config.claude_mcp_config import ClaudeConfigError, loa
 from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
 from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 from ziran.interfaces.cli._text import term
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 console = Console()
@@ -144,11 +147,42 @@ async def _stop_server(proc: asyncio.subprocess.Process) -> None:
                 await _signal_group(proc.pid, signal.SIGKILL, _KILL_SECONDS)
     # shortcut: on Windows only the started process is killed; a job object would end its children.
     # asyncio reports an exit only once the pipes are closed, and a child outside the group can hold
-    # them open, so close our ends. There is no public call for that. It kills proc if it still runs.
+    # them open, so close our ends. Process has no public call for that; this also kills proc.
     proc._transport.close()  # type: ignore[attr-defined]
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(_WAIT_SECONDS):
             await proc.wait()
+
+
+@contextlib.contextmanager
+def _server_ends_first() -> Iterator[None]:
+    """Let a signal that stops ziran end the running server first, then take its usual effect.
+
+    The server has its own session, so no terminal signal reaches it. ``asyncio.run`` handles
+    Ctrl-C. ``loop.add_signal_handler`` would lose a signal that lands just before the removal.
+    """
+    task, loop = asyncio.current_task(), asyncio.get_running_loop()
+    assert task is not None
+    received: list[int] = []
+
+    def stop(signum: int, _frame: object) -> None:
+        received.append(signum)
+        loop.call_soon_threadsafe(task.cancel)
+
+    handled: list[int] = []
+    if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+        # One that is ignored (nohup) or that the caller handles stays as it is.
+        stopping = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+        handled = [s for s in stopping if signal.getsignal(s) == signal.SIG_DFL]
+    for signum in handled:
+        signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum in handled:
+            signal.signal(signum, signal.SIG_DFL)
+        if received:
+            signal.raise_signal(received[0])
 
 
 class MCPManifestFetcher:
@@ -159,7 +193,8 @@ class MCPManifestFetcher:
 
     async def fetch(self, server: ServerEntry) -> dict[str, Any]:
         if server.command is not None:
-            return await self._fetch_stdio(server.command, server)
+            with _server_ends_first():
+                return await self._fetch_stdio(server.command, server)
         return await self._fetch_http(server)
 
     async def _fetch_stdio(self, command: str, server: ServerEntry) -> dict[str, Any]:
@@ -239,38 +274,6 @@ class MCPManifestFetcher:
                 "resources": resources_result.get("resources", []),
                 "prompts": prompts_result.get("prompts", []),
             }
-
-
-def _run_watch(
-    config: RegistryConfig, store: JsonFileStore
-) -> tuple[list[DriftFinding], list[str]]:
-    """Run :func:`watch`; a signal that stops ziran first ends the running server.
-
-    The server has its own session, so no terminal signal reaches it. ``asyncio.run`` handles
-    Ctrl-C; the others cancel the run the same way and are raised again once it has cleaned up.
-    """
-    received: list[int] = []
-
-    async def run() -> tuple[list[DriftFinding], list[str]]:
-        task = asyncio.current_task()
-        assert task is not None
-
-        def stop(signum: int) -> None:
-            received.append(signum)
-            task.cancel()
-
-        if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
-            for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
-                if signal.getsignal(signum) == signal.SIG_DFL:  # ignored under nohup: stays so
-                    asyncio.get_running_loop().add_signal_handler(signum, stop, signum)
-        return await watch(config, store, MCPManifestFetcher())
-
-    try:
-        return asyncio.run(run())  # closing the loop restores the default handlers
-    except asyncio.CancelledError:
-        if received:
-            signal.raise_signal(received[0])
-        raise
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -434,6 +437,8 @@ def watch_registry(
 
     Pass exactly one of --config or --from-claude-config.
 
+    A stdio server has 30 seconds to answer, an HTTP server 30 seconds per request.
+
     \b
     Exit codes (precedence 2 > 1 > 0):
       0  every server processed, no high/critical finding
@@ -453,7 +458,7 @@ def watch_registry(
         snapshot_dir = Path(registry_config.snapshot_dir)
 
     store = JsonFileStore(snapshot_dir)
-    findings, unreachable = _run_watch(registry_config, store)
+    findings, unreachable = asyncio.run(watch(registry_config, store, MCPManifestFetcher()))
 
     # Write report
     output_dir.mkdir(parents=True, exist_ok=True)

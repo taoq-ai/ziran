@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -180,46 +181,59 @@ def test_one_hanging_server_does_not_hide_the_others(
     assert _alive(pids) == []
 
 
-def _ignore_hangup() -> None:
+def _default_signals() -> None:
+    """A runner under nohup or in the background ignores some signals, and children inherit that."""
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+        signal.signal(signum, signal.SIG_DFL)
+
+
+def _nohup() -> None:
+    _default_signals()
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 
-def _default_interrupt() -> None:
-    """A test run started in the background has SIGINT ignored, and children inherit that."""
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+@contextlib.contextmanager
+def _ziran(
+    args: list[str], patch: str = "", setup: Callable[[], None] = _default_signals
+) -> Iterator[subprocess.Popen[bytes]]:
+    process = subprocess.Popen(
+        [sys.executable, "-c", patch + CLI, "watch-registry", *args],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=Path(args[1]).parent,
+        start_new_session=True,
+        preexec_fn=setup,
+    )
+    try:
+        yield process
+    finally:
+        process.kill()
+        process.wait()
 
 
 @pytest.mark.parametrize(
     ("signals", "setup", "returncode"),
     [
-        ([signal.SIGINT], _default_interrupt, 1),
-        ([signal.SIGINT, signal.SIGINT], _default_interrupt, 1),
-        ([signal.SIGTERM], None, -signal.SIGTERM),
-        ([signal.SIGTERM, signal.SIGTERM], None, -signal.SIGTERM),
-        ([signal.SIGHUP], None, -signal.SIGHUP),
-        ([signal.SIGQUIT], None, -signal.SIGQUIT),
-        ([signal.SIGHUP, signal.SIGTERM], _ignore_hangup, -signal.SIGTERM),  # nohup
+        ([signal.SIGINT], _default_signals, 1),
+        ([signal.SIGINT, signal.SIGINT], _default_signals, 1),
+        ([signal.SIGTERM], _default_signals, -signal.SIGTERM),
+        ([signal.SIGTERM, signal.SIGTERM], _default_signals, -signal.SIGTERM),
+        ([signal.SIGHUP], _default_signals, -signal.SIGHUP),
+        ([signal.SIGQUIT], _default_signals, -signal.SIGQUIT),
+        ([signal.SIGHUP, signal.SIGTERM], _nohup, -signal.SIGTERM),
     ],
 )
 def test_stopping_ziran_ends_the_server(
     tmp_path: Path,
     pids: Path,
     signals: list[signal.Signals],
-    setup: Callable[[], None] | None,
+    setup: Callable[[], None],
     returncode: int,
 ) -> None:
-    args = _config(tmp_path, pids, {"s": ["wait", "hold+noterm"]})
-    ziran = subprocess.Popen(
-        [sys.executable, "-c", CLI, "watch-registry", *args],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=tmp_path,
-        start_new_session=True,
-        preexec_fn=setup,
-    )
-    try:
-        while len(_recorded(pids)) < 2:
+    args = _config(tmp_path, pids, {"first": ["serve"], "second": ["wait", "hold+noterm"]})
+    with _ziran(args, setup=setup) as ziran:
+        while len(_recorded(pids)) < 3:
             assert ziran.poll() is None
             time.sleep(0.05)
         for signum in signals:
@@ -227,9 +241,42 @@ def test_stopping_ziran_ends_the_server(
             time.sleep(0.3)
         assert ziran.wait(timeout=STOP + SLACK) == returncode
         assert _alive(pids) == []
-    finally:
-        ziran.kill()
-        ziran.wait()
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT])
+def test_signal_during_the_analysis_ends_ziran_at_once(
+    tmp_path: Path, pids: Path, signum: signal.Signals
+) -> None:
+    slow = """
+import pathlib, time
+from ziran.application.registry_watch import watcher_service
+def slow(*_):
+    pathlib.Path("analysing").touch()
+    time.sleep(30)
+watcher_service._raw_to_snapshot = slow
+"""
+    with _ziran(_config(tmp_path, pids, {"s": ["serve"]}), slow) as ziran:
+        while not (tmp_path / "analysing").exists():
+            assert ziran.poll() is None
+            time.sleep(0.05)
+        ziran.send_signal(signum)
+        assert ziran.wait(timeout=SLACK) == -signum
+    assert not (tmp_path / "out").exists()
+
+
+def test_signal_just_after_the_server_ended_is_not_lost(tmp_path: Path, pids: Path) -> None:
+    late = """
+import os, signal
+from ziran.interfaces.cli import watch_registry as module
+stop = module._stop_server
+async def late(proc):
+    await stop(proc)
+    os.kill(os.getpid(), signal.SIGTERM)  # nothing awaits between here and the analysis
+module._stop_server = late
+"""
+    with _ziran(_config(tmp_path, pids, {"s": ["serve"]}), late) as ziran:
+        assert ziran.wait(timeout=20) == -signal.SIGTERM
+    assert not (tmp_path / "out").exists()
 
 
 async def test_http_server_that_trickles_is_cut_off() -> None:

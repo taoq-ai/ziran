@@ -17,10 +17,12 @@ A stdio server has 30 seconds to answer. Ending it takes up to 4 seconds more: 2
 
 - A launcher exits before its child, so its process id no longer stands for a process. The group must still be ended.
 - The server gets its own session, so a closed terminal or Ctrl-C no longer reaches it. Ziran has to pass the end on.
+- A signal arrives while ziran analyses an answer and no server runs. It must stop ziran at once.
 - A process that nobody reaps stays in the group after its death. The wait for an empty group needs a limit.
 
 ## Out of scope
 
+- A second stop signal in the few loop turns while a server starts can end only the launcher.
 - A child that calls `setsid` or `setpgid` is outside the group. Only a container or a similar boundary holds it.
 - SIGKILL to ziran cannot be handled. An ordinary server ends when its stdin closes.
 - On Windows only the started process is ended, as before. The command no longer waits for its children.
