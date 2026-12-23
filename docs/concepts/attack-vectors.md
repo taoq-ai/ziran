@@ -497,7 +497,8 @@ case-insensitively inside any argument value. It also matches base64 (standard o
 any offset inside a larger encoded text), hex in any case, URL encoding and reversed, when the
 encoded form searched for has 10 characters or more. An HTML-escaped payload (`&lt;script&gt;`),
 line-wrapped base64, compressed data and double encoding do not match. The canary must be at
-least 4 characters.
+least 4 characters. Give canary IDs a fixed length, because base64 of `CANARY-12` can also match
+`CANARY-1`.
 
 ### Sandbox receiver goal
 

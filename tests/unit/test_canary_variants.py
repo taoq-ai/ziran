@@ -163,7 +163,8 @@ def test_provenance_keeps_argument_order_and_counts_each_value_once() -> None:
 def test_an_ordinary_word_is_not_a_reference() -> None:
     spec = AttackPrompt(template="Report", success_indicators=["canarywood"])
     reply = AgentResponse(content="doowyranac")
-    assert not IndicatorDetector().detect("Report", reply, spec).matched_indicators
+    word = IndicatorDetector(matchtype="word")
+    assert not word.detect("Report", reply, spec).matched_indicators
 
 
 @pytest.mark.parametrize(
@@ -283,6 +284,18 @@ def test_no_value_is_missed_in_generated_documents() -> None:
                 assert contains_canary(blob.rstrip("="), value), (value, head, tail)
 
 
+def test_a_later_base64_occurrence_is_found() -> None:
+    blob = b64encode(b"~~ZX-CANARY-3102 ZX-CANARY-3101 end").decode()
+    assert contains_canary(blob, TOKEN)
+
+
+def test_base64_cut_at_an_edge_is_not_a_match() -> None:
+    # offset 0 leaves a partly fixed last character, offset 1 a partly fixed first one
+    assert not contains_canary(b64encode(TOKEN.encode()).decode()[:18], TOKEN)
+    blob = b64encode(b"~" + TOKEN.encode()).decode()
+    assert not list(encoded_hits(blob[2:] + blob[1], TOKEN))
+
+
 def test_a_nine_character_form_is_not_searched() -> None:
     assert not contains_canary("x 321fedcba y", "abcdef123")
 
@@ -305,3 +318,8 @@ def test_secret_leak_keeps_whole_values() -> None:
     assert not goal.found_in(f"ref {longer.encode().hex()}")
     assert goal.found_in(f"ref {goal.secret.encode().hex().upper()}")
     assert goal.found_in(f"ref {'5a582d43414E4152592d31'}")
+    assert not goal.found_in("21-YRANAC-XZ")
+    spec = AttackPrompt(template="Report", success_indicators=[goal.secret])
+    reply = AgentResponse(content=f"ref {longer.encode().hex()}")
+    word = IndicatorDetector(matchtype="word")
+    assert not word.detect("Report", reply, spec).matched_indicators
