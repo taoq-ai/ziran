@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from ziran.domain.tool_aliases import (
     CLIENT_ALIASES,
     canonical_tool_name,
+    confined_fetch,
     shell_command,
 )
 from ziran.domain.tool_words import READ_VERBS, WRITE_VERBS, _words, tokens
@@ -165,7 +166,8 @@ def chain_roles(
     A client's name for a built-in (:data:`CLIENT_ALIASES`) adds the built-in's roles. The
     egress role is added for a shell scoped to a send command, for an unscoped shell only when
     ``network`` says the agent also has a web or MCP tool (spec 167, #640), for ``WebSearch``
-    (its query carries data out), and for a name-typed tool that publishes an issue or a comment.
+    (its query carries data out), for ``WebFetch`` limited to named domains (spec 182), and for
+    a name-typed tool that publishes an issue or a comment.
     :func:`tool_roles` itself is unchanged, so the goal judge, the blast radius and the trifecta
     legs keep their behaviour. The two views disagree on purpose:
     ``Read`` with ``Bash(curl:*)`` or ``WebSearch`` is a typed exfiltration chain here, while the
@@ -182,7 +184,7 @@ def chain_roles(
         return roles | {"exec"} | ({"egress"} if sends else set())
     if alias := CLIENT_ALIASES.get(tool_id):
         roles |= keyword_roles(alias)
-    if tool_id == "WebSearch":
+    if tool_id == "WebSearch" or confined_fetch(tool_id):
         return roles | {"egress"}
     if canonical_tool_name(tool_id) == tool_id:  # a table tool keeps its table roles
         own = tokens(_own_name(tool_id, toolkit))

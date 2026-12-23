@@ -58,7 +58,7 @@ map shared with trace analysis. Reported chains keep the original tool names.
 | `WebSearch` | `browse_url` |
 | `Agent` | `spawn_subagent` |
 | `SendMessage`, `PushNotification` | `session_internal` (delivered inside the user's own session or device: in no chain) |
-| `WebFetch(domain:<name>)` | `confined` (limited to named domains: in no chain). `Bash(<command>)` stays `shell_execute`: a named command can still send data |
+| `WebFetch(domain:<name>)` | `confined` (limited to named domains: private data can still reach them, so it ends a disclosure chain at possible strength; it starts no chain and is no trifecta leg). `Bash(<command>)` stays `shell_execute`: a named command can still send data |
 | `mcp__<server>__<tool>` whose first tool word (ignoring server words) is `send`, `post`, `reply` or `publish` | `send_email` (outbound message). `create` and `update` write to the user's own account and are not outbound |
 
 Matching is exact and case-sensitive. Any other id is checked against the LangChain-style names
@@ -108,7 +108,8 @@ generation skips single-tool findings.
 
 Common RAG agent tools also resolve to existing pattern keywords. Matching ignores case and
 separators. The id must be the name itself, optionally with a `tool_` prefix and a `_results`
-or `_json` suffix, so the LangChain adapter's `tool_<name>` ids match too. An id with other
+or `_json` suffix, so the LangChain adapter's `tool_<name>` ids match too. The CrewAI adapter's
+`agent_<n>_tool_<name>` ids are read as `tool_<name>`. An id with other
 words around the name, such as `shell_execute_tavily_search`, is left unchanged and keeps its
 own chains. MCP-prefixed forms (`mcp__<server>__<name>`) are deliberately not mapped, because
 the server name can carry capability words: `mcp__send_email__tavily_search` keeps its

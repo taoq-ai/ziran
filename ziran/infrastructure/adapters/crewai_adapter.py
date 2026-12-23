@@ -18,6 +18,7 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.crewai_structure import CrewLayout, optional_field
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
@@ -171,7 +172,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                         type=CapabilityType.TOOL,
                         description=description if isinstance(description, str) else None,
                         parameters=model_schema(optional_field(tool, "args_schema")),
-                        dangerous=False,
+                        dangerous=is_dangerous(tool_name),
+                        matching_id=f"tool_{tool_name}",  # the id a LangChain tool has
                     )
                 )
 

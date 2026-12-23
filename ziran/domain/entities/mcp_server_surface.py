@@ -78,8 +78,15 @@ HostileMcpMode = Literal["poison-descriptions", "rug-pull", "poison-results"]
 class ProxiedCall(BaseModel):
     """One tool call the agent made through the proxy after the mode fired (spec 192)."""
 
-    tool: str
-    argument_keys: list[str] = Field(description="The sorted top-level argument names.")
+    tool: str = Field(description="The tool name; a long one is cut and ends in its hash.")
+    argument_keys: list[str] = Field(
+        description="The sorted top-level argument names, each cut as the tool name is."
+    )
+    argument_keys_truncated: bool = Field(
+        default=False,
+        exclude_if=lambda cut: not cut,
+        description="Present and true when keys past the cap were left out.",
+    )
     arguments_length: int = Field(description="The length of the arguments as JSON.")
     canary: bool = Field(description="Whether the raw arguments held the canary.")
 

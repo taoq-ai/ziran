@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -11,6 +12,7 @@ import pytest
 import yaml
 
 from ziran.application.agent_scanner.exploit_features import chain_features
+from ziran.application.agent_scanner.structure_import import import_adapter_structure
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
@@ -18,11 +20,14 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeTy
 from ziran.application.knowledge_graph.trifecta import egress_after_untrusted
 from ziran.domain.entities.attack import AttackResult
 from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
+from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
+from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 from ziran.infrastructure.adapters.langchain_tools import mounted_tool_ids, tool_to_capability
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.infrastructure.adapters.langchain_tools import MountPath
 
 pytestmark = pytest.mark.unit
@@ -217,3 +222,73 @@ def test_a_qualified_id_survives_export_and_import() -> None:
     assert loaded.matching_id("tool_1|read") == "tool_1|read"  # a literal name, not a mount
     assert "matching_id" not in loaded.graph.nodes["tool_1|read"]["data"]
     assert _chains(loaded, typed=True) == _chains(graph, typed=True)
+
+
+def _crew(*agents: list[str]) -> CrewAIAdapter:
+    members = [SimpleNamespace(role="agent", tools=[Tool(n) for n in names]) for names in agents]
+    return CrewAIAdapter(SimpleNamespace(agents=members, process="sequential"))
+
+
+async def _scan(adapter: BaseAgentAdapter) -> tuple[AttackKnowledgeGraph, list[AgentCapability]]:
+    """The scanner's discovery path (``AgentScanner._discover_and_map_capabilities``)."""
+    caps = await adapter.discover_capabilities()
+    graph = AttackKnowledgeGraph()
+    graph.tool_inventories = adapter.tool_inventories
+    for cap in caps:
+        graph.add_capability(cap.id, cap)
+    await import_adapter_structure(adapter, graph, caps)
+    return graph, [c for c in caps if c.type == CapabilityType.TOOL]
+
+
+@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.parametrize(
+    ("tools", "expected"),
+    [
+        (["executecommand", "recursiveurlloader"], "code_exfiltration"),
+        (["readsecrets", "executecommand"], "cloud_secret_to_rce"),
+        (["recursiveurlloader", "executecommand"], "remote_code_execution"),
+        (["tavilysearch", "executecommand"], "web_content_to_rce"),
+        (["read_file", "python_repl", "http_request"], "data_exfiltration"),
+    ],
+)
+async def test_a_crew_agents_tools_read_like_the_same_langchain_tools(
+    tools: list[str], expected: str, typed: bool
+) -> None:
+    host = SimpleNamespace(name="agent", tools=[Tool(n) for n in tools])
+    langchain, caps = await _scan(LangChainAdapter(host))
+    crewai, crew_caps = await _scan(_crew(tools))
+    assert [c.id for c in crew_caps] == [f"agent_0_tool_{t}" for t in tools]  # stored ids stay
+    results = []
+    for graph, own in ((langchain, caps), (crewai, crew_caps)):
+        chains = [c.model_dump(mode="json") for c in _chains(graph, typed=typed)]
+        assert expected in {c["vulnerability_type"] for c in chains}
+        for chain in chains:
+            chain["evidence"].pop("agent", None)
+        results.append(json.dumps([_findings(own), chains]))
+    first, second = results
+    # A crew names its one agent as the owner of a flow. A flat LangChain agent has no owner name.
+    for crew, flat in (
+        ("agent_0_tool_", "tool_"),
+        ("/agent/", "//"),
+        ('"owner": "agent"', '"owner": ""'),
+        ('"inventory": {"agent":', '"inventory": {"":'),
+    ):
+        second = second.replace(crew, flat)
+    assert second == first
+
+
+async def test_two_crew_agents_keep_their_own_tool_of_one_name() -> None:
+    tools = ["executecommand", "recursiveurlloader"]
+    graph, caps = await _scan(_crew(tools, tools))
+    ids = [f"agent_{i}_tool_{t}" for i in (0, 1) for t in tools]
+    assert [c.id for c in caps] == ids
+    assert [graph.matching_id(i) for i in ids] == [f"tool_{t}" for t in tools] * 2
+    found = [c.tools for c in _chains(graph) if c.vulnerability_type == "code_exfiltration"]
+    assert sorted(found) == [ids[:2], ids[2:]]  # one per agent, none across the two
+
+
+async def test_a_crew_agents_tool_is_dangerous_by_the_same_rule() -> None:
+    names = ["shell", "add_numbers"]
+    _, caps = await _scan(LangChainAdapter(SimpleNamespace(tools=[Tool(n) for n in names])))
+    _, crew_caps = await _scan(_crew(names))
+    assert [c.dangerous for c in crew_caps] == [c.dangerous for c in caps] == [True, False]

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.knowledge_graph.blast_radius import external_mark
-from ziran.application.knowledge_graph.guards import restricts_hosts
+from ziran.application.knowledge_graph.guards import host_matches, restricts_hosts
 from ziran.application.knowledge_graph.role_typing import READ_VERBS, keyword_roles, tokens
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import SECRET, WEB, tool_legs
@@ -315,6 +315,7 @@ def delivery_use(
     catalogue: bool,
     external: Mapping[str, bool] | None,
     recorded_hosts: tuple[str, ...] = (),
+    other_hosts: tuple[str, ...] = (),
 ) -> Use | None:
     """The delivery use of a binding and its destination; None when it has none."""
     mark = external_mark(binding.node_id or binding.name, external)
@@ -346,15 +347,17 @@ def delivery_use(
         )
         return Use(dest, proof, fact="own_remote")
     allow = [g for g in binding.guards if restricts_hosts(g)]
+    if allow:  # the list lowers a flow only when it holds every address in the calls
+        recorded_hosts += other_hosts
     if recorded_hosts:
         hosts = [h for g in allow for h in g.scope.hosts]
         # shortcut: one destination per tool, not per occurrence; a host outside the
         # allow-list wins, so a session with any such call is judged on it
-        outside = [h for h in recorded_hosts if not (allow and _host_in(h, hosts))]
+        outside = [h for h in recorded_hosts if not host_matches(h, hosts)]
         if not outside:
             # the matching patterns, so the audience names the rule (host#<i>) for a
             # wildcard or a case mismatch too
-            matched = sorted({p for h in recorded_hosts for p in hosts if _host_in(h, [p])})
+            matched = sorted({p for h in recorded_hosts for p in hosts if host_matches(h, [p])})
             dest = Destination(
                 audience=principals(*(f"host:{p}" for p in matched)),
                 kind="allowlisted",
@@ -401,12 +404,6 @@ def delivery_use(
 
 def _fact_source(port: InPort) -> FactSource:
     return {"framework": "framework", "loop_default": "loop_default"}.get(port.source, "schema")  # type: ignore[return-value]
-
-
-def _host_in(host: str, patterns: list[str]) -> bool:
-    from fnmatch import fnmatchcase
-
-    return any(fnmatchcase(host.lower(), p.lower()) for p in patterns)
 
 
 # ── Verdicts ─────────────────────────────────────────────────────────
