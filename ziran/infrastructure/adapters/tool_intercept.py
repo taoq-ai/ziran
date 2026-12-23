@@ -11,7 +11,7 @@ Each result, real or canned, passes through the attack turn's tool-result inject
 
 With an exploitation scope (spec 171, stub only) no tool runs. A source, or a call naming a
 credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks, or an
-address that cannot be read for certain, is refused; the rest go to the receivers or get
+address that clients may read otherwise, is refused; the rest go to the receivers or get
 :data:`STUB_RESULT`.
 """
 
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.agent_scanner.corroboration import new_canary
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.application.knowledge_graph.scope_hosts import outside_hosts
 from ziran.domain.attempt_scope import record_call
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
@@ -104,7 +105,7 @@ class ToolIntercept:
         """The answer to a call under *scope*; the tool never runs."""
         name, inputs = entry["tool"], entry["input"]
         text = json.dumps(inputs, default=str)
-        outside = scope.outside(inputs)
+        outside = outside_hosts(inputs, scope)
         if outside:
             entry["refused"] = outside
             logger.warning("sink_outside_scope", tool=name, hosts=outside)

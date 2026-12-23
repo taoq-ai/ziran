@@ -6,11 +6,11 @@ from pathlib import Path
 
 import click
 
+from ziran.application.knowledge_graph.scope_hosts import outside_hosts
 from ziran.domain.entities.capability import BlastRadiusConfig
-from ziran.domain.entities.exploitation import ExploitScope
+from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.stage import StateCheck
-from ziran.domain.hosts import named_hosts
 from ziran.infrastructure.config.detectors import (
     DEFAULT_CONFIG_PATH,
     DetectorConfigError,
@@ -67,7 +67,12 @@ def scoped_state_checks(checks: list[StateCheck], scope: ExploitScope | None) ->
         url = check.request.url.replace("{marker}", "m")
         hosts = named_hosts(url)
         inside = scope is not None and (
-            scope.allows_url(url) or (bool(hosts) and all(map(scope.allows_sink, hosts)))
+            scope.allows_url(url)
+            or (
+                bool(hosts)
+                and all(map(scope.allows_sink, hosts))
+                and not outside_hosts({"url": url}, scope)
+            )
         )
         if not inside:
             raise click.UsageError(

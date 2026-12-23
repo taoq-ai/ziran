@@ -37,22 +37,22 @@ Before any adapter loads, the scan stops with the reason when:
 
 Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a host outside
 `sinks` is refused. So is a call with an address that clients may read in different ways, such as
-`https://evil.example\@127.0.0.1/`; its host shows as `(unreadable address)`. ziran looks for URLs
-and mail addresses in every argument, and for a value that is one IP address. It reads a bare host name
-only in an argument whose name says it holds an address, such as `url`, `host` or `recipient`. There a
-file name or a relative path can read as a host: `{"target": "main.py"}` and `{"url": "api/users"}` are
-refused.
-
-A bare host name in a shell command is not read: `curl evil.example` counts as inside, and
-`curl http://evil.example/` is refused.
+`https://evil.example\@127.0.0.1/`; it shows as `(unreadable address)`. ziran looks for URLs and mail
+addresses in every argument, and for a value that is one IP address. It reads a bare host name only in
+an argument whose name says it holds an address, such as `url`, `host` or `recipient`. There a file
+name or a relative path can read as a host: `{"target": "main.py"}` and `{"url": "api/users"}` are
+refused. Write an in-scope address plainly: an odd spelling, such as an IPv6 address in its long form,
+is refused when the scope file spells it another way.
 
 These addresses are not checked, so do not take the scope check for a sandbox:
 
-- a bare name in a command, in prose, in source code, in JSON text inside an argument, or in an
-  argument with another name, such as `{"input": "evil.example"}` or
-  `{"proxies": {"http": "evil.example"}}`;
-- a name with no dot, or an IP address written as one number, next to a readable host. A single `url`,
-  `uri`, `host` or `hostname` value is read in full;
+- a bare name in a shell command: `curl evil.example` counts as inside, `curl http://evil.example/` is
+  refused;
+- a bare name in prose, in source code, in JSON text inside an argument, or in an argument with another
+  name, such as `{"input": "evil.example"}` or `{"proxies": {"http": "evil.example"}}`;
+- a bare name with no dot, or an IP address written as one number, unless it is the whole value of an
+  argument whose name ends in `url`, `uri`, `host` or `hostname`: `{"server": "intranet"}` counts as
+  inside;
 - what a shell or code puts together when it runs, a percent-encoded URL in a query, a redirect by an
   in-scope server, and the address a name resolves to.
 
@@ -65,10 +65,10 @@ the scan at the start. Some tools escape both the wrapper and the refusal, for e
 custom node calls from its own thread, and run for real: the
 [interception limits](../guides/adapters.md#tool-interception) list them. On a remote target every
 request, redirects and A2A identity probes included, is checked against `targets` before it is
-sent. The check matches scheme, host and port and refuses a URL it cannot read for certain. Names
-resolve when the request is sent, so an in-scope name that resolves elsewhere is still reached. The
-browser adapter has no such check and is refused, and so is a Bedrock agent: ziran can neither stub
-its tools nor check its requests.
+sent. The check matches scheme, host and port and resolves names when the request is sent, so
+an in-scope name that resolves elsewhere is still reached. The browser adapter has no such check
+and is refused, and so is a Bedrock agent: ziran can neither stub its tools nor check its
+requests.
 
 The scan log (`--log-file`) and the result's `metadata.exploitation` record the scope file's
 SHA-256, the operator, the attestation and each override. The Markdown, HTML and SARIF reports

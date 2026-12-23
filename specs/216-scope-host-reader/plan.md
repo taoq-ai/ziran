@@ -1,16 +1,15 @@
 # Plan
 
-`ziran/domain/hosts.py` takes the reader of `guards.py` without a change to its text. `guards.py`
-imports it from there and still exports `call_hosts` for the trace analyzer.
+`named_hosts` in `ziran/domain/entities/exploitation.py` stays as it is and is the floor. A first try
+replaced it (https://github.com/taoq-ai/ziran/pull/824) and let two texts through that it refuses.
 
-`call_hosts` is not used for the scope as it stands. It treats any `curl` option as unreadable, which
-would refuse `curl -d` to a receiver, and it reads no mail address in a text. `argument_hosts` walks
-the arguments, finds each address, and reads it with the shared `_address_host`. `named_hosts` moves
-next to it and gives `""` for an address that cannot be read.
+`ziran/application/knowledge_graph/scope_hosts.py` is new. `outside_hosts` is the one place that joins
+the two answers: the union of what each reader finds outside. The strict reader walks the arguments
+themselves, because JSON text doubles each backslash and escapes line breaks. It finds each address
+and reads it with `_address_host` of `guards.py`, which gives `""` for one it cannot read for certain.
 
-`ExploitScope.outside` compares the hosts with the sinks. `ToolIntercept` calls it on the arguments
-themselves, because JSON text doubles each backslash and escapes line breaks.
+The module sits in the application layer because it uses the reader in `guards.py`. So neither
+`guards.py` nor the domain changes. `ToolIntercept` and `scoped_state_checks` call it.
 
-A command gets no walk of its own: `named_hosts` reads it like any other text.
-
-`_origin` keeps `urlsplit` for the scheme and port and takes the host from the shared reader.
+`call_hosts` is not used for the scope: it treats any `curl` option as unreadable, which would refuse
+`curl -d` to a receiver, and it reads no mail address in a text.

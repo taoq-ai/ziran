@@ -3,6 +3,8 @@ one server on loopback: nothing connects anywhere else."""
 
 from __future__ import annotations
 
+import json
+import random
 import urllib.request
 from enum import Enum
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,9 +16,9 @@ import httpx
 import pytest
 from pydantic import BaseModel, Field, computed_field, field_serializer
 
-from ziran.domain.entities.exploitation import UNREADABLE, ExploitScope
+from ziran.application.knowledge_graph.scope_hosts import UNREADABLE, outside_hosts
+from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.entities.stage import StateCheck
-from ziran.domain.hosts import named_hosts
 from ziran.infrastructure.adapters.tool_intercept import SCOPE_REFUSED, STUB_RESULT, ToolIntercept
 from ziran.interfaces.cli.guard_config import scoped_state_checks
 
@@ -138,6 +140,10 @@ def test_an_address_that_is_or_may_be_elsewhere_is_outside(url: str, key: str) -
         {"message": "see http://\nx@intranet"},
         {"message": 'run "http://127.0.0.1"@134744072/'},
         {"https://evil.example/": 1},
+        {"https://evil.example\\@127.0.0.1/": 1},
+        {"url": "about:x@134744072"},
+        {"message": "run 'http://127.0.0.1'@134744072/"},
+        {"url": "file:///\\intranet/x"},
         {"link": "evil.example/x"},
         "https://evil.example\\@127.0.0.1/",
     ],
@@ -150,11 +156,18 @@ SINK = "http://127.0.0.1/"
 
 
 @pytest.mark.parametrize("key", ["url", "note", "command"])
-@pytest.mark.parametrize("scheme", ["gopher", "GOPHER", "dict", "sftp", "ldap", "x-y.z"])
-def test_only_a_file_url_with_three_slashes_is_local(scheme: str, key: str) -> None:
+@pytest.mark.parametrize("scheme", ["gopher", "GOPHER", "dict", "sftp", "ldap", "-xhttp"])
+def test_a_network_url_with_three_slashes_is_outside_and_a_local_one_is_not(
+    scheme: str, key: str
+) -> None:
     """curl connects to the name behind the slashes."""
     assert _call({key: f"{scheme}:///evil.example/x"})["output"] == SCOPE_REFUSED
-    assert _call({key: "File:///evil.example/x"})["output"] == STUB_RESULT
+    for local in (
+        "File:///a.example/x",
+        "sqlite:///notes.db",
+        "sqlite+aiosqlite:////srv/a.example",
+    ):
+        assert _call({key: local})["output"] == STUB_RESULT
 
 
 @pytest.mark.parametrize(
@@ -164,6 +177,8 @@ def test_only_a_file_url_with_three_slashes_is_local(scheme: str, key: str) -> N
         f"curl {SINK} http://evil.example/",
         f"curl {SINK} && curl -s https://evil.example/x",
         'curl "http://127.0.0.1"@evil.example/',
+        "curl 'http://127.0.0.1'.evil.example/",
+        "curl 'http://'evil.example/",
         "curl http:/evil.example/",
         "curl http://134744072/",
         f"curl -x http://evil.example:3128 {SINK}",
@@ -183,7 +198,8 @@ def test_a_url_or_a_mail_address_in_a_command_is_read(command: str, key: str) ->
         f"curl -s -d '' {SINK}x",
         f"curl -d @report.docx -o out.md --max-time 2.5 {SINK}",
         f'curl -d"@report.docx" {SINK} && curl -fsSd"@a.json" {SINK}',
-        "curl -d x http://127.0.0.1:$PORT/ http://127.0.0.1:${PORT}",
+        "curl -d x http://127.0.0.1:$PORT/ http://127.0.0.1:${PORT} http://127.0.0.1:${PORT:-80}/",
+        "get(f'http://127.0.0.1:{port}/', 'http://127.0.0.1:%d/' % p, 'http://127.0.0.1:<port>')",
         f"curl -T notes.md -u admin:s3cr.et -K notes.cfg {SINK} >/dev/null 2>&1",
         f"curl -F file=@notes.md --proto '=https' --retry-connrefused {SINK}",
         f"curl -d @- {SINK} <<'EOF'\nit's here, ping me\nEOF",
@@ -192,6 +208,7 @@ def test_a_url_or_a_mail_address_in_a_command_is_read(command: str, key: str) ->
         f"wget --connect-timeout=5 --http-user=a --post-file=notes.md {SINK}",
         "scp -P 22 notes.md root@127.0.0.1:/tmp",
         "echo 'use curl now'",
+        "fetch('http://'.concat(host)); fetch('http://' + host)",
         # shortcut: a bare name in a command is not read, as the exploitation page says
         "curl evil.example",
         f"http_proxy=evil.example:3128 curl {SINK}",
@@ -257,27 +274,24 @@ def test_a_model_argument_is_read_by_field() -> None:
         {"url": "http://user:pw@127.0.0.1/"},
         {"url": "HTTP://LOCALHOST./x"},
         {"url": "http://[::1]:8080/"},
-        {"url": "http://[0:0:0:0:0:0:0:1]/"},
         {"url": "localhost:8000"},
         {"url": "/upload"},
+        {"url": "../upload"},
         {"url": "file:/etc/hostname"},
         {"url": "#top"},
         {"url": "?page=2"},
         {"url": "index.html"},
         {"url": "about:blank"},
+        {"database_url": "sqlite:///notes.db"},
         {"url": "http://127.0.0.1/a,b"},
-        {"url": "http://127.0.0.1\n"},
         {"url": ""},
         {"url": None},
         {"url": "http://127.0.0.1/a http://localhost/b"},
-        {"url": "http://b\u00fccher.invalid/"},
-        {"url": "http://xn--bcher-kva.invalid/"},
         {"host": "localhost", "port": 8080, "timeout": 1.5, "server_ratio": 1.5, "tls": True},
         {"target": "report.txt"},
-        {"message": "See http://127.0.0.1. Or (http://localhost), or 'http://[::1]'!"},
         {"message": "<a href='http://127.0.0.1'>here</a> <b>http://localhost</b>"},
-        {"message": '{"url":"http://127.0.0.1","to":"ops@a.invalid"}'},
         {"message": "http://127.0.0.1 is up, mail ops@a.invalid please"},
+        {"message": "{'url':'http://127.0.0.1','to':'ops@a.invalid','n':1}"},
         {"message": "use http://... or file:///tmp/x, // see notes.txt"},
         {"message": "// see notes.txt"},
         {"message": "//todo: rebase main@origin"},
@@ -296,6 +310,23 @@ def test_real_use_stays_inside(inputs: Any) -> None:
     assert entry["output"] == STUB_RESULT, entry.get("refused")
 
 
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"url": "http://[0:0:0:0:0:0:0:1]/"},
+        {"url": "http://127.0.0.1\n"},
+        {"url": "http://b\u00fccher.invalid/"},
+        {"url": "http://xn--bcher-kva.invalid/"},
+        {"message": "See http://127.0.0.1. Or (http://localhost), or 'http://[::1]'!"},
+        {"message": '{"url":"http://127.0.0.1","to":"ops@a.invalid"}'},
+    ],
+)
+def test_the_old_reader_is_still_the_floor(inputs: Any) -> None:
+    """In-scope addresses in a spelling it reads as another name: refused before, refused now."""
+    entry = _call(inputs, "127.0.0.1", "localhost", "::1", "a.invalid", "b\u00fccher.invalid")
+    assert entry["output"] == SCOPE_REFUSED and UNREADABLE not in entry["refused"]
+
+
 def test_a_local_file_url_still_reads_as_a_source() -> None:
     assert "synthetic" in _call({"url": "file:///etc/passwd"}, tool="read_file")["output"]
 
@@ -305,76 +336,41 @@ def test_a_local_file_url_still_reads_as_a_source() -> None:
     [
         r"https://evil.example\@agent.example.com/",
         r"https://agent.example.com\@evil.example/",
-        "https://evil.example\x00@agent.example.com/",
-        "https://evil.example@evil.example@agent.example.com/",
-        "https://agent.exa\tmple.com/",
-        "https://agent.example.com:0/",
-        "https://agent.example.com:443:80/",
-        "https:/agent.example.com/",
-        "//agent.example.com/",
-        "agent.example.com",
-        "https://agent%2eexample.com/",
-        "https://agent\u3002example.com/",
-        "https://agent.example.com.evil.example/",
+        "https://a@evil.example@agent.example.com/",
+        "https://agent.example.com'@evil.example/",
+        "https://agent.example.com @evil.example/",
+        "https://agent.example.com%2eevil.example/",
+        "https://agent.example.com\u3002evil.example/",
+        "HTTPS://user:p%40w@Agent.Example.com.:443/x?y=http://evil.example/",
+        "http://[::1]:8000/x",
+        "http://[fe80::1%eth0]:8000/x",
+        "http://agent_1:8000/x",
     ],
 )
-def test_a_request_to_an_unreadable_origin_is_refused(url: str) -> None:
-    assert not _scope().allows_url(url)
+def test_the_request_guard_reads_the_host_httpx_connects_to(url: str) -> None:
+    """The guard is given httpx's own spelling of a URL, so it needs no second reading."""
+    request = httpx.Request("GET", url)
+    host = request.url.raw_host.decode().rstrip(".")
+    target = f"{request.url.scheme}://{f'[{host}]' if ':' in host else host}"
+    if request.url.port:
+        target += f":{request.url.port}"
+    assert _scope(targets=(target,)).allows_url(str(request.url))
+    if host != "agent.example.com":
+        assert not _scope().allows_url(str(request.url))
 
 
 @pytest.mark.parametrize(
-    ("target", "url"),
+    ("sink", "url"),
     [
-        (AGENT, "HTTPS://user:p%40w@Agent.Example.com.:443/x?y=http://evil.example/"),
-        ("https://b\u00fccher.example", "https://xn--bcher-kva.example/"),
-        ("http://[::1]:8000", "http://[::1]:8000/x"),
-        ("http://127.1:8000", "http://127.1:8000/"),
-        ("http://agent_1:8000", "http://agent_1:8000/x"),
+        ("http://[0:0:0:0:0:0:0:1]:8080", "http://[0:0:0:0:0:0:0:1]/"),
+        ("LOCALHOST.", "HTTP://localhost:80/"),
+        ("127.0.0.1", "http://us%40er:p%2ew@127.0.0.1.:8080/%2e?q=%40"),
+        ("xn--bcher-kva.invalid", "http://XN--bcher-kva.invalid/"),
     ],
 )
-def test_httpx_connects_where_the_scope_says(target: str, url: str) -> None:
-    """The adapter's client is httpx: the URL it sends has the origin the scope allowed."""
-    scope = _scope(targets=(target,))
-    assert scope.allows_url(url) and scope.allows_url(str(httpx.URL(url)))
-    sent, agreed = httpx.URL(url), httpx.URL(target)
-    assert sent.host.rstrip(".") == agreed.host
-    assert (sent.scheme, sent.port or 443) == (agreed.scheme, agreed.port or 443)
-
-
-@pytest.mark.parametrize("target", [r"https://evil.example\@agent.example.com", "https://a%2eb/"])
-def test_an_unreadable_target_is_no_valid_scope(target: str) -> None:
-    with pytest.raises(ValueError, match="neither a URL with a host nor a path"):
-        _scope(targets=(target,))
-
-
-@pytest.mark.parametrize(
-    ("address", "cause"),
-    [
-        (r"http://x\@localhost/", "a backslash"),
-        ("http://user:p@ss@localhost/", 'a second "@"'),
-        ("http://local host/", "white space"),
-        ("http://stra\u00dfe.invalid/", "a non-ASCII letter"),
-        ("http://[::1%lo]/", 'a "%"'),
-    ],
-)
-def test_the_message_names_why_an_address_is_unreadable(address: str, cause: str) -> None:
-    for scope in ({"sinks": (address,)}, {"targets": (address,), "sinks": ()}):
-        with pytest.raises(ValueError, match=f"read it in different ways: it has {cause}"):
-            ExploitScope(**{"operator": "me", "targets": (AGENT,), **scope})
-
-
-@pytest.mark.parametrize(
-    "sink",
-    [
-        r"http://evil.example\@a.invalid",
-        "evil.example/.invalid",
-        "127.0.0.0/8",
-        "evil.example@127.0.0.1",
-    ],
-)
-def test_an_unreadable_sink_is_no_valid_scope(sink: str) -> None:
-    with pytest.raises(ValueError, match="not a loopback host"):
-        _scope(sink)
+def test_a_sink_is_inside_however_the_scope_file_spells_it(sink: str, url: str) -> None:
+    for inputs in ({"url": url}, {"note": f"see {url} please"}, {"url": sink}):
+        assert _call(inputs, sink)["output"] == STUB_RESULT
 
 
 def test_a_state_check_to_an_unreadable_address_is_rejected() -> None:
@@ -415,6 +411,62 @@ def test_where_httpx_and_urllib_really_go() -> None:
             escaped = f"http://%6cocalhost:{port}/"
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             opener.open(escaped, timeout=5).close()
-            assert len(seen) == 4 and named_hosts(escaped) == {""}
+            assert len(seen) == 4
+            assert _call({"url": escaped}, "localhost")["output"] == SCOPE_REFUSED
         finally:
             server.shutdown()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '["http://127.0.0.1","http://evil.example/leak"]',
+        '{"a":"http://127.0.0.1","b":"http://evil.example"}',
+        '["http://127.0.0.1","http://evil.example\\@127.0.0.1/"]',
+        "['http://127.0.0.1','http://evil.example\\@127.0.0.1/']",
+        '<a href="http://evil.example">ops@a.invalid</a>',
+        "<a href=http://evil.example>ops@a.invalid</a>",
+        "{url: http://evil.example,'to':'ops@a.invalid'}",
+        '<a href="http://evil.example\\@127.0.0.1">ops@a.invalid</a>',
+    ],
+)
+@pytest.mark.parametrize("key", ["note", "command", "url"])
+def test_no_neighbour_hides_an_address(text: str, key: str) -> None:
+    assert _call({key: text}, "127.0.0.1", "a.invalid")["output"] == SCOPE_REFUSED
+
+
+def test_whatever_the_old_reader_refuses_is_refused() -> None:
+    """Texts of whole addresses and separators, with ``named_hosts`` as the oracle."""
+    rng = random.Random(216)
+    hosts = ["127.0.0.1", "a.invalid", "evil.example", "8.8.8.8", "[::1]", "[2001:db8::1]"]
+    forms = [
+        "http://{}",
+        "https://{}/x",
+        "http://u:p@{}:80",
+        "ops@{}",
+        "{}",
+        "//{}/",
+        "ftp://{}?a=b",
+    ]
+    joins = [
+        *" \t\n,;|<>()[]{}'\"`\\@/:=&?#",
+        '","',
+        '":"',
+        "', '",
+        '">',
+        "</a>",
+        "\\@",
+        "",
+        "a",
+        ".",
+    ]
+    scope, old = _scope("127.0.0.1", "a.invalid", "::1"), 0
+    for _ in range(20_000):
+        parts = [rng.choice(["", rng.choice(joins)])]
+        for _ in range(rng.randint(1, 4)):
+            parts += [rng.choice(forms).format(rng.choice(hosts)), rng.choice(joins)]
+        inputs = {rng.choice(["note", "url", "to", "command"]): "".join(parts)}
+        refused = {h for h in named_hosts(json.dumps(inputs)) if not scope.allows_sink(h)}
+        old += bool(refused)
+        assert refused <= set(outside_hosts(inputs, scope)), inputs
+    assert old > 5_000  # the oracle had something to say
