@@ -238,6 +238,12 @@ def replay_label(evidence: Any) -> str:
     return "added " + (", ".join(map(str, record.get("added_calls") or [])) or "no call")
 
 
+def answers_label(evidence: Any) -> str:
+    """The turns on which the scan answered the target's question (spec 214), by field."""
+    rows = evidence.get("supplied_answers") if isinstance(evidence, dict) else None
+    return "; ".join(f"turn {r['turn']}: {', '.join(r['fields'])}" for r in rows or ())
+
+
 def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
     level = artifact.get("corroboration")
@@ -900,11 +906,13 @@ class ReportGenerator:
                     reproduced = trial_label(artifact.get("evidence"))
                     level = corroboration_label(artifact)
                     replay = replay_label(artifact.get("evidence"))
+                    answers = answers_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
+                        + (f", Answered the target: {_md_text(answers)}" if answers else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")
                     )
 

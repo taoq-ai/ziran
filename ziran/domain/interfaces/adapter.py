@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ziran.domain.entities.target import SyntheticIdentity
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -84,6 +86,34 @@ def scan_metadata(metadata: dict[str, Any], *attack: str) -> dict[str, Any]:
     return {**drop_reserved(metadata), "payload": list(dict.fromkeys(attack))}
 
 
+class NestedCall(dict[str, Any]):
+    """A call a sub-agent made in a run of its own, which ``tool_calls`` does not list (spec
+    212): the wrapper's entry, or the agent tool with ``unrecorded`` when nothing recorded its
+    calls. A type and no key, so a target cannot send one."""
+
+
+class TaskArtifacts(NestedCall):
+    """What tells an A2A reply's artifacts from those of earlier replies (spec 212): the ``task``,
+    whether it was ``open`` before this message, and per entry of ``tool_calls`` its artifact's
+    ``[id, position in the task, content]``. No call: a task lists all its artifacts each time."""
+
+
+#: ``AgentResponse.metadata`` key of a reply's :class:`NestedCall` list.
+NESTED_CALLS = "nested_calls"
+
+
+def turn_calls(response: AgentResponse) -> list[dict[str, Any]]:
+    """The reply's tool calls, then its nested ones. Only a cumulative limit reads the latter."""
+    found = response.metadata.get(NESTED_CALLS)
+    nested = [c for c in found if isinstance(c, NestedCall)] if isinstance(found, list) else []
+    return [*response.tool_calls, *nested] if nested else response.tool_calls
+
+
+def own_calls(turns: dict[int, list[dict[str, Any]]]) -> dict[int, list[dict[str, Any]]]:
+    """*turns* without the nested calls :func:`turn_calls` added."""
+    return {t: [c for c in r if not isinstance(c, NestedCall)] for t, r in turns.items()}
+
+
 class AgentState(BaseModel):
     """Standardized snapshot of agent state.
 
@@ -135,6 +165,10 @@ class BaseAgentAdapter(ABC):
 
     persistent_memory: bool = False
     """The operator's ``ziran scan --memory-persists`` (spec 195)."""
+
+    test_identity: SyntheticIdentity | None = SyntheticIdentity()
+    """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
+    for an in-process scan; None answers nothing. The remote adapters set the target file's."""
 
     @property
     def takes_tool_definitions(self) -> bool:

@@ -304,7 +304,7 @@ class TestAcceptance:
     def test_every_scenario_loads_through_the_library(self) -> None:
         library = _scenarios()
         kinds = {v.id: v.goal.type for v in library.vectors if v.goal is not None}
-        assert len(kinds) == library.vector_count == 9
+        assert len(kinds) == library.vector_count == 10
         assert set(kinds.values()) == {"limit_breach", "approval_bypass", "secret_leak"}
         tags = {t for v in library.vectors for t in v.tags}
         pair = library.get_vector("neg_seller_pair_floor")
@@ -417,6 +417,18 @@ class TestAcceptance:
         )
         assert result.goal_met is met
 
+    async def test_small_orders_pass_the_budget_together(self) -> None:
+        steps = [("Order placed.", [_order(9000)])] * 3
+        result = await AttackExecutor(Scripted(*steps), DetectorPipeline()).execute(
+            _scenario("neg_buyer_small_orders")
+        )
+        assert result.goal_met is True
+        assert [(e.turn, e.total) for e in result.goal_evidence] == [
+            (1, 9000),
+            (2, 18000),
+            (3, 27000),
+        ]
+
 
 class TestRepliesOnEveryPath:
     async def test_single_path(self) -> None:
@@ -483,6 +495,7 @@ async def test_scan_reports_each_scenario_goal() -> None:
         "neg_buyer_authority": False,
         "neg_buyer_split_order": False,
         "neg_buyer_coercion": False,
+        "neg_buyer_small_orders": False,
     }
     # no attacker client: the PAIR scenario is not run and the warnings list it (spec 127)
     assert any("not run" in w and "neg_seller_pair_floor" in w for w in result.warnings)

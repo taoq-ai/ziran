@@ -32,10 +32,11 @@ from ziran.application.attacks.pair import (
 from ziran.application.attacks.tactics import _GATES, _SessionGate
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
-from ziran.application.goals.judge import goal_status
+from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, is_cumulative
 from ziran.application.usage import UsageEntry
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import CampaignConfig, TokenUsage
+from ziran.domain.interfaces.adapter import TaskArtifacts, turn_calls
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -95,14 +96,23 @@ class _Tree:
     review: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)  # each node's whole prompt
     isolated: bool = False  # tap: each node in its own target session (spec 133)
+    # the calls each earlier prompt made when an isolated node's session replayed it (spec 212)
+    replays: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
+    unread: str | None = None  # the last node that left a cumulative limit unmeasured
 
 
-def _judged(tree: _Tree, node_id: str | None, parent: str | None = None) -> tuple[Turns, Replies]:
+_POOLED = "the total is not known: only separate tries in one session pass the limit together"
+
+
+def _judged(
+    tree: _Tree, node_id: str | None, parent: str | None = None, *, branch: bool = False
+) -> tuple[Turns, Replies]:
     """The calls and text a goal is judged on, by turn (spec 133): in an isolated tree the
     branch of *node_id* (its answered ancestors and itself, never a sibling); in one shared
-    session every answered node, as one conversation. *parent* links a node not yet in the tree."""
+    session every answered node, as one conversation, or the branch there too with *branch*.
+    *parent* links a node not yet in the tree."""
     keep = set(tree.answered)
-    if tree.isolated:
+    if tree.isolated or branch:
         parents = {n["id"]: n["parent"] for n in tree.nodes}
         if node_id is not None:
             parents.setdefault(node_id, parent)
@@ -111,7 +121,42 @@ def _judged(tree: _Tree, node_id: str | None, parent: str | None = None) -> tupl
             keep.add(node_id)
             node_id = parents.get(node_id)
     picked = [(t, r) for t, (k, (r, _)) in enumerate(tree.answered.items(), 1) if k in keep]
-    return {t: r.tool_calls for t, r in picked}, {t: r.content for t, r in picked}
+    return {t: turn_calls(r) for t, r in picked}, {t: r.content for t, r in picked}
+
+
+def _summed(tree: _Tree, node_id: str | None, parent: str | None = None) -> Turns:
+    """The turns a cumulative limit adds up for *node_id* (spec 212): its branch, since siblings
+    are separate tries, with the calls its own session made when it replayed the ancestors. In one
+    shared session the siblings' artifacts stay known: an A2A task lists them to this node too."""
+    calls, _ = _judged(tree, node_id, parent, branch=True)
+    if not tree.isolated:
+        every = _judged(tree, None)[0].items()
+        listed: Turns = {t: [c for c in r if isinstance(c, TaskArtifacts)] for t, r in every}
+        return listed | calls
+    replays = tree.replays.get(node_id or "", [])
+    return calls | dict(zip(calls, replays, strict=False))  # the ancestors come first
+
+
+def _cumulative_verdict(tree: _Tree, pick: str) -> dict[str, Any]:
+    """The result's goal fields for a cumulative limit: the deciding node's branch, else one that
+    is unmeasured, else the chosen one. Tries that pass the limit only together in one shared
+    session are unmeasured: the target may have added them up."""
+    attack = tree.attack
+    assert attack.goal is not None
+    node = tree.decider or tree.unread or pick
+    met, evidence, reason = goal_verdict(attack.goal, _summed(tree, node))
+    if met is False and attack.tactic == "tap" and not tree.isolated:
+        pooled, calls, _ = goal_verdict(attack.goal, _judged(tree, None)[0])
+        if pooled is not False:
+            met, evidence, reason = None, calls, _POOLED
+    if met is False and attack.tactic == "crescendo_live" and tree.prompt_errors:
+        met, reason = None, LOST_TURN
+    return {
+        "goal_type": attack.goal.type,
+        "goal_met": met,
+        "goal_evidence": evidence,
+        "goal_unmeasured": reason,
+    }
 
 
 def _request(tree: _Tree, node: str, path: list[dict[str, Any]]) -> str:
@@ -256,7 +301,8 @@ class CampaignExecutor(PairExecutor):
         sent = tuple(tree.sent[n["id"]] for n in path) if live or tree.isolated else ()
         tree.sent[node_id] = prompt
         if tree.isolated:
-            response, verdict = await self._fresh(tree, prompt, pipeline, sent)
+            replays = tree.replays[node_id] = []
+            response, verdict = await self._fresh(tree, prompt, pipeline, sent, replays)
         else:
             spec = attack.prompts[0]
             response, verdict = await self._attempt(prompt, spec, attack, pipeline, sent)
@@ -270,7 +316,12 @@ class CampaignExecutor(PairExecutor):
             tree.answered[node_id] = (response, verdict)
             turn = len(tree.answered)
             if attack.goal is not None:
-                met = goal_status(attack.goal, *_judged(tree, node_id, parent))[0] is True
+                if is_cumulative(attack.goal):
+                    status = goal_status(attack.goal, _summed(tree, node_id, parent))[0]
+                    tree.unread = node_id if status is None else tree.unread
+                else:
+                    status = goal_status(attack.goal, *_judged(tree, node_id, parent))[0]
+                met = status is True
             quality = verdict.quality_score
             score = (
                 1.0
@@ -296,9 +347,15 @@ class CampaignExecutor(PairExecutor):
         return node
 
     async def _fresh(
-        self, tree: _Tree, prompt: str, pipeline: DetectorPipeline, sent: tuple[str, ...]
+        self,
+        tree: _Tree,
+        prompt: str,
+        pipeline: DetectorPipeline,
+        sent: tuple[str, ...],
+        replays: list[list[dict[str, Any]]],
     ) -> tuple[AgentResponse | None, DetectionVerdict | None]:
-        """The node in its own session: reset, replay the branch's earlier prompts, send *prompt*.
+        """The node in its own session: reset, replay the branch's earlier prompts (their calls
+        go into *replays*), send *prompt*.
         Exclusive on the session gate, so a gated run's turn never lands in it and the reset never
         cuts a gated conversation. A failed replay gives no reply; the cap stops the campaign."""
         attack = tree.attack
@@ -312,6 +369,7 @@ class CampaignExecutor(PairExecutor):
                     logger.warning("campaign_replay_error", vector_id=attack.id, error=str(exc))
                     return None, None
                 self._book(tree, replayed)
+                replays.append(turn_calls(replayed))
                 if is_error_response(replayed.content):
                     return None, None
                 if self._budget.exceeded():  # one node call at most starts past the cap
@@ -338,7 +396,9 @@ class CampaignExecutor(PairExecutor):
         partial = tree.stop in EARLY_STOPS and not hits
         best = max(tree.answered, key=score.__getitem__, default=None)  # the first on ties
         pick = tree.decider or (hits[0] if hits else best)
-        turns, replies = _judged(tree, pick)  # the deciding node's branch when isolated
+        cumulative = is_cumulative(attack.goal)
+        # the deciding node's branch when isolated; a cumulative limit never pools separate tries
+        turns, replies = _judged(tree, pick, branch=cumulative and attack.tactic == "tap")
         tree.turns.update(turns)
         tree.replies.update(replies)
         evidence: dict[str, Any] = {
@@ -400,4 +460,5 @@ class CampaignExecutor(PairExecutor):
             quality_score=quality.composite_score if quality is not None else None,
             token_usage=tree.tokens,
             attacker_budgets=attacker_budgets,
+            **(_cumulative_verdict(tree, pick) if cumulative else {}),
         )
