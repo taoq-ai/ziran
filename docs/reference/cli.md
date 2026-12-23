@@ -373,6 +373,9 @@ ziran report results.json --format markdown
 
 Generate proof-of-concept exploits from scan results.
 
+A finding with a MITRE ATLAS mapping names its technique ids beside its OWASP ids in the Python,
+cURL and Markdown files.
+
 ```
 ziran poc RESULT_FILE [OPTIONS]
 ```

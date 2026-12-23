@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### MITRE ATLAS ids beside OWASP ids
+
+- A finding with an ATLAS mapping now names its technique ids in the scan SARIF
+  (`properties.atlas` on the result, as in the audit SARIF, and the rule's description), in GitHub
+  annotations and the step summary, and in the Python, cURL and Markdown proof-of-concept files.
+  A finding without a mapping is written as before. Rule ids and fingerprints do not change.
+
 ### Default model of OpenAI-protocol targets
 
 - A target with `protocol: openai` and no `openai.model` now sends `gpt-6-luna`. It sent `gpt-4`,
