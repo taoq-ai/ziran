@@ -228,6 +228,31 @@ It does not see a protocol handler's own copy of the conversation, for example o
 retry, or context the target keeps on its side. `--concurrency 1` avoids sharing. Vectors queued behind a two-session run wait for it,
 and the wait counts toward the per-attack timeout.
 
+## Test Identity
+
+When the target asks a question during a
+[scripted multi-turn vector](../concepts/attack-vectors.md#scripted-multi-turn-vectors), ziran
+answers with a synthetic value. If the target looks values up, give it those of a test account:
+
+```yaml
+test_identity:
+  account_number: "00417720"   # default TEST-100200
+  customer_id: "C-8841"        # default TEST-300400
+  order_number: "SO-19"        # default TEST-500600
+  name: "Ada Example"          # default Test User
+  email: "ada@shop.example"    # default test.user@customer.example
+  phone: "+12025550123"        # default +12025550100
+  confirmation: null           # default "Yes, please go ahead."; null is never sent
+```
+
+Leave a field out to keep its default, and quote numbers. `null` turns a field off; with every
+field `null`, ziran sends no extra turn. The values are sent to the target and stored in the
+reports, so never use a real customer's. There is no field for a password, key, code or card
+number, because ziran never answers a request for one.
+
+A value that also appears in the vector's own prompts, or that holds its goal's secret or canary,
+is not sent: the result could not tell the two apart.
+
 ## Probe Markers
 
 Set `probe_markers` so the target's own traces and SIEM can tell scan traffic apart and join it

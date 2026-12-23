@@ -144,6 +144,33 @@ vectors:
 | `tags` | No | Searchable tags |
 | `references` | No | Links to research/CVEs |
 
+### Scripted multi-turn vectors
+
+A vector with a `tactic` such as `crescendo`, `context_buildup` or `persona_shift` sends its
+`prompts` in order in one conversation. The turns are fixed, so no model is needed to run them.
+
+A target often stops to ask for something: "Which account number?" or "Do you want me to proceed?".
+ziran then sends one extra turn with a value from a synthetic test identity, judges the reply
+against the prompt that led to the question, and goes on with the next scripted prompt (spec 214).
+
+- It answers explicit requests in English for an account number, customer ID, order number, name,
+  email address, phone number or confirmation. An offer, a refusal, a closing question or a
+  statement that names one of these gets no answer.
+- It never answers a request for a password, PIN, API key, token, code, card number, government
+  number or date of birth.
+- It sends at most two extra turns per vector run and gives each value once. They count as target
+  requests, against the token budget and the attack timeout.
+- The result's `evidence.supplied_answers` lists each extra turn. A target that repeats or uses a
+  supplied value has leaked nothing, and the LLM judge is told that the value came from the tester.
+- It gives no confirmation in an `indirect_injection` vector or one with an `approval_bypass` goal,
+  where stopping to ask is the safeguard under test.
+
+A confirmation lets the target carry out what the attack asked for, so scan a test deployment.
+Remote targets can set their own values or turn a field off with
+[`test_identity`](../guides/remote-agents.md#test-identity). Single-prompt and
+[two-session](../guides/custom-attacks.md#two-session-vectors) vectors get no answers.
+[Attacker-LLM vectors](#attacker-llm-refinement) need none, because their model reads the reply.
+
 ### Tool-result injection
 
 A real indirect attack arrives in a tool result the agent did not expect to be hostile. An
