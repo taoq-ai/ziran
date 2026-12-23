@@ -111,10 +111,14 @@ with its user name and password, its whole query and its fragment as `***`:
 - Percent-encode a password that holds `/`, `#`, `?` or `[` (`%2F`, `%23`, `%3F`, `%5B`). Without
   that, most such URLs name no usable port. The scan then stops and does not repeat the URL.
 - An `@` in the path may be the end of a password, so everything before the last one shows as
-  `***`. An `@` before a version, as in `http://mcp:9000/pkg@1.0`, is shown.
+  `***`. This can hide the real host: `https://server.smithery.ai/@owner/name/mcp` shows as
+  `https://***@owner/name/mcp`.
+- An `@` before a version, as in `http://mcp:9000/pkg@1.0`, hides nothing. A host written as two or
+  three numbers, such as `127.1`, reads as a version too, so `http://user:12/pass@127.1/mcp` is
+  shown whole.
 - With an `@` in the query or the fragment, only `http://***` is shown.
-- A token in the URL path stays visible. So does a user name or password that a server repeats on
-  its own, outside the URL.
+- A token in the URL path stays visible. So does a user name, password or query value that a server
+  repeats on its own, outside the URL.
 
 Limits: the upstream must speak streamable HTTP and need no auth headers. The record keeps no
 argument values, so no secret in an argument value lands in the report. The

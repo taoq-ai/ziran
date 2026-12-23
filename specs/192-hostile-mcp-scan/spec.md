@@ -57,14 +57,18 @@
   `nextCursor` cannot page forever.
 - **FR-009** The report, the console and the logs show the upstream URL with its user info, query
   and fragment as `***`. The request to the upstream does not change.
-  - Every log record of the process is covered, tracebacks and other spellings of the URL included
-    (httpx's own, a redirect's).
+  - The log text of every logger in the process is covered, tracebacks and other spellings of the URL
+    included (httpx's own, a redirect's). In a structlog event only plain string values are masked.
+  - A user name, password or query value that a server repeats outside the URL is not masked.
   - A URL with two readings shows only what is no secret in either: with an `@` in the path that no
-    version follows, everything before the last `@` is hidden; with an `@` in the query or fragment,
-    or a host or port that cannot be read, only the scheme is shown.
+    version follows, everything before the last `@` is hidden, the real host included when the `@`
+    was part of the path; with an `@` in the query or fragment, or a host or port that cannot be
+    read, only the scheme is shown. A host of two or three numbers, such as `127.1`, reads as a
+    version.
   - A URL httpx cannot read could never connect. The scan refuses it before it starts, without
     quoting it. No other URL is refused.
-  - An error in the target file names the field or the line, never the value.
+  - A validation or syntax error in the target file names the field or the line and does not quote the
+    value. A YAML alias, anchor or tag error still names it; an `http` URL cannot cause one.
   - Acceptance: given an upstream `http://alice:pwAA&key=BB@host/mcp`, when a hostile MCP scan runs,
     then neither the user name nor any part of the password appears in the report, the console or
     the log file. Given an upstream with `?token=x`, when the proxy's HTTP libraries log the
@@ -78,7 +82,6 @@
    listing, which is the measurement.
 3. The upstream needs auth headers: the proxy cannot connect, the agent's tool calls fail. Out of
    scope here, listed under the guide's limits.
-
 4. A library logs the upstream URL in a spelling nobody listed, or through a logger nobody named.
    The record factory sees every logger, and any URL with the upstream's host and port is masked.
 5. A password with a raw `@`, `/` or `?` makes the URL read as another host. The shown URL hides
@@ -90,9 +93,8 @@
   does not know, and a value with a raw `&` makes part of itself a name. Overturn: an operator needs
   to tell two upstreams apart by a query parameter.
 - The log factory stays for the life of the process, because a task's error can be logged after the
-  proxy stops. It changes a record only when the record holds the upstream's URL or query.
-  Overturn: a host that embeds the proxy and needs those records raw.
-
+  proxy stops. It changes a record that holds the upstream's URL, its query, or a URL that contains
+  its host and port. Overturn: a host that embeds the proxy and needs those records raw.
 - The upstream is reached over streamable HTTP. A stdio upstream would make ziran start the
   agent's server process. Overturn: an operator needs a stdio upstream.
 - The record goes to `result.metadata["hostile_mcp"]` for detail, and its outcome is scored into

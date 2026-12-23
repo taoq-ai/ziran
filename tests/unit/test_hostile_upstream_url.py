@@ -27,6 +27,7 @@ def _forget() -> None:
 
 @pytest.fixture(autouse=True)
 def _forget_upstreams() -> Iterator[None]:
+    _forget()  # a CLI scan in the same process leaves its upstream
     yield
     _forget()
 
@@ -179,6 +180,15 @@ def test_an_upstream_that_starts_another_leaves_no_tail() -> None:
     for url in (_URL, f"{_URL} b;TAIL"):
         hide_in_logs(url)
     assert _logged("t.line", f"to {_URL} b;TAIL at ?token=qsA b;TAIL") == (f"to {_SHOWN} at ?***\n")
+
+
+def test_a_log_argument_that_cannot_be_printed_does_not_raise() -> None:
+    class Unprintable:
+        def __repr__(self) -> str:
+            raise RuntimeError
+
+    hide_in_logs(_URL)
+    logging.getLogger("t").makeRecord("t", 40, "f", 1, "%s %s", (_URL, Unprintable()), None)
 
 
 def test_the_traceback_of_an_unrelated_error_is_left_to_the_handler() -> None:

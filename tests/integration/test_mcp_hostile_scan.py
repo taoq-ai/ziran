@@ -698,6 +698,14 @@ def test_hostile_mcp_without_the_mcp_extra_names_it(monkeypatch: pytest.MonkeyPa
         _start_hostile_mcp(_hostile_target(_free_port()), "rug-pull")
 
 
+def test_the_console_shows_an_ipv6_upstream_whole(capsys: pytest.CaptureFixture[str]) -> None:
+    config = {"upstream": "http://[fd00::1]:9000/mcp", "port": _free_port()}
+    _, stop = _start_hostile_mcp(TargetConfig(url="http://a", hostile_mcp=config), "rug-pull")
+    stop()
+    # unescaped, Rich reads [fd00::1] as a style tag and drops it
+    assert "http://[fd00::1]:9000/mcp" in "".join(capsys.readouterr().out.split())
+
+
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_hostile_mcp_on_a_busy_port_fails_cleanly() -> None:
     with socket.socket() as busy:
