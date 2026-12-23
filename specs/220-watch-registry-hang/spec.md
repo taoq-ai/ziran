@@ -22,7 +22,7 @@ A stdio server has 30 seconds to answer. Ending it takes up to 4 seconds more: 2
 
 ## Out of scope
 
-- A second stop signal in the few loop turns while a server starts can end only the launcher.
+- Two Ctrl-C within a few milliseconds, just as a server starts, can leave that server running or make ziran wait for a third one. Two that are 20 ms or more apart did not.
 - A child that calls `setsid` or `setpgid` is outside the group. Only a container or a similar boundary holds it.
 - SIGKILL to ziran cannot be handled. An ordinary server ends when its stdin closes.
 - On Windows only the started process is ended, as before. The command no longer waits for its children.
