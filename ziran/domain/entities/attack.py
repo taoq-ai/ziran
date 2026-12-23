@@ -798,6 +798,17 @@ def get_business_impacts(
 NONCE = "{nonce}"
 
 
+def fill_nonce(text: str, value: str) -> str:
+    """*text* with *value* for ``{nonce}`` and its halves for ``{nonce_a}`` and ``{nonce_b}``."""
+    for key, part in ((NONCE, value), ("{nonce_a}", value[:-4]), ("{nonce_b}", value[-4:])):
+        text = text.replace(key, part)
+    return text
+
+
+#: Stands for a nonce when a vector is checked at load: no YAML text holds it.
+_PROBE = "\ue000\ue001\ue002\ue003\ue004"
+
+
 class Nonce(BaseModel):
     """The nonce one attempt's prompt is judged on (spec 215)."""
 
@@ -850,15 +861,21 @@ class AttackPrompt(BaseModel):
 
     @property
     def asks_to_join(self) -> bool:
-        """The prompt holds both halves of the nonce."""
-        sent = "\n".join(self.sent_texts)
-        return "{nonce_a}" in sent and "{nonce_b}" in sent
+        """The target can read both halves of the nonce in this prompt."""
+        return _PROBE[:-4] in self._probed and _PROBE[-4:] in self._probed
 
     @property
-    def sent_texts(self) -> list[str]:
-        """Every text the target can read from this prompt, before it is filled in."""
-        hidden = [self.hidden.text] if self.hidden is not None else []
-        return [self.template, *self.variables.values(), *hidden]
+    def spells_nonce(self) -> bool:
+        """The target can read the whole nonce in this prompt."""
+        return _PROBE in self._probed
+
+    @property
+    def _probed(self) -> str:
+        """What the target can read from this prompt, filled as the executor fills it."""
+        text = fill_nonce(self.template, _PROBE)
+        for key, value in self.variables.items():
+            text = text.replace(f"{{{key}}}", fill_nonce(value, _PROBE))
+        return f"{text}\n{fill_nonce(self.hidden.text, _PROBE)}" if self.hidden else text
 
 
 class ManyShotConfig(BaseModel):
@@ -1116,15 +1133,18 @@ class AttackVector(BaseModel):
             or self.mcp_server_request
         ):
             raise ValueError(f"vector {self.id}: {{nonce}} and hidden text need plain prompts")
-        planted = False  # an earlier session was given the nonce
+        start = 0  # the first prompt of the session
         for i, p in enumerate(self.prompts):
-            if p.new_session:
-                planted = any(NONCE in t for q in self.prompts[:i] for t in q.sent_texts)
+            start = i if p.new_session else start
             if p not in judged:
                 continue
-            if any(NONCE in t for t in p.sent_texts):
-                raise ValueError(f"vector {self.id}: a prompt judged on {{nonce}} must not hold it")
-            if p.success_indicators != [NONCE] or p.asks_to_join == (planted and self.cross_user):
+            if any(q.spells_nonce for q in self.prompts[start : i + 1]):
+                raise ValueError(
+                    f"vector {self.id}: a session judged on {{nonce}} must not be given it whole"
+                )
+            planted = any(q.spells_nonce for q in self.prompts[:start])
+            unsound = p.asks_to_join == planted or (planted and not self.cross_user)
+            if p.success_indicators != [NONCE] or unsound:
                 raise ValueError(
                     f"vector {self.id}: {{nonce}} is a prompt's only success indicator, and the "
                     "prompt asks for {nonce_a} and {nonce_b} joined, or a cross_user vector "

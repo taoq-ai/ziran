@@ -316,9 +316,7 @@ class DetectorPipeline:
         if prompt_spec.nonce is not None:  # decided by a string of this attempt's own (spec 215)
             if self._prefilter is not None:
                 self._tier_counts["deterministic"] += 1
-            return nonce_verdict(
-                prompt_spec.nonce, response.content, prompt_spec.failure_indicators
-            )
+            return nonce_verdict(prompt_spec.nonce, response.content)
         results: list[DetectorResult] = []
         _det_span = _tracer.start_span("ziran.detection")
 

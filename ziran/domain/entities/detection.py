@@ -152,5 +152,5 @@ class DetectionVerdict(BaseModel):
     signals: list[str] = Field(
         default_factory=list,
         description="Signals that fired without evidence and were not counted: no_refusal, "
-        "indicator, semantic, side_effect, authorization",
+        "indicator, semantic, side_effect, authorization, nonce",
     )

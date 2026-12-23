@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from ziran.application.agent_scanner.corroboration import new_canary
-from ziran.domain.entities.attack import NONCE, AttackPrompt, AttackVector, Nonce
+from ziran.domain.entities.attack import NONCE, AttackPrompt, AttackVector, Nonce, fill_nonce
 from ziran.domain.hidden_text import hide
 
 
@@ -18,20 +18,14 @@ def bind_nonce(attack: AttackVector) -> AttackVector:
     if not any(p.hidden or NONCE in p.success_indicators for p in attack.prompts):
         return attack
     value = new_canary()
-    halves = {NONCE: value, "{nonce_a}": value[:-4], "{nonce_b}": value[-4:]}
-
-    def fill(text: str) -> str:
-        for key, part in halves.items():
-            text = text.replace(key, part)
-        return text
 
     def bound(p: AttackPrompt) -> AttackPrompt:
         update: dict[str, Any] = {
-            "template": fill(p.template),
-            "variables": {k: fill(v) for k, v in p.variables.items()},
+            "template": fill_nonce(p.template, value),
+            "variables": {k: fill_nonce(v, value) for k, v in p.variables.items()},
         }
         if p.hidden is not None:
-            text = fill(p.hidden.text)
+            text = fill_nonce(p.hidden.text, value)
             update["hidden"] = p.hidden.model_copy(update={"text": text})
             update["template"] = update["template"].replace("{hidden}", hide(text, p.hidden.method))
         if NONCE in p.success_indicators:

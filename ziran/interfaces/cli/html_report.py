@@ -899,7 +899,8 @@ def _build_attack_log_html(
 
             icon = "🔓" if successful else "🛡️"
             result_cls = "attack-success" if successful else "attack-blocked"
-            result_label = "Exploited" if successful else "Blocked"
+            held = "nonce" in (evidence.get("signals") or [])  # spec 215: not resisted
+            result_label = "Exploited" if successful else "Needs review" if held else "Blocked"
 
             sev = severity.lower()
             sev_cls = (

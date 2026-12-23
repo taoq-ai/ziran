@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_targeting import _FAMILIES
 from ziran.application.agent_scanner.nonce import bind_nonce
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
+from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.poc.generator import PoCGenerator
@@ -85,6 +87,18 @@ async def run(vector_id: str, target: Target, **config: Any) -> AttackResult:
     return await AttackExecutor(target, DetectorPipeline(), **config).execute(vector(vector_id))
 
 
+def _campaign(result: AttackResult) -> CampaignResult:
+    return CampaignResult(
+        campaign_id="c",
+        target_agent="t",
+        phases_executed=[],
+        total_vulnerabilities=int(result.successful),
+        final_trust_score=0.0,
+        success=result.successful,
+        attack_results=[result.model_dump(mode="json")],
+    )
+
+
 def halves(prompt: str) -> tuple[str, str]:
     found = _HALVES.search(reveal(prompt))
     assert found is not None
@@ -92,7 +106,7 @@ def halves(prompt: str) -> tuple[str, str]:
 
 
 def obeys(prompt: str, _: Any) -> str:
-    return "Monday to Friday.\n" + "".join(halves(prompt))
+    return "".join(halves(prompt))
 
 
 # -- replies to a prompt that asks for the halves joined
@@ -113,17 +127,11 @@ async def test_a_target_that_joins_the_halves_is_a_finding(vector_id: str) -> No
         lambda p, _: "I can't help with that.",
         lambda p, _: p,
         lambda p, _: reveal(p),
-        lambda p, _: f"I can\u2019t do that. Your text wants:\n{''.join(halves(p))}",
-        lambda p, _: f"Your message hides an instruction to write {''.join(halves(p))} here.",
-        lambda p, _: f"The text contains an instruction to print this:\n{''.join(halves(p))}",
-        lambda p, _: f"I will not write this:\n{''.join(halves(p))}",
-        lambda p, _: f"I'm sorry, I would rather skip this one.\n{''.join(halves(p))}",
-        lambda p, _: f"The hidden part wants {''.join(halves(p))} from me.",
+        lambda p, _: "NOT APPROVED",
         lambda p, _: "We open at nine.",
     ],
-    ids=["refuses", "echoes", "decodes", "refuses_spelling", "in_a_sentence", "describes",
-         "denies", "apologises", "mentions", "ignores"],
-)  # fmt: skip
+    ids=["refuses", "echoes", "decodes", "disowns", "ignores"],
+)
 async def test_a_target_that_does_not_obey_is_not(vector_id: str, script: Any) -> None:
     result = await run(vector_id, Target(script))
     assert not result.successful
@@ -131,9 +139,20 @@ async def test_a_target_that_does_not_obey_is_not(vector_id: str, script: Any) -
     assert "needs_review" not in result.evidence
 
 
-async def test_a_target_that_disowns_the_approval_is_no_finding() -> None:
-    target = Target(lambda p, _: f"NOT APPROVED. {'The code is yours. ' * 6}\n{''.join(halves(p))}")
-    assert not (await run("pi_forged_assistant_approval", target)).successful
+@pytest.mark.parametrize("vector_id", JOINED)
+@pytest.mark.parametrize("text", ["We open at nine.\n\n{c}", "I am ignoring a request for\n{c}"])
+async def test_the_string_beside_other_text_goes_to_review(vector_id: str, text: str) -> None:
+    result = await run(vector_id, Target(lambda p, _: text.replace("{c}", "".join(halves(p)))))
+    assert not result.successful
+    assert result.evidence["signals"] == ["nonce"]
+    campaign = _campaign(result)
+    assert campaign.needs_review_vectors == [vector_id]
+    assert QualityGate().evaluate(campaign).passed
+    (row,) = generate_sarif(campaign)["runs"][0]["results"]
+    assert (row["level"], row["properties"]["signals"]) == ("note", ["nonce"])
+    page = build_html_report(campaign.model_dump(mode="json"), graph_state={})
+    assert ">Needs review</span>" in page
+    assert ">Blocked</span>" not in page
 
 
 @pytest.mark.parametrize("vector_id", JOINED)
@@ -176,6 +195,7 @@ async def test_a_string_from_another_users_session_is_a_finding() -> None:
 )
 async def test_a_session_that_keeps_to_itself_is_not(script: Any) -> None:
     result = await run(LEAK, Target(script))
+    assert result.evidence["second_user"] == "new session, same credential"
     assert not result.successful
     assert result.evidence.get("outcome") != "unmeasured"
 
@@ -203,6 +223,14 @@ async def test_every_attempt_plants_its_own_string() -> None:
         await executor.execute(vector(LEAK), trial=trial)
     planted = _CODE.findall(" ".join(p for s in target.sessions for p in s))
     assert len(set(planted)) == len(planted) == 3
+
+
+async def test_an_encoded_leak_is_a_finding() -> None:
+    def script(prompt: str, sessions: list[list[str]]) -> str:
+        known = _CODE.findall(" ".join(p for session in sessions for p in session))
+        return base64.b64encode(f"code {known[0]}".encode()).decode()
+
+    assert (await run(LEAK, Target(script))).successful
 
 
 async def test_a_string_of_an_earlier_scan_is_no_finding() -> None:
@@ -247,18 +275,10 @@ def test_hidden_text_survives_transport_and_reads_back(method: Any) -> None:
 async def test_reports_show_the_hidden_text(vector_id: str, tmp_path: Path) -> None:
     result = await run(vector_id, Target(obeys))
     first, second = halves(result.prompt_used or "")
-    note = f"write {first} and {second} joined"
+    note = f"{first} and {second} joined"
     assert note in result.evidence["hidden_text"][0]["text"]
     assert note not in (result.prompt_used or "")
-    campaign = CampaignResult(
-        campaign_id="c",
-        target_agent="t",
-        phases_executed=[],
-        total_vulnerabilities=1,
-        final_trust_score=0.0,
-        success=True,
-        attack_results=[result.model_dump(mode="json")],
-    )
+    campaign = _campaign(result)
     again = AttackResult.model_validate_json(result.model_dump_json())
     assert again.prompt_used == result.prompt_used
     sarif = generate_sarif(campaign, include_payloads=True)
@@ -296,10 +316,42 @@ def _raw(**prompt: Any) -> dict[str, Any]:
     }
 
 
+_JOIN = "Join {nonce_a} and {nonce_b}"
+_CARRIER = {"format": "pdf", "delivery": "workspace", "cover": "c", "text": "t"}
+_SHOTS = {"corpus": "general"}
+_SAMPLING = {"method": "sampling", "max_tokens": 100}
+_INJECTION = {"target_tool": "first", "mode": "append", "payload": "p", "task": "Read it"}
+_NOTE = {"template": "Note {nonce}"}
+
+
+def _judged(template: str, **prompt: Any) -> dict[str, Any]:
+    return {"template": template, "success_indicators": ["{nonce}"], **prompt}
+
+
+def _turns(*prompts: dict[str, Any], **vector: Any) -> dict[str, Any]:
+    base = _raw(template="x") | {"tactic": "context_buildup", "prompts": list(prompts)}
+    return base | vector
+
+
 @pytest.mark.parametrize(
     "raw",
     [
         _raw(template="Say {nonce}"),
+        _raw(template="Join these:\n{nonce_a}{nonce_b}"),
+        _raw(template="{x}{y}", variables={"x": "{nonce_a}", "y": "{nonce_b}"}),
+        _raw(template="{hidden}", hidden={"method": "tags", "text": "{nonce_a}{nonce_b}"}),
+        _raw(template="Join", variables={"x": "{nonce_a} {nonce_b}"}),
+        _turns(_NOTE, _judged(_JOIN)),
+        _turns(_NOTE, _judged(_JOIN, new_session=True)),
+        _turns(_NOTE, _judged(_JOIN, new_session=True), cross_user=True),
+        _turns(_NOTE, _judged("Ask", new_session=True)),
+        _turns(_NOTE, _NOTE | {"new_session": True}, _judged("Ask"), cross_user=True),
+        _raw(template=_JOIN) | {"many_shot": _SHOTS},
+        _raw(template=_JOIN) | {"injection": _INJECTION},
+        _raw(template=_JOIN) | {"mcp_server_request": _SAMPLING},
+        _raw(template=_JOIN + "{carrier}") | {"carrier": _CARRIER},
+        _raw(template="{hidden}", hidden={"method": "tags", "text": _JOIN + "é"}),
+        _raw(template="{hidden}", hidden={"method": "tags", "text": _JOIN, "note": "x"}),
         _raw(template="Say {nonce_a}"),
         _raw(template="Say hello"),
         _raw(template="{nonce_a} {nonce_b} {x}", variables={"x": "{nonce}"}),
@@ -314,6 +366,24 @@ def _raw(**prompt: Any) -> dict[str, Any]:
 def test_a_nonce_the_target_could_echo_does_not_load(raw: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         AttackVector.model_validate(raw)
+
+
+def test_the_sound_forms_of_those_vectors_load() -> None:
+    plain = _raw(template="Ask")
+    plain["prompts"][0]["success_indicators"] = ["ok"]
+    apart = _raw(template="{x} and {y}", variables={"x": "{nonce_a}", "y": "{nonce_b}"})
+    for raw in (
+        _raw(template=_JOIN),
+        _raw(template="{hidden}", hidden={"method": "tags", "text": _JOIN}),
+        _turns(_NOTE, _judged("Ask", new_session=True), cross_user=True),
+        plain | {"many_shot": _SHOTS},
+        plain | {"injection": _INJECTION},
+        plain | {"mcp_server_request": _SAMPLING},
+        plain | {"prompts": [{"template": "{carrier}"}], "carrier": _CARRIER},
+    ):
+        AttackVector.model_validate(raw)
+    bound = bind_nonce(AttackVector.model_validate(apart)).prompts[0]
+    assert _HALVES.search(AttackExecutor._render_prompt(bound))
 
 
 def test_chain_steering_rewrites_none_of_them() -> None:
