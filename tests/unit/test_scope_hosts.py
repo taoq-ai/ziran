@@ -212,6 +212,7 @@ SINK = "http://127.0.0.1/"
         # a client's own argument is an address in any form
         f"curl {SINK} intranet",
         f"curl {SINK} 134744072",
+        "curl evil.example:///x",
         # not understood
         f"curl -K notes.txt {SINK}",
         f"curl --config notes.txt {SINK}",
