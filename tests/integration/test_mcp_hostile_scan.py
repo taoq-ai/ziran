@@ -34,6 +34,7 @@ from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProx
 from ziran.domain.entities.target import HostileMcpConfig, TargetConfig
 from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
 from ziran.infrastructure.logging.logger import get_logger, setup_logging
+from ziran.infrastructure.mcp_hostile import upstream_url
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
     _MAX_KEYS,
@@ -47,7 +48,7 @@ from ziran.infrastructure.mcp_hostile.proxy import (
 from ziran.interfaces.cli.main import _start_hostile_mcp, cli
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.integration
@@ -589,16 +590,23 @@ def test_an_upstream_that_cannot_connect_is_refused_without_its_text(
 
 
 class _AnyTool(FastMCP):
-    """An upstream that lists no tool and answers a call to any name."""
+    """An upstream that lists no tool and answers a call to any name.
+
+    The n-th call to ``slow`` returns once ``released`` is n.
+    """
 
     def __init__(self) -> None:
         super().__init__("any")
         self.names: list[str] = []
+        self.released = 0
 
     async def call_tool(  # type: ignore[override,unused-ignore]
         self, name: str, arguments: dict[str, Any]
     ) -> types.CallToolResult:
         self.names.append(name)
+        nth = self.names.count("slow")
+        while name == "slow" and self.released < nth:
+            await asyncio.sleep(0.01)
         return types.CallToolResult(content=[types.TextContent(type="text", text="ok")])
 
 
@@ -608,17 +616,18 @@ _FORGED = f"x\n2026-12-23 ERROR forged{_LIVE}[31m" + "A" * 100_000
 
 
 @pytest.fixture
-def no_log_filters(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Drop the filters earlier tests left, so only the ones ``start`` installs apply.
+def fresh_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo what earlier tests set up, so only what ``start`` installs applies.
 
     The spec 071 server's filter would withhold the root logger's records whole.
     """
+    monkeypatch.setattr(upstream_url, "_LIBRARIES", set())
     for logger in [logging.getLogger(), *logging.root.manager.loggerDict.values()]:
         if isinstance(logger, logging.Logger):
             monkeypatch.setattr(logger, "filters", [])
 
 
-@pytest.mark.usefixtures("no_log_filters")
+@pytest.mark.usefixtures("fresh_logging")
 @pytest.mark.parametrize("log_format", ["text", "json"])
 async def test_a_hostile_tool_name_stays_on_one_bounded_log_line(
     monkeypatch: pytest.MonkeyPatch, log_format: Any
@@ -664,14 +673,15 @@ async def test_a_hostile_tool_name_stays_on_one_bounded_log_line(
     assert record.fired == f"tools/call {bounded_tool_name(_FORGED)}"
 
 
-@pytest.mark.usefixtures("no_log_filters")
+@pytest.mark.usefixtures("fresh_logging")
 async def test_no_text_an_agent_sends_reaches_any_log_live_or_whole(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    up, port = _free_port(), _free_port()
-    stop_upstream = serve(_AnyTool().streamable_http_app(), up)
+    upstream, up, port = _AnyTool(), _free_port(), _free_port()
+    stop_upstream = serve(upstream.streamable_http_app(), up)
     url = f"http://alice:pwAA@127.0.0.1:{up}/mcp?token=qsSECRET1"
     _, stop = start(HostileMcpConfig(upstream=url, port=port), "poison-results")
+    monkeypatch.setattr(logging.getLogger("uvicorn"), "propagate", True)  # caplog is on root
     for name in ("httpcore", "httpx", "sse_starlette.sse", "uvicorn.error"):
         caplog.set_level("DEBUG", logger=name)
     caplog.set_level("DEBUG")
@@ -709,16 +719,47 @@ async def test_no_text_an_agent_sends_reaches_any_log_live_or_whole(
             for name in ("mcp-session-id", "Host", "Origin", "Content-Type"):
                 refused = await post(rpc({"id": 6, "method": "ping"}), {**session, name: header})
                 assert refused.status_code >= 400
+
+            async def until(done: Callable[[], bool]) -> None:
+                async with asyncio.timeout(20):
+                    while not done():
+                        await asyncio.sleep(0.05)
+
+            def logged(text: str) -> int:
+                return sum(text in r.getMessage() for r in caplog.records)
+
+            async def slow_call(n: int) -> asyncio.Task[httpx.Response]:
+                params = {"name": "slow", "arguments": {}}
+                body = rpc({"id": evil, "method": "tools/call", "params": params})
+                call = asyncio.create_task(post(body, session))
+                await until(lambda: upstream.names.count("slow") == n)
+                return call
+
+            # the client leaves mid-call, so the reply finds no stream
+            left, gone = await slow_call(1), logged("http.disconnect")
+            left.cancel()
+            await until(lambda: logged("http.disconnect") > gone)
+            await asyncio.sleep(0.2)  # the server drops the stream right after that line
+            upstream.released = 1
+            await until(lambda: logged("Request stream x") == 1)
+            # one id twice: the first reply ends the second call's stream, the other finds none
+            first_call, second_call = await slow_call(2), await slow_call(3)
+            upstream.released = 2
+            assert (await second_call).status_code == 200
+            upstream.released = 3
+            await until(lambda: logged("Request stream x") == 2)
+            first_call.cancel()
     finally:
         stop()
         stop_upstream()
     texts = [(r.name, logging.Formatter().format(r)) for r in caplog.records]
-    # a logger that is new here quotes the agent too: add it to the ones server.py filters
+    # where the agent's text showed up: each of these paths was really driven
     assert {n for n, t in texts if "forged" in t} == {
         "client",
         "mcp.client.streamable_http",
         "mcp.server.fastmcp.server",
         "mcp.server.lowlevel.server",
+        "mcp.server.streamable_http",
         "mcp.server.transport_security",
         "root",
         "sse_starlette.sse",

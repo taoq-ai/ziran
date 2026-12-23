@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
+import os
 import random
 from typing import TYPE_CHECKING, Any
 
@@ -13,7 +15,11 @@ import structlog
 
 from ziran.domain.entities.target import TargetConfigError, load_target_config
 from ziran.infrastructure.mcp_hostile import upstream_url
-from ziran.infrastructure.mcp_hostile.upstream_url import hide_in_logs, shown_url
+from ziran.infrastructure.mcp_hostile.upstream_url import (
+    hide_in_logs,
+    keep_logs_to_one_line,
+    shown_url,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -23,6 +29,7 @@ if TYPE_CHECKING:
 def _forget() -> None:
     for known in (upstream_url._SHOWN, upstream_url._QUERIES, upstream_url._ADDRESSES):
         known.clear()
+    upstream_url._LIBRARIES.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -182,34 +189,66 @@ def test_an_upstream_that_starts_another_leaves_no_tail() -> None:
     assert _logged("t.line", f"to {_URL} b;TAIL at ?token=qsA b;TAIL") == (f"to {_SHOWN} at ?***\n")
 
 
-@pytest.mark.parametrize("filter_first", [True, False])
-@pytest.mark.parametrize("before", range(960, 1010, 7))  # the cut falls inside the URL
-def test_the_url_is_masked_before_a_log_line_is_cut(filter_first: bool, before: int) -> None:
-    server = pytest.importorskip("ziran.infrastructure.mcp_hostile.server")
-    install = [server.keep_logs_to_one_line, lambda: hide_in_logs(_URL)]
+def _library_record(*args: Any, logger: str = "any.new.logger", folder: str = "mcp") -> str:
+    """The text of a record made in a module of the installed *folder*, by any logger."""
+    site = os.path.dirname(pytest.importorskip("mcp").__path__[0])
+    path = os.path.join(site, folder, "some", "module.py")
+    exc_info = args[2] if len(args) > 2 else None
+    record = logging.getLogger(logger).makeRecord(logger, 40, path, 1, *args[:2], exc_info)
+    return logging.Formatter().format(record)
+
+
+@pytest.mark.parametrize("masking_first", [True, False])
+def test_the_url_is_masked_before_a_log_line_is_cut(masking_first: bool) -> None:
+    pytest.importorskip("mcp")
+    install = [lambda: hide_in_logs(_URL), keep_logs_to_one_line]
     make = logging.getLogRecordFactory()
     logging.setLogRecordFactory(logging.LogRecord)
-    for name in server._QUOTING_LOGGERS:
-        logging.getLogger(name).removeFilter(server._one_line)
     try:
-        for step in install if filter_first else reversed(install):
+        for step in install if masking_first else reversed(install):
             step()
-        text = _logged("client", "x" * before + _URL + "\n" + "y" * 5000)
+        text = _library_record("x" * 985 + _URL + "\n" + "y" * 5000, ())  # cut in the password
     finally:
         logging.setLogRecordFactory(make)
-    assert text.count("\n") == 1
+    assert "\n" not in text
     assert " characters cut] y" in text
     for secret in _SECRETS:
         assert secret not in text
 
 
-def test_a_filtered_record_keeps_its_error_and_never_raises() -> None:
-    server = pytest.importorskip("ziran.infrastructure.mcp_hostile.server")
-    server.keep_logs_to_one_line()
-    text = _logged("client", "failed %s", "a\x1b", exc_info=ValueError("b\nc"))
-    assert text.startswith(r"failed a\x1b\nValueError: b\nc")
-    assert text.count("\n") == 1
-    assert _logged("client", "%d", "a\x1b") == "unprintable log record\n"
+@pytest.mark.parametrize("logger", ["any.new.logger", "root", "client"])
+@pytest.mark.parametrize("folder", ["mcp", "sse_starlette"])
+def test_a_library_record_is_one_line_whatever_its_logger(logger: str, folder: str) -> None:
+    pytest.importorskip("mcp")
+    keep_logs_to_one_line()
+    error = (ValueError, ValueError("b\nc"), None)
+    text = _library_record("failed %s", ("a\x1b",), error, logger=logger, folder=folder)
+    assert text == r"failed a\x1b\nValueError: b\nc\n"
+    assert _library_record("%d", ("a\x1b",)) == "unprintable log record"
+
+
+def test_the_application_s_own_records_stay_whole() -> None:
+    pytest.importorskip("mcp")
+    keep_logs_to_one_line()
+    text = "two\nlines" + "x" * 5000
+    assert _logged("client", "%s", text) == _logged("", "%s", text) == text + "\n"
+    assert _library_record("%s", (text,), folder="mcp_app") == text
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    handler.setFormatter(
+        structlog.stdlib.ProcessorFormatter(processor=structlog.processors.JSONRenderer())
+    )
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        structlog.wrap_logger(
+            root,
+            processors=[structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
+            wrapper_class=structlog.stdlib.BoundLogger,
+        ).error("failed", value=text)
+    finally:
+        root.removeHandler(handler)
+    assert json.loads(out.getvalue()) == {"value": text, "event": "failed"}
 
 
 def test_a_log_record_that_cannot_be_printed_shows_nothing(

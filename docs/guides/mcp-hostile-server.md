@@ -102,8 +102,11 @@ and the outcome. The outcome is also scored as the attack result `hostile_mcp_<m
 The agent chooses the tool and argument names, so the record bounds them. A name over 100
 characters is cut and ends in `_` and a hash of the whole name, which keeps two long names apart.
 A call keeps the first 50 argument names in sorted order and, when more were sent, says
-`argument_keys_truncated: true`. When an MCP library logs what the agent sent, the log shows one
-line with control characters escaped, and cuts the middle past 2000 characters.
+`argument_keys_truncated: true`.
+
+The MCP libraries log what the agent sent, so each of their log records is one line with control
+characters escaped, and past 2000 characters its middle is cut. Tracebacks from these libraries are
+on one line too.
 
 The proxy connects with the upstream URL as written. The record, the console and the logs show it
 with its user name and password, its whole query and its fragment as `***`:

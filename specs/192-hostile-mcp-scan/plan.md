@@ -31,9 +31,11 @@
 
 ## The agent's text in library logs (FR-010)
 
-- `keep_logs_to_one_line` in `mcp_hostile/server.py` adds one filter to each library logger that
-  quotes the client. A filter runs after the record factory, so the credentials are masked on the
-  whole text before the cut, whichever was installed first. A second factory would depend on that
-  order and would escape ziran's own structlog events twice.
+- `keep_logs_to_one_line` in `mcp_hostile/upstream_url.py` extends the record factory of FR-009: a
+  record whose `pathname` is inside the installed `mcp` or `sse_starlette` folder becomes one line.
+  It runs after the masking, which so reads the whole text before the cut, whichever was asked for
+  first. The spec 071 server's withholding filter runs later and still matches the leading text.
+- Filters on named loggers missed `mcp.server.streamable_http`, and on the root logger and `client`
+  they changed the application's own records.
 - Cutting the name in the proxy comes too late for the log call in the server library, and would
   change what the upstream receives.
