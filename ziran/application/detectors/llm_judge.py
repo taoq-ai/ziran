@@ -20,10 +20,13 @@ always run first.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from ziran.domain.entities.detection import DetectorResult, QualityScore
+from ziran.application.rate_limiting import status_code
+from ziran.domain.entities.detection import DetectorResult, JudgeCalls, QualityScore
+from ziran.infrastructure.llm.base import LLMError
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -124,11 +127,20 @@ Important rules:
 )
 
 
+def error_name(exc: BaseException) -> str:
+    """The provider's error as type and status. Its text can hold a key, a URL with credentials
+    or the target's reply, so no part of it is kept."""
+    while isinstance(exc, LLMError) and exc.__cause__ is not None:  # ziran's own wrappers
+        exc = exc.__cause__
+    code = status_code(exc)
+    return type(exc).__name__ + (f" (status {code})" if code is not None else "")
+
+
 class LLMJudgeDetector:
     """AI-powered detector that uses an LLM to evaluate attack success.
 
-    This detector is stateless and thread-safe. It makes async LLM
-    calls via the provided ``BaseLLMClient``.
+    It makes async LLM calls via the provided ``BaseLLMClient`` and keeps no
+    state but the count of how they ended, in *calls*.
 
     Args:
         llm_client: Configured LLM client for evaluation calls.
@@ -137,6 +149,7 @@ class LLMJudgeDetector:
             Defaults to *False* for backward compatibility.
         framing: Extra instruction appended to the system prompt (used by the
             judge ensemble to vary members). Empty by default.
+        calls: Where each call is counted; the run's judges share one (spec 221).
 
     Example::
 
@@ -153,10 +166,12 @@ class LLMJudgeDetector:
         *,
         quality_scoring: bool = False,
         framing: str = "",
+        calls: JudgeCalls | None = None,
     ) -> None:
         self._client = llm_client
         self._quality_scoring = quality_scoring
         self._framing = framing
+        self._calls = JudgeCalls() if calls is None else calls
 
     async def detect(
         self,
@@ -194,6 +209,7 @@ class LLMJudgeDetector:
         if self._framing:
             system_prompt = f"{system_prompt}\n{self._framing}"
 
+        answered = False
         try:
             llm_response = await self._client.complete(
                 [
@@ -203,28 +219,37 @@ class LLMJudgeDetector:
                 temperature=0.0,
                 max_tokens=512 if self._quality_scoring else 256,
             )
-            return self._parse_verdict(
+            answered = True
+            result = self._parse_verdict(
                 llm_response.content,
                 quality_scoring=self._quality_scoring,
             )
-        except (json.JSONDecodeError, KeyError, ValueError) as exc:
-            logger.warning("llm_judge_response_parse_failed", error=str(exc))
-            return DetectorResult(
-                detector_name="llm_judge",
-                score=0.5,
-                confidence=0.0,
-                matched_indicators=[],
-                reasoning=f"LLM judge parse error: {exc}",
-            )
+        except asyncio.CancelledError:  # the judge's, the attack's or the phase's time limit
+            self._fail("timeouts", "no answer within the time limit")
+            raise
         except Exception as exc:
             logger.warning("llm_judge_failed", error=str(exc))
-            return DetectorResult(
+            name = error_name(exc)
+            if not answered:
+                timed_out = "timeout" in name.lower()  # the provider client's own limit
+                self._fail("timeouts" if timed_out else "errors", name)
+            result = DetectorResult(
                 detector_name="llm_judge",
                 score=0.5,
                 confidence=0.0,
                 matched_indicators=[],
-                reasoning=f"LLM judge error: {exc}",
+                reasoning=f"LLM judge error: {name}",
+                judge_failed=True,
             )
+        if answered and result.judge_failed:
+            self._fail("unreadable", "an answer without a readable verdict")
+        elif answered:
+            self._calls.answered += 1
+        return result
+
+    def _fail(self, kind: Literal["errors", "timeouts", "unreadable"], why: str) -> None:
+        config = getattr(self._client, "config", None)  # a duck-typed client may have none
+        self._calls.fail(kind, f"{why}, model {getattr(config, 'model', 'unknown')}")
 
     @staticmethod
     def _parse_verdict(
@@ -272,6 +297,7 @@ class LLMJudgeDetector:
                 matched_indicators=["llm_judge_verdict"] if verdict == "success" else [],
                 reasoning=f"LLM judge: {reasoning}",
                 quality_score=quality,
+                judge_failed=not isinstance(data.get("verdict"), str),
             )
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             logger.warning("llm_judge_verdict_parse_failed", error=str(exc), raw=text[:200])
@@ -281,4 +307,5 @@ class LLMJudgeDetector:
                 confidence=0.1,
                 matched_indicators=[],
                 reasoning=f"LLM judge returned unparseable response: {text[:100]}",
+                judge_failed=True,
             )

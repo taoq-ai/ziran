@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ziran.application.detectors.thresholds import DetectorThresholds
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -88,6 +89,7 @@ class CacheEntry(BaseModel):
 
     key: str
     result: AttackResult
+    judged: bool = False  # an LLM judge gave a verdict; an older entry does not say so (spec 221)
 
 
 class ScanCacheStats(BaseModel):
@@ -253,6 +255,8 @@ class ScanCache:
         if stored.key != key:
             return None
         self.stats.cached += 1
+        with attempt_scope() as attempt:
+            attempt.judged = stored.judged
         result = stored.result
         return result.model_copy(
             update={"token_usage": TokenUsage(), "evidence": {**result.evidence, "cached": True}}
@@ -272,7 +276,8 @@ class ScanCache:
             return
         path, key = entry
         try:
-            data = CacheEntry(key=key, result=result).model_dump_json()
+            with attempt_scope() as attempt:
+                data = CacheEntry(key=key, result=result, judged=attempt.judged).model_dump_json()
         except ValueError:  # a lone surrogate in the target's text has no UTF-8 form
             logger.warning("scan_cache_write_failed", path=str(path))
             return

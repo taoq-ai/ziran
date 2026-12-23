@@ -19,6 +19,7 @@ from typing import Any
 
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
@@ -36,6 +37,7 @@ from ziran.interfaces.cli.reports import (
     estimate_label,
     finding_counts,
     goal_summary,
+    incomplete_reason,
     prior_label,
     prior_note,
     stage_sections,
@@ -235,6 +237,8 @@ def build_html_report(
     success = result_data.get("success", False)
     unmeasured = (result_data.get("metadata") or {}).get(UNMEASURED_METADATA_KEY, [])
     warnings = (result_data.get("metadata") or {}).get(WARNINGS_METADATA_KEY, [])
+    judge_calls = JudgeCalls.model_validate(result_data.get("judge_calls") or {})
+    incomplete = incomplete_reason(unmeasured, judge_calls)
     phases = result_data.get("phases_executed", [])
     token_usage = result_data.get("token_usage", {})
     coverage_level = result_data.get("coverage_level", "")
@@ -425,10 +429,10 @@ def build_html_report(
         trust_pct=int(trust_score * 100),
         success_label="VULNERABLE"
         if success
-        else f"INCOMPLETE ({len(unmeasured)} unmeasured)"
-        if unmeasured
+        else f"INCOMPLETE ({incomplete})"
+        if incomplete
         else "PASSED",
-        success_class="danger" if success else "orange" if unmeasured else "safe",
+        success_class="danger" if success else "orange" if incomplete else "safe",
         warnings_html="".join(
             f'\n    <p class="muted" style="color:var(--orange)">Warning: {_esc(w)}</p>'
             for w in warnings

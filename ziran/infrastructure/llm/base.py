@@ -22,6 +22,22 @@ from pydantic import BaseModel, Field
 DEFAULT_LLM_MODEL = "gpt-6-luna"
 
 
+def default_llm_model(provider: str) -> str:
+    """The model of *provider* when none is named: ``DEFAULT_LLM_MODEL``, for OpenAI only.
+
+    Raises:
+        ValueError: *provider* is another one, whose models ziran does not know.
+    """
+    if provider in ("litellm", "openai"):
+        return DEFAULT_LLM_MODEL
+    raise ValueError(
+        f"No LLM model is named, and ziran has no default for provider '{provider}'. "
+        "Name one with --llm-model or ZIRAN_LLM_MODEL (in Python, with model=). A model on "
+        "Ollama is ollama/<name>, one on another OpenAI-compatible server openai/<name>: "
+        "with the plain name, no request is sent."
+    )
+
+
 class LLMConfig(BaseModel):
     """Configuration for the internal LLM backbone.
 
