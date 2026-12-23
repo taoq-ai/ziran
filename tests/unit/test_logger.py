@@ -143,7 +143,7 @@ class TestTextFormatEscapes:
             elif case == "event":
                 log.error(_FORGED)
             elif case == "traceback":
-                log.exception("evt")
+                log.exception("evt", stack_info=True)
             elif case == "stdlib":
                 plain.error("got %s", _FORGED)
             else:
@@ -174,6 +174,8 @@ class TestTextFormatEscapes:
             assert any("Traceback (most recent call last)" in line for line in lines)
             assert any('File "' in line and line.startswith("    ") for line in lines)
             assert len(lines) > 4
+            stack = [line for line in lines if line.strip() == "Stack (most recent call last):"]
+            assert len(stack) == (case == "traceback")
             assert all(line.startswith("    ") for line in lines[1:])  # none looks like an event
         else:
             assert len(lines) == 1
