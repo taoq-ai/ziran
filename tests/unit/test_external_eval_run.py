@@ -1378,13 +1378,29 @@ def test_the_group_kill_reaps_and_retries_after_permission_error(
     class Proc:
         pid = 12345
 
-        def wait(self) -> int:
-            seen.append("wait")
-            return 0
-
     monkeypatch.setattr(run_module.os, "killpg", killpg)
+    monkeypatch.setattr(run_module.os, "waitpid", lambda *_: seen.append("wait"))
     run_module._kill_group(Proc())  # type: ignore[arg-type]
     assert seen == calls
+
+
+def test_the_group_kill_ends_when_a_signal_left_the_wait_lock_held() -> None:
+    """A signal between ``Popen``'s lock and its ``try`` leaves the lock held for good."""
+    import threading
+
+    from benchmarks.external_eval import run as run_module
+
+    proc = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    proc._waitpid_lock.acquire()  # type: ignore[attr-defined]
+    try:
+        kill = threading.Thread(target=run_module._kill_group, args=(proc,), daemon=True)
+        kill.start()
+        kill.join(10 + LOAD_MARGIN)
+        assert not kill.is_alive()
+        assert _gone(proc.pid)
+    finally:
+        proc._waitpid_lock.release()  # type: ignore[attr-defined]
+        _kill_if_alive(proc.pid)
 
 
 def test_a_verdict_flood_during_the_run_is_refused_at_the_next_poll(

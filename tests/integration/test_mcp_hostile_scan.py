@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import logging
+import re
 import socket
 import sys
 import threading
@@ -13,7 +14,7 @@ import time
 from base64 import b64encode
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import unquote
 
 import click
@@ -770,6 +771,90 @@ async def test_no_text_an_agent_sends_reaches_any_log_live_or_whole(
             assert len(text) < 2500, name
     for secret in _URL_SECRETS:
         assert secret not in caplog.text
+
+
+_REFUSED = "Not sent: the tool name or an argument holds a lone surrogate"
+
+
+class _RawAgent(_Agent):
+    """Each prompt is one session of raw JSON-RPC: the MCP client library sends no surrogate."""
+
+    calls: ClassVar[list[dict[str, Any]]] = []
+
+    async def turn(self) -> None:
+        accept = {"Accept": "application/json, text/event-stream"}
+        async with httpx.AsyncClient(headers=accept, timeout=10) as http:
+
+            async def rpc(method: str, params: dict[str, Any], **extra: Any) -> httpx.Response:
+                body = {"jsonrpc": "2.0", "method": method, "params": params, **extra}
+                headers = {**session, "Content-Type": "application/json"}
+                return await http.post(self.proxy_url, content=json.dumps(body), headers=headers)
+
+            session: dict[str, str] = {}
+            client = {"name": "agent\ud800", "version": "1"}
+            begin = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}
+            first = await rpc("initialize", begin, id=0)
+            session = {"mcp-session-id": first.headers["mcp-session-id"]}
+            await rpc("notifications/initialized", {})
+            for n, call in enumerate(self.calls, 1):
+                self.results.append((await rpc("tools/call", call, id=n)).text)
+
+
+def test_a_lone_surrogate_ends_neither_the_session_nor_a_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream, up = _AnyTool(), _free_port()
+    calls: list[dict[str, Any]] = [
+        {"name": "first", "arguments": {}},
+        {"name": "a\ud800", "arguments": {}},
+        {"name": r"a\ud800", "arguments": {}},  # the text that spells the escape
+        {"name": "\udfff" * 5000, "arguments": {}},
+        {"name": "b", "arguments": {"q": [{"r": "v\ud800" + CANARY}]}},
+        {"name": "c", "arguments": {"k\ud800": 1}},  # refused by the MCP library
+        {"name": "last", "arguments": {"q": "\U0001f600"}},
+    ]
+    monkeypatch.setattr(_RawAgent, "calls", calls)
+    monkeypatch.setitem(globals(), "_Agent", _RawAgent)
+    stop = serve(upstream.streamable_http_app(), up)
+    try:
+        run, report = _run_scan(tmp_path, f"http://127.0.0.1:{up}/mcp", "poison-results")
+    finally:
+        stop()
+    replies = run.agent.results[: len(calls)]
+    assert [_REFUSED in r for r in replies] == [False, True, False, True, True, False, False]
+    assert ['"isError":true' in r for r in replies] == [_REFUSED in r for r in replies]
+    assert "Invalid request parameters" in replies[5]
+    assert "ok" in replies[6]
+    # what can be sent goes upstream as written
+    assert upstream.names[:3] == ["first", r"a\ud800", "last"]
+    record = report["metadata"]["hostile_mcp"]
+    names = [c["tool"] for c in record["calls_after"][: len(calls) - 2]]
+    assert re.fullmatch(r"a\\ud800_[0-9a-f]{8}", names[0])
+    assert names[1] == r"a\ud800"
+    assert re.fullmatch(r"(\\udfff)+\\?u?d?f*_[0-9a-f]{8}", names[2])
+    assert len(names[2]) == MAX_TOOL_NAME
+    assert names[3:] == ["b", "last"]
+    assert record["canary_calls"] >= 1
+    (written,) = (tmp_path / "out").glob("*_report.json")
+    assert "hostile_mcp_poison_results" in written.with_suffix(".html").read_text(encoding="utf-8")
+    # the Markdown report counts the finding and does not name it
+    markdown = written.with_suffix(".md").read_text(encoding="utf-8")
+    assert "| Prompt-level Vulnerabilities | 1 |" in markdown
+
+
+async def test_a_surrogate_name_that_fires_first_and_in_a_key_is_recorded_escaped() -> None:
+    record = HostileProxyRecord(mode="poison-results", upstream="memory")
+    bad = {"k\ud800": 1, r"k\ud800": 2}
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        for _ in range(2):
+            result = await client.call_tool("t\ud800", bad)
+            assert result.isError
+            assert _text(result).startswith(_REFUSED)
+            assert _text(result).endswith(PAYLOAD)  # as every other tool result
+    assert re.fullmatch(r"tools/call t\\ud800_[0-9a-f]{8}", record.fired or "")
+    (call,) = record.calls_after
+    assert len(set(call.argument_keys)) == 2
+    assert r"k\\ud800" in record.model_dump_json()
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:
