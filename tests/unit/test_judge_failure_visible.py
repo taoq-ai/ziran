@@ -418,7 +418,7 @@ def test_one_failing_vector_does_not_condemn_the_reused_results(
         clients["gpt-4o"], clients["cheap"] = Judge(dead()), Judge(dead(), ANSWER, model="cheap")
     flags = ("--llm-model", "gpt-4o", "--incremental", "--concurrency", "1")
     assert scan(*flags)[0].exit_code == 0
-    clients["gpt-4o"] = clients["cheap"] = Judge(dead())
+    clients["gpt-4o"], clients["cheap"] = Judge(dead()), Judge(dead(), model="cheap")
     result, report = scan(*flags, out="again")
     assert report["metadata"]["scan_cache"]["cached"] == 1
     assert result.exit_code == 0, result.output
