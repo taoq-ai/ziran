@@ -781,7 +781,7 @@ def test_ci_integrations_documents_gate_config() -> None:
         pytest.param(
             "example.md",
             "```bash\nziran scan -xq\n```\n",
-            [(2, "ziran scan: No such option: -x")],
+            [(2, "ziran scan: No such option '-x'.")],
             id="unknown-short-cluster",
         ),
     ],
