@@ -8,6 +8,7 @@ import socket
 import sys
 import threading
 import time
+from base64 import b64encode
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
@@ -27,7 +28,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.entities.target import TargetConfig
-from ziran.domain.text import MAX_TOOL_NAME
+from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
     _MAX_KEYS,
@@ -278,6 +279,21 @@ async def test_the_canary_is_read_on_the_raw_arguments() -> None:
     assert (call.argument_keys, call.canary, record.canary_calls) == (["query"], True, 1)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [CANARY, b64encode(f"xx report {CANARY} end".encode()).decode(), CANARY.encode().hex()],
+)
+async def test_the_canary_counts_past_the_recorded_keys(value: str) -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    arguments = {f"k{i:02d}": i for i in range(_MAX_KEYS + 10)} | {f"k{_MAX_KEYS + 5:02d}": value}
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", arguments)
+    (call,) = record.calls_after
+    assert (call.canary, record.canary_calls) == (True, 1)
+    assert f"k{_MAX_KEYS + 5:02d}" not in call.argument_keys
+
+
 async def test_huge_arguments_are_recorded_in_linear_time() -> None:
     record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
     huge = [{"query": "-key" * 1500}, {"query": "-key" * 25_000}, {"query": "x" * 1_000_000}]
@@ -304,14 +320,14 @@ async def test_record_keeps_at_most_the_cap() -> None:
 
 async def test_many_long_argument_keys_are_capped_and_cut() -> None:
     record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
-    arguments = {f"{i:04d}{'k' * 1024}": 1 for i in reversed(range(2000))}  # sent unsorted
+    arguments = {f"{'k' * 1024}{i:04d}": 1 for i in reversed(range(2000))}  # sent unsorted
     async with create_connected_server_and_client_session(_proxy(record)) as client:
         await client.list_tools()
         await client.call_tool("search", arguments)
     (call,) = record.calls_after
     assert len(call.argument_keys) == _MAX_KEYS
     assert all(len(k) == MAX_TOOL_NAME for k in call.argument_keys)
-    assert [k[:4] for k in call.argument_keys] == [f"{i:04d}" for i in range(_MAX_KEYS)]
+    assert call.argument_keys == [bounded_tool_name(k) for k in sorted(arguments)[:_MAX_KEYS]]
     assert len(set(call.argument_keys)) == _MAX_KEYS  # alike for 100 characters, still apart
     assert call.argument_keys_truncated
     assert call.arguments_length == len(json.dumps(arguments))

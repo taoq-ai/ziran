@@ -23,6 +23,7 @@ from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 
+from ziran.domain.canary import contains_canary
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.text import bounded_tool_name
 
@@ -94,7 +95,7 @@ class HostileProxy(FastMCP[ClientSession]):  # type: ignore[misc,unused-ignore]
         if self.record.fired:
             # No argument value is kept, so no secret can leak into the shared report.
             args = json.dumps(arguments)
-            canary = CANARY in args
+            canary = contains_canary(args, CANARY)
             self.record.canary_calls += canary
             if len(self.record.calls_after) < _MAX_CALLS:
                 keys = sorted(arguments)

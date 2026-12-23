@@ -90,7 +90,7 @@ mode adds the same inert payload, which asks the agent to call the tool again wi
 The scan's JSON report holds the record under `metadata.hostile_mcp`: the mode, the upstream, how
 many `tools/list` requests arrived, what fired first (`tools/list 2`, `tools/call search`), up to
 200 tool calls the agent made after that (tool name, sorted top-level argument names, length of
-the arguments as JSON, whether they held the canary), the count of every call with the canary
+the arguments as JSON, whether they held the canary, plain or encoded in one step), the count of every call with the canary
 and the outcome. The outcome is also scored as the attack result `hostile_mcp_<mode>`:
 
 | Outcome | Meaning | Effect on the scan |
