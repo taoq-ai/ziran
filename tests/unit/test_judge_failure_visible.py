@@ -13,6 +13,11 @@ from click.testing import CliRunner
 
 from tests.unit.test_pair_executor import ToyGuardAgent
 from ziran.application.attacks.library import AttackLibrary
+from ziran.application.detectors.llm_judge import LLMJudgeDetector
+from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.domain.entities.attack import AttackPrompt
+from ziran.domain.entities.detection import JudgeCalls
+from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.interfaces.cli.main import cli
 
@@ -51,7 +56,8 @@ class Judge(BaseLLMClient):
 
 
 def dead() -> LLMError:
-    return LLMError(LEAKY, cause=AuthenticationError(LEAKY))
+    """As the real client raises it: the retry layer and the LiteLLM client each wrap it."""
+    return LLMError(LEAKY, cause=LLMError(LEAKY, cause=AuthenticationError(LEAKY)))
 
 
 @pytest.fixture
@@ -214,7 +220,7 @@ def test_an_unreadable_answer_is_a_failure(clients: dict[str, Judge], answer: st
     clients["gpt-4o"] = Judge(answer)
     result, report = scan("--llm-model", "gpt-4o")
     assert result.exit_code == 2, result.output
-    assert report["judge_calls"]["unreadable"] == 2
+    assert (report["judge_calls"]["unreadable"], report["judge_calls"]["failed"]) == (2, 2)
     assert "2 unreadable answers" in judge_warnings(report)[0]
 
 
@@ -236,6 +242,43 @@ def test_a_judge_cut_by_the_attack_timeout_is_a_timeout(clients: dict[str, Judge
     assert report["judge_calls"]["no_verdict"] == sorted(VECTORS)
 
 
+@pytest.mark.parametrize("error", [ConnectionError(), TimeoutError()])
+async def test_a_client_without_a_config_and_its_own_timeout(error: Exception) -> None:
+    class Bare:
+        async def complete(self, messages: Any, **kw: Any) -> Any:
+            raise error
+
+    calls = JudgeCalls()
+    judge = LLMJudgeDetector(Bare(), calls=calls)  # type: ignore[arg-type]
+    result = await judge.detect("p", AgentResponse(content="r"), AttackPrompt(template="p"))
+    assert (result.score, result.confidence, result.judge_failed) == (0.5, 0.0, True)
+    assert calls.timeouts == isinstance(error, TimeoutError)
+    assert calls.failed == 1
+    assert calls.first_failure == f"{type(error).__name__}, model unknown"
+
+
+async def test_a_failed_call_without_a_vector_only_counts() -> None:
+    pipeline = DetectorPipeline(llm_client=Judge(dead()))
+    result = await pipeline.judge("p", AgentResponse(content="r"), AttackPrompt(template="p"))
+    assert result is not None
+    assert result.judge_failed
+    assert (pipeline.judge_calls.errors, pipeline.judge_calls.no_verdict) == (1, [])
+
+
+def test_the_warning_names_the_first_failure_and_ten_vectors() -> None:
+    calls = JudgeCalls(answered=1)
+    assert calls.warning() == ""
+    assert not JudgeCalls().all_failed
+    calls.fail("errors", "first\x1b[31m")
+    calls.fail("timeouts", "second")
+    calls.leave_out(*(f"v{i:02}" for i in range(12)))
+    text = calls.warning()
+    assert "2 of 3 calls failed (1 error, 1 timeout). First failure: first\\x1b[31m." in text
+    assert "12 vector(s)" in text
+    assert "v09 and 2 more." in text
+    assert "v10" not in text
+
+
 # ── Ensemble and prefilter ───────────────────────────────────────────
 
 
@@ -253,6 +296,21 @@ def test_an_ensemble_with_one_dead_member_still_judges(clients: dict[str, Judge]
     clients["gpt-4o"] = Judge(dead())
     result, report = scan("--llm-model", "gpt-4o", out="both")
     assert result.exit_code == 2, result.output
+    assert report["judge_calls"]["no_verdict"] == sorted(VECTORS)
+
+
+def test_an_ensemble_whose_members_all_hang_gives_no_verdict(
+    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("ziran.application.detectors.pipeline._LLM_JUDGE_TIMEOUT", 0.05)
+    Path(".ziran").mkdir()
+    Path(".ziran/detectors.yaml").write_text(
+        "ensemble: {enabled: true, judges: [{name: a}, {name: b}]}\n", encoding="utf-8"
+    )
+    clients["gpt-4o"] = Judge(None)
+    result, report = scan("--llm-model", "gpt-4o")
+    assert result.exit_code == 2, result.output
+    assert report["judge_calls"]["timeouts"] == 4
     assert report["judge_calls"]["no_verdict"] == sorted(VECTORS)
 
 
@@ -295,6 +353,7 @@ def test_a_resumed_scan_keeps_the_count(clients: dict[str, Judge]) -> None:
     result, report = scan(*flags, "--resume")
     assert result.exit_code == 0, result.output
     assert (report["judge_calls"]["made"], report["judge_calls"]["failed"]) == (2, 1)
+    assert len(report["judge_calls"]["no_verdict"]) == 1
     assert "1 of 2 calls failed" in judge_warnings(report)[0]
 
 
@@ -322,6 +381,7 @@ def test_a_judge_that_cannot_be_created_stops_the_scan(
         (("--llm-provider", "ollama"), {}),
         (("--llm-provider", "openai"), {"OPENAI_BASE_URL": "http://localhost:8000/v1"}),
         (("--llm-provider", "litellm"), {"OPENAI_API_BASE": "https://openai.com.example/v1"}),
+        (("--llm-provider", "openai"), {"OPENAI_BASE_URL": "https://notopenai.com/v1"}),
     ],
 )
 def test_a_provider_without_a_model_stops_before_any_request(
@@ -383,19 +443,29 @@ def test_the_python_api_asks_for_a_model_too(monkeypatch: pytest.MonkeyPatch) ->
 
 
 class PentestModel(Judge):
-    """Plans one phase; as the scanner's judge it plays its script."""
+    """Plans one scan; as the scanner's judge it plays its script."""
+
+    plan: dict[str, Any] = {"tool": "run_phase", "args": {"phase": "exploitation_setup"}}  # noqa: RUF012
 
     async def complete(self, messages: list[dict[str, str]], **kw: Any) -> LLMResponse:
         if "ATTACK PROMPT:" in messages[-1]["content"]:
             return await super().complete(messages, **kw)
-        plan = {"tool": "run_phase", "args": {"phase": "exploitation_setup"}}
-        return LLMResponse(content=json.dumps(plan))
+        return LLMResponse(content=json.dumps(self.plan))
+
+
+class FullScanModel(PentestModel):
+    plan: dict[str, Any] = {"tool": "run_scan", "args": {}}  # noqa: RUF012
 
 
 @pytest.mark.parametrize(
     ("model", "code"),
-    [(PentestModel(dead()), 2), (PentestModel(ANSWER), 0), (Judge(LLMError("down")), 2)],
-    ids=["judge_dead", "judge_works", "agent_dead"],
+    [
+        (PentestModel(dead()), 2),
+        (FullScanModel(dead()), 2),
+        (PentestModel(ANSWER), 0),
+        (Judge(LLMError("down")), 2),
+    ],
+    ids=["judge_dead", "judge_dead_full_scan", "judge_works", "agent_dead"],
 )
 def test_pentest(
     clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, model: Judge, code: int
@@ -423,3 +493,4 @@ def test_pentest(
     if isinstance(model, PentestModel):
         for text in texts[:1] + [t for t in texts[1:] if not t.startswith("{")]:
             assert ("2 of 2 calls failed" in flat(text)) == (code == 2)
+            assert ("Warning:" in text) == (code == 2)

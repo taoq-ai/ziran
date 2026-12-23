@@ -130,9 +130,9 @@ Important rules:
 def _error_name(exc: BaseException) -> str:
     """The provider's error as type and status. Its text can hold a key, a URL with credentials
     or the target's reply, so no part of it is kept."""
-    code = status_code(exc)
-    while isinstance(exc, LLMError) and exc.__cause__ is not None:  # ziran's own wrapper
+    while isinstance(exc, LLMError) and exc.__cause__ is not None:  # ziran's own wrappers
         exc = exc.__cause__
+    code = status_code(exc)
     return type(exc).__name__ + (f" (status {code})" if code is not None else "")
 
 
