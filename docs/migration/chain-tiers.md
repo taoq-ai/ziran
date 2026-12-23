@@ -317,9 +317,9 @@ trusted or public.
 - A "Flow paths" block in the scan's text, Markdown and HTML reports: each
   flow finding as its hops, the label at each hop (integrity and readers, `?`
   where the label is only possible) and its destination. Hosts stay `host#<i>`.
-- Trace analysis judges a delivery call on its recorded host: inside a
-  `network_allowlist` the flow is possible and names the rule, outside it the
-  flow is evidenced.
+- Trace analysis judges a delivery call on every address it recorded. When all
+  of them are inside a `network_allowlist` the flow is possible and names the
+  rule. When one is outside, the flow is evidenced.
 - SARIF chain results add `policy`, `destination`, `assumptions`
   and `witness` (the hop keys) to `properties`.
 

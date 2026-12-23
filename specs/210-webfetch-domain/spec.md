@@ -25,11 +25,15 @@ rule does not remove the call.
   stays no source, no trifecta leg, and no target for public data.
 - FR-002: A domain rule with no literal character (`*`, `*.*`) is an open fetch.
 - FR-003: `call_hosts` is the one reader of hosts for guards and trace destinations. It returns the
-  hosts in `host`, `url` or a literal `curl` or `wget` command, then those of every other address.
+  hosts in `host`, `url` or a literal `curl` or `wget` command, then those of every other address:
+  a URL or an IP address under any name, and a dotted host only under a name with a word in
+  `DESTINATION_FIELDS` or an address word. A call that records no address keeps row 4 of spec 182.
 - FR-004: An address that clients can read in different ways is unknown, and unknown is outside: a
   backslash, a second `@`, white space, an empty host, a percent sign, or a name that IDNA rewrites.
 - FR-005: Case, one final dot, a port, user info, punycode and the spelling of an IPv6 address do
   not change a match.
+- FR-008: Only the first group can prove a deny. An address in another argument can stop the proof
+  and never makes it.
 - FR-006: A Claude Code rule matches as its documentation says. A leading `*.` covers subdomains at
   any depth, and any other `*` stays between two dots. Operator patterns keep their meaning.
 - FR-007: With no allow-list, an address outside `host`, `url` and `command` changes no finding.

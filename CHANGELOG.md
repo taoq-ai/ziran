@@ -6,10 +6,16 @@
 
 - `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a
   possible disclosure. It was in no chain before. Gates count it only with `--tier all`.
+  With `--typed-chains` it also counts, as an open `WebFetch` does, as proof that the tool it is
+  paired with reads data. A chain from that tool to another sink can then move from possible to
+  evidenced, for example `Bash(git status:*)` to a Slack send.
+- `WebFetch(domain:*.*)` names no domain and now counts as an open fetch. It adds evidenced
+  `data_exfiltration` and `lethal_trifecta` findings, which fail an audit against an older
+  baseline.
 - In a trace, a host rule lowers or removes a finding only when every address in the recorded
   call is inside it. A second address, a URL that clients read differently, or a `curl` call
   with flags ziran does not know counts as outside, so some findings move from possible to
-  evidenced.
+  evidenced. A URL in a prompt, a code comment or markup (`xmlns`, `$schema`) counts too.
 - A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
   documents.
 

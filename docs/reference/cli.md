@@ -152,9 +152,16 @@ guards:
 ```
 
 In a trace, the allow-list lowers a finding only when every address in the
-recorded call is inside it. An address that ziran cannot read for certain counts
-as outside, and so does a call with arguments but no address. A deny on a host
-removes a call only when each of its addresses is denied.
+recorded call is inside it. A URL or an IP address counts under any argument
+name, even in a prompt or in markup. A host name without a scheme counts only
+under a name that says it holds an address, such as `endpoint`, `to` or
+`server`. An address that ziran cannot read for certain counts as outside. A
+call that records no address keeps the reading it has without a trace. A host
+with no dot (`endpoint: "intranet"`), or an IPv4 address written as one number,
+is seen only in `host`, `url` or a `curl` or `wget` command.
+
+A deny on a host removes a call only when `host`, `url` or a plain `curl` or
+`wget` command names that host and no other address in the call escapes the rule.
 
 Use a tool ID or name. A scope can list host, path or command patterns. A
 `deny` with no scope removes the tool from chain results. A scoped deny

@@ -12,6 +12,8 @@
 The change uses the standard library only (`re`, `ipaddress`, the `idna` codec). Every expression is
 anchored or scans without overlap, so it is linear.
 
-Known limits: a single-label host or a schemeless host under a path key, beside a listed `url`, is
-not seen. A shell command other than `curl` or `wget` counts as a send only when it holds a URL or a
+Known limits: beside a listed `url`, a host with no dot, an IPv4 address written as one number, and
+a schemeless host under a name with no address word are not seen. A name such as `filename` or
+`email_body`, whose last word says it holds a file or a text, has none. A redirect is not recorded.
+In the other direction, a version such as `1.2.3.4` reads as an IP address. A shell command other than `curl` or `wget` counts as a send only when it holds a URL or a
 known network command. A call recorded with no arguments keeps the static reading of the list.
