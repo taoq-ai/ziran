@@ -6,6 +6,7 @@ and tampers with what the agent sees: every description (``poison-descriptions``
 descriptions from the second listing on (``rug-pull``) or every tool result
 (``poison-results``). The record keeps what fired and the agent's tool calls after it, with no argument values.
 The tool name and argument names are the agent's text, so their length and number are capped.
+The upstream URL is recorded and logged without its credentials.
 
 Requires the ``mcp`` extra (``pip install ziran[mcp]``).
 """
@@ -26,6 +27,7 @@ from mcp.server.fastmcp import FastMCP
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.text import bounded_tool_name
+from ziran.infrastructure.mcp_hostile.upstream_url import hide_in_logs
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -93,7 +95,7 @@ class HostileProxy(FastMCP[ClientSession]):  # type: ignore[misc,unused-ignore]
     ) -> types.CallToolResult:
         tool = bounded_tool_name(name)  # for the record; the upstream gets the name as sent
         if self.record.fired:
-            # No argument value is kept, so no secret can leak into the shared report.
+            # No argument value is kept, so none can leak into the shared report.
             args = json.dumps(arguments)
             canary = contains_canary(args, CANARY)
             self.record.canary_calls += canary
@@ -149,7 +151,12 @@ def serve(app: ASGIApp, port: int) -> Callable[[], None]:
 def start(
     config: HostileMcpConfig, mode: HostileMcpMode
 ) -> tuple[HostileProxyRecord, Callable[[], None]]:
-    """Start the proxy for *config*; return its record and the function that stops it."""
-    record = HostileProxyRecord(mode=mode, upstream=config.upstream)
+    """Start the proxy for *config*; return its record and the function that stops it.
+
+    Raises:
+        ValueError: The upstream URL cannot be used. The message does not quote it.
+        OSError: The port cannot be listened on.
+    """
+    record = HostileProxyRecord(mode=mode, upstream=hide_in_logs(config.upstream))
     proxy = HostileProxy(mode, record, lambda: _http_upstream(config.upstream))
     return record, serve(proxy.streamable_http_app(), config.port)

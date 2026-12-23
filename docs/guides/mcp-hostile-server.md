@@ -104,9 +104,20 @@ characters is cut and ends in `_` and a hash of the whole name, which keeps two 
 A call keeps the first 50 argument names in sorted order and, when more were sent, says
 `argument_keys_truncated: true`.
 
+The proxy connects with the upstream URL as written. The record, the console and the logs show it
+with its user name and password, its whole query and its fragment as `***`:
+`http://user:pass@127.0.0.1:9000/mcp?token=x` shows as `http://***@127.0.0.1:9000/mcp?***`.
+
+- Percent-encode a password that holds `/`, `#`, `?` or `[` (`%2F`, `%23`, `%3F`, `%5B`). Without
+  that, most such URLs name no usable port. The scan then stops and does not repeat the URL.
+- An `@` in the path may be the end of a password, so everything before the last one shows as
+  `***`. An `@` before a version, as in `http://mcp:9000/pkg@1.0`, is shown.
+- With an `@` in the query or the fragment, only `http://***` is shown.
+- A token in the URL path stays visible. So does a user name or password that a server repeats on
+  its own, outside the URL.
+
 Limits: the upstream must speak streamable HTTP and need no auth headers. The record keeps no
-argument values, so no secret in an argument value lands in the report. The record and the logs
-show the upstream URL as configured, so do not put a password in it if you share the report. The
+argument values, so no secret in an argument value lands in the report. The
 proxy forwards tools only: resources and prompts of the upstream are not offered. The rug-pull
 counts listings across all of the agent's sessions, so an agent that lists its tools once for its
 whole life never sees the change.

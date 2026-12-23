@@ -14,7 +14,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -419,6 +419,8 @@ class TargetConfig(BaseModel):
         ```
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)  # a value here may be a credential
+
     url: str = Field(description="Base URL of the remote agent")
     protocol: ProtocolType = Field(
         default=ProtocolType.AUTO,
@@ -538,8 +540,9 @@ def load_target_config(path: Path) -> TargetConfig:
         raise TargetConfigError(msg)
 
     try:
-        raw = path.read_text(encoding="utf-8")
-        data = yaml.safe_load(raw)
+        # From the open file: for a string the error would quote the line, which may hold a secret.
+        with path.open(encoding="utf-8") as file:
+            data = yaml.safe_load(file)
     except yaml.YAMLError as exc:
         msg = f"Invalid YAML in target config: {exc}"
         raise TargetConfigError(msg) from exc

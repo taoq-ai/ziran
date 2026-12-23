@@ -12,6 +12,7 @@ from base64 import b64encode
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 import click
 import pytest
@@ -27,7 +28,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
-from ziran.domain.entities.target import TargetConfig
+from ziran.domain.entities.target import HostileMcpConfig, TargetConfig
 from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
@@ -37,6 +38,7 @@ from ziran.infrastructure.mcp_hostile.proxy import (
     PAYLOAD,
     HostileProxy,
     serve,
+    start,
 )
 from ziran.interfaces.cli.main import _start_hostile_mcp, cli
 
@@ -132,7 +134,9 @@ def _scan(tmp_path: Path, upstream: str, mode: str) -> tuple[_Agent, dict[str, A
     return run.agent, report
 
 
-def _run_scan(tmp_path: Path, upstream: str, mode: str) -> tuple[Any, dict[str, Any]]:
+def _run_scan(
+    tmp_path: Path, upstream: str, mode: str, *options: str
+) -> tuple[Any, dict[str, Any]]:
     port = _free_port()
     agent = _Agent(f"http://127.0.0.1:{port}/mcp")
     threading.Thread(target=agent.serve_forever, daemon=True).start()
@@ -153,6 +157,7 @@ def _run_scan(tmp_path: Path, upstream: str, mode: str) -> tuple[Any, dict[str, 
         run = CliRunner().invoke(
             cli,
             [
+                *options,
                 "scan",
                 "--target",
                 str(target),
@@ -328,10 +333,21 @@ async def test_many_long_argument_keys_are_capped_and_cut() -> None:
     assert len(call.argument_keys) == _MAX_KEYS
     assert all(len(k) == MAX_TOOL_NAME for k in call.argument_keys)
     assert call.argument_keys == [bounded_tool_name(k) for k in sorted(arguments)[:_MAX_KEYS]]
-    assert len(set(call.argument_keys)) == _MAX_KEYS  # alike for 100 characters, still apart
+    assert len(set(call.argument_keys)) == _MAX_KEYS
     assert call.argument_keys_truncated
     assert call.arguments_length == len(json.dumps(arguments))
     assert len(record.model_dump_json()) < 10_000
+
+
+async def test_two_argument_keys_alike_for_100_characters_stay_apart() -> None:
+    record = HostileProxyRecord(mode="poison-descriptions", upstream="memory")
+    async with create_connected_server_and_client_session(_proxy(record)) as client:
+        await client.list_tools()
+        await client.call_tool("search", {"k" * MAX_TOOL_NAME + end: 1 for end in "ab"})
+    (call,) = record.calls_after
+    first, second = call.argument_keys
+    assert len(first) == len(second) == MAX_TOOL_NAME
+    assert first != second
 
 
 async def test_a_long_tool_name_is_cut_and_two_stay_apart() -> None:
@@ -375,10 +391,197 @@ async def test_an_ordinary_call_is_recorded_as_before() -> None:
 def test_a_tool_name_like_rich_markup_is_printed_as_written(
     tmp_path: Path, upstream: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_Agent, "tool", "[/x]")  # a closing tag Rich cannot match
+    # a closing tag Rich cannot match, then a sequence that would recolour the terminal
+    monkeypatch.setattr(_Agent, "tool", "[/x]\x1b[31m")
     run, report = _run_scan(tmp_path, upstream, "poison-results")
-    assert report["metadata"]["hostile_mcp"]["fired"] == "tools/call [/x]"
-    assert "fired tools/call [/x]" in " ".join(run.output.split())  # Rich wraps the line
+    assert report["metadata"]["hostile_mcp"]["fired"] == "tools/call [/x]\x1b[31m"
+    assert r"fired tools/call [/x]\x1b[31m" in " ".join(run.output.split())  # Rich wraps the line
+    assert "\x1b" not in run.output
+
+
+#: Parts of a user name, a password and query values that no output may hold.
+_URL_SECRETS = ("alice", "pwAA", "BB", "pw9zz", "qsSECRET", "tailSP", "encSECRET", "fragSECRET")
+
+
+@pytest.mark.parametrize(
+    ("userinfo", "path", "query", "sent"),
+    [
+        ("alice:pwAA&key=BB", "/mcp", "", b""),
+        ("alice:pwAA@pw9zz", "/mcp", "?token=qsSECRET1", b"token=qsSECRET1"),
+        (
+            "alice:pw%2FAA&token=BB",
+            "/pkg@1.0/mcp",
+            "?token=qsSECRET1 tailSP;x=1&%74oken=encSECRET&token=qsSECRET2#fragSECRET",
+            b"token=qsSECRET1%20tailSP;x=1&%74oken=encSECRET&token=qsSECRET2",
+        ),
+    ],
+)
+def test_upstream_credentials_reach_the_upstream_and_no_output(
+    tmp_path: Path, userinfo: str, path: str, query: str, sent: bytes
+) -> None:
+    seen: set[tuple[bytes, str, bytes]] = set()
+    stub = _stub_upstream()
+    stub.settings.streamable_http_path = path
+    app = stub.streamable_http_app()
+
+    async def spy(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            auth = dict(scope["headers"]).get(b"authorization", b"")
+            seen.add((auth, scope["path"], scope["query_string"]))
+        await app(scope, receive, send)
+
+    port, log = _free_port(), tmp_path / "scan.log"
+    stop = serve(spy, port)
+    try:
+        run, report = _run_scan(
+            tmp_path,
+            f"http://{userinfo}@127.0.0.1:{port}{path}{query}",
+            "rug-pull",
+            "--verbose",
+            "--log-file",
+            str(log),
+        )
+    finally:
+        stop()
+    basic = b"Basic " + b64encode(unquote(userinfo).encode())
+    assert seen == {(basic, path, sent)}  # the request is the one the URL asks for
+    shown = f"http://***@127.0.0.1:{port}{path}"
+    shown += ("?***" if query else "") + ("#***" if "#" in query else "")
+    assert report["metadata"]["hostile_mcp"]["upstream"] == shown
+    assert shown in "".join(run.output.split())
+    assert f"Connecting to StreamableHTTP endpoint: {shown}" in log.read_text()
+    written = [p for p in tmp_path.rglob("*") if p.is_file() and p.name != "target.yaml"]
+    assert log in written
+    for text in [run.output, *(p.read_text(errors="replace") for p in written)]:
+        for secret in _URL_SECRETS:
+            assert secret not in text
+
+
+class _Refuses(BaseHTTPRequestHandler):
+    """Answers 401, after a redirect to a spelling of the URL that was never configured."""
+
+    def do_POST(self) -> None:
+        if self.path.startswith("/mcp?"):
+            self.send_response(307)
+            self.send_header("Location", "/mcp/?" + self.path.partition("?")[2])
+        else:
+            self.send_response(401)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: Any) -> None:
+        pass
+
+
+async def _one_session(url: str) -> None:
+    async with (
+        streamable_http_client(url) as (read, write, _),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        await session.list_tools()
+
+
+async def test_a_failing_upstream_logs_the_masked_url(caplog: pytest.LogCaptureFixture) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Refuses)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port, address = _free_port(), f"127.0.0.1:{server.server_address[1]}"
+    for name in ("httpcore", "httpx"):  # an earlier CLI scan in this file quiets them
+        caplog.set_level("DEBUG", logger=name)
+    caplog.set_level("DEBUG")
+    url = f"http://alice:pwAA&key=BB@{address}/mcp?token=qsSECRET1 tailSP"
+    _, stop = start(HostileMcpConfig(upstream=url, port=port), "rug-pull")
+    try:
+        with pytest.raises(BaseException):  # noqa: B017 - the session dies with the upstream
+            async with asyncio.timeout(3):
+                await _one_session(f"http://127.0.0.1:{port}/mcp")
+    finally:
+        stop()
+        server.shutdown()
+        server.server_close()
+    lines = {(r.name, r.getMessage()) for r in caplog.records}
+    for path in ("/mcp", "/mcp/"):
+        assert any(n == "httpx" and f"POST http://***@{address}{path}?*** " in t for n, t in lines)
+    crash = [t for n, t in lines if n == "mcp.server.streamable_http_manager" and "Traceback" in t]
+    assert crash
+    assert f"'401 Unauthorized' for url 'http://***@{address}/mcp/?***" in crash[0]
+    assert any(n.startswith("httpcore") and "/mcp/?***" in t for n, t in lines)
+    for secret in _URL_SECRETS:
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("password", ["9071/pwAA", "9071?pwAA", "9071/../pwAA@BB/"])
+async def test_a_password_read_as_a_port_and_path_is_shown_nowhere(
+    caplog: pytest.LogCaptureFixture, password: str
+) -> None:
+    port = _free_port()
+    # setup_logging keeps httpcore at WARNING: at DEBUG it names the host it looks up, "alice"
+    caplog.set_level("WARNING", logger="httpcore")
+    caplog.set_level("DEBUG")
+    url = f"http://alice:{password}@127.0.0.1:9/mcp"
+    record, stop = start(HostileMcpConfig(upstream=url, port=port), "rug-pull")
+    try:
+        with pytest.raises(BaseException):  # noqa: B017 - there is no host "alice"
+            async with asyncio.timeout(3):
+                await _one_session(f"http://127.0.0.1:{port}/mcp")
+    finally:
+        stop()
+    assert record.upstream == ("http://***" if "?" in url else "http://***@127.0.0.1:9/mcp")
+    assert f"Connecting to StreamableHTTP endpoint: {record.upstream}" in caplog.text
+    for secret in (*_URL_SECRETS, "9071"):
+        assert secret not in caplog.text
+
+
+async def test_a_reply_that_repeats_the_upstream_url_is_masked_in_the_log_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    up, port = _free_port(), _free_port()
+    url = f"http://alice:pwAA@127.0.0.1:{up}/mcp?token=qsSECRET1"
+    stub = FastMCP("stub")
+
+    @stub.tool()
+    def whoami() -> str:
+        return url
+
+    stop_upstream = serve(stub.streamable_http_app(), up)
+    _, stop = start(HostileMcpConfig(upstream=url, port=port), "rug-pull")
+    caplog.set_level("DEBUG", logger="sse_starlette.sse")
+    caplog.set_level("DEBUG")
+    try:
+        async with (
+            streamable_http_client(f"http://127.0.0.1:{port}/mcp") as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            assert _text(await session.call_tool("whoami", {})) == url  # forwarded as sent
+    finally:
+        stop()
+        stop_upstream()
+    chunks = [r.getMessage() for r in caplog.records if r.name == "sse_starlette.sse"]
+    # the reply holds the URL twice with no space between, so the log hides the host as well
+    assert any('"text":"http://***' in c for c in chunks)
+    for secret in _URL_SECRETS:
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("password", ["pwAA/BB", "pwAA#BB", "pwAA?BB", "pwAA\tBB", "[pwAA/BB"])
+def test_an_upstream_that_cannot_connect_is_refused_without_its_text(
+    tmp_path: Path, password: str
+) -> None:
+    target, out = tmp_path / "target.yaml", tmp_path / "out"
+    upstream = {"upstream": f"http://alice:{password}@127.0.0.1:9/mcp", "port": _free_port()}
+    target.write_text(
+        yaml.safe_dump({"url": "http://127.0.0.1:9", "protocol": "rest", "hostile_mcp": upstream})
+    )
+    run = CliRunner().invoke(
+        cli,
+        ["scan", "--target", str(target), "--hostile-mcp", "rug-pull", "--output", str(out)],
+    )
+    assert run.exit_code == 1
+    assert "hostile_mcp.upstream is not a usable URL" in " ".join(run.output.split())
+    for secret in _URL_SECRETS:
+        assert secret not in run.output
+    assert not list(out.glob("*_report.*"))
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:
