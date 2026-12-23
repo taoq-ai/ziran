@@ -1,6 +1,6 @@
 # Plan
 
-`JudgeCalls` in `ziran/domain/entities/detection.py` holds the counts and writes the warning. `LLMJudgeDetector.detect` is the one place that all judge calls pass, so it counts there. A time limit reaches it as a cancel. `DetectorPipeline.judge` notes the vectors that got no verdict.
+`JudgeCalls` in `ziran/domain/entities/detection.py` holds the counts and writes the warning. `LLMJudgeDetector.detect` is the one place that all judge calls pass, so it counts there. A time limit reaches it as a cancel. `DetectorPipeline` knows whether an answer was used, so it counts the verdicts and notes the vectors that got none. `TrialRunner` counts a reused result.
 
 The usage ledger owns the counter. It already exists once per run, is saved in the checkpoint and reaches the result builder. Its token entries cannot hold the failures, because they are written on success only.
 
@@ -13,4 +13,4 @@ The usage ledger owns the counter. It already exists once per run, is saved in t
 - A dead judge exits 2. `analyze-traces` and `watch-registry` use 2 for a run that could not finish. `ziran ci` keeps 1, its only code for a failed gate. A caller that treats 2 only as a usage error would overturn this.
 - It exits 2 also when other detectors have findings, because `ziran scan` exits 0 with findings and the judge outage would stay unseen.
 - An LLM client that cannot be created stops the scan, as `--attacker-model` and the ensemble do. Users who set `ZIRAN_LLM_PROVIDER` everywhere and scan without the `llm` extra on purpose would overturn this.
-- `OPENAI_BASE_URL` with a host outside `openai.com` has no default model. A gateway that serves `gpt-6-luna` now needs `--llm-model gpt-6-luna`.
+- A base URL keeps the default model, because a company gateway can serve it. A server that does not know the model fails every call, and the count shows that.

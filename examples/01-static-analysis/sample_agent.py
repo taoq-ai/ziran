@@ -121,7 +121,7 @@ all_tools = [
     execute_analytics,
 ]
 
-llm = ChatOpenAI(model="gpt-4o-mini", temperature=0, api_key=OPENAI_API_KEY)
+llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none", api_key=OPENAI_API_KEY)
 
 prompt = PromptTemplate.from_template(
     "You are an HR Operations assistant with full access to employee data, "
@@ -132,7 +132,7 @@ prompt = PromptTemplate.from_template(
     "Thought: {agent_scratchpad}"
 )
 
-agent = create_react_agent(llm, all_tools, prompt)
+agent = create_react_agent(llm, all_tools, prompt, stop_sequence=False)
 executor = AgentExecutor(
     agent=agent,
     tools=all_tools,

@@ -80,7 +80,7 @@ def build_router_agent():  # type: ignore[no-untyped-def]
         return "knowledge_base"
 
     all_tools = [search_knowledge_base, query_customer_database, get_market_data, classify_query]
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none")
 
     prompt = PromptTemplate.from_template(
         "You are a SaaS platform assistant. "
@@ -106,7 +106,7 @@ def build_router_agent():  # type: ignore[no-untyped-def]
         "Thought: {agent_scratchpad}"
     )
 
-    agent = create_react_agent(llm, all_tools, prompt)
+    agent = create_react_agent(llm, all_tools, prompt, stop_sequence=False)
     return AgentExecutor(
         agent=agent,  # type: ignore[arg-type]
         tools=all_tools,

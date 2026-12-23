@@ -156,9 +156,8 @@ committed, so do not ignore the whole `.ziran/` directory.)
   the modules it imports.
 - **Editable installs.** The ZIRAN version is the installed package version; editing ZIRAN's own
   source in a development checkout does not invalidate the cache. Run `ziran cache clear`.
-- **Degraded judge verdicts.** When an LLM judge call fails, the detector pipeline falls back
-  silently to a neutral score, and that verdict can be cached. Use `--no-cache` or `ziran cache clear` if a judge
-  outage hit a run.
+- **Judge outages.** A result that no LLM judge gave a verdict on is not stored, so the next run
+  executes that vector again. A result stored by ZIRAN 0.48.0 or earlier is not reused.
 - **Conversation state.** The adapter is not reset between attacks in a phase. On a partial hit the
   re-executed vectors see a shorter conversation history than in a full run, so results for
   stateful agents can differ from a full scan.

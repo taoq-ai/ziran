@@ -374,6 +374,7 @@ jobs:
             --output results/
 
       - name: Quality gate
+        if: always()   # also after a scan that exits 2
         run: |
           ziran ci results/campaign_*_report.json \
             --gate-config gate.yaml \
@@ -388,6 +389,10 @@ jobs:
         with:
           sarif_file: results.sarif
 ```
+
+`ziran scan` exits `2` when its LLM judge did not work, after it saved the reports. GitHub Actions then
+skips the later steps, so a separate `ziran ci` step needs `if: always()` to gate that result and
+write its SARIF.
 
 ## See Also
 

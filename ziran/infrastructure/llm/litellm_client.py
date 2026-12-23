@@ -16,6 +16,8 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.entities.target import GPT_6_MODELS
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -60,7 +62,7 @@ def _apply_gpt_6_params(litellm: Any, call_kwargs: dict[str, Any]) -> None:
     the API refuse a temperature other than 1, which LiteLLM would then drop.
     """
     model = call_kwargs["model"]
-    if model.removeprefix("openai/") not in ("gpt-6-luna", "gpt-6.1-terra"):
+    if model.removeprefix("openai/") not in GPT_6_MODELS:
         return
     call_kwargs.setdefault("reasoning_effort", "none")
     try:

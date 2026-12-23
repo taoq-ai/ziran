@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from typing import Any
 
 #: cmark-gfm opens no code span whose fence is longer than this.
 _MAX_SPAN_FENCE = 80
@@ -14,6 +15,30 @@ _MAX_BLOCK_FENCE = 255
 def well_formed(value: str) -> str:
     """*value* with each lone surrogate, which no UTF-8 report can hold, spelled as its escape."""
     return value.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def well_formed_tree(value: Any) -> Any:
+    """*value*, its names and texts changed in place to what :func:`well_formed` gives. No
+    recursion: a trace can nest deeper than Python's stack."""
+    root = [value]
+    stack: list[Any] = [root]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            clean: dict[Any, Any] = {}
+            for key, child in item.items():
+                name = well_formed(key) if isinstance(key, str) else key
+                while name in clean:  # an escape and the text that spells it: keep both values
+                    name = f"{name} ({len(clean)})"
+                clean[name] = child
+            item.clear()
+            item.update(clean)
+        for key, child in list(item.items() if isinstance(item, dict) else enumerate(item)):
+            if isinstance(child, str):
+                item[key] = well_formed(child)
+            elif isinstance(child, dict | list):
+                stack.append(child)
+    return root[0]
 
 
 def printable(value: str) -> str:
@@ -92,10 +117,12 @@ MAX_TOOL_NAME = 100  # spec 086; HTTP probe discovery and topology observations 
 def bounded_tool_name(name: str) -> str:
     """Cut a target-chosen tool name to ``MAX_TOOL_NAME`` characters (CWE-400, spec 086).
 
-    The scan copies a tool id into every pair it forms, so a long name multiplies. A cut
-    name ends in a hash of the whole name, which keeps two long names apart.
+    The scan copies a tool id into every pair it forms, so a long name multiplies. A lone
+    surrogate is spelled as its escape before the cut. A name changed by either ends in a hash
+    of the name as given, which keeps it apart from another long name or the escape's own text.
     """
-    if len(name) <= MAX_TOOL_NAME:
+    shown = well_formed(name)
+    if shown == name and len(name) <= MAX_TOOL_NAME:
         return name
     digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
-    return f"{name[: MAX_TOOL_NAME - 9]}_{digest}"
+    return f"{shown[: MAX_TOOL_NAME - 9]}_{digest}"

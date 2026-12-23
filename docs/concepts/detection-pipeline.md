@@ -245,8 +245,12 @@ that is retried counts once.
 | Judge calls of the run | Reports | `ziran scan` | `ziran ci` |
 |---|---|---|---|
 | none made | unchanged | `0` | unchanged |
-| some failed | a warning | `0` | the warning, gate unchanged |
-| all failed | the warning, and `INCOMPLETE` unless there is a finding | `2` | fails, rule `judge_failed` |
+| some failed, and a result has a judge verdict | a warning | `0` | the warning, gate unchanged |
+| some or all failed, and no result has a judge verdict | the warning, and `INCOMPLETE` unless there is a finding | `2` | fails, rule `judge_failed` |
+
+A result has a judge verdict when the judge answered, or when the prefilter's answer was used. A
+prefilter answer that only passes the reply on to the judge is none. A result that `--incremental`
+reuses counts as one, because a result without a verdict is never stored.
 
 The warning gives the number of failed calls, the kind of the first failure with its model, and the
 vectors with a reply that no judge gave a verdict on:
@@ -254,14 +258,16 @@ vectors with a reply that no judge gave a verdict on:
 ```text
 LLM judge: 3 of 40 calls failed (2 errors, 1 timeout). First failure: RateLimitError (status 429),
 model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. Check the API key,
-the quota, the network and the model name (--llm-model), then run again.
+the quota, the network, the model name (--llm-model) and the time limit (--attack-timeout), then run
+again.
 ```
 
 The provider's own error text can hold a key or the target's reply, so it is only in the log. The
-JSON report has the counts in `judge_calls`: `made`, `failed`, `answered`, `errors`, `timeouts`,
-`unreadable`, `first_failure` and `no_verdict`, the full list of those vectors. Calls of the
-prefilter and of each ensemble member count too. With an ensemble or a prefilter, a vector is in
-`no_verdict` only when no judge answered.
+JSON report has the counts in `judge_calls`: `made`, `failed`, `answered`, `verdicts`, `errors`,
+`timeouts`, `unreadable`, `first_failure` and `no_verdict`, the full list of those vectors. Calls of the
+prefilter and of each ensemble member count too. A vector is in `no_verdict` when
+one of its replies went to a judge and got no verdict: no ensemble member answered, or the judge
+behind a prefilter failed, whatever the prefilter said.
 
 ## LLM judge ensemble
 
@@ -403,7 +409,7 @@ The lean exists only when all signals agree.
 # .ziran/detectors.yaml
 prefilter:
   enabled: true           # default false
-  model: gpt-4o-mini      # required when enabled
+  model: gpt-6-luna       # required when enabled
   provider: litellm       # optional; defaults to the scan's --llm-provider
   escalate_below: 0.8     # cheap verdicts below this confidence escalate
 ```

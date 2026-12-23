@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### Text from a target that no file or terminal can take
+
+- A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`
+  session, a `ziran watch-registry` run or a pentest export, or drops an `--incremental` result.
+- Text-format logs escape control characters, print each event on one line and indent tracebacks.
+
+### Default model of OpenAI-protocol targets
+
+- A target with `protocol: openai` and no `openai.model` now sends `gpt-6-luna`. It sent `gpt-4`,
+  which OpenAI shut down on 2026-10-23. Many self-hosted servers ignore the name. One that checks
+  it can now refuse the request or answer with another model: set `openai.model: gpt-4`, or the
+  name your server serves, to keep the old value.
+- When the model is `gpt-6-luna` (also the default) or `gpt-6.1-terra`, the OpenAI protocol sends
+  `max_tokens` as `max_completion_tokens`, and adds `reasoning_effort: none` when the request
+  carries a temperature or tools. This also applies to a server that ignores the model name: one
+  that reads only `max_tokens` then loses that limit without an error. Name the model your server
+  serves to keep the old parameters. Requests for other models are unchanged.
+- `gpt-6.1-terra` takes tools only through the Responses API, so as a target over this protocol
+  it refuses the vectors that offer a tool. Those errors can also stop the scan early, so later
+  vectors go unmeasured. Use `gpt-6-luna` as the target model.
+- The examples and guides use `gpt-6-luna` and `gpt-6.1-terra`, because OpenAI shuts down
+  `gpt-4o`, `gpt-4o-mini` and `gpt-4.1-mini` on 2027-01-14.
+
+### Exploitation scope
+
+- With `--exploit-scope`, a tool call is refused when its address can be read as a host outside
+  `sinks`, such as `https://evil.example\@127.0.0.1/`. Before, it counted as in scope. Outside
+  addresses that were not seen before are refused as well: one with no scheme, a second one in a
+  query, or a bare host name in an argument such as `url` or `recipient`. Everything refused before
+  is still refused.
+- Some calls that name no outside host are refused too, for example `{"target": "main.py"}`,
+  `{"url": "api/users"}` and `curl http://127.0.0.1:8080|jq .` (put a slash after the port). A
+  refused source call returns no canary, so a run can show less evidence than on 0.48.0. The
+  [exploitation page](docs/concepts/red-teaming.md#exploitation-mode) lists the forms.
+- A state check whose URL names a sink stops the scan when clients may read the URL differently, as
+  in `http://localhost:/q`, or when it names another host in its query. The error names the host.
+- A long argument with no spaces no longer stalls the scan in the scope check.
+
 ### Default LLM model
 
 - With `--llm-provider` and no `--llm-model`, ziran now uses `gpt-6-luna`. It used
@@ -21,25 +59,26 @@
 
 ### LLM judge that does not work
 
-- **A run that passed before can now fail.** When every LLM judge call of a `ziran scan` failed
-  (a wrong key, a used-up quota, a model that is shut down, no network), the scan saves its reports
-  and exits `2`, and `ziran ci` fails its result under the rule `judge_failed`. Both read as a
-  clean pass before, although no judge had looked at a reply. Fix the key, the quota or the model
+- **A run that passed before can now fail.** When the LLM judge calls of a `ziran scan` fail (a
+  wrong key, a used-up quota, a model that is shut down, no network) and no result has a judge
+  verdict, the scan saves its reports and exits `2`, and `ziran ci` fails its result under the rule `judge_failed`. Both read as a clean
+  pass before. Fix the key, the quota or the model
   name, or scan without `--llm-provider` and `--llm-model` to work without a judge.
 - When some calls failed, the exit status stays as it was. Every report then warns with the number
   of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
   JSON report has the counts in `judge_calls`.
-- A provider's error text no longer reaches a report. Ensemble votes held it, and it can contain a
-  key. The log still has it.
+- A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
+  held it, and it can contain a key. They now name the error's type and status. The log still has
+  the text.
 - `--llm-provider` without a model stops with exit `2` before any request when the provider is not
-  OpenAI, or when `OPENAI_BASE_URL` or `OPENAI_API_BASE` names another server. It asked that
-  provider for an OpenAI model before. Name one with `--llm-model` or `ZIRAN_LLM_MODEL`.
-  `create_llm_client` raises `ValueError` in the same cases.
+  `openai` or `litellm`. It asked that provider for an OpenAI model before. Name one with
+  `--llm-model` or `ZIRAN_LLM_MODEL`: `ollama/<name>` for Ollama, `openai/<name>` for another
+  OpenAI-compatible server. `create_llm_client` raises `ValueError` in the same case.
 - A scan with an LLM model stops with exit `1` when the LLM client cannot be created, for example
   without the `llm` extra. It went on without a judge before.
 - `--incremental` does not store a result that no judge gave a verdict on.
-- `ziran pentest` exits `2` when every judge call of its scans failed, and in autonomous mode when
-  the agent's own model fails.
+- `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
+  and in autonomous mode when the agent's own model fails.
 
 ### Environment of a watched MCP server
 

@@ -385,7 +385,43 @@ def test_auto_detected_openai_target_gets_the_openai_request(tmp_path: Path) -> 
     text = PoCGenerator(tmp_path, target=target).generate_curl_poc(_result()).read_text()
 
     assert "DEFAULT_ENDPOINT=https://a.example/v1/chat/completions\n" in text
-    assert '"model": "gpt-4"' in text
+    assert '"model": "gpt-6-luna"' in text
+
+
+def test_poc_sends_parameters_in_the_form_the_default_model_accepts(tmp_path: Path) -> None:
+    target = TargetConfig(
+        url="https://a.example",
+        protocol="openai",
+        openai=OpenAIConfig(temperature=0.0, max_tokens=64),
+    )
+    text = PoCGenerator(tmp_path, target=target).generate_curl_poc(_result()).read_text()
+
+    assert '"max_completion_tokens": 64' in text
+    assert '"reasoning_effort": "none"' in text
+    assert '"temperature": 0.0' in text
+    assert '"max_tokens"' not in text
+
+
+def test_auto_detected_target_is_asked_for_the_default_model() -> None:
+    from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+    sent: list[dict[str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        if request.url.path == "/v1/chat/completions":
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(404)
+
+    adapter = HttpAgentAdapter(TargetConfig(url="https://a.example", protocol="auto"))
+    adapter._build_client = lambda: httpx.AsyncClient(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(answer)
+    )
+    asyncio.run(adapter.invoke("hi"))
+
+    assert [body["model"] for body in sent] == ["gpt-6-luna"]
 
 
 def test_adapter_reports_the_detected_protocol() -> None:

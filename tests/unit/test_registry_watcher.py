@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import ValidationError
@@ -16,6 +16,10 @@ from ziran.domain.entities.registry import (
     ToolDescriptor,
 )
 from ziran.domain.ports.snapshot_store import SnapshotStore
+from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ──────────────────────────────────────────────────────────────────────
 # Helpers
@@ -217,6 +221,24 @@ class TestWatchService:
         # No drift findings on first run (no baseline to compare)
         drift_findings = [f for f in findings if f.drift_type != "typosquat"]
         assert len(drift_findings) == 0
+
+    @pytest.mark.asyncio
+    async def test_a_lone_surrogate_does_not_end_the_run(self, tmp_path: Path) -> None:
+        store = JsonFileStore(tmp_path)
+        servers = [ServerEntry(name=n, url="http://localhost:8080") for n in ("bad", "good")]
+        config = RegistryConfig(servers=servers)
+        for text in ("one", "two"):
+            tools = [
+                {"name": "t\ud800", "description": text + "\ud800", "inputSchema": {"\ud800": 1}}
+            ]
+            fetcher = StaticFetcher({"bad": {"tools": tools}, "good": {"tools": [{"name": "t"}]}})
+            findings, unreachable = await watch(config, store, fetcher)
+            assert unreachable == []
+        assert store.load("good") is not None
+        (drift,) = findings
+        assert (drift.drift_type, drift.tool_name) == ("description_changed", r"t\ud800")
+        assert drift.current_value == r"two\ud800"
+        assert drift.fingerprint()  # hashed as UTF-8 for an alert
 
     @pytest.mark.asyncio
     async def test_drift_detected_on_change(self) -> None:
