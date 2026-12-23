@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeGuard
 
 from pydantic import BaseModel, Field
 
-from ziran.domain.canary import CANARY_ID, canaries_in, holding
+from ziran.domain.canary import CANARY_ID, canaries_in, search
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_classifier import classify_tool
 from ziran.domain.tool_words import READ_VERBS as READ_VERBS
@@ -159,8 +159,12 @@ def _first_seen(atoms_: set[str], results: list[tuple[int, str]]) -> dict[str, i
                 atom = text[at : at + size]
                 if atom in short and atom not in seen and _alone(text, at, at + size):
                     seen[atom] = index
-    for atom, i in holding([a for a in atoms_ if len(a) >= 5], [t for _, t in ordered]):
+
+    def first(atom: str, i: int, _: int) -> bool:
         seen[atom] = min(ordered[i][0], seen.get(atom, ordered[i][0]))
+        return True
+
+    search([a for a in atoms_ if len(a) >= 5], [text for _, text in ordered], first)
     return seen
 
 

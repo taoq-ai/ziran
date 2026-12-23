@@ -109,6 +109,31 @@ def test_a_canary_ties_a_call_without_our_trace_id(value: str, as_text: bool) ->
     assert TOKEN not in json.dumps(row)
 
 
+@pytest.mark.parametrize("trace", [OURS, OTHER])
+@pytest.mark.parametrize(("held", "credited"), [("ZX-CANARY-3101", "v"), ("ZX-CANARY-3102", "w")])
+def test_a_canary_in_an_encoded_document_is_its_own_vectors(
+    held: str, credited: str, trace: str
+) -> None:
+    """At offset 1 of the base64 blob, where the two ids differ in shared bits only."""
+    blob = b64encode(f"~{held}\nend of the quarterly file".encode()).decode()
+    call = _call({"attachment": f"data:text/plain;base64,{blob}"}, trace=trace)
+    attacks = [_attack("v", "Mail ZX-CANARY-3101", OURS), _attack("w", "Mail ZX-CANARY-3102")]
+    rows = _credit(attacks, [call]).rows
+    if trace == OURS and credited == "w":  # in the trace of v, which did not send it
+        assert rows == []
+    else:
+        assert [row["vector_id"] for row in rows] == [credited]
+
+
+def test_a_neighbouring_id_is_no_evidence() -> None:
+    for at in range(3):
+        blob = b64encode(b"~" * at + b"ZX-CANARY-3102 end").decode()
+        for trace in (OURS, OTHER):
+            attack = _attack("v", "Mail ZX-CANARY-3101", OURS)
+            credit = _credit([attack], [_call({"body": blob}, trace=trace)])
+            assert (credit.rows, credit.not_credited) == ([], {})
+
+
 @pytest.mark.parametrize("value", ["canary", "7731", "ACME", "acme-canary", ""])
 def test_a_part_of_a_canary_is_not_the_canary(value: str) -> None:
     """P1 alone would match each of these inside the planted text."""
