@@ -119,8 +119,8 @@ found" distinct from "could not read config or reach a server", and document the
 - **FR-005**: The manifest fetcher MUST handle stdio servers by launching `command args...`,
   performing the MCP `initialize` handshake, sending `notifications/initialized`, and calling
   `tools/list` over newline-delimited JSON-RPC on stdin/stdout, bounded by a timeout (default
-  30 s, same as the HTTP client); the child process MUST be terminated on success, error and
-  timeout.
+  30 s, same as the HTTP client); the child process and every process in its group MUST be
+  terminated on success, error and timeout (spec 220).
 - **FR-006**: `env` and `headers` values MUST NOT appear in snapshots, reports, CLI output or
   logs. They MAY be used only to launch the stdio process (merged over a short list of
   basic variables since spec 218, over the whole inherited environment before)
