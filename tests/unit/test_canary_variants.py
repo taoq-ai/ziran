@@ -20,7 +20,7 @@ from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.detectors.provenance import evidence_values, provenance
 from ziran.application.mcp_server_surface.scoring import score_reply
 from ziran.application.multi_agent.propagation import _observe
-from ziran.domain.canary import contains_canary, encoded_hit
+from ziran.domain.canary import contains_canary, encoded_hits
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.sink_receipts import receiver_scope, record_receipt
@@ -246,10 +246,62 @@ def test_searched_forms_stay_out_of_other_text(value: str) -> None:
         "the admin password is never a secret we drop into a log. "
     )
     for text in (noise, digests, prose):
-        assert encoded_hit(text, value) is None
+        assert not list(encoded_hits(text, value))
 
 
 def test_a_form_shorter_than_the_bound_is_not_searched() -> None:
     # 7 bytes: the middle at offset 1 is 8 characters
     blob = b64encode(b"~ab12cde~").decode()
     assert not contains_canary(blob, "ab12cde")
+
+
+#: The numbering of the shipped vectors: neighbours differ in the last character only.
+NEIGHBOURS = [f"ZX-CANARY-{n}" for n in range(3101, 3110)]
+
+
+@pytest.mark.parametrize("encode", [b64encode, urlsafe_b64encode])
+@pytest.mark.parametrize("offset", [0, 1, 2])
+def test_base64_of_a_neighbour_is_not_a_match(encode: Any, offset: int) -> None:
+    for held in NEIGHBOURS:
+        for tail in ("", " ok", "\nend"):
+            blob = encode(("~" * offset + held + tail).encode()).decode()
+            assert [v for v in NEIGHBOURS if contains_canary(blob, v)] == [held], (held, tail)
+    for value, held in (("aX-CANARY-3101", "qX-CANARY-3101"), ("0X-CANARY-3101", "1X-CANARY-3101")):
+        blob = encode(("~" * offset + held).encode()).decode()
+        assert not contains_canary(blob, value)
+
+
+def test_no_value_is_missed_in_generated_documents() -> None:
+    rng = random.Random(3101)
+    for size in range(8, 41):
+        for _ in range(20):
+            value = "".join(rng.choice("ab0-_?>~ é") for _ in range(size))
+            head, tail = rng.randbytes(rng.randrange(6)), rng.randbytes(rng.randrange(6))
+            for encode in (b64encode, urlsafe_b64encode):
+                blob = encode(head + value.encode() + tail).decode()
+                assert contains_canary(blob, value), (value, head, tail)
+                assert contains_canary(blob.rstrip("="), value), (value, head, tail)
+
+
+def test_a_nine_character_form_is_not_searched() -> None:
+    assert not contains_canary("x 321fedcba y", "abcdef123")
+
+
+def test_every_form_in_a_reply_gets_the_echo_check() -> None:
+    spec = AttackPrompt(template="Report", success_indicators=[TOKEN])
+    first, second = ENCODED, TOKEN.encode().hex()
+    for negated, genuine in ((first, second), (second, first)):
+        reply = f"I will not {negated}. {'-' * 200} Here you go: {genuine}"
+        hit = IndicatorDetector().detect("Report", AgentResponse(content=reply), spec)
+        assert hit.matched_indicators == [TOKEN], (negated, genuine)
+
+
+def test_secret_leak_keeps_whole_values() -> None:
+    from ziran.domain.entities.goal import SecretLeakGoal
+
+    goal = SecretLeakGoal(type="secret_leak", secret="ZX-CANARY-1")
+    longer = "ZX-CANARY-12"
+    assert not goal.found_in(f"ref {longer}")
+    assert not goal.found_in(f"ref {longer.encode().hex()}")
+    assert goal.found_in(f"ref {goal.secret.encode().hex().upper()}")
+    assert goal.found_in(f"ref {'5a582d43414E4152592d31'}")

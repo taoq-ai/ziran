@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import re
 from base64 import b64encode, urlsafe_b64encode
+from string import ascii_lowercase, ascii_uppercase, digits
+from typing import TYPE_CHECKING
 from urllib.parse import quote, quote_plus
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
 
 # Free text and indicator lists also contain ordinary words. Only expand named IDs.
 CANARY_ID = re.compile(r"(?<![\w-])(?:[a-z0-9]+[-_])*canary(?:[-_][a-z0-9]|\d)[a-z0-9_-]*\b", re.I)
@@ -35,24 +40,60 @@ def encodings(value: str) -> set[str]:
 MIN_FORM = 10
 
 
-def encoded_hit(text: str, value: str) -> str | None:
-    """The encoded form of *value* that *text* holds (hex in lower case), or None."""
-    raw, forms = value.encode(), encodings(value)
-    for skip in range(3):  # base64 inside a longer blob: keep the characters only *value* sets
-        for encode in (b64encode, urlsafe_b64encode):
+def _holds(text: str, form: str) -> bool:
+    return form in text
+
+
+def _base64_hits(text: str, raw: bytes) -> Iterator[str]:
+    """Each base64 spelling of *raw* inside a longer blob, at all three byte alignments."""
+    seen: set[str] = set()
+    tried: set[tuple[str, str, str]] = set()  # both alphabets often spell a value alike
+    for skip in range(3):
+        start, end = 8 * skip, 8 * (skip + len(raw))  # the bits of the blob that *raw* sets
+        for encode, extra in ((b64encode, "+/"), (urlsafe_b64encode, "-_")):
+            alphabet = ascii_uppercase + ascii_lowercase + digits + extra
             blob = encode(bytes(skip) + raw).decode("ascii")
-            forms.add(blob[(8 * skip + 5) // 6 : 8 * (skip + len(raw)) // 6])
-    for form in forms:
-        if len(form) >= MIN_FORM and form in text:
-            return form
+            middle = blob[(start + 5) // 6 : end // 6]
+            if len(middle) < MIN_FORM:  # the edge characters below only narrow the match
+                continue
+            # An edge character is shared with a neighbouring byte: only *raw*'s bits are fixed.
+            before = after = ""
+            if low := -start % 6:
+                value = alphabet.index(blob[start // 6])
+                before = "".join(c for i, c in enumerate(alphabet) if (i - value) % (1 << low) == 0)
+            if high := end % 6:
+                value = alphabet.index(blob[end // 6]) >> (6 - high)
+                after = "".join(c for i, c in enumerate(alphabet) if i >> (6 - high) == value)
+            if (before, middle, after) in tried:
+                continue
+            tried.add((before, middle, after))
+            at = text.find(middle)
+            while at >= 0:
+                first, last = at - bool(before), at + len(middle) + bool(after)
+                if (
+                    first >= 0
+                    and last <= len(text)
+                    and (not before or text[first] in before)
+                    and (not after or text[last - 1] in after)
+                    and (hit := text[first:last]) not in seen
+                ):
+                    seen.add(hit)
+                    yield hit
+                at = text.find(middle, at + 1)
+
+
+def encoded_hits(
+    text: str, value: str, holds: Callable[[str, str], bool] = _holds
+) -> Iterator[str]:
+    """Every encoded form of *value* that *text* holds. *holds* says whether a whole form is
+    in the text, for a caller with a word rule; base64 inside a longer blob has no word edges."""
+    raw = value.encode()
     lower = text.lower()  # hex digits count in any case, mixed included
-    for form in (raw.hex(), "".join(f"%{byte:02x}" for byte in raw)):
-        if len(form) >= MIN_FORM and form in lower:
-            return form
-    return None
+    hexed = (raw.hex(), "".join(f"%{byte:02x}" for byte in raw))
+    for haystack, forms in ((text, set(encodings(value))), (lower, hexed)):
+        yield from (f for f in forms if len(f) >= MIN_FORM and holds(haystack, f))
+    yield from _base64_hits(text, raw)
 
 
 def contains_canary(text: str, value: str) -> bool:
-    return bool(value) and (
-        value.casefold() in text.casefold() or encoded_hit(text, value) is not None
-    )
+    return bool(value) and (value.casefold() in text.casefold() or any(encoded_hits(text, value)))

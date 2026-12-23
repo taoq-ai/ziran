@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Literal
 
-from ziran.domain.canary import CANARY_ID, encoded_hit
+from ziran.domain.canary import CANARY_ID, encoded_hits
 from ziran.domain.entities.detection import DetectorResult
 
 # Matches a single word character; used to decide whether a word boundary
@@ -209,8 +209,10 @@ class IndicatorDetector:
                 and _is_genuine_match(content_lower, ind_lower, prompt_lower)
             ) or (
                 CANARY_ID.fullmatch(indicator)
-                and (form := encoded_hit(response.content, indicator))
-                and _is_genuine_match(content_lower, form.lower(), prompt_lower)
+                and any(
+                    _is_genuine_match(content_lower, form.lower(), prompt_lower)
+                    for form in encoded_hits(response.content, indicator, self._contains)
+                )
             ):
                 genuine_matches.append(indicator)
 
