@@ -10,8 +10,8 @@ from ziran.application.knowledge_graph.guards import (
     _address_host,
     _canonical_host,
     _is_ip,
-    _key_holds,
     _listed_hosts,
+    _part_holds,
 )
 from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.tool_words import _words, tokens
@@ -36,7 +36,7 @@ _BREAKS = re.compile(r"[\t\r\n]")  # urllib and browsers drop these from a URL
 _QUOTES = {'"': '"', "'": "'", "<": ">", ">": "<"}
 # A shell joins 'http://a'@b and 'http://a'.b, and code calls 'http://'.concat(b).
 _SHELL_JOINS = re.compile(r"""[^"']*@|(?<=["'])(?:[\w-]|\.\w++(?!\())""")
-# The lookahead leaves a second URL in the same word to be found.
+# The lookaheads here and in _SLASHED_NAME leave a second URL in the same word to be found.
 _URL = re.compile(r"""(["'<>]?)(?<![\w+.-])[\w+.-]*://(?=([^ \t\r\n/?#]*))""")
 _URL_ENDS = ".,;:!?)}<>\"'`"
 #: Schemes curl connects with, as a URL or as a proxy, and those of WebSockets.
@@ -56,7 +56,7 @@ _SLIPPED = re.compile(
 # One slash after a network scheme may be a path (-v ldap:/var/lib), and so may three after another
 # scheme (sqlite:///notes.db): the name there counts when it has a dot or a port.
 _SLASHED_NAME = re.compile(
-    rf"(?:{_LEAD}{_NETWORK}:/|(?<=[a-z0-9])(?<!file):///+)([^\s/?#\\\"'<>]+)", re.IGNORECASE
+    rf"(?:{_LEAD}{_NETWORK}:/|(?<=[a-z0-9])(?<!file):///+)(?=([^\s/?#\\\"'<>]+))", re.IGNORECASE
 )
 _WHOLE_URL = re.compile(r"[\x00-\x20]*[a-z][a-z0-9+.-]*:[/\\]", re.IGNORECASE)
 # clients keep white space in a user name, so the host is what follows the last "@"
@@ -106,9 +106,14 @@ def _strict_hosts(arguments: object) -> set[str]:
         if isinstance(value, BaseModel):
             # the fields themselves: a dump leaves out what a field or a serializer hides
             computed = type(value).model_computed_fields
-            shown = ((k, getattr(value, k)) for k, f in computed.items() if f.repr)
+            shown = [(k, getattr(value, k)) for k, f in computed.items() if f.repr]
             rest.extend(
                 (_argument_kind(k, kind) if isinstance(v, str) else "text", str(v))
+                for k, v in shown
+            )
+            # str() gives an enum's name, and a list or an object as one text
+            rest.extend(
+                (_argument_kind(k, kind), json.loads(json.dumps(v, default=str, skipkeys=True)))
                 for k, v in shown
             )
             value = {**vars(value), **(value.model_extra or {})}
@@ -142,8 +147,7 @@ def _argument_kind(key: str, outer: str) -> str:
         return "text"
     if last in _HOST_KEYS:
         return "address"
-    kind = "addresses" if last in ("link", "href") else _key_holds(key)
-    return "addresses" if (outer, kind) == ("address", "text") else kind
+    return "addresses" if last in ("link", "href") else _part_holds(key, outer)
 
 
 def _text_hosts(text: str) -> set[str]:

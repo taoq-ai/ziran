@@ -10,7 +10,8 @@ import pytest
 from click.testing import CliRunner
 
 from tests.unit.test_trace_flow import EXFIL, READ, SEND, _make_session, service
-from ziran.application.knowledge_graph.guards import denied, guard_matches
+from ziran.application.knowledge_graph import guards
+from ziran.application.knowledge_graph.guards import call_hosts, denied, guard_matches
 from ziran.domain.entities.capability import (
     AgentCapability,
     CapabilityType,
@@ -146,6 +147,12 @@ OK = "https://ok.example/"
         pytest.param(
             {"url": OK, "x": "https://ok.example @evil.example/"}, id="user-info-with-space"
         ),
+        pytest.param({"uri": "https://ok.example\tx/"}, id="host-over-a-tab"),
+        pytest.param({"uri": "https://ok.example\r\nx:80/"}, id="host-over-a-line"),
+        pytest.param({"url": OK, "proxies": {"http": "evil.example:80"}}, id="proxies"),
+        pytest.param({"url": OK, "URLs": ["evil.example"]}, id="plural-acronym"),
+        pytest.param({"url": OK, "attendees": ["x@evil.example"]}, id="attendees"),
+        pytest.param({"url": OK, "dest_path": "u@evil.example:/x"}, id="remote-path"),
         pytest.param({"url": OK, "x": "https:evil.example"}, id="scheme-no-slash"),
         pytest.param({"url": OK, "x": "https:\t//evil.example"}, id="scheme-tab"),
         pytest.param({"url": OK, "cc": "x@evil.example,y@evil.example"}, id="mail-list"),
@@ -208,6 +215,11 @@ def test_an_allowlist_keeps_a_send_evidenced_unless_every_address_is_inside(
         {"url": OK, "model": "gpt.mini", "email_body": "See q3.pdf"},
         {"url": OK, "target": "v1.2", "endpoint": "/v1.2/items", "phone": "555.123.4567"},
         {"url": OK, "code": "// see a.b\nx = y"},
+        {"urls": f"{OK}\nhttps://ok.example\n\nhttps://ok.example\n"},
+        {"prompt": "https://ok.example\nthanks"},
+        {"url": OK, "proxies": True, "versions": {"http": "1.1"}},
+        {"url": OK, "dest_path": "out/report.v2.csv", "src_path": "C:/a.b/c"},
+        {"url": OK, "dest_path": "/mail/a@b.example/x", "text": "me@pc.example:~$ ls"},
         {"text": "Both (https://ok.example), [https://ok.example] and `https://ok.example/a`."},
         {"to": "Al <a@ok.example>, b@ok.example"},
         {"endpoint": "ok.example:443/x?y=a,b"},
@@ -323,10 +335,39 @@ def test_an_unread_address_does_not_prove_a_deny_with_an_exception() -> None:
     assert not denied(rule, "WebFetch", {**call, "x": "https://[x"})
 
 
+@pytest.mark.parametrize("port", [None, "target"])
+def test_a_call_is_read_once_for_any_number_of_rules(
+    monkeypatch: pytest.MonkeyPatch, port: str | None
+) -> None:
+    """Given a 100 KB call, 50 deny rules cause no more reads of it than one rule."""
+    read: list[dict[str, Any]] = []
+
+    def counted(arguments: dict[str, Any]) -> tuple[list[str], list[str]]:
+        read.append(arguments)
+        return call_hosts(arguments)
+
+    monkeypatch.setattr(guards, "call_hosts", counted)
+    call = {"to": "\u00fc.example " * 7_000, "target": OK}
+    session = _make_session("s", [READ, SEND], arguments=[{"path": "a"}, call])
+    reads = []
+    for count in (1, 50):
+        rules = [
+            Guard(kind="deny", tool="*", source="operator", scope=GuardScope(hosts=(h,)), port=port)
+            for h in (f"no{i}.example" for i in range(count))
+        ]
+        read.clear()
+        service(guards=tuple(rules))._analyze_session(session)
+        assert read.count(session.tool_calls[1].arguments) == 1
+        reads.append(len([arguments for arguments in read if arguments]))
+    assert reads[0] == reads[1]
+
+
 def test_a_deny_on_one_argument_reads_that_argument() -> None:
     rule = _deny("no.example", "operator", port="target")
     assert denied(rule, "WebFetch", {"target": "no.example", "url": OK})
     assert not denied(rule, "WebFetch", {"target": OK, "url": "https://no.example"})
+    rule = _deny("no.example", "operator", port="command")
+    assert denied(rule, "WebFetch", {"command": "curl https://no.example/", "url": OK})
 
 
 @pytest.mark.parametrize(
@@ -378,6 +419,7 @@ def test_an_operator_wildcard_still_crosses_dots() -> None:
         "%2e",
         ",a.b",
         "\n",
+        "://a\n",
         "1.",
         "0x",
     ],
@@ -391,6 +433,7 @@ def test_reading_a_long_hostile_value_is_fast(unit: str) -> None:
         {"x": text},
         {"x": f"https://a{text}"},
         {"to": text},
+        {"to": f"https://a{text}"},
         {text[:50_000]: ["a.b"] * 10_000},
         {f"{text[:50_000]} to": ["a.b"] * 10_000},
         {"command": f"curl {text}"},

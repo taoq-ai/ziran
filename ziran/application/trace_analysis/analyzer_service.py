@@ -23,6 +23,7 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.guards import (
     call_hosts,
     denied,
+    host_reader,
     owned_guards,
     sent_outside,
 )
@@ -329,13 +330,14 @@ class AnalyzerService:
         hosts: dict[tuple[str, str], list[str]] = {}
         records: dict[str, ToolRecord] = {}
         for i, call in enumerate(session.tool_calls):
-            if denied(own, call.tool_name, call.arguments):
+            read = host_reader(call.arguments)
+            if denied(own, call.tool_name, call.arguments, read):
                 segment += 1
                 continue
             position.append((segment, i, call.tool_name))
             keys.setdefault(call.tool_name, set()).update(call.arguments or {})
             text = call.raw_arguments  # arguments that are no object can name a URL too (spec 209)
-            named, others = call_hosts({"input": text} if text is not None else call.arguments)
+            named, others = call_hosts({"input": text}) if text is not None else read(None)
             hosts.setdefault((call.tool_name, "recorded_hosts"), []).extend(named)
             hosts.setdefault((call.tool_name, "other_hosts"), []).extend(others)
             if call.tool_name in graph.graph:

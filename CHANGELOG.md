@@ -16,6 +16,9 @@
 - A state check whose URL names a sink stops the scan when clients may read the URL differently, as
   in `http://localhost:/q`, or when it names another host in its query. The error names the host.
 - A long argument with no spaces no longer stalls the scan in the scope check.
+- The scope check also refuses an outside name in a second one-slash address of the same word
+  (`X=ldap:/x;ALL_PROXY=socks5:/evil.example:1080`), a bare host under `proxies`, `attendees` or
+  `URLs`, and one that a computed field returns in an enum, a list or an object.
 
 ### Default LLM model
 
@@ -64,6 +67,11 @@
   call is inside it. A second address, a URL that clients read differently, or a `curl` call
   with flags ziran does not know counts as outside, so some findings move from possible to
   evidenced. A URL in a prompt, a code comment or markup (`xmlns`, `$schema`) counts too.
+- In a trace, these also count as addresses: a bare host under `proxies`, `attendees` or `URLs`, a
+  file on another machine (`user@host:/path`), and a URL under a name such as `uri` whose host goes
+  on after a tab or a line break.
+- Trace analysis reads the hosts of each call once, whatever the number of host rules. A long call
+  took up to 50 times as long with 50 rules.
 - A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
   documents.
 
