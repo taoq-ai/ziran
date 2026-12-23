@@ -12,9 +12,13 @@ from typing import Any
 
 import pytest
 
-from ziran.application.agent_scanner import chain_planner, exploit_prior
+from ziran.application.agent_scanner import chain_planner, chain_scheduler, exploit_prior
 from ziran.application.agent_scanner.chain_planner import replan
-from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
+from ziran.application.agent_scanner.chain_scheduler import (
+    SchedulerRecord,
+    check_resume,
+    schedule,
+)
 from ziran.application.agent_scanner.chain_targeting import ChainSteering
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -327,6 +331,23 @@ class TestSchedule:
         record = schedule(_steering(A, B), scanner, stored)
         assert record is not None and (record.seed, record.phase_occurrence) == (9, 2)
         assert record.basis == {chain_key(A): "judge", chain_key(B): "oracle"}
+
+    def test_a_resume_on_other_ranking_code_is_refused_and_on_another_python_warned(
+        self, monkeypatch: Any
+    ) -> None:
+        warned: list[str] = []
+        monkeypatch.setattr(
+            chain_scheduler,
+            "logger",
+            SimpleNamespace(warning=lambda event, **_: warned.append(event)),
+        )
+        config = {"chain_scheduler": "mean"}
+        check_resume(config, SchedulerRecord(policy="mean", seed=1))
+        assert not warned
+        check_resume(config, SchedulerRecord(policy="mean", seed=1, python="3.0.0"))
+        assert warned == ["chain_scheduler_python_changed"]
+        with pytest.raises(ValueError, match="policy version: 0, now 1"):
+            check_resume(config, SchedulerRecord(policy="mean", seed=1, policy_version=0))
 
     @pytest.mark.parametrize(
         ("policy", "wrapped", "expected"),

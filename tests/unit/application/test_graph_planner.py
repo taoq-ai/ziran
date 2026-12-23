@@ -357,7 +357,8 @@ class TestImpact:
 
 
 class TestChokepointTie:
-    def test_higher_betweenness_wins_a_tie(self) -> None:
+    @pytest.mark.parametrize("policy", ["legacy", "mean"])
+    def test_higher_betweenness_wins_a_tie(self, policy: Any) -> None:
         a, hub, b, z = "tool_alpha", "tool_hub", "tool_beta", "tool_zeta"
         p, q = "tool_pi", "tool_kappa"
         plain = _chain("data_exfiltration", (p, q))
@@ -365,7 +366,7 @@ class TestChokepointTie:
         graph = _graph(plain, through_hub, edges=((a, hub), (hub, b)))
         steering = _steering([plain, through_hub], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
 
-        ranks = replan(steering, graph, [])
+        ranks = replan(steering, graph, [], policy=policy)
 
         assert ranks[0].payoff == ranks[1].payoff
         assert ranks[0].tools == [hub, z]
