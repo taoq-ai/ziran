@@ -32,7 +32,8 @@ def test_many_at_once_agree_with_one_by_one(monkeypatch: pytest.MonkeyPatch, few
             for value in rng.choices(values, k=3):
                 document = rng.randbytes(rng.randint(0, 4)) + value.encode() + rng.randbytes(3)
                 encode: Any = rng.choice([b64encode, urlsafe_b64encode])
-                words += [value, *encodings(value), encode(document).decode()]
+                hexed = "".join(map(rng.choice, [(c, c.upper()) for c in value.encode().hex()]))
+                words += [value, *encodings(value), encode(document).decode(), hexed]
             texts.append(rng.choice([" ", ""]).join(rng.choices(words, k=6)))
         found = canaries_in(texts, values)
         assert all(rows == sorted(rows) for rows in found.values())
@@ -51,8 +52,8 @@ def test_each_spelling_and_neighbour_has_its_own_encodings(
     token = NEIGHBOURS[0]
     blob = b64encode(f"~{token} end".encode()).decode()
     assert canaries_in([blob], [token.lower(), *reversed(NEIGHBOURS)]) == {0: [9]}
-    # two neighbours share the middle of their base64, each at its own place
-    both = b64encode(b"~ZX-CANARY-3102 ~~ZX-CANARY-3101 end").decode()
+    # at one alignment two neighbours share the middle of their base64, each at its own place
+    both = b64encode(b"ZX-CANARY-3102~ZX-CANARY-3101~end").decode()
     assert canaries_in([both], NEIGHBOURS) == {0: [0, 1]}
 
 
