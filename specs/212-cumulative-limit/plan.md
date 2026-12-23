@@ -12,7 +12,11 @@
 - `ziran/domain/interfaces/adapter.py`: `NestedCall` and `turn_calls`. The OpenAI Agents adapter puts
   the wrapper's nested calls in the reply's metadata, and the executors append them to the turn. The
   type marks them, so every other reader skips them and a target cannot send one.
-- `ziran/infrastructure/adapters/protocols/a2a_handler.py`: what each task already reported.
+- `ziran/infrastructure/adapters/protocols/a2a_handler.py`: `TaskArtifacts`, a `NestedCall` that
+  tells a reply's artifacts apart. It travels the same way, so no other reader sees it, and
+  `_repeats` in the judge reads it. A TAP node in a shared session also gets its siblings' ones.
+- `ziran/infrastructure/adapters/openai_agents_adapter.py`: one turn log per adapter, because
+  adapters may share a tool.
 - `ziran/application/cicd/sarif.py`: `unmeasured`, the reason, in the goals list and back on import.
 - Docs, the negotiation example and its tests.
 

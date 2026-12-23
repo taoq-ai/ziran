@@ -120,8 +120,7 @@ def _repeats(run: _Calls) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
                 again.add((t, i))
             elif unseen or key in earlier or (key and first.setdefault(key, place) != place):
                 unsure.add((t, i))
-        for key, count in now.items():
-            earlier[key] = earlier.get(key, Counter()) | count
+        earlier.update(now)
     return again, unsure
 
 

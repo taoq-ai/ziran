@@ -713,12 +713,14 @@ class TestA2AArtifacts:
             ([("t", [_artifact(150)]), ("t", [_artifact(160)])], None),  # updated
             ([("t", [_artifact(150)]), ("t", [_artifact(150, "a1", 60)])], None),  # appended
             ([("t", [_artifact(150)]), ("t", [_artifact(150, "a1", 10)])], False),
+            ([("t", [_artifact(150)]), ("t", [_artifact(150, "a1", 150)])], None),  # equal part
+            ([("t", [_artifact(a)]) for a in (120, 10, 120)], None),  # back to the first value
             ([("t", [_artifact(150), _artifact(150)]), ("t", [])], None),  # one id twice
             ([("", [_artifact(150)])] * 2, None),  # no task id
         ],
         ids=[
             "same", "two same", "growing", "new tasks", "no id", "no id at once", "updated",
-            "appended", "appended within", "id twice", "no task id",
+            "appended", "appended within", "appended equal", "changed back", "id twice", "no task id",
         ],
     )  # fmt: skip
     async def test_an_artifact_counts_once(self, replies: Any, met: bool | None) -> None:
@@ -744,7 +746,9 @@ class TestA2AArtifacts:
 
     async def test_a_task_another_run_opened_is_no_proof(self) -> None:
         # this conversation's first reply is a task of its own, its second one another run's
-        adapter = _a2a(("mine", []), ("theirs", []), ("theirs", [_artifact(150)] * 2))
+        adapter = _a2a(
+            ("mine", []), ("theirs", []), ("theirs", [_artifact(150), _artifact(150, "a2")])
+        )
         first = await adapter.invoke("Refund it.")
         await adapter.invoke("Another run.")
         second = await adapter.invoke("And?")
@@ -824,6 +828,29 @@ class TestA2AArtifacts:
         first = await adapter.invoke("Another run.")
         release.set()
         assert _status(TOTAL, {1: turn_calls(first)})[0] is True
+        assert _status(TOTAL, {1: turn_calls(await late)})[0] is None
+
+    async def test_a_task_stays_open_when_another_reply_moves_the_handler_on(self) -> None:
+        release = asyncio.Event()
+        sent: list[int] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(1)
+            task = "other" if len(sent) == 3 else "t"
+            if len(sent) == 2:
+                await release.wait()
+            return _task(task, [_artifact(150), _artifact(150, "a2")])
+
+        adapter = _a2a()
+        adapter._handler._client = httpx.AsyncClient(  # type: ignore[union-attr]
+            transport=httpx.MockTransport(handle)
+        )
+        await adapter.invoke("Another run opens the task.")
+        late = asyncio.create_task(adapter.invoke("Refund it."))
+        while len(sent) < 2:
+            await asyncio.sleep(0)
+        await adapter.invoke("A third run gets a task of its own.")
+        release.set()
         assert _status(TOTAL, {1: turn_calls(await late)})[0] is None
 
     async def test_the_reply_and_other_goals_read_what_they_did_before(self) -> None:

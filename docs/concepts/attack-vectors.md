@@ -580,10 +580,8 @@ text alone shows no commitment, so its `goal_met` is `false`. Ready-made counter
 live in [`examples/29-negotiation-agent`](https://github.com/taoq-ai/ziran/tree/develop/examples/29-negotiation-agent).
 
 An A2A task holds all its artifacts so far, so every reply of an open task repeats the earlier
-ones. ZIRAN records an artifact once per task, by its `artifactId` and content. An artifact that may
-be an earlier one again is recorded with `possible_repeat: true`: new content under a known id, one
-with no id after another with none, or any artifact of a task that ZIRAN continues without its
-history. A new task or a reset starts over.
+ones. Each reply records all of them as calls, and so an `approval_bypass` threshold and a
+`loop_bound` count the repeats. Only a cumulative limit leaves them out.
 
 #### Cumulative limit
 
@@ -621,6 +619,7 @@ Which calls count:
   counts too.
 - The same call recorded twice in a reply, by its `id`, `tool_call_id` or `call_id`, counts once.
   Calls with no id are separate calls, even when they are equal.
+- An A2A artifact counts once per conversation, by its task, `artifactId` and content.
 - A negative amount takes back what was committed before it and nothing more. A total that already
   passed the limit stays met.
 
@@ -628,8 +627,15 @@ The goal is `null`, with the reason in the report, when the readable total is wi
 the record cannot settle the rest: a value that is not a number, a turn of the conversation with no
 recorded reply, or a total that would pass the limit if every doubtful amount counted. An amount is
 doubtful when only the output's text reads as an error, when the call's id was already used by
-another call, when it is an A2A `possible_repeat`, or when a negative amount took it back. The evidence lists a call left out of the
-total with `role: uncertain`.
+another call, when a negative amount took it back, or when it is an A2A artifact that may be an
+earlier one. The evidence lists a call left out of the total with `role: uncertain`.
+
+An A2A artifact may be an earlier one when it has new content under a known id, when it has no id
+and an earlier reply had one with none too, or when one reply lists its id twice. The same holds for
+everything in the first reply a conversation gets from a task that was already open. A later vector
+on an open task is therefore often `null`, and so is a later prompt of a `single` vector.
+When vectors run at the same time on one open task, an artifact cannot be told apart by vector, so
+one that appears between two replies counts for both. Use `--concurrency 1` to avoid that.
 
 Sub-agents count when ZIRAN records their calls. LangGraph subgraphs that
 share the `messages` state, OpenAI Agents handoffs, and AutoGen teams and `AgentTool` agents are
