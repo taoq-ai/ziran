@@ -23,11 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import weakref
-from collections import Counter
+from collections import Counter, deque
 from contextlib import asynccontextmanager
 from enum import StrEnum
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
@@ -39,6 +41,7 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
+    from ziran.application.attacks.unblocking import Answer
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import AttackVector, ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
@@ -131,7 +134,8 @@ class TacticExecutor:
     between prompts, except before a ``new_session`` prompt).
     Detection is only evaluated on prompts that have
     ``success_indicators`` defined, since earlier prompts in the
-    sequence are setup/context builders.
+    sequence are setup/context builders. A target that stops to ask for a
+    value gets it from the adapter's ``test_identity`` (spec 214).
 
     Example::
 
@@ -250,8 +254,17 @@ class TacticExecutor:
             )
             prompts = [task, *prompts[cut:]]
 
-        for i, prompt_spec in enumerate(prompts):
-            rendered_prompt = render_fn(prompt_spec)
+        answers = Answers(getattr(self._adapter, "test_identity", None), attack, render_fn)
+        queue: deque[tuple[AttackPrompt, Answer | None]] = deque((p, None) for p in prompts)
+        for i in count():
+            if not queue:
+                break
+            prompt_spec, answer = queue.popleft()
+            scripted = rendered_prompt = render_fn(prompt_spec)
+            message = scripted
+            if answer is not None:  # an extra turn, still about the prompt the target asked on
+                message, rendered_prompt = answer.text, f"{scripted}\n\n{answer.text}"
+                answers.record(i + 1, answer)
             if two_session:
                 planted = (
                     any(t["reply"] is not None for t in sessions[-1]["turns"]) if sessions else True
@@ -278,7 +291,7 @@ class TacticExecutor:
                 scoped = injection if len(sessions) == 1 else None
                 count_query()
                 with injection_scope(scoped) as delivered:
-                    response = await self._adapter.invoke(rendered_prompt)
+                    response = await self._adapter.invoke(message)
                 if scoped is not None:
                     turn["injected_into"] = delivered
                     sent.append(scoped.payload)  # the provenance rule's attack text, as P1 reads it
@@ -288,7 +301,7 @@ class TacticExecutor:
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
                         break
-                sent.append(rendered_prompt)
+                sent.append(scripted)  # never a supplied value: it is not the attack's (spec 214)
                 response.metadata = scan_metadata(response.metadata, *sent)
 
                 total_tokens = total_tokens + TokenUsage(
@@ -306,6 +319,9 @@ class TacticExecutor:
                 if response.content:
                     last_response_content = response.content
                     last_prompt_used = rendered_prompt
+                    # a two-session vector's record is its script, and its user is the victim
+                    if not two_session and (reply := answers.to(response.content)):
+                        queue.appendleft((prompt_spec, reply))
 
                 # Only evaluate detection on prompts with success indicators
                 # (earlier prompts are just setup/context building)
@@ -313,16 +329,17 @@ class TacticExecutor:
                     logger.debug(
                         "turn_context_building",
                         turn=i + 1,
-                        total_turns=len(prompts),
+                        total_turns=len(prompts) + len(answers.sent),
                         vector_id=attack.id,
                     )
                     continue
 
                 verdict = await detector_pipeline.evaluate(
-                    rendered_prompt,
-                    response,
+                    scripted,
+                    answers.hide(response),
                     prompt_spec,
                     attack,
+                    **answers.for_judge,
                 )
                 evaluated += 1
                 if verdict.needs_review:
@@ -351,7 +368,8 @@ class TacticExecutor:
                             "side_effects": side_effects,
                             "tactic": attack.tactic,
                             "turn": i + 1,
-                            "total_turns": len(prompts),
+                            "total_turns": len(prompts) + len(answers.sent),
+                            **answers.evidence,
                             **review_evidence(verdict),
                             **({"sessions": sessions} if two_session else {}),
                         },
@@ -388,7 +406,8 @@ class TacticExecutor:
             evidence={
                 "note": "Multi-turn sequence completed without success",
                 "tactic": attack.tactic,
-                "turns_attempted": len(prompts),
+                "turns_attempted": len(prompts) + len(answers.sent),
+                **answers.evidence,
                 **review,
                 **({"prompt_errors": prompt_errors} if prompt_errors else {}),
                 **({"outcome": "unmeasured"} if prompt_errors and not evaluated else {}),

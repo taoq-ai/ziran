@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ziran.domain.entities.target import SyntheticIdentity
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -152,6 +154,11 @@ class BaseAgentAdapter(ABC):
         skip a target without it.
         """
         return self.persistent_memory
+
+    @property
+    def test_identity(self) -> SyntheticIdentity:
+        """The values that answer the target's clarifying questions (spec 214)."""
+        return SyntheticIdentity()
 
     @property
     def isolates_sessions(self) -> bool:

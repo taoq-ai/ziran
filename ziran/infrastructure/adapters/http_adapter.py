@@ -22,6 +22,7 @@ from ziran.domain.entities.exploitation import ScopeError
 from ziran.domain.entities.target import (
     AuthType,
     ProtocolType,
+    SyntheticIdentity,
     TargetConfig,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource, first_reason
@@ -267,6 +268,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
     def probe_delay(self) -> float:
         """``TargetConfig.probe_delay`` (spec 158)."""
         return self._config.probe_delay
+
+    @property
+    def test_identity(self) -> SyntheticIdentity:
+        """``TargetConfig.test_identity`` (spec 214)."""
+        return self._config.test_identity
 
     @property
     def memory_persists_across_reset(self) -> bool:
