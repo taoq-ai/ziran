@@ -28,7 +28,7 @@ record it, or there is nothing to judge.
 | `status` | `read`, `partial` (something was skipped or cut) or `unavailable` |
 | `reason` | Why it is not `read`; absent otherwise |
 | `spans`, `tool_calls`, `skipped` | Counts from the read |
-| `not_credited` | Calls that hold an attack value and credit nobody: `before_scan`, `shared_canary`, `vector_without_result`, `other_trace`, `turn_unknown` |
+| `not_credited` | Calls that hold an attack value and credit nobody: `before_scan`, `shared_canary`, `vector_without_result`, `other_trace`, `turn_unknown`. And `outside_trace`, only when no tool call is in a trace ZIRAN sent: the calls that nothing ties to an attack |
 | `evidence[]` | `vector_id` (null for T3), `rule`, `tie` (`trace_id`, `canary` or `task`), `tool`, `trace_id`, `span_id`, `argument_paths` |
 
 At most 100 rows are listed; `evidence_count` has the total. When the file could not be read at all,

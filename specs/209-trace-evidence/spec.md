@@ -57,7 +57,11 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
    of a call: it is the first ancestor of the call's span that the export does not hold. When no
    span says it, the clock can only put a call on a setup turn. Such a call is credited for a canary
    the setup turns do not hold, and any other match is counted as `turn_unknown` with a warning. A
-   possible leak is then shown and a safe agent gets no finding.
+   possible leak is then shown and a safe agent gets no finding. The parent id can also be wrong: one
+   span can cover a whole conversation, and whoever writes to the collector can add a second parent.
+   So a call that its turn does not explain is judged again on the text that turn and the setup do
+   not hold, in the same way: a canary is credited, a plain value is counted. An answer the scan
+   supplied to the target (`supplied_answers`, spec 214) is one more turn, about the prompt before it.
 7. **Only a read for evidence is bounded.** Plain `analyze-traces` and the Langfuse pull read what
    they read before. A cut pull would save its cursor past the traces it left out.
 
@@ -77,10 +81,12 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
 - FR-006 `partial` and `unavailable` add a warning to the result and fail the CI gate with
   `trace_evidence_incomplete`. Tool calls exported with no arguments, an export with no tool call
   and one with no tool call since the scan started are `unavailable`. A canary that credits no
-  vector adds a warning, and the gate does not fail on it.
+  vector, a value on another turn, and an export with no tool call in a trace ZIRAN sent
+  (`outside_trace`) add a warning, and the gate does not fail on them.
 - FR-007 Without the option, a scan gives the result it gave before.
 - FR-008 `--trace-export` is refused with `--framework`, whose calls ZIRAN already reads, and with
   `--trials` above 1. It turns `--incremental` off.
+- FR-009 Plain `analyze-traces` exits 2 when parts were skipped and no tool call was read.
 
 ## Assumptions
 
@@ -89,8 +95,8 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
 - Assumed: the target and the scanner agree on the time to within the scan's own start. A clock
   that runs behind loses calls tied by canary only, and the result counts them. Overturned by a
   report of skewed targets; a tolerance would then be needed.
-- Assumed: a trace over 32 MiB is rare for one scan. A hostile file takes about 30 times its size in
-  memory. Overturned by an honest export that reads `partial`; a streaming parser would then be due.
+- Assumed: a trace over 32 MiB is rare for one scan. A hostile file takes up to 40 times its size in
+  memory (1.24 GB). Overturned by an honest export that reads `partial`; a streaming parser would then be due.
 - Assumed: two spans with one id and different content are two calls. Overturned if an exporter
   sends a span again with its content completed.
 - Assumed: a vector whose whole attack timed out has no result row, so it cannot be credited.

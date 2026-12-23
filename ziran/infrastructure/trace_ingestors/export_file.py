@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 
-MAX_BYTES = 32 * 1024 * 1024  # parsed, a hostile file takes up to 36 times its size
+MAX_BYTES = 32 * 1024 * 1024  # parsed, a hostile file takes up to 40 times its size
 MAX_LINES = 1_000_000
 MAX_SPANS = 500_000
 MAX_DEPTH = 64  # of one call's arguments or result

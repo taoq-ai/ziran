@@ -14,3 +14,5 @@
 - [x] T012 One start time, also after a resume and for `--scan-result`.
 - [x] T013 Hostile input: lone surrogates, repeated span ids, linear lookup, memory at the bound, fuzz
   to the written report.
+- [x] T014 A call under another turn's span, an export outside every trace ZIRAN sent, a supplied
+  answer as a turn, one canary per value in rule T3, exit 2 when no tool call was read.

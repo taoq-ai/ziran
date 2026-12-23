@@ -21,7 +21,9 @@ ziran analyze-traces --source otel --input spans.jsonl --trusted-task "Update ti
 
 - `--scan-result` takes the JSON report of a scan of the same agent. It names each vector whose
   value reached a tool call, tied by the scan's trace id or by a canary only that vector carries.
-  Values from custom attacks are read from the prompt in the report. The report's `campaign_id` or
+  Values from custom attacks are read from the prompt in the report, which is one turn. A value that
+  a custom multi-turn vector sent on another turn is not looked for and not counted, so use
+  `ziran scan --trace-export` for those. The report's `campaign_id` or
   probe markers say when the scan started. A report with neither is refused, because a call from an
   older scan would read as this one's.
 - `--trusted-task` takes the task you gave the agent. It reports each state-changing call whose
@@ -33,7 +35,7 @@ The report has the outcome in `metadata.trace_evidence`, as described under
 these calls; use the exit code.
 
 With either option a file is read up to 32 MiB, 1,000,000 lines and 500,000 spans. A file cut there
-exits `1`. Without them the whole file is read, and a live pull is always read whole. When a span is
+exits `1`, or `2` when it is one JSON document larger than 32 MiB. Without them the whole file is read, and a live pull is always read whole. When a span is
 skipped or the read is cut, the summary says so and `metadata.trace_export` has `spans`, `skipped`
 and `cut`.
 
@@ -213,9 +215,9 @@ Pass `--predeploy-result scan.json` (a prior `CampaignResult`) to correlate prod
 
 | Code | Meaning |
 |---|---|
-| `0` | Input was read and no critical chain matched. |
-| `1` | At least one critical chain matched, the chain analysis was incomplete (`metadata.chain_analysis` in the report), the input was too large to read whole, or `--scan-result` or `--trusted-task` found a call or could not judge all of the traces. The report is written and alerts are sent first. |
-| `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
+| `0` | Input was read and no critical chain matched. Parts may have been skipped: the summary then has a `Trace export not read whole` line. |
+| `1` | At least one critical chain matched, the chain analysis was incomplete (`metadata.chain_analysis` in the report), or `--scan-result` or `--trusted-task` found a call or could not judge all of the traces, for example because the file is larger than their size bound. The report is written and alerts are sent first. |
+| `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, an input with skipped parts and no tool call that was read (exit `1` with `--scan-result` or `--trusted-task`), `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
 
 When several apply, `2` wins over `1`, and `1` wins over `0`.
 

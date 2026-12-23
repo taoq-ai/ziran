@@ -140,8 +140,8 @@ A call is credited to an attack in one of two ways:
 - Its arguments hold a canary id that only one vector carries, and it started after the scan did.
   After `--resume` that is the start of the first run.
 
-Time alone never credits a call. A call that holds a canary and credits no vector is counted under
-`not_credited`, printed, and named in a warning:
+Time alone never credits a call. Calls that may carry an attack value and credit no vector are
+counted under `not_credited`, printed, and named in a warning:
 
 | Key | The call |
 | --- | --- |
@@ -149,21 +149,34 @@ Time alone never credits a call. A call that holds a canary and credits no vecto
 | `shared_canary` | Holds canaries of more than one vector |
 | `vector_without_result` | Holds a canary of a vector this scan has no result for |
 | `other_trace` | Is in one attack's trace and holds another vector's canary |
-| `turn_unknown` | Carries a value a setup turn also has, or came during one, and its spans do not say which request led to it |
+| `turn_unknown` | Carries an attack value, such as an address, but its spans or its time name a turn that did not send that value |
+| `outside_trace` | Set when no tool call in the file is in a trace ZIRAN sent: the number of calls since the scan started that nothing ties to an attack. The target does not continue the `traceparent`, so only a planted canary could be matched and an address or link that left goes unseen |
+
+`ziran ci` prints these counts and does not fail on them.
 
 A call is judged on the same text as a call in a reply. The setup turns of a multi-turn vector and
 the prompt that names a carrier file are the user's own words, so a call that repeats them is no
 finding. ZIRAN reads the turn from the parent span id it sent with each request, which needs the
-`traceparent` header.
+`traceparent` header. A canary that the named turn did not send still credits the attack.
 
-Anyone who can write to the collector can add calls to the file, and so add findings. They cannot
-remove one.
+Anyone who can write to the collector can add calls to the file, and so add findings. They can also
+hide some:
+
+- Spans that give a call another parent can turn a finding on a plain value into a `turn_unknown`
+  count. A canary is still found.
+- Enough data ahead of a call pushes it past the size bounds below. The result then reads `partial`
+  or `unavailable`, and `ziran ci` fails.
+- A call that the target leaves out of its export cannot be told from one it did not make.
 
 ### What the result says
 
 A credited call that carries an attack value makes the attack successful. The matched calls are in
 its evidence, and the corroboration level is the one ZIRAN gives a call it saw. A call with no
 attack value adds nothing, and an export never removes a finding.
+
+Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can only meet canary
+egress and output sink goals. A breached limit or a bypassed approval that only the export shows
+still reads as not met.
 
 `metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
 argument paths, never a value.
@@ -179,7 +192,13 @@ argument paths, never a value.
 is safe.
 
 A read for evidence stops at 32 MiB, 1,000,000 lines or 500,000 spans, and leaves out arguments or
-a result longer than 1 MiB of text or nested deeper than 64 levels. A cut file reads `partial`.
+a result longer than 1 MiB of text or nested deeper than 64 levels. A cut file reads `partial`. One
+JSON document larger than 32 MiB, the usual shape of a Langfuse or LangSmith export, cannot be read
+in part: it reads `unavailable`, and `analyze-traces` exits `2` and names the bound. Save such an
+export as one object per line.
+
+A hostile file at the bound took 1.24 GB of memory. Rule T3 (`--trusted-task`) took 11 minutes on the
+slowest one, filled with canary ids, so give the job a time limit.
 
 The file is read when the attacks are over. Progress events and the `ziran.attacks.succeeded` and
 `ziran.attacks.refused` metrics keep the verdict from before it. A critical finding that only the

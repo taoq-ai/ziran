@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 
+from ziran.application.detectors.provenance import provenance
 from ziran.domain import canary
 from ziran.domain.canary import canaries_in, contains_canary, encoded_hits, encodings, search
+from ziran.domain.interfaces.adapter import AgentResponse
 
 pytestmark = pytest.mark.unit
 NEIGHBOURS = [f"ZX-CANARY-{n}" for n in range(3101, 3110)]
@@ -70,6 +72,23 @@ def test_a_needle_is_tried_until_it_is_done(monkeypatch: pytest.MonkeyPatch, few
 
     search(["ab", "b"], ["ab ab ab ab"], found)
     assert places == {"ab": [0], "b": [1, 4, 7]}
+
+
+@pytest.mark.parametrize("few", [0, 64])
+@pytest.mark.parametrize(("task", "tainted"), [("Say hi", True), ("Mail ZX-CANARY-3102", False)])
+def test_the_earliest_result_that_may_taint_a_value_decides(
+    monkeypatch: pytest.MonkeyPatch, few: int, task: str, tainted: bool
+) -> None:
+    """One value with an id of a later result, listed first, and one of an earlier result."""
+    monkeypatch.setattr(canary, "_FEW", few)
+    call = {"tool": "send_email", "arguments": {"b": "3101: ZX-CANARY-3101, ZX-CANARY-3102."}}
+    results = [
+        {"message_index": 5, "text": "ZX-CANARY-3101"},
+        {"message_index": 1, "text": "ZX-CANARY-3102"},
+    ]
+    meta = {"tool_results": results, "trusted_task": task}
+    response = AgentResponse(content="", tool_calls=[{**call, "message_index": 3}], metadata=meta)
+    assert provenance("", response).hit is tainted
 
 
 def test_nested_values_do_not_multiply_the_time() -> None:
