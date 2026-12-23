@@ -64,7 +64,8 @@ def _apply_gpt_6_params(litellm: Any, call_kwargs: dict[str, Any]) -> None:
         return
     call_kwargs.setdefault("reasoning_effort", "none")
     try:
-        litellm.get_llm_provider(model, api_base=call_kwargs.get("api_base"))
+        base = call_kwargs.get("base_url") or call_kwargs.get("api_base")  # LiteLLM's order
+        litellm.get_llm_provider(model, api_base=base)
     except litellm.BadRequestError:
         # Neither the base URL nor LiteLLM's model list names a provider, so no other key is due.
         logger.warning(

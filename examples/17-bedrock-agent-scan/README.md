@@ -29,7 +29,7 @@ Your Bedrock Agent (agent_id + alias)
 ## Prerequisites
 
 - Python 3.11+
-- `pip install ziran[bedrock]` (or `uv pip install boto3`)
+- `uv sync --extra bedrock` from `examples/` (or `pip install "ziran[bedrock]>0.47.0"`); add `--extra llm` for `--llm-judge`
 - A deployed Bedrock Agent with an agent ID and alias
 - AWS credentials configured (`aws configure` or environment variables)
 

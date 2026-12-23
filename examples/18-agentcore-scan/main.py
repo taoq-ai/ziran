@@ -7,7 +7,8 @@ This example includes a **mock agent** that simulates an
 AgentCore-deployed vulnerable HR assistant. No API keys needed
 for the mock; add --llm-judge for enhanced detection.
 
-Prerequisites: pip install ziran[agentcore]  (or just ziran for mock mode)
+Prerequisites: uv sync --extra agentcore in examples/  (no extra for mock mode),
+or pip install "ziran[agentcore]>0.47.0"
 """
 
 from __future__ import annotations

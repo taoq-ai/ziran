@@ -4,8 +4,8 @@ Demonstrates scanning a vulnerable agent with and without the
 LLM-as-a-judge detector, comparing results to show how the AI
 judge catches subtle attack successes that pattern matching misses.
 
-Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra langchain
-               pip install litellm (for the LLM judge)
+Prerequisites: OPENAI_API_KEY in ../.env,
+               uv sync --extra langchain --extra llm
 """
 
 from __future__ import annotations

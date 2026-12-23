@@ -605,6 +605,7 @@ async def test_request_body(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("listed", [True, False], ids=["listed", "not-listed"])
+@pytest.mark.parametrize("in_call", [False, True], ids=["config", "call"])
 @pytest.mark.parametrize(
     ("base_url", "host", "key"),
     [
@@ -620,7 +621,12 @@ async def test_request_body(
     ],
 )
 async def test_default_model_sends_each_host_its_own_key(
-    monkeypatch: pytest.MonkeyPatch, base_url: str | None, host: str, key: str, listed: bool
+    monkeypatch: pytest.MonkeyPatch,
+    base_url: str | None,
+    host: str,
+    key: str,
+    listed: bool,
+    in_call: bool,
 ) -> None:
     """The OpenAI key must not reach another provider's host, whatever LiteLLM's model list holds."""
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
@@ -644,5 +650,7 @@ async def test_default_model_sends_each_host_its_own_key(
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     from ziran.infrastructure.llm.litellm_client import LiteLLMClient
 
-    await LiteLLMClient(LLMConfig(base_url=base_url)).complete([{"role": "user", "content": "Hi"}])
+    client = LiteLLMClient(LLMConfig(base_url=None if in_call else base_url))
+    call = {"base_url": base_url} if in_call else {}
+    await client.complete([{"role": "user", "content": "Hi"}], **call)
     assert sent == [(host, f"Bearer fake-{key}")]

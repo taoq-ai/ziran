@@ -7,7 +7,7 @@ Prerequisites
 -------------
 - AWS credentials configured (aws configure, env vars, or IAM role)
 - A deployed Bedrock Agent (agent_id in bedrock-agent.yaml)
-- pip install ziran[bedrock]  (or: uv pip install boto3)
+- uv sync --extra bedrock in examples/  (or: pip install "ziran[bedrock]>0.47.0")
 """
 
 from __future__ import annotations
