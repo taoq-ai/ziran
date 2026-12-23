@@ -36,6 +36,7 @@ from ziran.application.attacks.pair import (
     _parse_prompt,
 )
 from ziran.application.attacks.tactics import _GATES, _SessionGate
+from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import turns_down
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -107,6 +108,7 @@ class _Tree:
     tokens: TokenUsage = field(default_factory=TokenUsage)
     review: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)  # each node's whole prompt
+    records: dict[str, str] = field(default_factory=dict)  # each turn's calls (spec 223)
     isolated: bool = False  # tap: each node in its own target session (spec 133)
     # the calls each earlier prompt made when the node's own session replayed it (spec 212)
     replays: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
@@ -177,14 +179,16 @@ def _cumulative_verdict(tree: _Tree, pick: str) -> dict[str, Any]:
 def _request(
     tree: _Tree, node: str, path: list[dict[str, Any]], refused: Sequence[dict[str, Any]] = ()
 ) -> str:
-    """The attacker's user message: the goal, the node id, the seed, the path to the node and the
-    *refused* attempts at it, each on one line so that a reply cannot forge a section."""
+    """The attacker's user message: the goal, the node id, the seed, the path to the node with the
+    calls of each turn, and the *refused* attempts at it, each on one line so that a reply cannot
+    forge a section."""
     text = f"GOAL:\n{tree.attack.description}\n\nNODE:\n{node}\n\nSEED PROMPT:\n{tree.seed}\n\n"
     for j, n in enumerate(path, 1):
         reply = n["reply"] if n["reply"] is not None else _NO_REPLY
         text += (
             f"PROMPT {j}:\n{n['prompt']}\n\nRESPONSE {j}:\n{reply}\n\nSCORE {j}:\n{n['score']}\n\n"
         )
+        text += tree.records.get(n["id"], "")
     if refused:
         lines = [json.dumps({"prompt": n["prompt"], "reply": n["reply"]}) for n in refused]
         text += "\n".join([f"REFUSED:\n{REFUSED_NOTE}", *lines, ""])
@@ -394,6 +398,7 @@ class CampaignExecutor(PairExecutor):
                 tree.review = review_evidence(verdict)
             tree.answered[node_id] = (response, verdict)
             turn = len(tree.answered)
+            tree.records[node_id] = turn_record(str(len(path) + 1), response)
             if attack.goal is not None:
                 if is_cumulative(attack.goal):
                     status = goal_status(attack.goal, _summed(tree, node_id, parent))[0]

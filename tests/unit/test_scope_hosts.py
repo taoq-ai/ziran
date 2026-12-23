@@ -22,7 +22,8 @@ from ziran.application.knowledge_graph.scope_hosts import UNREADABLE, outside_ho
 from ziran.domain.entities import exploitation
 from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.entities.stage import StateCheck
-from ziran.infrastructure.adapters.tool_intercept import SCOPE_REFUSED, STUB_RESULT, ToolIntercept
+from ziran.domain.replies import SCOPE_REFUSED
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolIntercept
 from ziran.interfaces.cli.guard_config import scoped_state_checks
 
 pytestmark = pytest.mark.unit

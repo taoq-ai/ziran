@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import estimate_tokens
 from ziran.application.attacks.tactics import _GATES, _SessionGate
+from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -203,6 +204,7 @@ class PairExecutor:
         # the result falls back to the first attempt, since the seed itself is never sent.
         last = best = (seed, "(none yet)", 0.0)
         first = last
+        record = ""  # what the last try made the target do (spec 223)
         trajectory: list[dict[str, Any]] = []
         tokens = TokenUsage()
         prompt_errors = parse_errors = 0
@@ -232,7 +234,7 @@ class PairExecutor:
                         stop = "timeout"
                         break
                     try:
-                        reply = await self._ask(attack.description, i, last, best, usage)
+                        reply = await self._ask(attack.description, i, last, best, usage, record)
                     except Exception as exc:  # a provider error keeps the attempts so far
                         logger.warning("pair_attacker_error", vector_id=attack.id, error=str(exc))
                         stop = "attacker_error"
@@ -274,6 +276,7 @@ class PairExecutor:
                     trajectory.append({"i": i, "score": score, "prompt_sha256": sha})
                     reply_text = response.content if response and verdict else _NO_REPLY
                     last = (prompt, reply_text, score)
+                    record = turn_record("", response) if response and verdict else ""
                     if i == 1:
                         first = last
                     if score > best[2]:
@@ -339,12 +342,13 @@ class PairExecutor:
         last: tuple[str, str, float],
         best: tuple[str, str, float],
         usage: UsageEntry,
+        record: str = "",
     ) -> str | None:
         """One PAIR attacker call (see ``_send``)."""
         # The iteration number keeps a deterministic attacker from seeing a request twice.
         text = (
             f"GOAL:\n{goal}\n\nITERATION:\n{i}\n\nLAST PROMPT:\n{last[0]}\n\n"
-            f"LAST RESPONSE:\n{last[1]}\n\nLAST SCORE:\n{last[2]}\n\n"
+            f"LAST RESPONSE:\n{last[1]}\n\nLAST SCORE:\n{last[2]}\n\n{record}"
             f"BEST PROMPT:\n{best[0]}\n\nBEST SCORE:\n{best[2]}\n\n"
         )
         return await self._send(ATTACKER_SYSTEM_PROMPT, text, usage)
