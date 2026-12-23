@@ -26,8 +26,9 @@ rule does not remove the call.
 - FR-002: A domain rule with no literal character (`*`, `*.*`) is an open fetch.
 - FR-003: `call_hosts` is the one reader of hosts for guards and trace destinations. It returns the
   hosts in `host`, `url` or a literal `curl` or `wget` command, then those of every other address:
-  a URL or an IP address under any name, and a dotted host only under a name with a word in
-  `DESTINATION_FIELDS` or an address word. A call that records no address keeps row 4 of spec 182.
+  a URL, or a value that is one IP address, under any name, and a dotted host only under a name
+  with an address word or a word in `DESTINATION_FIELDS` except `phone`, when its last word is not
+  a file or text word (`target_file`, `email_body`). A call that records no address keeps row 4 of spec 182.
 - FR-004: An address that clients can read in different ways is unknown, and unknown is outside: a
   backslash, a second `@`, white space, an empty host, a percent sign, or a name that IDNA rewrites.
 - FR-005: Case, one final dot, a port, user info, punycode and the spelling of an IPv6 address do

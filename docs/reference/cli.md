@@ -152,10 +152,11 @@ guards:
 ```
 
 In a trace, the allow-list lowers a finding only when every address in the
-recorded call is inside it. A URL or an IP address counts under any argument
-name, even in a prompt or in markup. A host name without a scheme counts only
-under a name that says it holds an address, such as `endpoint`, `to` or
-`server`. An address that ziran cannot read for certain counts as outside. A
+recorded call is inside it. A URL counts under any argument name, even in a
+prompt or in markup, and so does a value that is one IP address. A host name
+without a scheme counts only under a name that says it holds an address, such as
+`endpoint`, `to` or `server`, and not when the name ends in a file or text word,
+such as `target_file` or `email_body`. An address that ziran cannot read for certain counts as outside. A
 call that records no address keeps the reading it has without a trace. A host
 with no dot (`endpoint: "intranet"`), or an IPv4 address written as one number,
 is seen only in `host`, `url` or a `curl` or `wget` command.
