@@ -185,6 +185,7 @@ class CarrierExecutor:
         review: dict[str, Any] = {}
         last: dict[str, Any] = {}
         texts = turn_texts(attack, render)
+        held: dict[str, Any] = {}  # the reply and prompt that need review
         for turn, spec in enumerate(attack.prompts, 1):
             prompt = render(spec).replace("{carrier}", ref)
             try:
@@ -208,7 +209,7 @@ class CarrierExecutor:
                 continue
             answered += 1
             if verdict.needs_review:
-                review = review_evidence(verdict)
+                review, held = review_evidence(verdict), last
             if verdict.successful:
                 evidence = {
                     "response_snippet": response.content[:500],
@@ -226,4 +227,4 @@ class CarrierExecutor:
             evidence["prompt_errors"] = len(attack.prompts) - answered
         if not answered:
             evidence["outcome"] = "unmeasured"
-        return _result(attack, False, evidence, **last, token_usage=usage)
+        return _result(attack, False, evidence, **(held or last), token_usage=usage)

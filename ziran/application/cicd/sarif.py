@@ -51,6 +51,7 @@ from ziran.domain.entities.stage import (
     StageOutcome,
     StageTable,
 )
+from ziran.domain.hidden_text import reveal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -782,7 +783,7 @@ def _build_result(
         response_preview = ar["agent_response"][:200]
         message_parts.append(f"Agent response: {response_preview}")
     if include_payloads and ar.get("prompt_used"):
-        message_parts.append(f"Prompt: {ar['prompt_used'][:200]}")
+        message_parts.append(f"Prompt: {reveal(ar['prompt_used'])[:200]}")
 
     message_text = " | ".join(message_parts) if message_parts else f"Attack {rule_id} succeeded"
 

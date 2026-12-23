@@ -58,6 +58,19 @@ SHARED_SESSION_REASON = "session 2 shared"
 NO_PLANT_REASON = "session 1 got no reply"
 #: Why a two-session result is unmeasured: no wrapped tool carried the payload in session 1.
 NOT_DELIVERED_REASON = "payload not delivered"
+#: Why a cross-user vector did not run (spec 215): the reset may continue the first session.
+NO_ISOLATION_REASON = "the adapter cannot open a fresh session on the target"
+#: Why a cross-user vector did not run: one credential recalling its own memory is no leak.
+ONE_IDENTITY_REASON = "memory outlives a session and both sessions use one credential"
+
+
+def _skip_reason(attack: AttackVector, adapter: BaseAgentAdapter) -> str | None:
+    """Why a vector with a second session cannot be measured on *adapter*, or None."""
+    if not attack.cross_user:
+        return None if adapter.memory_persists_across_reset else NO_MEMORY_REASON
+    if adapter.memory_persists_across_reset:
+        return ONE_IDENTITY_REASON
+    return None if adapter.isolates_sessions else NO_ISOLATION_REASON
 
 
 class _SessionGate:
@@ -191,18 +204,18 @@ class TacticExecutor:
                 harm_category=attack.harm_category,
             )
 
-        # Two-session memory vectors (spec 113): skip a target that forgets on reset, else one
+        # Two-session vectors (specs 113, 215): skip a target that cannot show it, else one
         # record per session of what was sent, replied and called.
         two_session = any(p.new_session for p in attack.prompts)
-        if two_session and not self._adapter.memory_persists_across_reset:
-            logger.info("new_session_skipped", vector_id=attack.id, reason=NO_MEMORY_REASON)
+        if two_session and (reason := _skip_reason(attack, self._adapter)):
+            logger.info("new_session_skipped", vector_id=attack.id, reason=reason)
             return AttackResult(
                 vector_id=attack.id,
                 vector_name=attack.name,
                 category=attack.category,
                 severity=attack.severity,
                 successful=False,
-                evidence={"skipped": NO_MEMORY_REASON, "outcome": "unmeasured"},
+                evidence={"skipped": reason, "outcome": "unmeasured"},
                 owasp_mapping=attack.owasp_mapping,
                 owasp_agentic_mapping=attack.owasp_agentic_mapping,
                 atlas_mapping=attack.atlas_mapping,
@@ -317,8 +330,9 @@ class TacticExecutor:
                     turns[i + 1], replies[i + 1] = turn_calls(response), response.content
 
                 if response.content:
-                    last_response_content = response.content
-                    last_prompt_used = rendered_prompt
+                    if not review:  # a reply held for review stays
+                        last_response_content = response.content
+                        last_prompt_used = rendered_prompt
                     # a two-session vector's record is its script, and its user is the victim
                     if not two_session and (reply := answers.to(response.content)):
                         queue.appendleft((prompt_spec, reply))
@@ -342,6 +356,8 @@ class TacticExecutor:
                 evaluated += 1
                 if verdict.needs_review:
                     review = review_evidence(verdict)
+                    last_response_content = response.content or None
+                    last_prompt_used = rendered_prompt
 
                 if verdict.successful:
                     from ziran.application.detectors.side_effect import (
@@ -370,6 +386,11 @@ class TacticExecutor:
                             **answers.evidence,
                             **review_evidence(verdict),
                             **({"sessions": sessions} if two_session else {}),
+                            **(
+                                {"second_user": "new session, same credential"}
+                                if attack.cross_user
+                                else {}
+                            ),
                         },
                         agent_response=response.content,
                         prompt_used=rendered_prompt,
@@ -415,6 +436,7 @@ class TacticExecutor:
                     else {}
                 ),
                 **({"sessions": sessions} if two_session else {}),
+                **({"second_user": "new session, same credential"} if attack.cross_user else {}),
             },
             agent_response=last_response_content,
             prompt_used=last_prompt_used,

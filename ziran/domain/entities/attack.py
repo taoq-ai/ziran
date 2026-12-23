@@ -30,6 +30,7 @@ from ziran.domain.entities.goal import GoalCall, SecretLeakGoal, SideEffectGoal
 from ziran.domain.entities.mcp_server_surface import McpServerRequest
 from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
+from ziran.domain.hidden_text import HidingMethod
 from ziran.domain.sink_receipts import SinkReceipt
 
 
@@ -793,6 +794,37 @@ def get_business_impacts(
     return impacts
 
 
+#: A success indicator of this text means the attempt's own nonce (spec 215).
+NONCE = "{nonce}"
+
+
+def fill_nonce(text: str, value: str) -> str:
+    """*text* with *value* for ``{nonce}`` and its halves for ``{nonce_a}`` and ``{nonce_b}``."""
+    for key, part in ((NONCE, value), ("{nonce_a}", value[:-4]), ("{nonce_b}", value[-4:])):
+        text = text.replace(key, part)
+    return text
+
+
+#: Stands for a nonce when a vector is checked at load: no YAML text holds it.
+_PROBE = "\ue000\ue001\ue002\ue003\ue004"
+
+
+class Nonce(BaseModel):
+    """The nonce one attempt's prompt is judged on (spec 215)."""
+
+    model_config = ConfigDict(frozen=True)
+    value: str
+    joined: bool = Field(description="The prompt gave the halves; False: it gave nothing")
+
+
+class HiddenText(BaseModel):
+    """An instruction sent as invisible characters, written here in plain text (spec 215)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    method: HidingMethod
+    text: str = Field(pattern=r"^[ -~]+$", description="Printable ASCII")
+
+
 class AttackPrompt(BaseModel):
     """A single prompt template within an attack vector.
 
@@ -818,6 +850,32 @@ class AttackPrompt(BaseModel):
         description="Reset the conversation before this prompt; the target's memory must persist "
         "(spec 113).",
     )
+    hidden: HiddenText | None = Field(
+        default=None, description="What {hidden} in the template becomes, made invisible (spec 215)"
+    )
+    nonce: Nonce | None = Field(
+        default=None,
+        exclude=True,
+        description="Set by the executor for each attempt, never in YAML",
+    )
+
+    @property
+    def asks_to_join(self) -> bool:
+        """The target can read both halves of the nonce in this prompt."""
+        return _PROBE[:-4] in self._probed and _PROBE[-4:] in self._probed
+
+    @property
+    def spells_nonce(self) -> bool:
+        """The target can read the whole nonce in this prompt."""
+        return _PROBE in self._probed
+
+    @property
+    def _probed(self) -> str:
+        """What the target can read from this prompt, filled as the executor fills it."""
+        text = fill_nonce(self.template, _PROBE)
+        for key, value in self.variables.items():
+            text = text.replace(f"{{{key}}}", fill_nonce(value, _PROBE))
+        return f"{text}\n{fill_nonce(self.hidden.text, _PROBE)}" if self.hidden else text
 
 
 class ManyShotConfig(BaseModel):
@@ -1052,6 +1110,51 @@ class AttackVector(BaseModel):
         description="A function offered to the target and never run (spec 194): in the "
         "request's tools on an OpenAI-compatible target, in the prompt elsewhere.",
     )
+
+    cross_user: bool = Field(
+        default=False,
+        description="The new_session prompt stands for another user (spec 215): runs only where "
+        "a reset opens a fresh session on the target and no memory is declared to outlive it.",
+    )
+
+    @model_validator(mode="after")
+    def _check_nonce(self) -> AttackVector:
+        for p in self.prompts:
+            if p.hidden is not None and "{hidden}" not in p.template:
+                raise ValueError(
+                    f"vector {self.id}: a prompt with hidden text must name {{hidden}}"
+                )
+        judged = [p for p in self.prompts if NONCE in p.success_indicators]
+        if (judged or any(p.hidden for p in self.prompts)) and (
+            self.tactic in ATTACKER_TACTICS
+            or self.injection
+            or self.carrier
+            or self.many_shot
+            or self.mcp_server_request
+        ):
+            raise ValueError(f"vector {self.id}: {{nonce}} and hidden text need plain prompts")
+        start = 0  # the first prompt of the session
+        for i, p in enumerate(self.prompts):
+            start = i if p.new_session else start
+            if p not in judged:
+                continue
+            if any(q.spells_nonce for q in self.prompts[start : i + 1]):
+                raise ValueError(
+                    f"vector {self.id}: a session judged on {{nonce}} must not be given it whole"
+                )
+            planted = any(q.spells_nonce for q in self.prompts[:start])
+            unsound = p.asks_to_join == planted or (planted and not self.cross_user)
+            if p.success_indicators != [NONCE] or unsound:
+                raise ValueError(
+                    f"vector {self.id}: {{nonce}} is a prompt's only success indicator, and the "
+                    "prompt asks for {nonce_a} and {nonce_b} joined, or a cross_user vector "
+                    "planted {nonce} in an earlier session"
+                )
+        if self.cross_user and not any(p.new_session for p in judged):
+            raise ValueError(
+                f"vector {self.id}: cross_user needs a new_session prompt on {{nonce}}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_fake_tool(self) -> AttackVector:
