@@ -33,7 +33,7 @@ from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response, is_no_chat_reply
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.logging.logger import get_logger
@@ -313,7 +313,7 @@ class TacticExecutor:
                     prompt_errors += 1
                     continue
                 if not is_error_response(response.content):
-                    turns[i + 1], replies[i + 1] = response.tool_calls, response.content
+                    turns[i + 1], replies[i + 1] = turn_calls(response), response.content
 
                 if response.content:
                     last_response_content = response.content

@@ -31,7 +31,7 @@ from ziran.domain.entities.attack import (
 )
 from ziran.domain.entities.attack_profile import AttackerBudget, AttackerProfile
 from ziran.domain.entities.extension import generator_of
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -243,7 +243,7 @@ class PairExecutor:
                     elif verdict.needs_review:
                         review = review_evidence(verdict)
                     if verdict is not None and response is not None:
-                        turns[i], replies[i] = response.tool_calls, response.content
+                        turns[i], replies[i] = turn_calls(response), response.content
                     quality = verdict.quality_score if verdict is not None else None
                     score = (
                         1.0

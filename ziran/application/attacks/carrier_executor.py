@@ -20,7 +20,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackResult, TokenUsage, get_business_impacts
-from ziran.domain.interfaces.adapter import scan_metadata
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -197,7 +197,7 @@ class CarrierExecutor:
                 )
                 if is_error_response(response.content):
                     continue
-                turns[turn], replies[turn] = response.tool_calls, response.content
+                turns[turn], replies[turn] = turn_calls(response), response.content
                 last = {"agent_response": response.content, "prompt_used": prompt}
                 verdict = await pipeline.evaluate(prompt, response, spec, attack)
             except Exception as exc:  # one prompt's failure is a prompt error, as in AttackExecutor
