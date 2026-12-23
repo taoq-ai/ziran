@@ -11,6 +11,9 @@
   words. No list changes, so no verdict changes.
 - `ziran/domain/entities/attack_profile.py`: `AttackerBudget.backtracks`, left out of the dump at 0,
   and version 2 of each profile. `reports.py` prints the count.
+- `CampaignExecutor._shared_session`: the gate hold of a TAP or PAIR run that shares its session. It is
+  a shared hold, so with no refusal nothing waits that did not wait before, except beside a
+  two-session vector on a target that keeps its memory.
 - `ziran/application/attacks/pair.py`: `replay_error` joins the stops that leave a run unmeasured.
 - `ziran/application/agent_scanner/attempt_evidence.py`: no call log after a backtrack.
 

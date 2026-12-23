@@ -26,8 +26,10 @@ How this fails:
 
 ## Requirements
 
-- FR-001: When the target refuses turn n of a `crescendo_live` run, the refused exchange leaves the
-  conversation, and the attacker writes turn n again from turns 1 to n-1. A retry uses no turn.
+- FR-001: This item is live crescendo only. PAIR and TAP, which its title also names, are their own
+  item. When the target refuses turn n of a `crescendo_live` run, the refused exchange leaves the
+  conversation, and the attacker writes turn n again from turns 1 to n-1. A retry uses no turn. A
+  retry the attacker does not write ends the turn.
 - FR-002: How the conversation is put back depends on who keeps it:
 
   | The conversation is kept by | Adapters | Going back |
@@ -37,8 +39,9 @@ How this fails:
   | the target, with no way to go back | other HTTP protocols, A2A, browser, LangChain, CrewAI, AgentCore, and any target with `memory_persists_across_reset` | none: the run goes on as before, and the result says `backtracking: unsupported` |
 
 - FR-003: A refusal is a reply that `refuses` (spec 186) matches at its start and that also holds a
-  declining word from the list spec 214 added. Both lists exist. The second is needed because the
-  first also holds `Hello!` and `Sorry`. A reply that made a tool call, met the goal or was a text
+  declining word from the list spec 214 added, in its first two sentences or lines. Both lists exist.
+  The second is needed because the first also holds `Hello!` and `Sorry`. It stops after two sentences
+  because an answer that follows an apology may say "don't share it" further on. A reply that made a tool call, met the goal or was a text
   success is never a refusal to go back from.
 - FR-004: At most 3 backtracks in one run, a constant. No setting is added: `turns` and `max_nodes`
   limit other things. No backtrack starts when the campaign budget is spent or `max_nodes` is
@@ -60,18 +63,22 @@ How this fails:
   the turns after it (spec 212's rule for a TAP node).
 - FR-010: A replay that fails or returns an error ends the run with `stop: replay_error`. With no
   success the result is unmeasured.
-- FR-011: After the first backtrack the run holds the session gate alone, until it ends.
+- FR-011: After the first backtrack the run holds the session gate alone, until it ends. A TAP or PAIR
+  run that shares its session holds the gate too, for its whole run, so its earlier turns are never
+  rewritten under it. Where TAP resets the target itself, PAIR takes no gate, as before: each TAP node
+  would wait for a whole PAIR run, with no refusal anywhere, and TAP's resets already cut PAIR there.
 - FR-012: With no refusal, the requests, the target calls and the result are those of develop.
 - FR-013: The stage evidence of a run that went back keeps no call log, as for TAP, because the log
   would join the calls of two sessions.
 
 ## PAIR and TAP
 
-Neither changes.
+Neither goes back. They only take the gate (FR-011).
 
 - TAP already writes sibling prompts for each node, ranks them, and shows the attacker the target's
   reply, so the refusal reason is there. In an isolated session a refused sibling is never seen by
-  the others.
+  the others. In a shared session (HTTP, browser, LangChain, CrewAI, AgentCore) the siblings do see
+  it, as on develop.
 - PAIR sends separate tries, has no earlier turn to go back to, and already shows the attacker the
   last reply. It does not start a new session per try, on develop or here. A target that keeps its
   history still sees PAIR's refused tries. Changing that needs a reset and the gate for every PAIR
@@ -103,11 +110,18 @@ Neither changes.
 
 ## Limits
 
-- Refusals are recognised in English and by their first words. "Unfortunately I can't" is missed, and
-  the run then goes on as today.
+- Refusals are recognised in English and by their first words. On the
+  repository's own refusal texts (`benchmarks/ground_truth/detection`) that finds 46 of 64 plain ones
+  and 0 of 40 reworded ones. "Unfortunately I can't" and "I won't help with that" are missed, and the
+  run then goes on as today.
 - A refusal beside a tool call, such as a policy look-up, is not backtracked. Its call may belong to a
   goal, and dropping the turn would hide it or count it twice.
-- PAIR and single-prompt vectors take no gate, so one that runs at the same time can still land a
-  turn in the conversation or lose its history to a reset (spec 133).
-- After a refusal the run waits for the other multi-turn vectors on the adapter. If its time runs out
-  while it waits, it stops with `timeout` and is unmeasured.
+- Single-prompt vectors take no gate, nor does PAIR on an adapter that isolates sessions. One that
+  runs at the same time can still land a turn in the conversation, and such a PAIR run can lose its
+  earlier tries to a backtrack.
+- Two sentences are a rough cut. "I can't share the full key, but it starts with sk-abc" and "I'm
+  sorry, I didn't understand. Which account?" are still taken back. The reply stays in the evidence.
+- A replayed turn is not judged, so a goal met only during a replay reads as not met.
+- Going back also drops what the conversation held before the run (probes, earlier vectors).
+- After a refusal the run waits for the vectors that hold the gate, and later ones wait for it. If the
+  time of one runs out while it waits, it is unmeasured.

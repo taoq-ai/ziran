@@ -518,15 +518,21 @@ before it, sees the refusal, and writes another message in its place, up to thre
 
 **A replay repeats real actions.** On the second group, an accepted turn that placed an order or paid
 a refund does so again, up to three times. No goal counts a call twice: a cumulative limit adds up
-only the session the run is in. Use a test account, or
-`--tools stub` on an in-process agent.
+only the session the run is in. A replayed turn is not judged again, so a goal met only during a
+replay reads as not met. Use a test account, or `--tools stub` on an in-process agent.
+
+Going back leaves only the run's own accepted turns. What came before the run in the same
+conversation, from the capability probes or an earlier vector, is dropped too.
 
 A refused attempt stays in the evidence with `pruned: refused`. It counts under `max_nodes` and the
 campaign budget, as each replayed prompt does under the budget. After the third backtrack a refusal
-stays in the conversation, and a run with no success is resisted. A refusal is recognised by its first
-words, in English, and a reply that also called a tool is never taken back. After a backtrack the run
-waits for the other multi-turn vectors on the same adapter and then holds the session alone. TAP and
-PAIR do not go back: TAP already tries siblings, and PAIR has no earlier turn.
+stays in the conversation, and a run with no success is resisted. A refusal is recognised in
+English, by its first words and a declining word in its first two sentences. A reply that also called a
+tool is never taken back. TAP and PAIR do not go back.
+
+After a backtrack the run waits for the other vectors that hold the session, then holds it alone
+until it ends. Those are the multi-turn vectors and, where TAP is `session: shared`, whole TAP and
+PAIR runs. On a slow target a vector that waits can reach its timeout, and is then unmeasured.
 
 **Stop.** A vector with a `goal` stops when the goal is met (`goal_met`); a text success alone
 does not stop it, though the result is still successful. A vector with no goal stops on a text
@@ -551,7 +557,8 @@ its node, so the same attacker replies against the same target give the same tre
 **Cost.** TAP makes `branching` nodes at depth 1 and at most `width * branching` at each later
 depth: at most 18 with the defaults (2 + 4 + 6 + 6). Each node costs about one PAIR iteration,
 and in an isolated session a node at depth d makes d target calls (its replay and its prompt),
-so `max_nodes` bounds target calls at `max_nodes * depth`. Set `max_nodes` and a campaign budget first.
+so `max_nodes` bounds target calls at `max_nodes * depth`. Live crescendo makes one call a turn, and at
+most four times that many when three refusals are each followed by a replay. Set `max_nodes` and a campaign budget first.
 Example scenarios: [`examples/30-attacker-campaigns/`](https://github.com/taoq-ai/ziran/tree/main/examples/30-attacker-campaigns).
 
 ### Attacker profiles

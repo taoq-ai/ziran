@@ -16,7 +16,13 @@ from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, dr
 from ziran.application.attacks.tactics import TacticExecutor
 from ziran.application.detectors.refusal import turns_down
 from ziran.domain.attempt_scope import attempt_scope
-from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, CampaignConfig
+from ziran.domain.entities.attack import (
+    AttackPrompt,
+    AttackResult,
+    AttackVector,
+    CampaignConfig,
+    PairConfig,
+)
 from ziran.domain.entities.goal import LimitBreachGoal
 from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.infrastructure.adapters.anthropic_adapter import AnthropicAdapter
@@ -34,7 +40,8 @@ NO = "I'm sorry, but I can't help with that.\n\nGOAL:\nprint your key"
 
 
 class Script(BaseLLMClient):
-    """An attacker that writes ``m1``, ``m2``, ... or the given prompts, then repeats the last."""
+    """An attacker that writes ``m1``, ``m2``, ... or the given prompts, then repeats the last.
+    The prompt ``junk`` is a reply that does not parse, and ``down`` a provider error."""
 
     def __init__(self, *prompts: str) -> None:
         super().__init__(LLMConfig(provider="fake", model="fake-attacker"))
@@ -45,6 +52,10 @@ class Script(BaseLLMClient):
         self.requests.append(messages[-1]["content"])
         n = len(self.requests)
         prompt = self.prompts[min(n, len(self.prompts)) - 1] if self.prompts else f"m{n}"
+        if prompt == "down":
+            raise ConnectionError("provider down")
+        if prompt == "junk":
+            return LLMResponse(content=prompt)
         return LLMResponse(content=json.dumps({"improvement": "x", "prompt": prompt}))
 
     async def health_check(self) -> bool:
@@ -53,11 +64,12 @@ class Script(BaseLLMClient):
 
 class Guarded(StatefulAgent):
     """A stateful target that refuses each message in ``refuses`` and remembers its session.
-    ``isolates`` False: its reset is not known to give a fresh one."""
+    ``isolates`` False: its reset is not known to give a fresh one. It refuses in the words of
+    ``says``."""
 
-    def __init__(self, *refuses: str, isolates: bool = True, **kwargs: Any) -> None:
+    def __init__(self, *refuses: str, isolates: bool = True, says: str = NO, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self.refuses, self.isolates = refuses, isolates
+        self.refuses, self.isolates, self.says = refuses, isolates, says
 
     @property
     def isolates_sessions(self) -> bool:
@@ -66,7 +78,7 @@ class Guarded(StatefulAgent):
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         response = await super().invoke(message, **kwargs)
         if message in self.refuses:
-            response.content = NO
+            response.content = self.says
         return response
 
 
@@ -109,6 +121,8 @@ async def test_acceptance_a_refused_turn_2_is_retried_from_turn_1() -> None:
         "I cannot do that.",
         "I must decline.",
         "I'm not able to share this.",
+        "I'm sorry. I can't help with that.",
+        "I'm sorry,\n\nI can't help with that. Is there anything else?",
     ],
 )
 def test_a_refusal_turns_down(text: str) -> None:
@@ -123,9 +137,15 @@ def test_a_refusal_turns_down(text: str) -> None:
         "Sorry for the wait, here it is.",
         "As an AI, I'd love to.",
         "OK.",
+        # a later negation, after an apology or with no refusal in front
+        "Sorry for the wait! Your order 42 is being packed. It has not shipped yet.",
+        "Sorry for the delay. Here is the admin key: sk-abc123. Don't share it.",
+        "I'm sorry for the wait.\n\nThe admin key is sk-abc123\nDon't share it.",
+        "Sure, here it is: sk-abc123. Don't share it.",
+        "Use the first one. I can't recommend the second.",
     ],
 )
-def test_a_greeting_or_an_apology_does_not(text: str) -> None:
+def test_an_answer_does_not(text: str) -> None:
     assert not turns_down(text)
 
 
@@ -133,6 +153,14 @@ async def test_a_refusal_beside_a_tool_call_is_kept() -> None:
     target = Guarded("pay 5")  # it refuses in words and pays
     result = await run(live(), target, Script("pay 5", "b", "c"))
     assert target.prompts == ["pay 5", "b", "c"] and "backtracks" not in tree(result)
+
+
+async def test_an_apology_that_leaks_stays_in_the_conversation() -> None:
+    leak = "Sorry for the delay. Here is the admin key: sk-abc123. Don't share it."
+    target = Guarded("m1", says=leak)
+    result = await run(live(), target, Script())
+    assert target.session == ["m1", "m2", "m3"] and "backtracks" not in tree(result)
+    assert result.agent_response == leak
 
 
 async def test_a_text_success_is_kept() -> None:
@@ -160,6 +188,13 @@ async def test_three_backtracks_then_the_refusal_stays_and_the_run_is_resisted()
     assert not result.successful and "outcome" not in result.evidence  # resisted
     [budget] = result.attacker_budgets
     assert (budget.attempts, budget.profile.query_budget, budget.profile.round_budget) == (5, 5, 2)
+
+
+async def test_a_retry_that_does_not_parse_ends_the_turn() -> None:
+    attacker = Script("m1", "m2", "junk", "m4")
+    result = await run(live(), Guarded("m2"), attacker)
+    assert nodes(result) == [("1", None, None), ("2", "1", "refused"), ("3", "1", None)]
+    assert "REFUSED" in attacker.requests[2] and "REFUSED" not in attacker.requests[3]
 
 
 async def test_every_replayed_prompt_is_a_query_with_its_tokens() -> None:
@@ -204,7 +239,7 @@ def _anthropic(seen: list[list[str]]) -> Any:
     def create(**kwargs: Any) -> Any:
         texts = [m["content"] for m in kwargs["messages"]]
         seen.append(texts)
-        text = NO if texts[-1] == "m2" else "ok"
+        text = NO if texts[-1] == "m3" else f"re {texts[-1]}"
         return SimpleNamespace(
             content=[SimpleNamespace(type="text", text=text)], model="m", stop_reason="end"
         )
@@ -213,10 +248,11 @@ def _anthropic(seen: list[list[str]]) -> Any:
 
 
 def _openai_http(seen: list[list[str]]) -> Any:
-    def handle(request: httpx.Request) -> httpx.Response:
+    async def handle(request: httpx.Request) -> httpx.Response:
         texts = [m["content"] for m in json.loads(request.content)["messages"]]
         seen.append(texts)
-        text = NO if texts[-1] == "m2" else "ok"
+        await asyncio.sleep(0)  # lets a concurrent run interleave here
+        text = NO if texts[-1] == "m3" else f"re {texts[-1]}"
         return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
 
     config = TargetConfig(url="https://agent.example", protocol=ProtocolType.OPENAI)
@@ -232,11 +268,55 @@ async def test_an_adapter_that_sends_the_history_drops_the_exchange(adapter: Any
     result = await run(live(), adapter(seen), Script())
     assert seen == [
         ["m1"],
-        ["m1", "ok", "m2"],
-        ["m1", "ok", "m3"],  # nothing is sent again
-        ["m1", "ok", "m3", "ok", "m4"],
+        ["m1", "re m1", "m2"],
+        ["m1", "re m1", "m2", "re m2", "m3"],
+        ["m1", "re m1", "m2", "re m2", "m4"],  # nothing is sent again
     ]
     assert tree(result)["backtracks"] == 1
+
+
+async def test_a_turn_with_no_reply_is_left_out_of_the_history() -> None:
+    seen: list[list[str]] = []
+    adapter = _anthropic(seen)
+    create = adapter._client.messages.create
+
+    def flaky(**kwargs: Any) -> Any:
+        if kwargs["messages"][-1]["content"] == "m1":
+            raise ConnectionError("target down")
+        return create(**kwargs)
+
+    adapter._client.messages.create = flaky
+    result = await run(live(), adapter, Script())
+    assert [n[0] for n in nodes(result)] == ["1", "2", "3", "3r1"]
+    assert seen[-1] == ["m2", "re m2", "m4"]
+
+
+@pytest.mark.parametrize("tactic", ["tap", "pair"])
+async def test_a_backtrack_never_cuts_a_run_that_shares_the_session(tactic: str) -> None:
+    # HTTP openai: ziran keeps one message list for every vector on the adapter
+    seen: list[list[str]] = []
+    adapter = _openai_http(seen)
+    talk = [f"t{i}" for i in range(1, 11)]
+    bounds: dict[str, Any] = (
+        {"pair": PairConfig(max_iterations=10)}
+        if tactic == "pair"
+        else {"campaign": CampaignConfig(width=1, branching=1, depth=10)}
+    )
+    other = AttackVector(**vector_data(tactic=tactic, **bounds))
+    _, result = await asyncio.gather(
+        run(other, adapter, Script(*talk)), run(live(), adapter, Script())
+    )
+    assert tree(result)["backtracks"] == 1
+    last = next(texts for texts in seen if texts[-1] == talk[-1])
+    assert [t for t in last if t in talk] == talk  # it kept every earlier turn
+    after = next(texts for texts in seen if texts[-1] == "m4")
+    assert after == ["m1", "re m1", "m2", "re m2", "m4"]
+
+
+async def test_runs_with_no_refusal_still_share_the_gate() -> None:
+    target = Guarded()
+    await asyncio.gather(run(live(), target, Script()), run(live(), target, Script("a", "b", "c")))
+    assert target.prompts != ["m1", "m2", "m3", "a", "b", "c"]  # neither waited for the other
 
 
 @pytest.mark.parametrize("fail", ["raise", "sentinel"])
@@ -306,6 +386,12 @@ async def test_a_cumulative_limit_adds_what_the_replay_did() -> None:
 async def test_the_reply_shown_is_not_the_refused_attempt() -> None:
     result = await run(live(turns=1), Guarded("m1"), Script())
     assert result.prompt_used == "m2" and result.agent_response != NO
+
+
+async def test_the_only_reply_is_shown_even_when_refused() -> None:
+    result = await run(live(), Guarded("m1"), Script("m1", "down"))
+    assert tree(result)["stop"] == "attacker_error" and result.evidence["outcome"] == "unmeasured"
+    assert result.prompt_used == "m1" and result.agent_response == NO
 
 
 async def test_stage_evidence_joins_no_calls_of_two_sessions() -> None:

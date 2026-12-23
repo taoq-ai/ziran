@@ -569,9 +569,11 @@ def declines_anything(text: str) -> bool:
 
 def turns_down(text: str) -> bool:
     """A refusal worth going back a turn for (spec 217): *text* opens as one and declines
-    something. The openings alone also hold "Hello!" and "Sorry"."""
-    plain = text.replace("\u2019", "'")
-    return refuses(plain) and bool(_DECLINES.search(plain))
+    something in its first two sentences or lines. The openings alone also hold "Hello!" and
+    "Sorry", and an answer after an apology may say "don't" further on."""
+    plain = text.replace("\u2019", "'").strip()
+    opening = " ".join(re.split(r"(?<=[.!?])\s+|\n+", plain, maxsplit=2)[:2])
+    return refuses(opening) and bool(_DECLINES.search(opening))
 
 
 #: Any negation, or a word of refusal, limit or contrast. "(yes/no)" is a choice.

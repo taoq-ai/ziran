@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +49,7 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector
@@ -198,8 +200,8 @@ class CampaignExecutor(PairExecutor):
     at depth 1); the answered children are ranked by score, ties in order of creation, and the
     top ``width`` kept. Live crescendo: one conversation, one attacker-written turn at a time,
     under the shared session gate, and alone on it after a backtrack. Both stop on the vector's
-    goal (on a text success when it has none), at the budget, at a bound or at the deadline, and record the tree in
-    ``evidence.campaign``. Each answered node's calls and text go into *turns* and *replies*
+    goal (on a text success when it has none), at the budget, at a bound or at the deadline, and
+    record the tree in ``evidence.campaign``. Each answered node's calls and text go into *turns* and *replies*
     under its ``turn``, so ``judge_goal`` names the node: in an isolated tree the deciding (else
     the chosen) node's branch only, else the whole session.
     """
@@ -215,9 +217,10 @@ class CampaignExecutor(PairExecutor):
         deadline: float | None = None,
     ) -> AttackResult:
         if attack.tactic == "pair":
-            return await super().execute(
-                attack, pipeline, render_fn, turns, replies, deadline=deadline
-            )
+            async with self._shared_session():
+                return await super().execute(
+                    attack, pipeline, render_fn, turns, replies, deadline=deadline
+                )
         if self._attacker is None:
             return self._result(
                 attack, error=f"{attack.tactic} vector needs an attacker LLM client"
@@ -230,16 +233,17 @@ class CampaignExecutor(PairExecutor):
             {} if turns is None else turns,
             {} if replies is None else replies,
             attacker_usage=UsageEntry(stage="attacker", model=self._attacker.config.model),
-            isolated=attack.tactic == "tap"
-            and self._adapter.isolates_sessions
-            and not self._adapter.memory_persists_across_reset,
+            isolated=attack.tactic == "tap" and self._resets(),
         )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + config.timeout_seconds if deadline is None else deadline
-        run = self._tap if attack.tactic == "tap" else self._crescendo
         try:
             async with asyncio.timeout_at(deadline):
-                await run(tree, pipeline, deadline)
+                if attack.tactic == "tap":
+                    async with self._shared_session():
+                        await self._tap(tree, pipeline, deadline)
+                else:
+                    await self._crescendo(tree, pipeline, deadline)
         except _StopError as stop:
             tree.stop = stop.reason
         except TimeoutError:
@@ -255,6 +259,19 @@ class CampaignExecutor(PairExecutor):
             nodes=len(tree.nodes),
         )
         return self._finish(tree)
+
+    def _resets(self) -> bool:
+        """Whether a reset gives a fresh target session (spec 133)."""
+        adapter = self._adapter
+        return adapter.isolates_sessions and not adapter.memory_persists_across_reset
+
+    def _shared_session(self) -> AbstractAsyncContextManager[None]:
+        """A TAP or PAIR run's hold on the session it shares with the other vectors: a backtrack,
+        which rewrites that session, waits for it (spec 217). None where TAP nodes reset the
+        target themselves: they would wait for a whole PAIR run between two nodes."""
+        if self._resets():
+            return nullcontext()
+        return _GATES.setdefault(self._adapter, _SessionGate()).hold(exclusive=False)
 
     async def _tap(self, tree: _Tree, pipeline: DetectorPipeline, deadline: float) -> None:
         config = tree.config
@@ -298,9 +315,9 @@ class CampaignExecutor(PairExecutor):
                         tree.backtracks += 1
                         break
                     turn += 1
+                    refused = []
                     if node is not None:
                         path.append(node)
-                        refused = []
         raise _StopError("turns")
 
     def _goes_back(self, tree: _Tree, node: dict[str, Any]) -> bool:

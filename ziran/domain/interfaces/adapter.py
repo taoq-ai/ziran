@@ -199,7 +199,8 @@ class BaseAgentAdapter(ABC):
     @property
     def sent_history(self) -> list[dict[str, str]] | None:
         """The kept ``role``/``content`` messages, when each call sends them as the whole
-        conversation: a caller that rewrites the list goes back a turn (spec 217).
+        conversation: a caller that rewrites the list goes back a turn (spec 217). Return the
+        live list the next call sends, not a copy: a change to a copy reaches no one.
 
         None by default: the framework or the target keeps the conversation.
         """
