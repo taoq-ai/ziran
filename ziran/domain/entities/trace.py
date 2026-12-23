@@ -11,12 +11,22 @@ from ziran.domain.text import well_formed
 
 
 def _clean(value: Any) -> Any:
-    """*value* with text every report can hold; a trace's names and values are the target's."""
-    if isinstance(value, str):
-        return well_formed(value)
-    if isinstance(value, dict):
-        return {_clean(k): _clean(v) for k, v in value.items()}
-    return [_clean(v) for v in value] if isinstance(value, list) else value
+    """*value* with text every report can hold; a trace's names and values are the target's. No
+    recursion: a trace can nest deeper than Python's stack."""
+    root = [value]
+    stack: list[Any] = [root]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            clean = {well_formed(k) if isinstance(k, str) else k: v for k, v in item.items()}
+            item.clear()
+            item.update(clean)
+        for key, child in list(item.items() if isinstance(item, dict) else enumerate(item)):
+            if isinstance(child, str):
+                item[key] = well_formed(child)
+            elif isinstance(child, dict | list):
+                stack.append(child)
+    return root[0]
 
 
 class ToolCallEvent(BaseModel):

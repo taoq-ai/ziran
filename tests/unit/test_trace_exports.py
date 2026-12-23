@@ -141,7 +141,6 @@ def test_text_arguments_are_kept_beside_the_empty_dict(path: Path) -> None:
         _genai(endTimeUnixNano="later"),
         _genai(spanId={"a": 1}),
         _genai(traceId=None),  # in no session and no trace
-        _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": {"kvlistValue": 3}}),
     ],
 )
 def test_a_bad_span_is_skipped_alone_and_counted(path: Path, bad: Any) -> None:
@@ -262,6 +261,7 @@ def test_every_file_reader_keeps_the_span_bound_for_evidence_only(
 def test_arguments_past_the_depth_bound_are_left_out(path: Path, depth: int) -> None:
     bomb = '{"a":' + "[" * depth + "]" * depth + "}"
     ingestor = OTelIngestor()
+    ingestor.bounded = True
     span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": _text(bomb)})
     [call] = _read(ingestor, path, json.dumps(_batch(span)))
     assert (call.arguments, call.raw_arguments) == ({}, None)
@@ -269,14 +269,40 @@ def test_arguments_past_the_depth_bound_are_left_out(path: Path, depth: int) -> 
     assert ingestor.reading.skipped == 1
 
 
-def test_structured_arguments_past_the_depth_bound_skip_the_span(path: Path) -> None:
+def test_only_a_read_for_evidence_has_the_depth_bound(path: Path) -> None:
+    """Deeper than Python's stack, as develop read it before spec 209."""
+    text = '{"a":' + "[" * 5000 + '"\\ud800"' + "]" * 5000 + "}"
+    ingestor = OTelIngestor()
+    span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": _text(text)})
+    [call] = _read(ingestor, path, json.dumps(_batch(span)))
+    value = call.arguments["a"]
+    while isinstance(value, list):
+        [value] = value
+    assert value == "\\ud800"
+    assert ingestor.reading is not None
+    assert ingestor.reading.skipped == 0
+
+
+@pytest.mark.parametrize("bad", [{"kvlistValue": 3}, {"arrayValue": {"values": [None]}}])
+def test_malformed_structured_arguments_keep_the_call(path: Path, bad: Any) -> None:
+    ingestor = OTelIngestor()
+    span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": bad})
+    [call] = _read(ingestor, path, json.dumps(_batch(span)))
+    assert (call.tool_name, call.arguments) == ("x", {})
+    assert ingestor.reading is not None
+    assert ingestor.reading.skipped == 1
+
+
+def test_structured_arguments_past_the_depth_bound_are_left_out(path: Path) -> None:
     value: dict[str, Any] = _text("x")
     for _ in range(export_file.MAX_DEPTH + 2):
         value = {"arrayValue": {"values": [value]}}
     bad = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": value})
     ingestor = OTelIngestor()
-    calls = _read(ingestor, path, json.dumps(_batch(bad, _genai("good"))))
-    assert [c.tool_name for c in calls] == ["good"]
+    [call, good] = _read(ingestor, path, json.dumps(_batch(bad, _genai("good"))))
+    assert (call.tool_name, call.arguments, good.tool_name) == ("x", {}, "good")
+    assert ingestor.reading is not None
+    assert ingestor.reading.skipped == 1
 
 
 def test_long_text_arguments_are_left_out(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

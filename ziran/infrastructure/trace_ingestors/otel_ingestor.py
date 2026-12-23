@@ -89,7 +89,7 @@ def _tool_call(span: dict[str, Any], reading: ExportReading) -> ToolCallEvent | 
         parent_span_id=span.get("parentSpanId"),
         trace_id=span.get("traceId"),
         executed=operation in (None, "execute_tool"),
-        **call_fields(_plain(arguments), _plain(result), reading),
+        **call_fields(arguments, result, reading, _plain),
     )
 
 

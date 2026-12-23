@@ -1,9 +1,8 @@
 """Reads of a trace export file (spec 209).
 
 An export is untrusted: the target and whoever talks to it choose its content. Every ingestor
-reads its file through this module, which bounds the nesting depth and counts what it leaves out
-in an :class:`ExportReading`. A read for evidence (``reading.bounded``) also stops at the bytes,
-lines and spans below; chain analysis of an operator's own traces reads the whole file.
+reads its file through this module, which counts what it leaves out in an :class:`ExportReading`. A
+read for evidence (``reading.bounded``) keeps to the bounds below; chain analysis of an operator's own traces reads the whole file.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from ziran.domain.ports.trace_ingestor import ExportError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
     from pathlib import Path
 
     from ziran.domain.entities.trace import ExportReading, ToolCallEvent
@@ -137,7 +136,7 @@ def _parsed(value: Any, bounded: bool) -> Any:
     """A call's arguments or result, JSON text parsed.
 
     Raises:
-        ValueError: nested deeper than the bound, or longer in a bounded read.
+        ValueError: past what a parser can nest, or past the depth or length of a bounded read.
     """
     if isinstance(value, str):
         if bounded and len(value) > MAX_ARGUMENT_CHARS:
@@ -148,6 +147,8 @@ def _parsed(value: Any, bounded: bool) -> Any:
             raise ValueError("value nested too deep") from None
         except ValueError:
             return value
+    if not bounded:
+        return value
     level = [value]
     for _ in range(MAX_DEPTH):
         level = [
@@ -161,16 +162,23 @@ def _parsed(value: Any, bounded: bool) -> Any:
     raise ValueError("value nested too deep")
 
 
-def call_fields(arguments: Any, result: Any, reading: ExportReading) -> dict[str, Any]:
-    """The :class:`ToolCallEvent` fields of a call's exported arguments and result, if any. One
-    past the bounds is left out and counted: the call stays, so a chain through it still shows."""
+def call_fields(
+    arguments: Any,
+    result: Any,
+    reading: ExportReading,
+    plain: Callable[[Any], Any] = lambda value: value,
+) -> dict[str, Any]:
+    """The :class:`ToolCallEvent` fields of a call's exported arguments and result, if any;
+    *plain* takes one out of its format. One that is malformed or past the bounds is left out and
+    counted: the call stays, so a chain through it still shows."""
     fields: dict[str, Any] = {}
     for name, value in (("arguments", arguments), ("result", result)):
-        if value is None:
-            continue
         try:
+            value = plain(value)
+            if value is None:
+                continue
             value = _parsed(value, reading.bounded)
-        except ValueError:
+        except BAD_SPAN:
             reading.skipped += 1
             continue
         if name == "arguments" and not isinstance(value, dict):
