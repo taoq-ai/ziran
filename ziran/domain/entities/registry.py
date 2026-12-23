@@ -51,6 +51,8 @@ class DriftFinding(BaseModel):
     current_value: str | None = None
     suspected_canonical: str | None = None
     message: str
+    # The watched server, where server_name holds a tool's name (its typosquat finding).
+    source: str | None = Field(default=None, exclude=True)
 
     def fingerprint(self) -> str:
         """Stable dedup key: ``(server, tool, drift-kind)``."""

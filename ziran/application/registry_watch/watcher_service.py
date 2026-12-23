@@ -7,12 +7,19 @@ allows dependency injection for testing.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ziran.application.alerting.dispatch import dispatch
 from ziran.application.registry_watch.typosquat_detector import detect as detect_typosquat
 from ziran.application.static_analysis.mcp_metadata_analyzer import MCPMetadataAnalyzer
+from ziran.domain.entities.alerting import (
+    AlertableFinding,
+    digest_fingerprint,
+    drift_fingerprint,
+    severity_rank,
+)
 from ziran.domain.entities.registry import (
     DriftFinding,
     ManifestSnapshot,
@@ -30,6 +37,18 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 _METADATA_ANALYZER = MCPMetadataAnalyzer()
+
+# What one watched (untrusted) server may make us analyse; spec 222 has the reasons.
+MAX_TOOLS = 10_000
+MAX_NAME_LENGTH = 1024
+MAX_FINDINGS = 20_000
+# Findings of one server in the terminal table and in the alerts; the report has all of them.
+MAX_SHOWN = 100
+_MAX_LISTED = 500  # characters of tool names in the alert about the findings left out
+
+
+class ServerNotReadError(ValueError):
+    """Why a server was not read. The user sees the message, so it never quotes the server."""
 
 
 class ManifestFetcher(Protocol):
@@ -177,6 +196,44 @@ def _raw_to_snapshot(server_name: str, raw: dict[str, Any]) -> ManifestSnapshot:
     )
 
 
+def _analyse(
+    server_name: str,
+    raw: dict[str, Any],
+    old_snapshot: ManifestSnapshot | None,
+    config: RegistryConfig,
+) -> tuple[ManifestSnapshot, list[DriftFinding]]:
+    """Return the new snapshot and all findings of one server.
+
+    Raises:
+        ServerNotReadError: the server is over a limit.
+    """
+    raw_tools = raw.get("tools", [])
+    if len(raw_tools) > MAX_TOOLS:
+        raise ServerNotReadError(f"too large: more than {MAX_TOOLS} tools")
+    # Every finding repeats the name ("id" is what the metadata analyzer reads first).
+    if any(len(str(t.get(k, ""))) > MAX_NAME_LENGTH for t in raw_tools for k in ("id", "name")):
+        raise ServerNotReadError(f"too large: a tool name longer than {MAX_NAME_LENGTH} characters")
+
+    snapshot = _raw_to_snapshot(server_name, raw)
+    if old_snapshot is not None:
+        findings = _diff_manifests(server_name, old_snapshot, snapshot)
+    else:
+        findings = _metadata_findings(server_name, raw_tools)
+
+    findings.extend(detect_typosquat(server_name, config.allowlist, config.exemptions))
+    # Also check tool names for typosquats
+    for tool in snapshot.tools:
+        tool_typo = detect_typosquat(tool.name, config.allowlist, config.exemptions)
+        for f in tool_typo:
+            f.tool_name = tool.name
+            f.source = server_name
+        findings.extend(tool_typo)
+
+    if len(findings) > MAX_FINDINGS:
+        raise ServerNotReadError(f"too large: more than {MAX_FINDINGS} findings")
+    return snapshot, findings
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Public API
 # ──────────────────────────────────────────────────────────────────────
@@ -197,50 +254,79 @@ async def watch(
     4. Runs typosquat detection against the allowlist.
     5. Saves the new snapshot (only on success).
 
-    Fetch errors are logged (exception type only) and do **not** corrupt
-    stored snapshots.
+    A server that cannot be fetched or analysed, or that is over a limit, is
+    logged (exception type only). It yields no finding and keeps its snapshot.
 
     Returns:
         ``(findings, unreachable)`` where *unreachable* lists the names of
-        servers whose manifest could not be fetched.
+        those servers, with the reason in parentheses where there is one to give.
     """
     all_findings: list[DriftFinding] = []
     unreachable: list[str] = []
 
     for server in config.servers:
+        old_snapshot = snapshot_store.load(server.name)
         try:
             # one server's lone surrogate must not end the run at a snapshot, report or alert
             raw = well_formed_tree(await fetcher.fetch(server))
+            new_snapshot, findings = _analyse(server.name, raw, old_snapshot, config)
+        except ServerNotReadError as exc:
+            logger.warning("server_not_read", server=server.name, reason=str(exc))
+            unreachable.append(f"{server.name} ({exc})")
+            continue
         except Exception as exc:
             # Type name only: exception text may carry URLs, args or payloads.
             logger.warning("manifest_fetch_failed", server=server.name, error=type(exc).__name__)
             unreachable.append(server.name)
             continue
 
-        new_snapshot = _raw_to_snapshot(server.name, raw)
-        old_snapshot = snapshot_store.load(server.name)
-
-        if old_snapshot is not None:
-            drift = _diff_manifests(server.name, old_snapshot, new_snapshot)
-            all_findings.extend(drift)
-        else:
-            all_findings.extend(_metadata_findings(server.name, raw.get("tools", [])))
-
-        # Typosquat detection
-        typo_findings = detect_typosquat(server.name, config.allowlist, config.exemptions)
-        all_findings.extend(typo_findings)
-
-        # Also check tool names for typosquats
-        for tool in new_snapshot.tools:
-            tool_typo = detect_typosquat(tool.name, config.allowlist, config.exemptions)
-            for f in tool_typo:
-                f.tool_name = tool.name
-            all_findings.extend(tool_typo)
-
-        # Save new snapshot only after successful fetch
-        snapshot_store.save(server.name, new_snapshot)
+        try:
+            snapshot_store.save(server.name, new_snapshot)
+        except ValueError as exc:  # pydantic refuses a schema nested about 250 levels deep
+            logger.warning("snapshot_not_stored", server=server.name, error=type(exc).__name__)
+            unreachable.append(f"{server.name} (its answer cannot be stored)")
+            continue
+        all_findings.extend(findings)
 
     return all_findings, unreachable
+
+
+def most_severe_per_server(
+    findings: list[DriftFinding],
+) -> tuple[list[DriftFinding], list[DriftFinding]]:
+    """Split *findings* into at most ``MAX_SHOWN`` per server and the rest.
+
+    One hostile server can cause thousands; it must not crowd out those of another.
+    """
+    shown: list[DriftFinding] = []
+    rest: list[DriftFinding] = []
+    count: Counter[str] = Counter()
+    for f in sorted(findings, key=lambda f: severity_rank(f.severity), reverse=True):
+        server = f.source or f.server_name
+        count[server] += 1
+        (shown if count[server] <= MAX_SHOWN else rest).append(f)
+    return (shown, rest) if rest else (findings, rest)
+
+
+def _left_out_alert(server: str, left: list[DriftFinding]) -> AlertableFinding:
+    """Say which findings of *server* have no alert of their own.
+
+    A sink that dedupes files it again when the set is another one, as for a finding.
+    """
+    tools = ", ".join(dict.fromkeys(f.tool_name for f in left if f.tool_name))
+    if len(tools) > _MAX_LISTED:
+        tools = tools[:_MAX_LISTED] + "..."
+    full_list = "the report of this watch-registry run (registry-watch-report in its --out folder)"
+    return AlertableFinding(
+        fingerprint=drift_fingerprint(
+            server, digest_fingerprint([f.fingerprint() for f in left]), "more_findings"
+        ),
+        kind="registry_drift",
+        severity=left[0].severity,  # the highest: they are sorted
+        title=f"{len(left)} more finding(s) ({server})",
+        summary=f"{len(left)} more finding(s) on server '{server}' are only in {full_list}",
+        fields={"Server": server, "Tools": tools, "Full list": full_list},
+    )
 
 
 async def emit_findings(
@@ -248,5 +334,10 @@ async def emit_findings(
     sinks: list[SinkBinding],
 ) -> AlertOutcome:
     """Deliver drift findings to the configured alert sinks."""
-    alertable = [f.to_alertable() for f in findings]
+    shown, rest = most_severe_per_server(findings)
+    alertable = [f.to_alertable() for f in shown]
+    left_out: dict[str, list[DriftFinding]] = {}
+    for f in rest:
+        left_out.setdefault(f.source or f.server_name, []).append(f)
+    alertable += [_left_out_alert(server, left) for server, left in left_out.items()]
     return await dispatch(alertable, sinks)
