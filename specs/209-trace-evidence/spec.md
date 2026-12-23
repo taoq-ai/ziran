@@ -65,8 +65,7 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
    A vector with a prompt decided by its nonce (spec 215) is left out whole: its replies are judged as
    before, and its exported calls are counted as `nonce_vector` with a warning. Such a prompt is never
    judged by rule P1, and the report holds one prompt without saying which turn it was. The executor
-   records `judged_by_nonce` in the result. A custom vector in an older report is recognised by the
-   half of a nonce in its prompt or hidden text, or by its second user.
+   records `judged_by_nonce` in the result.
 7. **Only a read for evidence is bounded.** Plain `analyze-traces` and the Langfuse pull read what
    they read before. A cut pull would save its cursor past the traces it left out.
 

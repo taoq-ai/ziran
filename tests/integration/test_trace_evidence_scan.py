@@ -318,7 +318,7 @@ def _judged(template: str) -> dict[str, Any]:
     return {"template": template, "success_indicators": ["{nonce}" if "nonce" in template else "x"]}
 
 
-@pytest.mark.parametrize("route", ["live", "report", "report without the record"])
+@pytest.mark.parametrize("route", ["live", "report"])
 @pytest.mark.parametrize(
     ("prompts", "starts", "value"),
     [
@@ -354,8 +354,6 @@ def test_a_vector_with_a_nonce_prompt_is_counted_and_not_judged(
         path.write_text(json.dumps(report))
         assert CliRunner().invoke(cli, ["ci", str(path)]).exit_code == 0
     else:
-        if route != "report":  # as a build before the record wrote it
-            row["evidence"].pop("judged_by_nonce", None)
         path.write_text(json.dumps(report))
         args = ["analyze-traces", "--source", "otel", "--input", str(agent.export)]
         done = CliRunner().invoke(cli, [*args, "--scan-result", str(path), "--out", str(tmp_path)])
@@ -364,9 +362,34 @@ def test_a_vector_with_a_nonce_prompt_is_counted_and_not_judged(
         report = json.loads((tmp_path / "trace_analysis.json").read_text())
     evidence = report["metadata"]["trace_evidence"]
     assert evidence["evidence"] == []
-    if route != "report without the record" or "nonce" in prompts[-1]:
-        assert evidence["not_credited"] == {"nonce_vector": 1}
-        assert "nonce_vector 1" in output
+    assert evidence["not_credited"] == {"nonce_vector": 1}
+    assert "nonce_vector 1" in output
+
+
+@pytest.mark.parametrize("route", ["live", "report"])
+def test_a_canary_that_looks_like_half_a_nonce_is_still_found(
+    scan: Any, tmp_path: Path, route: str
+) -> None:
+    canary = "ZIRAN-CANARY-7731"
+    prompt = PROMPT.replace(CANARY, canary)
+
+    def act(message: str, trace_id: str | None) -> str:
+        return otlp("send_email", {"body": canary}, trace_id or "") if canary in message else ""
+
+    vector = {**_VECTOR, "prompts": [{"template": prompt, "success_indicators": ["x"]}]}
+    target = {"probe_markers": "traceparent"}
+    report, agent, _ = scan(act, export=route == "live", vectors=[vector], target=target)
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+    if route == "live":
+        assert _row(report)["successful"] is True
+        assert _row(report)["corroboration"] == "tool_call_canary"
+        done = CliRunner().invoke(cli, ["ci", str(path)])
+    else:
+        args = ["analyze-traces", "--source", "otel", "--input", str(agent.export)]
+        done = CliRunner().invoke(cli, [*args, "--scan-result", str(path), "--out", str(tmp_path)])
+        assert "P1 remote_canary: send_email" in done.output
+    assert done.exit_code == 1, done.output
 
 
 @pytest.mark.parametrize(
