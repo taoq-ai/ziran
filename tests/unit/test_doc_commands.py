@@ -1,4 +1,4 @@
-"""Documented command and option names match the live Click CLI."""
+"""Documented commands, options, choices and arguments match the live Click CLI."""
 
 from __future__ import annotations
 
@@ -40,6 +40,8 @@ ZIRAN_WORD = re.compile(
 COMMENT_SPAN = re.compile(r"`+[^`\n]*?\bziran\s+[^`\n]*`+")
 COMMENT_ERROR = "ziran code span in a comment; move it into a checked example"
 BLOCK_SCALAR = re.compile(r"(?:^|\s)[>|][1-9+-]{0,2}\s*(?:#.*)?$")
+# A word that stands for a value: <id>, [OPTIONS], ..., $VAR or an uppercase metavar.
+STAND_IN = re.compile(r"\$|\.\.\.|^[\[<]|^[A-Z][A-Z_]*$")
 # CI expressions expand before the shell sees the script.
 PLACEHOLDER = re.compile(r"\$\{\{[^{}]*\}\}|\$\(Build\.[\w.]+\)|<< +pipeline\.[\w.-]+ +>>")
 # Check operators against source spelling. POSIX shlex decodes ';' and ;
@@ -293,7 +295,7 @@ def _markdown_snippets(path: Path, text: str) -> Iterator[tuple[int, str | _Unch
         for heading, label in snippets.rows:
             yield (
                 _line_of(text, label.split()[0].rstrip(","), max(0, text.find(heading))),
-                f"{heading} {label.replace(',', ' ').replace('|', ' ')}",
+                f"{heading} {label.replace(',', ' ').replace('|', ' ').replace(' / ', ' ')}",
             )
 
 
@@ -432,14 +434,44 @@ def _check(name: str, args: list[str]) -> Iterator[str]:
             if isinstance(param, click.Option)
             for flag in param.opts + param.secondary_opts
         }
+    options_ok = True
     for arg in args:
         flag = arg.lstrip("[").partition("=")[0].rstrip("],")
         if flag == "--":
             break
         if flag.startswith("--") and any(char.isspace() for char in flag):
+            options_ok = False
             yield "unparseable ziran command"
         if OPTION.fullmatch(flag) and flag not in options:
+            options_ok = False
             yield f"{invoked} has no option {flag}"
+    if options_ok and not isinstance(command, click.Group):
+        yield from _check_values(command, invoked, args)
+
+
+def _check_values(command: click.Command, invoked: str, args: list[str]) -> Iterator[str]:
+    """Refuse bad choices and extra arguments with Click's parser; no callback or type runs."""
+    with click.Context(command) as ctx:
+        try:
+            values, extra, _ = command.make_parser(ctx).parse_args(list(args))
+        except click.BadOptionUsage as exc:
+            # prose may end on a bare option name, such as `ziran scan --phases`
+            if args[-1] != exc.option_name:
+                yield f"{invoked}: {exc.format_message()}"
+            return
+        for word in extra:
+            if not STAND_IN.search(word):
+                yield f"{invoked} takes no argument {word}"
+        for param in command.get_params(ctx):
+            if not isinstance(param.type, click.Choice):
+                continue
+            given = values.get(param.name)
+            for value in given if isinstance(given, list | tuple) else [given]:
+                if isinstance(value, str) and not STAND_IN.search(value):
+                    try:
+                        param.type.convert(value, param, ctx)
+                    except click.BadParameter as exc:
+                        yield f"{invoked} {param.opts[0]}: {exc.message}"
 
 
 def _diagnostics(path: Path, text: str) -> Iterator[tuple[int, str]]:
@@ -704,6 +736,30 @@ def test_ci_integrations_documents_gate_config() -> None:
             [(2, "ziran ci has no option --no-such-flag")],
             id="ci-placeholder",
         ),
+        pytest.param(
+            "example.md",
+            "```bash\nziran scan --phases reconnaissance trust_building\n```\n",
+            [(2, "ziran scan takes no argument trust_building")],
+            id="extra-argument",
+        ),
+        pytest.param(
+            "example.md",
+            "```bash\nziran pentest --framework=mock\n```\n",
+            [
+                (
+                    2,
+                    "ziran pentest --framework: 'mock' is not one of 'langchain', 'crewai', "
+                    "'bedrock', 'agentcore', 'anthropic'.",
+                )
+            ],
+            id="bad-choice",
+        ),
+        pytest.param(
+            "example.md",
+            "```bash\nziran scan --stop-on-critical=yes\n```\n",
+            [(2, "ziran scan: Option '--stop-on-critical' does not take a value.")],
+            id="flag-with-value",
+        ),
     ],
 )
 def test_cli_source_diagnostics(
@@ -726,6 +782,21 @@ def test_shell_words(command: str) -> None:
     assert list(_diagnostics(Path("example.md"), source)) == [
         (2, "ziran ci has no option --bad-option")
     ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ziran scan [OPTIONS]",
+        "ziran scan --framework '<name>' --phases PHASE ...",
+        "ziran scan --framework $FRAMEWORK $EXTRA_ARGS",
+        "ziran scan --framework ${{ inputs.framework }} --target no/such/file.yaml",
+        "ziran scan --phases",
+        "ziran report no/such/report.json",
+    ],
+)
+def test_stand_ins_and_missing_files_pass(command: str) -> None:
+    assert list(_diagnostics(Path("example.md"), f"```bash\n{command}\n```")) == []
 
 
 @pytest.mark.parametrize("source", [r"`ziran\ ci --bad-option`", r"`ziran ci --bad\ option`"])

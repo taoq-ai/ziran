@@ -81,7 +81,7 @@ ziran discover --target target-a2a.yaml
 ziran scan --target target-rest.yaml --protocol rest
 
 # Run specific phases only
-ziran scan --target target-openai.yaml --phases reconnaissance trust_building
+ziran scan --target target-openai.yaml --phases reconnaissance --phases trust_building
 ```
 
 ## Configuration
