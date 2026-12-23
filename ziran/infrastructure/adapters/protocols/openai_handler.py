@@ -195,11 +195,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
             "messages": list(self._conversation),
             "stream": True,
         }
-        body.update(
-            openai_request_params(
-                self._model, self._temperature, self._max_tokens, tools="tools" in body
-            )
-        )
+        body.update(openai_request_params(self._model, self._temperature, self._max_tokens))
 
         headers = {"Accept": "text/event-stream"}
         accumulated_content: list[str] = []

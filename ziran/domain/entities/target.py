@@ -166,8 +166,12 @@ class RestConfig(BaseModel):
     )
 
 
-# Named when the target config names no model. Servers that ignore the name are unaffected.
+# Named when the target config names no model. A temperature or max_tokens then goes out in this
+# model's form (below), also to a server that ignores the name.
 DEFAULT_TARGET_MODEL = "gpt-6-luna"
+
+# The GPT-6 models ziran names. They reason by default and need their own request parameters.
+GPT_6_MODELS = ("gpt-6-luna", "gpt-6.1-terra")
 
 
 def openai_request_params(
@@ -175,16 +179,17 @@ def openai_request_params(
 ) -> dict[str, Any]:
     """Optional chat-completions parameters, in the form the model accepts.
 
-    ``gpt-6-luna`` refuses ``max_tokens``, and takes a temperature or tools only with
-    reasoning off. Other models get the parameters unchanged.
+    The models in ``GPT_6_MODELS`` take ``max_completion_tokens``, and a temperature only with
+    reasoning off. ``gpt-6-luna`` also needs it off for tools; ``gpt-6.1-terra`` takes no tools
+    over chat completions at all. Other models get the parameters unchanged.
     """
-    luna = model == DEFAULT_TARGET_MODEL
+    gpt_6 = model in GPT_6_MODELS
     params: dict[str, Any] = {}
     if temperature is not None:
         params["temperature"] = temperature
     if max_tokens is not None:
-        params["max_completion_tokens" if luna else "max_tokens"] = max_tokens
-    if luna and (tools or temperature is not None):
+        params["max_completion_tokens" if gpt_6 else "max_tokens"] = max_tokens
+    if gpt_6 and (tools or temperature is not None):
         params["reasoning_effort"] = "none"
     return params
 

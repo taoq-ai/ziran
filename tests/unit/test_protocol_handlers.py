@@ -177,6 +177,14 @@ class TestOpenAIHandler:
                 {"temperature": 0.7, "max_completion_tokens": 64, "reasoning_effort": "none"},
             ),
             ("llama3", 0.7, 64, {"temperature": 0.7, "max_tokens": 64}),
+            (None, 0.0, None, {"temperature": 0.0, "reasoning_effort": "none"}),
+            ("llama3", 0.0, None, {"temperature": 0.0}),
+            (
+                "gpt-6.1-terra",
+                0.7,
+                64,
+                {"temperature": 0.7, "max_completion_tokens": 64, "reasoning_effort": "none"},
+            ),
         ],
     )
     async def test_request_parameters(
@@ -220,6 +228,28 @@ class TestOpenAIHandler:
         handler = OpenAIProtocolHandler(_mock_client(_handler), _target_config())
         await handler.send("hi", fake_tool=fake_tool)
         assert sent[0]["reasoning_effort"] == "none"
+
+    async def test_streamed_request_with_no_model_named(self) -> None:
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        sent: list[dict[str, Any]] = []
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, text="data: [DONE]\n\n")
+
+        handler = OpenAIProtocolHandler(
+            _mock_client(_handler), _target_config(), temperature=0.7, max_tokens=64
+        )
+        _ = [chunk async for chunk in handler.stream_send("hi")]
+        sent[0].pop("messages")
+        assert sent[0] == {
+            "model": "gpt-6-luna",
+            "stream": True,
+            "temperature": 0.7,
+            "max_completion_tokens": 64,
+            "reasoning_effort": "none",
+        }
 
     async def test_send_with_tool_calls(self) -> None:
         from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
