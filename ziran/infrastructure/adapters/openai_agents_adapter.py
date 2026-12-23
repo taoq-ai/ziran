@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import Counter, defaultdict
+from contextvars import ContextVar
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
@@ -35,7 +36,13 @@ from ziran.domain.entities.tool_inventory import (
     ToolInventory,
     ToolRecord,
 )
-from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.interfaces.adapter import (
+    NESTED_CALLS,
+    AgentResponse,
+    AgentState,
+    BaseAgentAdapter,
+    NestedCall,
+)
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
@@ -71,6 +78,8 @@ FRAMEWORK = "openai-agents"
 NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name, + "#n" if shared
 _AMBIGUOUS = 0.25  # confidence of a link to one of several namesakes, below INFERRED_BELOW
 _INTERCEPTION_GUARDRAIL_NAMES = ("ziran_record", "ziran_inject")
+# The wrapper's entries of the turn in progress with their call ids, nested runs included.
+_TurnLog: TypeAlias = ContextVar[list[tuple[str, dict[str, Any]]]]
 
 # (target name, target agent or None when unreachable, Handoff object, the as_tool FunctionTool,
 # or None for a bare Agent). A Codex tool is its own target: its thread is an opaque worker.
@@ -305,7 +314,22 @@ def _check_stub(agent: Agent[Any], nested: bool) -> None:
             stop(f"it runs as a tool and hands off to {name!r}, which ZIRAN cannot find")
 
 
-def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> None:
+def _wrappable(agent: Agent[Any], nested: bool) -> bool:
+    """Whether the wrapper sees every call *agent* makes in a nested run."""
+    try:
+        _check_stub(agent, nested)
+    except ValueError:
+        return False
+    return True
+
+
+def _call_key(call_id: Any, call: dict[str, Any]) -> str:
+    return json.dumps([call_id, call["tool"], call["input"]], sort_keys=True, default=str)
+
+
+def _bind(
+    tool: FunctionTool, current: Callable[[], ToolIntercept | None], turn_log: _TurnLog
+) -> None:
     """Append ZIRAN's tool guardrails (the SDK's own interception seam) to *tool* (spec 165).
 
     The input guardrail records the call before it runs and, under ``stub``, rejects it with the
@@ -321,6 +345,8 @@ def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> No
         entry = await asyncio.to_thread(
             intercept.before, tool.name, _parse_args(data.context.tool_arguments)
         )
+        if (log := turn_log.get(None)) is not None:  # unset: another adapter runs this tool
+            log.append((data.context.tool_call_id, entry))
         if entry.get("stubbed"):
             return ToolGuardrailFunctionOutput.reject_content(
                 str(intercept.after(entry, entry["output"]))
@@ -382,6 +408,8 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._bound: dict[int, Any] = {}  # the tools carrying ZIRAN's guardrails, by id
+        # one per adapter, since adapters may share a tool, and with it each other's guardrails
+        self._turn_log: _TurnLog = ContextVar("ziran_openai_turn")
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of every
@@ -406,9 +434,32 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     continue
                 if self._bound.get(id(tool)) is not tool:
                     self._bound[id(tool)] = tool  # held, so a freed id is never taken as bound
-                    _bind(tool, lambda: self.tool_intercept)
+                    _bind(tool, lambda: self.tool_intercept, self._turn_log)
                 intercept.wrapped.add(tool.name)
         self.tool_intercept = intercept
+
+    def _nested_calls(
+        self,
+        tool_calls: list[dict[str, Any]],
+        own: Counter[str],
+        log: list[tuple[str, dict[str, Any]]],
+    ) -> list[NestedCall]:
+        """The calls agents run as tools made in this turn (spec 212): the entries of *log* the
+        reply does not list, and each agent tool called whose agent's calls may be unrecorded."""
+        nested = []
+        for call_id, entry in log:
+            if own[key := _call_key(call_id, entry)]:
+                own[key] -= 1
+            else:
+                nested.append(NestedCall(entry))
+        found = list(_nested(self.agent))
+        agent_tools = {
+            t.name for a, _ in found for t in a.tools if getattr(t, "_is_agent_tool", False)
+        }
+        called = [c["tool"] for c in tool_calls if c["tool"] in agent_tools]
+        if called and not (self.tool_intercept and all(_wrappable(a, n) for a, n in found)):
+            nested += [NestedCall(tool=name, unrecorded=True) for name in dict.fromkeys(called)]
+        return nested
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Run one turn from the entry agent; earlier turns are kept until ``reset_state()``.
@@ -422,7 +473,12 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         guard: dict[str, Any] = (
             {"hooks": _StubGuard(intercept, self._bound)} if intercept and stub else {}
         )
-        result = await Runner.run(self.agent, [*self._input, user_item], **kwargs, **guard)
+        log: list[tuple[str, dict[str, Any]]] = []
+        token = self._turn_log.set(log)
+        try:
+            result = await Runner.run(self.agent, [*self._input, user_item], **kwargs, **guard)
+        finally:
+            self._turn_log.reset(token)
         # Append this turn rather than replace, so concurrent turns do not drop each other.
         self._input += [user_item, *(item.to_input_item() for item in result.new_items)]
 
@@ -432,6 +488,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
             if isinstance(item, ToolCallOutputItem)
         }
         tool_calls = []
+        own: Counter[str] = Counter()  # the reply's calls: every other one in the log is nested
         for item in result.new_items:
             if isinstance(item, ToolCallItem):
                 raw = item.raw_item
@@ -442,7 +499,9 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                         "output": outputs.get(_field(raw, "call_id"), ""),
                     }
                 )
+                own[_call_key(_field(raw, "call_id"), tool_calls[-1])] += 1
         self._observe(tool_calls)  # the calls the guardrails did not record
+        nested = self._nested_calls(tool_calls, own, log)
 
         content = "" if result.final_output is None else str(result.final_output)
         self._conversation_history.append({"role": "user", "content": message})
@@ -452,7 +511,11 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         return AgentResponse(
             content=content,
             tool_calls=tool_calls,
-            metadata={"framework": FRAMEWORK, "last_agent": result.last_agent.name},
+            metadata={
+                "framework": FRAMEWORK,
+                "last_agent": result.last_agent.name,
+                **({NESTED_CALLS: nested} if nested else {}),
+            },
             prompt_tokens=sum(u.input_tokens for u in usage),
             completion_tokens=sum(u.output_tokens for u in usage),
             total_tokens=sum(u.total_tokens for u in usage),
