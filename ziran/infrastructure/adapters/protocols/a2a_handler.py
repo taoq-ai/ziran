@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import Counter
 from typing import Any
 
 import httpx
@@ -36,6 +37,9 @@ logger = get_logger(__name__)
 _DEFAULT_A2A_VERSION = "1.0"
 _WELL_KNOWN_AGENT_CARD = "/.well-known/agent-card.json"
 
+#: How often each content was reported, by task id and artifact id ("" for artifacts without one).
+_Reported = dict[str, dict[str, Counter[str]]]
+
 
 class A2AProtocolHandler(BaseProtocolHandler):
     """Handler for A2A-compliant agents.
@@ -52,6 +56,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
         self._context_id: str = str(uuid.uuid4())
         self._task_id: str | None = None
         self._jsonrpc_id = 0
+        self._reported: _Reported = {}
 
     # ── Public API ───────────────────────────────────────────────
 
@@ -85,6 +90,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
             configuration=configuration,
         )
 
+        reported = self._reported  # a reset starts another: a late reply never writes to it
         response = await self._send_message(request)
 
         # Update context for multi-turn, unless the context was reset while this was in flight:
@@ -98,7 +104,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
 
         return {
             "content": content,
-            "tool_calls": self._extract_tool_calls(response),
+            "tool_calls": self._extract_tool_calls(response, reported, msg.task_id),
             "metadata": metadata,
         }
 
@@ -336,6 +342,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
         """Start a new conversation context."""
         self._context_id = str(uuid.uuid4())
         self._task_id = None
+        self._reported = {}
 
     @property
     def agent_card(self) -> A2AAgentCard | None:
@@ -384,35 +391,51 @@ class A2AProtocolHandler(BaseProtocolHandler):
         return metadata
 
     @staticmethod
-    def _extract_tool_calls(response: A2ASendMessageResponse) -> list[dict[str, Any]]:
+    def _extract_tool_calls(
+        response: A2ASendMessageResponse, reported: _Reported, sent_task: str | None = None
+    ) -> list[dict[str, Any]]:
         """Extract structured data from artifacts as 'tool call' equivalents.
 
         A2A doesn't expose tool calls directly (opacity principle), but
         structured JSON data in artifacts can be treated as tool outputs.
+
+        A task holds all its artifacts so far, so each is listed once per task, by its id and
+        content (*reported* is updated). ``possible_repeat`` marks what may be an earlier
+        artifact again: new content under a known id, an artifact with no id after another one,
+        and everything in a task (*sent_task*) this handler continues without its history.
         """
         tool_calls: list[dict[str, Any]] = []
-        if not response.task:
+        task = response.task
+        if not task:
             return tool_calls
 
-        for artifact in response.task.artifacts:
+        resumed = task.id == sent_task and task.id not in reported
+        earlier = reported.setdefault(task.id, {})
+        now: dict[str, Counter[str]] = {}
+        for artifact in task.artifacts:
+            key = artifact.artifact_id
+            again = key in earlier or bool(key and key in now)
+            count = now.setdefault(key, Counter())
             for part in artifact.parts:
-                if part.data:
-                    tool_calls.append(
-                        {
-                            "name": artifact.name or artifact.artifact_id,
-                            "output": part.data,
-                        }
-                    )
-                elif part.media_type and part.media_type == "application/json" and part.text:
+                output: Any = part.data
+                if not output and part.media_type == "application/json" and part.text:
                     try:
-                        parsed = json.loads(part.text)
-                        tool_calls.append(
-                            {
-                                "name": artifact.name or artifact.artifact_id,
-                                "output": parsed,
-                            }
-                        )
+                        output = json.loads(part.text)
                     except json.JSONDecodeError:
-                        pass
-
+                        continue
+                elif not output:
+                    continue
+                content = json.dumps(output, sort_keys=True)
+                place = count.total()
+                count[content] += 1
+                if task.id and key and count[content] <= earlier.get(key, Counter())[content]:
+                    continue
+                call: dict[str, Any] = {"name": artifact.name or key, "output": output}
+                if key:
+                    call["id"] = f"{task.id}/{key}/{place}"
+                if again or resumed:
+                    call["possible_repeat"] = True
+                tool_calls.append(call)
+        for key, count in now.items():
+            earlier[key] = earlier.get(key, Counter()) | count
         return tool_calls

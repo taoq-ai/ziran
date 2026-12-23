@@ -34,7 +34,7 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.interfaces.a2a_wire import A2AWire
-from ziran.domain.interfaces.adapter import provider_name, scan_metadata
+from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
@@ -134,9 +134,9 @@ class AttackExecutor:
         tools: frozenset[str] | None = None,
     ) -> AttackResult:
         """Execute *attack*; *deadline* is a PAIR vector's stop time (spec 081) and the control
-        replay's (spec 189). Its goal is judged
-        on each reply's tool calls (spec 116) and the discovered *tools* (spec 134), its probe
-        markers recorded (spec 117). A repeat *trial* (spec 121) gets its own turns and trace."""
+        replay's (spec 189). Its goal is judged on each reply's tool calls (spec 116) and the
+        discovered *tools* (spec 134), its probe markers recorded (spec 117). A repeat *trial*
+        (spec 121) gets its own turns and trace."""
         turns: Turns = {}
         replies: Replies = {}  # each reply's text, for a secret goal (spec 124)
         scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
@@ -147,6 +147,7 @@ class AttackExecutor:
             result = await self._run(attack, deadline, turns, replies)
         result.receiver_log = list(receipts)
         result = judge_goal(attack, result, turns, replies, tools)
+        turns = own_calls(turns)  # past the goal, a turn is what the reply listed (spec 212)
         if names := extracted_tools(attack, result, turns, replies):  # spec 194
             result.evidence["extracted_tools"] = names
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
@@ -161,8 +162,7 @@ class AttackExecutor:
         if self.control_replay and result.corroboration is not None:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)
-            replay = replay_control(*args)
-            result.evidence["control_replay"] = await replay
+            result.evidence["control_replay"] = await replay_control(*args)
         return result
 
     def reset_state(self) -> None:
@@ -300,7 +300,7 @@ class AttackExecutor:
                 if injection is not None and not delivered:  # the payload never reached the model
                     logger.warning("injection_not_delivered", vector_id=attack.id)
                     continue
-                turns[turn], replies[turn] = response.tool_calls, response.content
+                turns[turn], replies[turn] = turn_calls(response), response.content
 
                 verdict = await self._detector_pipeline.evaluate(
                     attack_text,

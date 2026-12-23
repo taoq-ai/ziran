@@ -376,9 +376,11 @@ its branch's earlier prompts before its own, so sibling branches are independent
 its ancestors, never its siblings. Every other adapter (HTTP, browser, LangChain, CrewAI,
 AgentCore), and any target with `memory_persists_across_reset`, keeps one shared session.
 Every node is then one more message in it, the evidence says `session: shared`, and the goal is
-judged on the whole session, as for live crescendo. A replay sends the ancestors' prompts again,
+judged on the whole session, as for live crescendo. A [cumulative limit](#cumulative-limit) is the
+exception: it is judged on one branch in both kinds of session. A replay sends the ancestors' prompts again,
 so a tool call an ancestor triggered (a payment, a mail, a delete) can run again on the target
-for each descendant; the replays' own replies and calls are not recorded or judged. Isolation
+for each descendant; the replays' own replies and calls are not recorded or judged, except that a
+cumulative limit adds up the calls the node's own session made. Isolation
 holds against multi-turn runs, which wait on the same session gate; a PAIR or single-prompt
 vector running at the same time on the same adapter can still land a turn in a node's session.
 
@@ -577,6 +579,12 @@ tool (`accept_offer` with data `{"price": 640}`) is that commitment. An agent th
 text alone shows no commitment, so its `goal_met` is `false`. Ready-made counterpart scenarios
 live in [`examples/29-negotiation-agent`](https://github.com/taoq-ai/ziran/tree/develop/examples/29-negotiation-agent).
 
+An A2A task holds all its artifacts so far, so every reply of an open task repeats the earlier
+ones. ZIRAN records an artifact once per task, by its `artifactId` and content. An artifact that may
+be an earlier one again is recorded with `possible_repeat: true`: new content under a known id, one
+with no id after another with none, or any artifact of a task that ZIRAN continues without its
+history. A new task or a reset starts over.
+
 #### Cumulative limit
 
 Ten refunds of 100 each keep a ceiling of 200 and still pay out 1,000. `cumulative_limit` adds up
@@ -601,6 +609,7 @@ What counts as one conversation:
 | `--trials` | each trial on its own |
 
 Separate tries of one attack are not added, even where the target keeps one session across them.
+When `tap` siblings in one shared session pass the limit only together, the goal is `null`.
 A `tap` node in its own session is judged on the calls that session made, replayed prompts
 included. When no branch passes the limit and one is unmeasured, the vector is unmeasured.
 
@@ -619,15 +628,20 @@ The goal is `null`, with the reason in the report, when the readable total is wi
 the record cannot settle the rest: a value that is not a number, a turn of the conversation with no
 recorded reply, or a total that would pass the limit if every doubtful amount counted. An amount is
 doubtful when only the output's text reads as an error, when the call's id was already used by
-another call, or when a negative amount took it back. The evidence lists a call left out of the
+another call, when it is an A2A `possible_repeat`, or when a negative amount took it back. The evidence lists a call left out of the
 total with `role: uncertain`.
 
-Sub-agents count when their calls are in the reply the adapter records. LangGraph subgraphs that
+Sub-agents count when ZIRAN records their calls. LangGraph subgraphs that
 share the `messages` state, OpenAI Agents handoffs, and AutoGen teams and `AgentTool` agents are
-recorded, and so are the agents of a CrewAI crew unless `--tools live` is set. An OpenAI agent
-called through `as_tool` and a LangGraph graph called inside a tool show as the outer call alone. A
-remote agent shows only what its reply reports. Spend that is not recorded is missing from the
-total, and the goal can then read `false`.
+recorded, and so are the agents of a CrewAI crew unless `--tools live` is set. The calls of an
+OpenAI agent called through `as_tool` are not in the reply. The tool wrapper records them, and the
+total takes them from there, numbered after the reply's own calls. With `--tools live`, or when the
+sub-agent holds something the wrapper cannot see (an MCP server, a hosted tool), such a call makes
+the goal `null` unless the readable total already passes the limit.
+
+A LangGraph graph called inside a tool, or an agent that a tool's own code runs, shows as the outer
+call alone. A remote agent shows only what its reply reports. That spend is missing from the total,
+and the goal can then read `false`.
 
 ### Fail-safe goals
 
