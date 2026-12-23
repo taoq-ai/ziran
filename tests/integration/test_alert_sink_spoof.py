@@ -87,7 +87,7 @@ class _Handler(BaseHTTPRequestHandler):
 def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[_World]:
     with _World() as server:
         monkeypatch.setattr(github_issue_sink, "_API_ROOT", server.url)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         yield server
         server.shutdown()
 
