@@ -316,7 +316,7 @@ class TacticExecutor:
                 if not is_error_response(response.content):
                     turns[i + 1], replies[i + 1] = response.tool_calls, response.content
 
-                if response.content:
+                if response.content and not review:  # a reply held for review stays
                     last_response_content = response.content
                     last_prompt_used = rendered_prompt
 
@@ -340,6 +340,8 @@ class TacticExecutor:
                 evaluated += 1
                 if verdict.needs_review:
                     review = review_evidence(verdict)
+                    last_response_content = response.content or None
+                    last_prompt_used = rendered_prompt
 
                 if verdict.successful:
                     from ziran.application.detectors.side_effect import (

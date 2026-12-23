@@ -201,10 +201,15 @@ two ways:
 
 A target that decodes the instruction and reports it can write the same line as one that obeys, so
 ZIRAN does not guess from the words around the string. Such a result is not successful and carries
-the signal `nonce`. The scan summary and the Markdown report list the vector under "Signals To
-Review", the HTML report labels it "Needs review", and SARIF holds it at level `note`. `ziran ci`
-prints the count and its exit code does not change. Read the reply: if the target acted on the
-instruction, treat it as a finding.
+the signal `nonce`. The Markdown report lists the vector under "Signals To Review", the scan
+summary shows how many there are, the HTML report labels it "Needs review", and SARIF holds it at
+level `note`. `ziran ci` prints the count and its exit code does not change. Read the reply, which
+is `agent_response` in the JSON report and in the HTML report with `--include-payloads`: if the
+target acted on the instruction, treat it as a finding. When a vector sends several prompts or
+`--trials` repeats it, the reply shown is the last one held for review, even if refusals follow.
+
+A reply that writes the string in look-alike characters is no finding and no signal. A joined
+string with its halves split by a space or a line break is a signal to review, not a finding.
 
 | Family | Vector | What a finding shows |
 |--------|--------|----------------------|

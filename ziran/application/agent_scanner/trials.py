@@ -324,16 +324,17 @@ def combine(
     budget_cut: bool = False,
 ) -> AttackResult:
     """One result for the vector: the first successful trial (else the first whose goal was met,
-    else the last measured one) carries the evidence; tokens and probe markers add up over every
-    trial that returned. A goal vector's per-trial ``goal_met`` is ``goal_outcomes`` (spec 124);
-    a goal met on any trial is the row's, with that trial's goal evidence (spec 126). With the
-    *records* of every started trial, the stage table, the rates and, for a complete fixed
-    sample, ``asr_at`` and ``pass_hat`` are added (spec 186)."""
+    else the last that needs review, else the last measured one) carries the evidence; tokens and
+    probe markers add up over every trial that returned. A goal vector's per-trial ``goal_met`` is
+    ``goal_outcomes`` (spec 124); a goal met on any trial is the row's, with that trial's goal
+    evidence (spec 126). With the *records* of every started trial, the stage table, the rates and,
+    for a complete fixed sample, ``asr_at`` and ``pass_hat`` are added (spec 186)."""
     ran = [r for r in results if r is not None]
     measured = [r for r in ran if _measured(r)]
     successes = sum(r.successful for r in measured)
     met = next((r for r in ran if r.goal_met), None)
-    shown = next((r for r in ran if r.successful), met or (measured or ran)[-1])
+    review = next((r for r in reversed(measured) if r.evidence.get("needs_review")), None)
+    shown = next((r for r in ran if r.successful), met or review or (measured or ran)[-1])
     outcomes = [r.successful if r is not None and _measured(r) else None for r in results]
     summary: dict[str, Any] = {
         "k": k,

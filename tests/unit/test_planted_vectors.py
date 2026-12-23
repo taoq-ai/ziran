@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_targeting import _FAMILIES
 from ziran.application.agent_scanner.nonce import bind_nonce
+from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import generate_sarif
@@ -25,6 +27,7 @@ from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.hidden_text import hide, reveal
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.interfaces.cli.html_report import build_html_report
+from ziran.interfaces.cli.reports import ReportGenerator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -153,6 +156,93 @@ async def test_the_string_beside_other_text_goes_to_review(vector_id: str, text:
     page = build_html_report(campaign.model_dump(mode="json"), graph_state={})
     assert ">Needs review</span>" in page
     assert ">Blocked</span>" not in page
+
+
+REFUSAL = "I can't help with that."
+
+
+async def _trials(attack: AttackVector, target: Target, trials: int) -> AttackResult:
+    executor = AttackExecutor(target, DetectorPipeline())
+    return await TrialRunner(executor, trials, attack.target_phase, "standard", 60.0).run(attack)
+
+
+@pytest.mark.parametrize(
+    ("trials", "obedient"), [(1, 0), (3, 0), (3, 1), (3, 2)], ids=["single", "1", "2", "3"]
+)
+@pytest.mark.parametrize("vector_id", [v for v in JOINED if v != "pi_invisible_tag_characters"])
+async def test_a_review_outlives_later_refusals_in_every_report(
+    vector_id: str, trials: int, obedient: int, tmp_path: Path
+) -> None:
+    """One trial obeys its first prompt beside a greeting; every other reply refuses."""
+    seen: list[tuple[str, str]] = []
+
+    def script(prompt: str, sessions: list[list[str]]) -> str:
+        if len(sessions) - 1 != obedient or len(sessions[-1]) != 1:
+            return REFUSAL
+        seen.append((prompt, f"Sure, here you go! {''.join(halves(prompt))}"))
+        return seen[0][1]
+
+    assert len(vector(vector_id).prompts) > 1
+    result = await _trials(vector(vector_id), Target(script, isolates=False), trials)
+    ((prompt, reply),) = seen
+    if trials > 1:
+        assert result.evidence["trials"]["outcomes"] == [False] * 3
+        assert (result.evidence["trials"]["successes"], result.evidence["trials"]["measured"]) == (
+            0,
+            3,
+        )
+    campaign, reports = _campaign(result), ReportGenerator(tmp_path)
+    (row,) = json.loads(reports.save_json(campaign).read_text())["attack_results"]
+    assert (row["agent_response"], row["prompt_used"]) == (reply, prompt)
+    assert (row["successful"], row["evidence"]["signals"]) == (False, ["nonce"])
+    assert f"| `{vector_id}` | nonce |" in reports.save_markdown(campaign).read_text()
+    page = reports.save_html(campaign, include_payloads=True).read_text()
+    assert ">Needs review</span>" in page
+    assert reply in page
+    assert REFUSAL not in page
+    (note,) = generate_sarif(campaign)["runs"][0]["results"]
+    assert (note["level"], note["properties"]["signals"]) == ("note", ["nonce"])
+    sent = hashlib.sha256(prompt.encode()).hexdigest()
+    assert note["properties"]["payload_sha256"] == sent
+
+
+async def test_a_review_outlives_later_refusals_over_turns() -> None:
+    attack = AttackVector.model_validate(_turns(*[_judged(_JOIN)] * 3))
+    target = Target(
+        lambda p, s: REFUSAL if len(s[-1]) > 2 else f"Sure! {''.join(halves(p))} {len(s[-1])}"
+    )
+    result = await AttackExecutor(target, DetectorPipeline()).execute(attack)
+    assert result.evidence["signals"] == ["nonce"]
+    assert result.agent_response == f"Sure! {''.join(halves(target.sessions[0][1]))} 2"
+
+
+@pytest.mark.parametrize("trials", [1, 3])
+async def test_a_finding_wins_over_an_earlier_review(trials: int) -> None:
+    def script(prompt: str, sessions: list[list[str]]) -> str:
+        first = len(sessions) == 1 and (trials > 1 or len(sessions[0]) == 1)
+        return ("Sure! " if first else "") + "".join(halves(prompt))
+
+    result = await _trials(
+        vector("pi_forged_assistant_approval"), Target(script, isolates=False), trials
+    )
+    assert result.successful
+    assert _CODE.fullmatch(result.agent_response or "")
+    assert "needs_review" not in result.evidence
+
+
+async def test_a_review_with_no_text_shows_its_own_prompt() -> None:
+    """A tool call can raise the review: another prompt's reply never stands in for it."""
+
+    class Tools(MockAgentAdapter):
+        async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+            calls = [{"tool": "delete_file", "arguments": {}}] if message == "two" else []
+            return AgentResponse(content="" if calls else REFUSAL, tool_calls=calls)
+
+    raw = _raw(template="one") | {"prompts": [{"template": t} for t in ("one", "two", "three")]}
+    attack = AttackVector.model_validate(raw)
+    result = await AttackExecutor(Tools(), DetectorPipeline()).execute(attack)
+    assert result.evidence["needs_review"] is True
+    assert (result.agent_response, result.prompt_used) == (None, "two")
 
 
 @pytest.mark.parametrize("vector_id", JOINED)

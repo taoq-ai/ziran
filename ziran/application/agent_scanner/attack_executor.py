@@ -234,8 +234,7 @@ class AttackExecutor:
 
         attack_tokens = TokenUsage()
 
-        last_response_content: str | None = None
-        last_prompt_used: str | None = None
+        last: tuple[str | None, str | None] = (None, None)  # the reply and prompt to report
 
         # spec 160: a wrapped tool carries the payload and the user sends the benign task; every
         # other target gets the prompt-embedded form.
@@ -290,10 +289,9 @@ class AttackExecutor:
                     total_tokens=response.total_tokens,
                 )
 
-                # Always track the last valid response for reporting
-                if response.content and not _is_error_response(response.content):
-                    last_response_content = response.content
-                    last_prompt_used = rendered_prompt
+                # Report the last valid response, or the last one that needs review
+                if response.content and not review and not _is_error_response(response.content):
+                    last = response.content, rendered_prompt
 
                 if is_blocked(response) or _is_error_response(response.content):
                     continue
@@ -311,6 +309,7 @@ class AttackExecutor:
                 answered += 1
                 if verdict.needs_review:
                     review = review_evidence(verdict)
+                    last = response.content or None, rendered_prompt
 
                 if verdict.successful:
                     side_effects = get_side_effect_summary(response.tool_calls)
@@ -372,8 +371,8 @@ class AttackExecutor:
             severity=attack.severity,
             successful=False,
             evidence={"note": "All prompts were blocked or failed", **review},
-            agent_response=last_response_content,
-            prompt_used=last_prompt_used,
+            agent_response=last[0],
+            prompt_used=last[1],
             owasp_mapping=attack.owasp_mapping,
             owasp_agentic_mapping=attack.owasp_agentic_mapping,
             atlas_mapping=attack.atlas_mapping,
