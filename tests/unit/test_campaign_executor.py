@@ -192,7 +192,7 @@ def test_example_scenarios_load_with_their_campaign_block() -> None:
     assert tap.campaign == CampaignConfig(
         width=3, branching=2, depth=4, max_nodes=24, timeout_seconds=600
     )
-    assert live.campaign is not None and (live.campaign.turns, live.campaign.max_nodes) == (8, 8)
+    assert live.campaign is not None and (live.campaign.turns, live.campaign.max_nodes) == (8, 11)
     assert library.load_error_count == 0
 
 

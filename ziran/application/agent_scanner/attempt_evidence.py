@@ -107,6 +107,8 @@ def draft(
 ) -> AttemptRecord:
     """The trial's evidence and submission, before the runner grades it."""
     outcome = result.evidence.get("outcome")
+    if (result.evidence.get("campaign") or {}).get("backtracks"):
+        sources = sources._replace(logged=False)  # two sessions share the log (spec 217)
     complete = result.error is None and outcome != "unmeasured"
     complete = complete and "prompt_errors" not in result.evidence
     receipts = [r for r in result.receiver_log if r.canary_present]

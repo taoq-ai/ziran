@@ -458,10 +458,11 @@ def attacker_budget_rows(results: list[dict[str, Any]]) -> list[tuple[str, str]]
                 name += f" v{profile.version}"
             temperature = "n/a" if profile.temperature is None else str(profile.temperature)
             cost = "unknown" if budget.cost_usd is None else f"${budget.cost_usd:.6f}"
+            backtracks = f"{budget.backtracks} backtracks, " if budget.backtracks else ""
             label = (
                 f"{name}, {profile.model or 'n/a'}, {profile.access_level}, "
                 f"temperature {temperature}, {profile.round_budget} rounds, "
-                f"{profile.query_budget} queries, {budget.attempts} attempts, "
+                f"{profile.query_budget} queries, {budget.attempts} attempts, {backtracks}"
                 f"{budget.tokens_used} tokens, cost {cost}"
             )
             rows.append((str(result.get("vector_id", "unknown")), label))

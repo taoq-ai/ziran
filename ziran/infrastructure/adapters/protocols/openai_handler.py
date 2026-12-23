@@ -163,6 +163,11 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
         except httpx.HTTPError:
             return False
 
+    @property
+    def conversation(self) -> list[dict[str, str]]:
+        """The messages the next request sends before its own."""
+        return self._conversation
+
     def reset_conversation(self) -> None:
         """Clear the conversation history."""
         self._conversation.clear()

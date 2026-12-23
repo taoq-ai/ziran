@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.agent_scanner.attempt_evidence import draft, stage_evidence
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
-from ziran.application.attacks.pair import is_pair, run_in_phase
+from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
 from ziran.domain.entities.attack import CORROBORATION_RANK, AttackResult, TokenUsage
@@ -255,6 +255,13 @@ class TrialRunner:
                     if getattr(self.executor, "control_replay", None) is True:  # spec 189
                         execute = functools.partial(execute, deadline=scope.when())
                     result = await execute(attack)
+        except TimeoutError:
+            with attempt_scope() as attempt:
+                if attack.tactic == "single" or attempt.queries:
+                    raise
+            # a conversation that sent nothing: its time went by at the session gate (spec 217)
+            note = "timed out while another vector held the session"
+            result = PairExecutor._result(attack, evidence={"note": note, "outcome": "unmeasured"})
         finally:
             metrics.attack_finished(phase)
         if sources is not None and not result.attempts:  # before the cache keeps the result

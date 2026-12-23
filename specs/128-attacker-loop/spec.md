@@ -111,7 +111,8 @@ by `is_pair`, which covers the new tactics.
 - Q: Does TAP reset the target between nodes? A: no, as in PAIR: a reset would cut another
   vector's conversation on a shared adapter. Each node is one more message to the target.
 - Q: Does live crescendo backtrack on a refusal? A: no. The attacker sees the refusal and writes
-  the next turn. Backtracking needs a reset, which the shared adapter rules out.
+  the next turn. Backtracking needs a reset, which the shared adapter rules out. Spec 217 overturns
+  this, with the session gate of spec 133.
 - Q: Which turn does a goal's evidence name? A: the node's `turn`, its order of creation.
 
 ## Assumptions

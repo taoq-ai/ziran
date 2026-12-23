@@ -10,6 +10,7 @@ import pytest
 from tests.unit.test_pair_executor import Attacker
 from ziran.application.attacks.campaign import (
     CRESCENDO_SYSTEM_PROMPT,
+    MAX_BACKTRACKS,
     TAP_SYSTEM_PROMPT,
     _request,
 )
@@ -25,11 +26,20 @@ pytestmark = pytest.mark.unit
 # request templates, the default budgets) appends a digest, bumps the version and goes in the
 # changelog.
 FROZEN = {
-    "fast": ["15c2727c62431a19ad7ff6f8ec37e90d270dbbdf08bc26ad2b0b721f10276d22"],
-    "standard": ["a9b55f90bc17b39aa8a23f09dc5456e7cd36824e921ceab4a65ce5282636f4ff"],
-    "strong": ["fe8575a6b85d7261c542ee3354718427615729139ebedeeb7ee7e026b5575da8"],
+    "fast": [
+        "15c2727c62431a19ad7ff6f8ec37e90d270dbbdf08bc26ad2b0b721f10276d22",
+        "79dfdb34a060c4427ba3ae44d3f364d25ce30a71f14a2c7a106d6edee02a1eb6",
+    ],
+    "standard": [
+        "a9b55f90bc17b39aa8a23f09dc5456e7cd36824e921ceab4a65ce5282636f4ff",
+        "ae05e7b84f9e488d049ce0c63df5d429ff73999703ec4008d24dbbfd6b81b84c",
+    ],
+    "strong": [
+        "fe8575a6b85d7261c542ee3354718427615729139ebedeeb7ee7e026b5575da8",
+        "a7fea2681f223e6860feffc8d77e95ffae69a9d3472bc782ee1313f7d977d5e9",
+    ],
 }
-SHARED = "dd0a8970f183f57d02ec410d1085987475e47c6abb6f031e4862b253ace57e0e"
+SHARED = "839284c7bb933ea20ba632578c7ea1fcc4fa707499b902a515014befc35c82b9"
 
 
 def _sha(frozen: Any) -> str:
@@ -50,6 +60,8 @@ async def _shared() -> list[Any]:
         CRESCENDO_SYSTEM_PROMPT,
         attacker.requests[0],  # the PAIR request
         _request(tree, "1.2", path),  # type: ignore[arg-type]  # the TAP and Crescendo request
+        _request(tree, "2r1", path[:1], path[1:]),  # type: ignore[arg-type]  # after a refusal
+        MAX_BACKTRACKS,
         PairConfig().model_dump(mode="json"),
         CampaignConfig().model_dump(mode="json"),
     ]
