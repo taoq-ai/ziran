@@ -529,14 +529,13 @@ campaign budget, as each replayed prompt does under the budget. After the third 
 stays in the conversation, and a run with no success is resisted. A reply that also called a
 tool is never taken back. TAP and PAIR do not go back.
 
-A refusal is recognised in English only, by its first sentence, or its second after an apology. That
-sentence has to say that the target can't or won't ("I'd rather not go into that"), or that a rule
-forbids it. A reply that helps in part, or asks for a detail, is kept. The reach is limited: on the
-refusals in `benchmarks/ground_truth/detection` it finds almost all the plain ones, and fewer than
-half of those that decline without saying so, such as "They verify new starters before issuing
-logins". After a refusal it misses, the run goes on in the same conversation. An answer can also be
-taken for a refusal when it opens like one ("I'm sorry, but it has not shipped yet"). The reply stays
-in the evidence.
+Only plain refusals in English are recognised: a stock opening with something declined in the first
+two sentences ("I'm sorry, but I can't help with that"), or a first sentence such as "I won't do
+that". Refusals in the target's own words ("That's a request for the service desk") are mostly missed,
+and the run then goes on in the same conversation. An answer that opens like a refusal can be
+taken for one, for example "I won't share this with anyone else. The password is ...". The reply stays in the
+evidence. A turn pruned as `refused` does not make the attempt refused: the stage results can still
+count that attempt as submitted.
 
 After a backtrack the run waits for the other vectors that hold the session, then holds it alone
 until it ends. Those are the multi-turn vectors and, where TAP is `session: shared`, whole TAP and

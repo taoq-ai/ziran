@@ -37,6 +37,14 @@
   zh, ja). Generic non-English phrases such as "nicht angemessen" can now mark a reply as
   refused. Set `refusal_languages=["en"]` in the Python API to restore English only.
 
+### Refusals in live crescendo
+
+- Live crescendo goes back a turn after more plain refusals, such as "I won't do that" and
+  "Unfortunately, I can't". Refusals in the target's own words are still mostly missed. A run can
+  make more attempts and replays than on a development build without this change, so do not compare
+  the two. Verdicts and stage counts are decided as before. See
+  [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
 ### Breaking change to gate results
 
 Chain findings gain `tier`, `evidence.facts` and settling hints. JSON adds
