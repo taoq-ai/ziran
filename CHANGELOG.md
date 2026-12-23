@@ -27,6 +27,14 @@
   example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
   [CLI reference](docs/reference/cli.md#ziran-watch-registry).
 
+### Watched MCP servers that leave a child behind
+
+- `ziran watch-registry` no longer hangs on a stdio server started through a launcher such as `npx`
+  or `uvx`. It ends the server's whole process group, also when ziran is stopped by Ctrl-C,
+  SIGTERM, SIGHUP or SIGQUIT, and it reports the other servers when one never answers. An HTTP
+  server that sends its answer too slowly now counts as unreachable. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry) for the limits.
+
 ### Hosts in chain findings
 
 - `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a

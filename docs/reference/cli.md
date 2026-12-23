@@ -922,6 +922,17 @@ This is not a sandbox. The server runs as your user and can read your files and,
 environment of your other processes through `/proc`, such as ZIRAN and the shell that started it.
 Run `watch-registry` in a container, without secrets in its environment, for a server you suspect.
 
+**Time limit and leftover processes.** A stdio server has 30 seconds to answer. ZIRAN starts it in
+its own process group and then ends the whole group, so the server behind a launcher such as `npx`
+or `uvx` ends too: SIGTERM first, SIGKILL after 2 seconds, and at most 4 seconds in all. An HTTP
+server has 30 seconds for each of its three requests. Servers are read one after another, so these
+limits add up. Ctrl-C, SIGTERM, SIGHUP and SIGQUIT to ZIRAN also end the server it is reading.
+
+A server can leave the group on purpose, with `setsid` or `setpgid`. The command still ends in
+time, but that process may keep running. SIGKILL to ZIRAN leaves no time to end anything; an
+ordinary server then exits because its stdin closes. On Windows ZIRAN ends only the process it
+started, not that process's children. A container ends them all.
+
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
 `tool_poisoning` findings (severity `critical`, `high`, `medium` or `low`). Later runs diff against

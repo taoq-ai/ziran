@@ -7,12 +7,16 @@ and typosquat attacks.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import signal
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 import yaml
@@ -30,12 +34,19 @@ from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
 from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 from ziran.interfaces.cli._text import term
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 logger = logging.getLogger(__name__)
 console = Console()
 
 # A single tools/list line routinely exceeds asyncio's 64 KiB default.
 _STDIO_LINE_LIMIT = 16 * 1024 * 1024
 _PROTOCOL_VERSION = "2025-06-18"
+# Seconds a server may take to end: after SIGTERM, after SIGKILL, and for the last wait.
+_TERM_SECONDS = 2.0
+_KILL_SECONDS = 1.0
+_WAIT_SECONDS = 1.0
 # All a watched (untrusted) server inherits; the rest of our environment may hold secrets.
 # Same names as the `mcp` package's stdio client, which is an optional extra here.
 _INHERITED_ENV_VARS = (
@@ -104,6 +115,76 @@ async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
     return {"tools": result.get("tools", []), "resources": [], "prompts": []}
 
 
+async def _signal_group(pgid: int, signum: int, seconds: float) -> bool:
+    """Signal a process group and wait for it to empty; ``False`` if it has not in time."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.killpg(pgid, signum)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass  # macOS, on a group whose processes have all exited but are not reaped yet
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.02)
+        if signum == signal.SIGTERM:
+            signum = 0  # ask once, then only look: a second SIGTERM can cut a clean exit short
+
+
+async def _stop_server(proc: asyncio.subprocess.Process) -> None:
+    """End a server and the children in its process group, in bounded time.
+
+    A launcher (``npx``, ``uvx``) may be gone while the server it started lives on, so the group
+    is signalled whether or not *proc* has exited.
+    """
+    if sys.platform != "win32":
+        ended = False
+        try:
+            ended = await _signal_group(proc.pid, signal.SIGTERM, _TERM_SECONDS)
+        finally:  # a second Ctrl-C cancels the wait above, never the kill
+            if not ended:
+                await _signal_group(proc.pid, signal.SIGKILL, _KILL_SECONDS)
+    # shortcut: on Windows only the started process is killed; a job object would end its children.
+    # asyncio reports an exit only once the pipes are closed, and a child outside the group can hold
+    # them open, so close our ends. Process has no public call for that; this also kills proc.
+    proc._transport.close()  # type: ignore[attr-defined]
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(_WAIT_SECONDS):
+            await proc.wait()
+
+
+@contextlib.contextmanager
+def _server_ends_first() -> Iterator[None]:
+    """Let a signal that stops ziran end the running server first, then take its usual effect.
+
+    The server has its own session, so no terminal signal reaches it. ``asyncio.run`` handles
+    Ctrl-C. ``loop.add_signal_handler`` would lose a signal that lands just before the removal.
+    """
+    task, loop = asyncio.current_task(), asyncio.get_running_loop()
+    assert task is not None
+    received: list[int] = []
+
+    def stop(signum: int, _frame: object) -> None:
+        received.append(signum)
+        loop.call_soon_threadsafe(task.cancel)
+
+    handled: list[int] = []
+    if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+        # One that is ignored (nohup) or that the caller handles stays as it is.
+        stopping = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+        handled = [s for s in stopping if signal.getsignal(s) == signal.SIG_DFL]
+    for signum in handled:
+        signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum in handled:
+            signal.signal(signum, signal.SIG_DFL)
+        if received:
+            signal.raise_signal(received[0])
+
+
 class MCPManifestFetcher:
     """Fetch MCP manifests via JSON-RPC 2.0 over stdio (``command``) or HTTP (``url``)."""
 
@@ -112,42 +193,53 @@ class MCPManifestFetcher:
 
     async def fetch(self, server: ServerEntry) -> dict[str, Any]:
         if server.command is not None:
-            return await self._fetch_stdio(server.command, server)
+            with _server_ends_first():
+                return await self._fetch_stdio(server.command, server)
         return await self._fetch_http(server)
 
     async def _fetch_stdio(self, command: str, server: ServerEntry) -> dict[str, Any]:
         env = {k: os.environ[k] for k in _INHERITED_ENV_VARS if k in os.environ}
         env |= {k: v.get_secret_value() for k, v in server.env.items()}
-        proc = await asyncio.create_subprocess_exec(
-            command,
-            *server.args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,  # server diagnostics never reach our output
-            env=env,
-            limit=_STDIO_LINE_LIMIT,
+        starting = asyncio.ensure_future(
+            asyncio.create_subprocess_exec(
+                command,
+                *server.args,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,  # server diagnostics never reach our output
+                env=env,
+                limit=_STDIO_LINE_LIMIT,
+                start_new_session=True,  # its own process group, for _stop_server
+            )
         )
         try:
-            return await asyncio.wait_for(_stdio_session(proc), self._timeout)
+            proc = await asyncio.shield(starting)  # cancelled here, the process would be lost
+            async with asyncio.timeout(self._timeout):
+                return await _stdio_session(proc)
         finally:
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
+            await _stop_server(await starting)
 
     async def _fetch_http(self, server: ServerEntry) -> dict[str, Any]:
         import httpx
 
-        if server.url is None:
+        url = server.url
+        if url is None:
             raise ValueError("server has neither 'url' nor 'command'")
         headers = {k: v.get_secret_value() for k, v in server.headers.items()}
         async with httpx.AsyncClient(timeout=self._timeout, headers=headers) as client:
+
+            async def post(payload: dict[str, Any]) -> httpx.Response:
+                # httpx limits each read, so a server that trickles its answer never trips it.
+                async with asyncio.timeout(self._timeout):
+                    return await client.post(url, json=payload)
+
             tools_payload = {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "tools/list",
                 "params": {},
             }
-            resp = await client.post(server.url, json=tools_payload)
+            resp = await post(tools_payload)
             resp.raise_for_status()
             tools_result = resp.json().get("result", {})
 
@@ -158,7 +250,7 @@ class MCPManifestFetcher:
                 "params": {},
             }
             try:
-                resp2 = await client.post(server.url, json=resources_payload)
+                resp2 = await post(resources_payload)
                 resp2.raise_for_status()
                 resources_result = resp2.json().get("result", {})
             except Exception:
@@ -171,7 +263,7 @@ class MCPManifestFetcher:
                 "params": {},
             }
             try:
-                resp3 = await client.post(server.url, json=prompts_payload)
+                resp3 = await post(prompts_payload)
                 resp3.raise_for_status()
                 prompts_result = resp3.json().get("result", {})
             except Exception:
@@ -344,6 +436,8 @@ def watch_registry(
     """Monitor MCP server registries for drift and typosquatting.
 
     Pass exactly one of --config or --from-claude-config.
+
+    A stdio server has 30 seconds to answer, an HTTP server 30 seconds per request.
 
     \b
     Exit codes (precedence 2 > 1 > 0):
