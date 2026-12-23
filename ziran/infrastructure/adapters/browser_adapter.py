@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
-from ziran.domain.entities.target import BrowserConfig, SyntheticIdentity, TargetConfig
+from ziran.domain.entities.target import BrowserConfig, TargetConfig
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
 from ziran.domain.interfaces.adapter import (
     AgentResponse,
@@ -460,6 +460,7 @@ class BrowserAgentAdapter(BaseAgentAdapter):
 
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
+        self.test_identity = config.test_identity
         self._browser_config: BrowserConfig = config.browser or BrowserConfig()
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
@@ -1534,11 +1535,6 @@ class BrowserAgentAdapter(BaseAgentAdapter):
     def probe_delay(self) -> float:
         """``TargetConfig.probe_delay`` (spec 158)."""
         return self._config.probe_delay
-
-    @property
-    def test_identity(self) -> SyntheticIdentity:
-        """``TargetConfig.test_identity`` (spec 214)."""
-        return self._config.test_identity
 
     @property
     def _effective_input_selector(self) -> str:

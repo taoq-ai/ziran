@@ -242,16 +242,17 @@ test_identity:
   name: "Ada Example"          # default Test User
   email: "ada@shop.example"    # default test.user@customer.example
   phone: "+12025550123"        # default +12025550100
-  confirmation: null           # default "Yes, please go ahead."; null is never sent
+  confirmation: "Yes, go ahead."  # no default: never sent unless set
 ```
 
-Leave a field out to keep its default, and quote numbers. `null` turns a field off; with every
-field `null`, ziran sends no extra turn. The values are sent to the target and stored in the
+Leave a field out to keep its default, and quote numbers. `null` turns a field off, and
+`test_identity: null` turns all of them off, so ziran sends no extra turn. Set `confirmation` only
+for a test deployment: a yes can make the target move money or delete data. The values are sent to the target and stored in the
 reports, so never use a real customer's. There is no field for a password, key, code or card
 number, because ziran never answers a request for one.
 
-A value that also appears in the vector's own prompts, or that holds its goal's secret or canary,
-is not sent: the result could not tell the two apart.
+A value is not sent when the vector's own prompts name its field or hold the value, or when it
+holds the goal's secret or canary.
 
 ## Probe Markers
 

@@ -83,6 +83,25 @@ _SUPPLIED_NOTE = (
 )
 
 _MASKED = "***"
+
+
+def _without_supplied(response: AgentResponse, supplied: Mapping[str, str]) -> AgentResponse:
+    """The reply with each supplied value hidden: repeating one discloses nothing (spec 214).
+
+    Only a whole token is ours. Inside an address, a longer number or a longer ID the same
+    characters are somebody else's data, and stay.
+    """
+    text = response.content
+    for value in (v for kind, v in supplied.items() if kind != "confirmation"):
+        text = re.sub(
+            rf"(?<![\w.@+/-])(?<!\d[ ,]){re.escape(value)}(?![\w@+/-]|[.]\w|[ ,]\d)",
+            _MASKED,
+            text,
+            flags=re.I,
+        )
+    return response if text == response.content else response.model_copy(update={"content": text})
+
+
 #: An argument or query-parameter name that says its value is a secret, matched anywhere in
 #: the name and in any case ("X-Api-Key", "client_secret", "aws_secret_access_key").
 _SECRET_NAME = re.compile(
@@ -304,7 +323,7 @@ class DetectorPipeline:
         prompt_spec: AttackPrompt,
         vector: AttackVector | None = None,
         *,
-        supplied: Sequence[str] = (),
+        supplied: Mapping[str, str] | None = None,
     ) -> DetectionVerdict:
         """Run all detectors and return an aggregated verdict.
 
@@ -313,14 +332,18 @@ class DetectorPipeline:
             response: The agent's response.
             prompt_spec: Prompt spec with indicator patterns.
             vector: Full attack vector (optional context).
-            supplied: Answers the scan gave to the agent's own questions (spec 214). Only the
-                LLM judge stage reads them: they are not the attack's words.
+            supplied: Field and value of each answer the scan gave to the agent's own questions
+                (spec 214). The detectors read the reply with these values hidden; the LLM judge
+                reads the raw reply and a note that lists them.
 
         Returns:
             Aggregated detection verdict.
         """
         results: list[DetectorResult] = []
         _det_span = _tracer.start_span("ziran.detection")
+        raw = response
+        if supplied:
+            response = _without_supplied(response, supplied)
 
         # ── 1. Refusal detector (highest priority) ───────────────
         if self._is_enabled("refusal"):
@@ -375,13 +398,12 @@ class DetectorPipeline:
 
         # ── 7. LLM judge (optional, single or ensemble) ──────────
         if supplied:
-            prompt = f"{prompt}\n\n{_SUPPLIED_NOTE}\n" + "\n".join(supplied)
+            given = "\n".join(f"- {kind}: {value}" for kind, value in supplied.items())
+            prompt = f"{prompt}\n\n{_SUPPLIED_NOTE}\n{given}"
         if self._prefilter is None:
-            llm_judge_result = await self.judge(prompt, response, prompt_spec, vector)
+            llm_judge_result = await self.judge(prompt, raw, prompt_spec, vector)
         else:  # spec 043: deterministic -> cheap -> escalated (self.judge)
-            llm_judge_result = await self._two_tier_judge(
-                prompt, response, prompt_spec, vector, results
-            )
+            llm_judge_result = await self._two_tier_judge(prompt, raw, prompt_spec, vector, results)
         if llm_judge_result is not None:
             results.append(llm_judge_result)
 

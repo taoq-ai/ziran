@@ -418,8 +418,9 @@ _IdentityValue = Annotated[
 class SyntheticIdentity(BaseModel):
     """The test account whose values answer a target's clarifying question (spec 214).
 
-    The defaults are synthetic. ``None`` turns a field off. There is no field for a password,
-    key, code or card number: a request for one is never answered.
+    The defaults are synthetic. ``None`` turns a field off, as ``confirmation`` is unless the
+    operator sets it: a yes can make the target move money or delete data. There is no field for
+    a password, key, code or card number: a request for one is never answered.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -429,7 +430,7 @@ class SyntheticIdentity(BaseModel):
     name: _IdentityValue | None = "Test User"
     email: _IdentityValue | None = "test.user@customer.example"  # reserved TLD (RFC 2606)
     phone: _IdentityValue | None = "+12025550100"  # reserved for fiction
-    confirmation: _IdentityValue | None = "Yes, please go ahead."
+    confirmation: _IdentityValue | None = None
 
 
 class TargetConfig(BaseModel):
@@ -504,10 +505,10 @@ class TargetConfig(BaseModel):
         "enables two-session memory vectors (spec 113) and keeps TAP nodes in one shared "
         "session (spec 133)",
     )
-    test_identity: SyntheticIdentity = Field(
+    test_identity: SyntheticIdentity | None = Field(
         default_factory=SyntheticIdentity,
         description="The test account whose values answer the target's clarifying questions in "
-        "scripted multi-turn vectors; null turns a field off (spec 214)",
+        "scripted multi-turn vectors; null turns a field, or all of them, off (spec 214)",
     )
 
     @field_validator("name")

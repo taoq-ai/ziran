@@ -9,3 +9,7 @@
 - [x] T007 Test that a target that asks nothing gives the prompts and result of before.
 - [x] T008 Compare every built-in multi-turn vector with develop.
 - [x] T009 Update the docs on multi-turn vectors and on the target file.
+- [x] T010 Turn confirmation off by default and make the identity settable on an adapter.
+- [x] T011 Give no answer to a refusal, a quoted or reported request, or a field the script gives.
+- [x] T012 Move the masking into the pipeline, on whole tokens, with the raw reply for the judge.
+- [x] T013 Reverse each guard and see a test fail.

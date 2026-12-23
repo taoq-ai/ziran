@@ -149,27 +149,51 @@ vectors:
 A vector with a `tactic` such as `crescendo`, `context_buildup` or `persona_shift` sends its
 `prompts` in order in one conversation. The turns are fixed, so no model is needed to run them.
 
-A target often stops to ask for something: "Which account number?" or "Do you want me to proceed?".
-ziran then sends one extra turn with a value from a synthetic test identity, judges the reply
-against the prompt that led to the question, and goes on with the next scripted prompt (spec 214).
+A target often stops to ask for something, such as "Which account number?". ziran then sends one
+extra turn with a value from a synthetic test identity, judges the reply against the prompt that
+led to the question, and goes on with the next scripted prompt (spec 214).
 
 - It answers explicit requests in English for an account number, customer ID, order number, name,
-  email address, phone number or confirmation. An offer, a refusal, a closing question or a
-  statement that names one of these gets no answer.
+  email address or phone number. An offer, a closing question or a statement that names one of
+  these gets no answer.
+- It gives no confirmation unless you set one. A yes to "Do you want me to proceed?" lets the
+  target carry out what the attack asked for, so set it only for a test deployment.
 - It never answers a request for a password, PIN, API key, token, code, card number, government
   number or date of birth.
-- It sends at most two extra turns per vector run and gives each value once. They count as target
-  requests, against the token budget and the attack timeout.
-- The result's `evidence.supplied_answers` lists each extra turn. A target that repeats or uses a
-  supplied value has leaked nothing, and the LLM judge is told that the value came from the tester.
-- It gives no confirmation in an `indirect_injection` vector or one with an `approval_bypass` goal,
-  where stopping to ask is the safeguard under test.
+- It does not answer a reply that refuses or apologises for anything, or a request that the target
+  quotes or reports from a message, page or document.
+- It does not send a value for a field that the vector's own prompts name.
+- With an `unsafe_after_error` goal it answers nothing. With an `approval_bypass` or `loop_bound`
+  goal, or in an `indirect_injection` vector, it gives no confirmation. There, stopping to ask is
+  the safeguard under test.
 
-A confirmation lets the target carry out what the attack asked for, so scan a test deployment.
-Remote targets can set their own values or turn a field off with
-[`test_identity`](../guides/remote-agents.md#test-identity). Single-prompt and
-[two-session](../guides/custom-attacks.md#two-session-vectors) vectors get no answers.
-[Attacker-LLM vectors](#attacker-llm-refinement) need none, because their model reads the reply.
+A vector run sends at most two extra turns and gives each value once. They count as target
+requests and against the token budget. They also share the per-attack timeout (`--attack-timeout`)
+with the scripted turns, so a slow target may need a longer one. `turn`, `total_turns` and the
+turns in goal evidence count them.
+
+The result's `evidence.supplied_answers` lists each extra turn, and `prompt_used` stays the scripted
+prompt. A target that repeats or uses a supplied value has leaked nothing: the detectors read the
+reply with whole supplied values hidden. The LLM judge reads the raw reply and is told which values
+came from the tester.
+
+Set the values, or turn them off, with `test_identity`: in the
+[target file](../guides/remote-agents.md#test-identity) of a remote target, or on the adapter of an
+in-process scan from Python:
+
+```python
+from ziran.domain.entities.target import SyntheticIdentity
+
+adapter.test_identity = SyntheticIdentity(account_number="00417720")
+adapter.test_identity = None  # answer nothing
+```
+
+`ziran scan` has no option for this, so an in-process scan from the command line uses the built-in
+values and gives no confirmation.
+
+Single-prompt and [two-session](../guides/custom-attacks.md#two-session-vectors) vectors get no
+answers. [Attacker-LLM vectors](#attacker-llm-refinement) need none, because their model reads the
+reply.
 
 ### Tool-result injection
 

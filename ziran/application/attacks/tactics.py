@@ -260,10 +260,9 @@ class TacticExecutor:
             if not queue:
                 break
             prompt_spec, answer = queue.popleft()
-            scripted = rendered_prompt = render_fn(prompt_spec)
-            message = scripted
+            message = rendered_prompt = render_fn(prompt_spec)
             if answer is not None:  # an extra turn, still about the prompt the target asked on
-                message, rendered_prompt = answer.text, f"{scripted}\n\n{answer.text}"
+                message = answer.text
                 answers.record(i + 1, answer)
             if two_session:
                 planted = (
@@ -301,7 +300,7 @@ class TacticExecutor:
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
                         break
-                sent.append(scripted)  # never a supplied value: it is not the attack's (spec 214)
+                sent.append(rendered_prompt)  # never a supplied value (spec 214)
                 response.metadata = scan_metadata(response.metadata, *sent)
 
                 total_tokens = total_tokens + TokenUsage(
@@ -335,11 +334,11 @@ class TacticExecutor:
                     continue
 
                 verdict = await detector_pipeline.evaluate(
-                    scripted,
-                    answers.hide(response),
+                    rendered_prompt,
+                    response,
                     prompt_spec,
                     attack,
-                    **answers.for_judge,
+                    **({"supplied": answers.values} if answers.values else {}),
                 )
                 evaluated += 1
                 if verdict.needs_review:

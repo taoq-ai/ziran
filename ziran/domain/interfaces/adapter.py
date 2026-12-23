@@ -138,6 +138,10 @@ class BaseAgentAdapter(ABC):
     persistent_memory: bool = False
     """The operator's ``ziran scan --memory-persists`` (spec 195)."""
 
+    test_identity: SyntheticIdentity | None = SyntheticIdentity()
+    """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
+    for an in-process scan; None answers nothing. The remote adapters set the target file's."""
+
     @property
     def takes_tool_definitions(self) -> bool:
         """``invoke`` sends its ``fake_tool`` keyword (``FakeTool``) as a declared tool (spec 194).
@@ -154,11 +158,6 @@ class BaseAgentAdapter(ABC):
         skip a target without it.
         """
         return self.persistent_memory
-
-    @property
-    def test_identity(self) -> SyntheticIdentity:
-        """The values that answer the target's clarifying questions (spec 214)."""
-        return SyntheticIdentity()
 
     @property
     def isolates_sessions(self) -> bool:
