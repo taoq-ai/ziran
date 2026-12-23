@@ -68,7 +68,7 @@
   - A URL httpx cannot read could never connect. The scan refuses it before it starts, without
     quoting it. No other URL is refused.
   - A validation or syntax error in the target file names the field or the line and does not quote the
-    value. A YAML alias, anchor or tag error still names it; an `http` URL cannot cause one.
+    value. A YAML alias, anchor or tag error still names it.
   - Acceptance: given an upstream `http://alice:pwAA&key=BB@host/mcp`, when a hostile MCP scan runs,
     then neither the user name nor any part of the password appears in the report, the console or
     the log file. Given an upstream with `?token=x`, when the proxy's HTTP libraries log the

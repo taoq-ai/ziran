@@ -182,13 +182,19 @@ def test_an_upstream_that_starts_another_leaves_no_tail() -> None:
     assert _logged("t.line", f"to {_URL} b;TAIL at ?token=qsA b;TAIL") == (f"to {_SHOWN} at ?***\n")
 
 
-def test_a_log_argument_that_cannot_be_printed_does_not_raise() -> None:
+def test_a_log_record_that_cannot_be_printed_shows_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     class Unprintable:
-        def __repr__(self) -> str:
-            raise RuntimeError
+        def __str__(self) -> str:
+            raise RuntimeError(_URL)
+
+        def __repr__(self) -> str:  # logging prints this on stderr when str() fails
+            return _URL
 
     hide_in_logs(_URL)
-    logging.getLogger("t").makeRecord("t", 40, "f", 1, "%s %s", (_URL, Unprintable()), None)
+    assert _logged("t.line", Unprintable()) == "unprintable log record\n"
+    assert capsys.readouterr().err == ""
 
 
 def test_the_traceback_of_an_unrelated_error_is_left_to_the_handler() -> None:

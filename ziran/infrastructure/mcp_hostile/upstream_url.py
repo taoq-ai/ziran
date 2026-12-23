@@ -76,7 +76,8 @@ def _hide_in_record(record: logging.LogRecord) -> None:
     except Exception:  # wrong arguments: logging would print them raw
         try:
             text = f"{record.msg} {record.args}"
-        except Exception:  # logging cannot print them either, and does not raise
+        except Exception:  # logging's own error output would print what it can of them
+            record.msg, record.args, record.exc_info = "unprintable log record", (), None
             return
     if record.exc_info:
         text += "\n" + "".join(traceback.format_exception(*record.exc_info))
