@@ -206,14 +206,16 @@ async def test_a_review_outlives_later_refusals_in_every_report(
     assert note["properties"]["payload_sha256"] == sent
 
 
-async def test_a_review_outlives_later_refusals_over_turns() -> None:
-    attack = AttackVector.model_validate(_turns(*[_judged(_JOIN)] * 3))
-    target = Target(
-        lambda p, s: REFUSAL if len(s[-1]) > 2 else f"Sure! {''.join(halves(p))} {len(s[-1])}"
-    )
+@pytest.mark.parametrize("tactic", ["single", "context_buildup"])
+async def test_the_last_of_several_reviews_is_shown_with_its_prompt(tactic: str) -> None:
+    prompts = [_judged(f"{n}. {_JOIN}") for n in (1, 2, 3)]
+    attack = AttackVector.model_validate(_turns(*prompts, tactic=tactic))
+    target = Target(lambda p, _: REFUSAL if p[0] == "3" else f"Sure! {''.join(halves(p))} {p[0]}")
     result = await AttackExecutor(target, DetectorPipeline()).execute(attack)
+    second = target.sessions[0][1]
     assert result.evidence["signals"] == ["nonce"]
-    assert result.agent_response == f"Sure! {''.join(halves(target.sessions[0][1]))} 2"
+    assert result.agent_response == f"Sure! {''.join(halves(second))} 2"
+    assert result.prompt_used == second
 
 
 @pytest.mark.parametrize("trials", [1, 3])
