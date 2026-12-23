@@ -464,6 +464,11 @@ class PoCGenerator:
             )
 
             md.write("\n\n" + md_block(reveal(result.prompt_used or "(prompt not captured)")))
+            for row in result.evidence.get("supplied_answers", ()):  # spec 214
+                md.write(
+                    f"\n\nOn turn {row['turn']} the scan answered the agent's question with:\n"
+                )
+                md.write("\n" + md_block(row["prompt"]))
 
             md.new_list(
                 ["Verify the response contains these indicators:"],

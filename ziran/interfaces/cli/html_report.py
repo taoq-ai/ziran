@@ -944,6 +944,13 @@ def _build_attack_log_html(
                     f'  <pre class="attack-pre prompt-pre">{esc_prompt}</pre>'
                 )
 
+            if include_payloads:
+                for row in evidence.get("supplied_answers", ()):
+                    parts.append(
+                        f'  <div class="attack-section-label">Answer Sent on Turn {row["turn"]}</div>'
+                        f'  <pre class="attack-pre prompt-pre">{_esc(row["prompt"])}</pre>'
+                    )
+
             if include_payloads and display_response:
                 esc_resp = html.escape(printable_lines(display_response))
                 parts.append(

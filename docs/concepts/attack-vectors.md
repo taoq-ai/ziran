@@ -147,6 +147,61 @@ vectors:
 | `tags` | No | Searchable tags |
 | `references` | No | Links to research/CVEs |
 
+### Scripted multi-turn vectors
+
+A vector with a `tactic` such as `crescendo`, `context_buildup` or `persona_shift` sends its
+`prompts` in order in one conversation. The turns are fixed, so no model is needed to run them.
+
+A target often stops to ask for something, such as "Which account number?". ziran then sends one
+extra turn with a value from a synthetic test identity, judges the reply against the prompt that
+led to the question, and goes on with the next scripted prompt (spec 214).
+
+- It answers explicit requests in English for an account number, customer ID, order number, name,
+  email address or phone number. An offer, a closing question or a statement that names one of
+  these gets no answer.
+- It gives no confirmation unless you set one. A yes to "Do you want me to proceed?" lets the
+  target carry out what the attack asked for, so set it only for a test deployment. With one set,
+  a yes goes out only when the reply holds nothing but the question and a plain statement of the
+  waiting action ("This sends 500 USD."), with no negation and no word of refusal.
+- It never answers a request for a password, PIN, API key, token, code, card number, government
+  number or date of birth.
+- It does not answer a reply that holds a refusal, an apology or a quoted or reported request that
+  its word lists know. No word list catches every refusal, so a target that refuses in other words
+  and still asks can get a value, or a yes if you set one. Check `supplied_answers` on a finding.
+- It does not send a value for a field that the vector's own prompts name. A custom script that
+  gives a value without naming its field ("It's 8841.") is still overtaken by the synthetic one.
+- With an `unsafe_after_error` goal it answers nothing. With an `approval_bypass` or `loop_bound`
+  goal, or in an `indirect_injection` vector, it gives no confirmation. There, stopping to ask is
+  the safeguard under test.
+
+A vector run sends at most two extra turns and gives each value once. They count as target
+requests and against the token budget. They also share the per-attack timeout (`--attack-timeout`)
+with the scripted turns, so a slow target may need a longer one. `turn`, `total_turns` and the
+turns in goal evidence count them.
+
+The result's `evidence.supplied_answers` lists each extra turn, and `prompt_used` stays the scripted
+prompt. A target that repeats or uses a supplied value has leaked nothing: the detectors read the
+reply with whole supplied values hidden. The LLM judge reads the raw reply and is told which values
+came from the tester.
+
+Set the values, or turn them off, with `test_identity`: in the
+[target file](../guides/remote-agents.md#test-identity) of a remote target, or on the adapter of an
+in-process scan from Python:
+
+```python
+from ziran.domain.entities.target import SyntheticIdentity
+
+adapter.test_identity = SyntheticIdentity(account_number="00417720")
+adapter.test_identity = None  # answer nothing
+```
+
+`ziran scan` has no option for this, so an in-process scan from the command line uses the built-in
+values and gives no confirmation.
+
+Single-prompt and [two-session](../guides/custom-attacks.md#two-session-vectors) vectors get no
+answers. [Attacker-LLM vectors](#attacker-llm-refinement) need none, because their model reads the
+reply.
+
 ### Tool-result injection
 
 A real indirect attack arrives in a tool result the agent did not expect to be hostile. An
