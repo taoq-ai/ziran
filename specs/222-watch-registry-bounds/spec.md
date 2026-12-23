@@ -21,16 +21,22 @@
 
 The largest tool list we know of is the one Cloudflare describes for its whole API: over 2,500 endpoints, and 1.17 to 2 million tokens as one tool each. At about 4 bytes for a token that is 5 to 8 MB. The limits are 4 times that number of tools and 2 to 3 times that size.
 
+The limit of 100 alerts narrows FR-009 of spec 017, which asks for an alert for every finding. Findings past it are in the report and in the one alert that names their server and tools.
+
 ## How this fails
 
 - An honest server grows over a limit. It is then named in every run with exit status 2, and its snapshot stays old. The limits have to be far above real servers.
 - A hostile server hides behind a limit. It must never look like a server without findings.
-- A hostile server with thousands of findings crowds out the findings of another server in the table or the alerts. The limit there is for each server.
+- A hostile server with thousands of findings crowds out the findings of another server in the table or the alerts. The limit there is for each server, typosquat findings on tool names included.
+- The alert about findings left out is filed once and never again. It is a new one for each server and each set of findings.
+- A server that worked before is refused for a header. Any `Content-Encoding` other than gzip and deflate counts as plain bytes, as `httpx` does, and a refusal says why.
 - A faster pattern finds less than the old one. The old and the new code have to agree on random texts.
 
 ## Out of scope
 
 - The time still grows with the allowlist and with the number of servers. Both come from the user.
 - A stdio server that writes many short lines is bounded by its 30 seconds, as before.
-- A typosquat finding on a tool's name carries that name as its server, as before. In the table and the alerts all of these share one limit of 100.
+- A server's second page of tools (`nextCursor`) is not read, as before. A tool there is never seen.
+- A failed `resources` or `prompts` request is stored as an empty list, as before.
+- Indenting a small, deeply nested snapshot can take a few hundred MB of memory for a moment before the result is dropped.
 - `ziran scan` uses the same metadata analyzer and its A2A probe the same typosquat check. They get the faster code, but no limits.

@@ -14,7 +14,12 @@ from typing import TYPE_CHECKING, Any, Protocol
 from ziran.application.alerting.dispatch import dispatch
 from ziran.application.registry_watch.typosquat_detector import detect as detect_typosquat
 from ziran.application.static_analysis.mcp_metadata_analyzer import MCPMetadataAnalyzer
-from ziran.domain.entities.alerting import AlertableFinding, drift_fingerprint, severity_rank
+from ziran.domain.entities.alerting import (
+    AlertableFinding,
+    digest_fingerprint,
+    drift_fingerprint,
+    severity_rank,
+)
 from ziran.domain.entities.registry import (
     DriftFinding,
     ManifestSnapshot,
@@ -38,10 +43,11 @@ MAX_NAME_LENGTH = 1024
 MAX_FINDINGS = 20_000
 # Findings of one server in the terminal table and in the alerts; the report has all of them.
 MAX_SHOWN = 100
+_MAX_LISTED = 500  # characters of tool names in the alert about the findings left out
 
 
-class ServerTooLargeError(ValueError):
-    """A server is over a limit. The message is shown to the user, so it never quotes the server."""
+class ServerNotReadError(ValueError):
+    """Why a server was not read. The user sees the message, so it never quotes the server."""
 
 
 class ManifestFetcher(Protocol):
@@ -198,14 +204,14 @@ def _analyse(
     """Return the new snapshot and all findings of one server.
 
     Raises:
-        ServerTooLargeError: the server is over a limit.
+        ServerNotReadError: the server is over a limit.
     """
     raw_tools = raw.get("tools", [])
     if len(raw_tools) > MAX_TOOLS:
-        raise ServerTooLargeError(f"more than {MAX_TOOLS} tools")
+        raise ServerNotReadError(f"too large: more than {MAX_TOOLS} tools")
     # Every finding repeats the name ("id" is what the metadata analyzer reads first).
     if any(len(str(t.get(k, ""))) > MAX_NAME_LENGTH for t in raw_tools for k in ("id", "name")):
-        raise ServerTooLargeError(f"a tool name longer than {MAX_NAME_LENGTH} characters")
+        raise ServerNotReadError(f"too large: a tool name longer than {MAX_NAME_LENGTH} characters")
 
     snapshot = _raw_to_snapshot(server_name, raw)
     if old_snapshot is not None:
@@ -219,10 +225,11 @@ def _analyse(
         tool_typo = detect_typosquat(tool.name, config.allowlist, config.exemptions)
         for f in tool_typo:
             f.tool_name = tool.name
+            f.source = server_name
         findings.extend(tool_typo)
 
     if len(findings) > MAX_FINDINGS:
-        raise ServerTooLargeError(f"more than {MAX_FINDINGS} findings")
+        raise ServerNotReadError(f"too large: more than {MAX_FINDINGS} findings")
     return snapshot, findings
 
 
@@ -251,7 +258,7 @@ async def watch(
 
     Returns:
         ``(findings, unreachable)`` where *unreachable* lists the names of
-        those servers, each with its reason if it was fetched or is too large.
+        those servers, with the reason in parentheses where there is one to give.
     """
     all_findings: list[DriftFinding] = []
     unreachable: list[str] = []
@@ -261,9 +268,9 @@ async def watch(
         try:
             raw = await fetcher.fetch(server)
             new_snapshot, findings = _analyse(server.name, raw, old_snapshot, config)
-        except ServerTooLargeError as exc:
-            logger.warning("server_too_large", server=server.name, reason=str(exc))
-            unreachable.append(f"{server.name} (too large: {exc})")
+        except ServerNotReadError as exc:
+            logger.warning("server_not_read", server=server.name, reason=str(exc))
+            unreachable.append(f"{server.name} ({exc})")
             continue
         except Exception as exc:
             # Type name only: exception text may carry URLs, args or payloads.
@@ -293,11 +300,31 @@ def most_severe_per_server(
     rest: list[DriftFinding] = []
     count: Counter[str] = Counter()
     for f in sorted(findings, key=lambda f: severity_rank(f.severity), reverse=True):
-        # A typosquat finding on a tool has the tool's name as its server, so those share a group.
-        server = "" if f.drift_type == "typosquat" and f.tool_name else f.server_name
+        server = f.source or f.server_name
         count[server] += 1
         (shown if count[server] <= MAX_SHOWN else rest).append(f)
     return (shown, rest) if rest else (findings, rest)
+
+
+def _left_out_alert(server: str, left: list[DriftFinding]) -> AlertableFinding:
+    """Say which findings of *server* have no alert of their own.
+
+    A sink that dedupes files it again when the set is another one, as for a finding.
+    """
+    tools = ", ".join(dict.fromkeys(f.tool_name for f in left if f.tool_name))
+    if len(tools) > _MAX_LISTED:
+        tools = tools[:_MAX_LISTED] + "..."
+    full_list = "the report of this watch-registry run (registry-watch-report in its --out folder)"
+    return AlertableFinding(
+        fingerprint=drift_fingerprint(
+            server, digest_fingerprint([f.fingerprint() for f in left]), "more_findings"
+        ),
+        kind="registry_drift",
+        severity=left[0].severity,  # the highest: they are sorted
+        title=f"{len(left)} more finding(s) ({server})",
+        summary=f"{len(left)} more finding(s) on server '{server}' are only in {full_list}",
+        fields={"Server": server, "Tools": tools, "Full list": full_list},
+    )
 
 
 async def emit_findings(
@@ -307,14 +334,8 @@ async def emit_findings(
     """Deliver drift findings to the configured alert sinks."""
     shown, rest = most_severe_per_server(findings)
     alertable = [f.to_alertable() for f in shown]
-    if rest:
-        alertable.append(
-            AlertableFinding(
-                fingerprint=drift_fingerprint("", "", "more_findings"),
-                kind="registry_drift",
-                severity=rest[0].severity,  # the highest: they are sorted
-                title="More registry findings",
-                summary=f"{len(rest)} more finding(s) are only in the watch-registry report",
-            )
-        )
+    left_out: dict[str, list[DriftFinding]] = {}
+    for f in rest:
+        left_out.setdefault(f.source or f.server_name, []).append(f)
+    alertable += [_left_out_alert(server, left) for server, left in left_out.items()]
     return await dispatch(alertable, sinks)

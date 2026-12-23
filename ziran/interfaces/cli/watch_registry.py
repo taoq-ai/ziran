@@ -27,7 +27,7 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.registry_watch.watcher_service import (
-    ServerTooLargeError,
+    ServerNotReadError,
     emit_findings,
     most_severe_per_server,
     watch,
@@ -51,7 +51,7 @@ console = Console()
 # What one server may answer: a stdio line, or its three HTTP bodies together. asyncio's default of
 # 64 KiB is too small for a tools/list.
 _ANSWER_LIMIT = 16 * 1024 * 1024
-_ANSWER_TOO_LARGE = f"an answer over {_ANSWER_LIMIT // 1024**2} MiB"
+_ANSWER_TOO_LARGE = f"too large: an answer over {_ANSWER_LIMIT // 1024**2} MiB"
 _PROTOCOL_VERSION = "2025-06-18"
 # Seconds a server may take to end: after SIGTERM, after SIGKILL, and for the last wait.
 _TERM_SECONDS = 2.0
@@ -98,7 +98,7 @@ async def _rpc(
         try:
             line = await proc.stdout.readline()
         except ValueError as exc:  # the line is over the stream's limit
-            raise ServerTooLargeError(_ANSWER_TOO_LARGE) from exc
+            raise ServerNotReadError(_ANSWER_TOO_LARGE) from exc
         if not line:
             raise ConnectionError(f"{method}: server closed stdout")
         try:
@@ -134,21 +134,29 @@ async def _read_body(resp: httpx.Response, limit: int) -> bytes:
     """Read a body up to *limit* bytes, counted as it arrives and after decompression.
 
     httpx decompresses each chunk in full, and once per listed encoding, so a few bytes could
-    fill the memory before we could count them.
+    fill the memory before we could count them. Like httpx, this takes any other encoding for
+    plain bytes: servers do send "utf-8", "none" or an empty value.
     """
-    encoding = resp.headers.get("content-encoding", "identity").strip().lower()
-    if encoding not in ("identity", "gzip", "deflate"):
-        raise ValueError("unsupported content-encoding")
-    inflate = zlib.decompressobj(zlib.MAX_WBITS | 32)  # detects gzip and zlib
+    listed = resp.headers.get_list("content-encoding", split_commas=True)
+    packed = [e for e in (e.strip().lower() for e in listed) if e in ("gzip", "deflate")]
+    if len(packed) > 1:
+        raise ServerNotReadError("its answer is compressed more than once")
+    inflate = zlib.decompressobj(zlib.MAX_WBITS | (16 if packed == ["gzip"] else 0))
     received, body = 0, bytearray()
     async for chunk in cast("httpx.AsyncByteStream", resp.stream):
         received += len(chunk)
-        # Asks for one byte more than fits, so there is always room and an excess shows.
-        body += (
-            chunk if encoding == "identity" else inflate.decompress(chunk, limit + 1 - len(body))
-        )
+        if packed:
+            room = limit + 1 - len(body)  # one byte more than fits, so that an excess shows
+            try:
+                chunk = inflate.decompress(chunk, room)
+            except zlib.error:
+                if packed == ["gzip"] or received > len(chunk):
+                    raise
+                inflate = zlib.decompressobj(-zlib.MAX_WBITS)  # deflate without the zlib header
+                chunk = inflate.decompress(chunk, room)
+        body += chunk
         if max(received, len(body)) > limit:
-            raise ServerTooLargeError(_ANSWER_TOO_LARGE)
+            raise ServerNotReadError(_ANSWER_TOO_LARGE)
     return bytes(body)
 
 
@@ -263,7 +271,7 @@ class MCPManifestFetcher:
         if url is None:
             raise ValueError("server has neither 'url' nor 'command'")
         headers = httpx.Headers({k: v.get_secret_value() for k, v in server.headers.items()})
-        headers["Accept-Encoding"] = "gzip, deflate"  # all that _read_body can read
+        headers["Accept-Encoding"] = "gzip"  # _read_body reads no brotli or zstd
         manifest: dict[str, Any] = {}
         left = _ANSWER_LIMIT
         async with httpx.AsyncClient(timeout=self._timeout, headers=headers) as client:
@@ -281,11 +289,14 @@ class MCPManifestFetcher:
                 left -= len(body)
                 return json.loads(body).get("result", {}).get(kind, [])
 
-            manifest["tools"] = await ask(1, "tools")
+            try:
+                manifest["tools"] = await ask(1, "tools")
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ServerNotReadError("its answer is not JSON") from exc
             for req_id, kind in ((2, "resources"), (3, "prompts")):
                 try:
                     manifest[kind] = await ask(req_id, kind)
-                except ServerTooLargeError:
+                except ServerNotReadError:
                     raise
                 except Exception:
                     manifest[kind] = []
@@ -364,7 +375,7 @@ def _print_summary(findings: list[DriftFinding], unreachable: Sequence[str] = ()
     console.print(table)
     console.print(f"\n[bold]{len(findings)} finding(s) total.[/bold]")
     if rest:
-        console.print(f"{len(rest)} of them are only in the report.")
+        console.print(f"{len(rest)} more finding(s) only in the report.")
 
 
 # ──────────────────────────────────────────────────────────────────────

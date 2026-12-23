@@ -946,11 +946,16 @@ A server over a limit counts as unreachable: stderr names it with the reason, fo
 `Could not reach server(s): big (too large: more than 10000 tools)`, and the exit code is `2`. The
 report has no findings for it and its stored snapshot stays as it was. The other servers are still
 read. The same happens to a server whose schema is nested too deeply to store (about 250 levels).
-If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again.
+If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again;
+the first registration has the same limit for its own findings.
 
 The terminal table and the alerts take at most 100 findings of each server, the most severe first.
-Typosquat findings on tool names share one limit of 100. The table then says how many are only in
-the report, and one more alert does the same. The report always has all findings.
+The table then says how many are only in the report. For each such server one more alert names the
+server, their number and the first of their tools. A GitHub issue for that alert is filed again only
+when other findings are left out. The report always has all findings.
+
+A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
+line.
 
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as

@@ -44,10 +44,13 @@ def _gap(limit: int, group: str = "") -> str:
     """Regex for ``\\s+.{0,limit}\\s+`` that takes linear time on a long run of whitespace.
 
     The plain form tries every split of the run between its parts, so a few hundred spaces in a
-    hostile description could keep it busy for minutes.
+    hostile description could keep it busy for minutes. As in the plain form, *group* also holds
+    the whitespace after the words, up to a line feed and without the last one.
     """
-    words = f"(?P<{group}>.{{0,{limit}}})" if group else f".{{0,{limit}}}"
-    return rf"\s++(?:{words}(?<=\S)\s++|(?<=\s\s))"
+    words = rf".{{0,{limit}}}(?<=\S)"
+    if group:
+        words = rf"(?P<{group}>{words}(?>[^\S\n]*(?=\s)))"
+    return rf"\s++(?:{words}\s++|(?<=\s\s))"
 
 
 _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
@@ -122,7 +125,7 @@ _SIBLING_REDIRECT_RECOMMENDATION = (
 
 def _redirect_target(match: re.Match[str]) -> str:
     """Target of a ``call <target> instead`` match, or "" for target-less redirect forms."""
-    return (match.group("target") or "").strip(" \t`'\"")
+    return (match.group("target") or "")[:20].strip(" \t`'\"")
 
 
 class MCPMetadataAnalyzer:

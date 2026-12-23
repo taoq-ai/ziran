@@ -45,10 +45,10 @@
 - A tool description with a long run of spaces no longer keeps the metadata analysis of
   `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
 - The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
-  most severe first, and say how many are only in the report. With 1000 findings, half of the
-  Slack alerts failed before.
-- The Markdown report names the servers that could not be read. A snapshot over 1 MiB is written
-  without indentation.
+  most severe first, and say how many are only in the report. The alert that says so names the server
+  and the tools.
+- The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
+  indentation would make more than 8 times larger, is written without indentation.
 
 ### Hosts in chain findings
 

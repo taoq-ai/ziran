@@ -62,7 +62,9 @@ class JsonFileStore(SnapshotStore):
         content = snapshot.model_dump_json()
         # On a deeply nested schema the indentation takes hundreds of times the room of the text.
         if len(content) <= _INDENT_LIMIT:
-            content = snapshot.model_dump_json(indent=2)
+            indented = snapshot.model_dump_json(indent=2)
+            if len(indented) <= 8 * len(content):
+                content = indented
 
         # Write to temp file in the same directory, then rename for atomicity
         fd, tmp_path = tempfile.mkstemp(dir=self._base_dir, suffix=".tmp", prefix=".snapshot-")
