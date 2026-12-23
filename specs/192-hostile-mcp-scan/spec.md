@@ -73,6 +73,11 @@
     then neither the user name nor any part of the password appears in the report, the console or
     the log file. Given an upstream with `?token=x`, when the proxy's HTTP libraries log the
     request, then the log line shows the masked URL.
+- **FR-010** A record of an MCP library logger that quotes what the agent sent is one line: control,
+  bidi and separator characters are backslash-escaped, and past 2000 characters the middle is cut.
+  A traceback in such a record joins the line. The report and the call to the upstream do not change.
+  - Acceptance: given an agent that calls a tool whose name holds newlines, escape codes and 100 KB
+    of text, when the scan logs it, then the log line holds a cut name without control characters.
 
 ## How this fails
 
@@ -86,6 +91,8 @@
    The record factory sees every logger, and any URL with the upstream's host and port is masked.
 5. A password with a raw `@`, `/` or `?` makes the URL read as another host. The shown URL hides
    both readings.
+6. A new `mcp` release quotes the agent through a logger FR-010 does not name. The test that sends
+   hostile text in every field at DEBUG lists the loggers that quote it and fails on a new one.
 
 ## Assumptions
 

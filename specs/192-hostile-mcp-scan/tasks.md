@@ -35,3 +35,8 @@
 - [x] T102 Keep the value out of target file errors
 - [x] T103 Cover the open test gaps: two keys alike for 100 characters, an ESC in the tool name
 - [x] T104 Update the guide; reverse each guard once and see a test fail
+
+## The agent's text in library logs (FR-010)
+
+- [x] T110 Write the real-proxy log tests in both formats and at DEBUG; run them red
+- [x] T111 Add `keep_logs_to_one_line` to `server.py`; call it in `proxy.start` and `build_server`

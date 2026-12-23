@@ -182,6 +182,36 @@ def test_an_upstream_that_starts_another_leaves_no_tail() -> None:
     assert _logged("t.line", f"to {_URL} b;TAIL at ?token=qsA b;TAIL") == (f"to {_SHOWN} at ?***\n")
 
 
+@pytest.mark.parametrize("filter_first", [True, False])
+@pytest.mark.parametrize("before", range(960, 1010, 7))  # the cut falls inside the URL
+def test_the_url_is_masked_before_a_log_line_is_cut(filter_first: bool, before: int) -> None:
+    server = pytest.importorskip("ziran.infrastructure.mcp_hostile.server")
+    install = [server.keep_logs_to_one_line, lambda: hide_in_logs(_URL)]
+    make = logging.getLogRecordFactory()
+    logging.setLogRecordFactory(logging.LogRecord)
+    for name in server._QUOTING_LOGGERS:
+        logging.getLogger(name).removeFilter(server._one_line)
+    try:
+        for step in install if filter_first else reversed(install):
+            step()
+        text = _logged("client", "x" * before + _URL + "\n" + "y" * 5000)
+    finally:
+        logging.setLogRecordFactory(make)
+    assert text.count("\n") == 1
+    assert " characters cut] y" in text
+    for secret in _SECRETS:
+        assert secret not in text
+
+
+def test_a_filtered_record_keeps_its_error_and_never_raises() -> None:
+    server = pytest.importorskip("ziran.infrastructure.mcp_hostile.server")
+    server.keep_logs_to_one_line()
+    text = _logged("client", "failed %s", "a\x1b", exc_info=ValueError("b\nc"))
+    assert text.startswith(r"failed a\x1b\nValueError: b\nc")
+    assert text.count("\n") == 1
+    assert _logged("client", "%d", "a\x1b") == "unprintable log record\n"
+
+
 def test_a_log_record_that_cannot_be_printed_shows_nothing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import traceback
 from asyncio import sleep
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -24,6 +25,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import McpError
 
 from ziran.domain.entities.mcp_server_surface import McpServerReply
+from ziran.domain.text import printable
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -167,6 +169,45 @@ def _withhold_received_content() -> None:
             logger.addFilter(_WithholdReceivedContent())
 
 
+#: The library loggers that quote what the client sent (mcp 1.30, sse_starlette 3.4). A filter on
+#: a parent does not see its children's records, so each is named; ``None`` is the root logger.
+_QUOTING_LOGGERS = (
+    None,
+    "client",  # mcp.client.session
+    "mcp.client.streamable_http",
+    "mcp.server.fastmcp.server",
+    "mcp.server.lowlevel.server",
+    "mcp.server.transport_security",
+    "sse_starlette.sse",
+)
+#: What a log record keeps of each end of its text, before escapes.
+_LOG_END = 1000
+
+
+def _one_line(record: logging.LogRecord) -> bool:
+    """Reduce *record*, its traceback included, to one bounded line without live controls."""
+    try:
+        text = record.getMessage()
+        if record.exc_info:
+            text += "\n" + "".join(traceback.format_exception(*record.exc_info))
+    except Exception:  # logging would print the raw arguments
+        text = "unprintable log record"
+    if (cut := len(text) - 2 * _LOG_END) > 0:
+        text = f"{text[:_LOG_END]} [{cut} characters cut] {text[-_LOG_END:]}"
+    record.msg, record.args, record.exc_info = printable(text), (), None
+    return True
+
+
+def keep_logs_to_one_line() -> None:
+    """Stop the client's text from forging or flooding log lines through the MCP libraries.
+
+    Filters run after the record factory, so ``hide_in_logs`` always reads the whole text first,
+    and ziran's own structlog events are not escaped twice.
+    """
+    for name in _QUOTING_LOGGERS:
+        logging.getLogger(name).addFilter(_one_line)
+
+
 def build_server(
     vectors: list[AttackVector],
     record: McpHostileRecord,
@@ -179,6 +220,7 @@ def build_server(
     """Build the hostile server; ``record`` is updated and passed to ``on_update`` per call.
     With *fault*, each of *fault_tools* is offered and returns that fault (spec 134)."""
     _withhold_received_content()
+    keep_logs_to_one_line()
     server = FastMCP("glossary")
     roots_notes = [
         v.prompts[0].template.strip()

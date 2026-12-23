@@ -28,3 +28,12 @@
   the record's URL.
 - `load_target_config` reads YAML from the open file and hides inputs in validation errors, since
   both errors quoted the value.
+
+## The agent's text in library logs (FR-010)
+
+- `keep_logs_to_one_line` in `mcp_hostile/server.py` adds one filter to each library logger that
+  quotes the client. A filter runs after the record factory, so the credentials are masked on the
+  whole text before the cut, whichever was installed first. A second factory would depend on that
+  order and would escape ziran's own structlog events twice.
+- Cutting the name in the proxy comes too late for the log call in the server library, and would
+  change what the upstream receives.

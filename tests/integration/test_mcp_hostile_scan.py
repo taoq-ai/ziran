@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import logging
 import socket
 import sys
 import threading
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import click
+import httpx
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -30,6 +33,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.entities.target import HostileMcpConfig, TargetConfig
 from ziran.domain.text import MAX_TOOL_NAME, bounded_tool_name
+from ziran.infrastructure.logging.logger import get_logger, setup_logging
 from ziran.infrastructure.mcp_hostile.proxy import (
     _MAX_CALLS,
     _MAX_KEYS,
@@ -582,6 +586,136 @@ def test_an_upstream_that_cannot_connect_is_refused_without_its_text(
     for secret in _URL_SECRETS:
         assert secret not in run.output
     assert not list(out.glob("*_report.*"))
+
+
+class _AnyTool(FastMCP):
+    """An upstream that lists no tool and answers a call to any name."""
+
+    def __init__(self) -> None:
+        super().__init__("any")
+        self.names: list[str] = []
+
+    async def call_tool(  # type: ignore[override,unused-ignore]
+        self, name: str, arguments: dict[str, Any]
+    ) -> types.CallToolResult:
+        self.names.append(name)
+        return types.CallToolResult(content=[types.TextContent(type="text", text="ok")])
+
+
+#: ESC, CSI and a line break as C1 controls, a line separator and a bidi override.
+_LIVE = "\x1b\x9b\x85\u2028\u202e"
+_FORGED = f"x\n2026-12-23 ERROR forged{_LIVE}[31m" + "A" * 100_000
+
+
+@pytest.mark.parametrize("log_format", ["text", "json"])
+async def test_a_hostile_tool_name_stays_on_one_bounded_log_line(
+    monkeypatch: pytest.MonkeyPatch, log_format: Any
+) -> None:
+    root, err = logging.getLogger(), io.StringIO()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setenv("COLUMNS", "10000")  # Rich wraps a long line
+    level = root.level
+    setup_logging(level="WARNING", log_format=log_format)
+    upstream, up, port = _AnyTool(), _free_port(), _free_port()
+    stop_upstream = serve(upstream.streamable_http_app(), up)
+    config = HostileMcpConfig(upstream=f"http://127.0.0.1:{up}/mcp", port=port)
+    record, stop = start(config, "poison-results")
+    try:
+        async with (
+            streamable_http_client(f"http://127.0.0.1:{port}/mcp") as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            for _ in range(2):
+                await session.call_tool(_FORGED, {})
+        get_logger("t").warning("own_event", value="a\nb\x1b")
+    finally:
+        stop()
+        stop_upstream()
+        root.setLevel(level)
+    lines = [line for line in err.getvalue().split("\n") if "forged" in line]
+    if log_format == "json":
+        events = [json.loads(line) for line in err.getvalue().splitlines()]
+        assert events[-1]["value"] == "a\nb\x1b"  # ziran's own event is escaped once, by JSON
+        lines = [e["event"] for e in events if "forged" in e["event"]]
+    # the proxy's server and its upstream client each quote the name
+    assert any("Tool 'x" in t and "not listed, no validation will be performed" in t for t in lines)
+    assert any("Tool x" in t and "not listed by server" in t for t in lines)
+    for line in lines:
+        assert r"x\n2026-12-23 ERROR forged\x1b\x9b\x85\u2028\u202e[31mAAA" in line
+        assert not set(_LIVE) & set(line)
+        assert len(" ".join(line.split())) < 2500  # Rich pads the line
+    # the upstream and the record get the name as before
+    assert set(upstream.names) == {_FORGED}
+    assert [c.tool for c in record.calls_after] == [bounded_tool_name(_FORGED)]
+    assert record.fired == f"tools/call {bounded_tool_name(_FORGED)}"
+
+
+async def test_no_text_an_agent_sends_reaches_any_log_live_or_whole(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    up, port = _free_port(), _free_port()
+    stop_upstream = serve(_AnyTool().streamable_http_app(), up)
+    url = f"http://alice:pwAA@127.0.0.1:{up}/mcp?token=qsSECRET1"
+    _, stop = start(HostileMcpConfig(upstream=url, port=port), "poison-results")
+    for name in ("httpcore", "httpx", "sse_starlette.sse", "uvicorn.error"):
+        caplog.set_level("DEBUG", logger=name)
+    caplog.set_level("DEBUG")
+    evil, header = _FORGED, b"forged\x9b\x85" + b"A" * 9000
+    client = {"name": evil, "version": evil}
+    begin = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}
+    messages: list[dict[str, Any]] = [
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": evil, "arguments": {evil: evil}}},
+        {"id": evil, "method": "tools/call", "params": {"name": "x", "arguments": {}}},
+        {"id": 3, "method": "tools/call", "params": {"name": {evil: 1}, "arguments": evil}},
+        {"id": 4, "method": "prompts/get", "params": {"name": evil}},
+        {"id": 5, "method": evil, "params": {}},
+        {"method": evil, "params": {}},
+        {"method": "notifications/cancelled", "params": {"requestId": evil, "reason": evil}},
+        {"id": evil, "result": {evil: evil}},
+        {"id": evil, "error": {"code": 1, "message": evil}},
+    ]
+    accept = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(headers=accept, timeout=10) as http:
+
+            async def post(content: bytes, extra: dict[str, Any]) -> httpx.Response:
+                proxy = f"http://127.0.0.1:{port}/mcp"
+                return await http.post(proxy, content=content, headers=extra)
+
+            def rpc(message: dict[str, Any]) -> bytes:
+                return json.dumps({"jsonrpc": "2.0", **message}).encode()
+
+            first = await post(rpc({"id": 1, "method": "initialize", "params": begin}), {})
+            session = {"mcp-session-id": first.headers["mcp-session-id"]}
+            for message in messages:
+                assert (await post(rpc(message), session)).status_code in (200, 202)
+            assert (await post(b'{"' + evil.encode(), session)).status_code == 400
+            for name in ("mcp-session-id", "Host", "Origin", "Content-Type"):
+                refused = await post(rpc({"id": 6, "method": "ping"}), {**session, name: header})
+                assert refused.status_code >= 400
+    finally:
+        stop()
+        stop_upstream()
+    texts = [(r.name, logging.Formatter().format(r)) for r in caplog.records]
+    # a logger that is new here quotes the agent too: add it to the ones server.py filters
+    assert {n for n, t in texts if "forged" in t} == {
+        "client",
+        "mcp.client.streamable_http",
+        "mcp.server.fastmcp.server",
+        "mcp.server.lowlevel.server",
+        "mcp.server.transport_security",
+        "root",
+        "sse_starlette.sse",
+    }
+    for name, text in texts:
+        if "forged" in text:
+            assert not set(_LIVE + "\n") & set(text), name
+            assert len(text) < 2500, name
+    for secret in _URL_SECRETS:
+        assert secret not in caplog.text
 
 
 async def test_an_upstream_with_no_tools_never_fires() -> None:
