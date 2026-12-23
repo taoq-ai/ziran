@@ -95,6 +95,7 @@ class TestWatchRegistryCli:
         # Should not crash; an unreachable server means "could not run" (exit 2, spec A2)
         assert result.exit_code == 2
         assert "demo-server" in result.output
+        assert "entry's env" not in result.output  # that hint is for stdio servers
         # Report should exist
         report = output_dir / "registry-watch-report.json"
         assert report.exists()
@@ -229,14 +230,18 @@ class TestMCPManifestFetcher:
         """A watched server is untrusted: it must not see the secrets of ziran's shell."""
         monkeypatch.setenv("ZIRAN_FAKE_UNNAMED_SECRET", ENV_SENTINEL)
         monkeypatch.setenv("ZIRAN_FAKE_NAMED_SECRET", "named-value")
+        monkeypatch.setenv("HOME", str(tmp_path))
+        for windows_name in ("TEMP", "USERNAME"):
+            monkeypatch.setenv(windows_name, str(tmp_path))
         tools_path, env_path = tmp_path / "tools.json", tmp_path / "env.json"
         _write_tools(tools_path, "Weather lookup.")
         code = (
             "import json, os, runpy, sys; json.dump(dict(os.environ), open(sys.argv.pop(1), 'w'));"
             "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')"
         )
-        env = {"PLAIN": "x", "TOKEN": "${ZIRAN_FAKE_NAMED_SECRET}"}
-        expected = {"PLAIN": "x", "TOKEN": "named-value"}
+        # HOME: the entry's own value wins over the inherited one.
+        env = {"HOME": "/entry-home", "PLAIN": "x", "TOKEN": "${ZIRAN_FAKE_NAMED_SECRET}"}
+        expected = {**env, "TOKEN": "named-value"}
         entry = {
             "command": sys.executable,
             "args": ["-c", code, str(env_path), FIXTURE_SERVER, str(tools_path)],
@@ -255,10 +260,11 @@ class TestMCPManifestFetcher:
 
         assert result.exit_code == 0, result.output
         child = json.loads(env_path.read_text("utf-8"))
-        assert {k: child.pop(k, None) for k in expected} == expected
+        from_entry = {k: child.pop(k, None) for k in expected}
+        assert from_entry == expected
         assert child["PATH"] == os.environ["PATH"]
         # Python itself sets LC_CTYPE when no locale is given.
-        assert set(child) <= {"HOME", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "USER"}
+        assert set(child) <= {"LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "USER"}
 
     async def test_stdio_timeout_kills_child(self, tmp_path: Path) -> None:
         pid_file = tmp_path / "pid"

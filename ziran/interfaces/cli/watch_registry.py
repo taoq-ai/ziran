@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -38,10 +39,22 @@ _PROTOCOL_VERSION = "2025-06-18"
 # All a watched (untrusted) server inherits; the rest of our environment may hold secrets.
 # Same names as the `mcp` package's stdio client, which is an optional extra here.
 _INHERITED_ENV_VARS = (
-    *("HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"),
-    # Windows
-    *("APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT", "PROCESSOR_ARCHITECTURE"),
-    *("SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE"),
+    [
+        "APPDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "USERNAME",
+        "USERPROFILE",
+    ]
+    if sys.platform == "win32"
+    else ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"]
 )
 
 # ──────────────────────────────────────────────────────────────────────
@@ -367,11 +380,12 @@ def watch_registry(
     _print_summary(findings)
     if unreachable:
         click.echo(f"Could not reach server(s): {', '.join(unreachable)}", err=True)
-        click.echo(
-            "A stdio server gets only basic variables such as PATH and HOME; "
-            "name any other it needs in its entry's env.",
-            err=True,
-        )
+        if any(s.command is not None for s in registry_config.servers if s.name in unreachable):
+            click.echo(
+                "A stdio server gets only basic variables such as PATH and HOME; "
+                "name any other it needs in its entry's env.",
+                err=True,
+            )
 
     # Deliver findings to configured alert sinks
     delivery_failed = False

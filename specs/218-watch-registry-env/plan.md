@@ -5,5 +5,5 @@ Build the child's environment in `MCPManifestFetcher._fetch_stdio` from a consta
 ## Assumptions
 
 - The list is copied. `mcp` is an optional extra and `watch-registry` runs without it. Making `mcp` a core dependency would overturn this.
-- One list serves every platform. A Windows name that is unset on Linux is skipped.
+- The list depends on the platform, as the `mcp` one does. The Windows names are unverified on Windows.
 - Proxy, CA, `NODE_*` and `UV_*` variables are not on the list, because a proxy URL can hold a password and a package index URL can hold a token. A user names them in the entry.

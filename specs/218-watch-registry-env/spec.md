@@ -16,4 +16,4 @@
 
 ## Out of scope
 
-This is not a sandbox. The server runs as the same user, so it can read that user's files and, on Linux, the environment of ziran's own process through `/proc`.
+This is not a sandbox. The server runs as the same user, so it can read that user's files and, on Linux, the environment of ziran and of the shell that started it through `/proc`.

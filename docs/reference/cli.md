@@ -892,8 +892,8 @@ names (`claude_mcp_server_loaded` event with `env_keys` / `header_keys`). The st
 stderr is discarded.
 
 **Environment of a stdio server.** A watched server is untrusted, so it does not receive ZIRAN's
-environment. It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (on Windows also
-`APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
+environment. It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (on Windows instead
+`APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
 `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME` and `USERPROFILE`) and the variables in its
 entry's `env`. Name any other variable the server needs there: proxy settings, a custom CA bundle
 (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), `NODE_*` or `UV_*`. In a Claude Code config:
@@ -908,9 +908,12 @@ In a `--config` YAML file:
 env: {HTTPS_PROXY: !env HTTPS_PROXY}
 ```
 
+An entry can ask for any variable with `${VAR}`, so read an entry you did not write before you run
+it.
+
 This is not a sandbox. The server runs as your user and can read your files and, on Linux, the
-environment of ZIRAN's own process through `/proc`. Run `watch-registry` in a container, without
-secrets in its environment, for a server you suspect.
+environment of your other processes through `/proc`, such as ZIRAN and the shell that started it.
+Run `watch-registry` in a container, without secrets in its environment, for a server you suspect.
 
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
