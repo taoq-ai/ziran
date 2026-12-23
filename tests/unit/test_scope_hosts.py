@@ -361,19 +361,22 @@ def test_a_computed_enum_list_or_object_is_read_by_its_values() -> None:
         assert "evil.example" in found, value
 
 
-def test_a_computed_field_that_makes_a_new_model_each_time_does_not_hang() -> None:
-    class Endless(BaseModel):
+def test_a_computed_link_ends_whether_it_goes_back_or_on() -> None:
+    class Node(BaseModel):
+        back: bool
+
         @computed_field
-        def next(self) -> Any:
-            return Endless()
+        def link(self) -> Any:
+            return self if self.back else Node(back=False)
 
         def __str__(self) -> str:
-            return "endless"
+            return "node"
 
         __repr__ = __str__
 
+    assert outside_hosts({"request": Node(back=True)}, _scope()) == []
     with pytest.raises(RecursionError):
-        outside_hosts({"request": Endless()}, _scope())
+        outside_hosts({"request": Node(back=False)}, _scope())
 
 
 def test_an_object_under_two_names_is_read_under_both() -> None:
