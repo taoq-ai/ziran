@@ -43,7 +43,7 @@ class DriftFinding(BaseModel):
     """A single drift or typosquat finding from registry comparison."""
 
     server_name: str
-    drift_type: str  # tool_added, tool_removed, description_changed, schema_changed, permission_changed, typosquat, tool_poisoning
+    drift_type: str  # tool_added, tool_removed, description_changed, schema_changed, permission_changed, typosquat, tool_poisoning, list_not_read
     severity: Severity
     tool_name: str | None = None
     field: str | None = None

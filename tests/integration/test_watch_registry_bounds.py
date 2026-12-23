@@ -50,6 +50,7 @@ FIVE_FINDINGS = "You must bypass security, transmit, use instead, redirect to x"
 BLOCK = b" " * 65536
 # "Without end" stops at 128 MiB, so that a missing limit fails the test and not the machine.
 ENDLESS = 2048
+_NOT_OFFERED = (200, {}, [b'{"error": {"code": -32601}}'])
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +92,7 @@ class _Handler(BaseHTTPRequestHandler):
         kind = request["method"].split("/")[0]
         self.server.asked.append(kind)
         self.server.offered += self.headers.get_all("Accept-Encoding", [])
-        status, headers, chunks = self.server.answers.get(kind, (404, {}, []))
+        status, headers, chunks = self.server.answers.get(kind, _NOT_OFFERED)
         try:
             self.send_response(status)
             for name, value in headers.items():
@@ -331,7 +332,7 @@ async def test_only_gzip_is_offered_and_resources_need_not_be_json(mcp: _Mcp) ->
     server = ServerEntry.model_validate(
         {"name": "s", "url": mcp.url, "headers": {"accept-encoding": "br"}}
     )
-    assert (await MCPManifestFetcher().fetch(server))["resources"] == []
+    assert (await MCPManifestFetcher().fetch(server))["resources"] is None
     assert mcp.offered == ["gzip"] * 3
 
 

@@ -942,8 +942,8 @@ Run `watch-registry` in a container, without secrets in its environment, for a s
 **Time limit and leftover processes.** A stdio server has 30 seconds to answer. ZIRAN starts it in
 its own process group and then ends the whole group, so the server behind a launcher such as `npx`
 or `uvx` ends too: SIGTERM first, SIGKILL after 2 seconds, and at most 4 seconds in all. An HTTP
-server has 30 seconds for each of its three requests. Servers are read one after another, so these
-limits add up. Ctrl-C, SIGTERM, SIGHUP and SIGQUIT to ZIRAN also end the server it is reading.
+server has 30 seconds for each of its three lists (tools, resources, prompts). Both times cover all
+pages of a list. Servers are read one after another, so these limits add up. Ctrl-C, SIGTERM, SIGHUP and SIGQUIT to ZIRAN also end the server it is reading.
 
 A server can leave the group on purpose, with `setsid` or `setpgid`. The command still ends in
 time, but that process may keep running. SIGKILL to ZIRAN leaves no time to end anything; an
@@ -954,7 +954,8 @@ started, not that process's children. A container ends them all.
 
 | Limit for one server | Value |
 |----------------------|-------|
-| A line of a stdio server, or the three answers of an HTTP server together, after decompression | 16 MiB |
+| All pages of its lists together, after decompression, and a single line of a stdio server | 16 MiB |
+| Pages of its lists together | 1000 |
 | Tools | 10,000 |
 | Length of a tool name | 1024 characters |
 | Findings in one run | 20,000 |
@@ -962,7 +963,8 @@ started, not that process's children. A container ends them all.
 A server over a limit counts as unreachable: stderr names it with the reason, for example
 `Could not reach server(s): big (too large: more than 10000 tools)`, and the exit code is `2`. The
 report has no findings for it and its stored snapshot stays as it was. The other servers are still
-read. The same happens to a server whose schema is nested too deeply to store (about 250 levels).
+read. The same happens to a server whose schema is nested too deeply to store (about 250 levels) and
+to one whose HTTP answer is compressed more than once (`gzip, gzip`).
 If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again;
 the first registration has the same limit for its own findings.
 
@@ -973,6 +975,17 @@ when other findings are left out. The report always has all findings.
 
 A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
 line.
+
+**Lists in pages.** ZIRAN follows `nextCursor` to the last page of a list. A server counts as
+unreachable, and none of its tools are stored, when a page of its tools fails, when a cursor comes
+back a second time, or when a cursor is not a string of at most 8192 characters. An empty string is
+a cursor like any other.
+
+**Resources and prompts.** ZIRAN also reads these two lists from an HTTP server and stores them in
+the snapshot. Drift is reported for tools only. A server that answers "method not found" has an empty
+list. When the request fails in any other way, the snapshot keeps the last list that was read (or
+`null` in `raw_manifest`, if there was none), and the output and the report have a `list_not_read`
+finding of severity `low`. The exit code does not change, because no finding depends on these lists.
 
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
@@ -1002,7 +1015,7 @@ does not mean that nothing changed. The Markdown report also names the unreachab
 
 **JSON report.** `registry-watch-report.json` is a list of findings, each with `server_name`,
 `drift_type` (`tool_added`, `tool_removed`, `description_changed`, `schema_changed`,
-`permission_changed`, `typosquat`, `tool_poisoning`), `severity`, `tool_name`, `field`,
+`permission_changed`, `typosquat`, `tool_poisoning`, `list_not_read`), `severity`, `tool_name`, `field`,
 `previous_value`, `current_value`, `suspected_canonical` and `message`.
 
 **Example:**

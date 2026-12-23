@@ -114,7 +114,8 @@
   tools, 1024 characters for a tool name and 20,000 findings. A server over a limit is named on
   stderr with the reason, the exit code is `2`, and its snapshot stays as it was. Before, an HTTP
   answer without end filled the memory, and 16,000 tools with an allowlist of 50 names took almost a
-  minute. See the [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+  minute. An HTTP answer compressed more than once (`gzip, gzip`) is refused as well. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
 - A tool description with a long run of spaces no longer keeps the metadata analysis of
   `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
 - The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
@@ -122,6 +123,22 @@
   and the tools.
 - The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
   indentation would make more than 8 times larger, is written without indentation.
+
+### MCP lists in several pages
+
+- `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
+  only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
+  several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
+  their descriptions. Delete the server's snapshot before the run to register it again with the scan.
+- A server is named on stderr with exit code `2`, and keeps its snapshot, when its lists have more
+  than 1000 pages, when a page cursor repeats or is not valid, or when a page of its tools fails. The
+  limit of 16 MiB now holds for all pages together, also over stdio.
+- An HTTP server that answers `tools/list` with an error (other than "method not found") or without
+  a list of tools now counts as unreachable. Before, all its tools were reported as removed.
+- When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
+  report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
+  code does not change.
+- `ziran scan` no longer loses all tools of an MCP server whose page cursor holds a lone surrogate.
 
 ### Hosts in chain findings
 

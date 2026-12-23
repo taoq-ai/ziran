@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import zlib
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -41,17 +42,20 @@ from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 from ziran.interfaces.cli._text import term
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Awaitable, Callable, Iterator, Sequence
 
     import httpx
 
 logger = logging.getLogger(__name__)
 console = Console()
 
-# What one server may answer: a stdio line, or its three HTTP bodies together. asyncio's default of
-# 64 KiB is too small for a tools/list.
+# What one server may answer: all pages of its lists together, and any one stdio line. asyncio's
+# default of 64 KiB for a line is too small for a tools/list.
 _ANSWER_LIMIT = 16 * 1024 * 1024
 _ANSWER_TOO_LARGE = f"too large: an answer over {_ANSWER_LIMIT // 1024**2} MiB"
+_MAX_PAGES = 1000  # of all lists of one server together
+_MAX_CURSOR_LENGTH = 8192
+_METHOD_NOT_FOUND = -32601
 _PROTOCOL_VERSION = "2025-06-18"
 # Seconds a server may take to end: after SIGTERM, after SIGKILL, and for the last wait.
 _TERM_SECONDS = 2.0
@@ -83,13 +87,67 @@ _INHERITED_ENV_VARS = (
 # ──────────────────────────────────────────────────────────────────────
 
 
-async def _rpc(
-    proc: asyncio.subprocess.Process, req_id: int, method: str, params: dict[str, Any]
-) -> dict[str, Any]:
-    """Send one JSON-RPC request over stdio and return its ``result``.
+class _NotOfferedError(RuntimeError):
+    """The server does not have the method."""
+
+
+def _result(method: str, answer: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``result`` of a JSON-RPC answer.
 
     Errors never echo the server's payload (it may reflect env or args).
     """
+    error, result = answer.get("error"), answer.get("result")
+    if isinstance(error, dict) and error.get("code") == _METHOD_NOT_FOUND:
+        raise _NotOfferedError(method)
+    if error is not None or not isinstance(result, dict):
+        raise RuntimeError(f"{method} returned no result")
+    return result
+
+
+async def _read_list(
+    kind: str,
+    ask: Callable[[int, str, dict[str, Any]], Awaitable[dict[str, Any]]],
+    request_ids: Iterator[int],
+) -> list[dict[str, Any]]:
+    """Read every page of ``<kind>/list``, or raise: part of a list is never returned.
+
+    *ask* sends one request and limits the bytes; the ids are shared by all lists of a server and
+    so count its pages. A server without the method has an empty list.
+    """
+    method = f"{kind}/list"
+    items: list[dict[str, Any]] = []
+    params: dict[str, Any] = {}
+    seen: set[str] = set()
+    for request_id in request_ids:
+        if request_id > _MAX_PAGES:
+            break
+        try:
+            result = _result(method, await ask(request_id, method, params))
+        except _NotOfferedError:
+            if params:
+                raise
+            return []
+        page = result.get(kind)
+        if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
+            raise TypeError(f"{method} returned no list of objects")
+        items += page
+        cursor = result.get("nextCursor")
+        if cursor is None:
+            return items
+        # The cursor is the server's text: sent back as it came, never shown.
+        if not isinstance(cursor, str) or len(cursor) > _MAX_CURSOR_LENGTH:
+            raise ServerNotReadError("its list has an invalid page cursor")
+        if cursor in seen:
+            raise ServerNotReadError("its list repeats a page cursor")
+        seen.add(cursor)
+        params = {"cursor": cursor}
+    raise ServerNotReadError(f"too large: more than {_MAX_PAGES} pages")
+
+
+async def _rpc(
+    proc: asyncio.subprocess.Process, req_id: int, method: str, params: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    """Send one JSON-RPC request over stdio and return the answer and its size in bytes."""
     assert proc.stdin is not None and proc.stdout is not None
     request = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
     proc.stdin.write((json.dumps(request) + "\n").encode())
@@ -107,17 +165,14 @@ async def _rpc(
             continue  # server log noise on stdout
         if not isinstance(msg, dict) or msg.get("id") != req_id:
             continue  # notification or unrelated message
-        if "error" in msg:
-            raise RuntimeError(f"{method} returned a JSON-RPC error")
-        result = msg.get("result")
-        return result if isinstance(result, dict) else {}
+        return msg, len(line)
 
 
 async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
     assert proc.stdin is not None
-    await _rpc(
+    answer, _ = await _rpc(
         proc,
-        1,
+        0,
         "initialize",
         {
             "protocolVersion": _PROTOCOL_VERSION,
@@ -125,9 +180,19 @@ async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
             "clientInfo": {"name": "ziran", "version": __version__},
         },
     )
+    _result("initialize", answer)
     proc.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
-    result = await _rpc(proc, 2, "tools/list", {})
-    return {"tools": result.get("tools", []), "resources": [], "prompts": []}
+    left = _ANSWER_LIMIT
+
+    async def ask(req_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal left
+        answer, size = await _rpc(proc, req_id, method, params)
+        left -= size
+        if left < 0:
+            raise ServerNotReadError(_ANSWER_TOO_LARGE)
+        return answer
+
+    return {"tools": await _read_list("tools", ask, count(1)), "resources": [], "prompts": []}
 
 
 async def _read_body(resp: httpx.Response, limit: int) -> bytes:
@@ -272,34 +337,36 @@ class MCPManifestFetcher:
             raise ValueError("server has neither 'url' nor 'command'")
         headers = httpx.Headers({k: v.get_secret_value() for k, v in server.headers.items()})
         headers["Accept-Encoding"] = "gzip"  # _read_body reads no brotli or zstd
+        headers.setdefault("Content-Type", "application/json")
         manifest: dict[str, Any] = {}
         left = _ANSWER_LIMIT
         async with httpx.AsyncClient(timeout=self._timeout, headers=headers) as client:
 
-            async def ask(req_id: int, kind: str) -> Any:
+            async def ask(req_id: int, method: str, params: dict[str, Any]) -> Any:
                 nonlocal left
-                payload = {"jsonrpc": "2.0", "id": req_id, "method": f"{kind}/list", "params": {}}
-                # httpx limits each read, so a server that trickles its answer never trips it.
-                async with (
-                    asyncio.timeout(self._timeout),
-                    client.stream("POST", url, json=payload) as resp,
-                ):
+                payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+                # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
+                async with client.stream("POST", url, content=json.dumps(payload)) as resp:
                     resp.raise_for_status()  # the body of an error is never read
                     body = await _read_body(resp, left)
                 left -= len(body)
-                return json.loads(body).get("result", {}).get(kind, [])
+                return json.loads(body)
 
-            try:
-                manifest["tools"] = await ask(1, "tools")
-            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                raise ServerNotReadError("its answer is not JSON") from exc
-            for req_id, kind in ((2, "resources"), (3, "prompts")):
+            request_ids = count(1)
+            for kind in ("tools", "resources", "prompts"):
                 try:
-                    manifest[kind] = await ask(req_id, kind)
+                    # httpx limits each read, so a server that trickles its answer never trips it.
+                    async with asyncio.timeout(self._timeout):
+                        manifest[kind] = await _read_list(kind, ask, request_ids)
                 except ServerNotReadError:
                     raise
-                except Exception:
-                    manifest[kind] = []
+                except Exception as exc:
+                    if kind != "tools":
+                        manifest[kind] = None  # watch() keeps the stored list
+                    elif isinstance(exc, json.JSONDecodeError | UnicodeDecodeError):
+                        raise ServerNotReadError("its answer is not JSON") from exc
+                    else:
+                        raise
         return manifest
 
 
@@ -473,7 +540,7 @@ def watch_registry(
 
     Pass exactly one of --config or --from-claude-config.
 
-    A stdio server has 30 seconds to answer, an HTTP server 30 seconds per request.
+    A stdio server has 30 seconds to answer, an HTTP server 30 seconds per list.
     A server that is over a size limit (see the CLI reference) counts as unreachable.
 
     \b

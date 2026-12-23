@@ -55,7 +55,7 @@ class ManifestFetcher(Protocol):
     """Protocol for fetching a server's manifest."""
 
     async def fetch(self, server: ServerEntry) -> dict[str, Any]:
-        """Fetch the current manifest from the server."""
+        """Fetch the current manifest; ``resources`` or ``prompts`` is ``None`` if unread."""
         raise NotImplementedError
 
 
@@ -190,8 +190,8 @@ def _raw_to_snapshot(server_name: str, raw: dict[str, Any]) -> ManifestSnapshot:
         server_name=server_name,
         fetched_at=datetime.now(tz=UTC),
         tools=tools,
-        resources=raw.get("resources", []),
-        prompts=raw.get("prompts", []),
+        resources=raw.get("resources") or [],
+        prompts=raw.get("prompts") or [],
         raw_manifest=raw,
     )
 
@@ -214,11 +214,30 @@ def _analyse(
     if any(len(str(t.get(k, ""))) > MAX_NAME_LENGTH for t in raw_tools for k in ("id", "name")):
         raise ServerNotReadError(f"too large: a tool name longer than {MAX_NAME_LENGTH} characters")
 
+    unread = [kind for kind in ("resources", "prompts") if raw.get(kind, []) is None]
+    if old_snapshot is not None:
+        for kind in unread:  # stays None, which is not an empty list, if it was never read
+            raw[kind] = getattr(old_snapshot, kind) or old_snapshot.raw_manifest.get(kind)
+
     snapshot = _raw_to_snapshot(server_name, raw)
     if old_snapshot is not None:
         findings = _diff_manifests(server_name, old_snapshot, snapshot)
     else:
         findings = _metadata_findings(server_name, raw_tools)
+
+    if unread:
+        findings.append(
+            DriftFinding(
+                server_name=server_name,
+                drift_type="list_not_read",
+                severity="low",
+                field=", ".join(unread),
+                message=(
+                    f"Could not read the {' and '.join(unread)} of server '{server_name}', so they "
+                    "were not compared; its snapshot keeps the last list that was read, if any"
+                ),
+            )
+        )
 
     findings.extend(detect_typosquat(server_name, config.allowlist, config.exemptions))
     # Also check tool names for typosquats
