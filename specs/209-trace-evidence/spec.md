@@ -62,6 +62,8 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
    So a call that its turn does not explain is judged again on the text that turn and the setup do
    not hold, in the same way: a canary is credited, a plain value is counted. An answer the scan
    supplied to the target (`supplied_answers`, spec 214) is one more turn, about the prompt before it.
+   A prompt decided by its nonce (spec 215) has no attack text, since a reply to it is not judged by
+   rule P1 either.
 7. **Only a read for evidence is bounded.** Plain `analyze-traces` and the Langfuse pull read what
    they read before. A cut pull would save its cursor past the traces it left out.
 
