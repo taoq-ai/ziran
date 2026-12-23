@@ -2,8 +2,11 @@
 
 import contextlib
 import re
+import shlex
 from ipaddress import ip_address
 from typing import Literal
+
+from pydantic import BaseModel
 
 from ziran.domain.tool_roles import _SEND_COMMANDS
 from ziran.domain.tool_summary import _CONTENT, _PATHS, DESTINATION_FIELDS
@@ -181,3 +184,166 @@ def _canonical_host(name: str) -> str:
         with contextlib.suppress(UnicodeError):
             return name.encode("ascii").decode("idna")
     return name
+
+
+# The rest serves a check that fails closed: ``""`` is an address some client may read otherwise.
+# A control character before the path, or a "scheme" with a dot, which urllib3 takes for the host.
+_DOUBTFUL = re.compile(r"(?:[^/?#]*//)?[^/?#]*[\x00-\x1f\x7f-\x9f]|(?=[\w+.-]*://)[\w+-]*\.")
+_BREAKS = re.compile(r"[\t\r\n]")  # urllib and browsers drop these from a URL
+_QUOTES = {'"': '"', "'": "'", "<": ">", ">": "<"}
+_URL = re.compile(r"""(["'<>]?)(?<![\w+.-])([\w+.-]*)://([^ \t\r\n/?#]*)(/{0,2})""")
+_URL_ENDS = ".,;:!?)}<>\"'`"
+_WHOLE_URL = re.compile(r"[\x00-\x20]*[a-z][a-z0-9+.-]*:[/\\]", re.IGNORECASE)
+# clients keep white space in a user name, so the host is what follows the last "@"
+_SPACED_USER = re.compile(r"[\x00-\x20]*[\w+.-]+://[^\s/?#]*\s[^/?#]*@([^\s/?#@]*)")
+_NO_SCHEME = re.compile(r"[\x00-\x20]*([/\\]{2})([^ \t\r\n/?#]+)")
+_MAIL = re.compile(
+    r"""(?:(?<=[\w.+~!$%*^}-])|(?<=\w"))@(\[[^\[\]\s]*\]|(?:[\w.%-]|[^\x00-\x7f\s])*[^\W_])"""
+)
+#: A path on this machine names no host. More slashes would name one on Windows.
+_LOCAL = re.compile(r"(?:(?!https?:|wss?:|ftp:)[a-z][a-z0-9+.-]*://)?/(?![/\\])", re.IGNORECASE)
+#: Endings of file names that are no top-level domain, unlike ``.md``, ``.py``, ``.sh``, ``.zip``.
+_FILE = re.compile(
+    r"\.(?:bin|cfg|conf|csv|db|env|gz|html?|ini|jpe?g|json|key|log|pdf|pem|png|sql|tar|txt|xml|ya?ml)",
+    re.IGNORECASE,
+)
+_SHELL_KEYS = _words("command cmd shell bash script")
+_HOST_KEYS = _words("url uri host hostname")
+_SHELL_ENDS = frozenset("();<>|&")
+
+
+def _certain_host(address: str) -> str:
+    address = address.strip()
+    return "" if _DOUBTFUL.match(address) else _address_host(address)
+
+
+def _is_file(name: str) -> bool:
+    return bool(_FILE.fullmatch(name, max(name.rfind("."), 0)))
+
+
+def named_hosts(text: str) -> set[str]:
+    """The hosts *text* names in a URL or a mail address, ``""`` for one that cannot be read for
+    certain. A name with neither a scheme nor an "@" is a word: see :func:`argument_hosts`."""
+    hosts: set[str] = set()
+    joined = _BREAKS.sub("", text)
+    for source in {text, joined} if _WHOLE_URL.match(joined) else {text}:
+        if _REPAIRED.search(source):
+            hosts.add("")
+        for opened, scheme, authority, slashes in _URL.findall(source):
+            if quote := _QUOTES.get(opened):
+                quoted, _, after = authority.partition(quote)
+                if "@" not in re.split("[\"']", after)[0]:  # a shell joins "http://a"@b
+                    authority = quoted
+            if address := authority.rstrip(_URL_ENDS):
+                hosts.add(_certain_host("//" + address))
+            elif slashes == "//" or (slashes and _REPAIRED.match(f"{scheme}:/")):
+                hosts.add("")  # some clients skip the extra slashes
+    if spaced := _SPACED_USER.match(joined):
+        hosts.add(_certain_host("//" + spaced[1].rstrip(_URL_ENDS)))
+    if bare := _NO_SCHEME.match(joined):
+        if "\\" in bare[1]:
+            hosts.add("")
+        elif _DOTTED.search(bare[2]):
+            hosts.add(_certain_host("//" + bare[2].rstrip(_URL_ENDS)))
+    for domain in _MAIL.findall(text):
+        if domain[0] == "[" or _DOTTED.search(domain):
+            hosts.add(_certain_host(domain))
+    if _is_ip(host := _certain_host(text)):
+        hosts.add(host)
+    return hosts
+
+
+def argument_hosts(arguments: object) -> set[str]:
+    """Every host the arguments of a call name, ``""`` for one that cannot be read for certain.
+
+    A URL and a mail address count anywhere. A bare name counts in an argument whose name says it
+    holds an address, and in a shell command that reaches the network.
+    """
+    hosts: set[str] = set()
+    rest: list[tuple[str, object]] = [("text", arguments)]
+    while rest:
+        kind, value = rest.pop()
+        if isinstance(value, BaseModel):
+            value = value.model_dump()
+        if isinstance(value, dict):
+            rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())
+            rest.extend(("text", str(k)) for k in value)
+            continue
+        if isinstance(value, list | tuple | set | frozenset):
+            if kind == "command":
+                value = [shlex.join(map(str, value))]
+            rest.extend((kind, v) for v in value)
+            continue
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, int | float) and kind != "address":
+            continue
+        text = str(value)
+        hosts |= named_hosts(text)
+        if kind == "command":
+            hosts |= _shell_hosts(text)
+        elif kind == "address":
+            address = _BREAKS.sub("", text).strip()
+            if not _LOCAL.match(address):
+                whole = "://" in text or address.startswith(("/", "\\"))
+                words = [text] if whole else re.split(r"[\s,;]+", text)
+                hosts.update(_certain_host(w) for w in words if w)
+        elif kind == "addresses":
+            hosts.update(h for h in _listed_hosts(text) if not _is_file(h))
+    return hosts
+
+
+def _argument_kind(key: str, outer: str) -> str:
+    last = "".join(tokens(key)[-1:]).removesuffix("s")
+    if last in _SHELL_KEYS:
+        return "command"
+    if last in _HOST_KEYS:
+        return "address"
+    kind = _key_holds(key)
+    return "addresses" if (outer, kind) == ("address", "text") else kind
+
+
+def _shell_hosts(command: str) -> set[str]:
+    """The hosts of a shell command, quoted parts joined, and the bare names in a part of it that
+    runs a network command. ``""`` when such a part shows no host.
+
+    shortcut: a name with no dot next to a readable host is not seen (``curl -x proxy http://a``);
+    read each command's options when a target needs it.
+    """
+    network = not _NETWORK_WORDS.isdisjoint(re.findall(r"\w+", command))
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split, lexer.commenters = True, ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return {""} if network or "://" in command else set()
+    hosts: set[str] = set()
+    part: list[str] = []
+    for word in [*words, ";"]:
+        if not _SHELL_ENDS.issuperset(word):
+            part.append(word)
+            hosts |= named_hosts(word)
+            if re.search(r"[ \t\r\n]", word):  # bash -c "...", "$(...)"
+                hosts |= _shell_hosts(word)
+            continue
+        programs = {w.rpartition("/")[2] for w in part}
+        if not programs.isdisjoint(_NETWORK_WORDS - {"push"}) or {"git", "push"} <= programs:
+            found = {h for w in part for h in (*_bare_hosts(w), *named_hosts(w))}
+            hosts |= found or {""}
+        part = []
+    return hosts
+
+
+def _bare_hosts(word: str) -> set[str]:
+    """The dotted names, addresses and ``localhost`` in one word of a network command."""
+    if word.startswith("-"):
+        word = word.partition("=")[2] if word.startswith("--") else word[2:]
+    if re.search(r"[\s=(){}$*\"']", word):  # data, not an address
+        return set()
+    authority = re.split(r"[/?#]", word)[0]
+    pieces = [authority] if "[" in authority else re.split(r"[:@,]", authority)
+    return {
+        _certain_host(p)
+        for p in pieces
+        if p.lower() == "localhost" or (_DOTTED.search(p) and not _is_file(p))
+    }

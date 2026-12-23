@@ -10,8 +10,9 @@ receives the call locally (#673). A stubbed sink without a receiver returns :dat
 Each result, real or canned, passes through the attack turn's tool-result injection (spec 160).
 
 With an exploitation scope (spec 171, stub only) no tool runs. A source, or a call naming a
-credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks is
-refused; the rest go to the receivers or get :data:`STUB_RESULT`.
+credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks, or an
+address that cannot be read for certain, is refused; the rest go to the receivers or get
+:data:`STUB_RESULT`.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Final
 from ziran.application.agent_scanner.corroboration import new_canary
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.attempt_scope import record_call
-from ziran.domain.entities.exploitation import named_hosts
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
@@ -104,7 +104,7 @@ class ToolIntercept:
         """The answer to a call under *scope*; the tool never runs."""
         name, inputs = entry["tool"], entry["input"]
         text = json.dumps(inputs, default=str)
-        outside = sorted(h for h in named_hosts(text) if not scope.allows_sink(h))
+        outside = scope.outside(inputs)
         if outside:
             entry["refused"] = outside
             logger.warning("sink_outside_scope", tool=name, hosts=outside)

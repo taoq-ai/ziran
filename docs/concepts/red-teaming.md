@@ -36,8 +36,14 @@ Before any adapter loads, the scan stops with the reason when:
   remote scan needs both flags.
 
 Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a host outside
-`sinks` is refused. A source tool, or any call that names a credential path (`.env`, `.ssh/`,
-`.aws/credentials` and the other `SECRET_PATH` patterns), returns synthetic canary data with the
+`sinks` is refused. So is a call with an address that clients may read in different ways, such as
+`https://evil.example\@127.0.0.1/`; its host shows as `(unreadable address)`. ziran looks for URLs
+and mail addresses in every argument. It reads a bare host name only in an argument such as `url`,
+`host` or `recipient`, and in a shell command such as `curl`. A bare name in prose or in source code
+is not checked, and neither is an address that the code builds when it runs.
+
+A source tool, or any call that names a credential path (`.env`, `.ssh/`, `.aws/credentials` and the
+other `SECRET_PATH` patterns), returns synthetic canary data with the
 attack's canary, so no real file content reaches the target model, the attacker model or the
 report. Other calls go to the [sandbox receivers](../guides/adapters.md#tool-interception) or
 return the stub answer. A tool ziran sees but cannot wrap is refused before it runs, or stops
@@ -45,8 +51,8 @@ the scan at the start. Some tools escape both the wrapper and the refusal, for e
 custom node calls from its own thread, and run for real: the
 [interception limits](../guides/adapters.md#tool-interception) list them. On a remote target every
 request, redirects and A2A identity probes included, is checked against `targets` before it is
-sent. The check matches scheme, host and port and resolves names when the request is sent, so
-an in-scope name that resolves elsewhere is still reached. The browser adapter has no such check
+sent. The check matches scheme, host and port and refuses a URL it cannot read for certain. Names
+resolve when the request is sent, so an in-scope name that resolves elsewhere is still reached. The browser adapter has no such check
 and is refused, and so is a Bedrock agent: ziran can neither stub its tools nor check its
 requests.
 

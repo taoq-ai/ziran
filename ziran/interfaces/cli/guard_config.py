@@ -7,9 +7,10 @@ from pathlib import Path
 import click
 
 from ziran.domain.entities.capability import BlastRadiusConfig
-from ziran.domain.entities.exploitation import ExploitScope, named_hosts
+from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.stage import StateCheck
+from ziran.domain.hosts import named_hosts
 from ziran.infrastructure.config.detectors import (
     DEFAULT_CONFIG_PATH,
     DetectorConfigError,
