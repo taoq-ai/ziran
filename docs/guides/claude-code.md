@@ -255,8 +255,9 @@ and `--alert` sends matches to Slack or GitHub ([Alerting](analyze-traces.md#ale
 `ziran watch-registry --from-claude-config FILE` reads the MCP servers from a project `.mcp.json`,
 a plugin `.mcp.json` or user settings, starts or reaches each one and fetches its `tools/list`.
 `${CLAUDE_PLUGIN_ROOT}` defaults to the config file's directory. Values of `env` and `headers` are
-used only to reach the server and are never written or logged. On the first run (no snapshot)
-the tool metadata is scanned for `tool_poisoning`; later runs diff against the snapshot, so delete
+used only to reach the server and are never written or logged. A started server does not receive
+your shell's other variables: [name the ones it needs](../reference/cli.md#ziran-watch-registry)
+in its `env`. On the first run (no snapshot) the tool metadata is scanned for `tool_poisoning`; later runs diff against the snapshot, so delete
 `reports/snapshots` to repeat the first-run result.
 
 Each example plugin's `.mcp.json` starts the local stand-in server `mcp_server.py` (needs

@@ -122,7 +122,8 @@ found" distinct from "could not read config or reach a server", and document the
   30 s, same as the HTTP client); the child process MUST be terminated on success, error and
   timeout.
 - **FR-006**: `env` and `headers` values MUST NOT appear in snapshots, reports, CLI output or
-  logs. They MAY be used only to launch the stdio process (merged over the inherited environment)
+  logs. They MAY be used only to launch the stdio process (merged over a short list of
+  basic variables since spec 218, over the whole inherited environment before)
   and as HTTP request headers. Only their key names are recorded (logged per server at load).
   The stdio child's stderr MUST be discarded. Error messages MUST name file, server key and field
   only, never values (pydantic errors rendered without input values).

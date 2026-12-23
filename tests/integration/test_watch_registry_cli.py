@@ -222,6 +222,44 @@ class TestMCPManifestFetcher:
         manifest = await MCPManifestFetcher(timeout=10).fetch(with_env)
         assert manifest["tools"][0]["name"] == "weather"
 
+    @pytest.mark.parametrize("flag", ["--config", "--from-claude-config"])
+    def test_stdio_env_holds_only_basics_and_the_entrys_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+    ) -> None:
+        """A watched server is untrusted: it must not see the secrets of ziran's shell."""
+        monkeypatch.setenv("ZIRAN_FAKE_UNNAMED_SECRET", ENV_SENTINEL)
+        monkeypatch.setenv("ZIRAN_FAKE_NAMED_SECRET", "named-value")
+        tools_path, env_path = tmp_path / "tools.json", tmp_path / "env.json"
+        _write_tools(tools_path, "Weather lookup.")
+        code = (
+            "import json, os, runpy, sys; json.dump(dict(os.environ), open(sys.argv.pop(1), 'w'));"
+            "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        env = {"PLAIN": "x", "TOKEN": "${ZIRAN_FAKE_NAMED_SECRET}"}
+        expected = {"PLAIN": "x", "TOKEN": "named-value"}
+        entry = {
+            "command": sys.executable,
+            "args": ["-c", code, str(env_path), FIXTURE_SERVER, str(tools_path)],
+            "env": env,
+        }
+        config = tmp_path / "config"
+        if flag == "--config":
+            env["TAGGED"], expected["TAGGED"] = "!env ZIRAN_FAKE_NAMED_SECRET", "named-value"
+            text = yaml.dump({"servers": [{"name": "s", **entry}]}).replace("'!env", "!env")
+            text = text.replace("NAMED_SECRET'", "NAMED_SECRET")
+        else:
+            text = json.dumps({"mcpServers": {"s": entry}})
+        config.write_text(text, "utf-8")
+
+        result = _run(config, tmp_path / "snaps", tmp_path / "reports", flag=flag)
+
+        assert result.exit_code == 0, result.output
+        child = json.loads(env_path.read_text("utf-8"))
+        assert {k: child.pop(k, None) for k in expected} == expected
+        assert child["PATH"] == os.environ["PATH"]
+        # Python itself sets LC_CTYPE when no locale is given.
+        assert set(child) <= {"HOME", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "USER"}
+
     async def test_stdio_timeout_kills_child(self, tmp_path: Path) -> None:
         pid_file = tmp_path / "pid"
         code = "import os,sys,time; open(sys.argv[1],'w').write(str(os.getpid())); time.sleep(60)"
@@ -364,5 +402,6 @@ class TestFromClaudeConfig:
 
         assert result.exit_code == 2
         assert "broken" in result.output
+        assert "name any other it needs in its entry's env" in result.output
         assert (out / "registry-watch-report.json").exists()
         assert [p.name for p in snaps.iterdir()] == ["good.json"]

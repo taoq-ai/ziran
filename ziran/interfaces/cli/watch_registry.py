@@ -35,6 +35,14 @@ console = Console()
 # A single tools/list line routinely exceeds asyncio's 64 KiB default.
 _STDIO_LINE_LIMIT = 16 * 1024 * 1024
 _PROTOCOL_VERSION = "2025-06-18"
+# All a watched (untrusted) server inherits; the rest of our environment may hold secrets.
+# Same names as the `mcp` package's stdio client, which is an optional extra here.
+_INHERITED_ENV_VARS = (
+    *("HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"),
+    # Windows
+    *("APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT", "PROCESSOR_ARCHITECTURE"),
+    *("SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE"),
+)
 
 # ──────────────────────────────────────────────────────────────────────
 # Default manifest fetcher (stdio + HTTP)
@@ -95,7 +103,8 @@ class MCPManifestFetcher:
         return await self._fetch_http(server)
 
     async def _fetch_stdio(self, command: str, server: ServerEntry) -> dict[str, Any]:
-        env = {**os.environ, **{k: v.get_secret_value() for k, v in server.env.items()}}
+        env = {k: os.environ[k] for k in _INHERITED_ENV_VARS if k in os.environ}
+        env |= {k: v.get_secret_value() for k, v in server.env.items()}
         proc = await asyncio.create_subprocess_exec(
             command,
             *server.args,
@@ -358,6 +367,11 @@ def watch_registry(
     _print_summary(findings)
     if unreachable:
         click.echo(f"Could not reach server(s): {', '.join(unreachable)}", err=True)
+        click.echo(
+            "A stdio server gets only basic variables such as PATH and HOME; "
+            "name any other it needs in its entry's env.",
+            err=True,
+        )
 
     # Deliver findings to configured alert sinks
     delivery_failed = False

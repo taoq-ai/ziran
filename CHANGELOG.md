@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Environment of a watched MCP server
+
+- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
+  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
+  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
+  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+
 ### Hosts in chain findings
 
 - `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a

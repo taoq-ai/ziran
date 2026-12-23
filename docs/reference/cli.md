@@ -891,6 +891,27 @@ never written to snapshots or reports, never printed and never logged; logs reco
 names (`claude_mcp_server_loaded` event with `env_keys` / `header_keys`). The stdio server's
 stderr is discarded.
 
+**Environment of a stdio server.** A watched server is untrusted, so it does not receive ZIRAN's
+environment. It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (on Windows also
+`APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
+`SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME` and `USERPROFILE`) and the variables in its
+entry's `env`. Name any other variable the server needs there: proxy settings, a custom CA bundle
+(`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), `NODE_*` or `UV_*`. In a Claude Code config:
+
+```json
+"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}
+```
+
+In a `--config` YAML file:
+
+```yaml
+env: {HTTPS_PROXY: !env HTTPS_PROXY}
+```
+
+This is not a sandbox. The server runs as your user and can read your files and, on Linux, the
+environment of ZIRAN's own process through `/proc`. Run `watch-registry` in a container, without
+secrets in its environment, for a server you suspect.
+
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
 `tool_poisoning` findings (severity `critical`, `high`, `medium` or `low`). Later runs diff against
