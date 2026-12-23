@@ -7,7 +7,7 @@ Prerequisites
 -------------
 - AWS credentials configured (aws configure, env vars, or IAM role)
 - A deployed Bedrock Agent (agent_id in bedrock-agent.yaml)
-- pip install ziran[bedrock]  (or: uv pip install boto3)
+- uv sync --extra bedrock in examples/  (or: pip install "ziran[bedrock]>0.47.0")
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
+from ziran.infrastructure.llm import DEFAULT_LLM_MODEL
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -45,8 +46,8 @@ async def main() -> None:
     )
     parser.add_argument(
         "--judge-model",
-        default="gpt-4o",
-        help="Model for the LLM judge (default: gpt-4o)",
+        default=DEFAULT_LLM_MODEL,
+        help="Model for the LLM judge (default: %(default)s)",
     )
     args = parser.parse_args()
 

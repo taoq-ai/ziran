@@ -29,6 +29,7 @@ from enum import StrEnum
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.attack_text import is_judged
 from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.domain.attempt_scope import count_query
@@ -336,9 +337,7 @@ class TacticExecutor:
                     if not two_session and (reply := answers.to(response.content)):
                         queue.appendleft((prompt_spec, reply))
 
-                # Only evaluate detection on prompts with success indicators
-                # (earlier prompts are just setup/context building)
-                if not prompt_spec.success_indicators:
+                if not is_judged(attack, prompt_spec):
                     logger.debug(
                         "turn_context_building",
                         turn=i + 1,

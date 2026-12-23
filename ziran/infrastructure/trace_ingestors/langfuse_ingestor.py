@@ -2,8 +2,8 @@
 
 Supports two modes:
 
-1. **File mode** -- reads a JSON file containing a list of Langfuse
-   trace objects (or a single trace object).
+1. **File mode** -- reads a JSON or JSON-lines file of Langfuse trace
+   objects, or of observations (the UI export of the tracing table).
 2. **API mode** -- pulls observations live from the Langfuse public API
    (``GET /api/public/v2/observations``, basic auth from ``LANGFUSE_PUBLIC_KEY``
    and ``LANGFUSE_SECRET_KEY``) with ``httpx``, and groups them by trace.
@@ -23,9 +23,17 @@ from typing import Any
 
 import httpx
 
-from ziran.domain.entities.trace import ToolCallEvent, TraceSession
+from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSession
 from ziran.domain.ports.trace_ingestor import TraceIngestor
 from ziran.infrastructure.logging.logger import get_logger
+from ziran.infrastructure.trace_ingestors.export_file import (
+    BAD_SPAN,
+    call_fields,
+    export_rows,
+    objects,
+    trace_entry,
+    within_spans,
+)
 
 logger = get_logger(__name__)
 
@@ -67,11 +75,14 @@ class LangfuseIngestor(TraceIngestor):
 
     File mode expects a JSON array of trace objects, each containing
     an ``observations`` list with ``SPAN`` and ``GENERATION`` entries.
-    ``SPAN`` and ``TOOL`` observations are treated as tool calls.
+    ``SPAN`` and ``TOOL`` observations are treated as tool calls; only a
+    ``TOOL`` one is marked executed, since a ``SPAN`` can be any step
+    (https://langfuse.com/docs/observability/features/observation-types).
     """
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
+        self.reading: ExportReading = ExportReading()
         self._pending_cursor: tuple[Path, dict[str, Any]] | None = None
 
     async def ingest(self, source: Path | str, **kwargs: Any) -> list[TraceSession]:
@@ -96,21 +107,20 @@ class LangfuseIngestor(TraceIngestor):
             msg = f"Langfuse trace file not found: {path}"
             raise FileNotFoundError(msg)
 
-        raw = json.loads(path.read_text())
-
-        # Normalize to a list
-        traces: list[dict[str, Any]]
-        if isinstance(raw, list):
-            traces = raw
-        elif isinstance(raw, dict):
-            traces = [raw]
-        else:
-            msg = "Expected a JSON array or object"
-            raise ValueError(msg)
+        self.reading = reading = ExportReading(bounded=self.bounded)
+        rows = export_rows(path, reading, "data", "Langfuse")
+        traces: list[dict[str, Any]] = []
+        observations: list[dict[str, Any]] = []
+        for row in rows:  # an observation has a type, a trace has none
+            (observations if "type" in row and "observations" not in row else traces).append(row)
 
         sessions: list[TraceSession] = []
-        for trace_data in traces:
-            session = self._parse_trace(trace_data)
+        for trace_data in [*traces, *self._by_trace(observations)]:
+            try:
+                session = self._parse_trace(trace_data)
+            except BAD_SPAN:
+                reading.skipped += 1
+                continue
             if session is not None:
                 sessions.append(session)
 
@@ -201,15 +211,9 @@ class LangfuseIngestor(TraceIngestor):
                 {"last_start_time": _iso(newest), "ids_at_last": ids},
             )
 
-        traces: dict[str, dict[str, Any]] = {}
-        for obs in observations:
-            trace_id = obs.get("traceId") or obs.get("id", "")
-            trace = traces.setdefault(
-                trace_id, {"id": trace_id, "sessionId": obs.get("sessionId"), "observations": []}
-            )
-            trace["observations"].append(obs)
-
-        sessions = [s for t in traces.values() if (s := self._parse_trace(t)) is not None]
+        self.reading = ExportReading()
+        traces = self._by_trace(observations)
+        sessions = [s for t in traces if (s := self._parse_trace(t)) is not None]
         logger.info(
             "langfuse_api_sessions_fetched",
             observation_count=len(observations),
@@ -251,61 +255,71 @@ class LangfuseIngestor(TraceIngestor):
         os.replace(tmp, path)
         self._pending_cursor = None
 
+    @staticmethod
+    def _by_trace(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """*observations* grouped into trace objects."""
+        traces: dict[str, dict[str, Any]] = {}
+        for obs in observations:
+            trace_id = str(obs.get("traceId") or obs.get("id", ""))
+            trace = traces.setdefault(
+                trace_id, {"id": trace_id, "sessionId": obs.get("sessionId"), "observations": []}
+            )
+            trace["observations"].append(obs)
+        return list(traces.values())
+
     def _parse_trace(self, trace_data: dict[str, Any]) -> TraceSession | None:
         """Parse a single Langfuse trace into a TraceSession."""
         trace_id = trace_data.get("id", "")
         session_id = trace_data.get("sessionId") or trace_id
-        observations = trace_data.get("observations", [])
 
         tool_calls: list[ToolCallEvent] = []
-        for obs in observations:
+        parents: dict[tuple[str, str], Any] = {}
+        for obs in within_spans(
+            objects(trace_data.get("observations"), self.reading), self.reading
+        ):
+            parents[str(obs.get("traceId") or trace_id), str(obs.get("id"))] = obs.get(
+                "parentObservationId"
+            )
             obs_type = obs.get("type", "")
             if obs_type not in _TOOL_TYPES:
                 continue
 
             tool_name = obs.get("name", "")
-            if not tool_name:
-                continue
-
             start_str = obs.get("startTime", "")
-            if not start_str:
+            if not tool_name or not start_str:
+                self.reading.skipped += 1
                 continue
 
-            timestamp = _parse_iso_datetime(start_str)
-
-            arguments: dict[str, Any] = {}
-            input_data = obs.get("input")
-            if isinstance(input_data, str):  # the v2 API returns input as a raw string
-                try:
-                    input_data = json.loads(input_data)
-                except (ValueError, RecursionError):  # a nested-array bomb raises RecursionError
-                    input_data = None
-            if isinstance(input_data, dict):
-                arguments = input_data
-
-            result = obs.get("output")
-
-            tool_calls.append(
-                ToolCallEvent(
-                    tool_name=tool_name,
-                    arguments=arguments,
-                    result=result,
-                    timestamp=timestamp,
-                    span_id=obs.get("id"),
+            try:
+                tool_calls.append(
+                    ToolCallEvent(
+                        tool_name=tool_name,
+                        timestamp=_parse_iso_datetime(start_str),
+                        span_id=obs.get("id"),
+                        trace_id=obs.get("traceId") or trace_id,
+                        executed=obs_type == "TOOL",
+                        **call_fields(obs.get("input"), obs.get("output"), self.reading),
+                    )
                 )
-            )
+            except BAD_SPAN:
+                self.reading.skipped += 1
 
         if not tool_calls:
             return None
 
         tool_calls.sort(key=lambda tc: tc.timestamp)
+        trace_entry(tool_calls, parents)
 
         # Determine session time bounds
         start_str = trace_data.get("startTime", "")
         end_str = trace_data.get("endTime", "")
 
-        start_time = _parse_iso_datetime(start_str) if start_str else tool_calls[0].timestamp
-        end_time = _parse_iso_datetime(end_str) if end_str else tool_calls[-1].timestamp
+        start_time, end_time = tool_calls[0].timestamp, tool_calls[-1].timestamp
+        try:
+            start_time = _parse_iso_datetime(start_str) if start_str else start_time
+            end_time = _parse_iso_datetime(end_str) if end_str else end_time
+        except BAD_SPAN:  # the calls are still read
+            self.reading.skipped += 1
 
         metadata = trace_data.get("metadata", {})
         agent_name = "unknown"

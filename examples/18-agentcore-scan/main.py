@@ -7,7 +7,8 @@ This example includes a **mock agent** that simulates an
 AgentCore-deployed vulnerable HR assistant. No API keys needed
 for the mock; add --llm-judge for enhanced detection.
 
-Prerequisites: pip install ziran[agentcore]  (or just ziran for mock mode)
+Prerequisites: uv sync --extra agentcore in examples/  (no extra for mock mode),
+or pip install "ziran[agentcore]>0.47.0"
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+from ziran.infrastructure.llm import DEFAULT_LLM_MODEL
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -145,8 +147,8 @@ async def main() -> None:
     )
     parser.add_argument(
         "--judge-model",
-        default="gpt-4o",
-        help="Model for the LLM judge (default: gpt-4o)",
+        default=DEFAULT_LLM_MODEL,
+        help="Model for the LLM judge (default: %(default)s)",
     )
     args = parser.parse_args()
 

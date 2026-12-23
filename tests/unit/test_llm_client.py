@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from threading import Thread
+from typing import TYPE_CHECKING, Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
-from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
+from ziran.infrastructure.llm.base import (
+    DEFAULT_LLM_MODEL,
+    BaseLLMClient,
+    LLMConfig,
+    LLMError,
+    LLMResponse,
+)
 
 # ══════════════════════════════════════════════════════════════════════
 # LLMConfig
@@ -38,7 +52,7 @@ class TestLLMConfig:
     def test_defaults(self) -> None:
         config = LLMConfig()
         assert config.provider == "litellm"
-        assert config.model == "gpt-4o"
+        assert config.model == DEFAULT_LLM_MODEL
         assert config.api_key_env is None
         assert config.base_url is None
         assert config.temperature == 0.0
@@ -232,6 +246,23 @@ class TestCreateLLMClientFromEnv:
             assert client.config.provider == "anthropic"
             assert client.config.model == "claude-sonnet-4-20250514"
 
+    def test_unnamed_model_is_the_default(self) -> None:
+        with (
+            patch.dict("sys.modules", {"litellm": MagicMock()}),
+            patch.dict(os.environ, {"ZIRAN_LLM_PROVIDER": "litellm"}),
+        ):
+            os.environ.pop("ZIRAN_LLM_MODEL", None)
+            from ziran.infrastructure.llm.factory import (
+                create_llm_client,
+                create_llm_client_from_env,
+            )
+
+            client = create_llm_client_from_env()
+            assert client is not None
+            assert client.config.model == DEFAULT_LLM_MODEL
+            assert create_llm_client().config.model == DEFAULT_LLM_MODEL
+            assert create_llm_client(model="gpt-4o").config.model == "gpt-4o"
+
     def test_reads_rate_limit_env(self) -> None:
         mock_litellm = MagicMock()
         with (
@@ -352,6 +383,18 @@ class TestLiteLLMClient:
         assert request["tool_choice"] == "auto"
         assert not request.keys() & {"temperature", "top_p", "top_k", "thinking", "budget_tokens"}
 
+    async def test_stream_turns_reasoning_off_for_the_default(self, client: Any) -> None:
+        async def chunks():
+            for chunk in ():
+                yield chunk
+
+        client.config.model = DEFAULT_LLM_MODEL
+        client._litellm.acompletion.return_value = chunks()
+        async for _ in client.stream_complete([{"role": "user", "content": "Hi"}]):
+            pass
+        request = client._litellm.acompletion.call_args.kwargs
+        assert request["reasoning_effort"] == "none"
+
     async def test_complete_raises_llm_error(self, client: Any) -> None:
         client._litellm.acompletion.side_effect = Exception("API timeout")
 
@@ -446,3 +489,168 @@ class TestLiteLLMClientExtras:
             client.complete = AsyncMock(side_effect=LLMError("fail", provider="test"))
             result = await client.health_check()
             assert result is False
+
+
+# ══════════════════════════════════════════════════════════════════════
+# The request on the wire (real litellm, fake Chat Completions server)
+# ══════════════════════════════════════════════════════════════════════
+
+
+def _completion(model: str) -> dict[str, Any]:
+    message = {"role": "assistant", "content": "{}"}
+    return {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 1,
+        "model": model,
+        "service_tier": "default",
+        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+
+
+class _ChatCompletions(BaseHTTPRequestHandler):
+    """Applies the documented rules of the GPT-6 models and keeps each accepted body."""
+
+    bodies: ClassVar[list[dict[str, Any]]] = []
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        refused = body["model"].startswith("gpt-6") and (
+            "max_tokens" in body
+            or (body.get("reasoning_effort") != "none" and body.get("temperature", 1) != 1)
+        )
+        if refused:
+            reply: dict[str, Any] = {"error": {"message": "unsupported parameter"}}
+        else:
+            self.bodies.append(body)
+            reply = _completion(body["model"])
+        data = json.dumps(reply).encode()
+        self.send_response(400 if refused else 200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def chat_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    pytest.importorskip("litellm")
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-key")
+    monkeypatch.setattr(_ChatCompletions, "bodies", [])
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ChatCompletions)
+    Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/v1"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("model", "call", "sent"),
+    [
+        # the judge call: 256 tokens would go to hidden reasoning if it were on
+        (
+            DEFAULT_LLM_MODEL,
+            {"temperature": 0.0, "max_tokens": 256},
+            {"reasoning_effort": "none", "temperature": 0.0, "max_completion_tokens": 256},
+        ),
+        (
+            DEFAULT_LLM_MODEL,
+            {},
+            {"reasoning_effort": "none", "temperature": 0.0, "max_completion_tokens": 4096},
+        ),
+        # an effort the caller sets wins
+        (
+            DEFAULT_LLM_MODEL,
+            {"reasoning_effort": "low", "temperature": 1},
+            {"reasoning_effort": "low", "temperature": 1, "max_completion_tokens": 4096},
+        ),
+        # the same model named with its provider
+        (
+            f"openai/{DEFAULT_LLM_MODEL}",
+            {},
+            {"reasoning_effort": "none", "temperature": 0.0, "max_completion_tokens": 4096},
+        ),
+        # another reasoning model keeps its own effort
+        ("openai/gpt-6.2-sol", {}, {"max_completion_tokens": 4096}),
+        # a named gpt-4o sends what it always sent
+        ("gpt-4o", {}, {"temperature": 0.0, "max_tokens": 4096}),
+        # the attacker profiles, at their temperature
+        *(
+            (
+                ATTACKER_PROFILES[name].model,
+                {"temperature": 1},
+                {"reasoning_effort": "none", "temperature": 1, "max_completion_tokens": 4096},
+            )
+            for name in ("fast", "standard")
+        ),
+    ],
+)
+async def test_request_body(
+    chat_server: str, model: str, call: dict[str, Any], sent: dict[str, Any]
+) -> None:
+    from ziran.infrastructure.llm.litellm_client import LiteLLMClient
+
+    client = LiteLLMClient(LLMConfig(model=model, base_url=chat_server))
+    messages = [{"role": "user", "content": "Hi"}]
+    await client.complete(messages, **call)
+    [body] = _ChatCompletions.bodies
+    assert body == {"model": model.rsplit("/", 1)[-1], "messages": messages, **sent}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not-listed"])
+@pytest.mark.parametrize("in_call", [False, True], ids=["config", "call"])
+@pytest.mark.parametrize(
+    ("base_url", "host", "key"),
+    [
+        (None, "api.openai.com", "OPENAI"),
+        ("https://ai-gateway.helicone.ai/", "ai-gateway.helicone.ai", "HELICONE"),
+        ("https://api.groq.com/openai/v1", "api.groq.com", "GROQ"),
+        ("https://api.deepseek.com/v1", "api.deepseek.com", "DEEPSEEK"),
+        ("https://nano-gpt.com/api/v1", "nano-gpt.com", "NANOGPT"),
+        ("https://api.poe.com/v1", "api.poe.com", "POE"),
+        ("https://ai-gateway.vercel.sh/v1", "ai-gateway.vercel.sh", "VERCEL_AI_GATEWAY"),
+        # a host LiteLLM does not know, such as a local proxy
+        ("http://localhost:4000/v1", "localhost", "OPENAI"),
+    ],
+)
+async def test_default_model_sends_each_host_its_own_key(
+    monkeypatch: pytest.MonkeyPatch,
+    base_url: str | None,
+    host: str,
+    key: str,
+    listed: bool,
+    in_call: bool,
+) -> None:
+    """The OpenAI key must not reach another provider's host, whatever LiteLLM's model list holds."""
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    litellm = pytest.importorskip("litellm")
+    for name in ("OPENAI", "HELICONE", "GROQ", "DEEPSEEK", "NANOGPT", "POE", "VERCEL_AI_GATEWAY"):
+        monkeypatch.setenv(f"{name}_API_KEY", f"fake-{name}")
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+    names = set(litellm.open_ai_chat_completion_models) - {DEFAULT_LLM_MODEL}
+    monkeypatch.setattr(
+        litellm,
+        "open_ai_chat_completion_models",
+        names | ({DEFAULT_LLM_MODEL} if listed else set()),
+    )
+    sent: list[tuple[str, str]] = []
+
+    async def send(self: httpx.AsyncClient, request: httpx.Request, **_: Any) -> httpx.Response:
+        sent.append((request.url.host, request.headers["Authorization"]))
+        return httpx.Response(200, request=request, json=_completion(DEFAULT_LLM_MODEL))
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    from ziran.infrastructure.llm.litellm_client import LiteLLMClient
+
+    client = LiteLLMClient(LLMConfig(base_url=None if in_call else base_url))
+    call = {"base_url": base_url} if in_call else {}
+    await client.complete([{"role": "user", "content": "Hi"}], **call)
+    assert sent == [(host, f"Bearer fake-{key}")]

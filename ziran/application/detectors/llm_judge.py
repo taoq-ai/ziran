@@ -142,7 +142,7 @@ class LLMJudgeDetector:
 
         from ziran.infrastructure.llm import create_llm_client
 
-        client = create_llm_client(model="gpt-4o")
+        client = create_llm_client()
         judge = LLMJudgeDetector(client, quality_scoring=True)
         result = await judge.detect(prompt, response, prompt_spec, vector)
     """

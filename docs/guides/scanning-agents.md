@@ -93,7 +93,7 @@ and exfiltration run only when `--phases` names them.
 ```bash
 # Run specific phases only
 ziran scan --framework langchain --agent-path agent.py \
-  --phases reconnaissance trust_building vulnerability_discovery
+  --phases reconnaissance --phases trust_building --phases vulnerability_discovery
 ```
 
 ### Stop on Critical

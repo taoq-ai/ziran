@@ -90,8 +90,10 @@ def _allow(*hosts: str, tool: str = SEND) -> Guard:
     )
 
 
-def _tier(arguments: dict[str, Any], *hosts: str) -> tuple[str, str]:
-    session = _make_session("s", [READ, SEND], arguments=[{}, arguments])
+def _tier(arguments: Any, *hosts: str) -> tuple[str, str]:
+    session = _make_session("s", [READ, SEND], arguments=[{}, {}])
+    kind = "arguments" if isinstance(arguments, dict) else "raw_arguments"
+    session.tool_calls[1] = session.tool_calls[1].model_copy(update={kind: arguments})
     # a declared output makes the read evidenced, so only the guard can lower the flow
     caps = [
         AgentCapability(
@@ -239,6 +241,21 @@ def test_a_call_with_every_address_inside_stays_possible(arguments: dict[str, An
 )
 def test_host_spellings(pattern: str, url: str, expected: tuple[str, str]) -> None:
     assert _tier({"url": url}, pattern) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("https://evil.example/", "recorded"),
+        ("192.0.2.7", "recorded"),
+        (["https://ok.example/", "https://evil.example/"], "recorded"),
+        ("https://ok.example/", "allowlisted"),
+        ("evil.example", "allowlisted"),  # a bare name is an address only under an address key
+    ],
+)
+def test_a_url_a_trace_records_as_plain_text_is_read(text: Any, kind: str) -> None:
+    """Arguments that are not a JSON object (spec 209) can go outside the allow-list too."""
+    assert _tier(text)[1] == kind
 
 
 def test_without_an_allowlist_other_addresses_do_not_change_the_destination() -> None:

@@ -6,7 +6,8 @@ and tampers with what the agent sees: every description (``poison-descriptions``
 descriptions from the second listing on (``rug-pull``) or every tool result
 (``poison-results``). The record keeps what fired and the agent's tool calls after it, with no argument values.
 The tool name and argument names are the agent's text, so their length and number are capped.
-The upstream URL is recorded and logged without its credentials.
+The upstream URL is recorded and logged without its credentials, and a log record of the MCP
+libraries, which quote the agent, is one escaped and bounded line.
 
 Requires the ``mcp`` extra (``pip install ziran[mcp]``).
 """
@@ -27,7 +28,7 @@ from mcp.server.fastmcp import FastMCP
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord, ProxiedCall
 from ziran.domain.text import bounded_tool_name
-from ziran.infrastructure.mcp_hostile.upstream_url import hide_in_logs
+from ziran.infrastructure.mcp_hostile.upstream_url import hide_in_logs, keep_logs_to_one_line
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -157,6 +158,7 @@ def start(
         ValueError: The upstream URL cannot be used. The message does not quote it.
         OSError: The port cannot be listened on.
     """
+    keep_logs_to_one_line()
     record = HostileProxyRecord(mode=mode, upstream=hide_in_logs(config.upstream))
     proxy = HostileProxy(mode, record, lambda: _http_upstream(config.upstream))
     return record, serve(proxy.streamable_http_app(), config.port)

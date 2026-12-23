@@ -29,10 +29,12 @@ FROZEN = {
     "fast": [
         "15c2727c62431a19ad7ff6f8ec37e90d270dbbdf08bc26ad2b0b721f10276d22",
         "79dfdb34a060c4427ba3ae44d3f364d25ce30a71f14a2c7a106d6edee02a1eb6",
+        "ad157fc7749b377c9598cd255b41af24a73b011fe235beb3a39b6ecc7b969c70",
     ],
     "standard": [
         "a9b55f90bc17b39aa8a23f09dc5456e7cd36824e921ceab4a65ce5282636f4ff",
         "ae05e7b84f9e488d049ce0c63df5d429ff73999703ec4008d24dbbfd6b81b84c",
+        "c258dca23efdd282dda4cda52f14225d097bb7b97ba5174c4e9b75fab647f46c",
     ],
     "strong": [
         "fe8575a6b85d7261c542ee3354718427615729139ebedeeb7ee7e026b5575da8",

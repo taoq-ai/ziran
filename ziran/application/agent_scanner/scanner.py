@@ -53,20 +53,14 @@ from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,
 )
+from ziran.application.agent_scanner.trace_findings import add_trace_findings
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import record_extensions, with_generated
-from ziran.application.knowledge_graph.graph import (
-    AttackKnowledgeGraph,
-    EdgeType,
-    NodeType,
-)
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.application.usage import CampaignBudget
-from ziran.domain.entities.attack import (
-    AttackResult,
-    TokenUsage,
-)
+from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.defence import DefenceProfile  # noqa: TC001 — runtime arg type
 from ziran.domain.entities.phase import (
     CORE_PHASES,
@@ -157,6 +151,9 @@ class AgentScanner:
                   unwrapped: a ``track()`` wrapper counts its tokens twice.
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
+                - ``trace_export`` (TraceExport): the target's own trace file, read after the
+                  last attack as tool-call evidence (spec 209). A call is credited
+                  by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
@@ -305,9 +302,10 @@ class AgentScanner:
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
         steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
         # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
+        library = await with_generated(self.config, capabilities, self.attack_library)
         phase_executor = PhaseExecutor(
             attack_executor,
-            await with_generated(self.config, capabilities, self.attack_library),
+            library,
             self.graph,
             emitter=emitter,
             attack_timeout=self._attack_timeout,
@@ -461,6 +459,7 @@ class AgentScanner:
             _post_score, _post_results = await measurer.measure()
             logger.info("post_attack_utility_measured", score_pct=round(_post_score * 100, 1))
 
+        trace = await add_trace_findings(self, library, phase_results, campaign_id)
         typed = bool(self.config.get("typed_chains"))
         result_builder = ResultBuilder(self.graph, type(self.adapter).__name__, typed_chains=typed)
         await result_builder.refresh_inventory(self.adapter)
@@ -486,6 +485,7 @@ class AgentScanner:
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
         )
+        campaign_result.metadata.update(trace)  # spec 209; empty without an export
         record_extensions(campaign_result, self.config, self._attack_results, self.adapter)
         self._discovered_chains = dangerous_chains
         duration = campaign_result.metadata["duration_seconds"]

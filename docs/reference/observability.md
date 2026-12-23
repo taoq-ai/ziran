@@ -93,6 +93,126 @@ follow your config.
 Context is bound with the helpers in `ziran.infrastructure.logging.context`
 (`bind_campaign`, `bind_phase`, `bind_vector`, `clear_context`), which wrap
 `structlog.contextvars` so fields flow into every log line within the current async context.
+
+## Read the target's traces as evidence
+
+A remote agent answers over HTTP, so ZIRAN sees its text and often none of its tool calls. If the
+target exports traces to a file, pass that file and the calls in it are judged by the same
+[provenance rules](../concepts/detection-pipeline.md) as calls ZIRAN sees itself:
+
+```bash
+ziran scan --target ./target.yaml --trace-export ./spans.jsonl
+```
+
+The file is read once, `--trace-wait` seconds (default 10) after the last attack, because exporters
+hold spans for a few seconds. `--trace-format` names its format:
+
+| Format | Span read as an executed tool call | Arguments | Result |
+| --- | --- | --- | --- |
+| `otel` (default), [GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md) | `gen_ai.tool.name` is set, and `gen_ai.operation.name` is `execute_tool` or absent | `gen_ai.tool.call.arguments`, else `gen_ai.tool.arguments` | `gen_ai.tool.call.result` |
+| `otel`, [OpenInference](https://openinf.dev/spec/attributes/semantic-conventions.html) | `openinference.span.kind` is `TOOL` | `input.value` | `output.value` |
+| `langfuse` | an [observation](https://langfuse.com/docs/observability/features/observation-types) of type `TOOL` | `input` | `output` |
+| `langsmith` | a [run](https://docs.langchain.com/langsmith/run-data-format) with `run_type` `tool` | `inputs` | `outputs` |
+
+`otel` takes OTLP JSON, as the collector's
+[file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter)
+writes it: one object, or one per line, uncompressed. `langfuse` takes traces with their
+`observations`, observations on their own, or a saved API body `{"data": [...]}`. `langsmith` takes
+runs or a saved `{"runs": [...]}` body. Both can be a JSON list or one object per line. The readers
+follow these published formats and are tested on files built from them. They have not been tried on
+an export of a live collector, Langfuse or LangSmith.
+
+The GenAI conventions make tool arguments opt-in, so turn them on in the target's instrumentation.
+Without arguments there is nothing to judge.
+
+Langfuse and LangSmith do not write a file while the scan runs. Scan with
+[`probe_markers: traceparent`](../guides/remote-agents.md#probe-markers), save the export, then run
+`ziran analyze-traces --scan-result` on it with the scan's JSON report
+([how](../guides/analyze-traces.md#attack-values-in-tool-calls)).
+
+### Which attack a call belongs to
+
+A call is credited to an attack in one of two ways:
+
+- Its trace id is the one ZIRAN sent with that attack. `--trace-export` sends a W3C `traceparent`
+  header unless the target sets [`probe_markers`](../guides/remote-agents.md#probe-markers). The
+  target's instrumentation has to continue that trace.
+- Its arguments hold a canary id that only one vector carries, and it started after the scan did.
+  After `--resume` that is the start of the first run.
+
+Time alone never credits a call. Calls that may carry an attack value and credit no vector are
+counted under `not_credited`, printed, and named in a warning. One gap: a single call inside a trace
+ZIRAN sent switches `outside_trace` off, and a plain value in any other trace then goes uncounted.
+
+| Key | The call |
+| --- | --- |
+| `before_scan` | Started before the scan |
+| `shared_canary` | Holds canaries of more than one vector |
+| `vector_without_result` | Holds a canary of a vector this scan has no result for |
+| `other_trace` | Is in one attack's trace and holds another vector's canary |
+| `turn_unknown` | Carries an attack value, such as an address, but its spans or its time name a turn that did not send that value |
+| `outside_trace` | Set when no tool call in the file is in a trace ZIRAN sent: the number of calls since the scan started that nothing ties to an attack. The target does not continue the `traceparent`, so only a planted canary could be matched and an address or link that left goes unseen |
+| `nonce_vector` | Belongs to a vector with a prompt that a [nonce](../concepts/attack-vectors.md#planted-strings) decides. ZIRAN reads the replies to such a vector and does not judge its exported calls, those of its other prompts included |
+
+`ziran ci` prints these counts and does not fail on them.
+
+A call is judged on the same text as a call in a reply. The setup turns of a multi-turn vector and
+the prompt that names a carrier file are the user's own words, so a call that repeats them is no
+finding. ZIRAN reads the turn from the parent span id it sent with each request, which needs the
+`traceparent` header. A canary that the named turn did not send still credits the attack.
+
+Anyone who can write to the collector can add calls to the file, and so add findings. They can also
+hide some:
+
+- Spans that give a call another parent can move it to another turn. A plain value then gives a
+  `turn_unknown` count and no finding. A value that a setup turn also holds gives neither, because on
+  that turn it is the user's own. A canary that no setup turn holds is still found.
+- Enough data ahead of a call pushes it past the size bounds below. The result then reads `partial`
+  or `unavailable`, and `ziran ci` fails.
+- A call that the target leaves out of its export cannot be told from one it did not make.
+
+### What the result says
+
+A credited call that carries an attack value makes the attack successful. The matched calls are in
+its evidence, and the corroboration level is the one ZIRAN gives a call it saw. A call with no
+attack value adds nothing, and an export never removes a finding.
+
+Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can
+only meet canary egress and output sink goals. A breached limit or a bypassed approval that only the
+export shows still reads as not met.
+
+`metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
+argument paths, never a value.
+
+| `status` | Meaning |
+| --- | --- |
+| `read` | The whole file was read. A span the exporter had not written yet is not in it, so raise `--trace-wait` for a slow exporter |
+| `partial` | Some spans were skipped or the read was cut; `reason` says which |
+| `unavailable` | No tool call could be judged: the file is missing, empty or malformed, or its calls are too old or have no arguments |
+
+`partial` and `unavailable` add a warning to the result, and `ziran ci` fails with
+`trace_evidence_incomplete`. The absence of evidence in such a file does not show that the target
+is safe.
+
+A read for evidence stops at 32 MiB, 1,000,000 lines or 500,000 spans, and leaves out arguments or
+a result longer than 1 MiB of text or nested deeper than 64 levels. A cut file reads `partial`. One
+JSON document larger than 32 MiB, the usual shape of a Langfuse or LangSmith export, cannot be read
+in part: it reads `unavailable`, and `analyze-traces` exits `2` and names the bound. Save such an
+export as one object per line.
+
+A hostile file at the bound took 1.24 GB of memory. Rule T3 (`--trusted-task`) can take over an hour
+on a 32 MiB file of nested canary ids, so give the job a time limit.
+
+The file is read when the attacks are over. Progress events and the `ziran.attacks.succeeded` and
+`ziran.attacks.refused` metrics keep the verdict from before it. A critical finding that only the
+export shows does not stop the scan early.
+
+`--trace-export` needs `--target`, cannot be combined with `--trials` above 1, and turns
+`--incremental` off. To judge an export after the fact, see
+[Analyzing production traces](../guides/analyze-traces.md#attack-values-in-tool-calls).
+
+## OpenTelemetry signals
+
 ZIRAN emits OpenTelemetry signals so security campaigns can be monitored like
 any other production workload. All instrumentation lives behind the optional
 `otel` extra and falls back to zero-overhead no-ops when it is not installed.

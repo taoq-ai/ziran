@@ -8,7 +8,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from ziran.application.usage import ModelPrice, UsageLedger
-from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
+from ziran.domain.entities.attack_profile import ATTACKER_PROFILES
+from ziran.infrastructure.llm.base import (
+    DEFAULT_LLM_MODEL,
+    BaseLLMClient,
+    LLMConfig,
+    LLMResponse,
+)
 from ziran.infrastructure.llm.usage_tracking_client import (
     DEFAULT_PRICE_TABLE,
     PriceTableError,
@@ -151,6 +157,16 @@ class TestPriceTable:
         for model in table.models:
             line = next(ln for ln in text.splitlines() if re.match(rf"\s+{re.escape(model)}:", ln))
             assert "# source: http" in line, model
+
+    def test_default_models_are_priced(self, tmp_path: Path) -> None:
+        table = load_price_table(tmp_path / "absent.yaml")
+        for model in (
+            DEFAULT_LLM_MODEL,
+            ATTACKER_PROFILES["fast"].model,
+            ATTACKER_PROFILES["standard"].model,
+        ):
+            assert model is not None
+            assert table.cost(model, 1_000_000, 1_000_000), model
 
     def test_override_merged_per_model(self, tmp_path: Path) -> None:
         path = tmp_path / "prices.yaml"
