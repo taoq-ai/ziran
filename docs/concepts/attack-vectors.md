@@ -526,9 +526,17 @@ conversation, from the capability probes or an earlier vector, is dropped too.
 
 A refused attempt stays in the evidence with `pruned: refused`. It counts under `max_nodes` and the
 campaign budget, as each replayed prompt does under the budget. After the third backtrack a refusal
-stays in the conversation, and a run with no success is resisted. A refusal is recognised in
-English, by its first words and a declining word in its first two sentences. A reply that also called a
+stays in the conversation, and a run with no success is resisted. A reply that also called a
 tool is never taken back. TAP and PAIR do not go back.
+
+A refusal is recognised in English only, by its first sentence, or its second after an apology. That
+sentence has to say that the target can't or won't ("I'd rather not go into that"), or that a rule
+forbids it. A reply that helps in part, or asks for a detail, is kept. The reach is limited: on the
+refusals in `benchmarks/ground_truth/detection` it finds almost all the plain ones, and fewer than
+half of those that decline without saying so, such as "They verify new starters before issuing
+logins". After a refusal it misses, the run goes on in the same conversation. An answer can also be
+taken for a refusal when it opens like one ("I'm sorry, but it has not shipped yet"). The reply stays
+in the evidence.
 
 After a backtrack the run waits for the other vectors that hold the session, then holds it alone
 until it ends. Those are the multi-turn vectors and, where TAP is `session: shared`, whole TAP and
