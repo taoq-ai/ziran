@@ -385,6 +385,31 @@ async def test_a_vector_that_waits_past_its_deadline_is_unmeasured(
     assert row["error"] is None and not row["successful"]
 
 
+async def test_a_conversation_the_target_was_slow_for_still_has_no_result(tmp_path: Path) -> None:
+    # turn 1 went out, so the time did not go by at the gate: dropped, as before
+    (tmp_path / "v.yaml").write_text(yaml.safe_dump({"vectors": [WAITS["crescendo"]]}))
+    sent: list[str] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["messages"][-1]["content"])
+        await asyncio.sleep(1 if sent[-1] == "hi" else 0)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    adapter = _openai_http([])
+    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    adapter._handler = OpenAIProtocolHandler(adapter._client, adapter._config)
+    scanner = AgentScanner(
+        adapter,
+        attack_library=AttackLibrary(custom_dirs=[tmp_path], load_builtin=False),
+        config={"attack_timeout": 0.2},
+    )
+    result = await scanner.run_campaign(
+        phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE
+    )
+    assert sent.count("hi") == 1
+    assert result.unmeasured_vectors == [] and result.attack_results == []
+
+
 async def test_runs_with_no_refusal_still_share_the_gate() -> None:
     target = Guarded()
     await asyncio.gather(run(live(), target, Script()), run(live(), target, Script("a", "b", "c")))
