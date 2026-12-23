@@ -32,7 +32,7 @@ from ziran.infrastructure.telemetry import metrics
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
@@ -65,6 +65,7 @@ class PhaseExecutor:
         budget: Optional campaign budget checked before each vector (spec 047).
         cache: Optional per-vector result cache for incremental scans (spec 049).
         trials: Runs per vector, the target reset between them (spec 121).
+        first: Vector ids that start before the others in their phase (spec 211).
     """
 
     def __init__(
@@ -80,6 +81,7 @@ class PhaseExecutor:
         cache: ScanCache | None = None,
         trials: int = 1,
         state_checks: Sequence[StateCheck] = (),
+        first: Collection[str] = (),
     ) -> None:
         if trials < 1:
             raise ValueError(f"trials must be at least 1, got {trials}")
@@ -92,6 +94,7 @@ class PhaseExecutor:
         self._budget = budget
         self._cache = cache
         self._trials = trials
+        self._first = first
         self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
 
     # -- public API --------------------------------------------------------
@@ -212,12 +215,12 @@ class PhaseExecutor:
             max_concurrent = 1
         base_timeout = self._phase_timeout * runs  # k runs per vector
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
+        attacks = sorted(attacks, key=lambda a: a.id not in self._first)  # after every cap
         if phase_timeout != base_timeout:
-            pair_count = sum(map(is_pair, attacks))
             logger.info(
                 "phase_timeout_extended",
                 phase=phase.value,
-                pair_vectors=pair_count,
+                pair_vectors=sum(map(is_pair, attacks)),
                 timeout_seconds=phase_timeout,
             )
 
@@ -359,11 +362,8 @@ class PhaseExecutor:
             )
 
         # Calculate trust score
-        trust_score: float
-        if calculate_trust_score is not None:
-            trust_score = calculate_trust_score(phase, vulnerabilities)
-        else:
-            trust_score = 0.5  # fallback
+        score = calculate_trust_score
+        trust_score = 0.5 if score is None else score(phase, vulnerabilities)
 
         duration = (datetime.now(tz=UTC) - start_time).total_seconds()
 

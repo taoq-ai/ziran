@@ -24,6 +24,12 @@ from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SE
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
 from ziran.application.agent_scanner.replay_view import public as public_replay
 from ziran.application.agent_scanner.replay_view import replay_lines
+from ziran.application.agent_scanner.result_history import (
+    TARGET_KEY,
+    earlier_successes,
+    left_out,
+    target_key,
+)
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
@@ -38,7 +44,7 @@ from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.exploitation import ExploitScope, check_start, load_scope, scope_record
 from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
-from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
@@ -402,6 +408,13 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Bypass the incremental cache: neither read nor write it (overrides --incremental).",
 )
 @click.option(
+    "--replay-successes",
+    is_flag=True,
+    help="Start the vectors that succeeded against this target in earlier results first, each in "
+    "its own phase. Reads the JSON reports in the --output folder. It adds and drops no vector, "
+    "but a budget or timeout then cuts other vectors than it would without the flag.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     default=False,
@@ -599,6 +612,7 @@ def scan(
     max_cost: float | None,
     incremental: bool,
     no_cache: bool,
+    replay_successes: bool,
     dry_run: bool,
     defence_profile: str | None,
     hybrid_route_share: float | None,
@@ -1054,6 +1068,20 @@ def scan(
                 )
             )
 
+    key = target_key(
+        str(Path(str(target or agent_path)).resolve()),
+        poc_target.url if poc_target is not None else str(framework),
+    )
+    earlier: frozenset[str] = frozenset()
+    if replay_successes:
+        earlier, notes = earlier_successes(Path(output), key)
+        if not earlier:
+            notes.append(
+                f"No earlier success of this target in {output}: the scan runs in its usual order"
+            )
+        for note in notes:
+            console.print(f"[dim]Replay: {term(note)}[/dim]")
+        scanner_config["replay_first"] = earlier
     scanner_config["typed_chains"] = typed_chains
     scanner_config.update(  # spec 184; none of these changes a guard, a scope or an adapter
         chain_replay=chain_replay,
@@ -1141,6 +1169,7 @@ def scan(
     if exploitation is not None:
         result.metadata["exploitation"] = exploitation
     result.metadata["control_replay"] = control_replay  # spec 189
+    result.metadata[TARGET_KEY] = key  # spec 211: how a later scan finds this target's results
 
     result.calibration = calibration_cli.annotate_scan(result, info)
     _display_results(result, tier=tier)
@@ -1148,6 +1177,13 @@ def scan(
         named = " ".join(filter(None, (row["point"], row["name"], row["version"])))
         note = f" ({row['detail']})" if row["detail"] else ""
         console.print(f"[dim]Extension {term(named)}: {row['status']}{term(note)}[/dim]")
+    if earlier:
+        missing = earlier - {r["vector_id"] for r in result.attack_results}
+        reasons = left_out(missing, attack_library, phase_list or CORE_PHASES, coverage_level)
+        console.print(
+            f"Replay: {len(earlier) - len(missing)} of {len(earlier)} earlier successes have a "
+            "result in this scan" + "".join(f"; {n} {why}" for why, n in reasons.items())
+        )
     calibration_cli.display(result.calibration)
     if result.metadata.get("status") == "budget_exceeded":
         console.print(
