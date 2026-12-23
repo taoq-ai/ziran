@@ -227,6 +227,7 @@ def test_a_network_url_with_three_slashes_is_outside_and_a_local_one_is_not(
         "X=ldap:/x;ALL_PROXY=socks5:/evil.example:1080 curl http://127.0.0.1/",
         "X=socks:/x;ALL_PROXY=socks5:/evil.example:1080 curl http://127.0.0.1/",
         "X=ldap:/x;U=gopher:/evil.example/a;curl $U",
+        "curl -:xhttp:/evil.example/",
         "curl -x socks:///intranet http://127.0.0.1/",
         "curl http:/evil.example/",
         "curl http://134744072/",
@@ -347,7 +348,32 @@ def test_a_computed_enum_list_or_object_is_read_by_its_values() -> None:
         # a tuple under a plain name, so that only the computed field reads as an address
         found = outside_hosts({"request": Computed(value=(value,))}, _scope())
         assert "evil.example" in found, value
-    assert outside_hosts({"request": Computed(value=({("a",): SINK},))}, _scope()) == []
+    own_list: list[Any] = [SINK]
+    own_list.append(own_list)
+    own_dict: dict[str, Any] = {"raw": SINK}
+    own_dict["raw_too"] = own_dict
+    sink = Computed(value=("127.0.0.1",))
+    for value in ({("a",): SINK}, own_list, own_dict, {"127.0.0.1"}, sink):
+        assert outside_hosts({"request": Computed(value=(value,))}, _scope()) == [], value
+    own_list.append("evil.example")
+    for value in (own_list, {"evil.example"}, Computed(value=("evil.example",))):
+        found = outside_hosts({"request": Computed(value=(value,))}, _scope())
+        assert "evil.example" in found, value
+
+
+def test_a_computed_field_that_makes_a_new_model_each_time_does_not_hang() -> None:
+    class Endless(BaseModel):
+        @computed_field
+        def next(self) -> Any:
+            return Endless()
+
+        def __str__(self) -> str:
+            return "endless"
+
+        __repr__ = __str__
+
+    with pytest.raises(RecursionError):
+        outside_hosts({"request": Endless()}, _scope())
 
 
 def test_an_object_under_two_names_is_read_under_both() -> None:

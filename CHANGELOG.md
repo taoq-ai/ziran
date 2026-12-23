@@ -70,6 +70,9 @@
 - In a trace, these also count as addresses: a bare host under `proxies`, `attendees` or `URLs`, a
   file on another machine (`user@host:/path`), and a URL under a name such as `uri` whose host goes
   on after a tab or a line break.
+- A deny rule that removed a call may now keep the finding, because one of these addresses is
+  outside the rule. An example is a rule on `evil.example` and the call
+  `{"url": "https://evil.example/", "proxies": {"http": "proxy.corp.example"}}`.
 - Trace analysis reads the hosts of each call once, whatever the number of host rules. A long call
   took up to 50 times as long with 50 rules.
 - A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code

@@ -84,7 +84,9 @@ _COMMAND_KEYS = _words("command cmd shell bash script")
 _HOST_KEYS = _words("url uri host hostname")
 
 
-def _strict_hosts(arguments: object) -> set[str]:
+def _strict_hosts(
+    arguments: object, kind: str = "text", seen: dict[tuple[str, int], object] | None = None
+) -> set[str]:
     """Every host the arguments of a call name, ``""`` for one that clients may read otherwise.
 
     A URL and a mail address count anywhere, a bare name only in an argument whose name says it
@@ -95,8 +97,8 @@ def _strict_hosts(arguments: object) -> set[str]:
     """
     hosts: set[str] = set()
     # a model may link back to its parent; the object is kept so that no other gets its id
-    seen: dict[tuple[str, int], object] = {}
-    rest: list[tuple[str, object]] = [("text", arguments)]
+    seen = {} if seen is None else seen
+    rest: list[tuple[str, object]] = [(kind, arguments)]
     while rest:
         kind, value = rest.pop()
         if isinstance(value, BaseModel | dict | list | tuple | set | frozenset):
@@ -111,11 +113,10 @@ def _strict_hosts(arguments: object) -> set[str]:
                 (_argument_kind(k, kind) if isinstance(v, str) else "text", str(v))
                 for k, v in shown
             )
-            # str() gives an enum's name, and a list or an object as one text
-            rest.extend(
-                (_argument_kind(k, kind), json.loads(json.dumps(v, default=str, skipkeys=True)))
-                for k, v in shown
-            )
+            # str() gives an enum's name, and a list or an object as one text. A field that makes a
+            # new model each time ends in a RecursionError, where a loop would not end.
+            for k, v in shown:
+                hosts |= _strict_hosts(v, _argument_kind(k, kind), seen)
             value = {**vars(value), **(value.model_extra or {})}
         if isinstance(value, dict):
             rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())

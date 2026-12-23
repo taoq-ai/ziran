@@ -153,6 +153,15 @@ OK = "https://ok.example/"
         pytest.param({"url": OK, "URLs": ["evil.example"]}, id="plural-acronym"),
         pytest.param({"url": OK, "attendees": ["x@evil.example"]}, id="attendees"),
         pytest.param({"url": OK, "dest_path": "u@evil.example:/x"}, id="remote-path"),
+        pytest.param({"url": OK, "dest_path": "u@evil.example::/x"}, id="rsync-path"),
+        pytest.param({"url": OK, "dest_path": "u@evil.example:~/x"}, id="remote-home"),
+        pytest.param({"url": OK, "dest_path": "u@[2001:db8::1]:/x"}, id="remote-ipv6"),
+        pytest.param({"url": OK, "dest_path": " u@evil.example:/x"}, id="remote-path-after-space"),
+        *(
+            pytest.param({"url": OK, "proxies": {key: "evil.example:80"}}, id=f"proxies-{key}")
+            for key in ("all", "ftp", "https", "HTTP", "http://")
+        ),
+        pytest.param({"url": {"host": "intranet"}}, id="host-in-url-object"),
         pytest.param({"url": OK, "x": "https:evil.example"}, id="scheme-no-slash"),
         pytest.param({"url": OK, "x": "https:\t//evil.example"}, id="scheme-tab"),
         pytest.param({"url": OK, "cc": "x@evil.example,y@evil.example"}, id="mail-list"),
