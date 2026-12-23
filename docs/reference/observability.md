@@ -24,6 +24,9 @@ the same command in a terminal stays human-readable.
 Logs are written to standard error. `--log-file PATH` additionally writes every record as JSON to a
 file, regardless of the console format. `--verbose` / `-v` raises the level to `DEBUG`.
 
+Text format prints each event as one line, which a terminal may wrap, and escapes control characters in it, since values can
+hold text from the target. A traceback follows on indented lines, escaped too.
+
 ## JSON line fields
 
 Every JSON log line carries these base fields:

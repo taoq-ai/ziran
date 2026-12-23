@@ -7,8 +7,7 @@ display findings natively.
 
 Usage::
 
-    from ziran.application.cicd.github_actions import atlas_ids
-from ziran.application.cicd.sarif import generate_sarif
+    from ziran.application.cicd.sarif import generate_sarif
     sarif = generate_sarif(campaign_result)
     Path("results.sarif").write_text(json.dumps(sarif, indent=2))
 """
@@ -25,6 +24,7 @@ from pydantic import ValidationError
 from ziran import __version__
 from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
 from ziran.application.agent_scanner.stage_summary import rates
+from ziran.application.cicd.github_actions import atlas_ids
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT002

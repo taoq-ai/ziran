@@ -11,6 +11,12 @@
 - GitHub annotations now escape all the text they take from a result file, so a line break in a
   vector name or id can no longer start another workflow command.
 
+### Text from a target that no file or terminal can take
+
+- A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`
+  session, a `ziran watch-registry` run or a pentest export, or drops an `--incremental` result.
+- Text-format logs escape control characters, print each event on one line and indent tracebacks.
+
 ### Default model of OpenAI-protocol targets
 
 - A target with `protocol: openai` and no `openai.model` now sends `gpt-6-luna`. It sent `gpt-4`,

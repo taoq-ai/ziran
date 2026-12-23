@@ -157,6 +157,6 @@ def test_wrong_type_mapping_is_ignored(value: object) -> None:
 
     assert generate_sarif(campaign) == generate_sarif(old)
     assert emit_annotations(campaign) == emit_annotations(old)
-    assert write_step_summary(
-        _gate(), campaign, summary_path="/dev/null"
-    ) == write_step_summary(_gate(), old, summary_path="/dev/null")
+    assert write_step_summary(_gate(), campaign, summary_path="/dev/null") == write_step_summary(
+        _gate(), old, summary_path="/dev/null"
+    )

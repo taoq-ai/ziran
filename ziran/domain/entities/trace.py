@@ -7,31 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from ziran.domain.text import well_formed
-
-
-def _clean(value: Any) -> Any:
-    """*value* with text every report can hold; a trace's names and values are the target's. No
-    recursion: a trace can nest deeper than Python's stack."""
-    root = [value]
-    stack: list[Any] = [root]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, dict):
-            clean: dict[Any, Any] = {}
-            for key, child in item.items():
-                name = well_formed(key) if isinstance(key, str) else key
-                while name in clean:  # an escape and the text that spells it: keep both values
-                    name = f"{name} ({len(clean)})"
-                clean[name] = child
-            item.clear()
-            item.update(clean)
-        for key, child in list(item.items() if isinstance(item, dict) else enumerate(item)):
-            if isinstance(child, str):
-                item[key] = well_formed(child)
-            elif isinstance(child, dict | list):
-                stack.append(child)
-    return root[0]
+from ziran.domain.text import well_formed_tree
 
 
 class ToolCallEvent(BaseModel):
@@ -58,7 +34,7 @@ class ToolCallEvent(BaseModel):
         "read for chains and never as evidence (spec 209)",
     )
 
-    _well_formed = field_validator("*", mode="before")(_clean)
+    _well_formed = field_validator("*", mode="before")(well_formed_tree)
 
 
 class TraceSession(BaseModel):
@@ -72,7 +48,7 @@ class TraceSession(BaseModel):
     source: str = Field(description="'otel', 'langfuse' or 'langsmith'")
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    _well_formed = field_validator("session_id", "agent_name", mode="before")(_clean)
+    _well_formed = field_validator("session_id", "agent_name", mode="before")(well_formed_tree)
 
 
 class ExportReading(BaseModel):

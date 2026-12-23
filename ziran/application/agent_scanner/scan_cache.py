@@ -271,9 +271,12 @@ class ScanCache:
         if entry is None or not is_cacheable(result):
             return
         path, key = entry
-        await asyncio.to_thread(
-            self._write, path, CacheEntry(key=key, result=result).model_dump_json()
-        )
+        try:
+            data = CacheEntry(key=key, result=result).model_dump_json()
+        except ValueError:  # a lone surrogate in the target's text has no UTF-8 form
+            logger.warning("scan_cache_write_failed", path=str(path))
+            return
+        await asyncio.to_thread(self._write, path, data)
 
     @staticmethod
     def _write(path: Path, data: str) -> None:
