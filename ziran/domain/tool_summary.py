@@ -104,7 +104,7 @@ def normalize_schema(schema: Any) -> Any:
     """Accept legacy wrapped schemas and return the raw JSON Schema object."""
     if (
         isinstance(schema, dict)
-        and set(schema) == {"schema"}
+        and dict.keys(schema) == {"schema"}  # an overridden __iter__ may not end
         and issubclass(type(schema["schema"]), dict)
     ):
         return schema["schema"]
@@ -171,12 +171,15 @@ def readable_schema(schema: Any) -> bool:
             return True
         seen.add(id(value))
         if issubclass(kind, dict):
-            return all(map(supported, (*value, *value.values())))
-        if issubclass(kind, Iterator):  # reading empties it, as the report does; it may not end
+            # JSON reads items(), which must end; the report reads what the dict holds.
+            ends = next(islice(value.items(), MAX_SCHEMA_BYTES, None), seen) is seen
+            return ends and all(map(supported, (*dict.keys(value), *dict.values(value))))
+        if issubclass(kind, (Iterator, list, tuple, set, frozenset)):
+            items = iter(value)  # may not end; reading an iterator empties it, as the report does
             return (
-                all(map(supported, islice(value, MAX_SCHEMA_BYTES))) and next(value, seen) is seen
+                all(map(supported, islice(items, MAX_SCHEMA_BYTES))) and next(items, seen) is seen
             )
-        return issubclass(kind, (list, tuple, set, frozenset)) and all(map(supported, value))
+        return False
 
     try:
         if not supported(schema):

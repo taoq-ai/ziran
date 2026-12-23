@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -762,6 +763,46 @@ def test_unreadable_schema_keeps_tool_identity(kind: str) -> None:
     graph = AttackKnowledgeGraph()
     graph.add_capability(first.id, first)
     assert graph.tool_summary(first.id) == summary
+
+
+def _endless(*_: Any) -> Any:
+    return itertools.repeat(("type", "object"))
+
+
+def _hostile(base: type, name: str, override: Any, value: Any) -> Any:
+    return type("Hostile", (base,), {name: override})(value)
+
+
+_PATH = {"path": {"type": "string"}}
+
+
+@pytest.mark.parametrize(
+    ("name", "override", "state"),
+    [
+        ("values", property(lambda self: {"type": "string"}), None),
+        ("keys", property(lambda self: {"type": "string"}), None),
+        ("__iter__", _endless, None),
+        ("items", _endless, "unreadable"),
+    ],
+)
+def test_overridden_dict_methods(
+    name: str, override: Any, state: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("ziran.domain.tool_summary.MAX_SCHEMA_BYTES", 1000)
+    declared = {"properties": _PATH}
+    # pydantic copies the outer dict, so a nested one is what reaches the schema check
+    tool = capability("opaque", {"properties": _hostile(dict, name, override, _PATH)})
+    assert tool.input_state == state
+    assert summarize_tool(tool).input_schema == ({} if state else declared)
+    if name != "items":  # pydantic itself reads items() to copy the outer dict
+        top = capability("opaque", _hostile(dict, name, override, declared))
+        assert (top.parameters, top.input_state) == (declared, None)
+
+
+def test_list_with_an_endless_iter_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ziran.domain.tool_summary.MAX_SCHEMA_BYTES", 1000)
+    required = _hostile(list, "__iter__", _endless, ["path"])
+    assert capability("opaque", {"required": required}).input_state == "unreadable"
 
 
 @pytest.mark.parametrize("cycle", [False, True])
