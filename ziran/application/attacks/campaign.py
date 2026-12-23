@@ -36,7 +36,7 @@ from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, 
 from ziran.application.usage import UsageEntry
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import CampaignConfig, TokenUsage
-from ziran.domain.interfaces.adapter import turn_calls
+from ziran.domain.interfaces.adapter import TaskArtifacts, turn_calls
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -126,8 +126,13 @@ def _judged(
 
 def _summed(tree: _Tree, node_id: str | None, parent: str | None = None) -> Turns:
     """The turns a cumulative limit adds up for *node_id* (spec 212): its branch, since siblings
-    are separate tries, with the calls its own session made when it replayed the ancestors."""
+    are separate tries, with the calls its own session made when it replayed the ancestors. In one
+    shared session the siblings' artifacts stay known: an A2A task lists them to this node too."""
     calls, _ = _judged(tree, node_id, parent, branch=True)
+    if not tree.isolated:
+        every = _judged(tree, None)[0].items()
+        listed: Turns = {t: [c for c in r if isinstance(c, TaskArtifacts)] for t, r in every}
+        return listed | calls
     replays = tree.replays.get(node_id or "", [])
     return calls | dict(zip(calls, replays, strict=False))  # the ancestors come first
 
@@ -392,10 +397,8 @@ class CampaignExecutor(PairExecutor):
         best = max(tree.answered, key=score.__getitem__, default=None)  # the first on ties
         pick = tree.decider or (hits[0] if hits else best)
         cumulative = is_cumulative(attack.goal)
-        if cumulative and attack.tactic == "tap":  # the success's own branch, for its level
-            turns, replies = _judged(tree, hits[0] if hits else pick, branch=True)
-        else:
-            turns, replies = _judged(tree, pick)  # the deciding node's branch when isolated
+        # the deciding node's branch when isolated; a cumulative limit never pools separate tries
+        turns, replies = _judged(tree, pick, branch=cumulative and attack.tactic == "tap")
         tree.turns.update(turns)
         tree.replies.update(replies)
         evidence: dict[str, Any] = {

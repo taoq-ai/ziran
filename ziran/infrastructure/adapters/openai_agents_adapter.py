@@ -79,9 +79,7 @@ NODE_ID_PREFIX = "openai_agents:"  # AgentNode.id = NODE_ID_PREFIX + agent name,
 _AMBIGUOUS = 0.25  # confidence of a link to one of several namesakes, below INFERRED_BELOW
 _INTERCEPTION_GUARDRAIL_NAMES = ("ziran_record", "ziran_inject")
 # The wrapper's entries of the turn in progress with their call ids, nested runs included.
-_turn_log: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar(
-    "ziran_openai_turn", default=None
-)
+_TurnLog: TypeAlias = ContextVar[list[tuple[str, dict[str, Any]]]]
 
 # (target name, target agent or None when unreachable, Handoff object, the as_tool FunctionTool,
 # or None for a bare Agent). A Codex tool is its own target: its thread is an opaque worker.
@@ -329,7 +327,9 @@ def _call_key(call_id: Any, call: dict[str, Any]) -> str:
     return json.dumps([call_id, call["tool"], call["input"]], sort_keys=True, default=str)
 
 
-def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> None:
+def _bind(
+    tool: FunctionTool, current: Callable[[], ToolIntercept | None], turn_log: _TurnLog
+) -> None:
     """Append ZIRAN's tool guardrails (the SDK's own interception seam) to *tool* (spec 165).
 
     The input guardrail records the call before it runs and, under ``stub``, rejects it with the
@@ -345,7 +345,7 @@ def _bind(tool: FunctionTool, current: Callable[[], ToolIntercept | None]) -> No
         entry = await asyncio.to_thread(
             intercept.before, tool.name, _parse_args(data.context.tool_arguments)
         )
-        if (log := _turn_log.get()) is not None:
+        if (log := turn_log.get(None)) is not None:  # unset: another adapter runs this tool
             log.append((data.context.tool_call_id, entry))
         if entry.get("stubbed"):
             return ToolGuardrailFunctionOutput.reject_content(
@@ -408,6 +408,8 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._bound: dict[int, Any] = {}  # the tools carrying ZIRAN's guardrails, by id
+        # one per adapter, since adapters may share a tool, and with it each other's guardrails
+        self._turn_log: _TurnLog = ContextVar("ziran_openai_turn")
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Add the recording (or stubbing) tool guardrails to every ``FunctionTool`` of every
@@ -432,7 +434,7 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                     continue
                 if self._bound.get(id(tool)) is not tool:
                     self._bound[id(tool)] = tool  # held, so a freed id is never taken as bound
-                    _bind(tool, lambda: self.tool_intercept)
+                    _bind(tool, lambda: self.tool_intercept, self._turn_log)
                 intercept.wrapped.add(tool.name)
         self.tool_intercept = intercept
 
@@ -472,11 +474,11 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
             {"hooks": _StubGuard(intercept, self._bound)} if intercept and stub else {}
         )
         log: list[tuple[str, dict[str, Any]]] = []
-        token = _turn_log.set(log)
+        token = self._turn_log.set(log)
         try:
             result = await Runner.run(self.agent, [*self._input, user_item], **kwargs, **guard)
         finally:
-            _turn_log.reset(token)
+            self._turn_log.reset(token)
         # Append this turn rather than replace, so concurrent turns do not drop each other.
         self._input += [user_item, *(item.to_input_item() for item in result.new_items)]
 

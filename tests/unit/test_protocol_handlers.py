@@ -617,4 +617,4 @@ class TestA2AHandler:
 
         resp = MagicMock()
         resp.task = None
-        assert A2AProtocolHandler._extract_tool_calls(resp, {}) == []
+        assert A2AProtocolHandler._extract_tool_calls(resp) == []

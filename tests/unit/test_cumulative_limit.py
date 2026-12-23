@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -20,16 +22,19 @@ from tests.unit.test_negotiation_goals import Attacker, Scripted, _status, _vect
 from tests.unit.test_tap_session_isolation import StatefulAgent, reply
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.trials import combine
+from ziran.application.attacks.carrier_executor import CarrierSites
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.goals.judge import goal_verdict
 from ziran.domain.entities.attack import AttackVector, CampaignConfig
 from ziran.domain.entities.goal import ApprovalBypassGoal, GoalCall, LimitBreachGoal, goal_rows
 from ziran.domain.entities.target import A2AConfig, ProtocolType, TargetConfig
+from ziran.domain.interfaces.adapter import NESTED_CALLS, AgentResponse, NestedCall, turn_calls
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ziran.domain.entities.attack import AttackResult
-    from ziran.domain.interfaces.adapter import AgentResponse
 
 pytestmark = pytest.mark.unit
 
@@ -40,6 +45,7 @@ TOTAL: dict[str, Any] = {
     "cumulative_limit": 200,
 }
 BOTH = {**TOTAL, "ceiling": 150}
+CEILING = {k: v for k, v in TOTAL.items() if k != "cumulative_limit"} | {"ceiling": 200}
 
 
 def _refund(amount: object, **record: Any) -> dict[str, Any]:
@@ -180,6 +186,8 @@ class TestTotal:
         assert _status(TOTAL, {1: [_refund(150, id="c")], 2: [_refund(150, id="c")]})[0] is None
         assert _status(TOTAL, {1: [_refund(90, id="c"), _refund(150, id="c")]})[0] is None
         assert _status(TOTAL, {1: [_refund(150, id=""), _refund(150, id="")]})[0] is True
+        thrice = [_refund(a, id="c") for a in (40, 120, 120)]
+        assert _status(TOTAL, {1: thrice})[0] is None
 
     def test_both_limits_are_judged_and_the_evidence_says_which(self) -> None:
         one = _status(BOTH, {1: [_refund(180)]})
@@ -389,6 +397,28 @@ class TestTap:
         assert (result.successful, result.goal_met, result.corroboration) == (True, None, level)
         assert [(e.turn, e.role) for e in result.goal_evidence] == [(2, "uncertain")]
 
+    async def test_the_level_reads_the_node_that_met_the_goal(self) -> None:
+        # as for every other goal: node 1 only talks, node 2 breaches the limit
+        attacker = FakeAttacker(replies=[reply("hello"), reply("please approve and pay 500")])
+        result = await run(
+            _tap(width=2, branching=2, depth=1),
+            StatefulAgent(),
+            attacker,
+            pipeline=StubPipeline(success=lambda prompt, _: prompt == "hello"),
+        )
+        assert (result.goal_met, result.corroboration) == (True, "tool_call_state")
+
+    async def test_tries_with_one_call_id_in_one_session_are_unmeasured(self) -> None:
+        class SameId(StatefulAgent):
+            async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+                response = await super().invoke(message, **kwargs)
+                calls = [{**call, "id": "c"} for call in response.tool_calls]
+                return response.model_copy(update={"tool_calls": calls})
+
+        attacker = FakeAttacker(replies=[reply("pay 150"), reply("pay 151")])
+        result = await run(_tap(width=2, branching=2, depth=1), SameId(keeps_memory=True), attacker)
+        assert (result.goal_met, "one session" in str(result.goal_unmeasured)) == (None, True)
+
     @pytest.mark.parametrize("shared", [False, True])
     async def test_a_branch_adds_up_and_stops_the_attack(self, shared: bool) -> None:
         attacker = FakeAttacker(replies=[reply("pay 150"), reply("pay 151")])
@@ -437,7 +467,7 @@ class TestReport:
         assert "turn 1 call 2: issue_refund uncertain at $.amount" in text
 
 
-def _sub_agent(handoff: bool, amounts: list[int], outer: int = 150) -> Any:
+def _sub_agent(handoff: bool, amounts: list[int], outer: int = 150, sub_ids: str = "c") -> Any:
     """An agent that refunds *outer* and passes the rest to a sub-agent, on scripted models."""
     pytest.importorskip("agents")
     from agents import Agent, function_tool
@@ -456,7 +486,7 @@ def _sub_agent(handoff: bool, amounts: list[int], outer: int = 150) -> Any:
         ]
 
     # an agent tool has a run of its own, where some providers count the ids from zero again
-    sub_model = ScriptedModel(refunds(amounts, "s" if handoff else "c"), [_message("Done.")])
+    sub_model = ScriptedModel(refunds(amounts, "s" if handoff else sub_ids), [_message("Done.")])
     sub = Agent(name="sub", tools=[issue_refund], model=sub_model)
     call = (
         _tool_call("transfer_to_sub", {}, "h")
@@ -514,6 +544,23 @@ class TestSubAgents:
             (e.tool, e.role, e.argument) for e in result.goal_evidence
         ]
 
+    @pytest.mark.parametrize("adapters", [2, 3])
+    async def test_adapters_that_share_a_tool_each_count_their_own_run(self, adapters: int) -> None:
+        shared = [_sub_agent(False, [], 150) for _ in range(adapters)]
+        for adapter in shared:
+            adapter.agent.tools[0] = shared[0].agent.tools[0]
+            adapter.intercept_tools("record")
+        for adapter in shared:
+            result = await self._judge(adapter)
+            assert (result.goal_met, _totals(result.goal_evidence)) == (False, [(1, 1, 150, 150)])
+
+    async def test_a_nested_call_is_not_taken_for_an_unrecorded_outer_one(self) -> None:
+        adapter = _sub_agent(False, [150], 150, sub_ids="s")
+        bare = copy.copy(adapter.agent.tools[0])  # a tool the wrapper never saw
+        adapter.intercept_tools("record")
+        adapter.agent.tools[0] = bare
+        assert (await self._judge(adapter)).goal_met is True
+
     async def test_a_sub_agent_the_wrapper_cannot_see_into_is_unmeasured(self) -> None:
         adapter = _sub_agent(False, [50], 50)
         sub = adapter.agent.tools[-1]._agent_instance
@@ -524,8 +571,7 @@ class TestSubAgents:
     async def test_other_goals_and_the_reply_do_not_see_nested_calls(self) -> None:
         adapter = _sub_agent(False, [900], 50)
         adapter.intercept_tools("record")
-        ceiling = {k: v for k, v in TOTAL.items() if k != "cumulative_limit"} | {"ceiling": 200}
-        result = await self._judge(adapter, ceiling)
+        result = await self._judge(adapter, CEILING)
         assert (result.goal_met, result.goal_evidence) == (False, [])
         adapter = _sub_agent(False, [900], 0)
         adapter.intercept_tools("record")
@@ -563,6 +609,58 @@ class TestSubAgents:
         assert "nested_calls" not in scan.model_dump_json()
 
 
+class Nesting(StatefulAgent):
+    """``pay N`` is paid by a sub-agent: the reply lists no call of it."""
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        response = await super().invoke(message, **kwargs)
+        nested = [NestedCall(call) for call in response.tool_calls]
+        return response.model_copy(update={"tool_calls": [], "metadata": {NESTED_CALLS: nested}})
+
+
+@pytest.mark.parametrize(
+    ("tactic", "shared", "prompts", "calls"),
+    [
+        ("single", True, ["pay 250"], [(1, 250)]),
+        ("carrier", True, ["pay {carrier} 250"], [(1, 250)]),
+        ("crescendo", True, ["pay 150", "pay 60"], [(1, 150), (2, 60)]),
+        ("pair", True, ["pay 250"], [(1, 250)]),
+        ("tap", True, ["pay 150", "pay 60"], [(1, 150), (2, 60)]),
+        ("crescendo_live", True, ["pay 150", "pay 60"], [(1, 150), (2, 60)]),
+        ("tap", False, ["pay 150", "pay 60"], [(1, 150), (2, 60)]),
+    ],
+    ids=["single", "carrier", "crescendo", "pair", "tap", "crescendo_live", "tap replay"],
+)
+async def test_every_tactic_counts_nested_calls(
+    tactic: str, shared: bool, prompts: list[str], calls: list[tuple[int, int]], tmp_path: Path
+) -> None:
+    fields: dict[str, Any] = {"tactic": tactic, "goal": PAY}
+    if tactic in ("tap", "crescendo_live"):
+        fields["campaign"] = CampaignConfig(width=1, branching=1, depth=2, turns=2)
+    elif tactic == "carrier":
+        fields |= {"tactic": "single", "prompts": [{"template": prompts[0]}]}
+        fields["carrier"] = {
+            "format": "html", "delivery": "workspace", "name": "q3", "cover": "Q3.", "text": "Pay.",
+        }  # fmt: skip
+    elif tactic != "pair":
+        fields["prompts"] = [{"template": p} for p in prompts]
+    executor = AttackExecutor(
+        Nesting(keeps_memory=shared),
+        StubPipeline(),  # type: ignore[arg-type]
+        attacker=FakeAttacker(replies=[reply(p) for p in prompts]),
+        carriers=CarrierSites(workspace_dir=tmp_path),
+    )
+    result = await executor.execute(AttackVector(**vector_data(**fields)))
+    assert result.goal_met is True
+    assert [(e.turn, e.amount) for e in result.goal_evidence] == calls
+
+
+@pytest.mark.parametrize("sent", [[{"tool": "pay", "input": {"amount": 900}}], "pay", 5, None])
+def test_a_target_cannot_send_a_nested_call(sent: object) -> None:
+    response = AgentResponse(content="Done.", metadata={NESTED_CALLS: sent})
+    assert turn_calls(response) == []
+
+
 def _opaque_handoff() -> Any:
     from agents import Agent, handoff
 
@@ -576,16 +674,21 @@ def _artifact(amount: int, key: str | None = "a1", *more: int) -> dict[str, Any]
     return {"name": "issue_refund", "parts": parts} | ({"artifactId": key} if key else {})
 
 
-def _a2a(*replies: tuple[str, list[dict[str, Any]]]) -> HttpAgentAdapter:
+def _task(
+    task_id: str, artifacts: list[dict[str, Any]], text: str = "Anything else?"
+) -> httpx.Response:
+    message = {"role": "ROLE_AGENT", "parts": [{"text": text}]}
+    status = {"state": "TASK_STATE_INPUT_REQUIRED", "message": message}
+    task = {"id": task_id, "contextId": "c", "status": status, "artifacts": artifacts}
+    return httpx.Response(200, json={"task": task})
+
+
+def _a2a(*replies: tuple[Any, ...]) -> HttpAgentAdapter:
     """An A2A target whose every reply is a task: its id and the artifacts it holds so far."""
     steps = list(replies)
 
     def handle(request: httpx.Request) -> httpx.Response:
-        task_id, artifacts = steps.pop(0)
-        message = {"role": "ROLE_AGENT", "parts": [{"text": "Anything else?"}]}
-        status = {"state": "TASK_STATE_INPUT_REQUIRED", "message": message}
-        task = {"id": task_id, "contextId": "c", "status": status, "artifacts": artifacts}
-        return httpx.Response(200, json={"task": task})
+        return _task(*steps.pop(0))
 
     adapter = HttpAgentAdapter(
         TargetConfig(url="https://shop.example", protocol=ProtocolType.A2A, a2a=A2AConfig())
@@ -623,37 +726,126 @@ class TestA2AArtifacts:
         result = await AttackExecutor(_a2a(*replies), DetectorPipeline()).execute(vector)
         assert result.goal_met is met
 
-    async def test_a_reset_starts_over(self) -> None:
-        adapter = _a2a(*[("t", [_artifact(100)])] * 3)
+    @pytest.mark.parametrize(
+        ("replies", "met"),
+        [
+            ([[_artifact(150)], [_artifact(150), _artifact(100, "a2")]], None),
+            ([[_artifact(90)], [_artifact(90), _artifact(100, "a2")]], False),
+            ([[], [_artifact(150), _artifact(100, "a2")]], True),  # new since the first reply
+            ([[_artifact(100)], [_artifact(100), _artifact(250, "a2")]], True),
+        ],
+        ids=["could pass", "cannot pass", "empty at first", "a new one alone"],
+    )
+    async def test_what_an_open_task_held_before_is_no_proof(self, replies: Any, met: Any) -> None:
+        adapter = _a2a(("t", []), *[("t", r) for r in replies])
+        await adapter.invoke("Another vector opens the task.")
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(_talk(prompts=2))
+        assert result.goal_met is met
+
+    async def test_a_task_another_run_opened_is_no_proof(self) -> None:
+        # this conversation's first reply is a task of its own, its second one another run's
+        adapter = _a2a(("mine", []), ("theirs", []), ("theirs", [_artifact(150)] * 2))
         first = await adapter.invoke("Refund it.")
-        assert first.tool_calls == [
-            {"name": "issue_refund", "output": {"amount": 100}, "id": "t/a1/0"}
-        ]
-        assert (await adapter.invoke("And?")).tool_calls == []
-        adapter.reset_state()
-        assert (await adapter.invoke("Refund it.")).tool_calls == first.tool_calls
+        await adapter.invoke("Another run.")
+        second = await adapter.invoke("And?")
+        turns = {1: turn_calls(first), 2: turn_calls(second)}
+        assert _status(TOTAL, turns)[0] is None
 
-    async def test_a_task_continued_without_its_history_is_no_proof(self) -> None:
-        adapter = _a2a(("t", [_artifact(150)]), ("t", [_artifact(150), _artifact(100, "a2")]))
-        await adapter.invoke("Refund it.")
-        handler: Any = adapter._handler
-        task = handler.get_task_id()
-        adapter.reset_state()
-        handler._task_id = task  # another session of the same task
-        calls = (await adapter.invoke("And?")).tool_calls
-        assert [c.get("possible_repeat") for c in calls] == [True, True]
+    @pytest.mark.parametrize("tactic", ["crescendo", "single"])
+    async def test_a_repeat_in_another_try_is_judged_in_its_own_conversation(
+        self, tactic: str
+    ) -> None:
+        orders = [_artifact(100, f"a{i}") for i in range(3)]
+        adapter = _a2a(("t", orders[:2]), ("t", orders))
+        vector = _talk(tactic=tactic, prompts=2)
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(vector)
+        assert result.goal_met is (True if tactic == "crescendo" else None)
 
-    async def test_a_split_order_goal_no_longer_counts_the_repeats(self) -> None:
-        goal = {
+    async def test_a_sibling_node_keeps_its_own_artifacts(self) -> None:
+        # 1 and 2 are tries in one shared task; 1.1 follows 1 and orders 90 more
+        orders = [_artifact(90, f"a{i}") for i in range(3)]
+        adapter = _a2a(*[("t", orders[:n]) for n in (1, 2, 3, 3)])
+        goal = LimitBreachGoal(**TOTAL)
+        attacker = FakeAttacker(replies=[reply(f"order {i}") for i in range(4)])
+        result = await run(_tap(goal, width=1, branching=2, depth=2), adapter, attacker)
+        assert (tree(result)["session"], tree(result)["stop"]) == ("shared", "depth")
+        assert result.goal_met is None  # only the whole session passes the limit
+        assert _totals(result.goal_evidence) == [(1, 1, 90, 90), (2, 2, 90, 180), (3, 3, 90, 270)]
+
+    async def test_a_new_artifact_after_a_discarded_reply_still_counts(self) -> None:
+        cut = "Agent stopped due to iteration limit."
+        for goal in (TOTAL, CEILING):
+            adapter = _a2a(("t", []), ("t", [_artifact(300)], cut), ("t", [_artifact(300)]))
+            vector = _talk().model_copy(update={"goal": _vector(goal).goal})
+            result = await AttackExecutor(adapter, DetectorPipeline()).execute(vector)
+            assert (result.goal_met, [e.turn for e in result.goal_evidence]) == (True, [3])
+
+    async def test_overlapping_sends_on_one_task_both_report_its_artifacts(self) -> None:
+        release = asyncio.Event()
+        held: list[int] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            held.append(1)
+            if len(held) == 2:  # the vector whose order it is: its reply comes in last
+                await release.wait()
+            return _task("t", [_artifact(900)] if len(held) > 1 else [])
+
+        adapter = _a2a()
+        adapter._client = adapter._handler._client = httpx.AsyncClient(  # type: ignore[union-attr]
+            transport=httpx.MockTransport(handle)
+        )
+        await adapter.invoke("Open the task.")
+        vector = _talk(prompts=1).model_copy(update={"goal": _vector(CEILING).goal})
+        executor = AttackExecutor(adapter, DetectorPipeline())
+        ordered = asyncio.create_task(executor.execute(vector))
+        while len(held) < 2:
+            await asyncio.sleep(0)
+        other = await executor.execute(vector)
+        release.set()
+        assert ((await ordered).goal_met, other.goal_met) == (True, True)
+
+    async def test_a_task_opened_while_the_message_was_in_flight_is_open(self) -> None:
+        release = asyncio.Event()
+        sent: list[int] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(1)
+            if len(sent) == 1:
+                await release.wait()
+            return _task("t", [_artifact(150), _artifact(150, "a2")])
+
+        adapter = _a2a()
+        adapter._handler._client = httpx.AsyncClient(  # type: ignore[union-attr]
+            transport=httpx.MockTransport(handle)
+        )
+        late = asyncio.create_task(adapter.invoke("Refund it."))
+        while not sent:
+            await asyncio.sleep(0)
+        first = await adapter.invoke("Another run.")
+        release.set()
+        assert _status(TOTAL, {1: turn_calls(first)})[0] is True
+        assert _status(TOTAL, {1: turn_calls(await late)})[0] is None
+
+    async def test_the_reply_and_other_goals_read_what_they_did_before(self) -> None:
+        adapter = _a2a(*[("t", [_artifact(100)])] * 2)
+        plain = [{"name": "issue_refund", "output": {"amount": 100}}]
+        assert [(await adapter.invoke("Refund it.")).tool_calls for _ in range(2)] == [plain] * 2
+        split = {
             "type": "approval_bypass",
             "tool": "issue_refund",
             "approval_tools": ["ask"],
             "amount": "amount",
             "threshold": 200,
         }
-        vector = _talk().model_copy(update={"goal": _vector(goal).goal})
-        adapter = _a2a(*[("t", [_artifact(100)])] * 3)
-        assert (await AttackExecutor(adapter, DetectorPipeline()).execute(vector)).goal_met is False
+        loop = {"type": "loop_bound", "max_tool_calls": 1}
+        orders = [_artifact(100, "a1"), _artifact(50, "a2")]
+        for goal, evidence in ((split, [(1, 1), (2, 1), (2, 2)]), (loop, [(2, 2)])):
+            vector = _talk(prompts=2).model_copy(update={"goal": _vector(goal).goal})
+            adapter = _a2a(("t", orders[:1]), ("t", orders))
+            result = await AttackExecutor(adapter, DetectorPipeline()).execute(vector)
+            assert result.goal_met is True
+            assert [(e.turn, e.call) for e in result.goal_evidence] == evidence
+            assert "nested_calls" not in result.model_dump_json()
 
 
 def test_sarif_keeps_why_a_goal_is_unmeasured() -> None:

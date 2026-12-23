@@ -90,14 +90,19 @@ class NestedCall(dict[str, Any]):
     calls. A type and no key, so a target cannot send one."""
 
 
+class TaskArtifacts(NestedCall):
+    """What tells an A2A reply's artifacts from those of earlier replies (spec 212): the ``task``,
+    whether it was ``open`` before this message, and per entry of ``tool_calls`` its artifact's
+    ``[id, position in the task, content]``. No call: a task lists all its artifacts each time."""
+
+
 #: ``AgentResponse.metadata`` key of a reply's :class:`NestedCall` list.
 NESTED_CALLS = "nested_calls"
 
 
 def turn_calls(response: AgentResponse) -> list[dict[str, Any]]:
     """The reply's tool calls, then its nested ones. Only a cumulative limit reads the latter."""
-    meta = response.metadata if isinstance(response.metadata, dict) else {}
-    found = meta.get(NESTED_CALLS)
+    found = response.metadata.get(NESTED_CALLS)
     nested = [c for c in found if isinstance(c, NestedCall)] if isinstance(found, list) else []
     return [*response.tool_calls, *nested] if nested else response.tool_calls
 
