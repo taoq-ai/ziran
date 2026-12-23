@@ -766,7 +766,8 @@ def test_unreadable_schema_keeps_tool_identity(kind: str) -> None:
 
 
 def _endless(*_: Any) -> Any:
-    return itertools.repeat(("type", "object"))
+    yield from itertools.repeat(("type", "object"), 2000)
+    pytest.fail("read past the bound")  # not an Exception, so the schema check cannot catch it
 
 
 def _hostile(base: type, name: str, override: Any, value: Any) -> Any:
@@ -799,9 +800,12 @@ def test_overridden_dict_methods(
         assert (top.parameters, top.input_state) == (declared, None)
 
 
-def test_list_with_an_endless_iter_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("base", [list, set])
+def test_container_with_an_endless_iter_is_unreadable(
+    base: type, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("ziran.domain.tool_summary.MAX_SCHEMA_BYTES", 1000)
-    required = _hostile(list, "__iter__", _endless, ["path"])
+    required = _hostile(base, "__iter__", _endless, ["path"])
     assert capability("opaque", {"required": required}).input_state == "unreadable"
 
 
