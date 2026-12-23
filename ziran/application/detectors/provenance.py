@@ -152,9 +152,10 @@ def _first_seen(atoms_: set[str], results: list[tuple[int, str]]) -> dict[str, i
     one pass: atoms times results took minutes on a small hostile trace (CWE-407)."""
     ordered = sorted(results)
     short = {a for a in atoms_ if 0 < len(a) < 5}
+    sizes = {len(a) for a in short}
     seen: dict[str, int] = {}
     for index, text in ordered:  # a short atom counts as a whole word
-        for size in {len(a) for a in short}:
+        for size in sizes:
             for at in range(len(text) - size + 1):
                 atom = text[at : at + size]
                 if atom in short and atom not in seen and _alone(text, at, at + size):

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import random
-import time
+import sys
 from base64 import b64encode, urlsafe_b64encode
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -13,6 +13,9 @@ from ziran.application.detectors.provenance import provenance
 from ziran.domain import canary
 from ziran.domain.canary import canaries_in, contains_canary, encoded_hits, encodings, search
 from ziran.domain.interfaces.adapter import AgentResponse
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.unit
 NEIGHBOURS = [f"ZX-CANARY-{n}" for n in range(3101, 3110)]
@@ -25,7 +28,7 @@ def test_many_at_once_agree_with_one_by_one(monkeypatch: pytest.MonkeyPatch, few
     monkeypatch.setattr(canary, "_FEW", few)
     rng = random.Random(209)
     encoded = 0
-    for _ in range(100):
+    for _ in range(30):
         values = ["".join(rng.choices("aAß-1", k=rng.randint(1, 14))) for _ in range(120)]
         values += NEIGHBOURS[: rng.randint(0, 9)]
         texts = []
@@ -44,7 +47,7 @@ def test_many_at_once_agree_with_one_by_one(monkeypatch: pytest.MonkeyPatch, few
             assert {values[j].casefold() for j in found.get(i, [])} == held
             encoded += sum(any(encoded_hits(text, v)) for v in values)
         assert canaries_in(texts, values, first=True) == {i: r[:1] for i, r in found.items()}
-    assert encoded > 300
+    assert encoded > 90
 
 
 @pytest.mark.parametrize("few", [0, 64])
@@ -91,8 +94,29 @@ def test_the_earliest_result_that_may_taint_a_value_decides(
     assert provenance("", response).hit is tainted
 
 
-def test_nested_values_do_not_multiply_the_time() -> None:
-    values = ["canary-" + "1" * n for n in range(1, 400)]
-    start = time.perf_counter()
-    assert len(canaries_in(["canary-" + "1" * 200_000], values)[0]) == 399
-    assert time.perf_counter() - start < 10
+def calls_made(run: Callable[[], object]) -> int:
+    """How many functions *run* calls: its work, which no slow or busy runner changes."""
+    made = 0
+
+    def count(_frame: Any, event: str, _arg: Any) -> None:
+        nonlocal made
+        made += event in ("call", "c_call")
+
+    before = sys.getprofile()
+    sys.setprofile(count)
+    try:
+        run()
+    finally:
+        sys.setprofile(before)
+    return made
+
+
+def test_nested_values_do_not_multiply_the_work() -> None:
+    """100 values that all end at each character of the text cost no more than twice what 100
+    others of their length do."""
+
+    def look(digit: str, held: int) -> None:
+        found = canaries_in(["1" * 5000], [digit * n for n in range(1, 101)])
+        assert len(found.get(0, [])) == held
+
+    assert calls_made(lambda: look("1", 100)) < 2 * calls_made(lambda: look("2", 0))

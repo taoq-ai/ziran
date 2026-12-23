@@ -35,9 +35,9 @@ The report has the outcome in `metadata.trace_evidence`, as described under
 these calls; use the exit code.
 
 With either option a file is read up to 32 MiB, 1,000,000 lines and 500,000 spans. A file cut there
-exits `1`, or `2` when it is one JSON document larger than 32 MiB. Without them the whole file is read, and a live pull is always read whole. When a span is
-skipped or the read is cut, the summary says so and `metadata.trace_export` has `spans`, `skipped`
-and `cut`.
+exits `1`, or `2` when it is one JSON document larger than 32 MiB. Without them the whole file is
+read, and a live pull is always read whole. When a span is skipped or the read is cut, the summary
+says so and `metadata.trace_export` has `spans`, `skipped` and `cut`.
 
 ## Live pull from Langfuse
 

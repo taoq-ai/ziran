@@ -96,7 +96,8 @@ not available or not complete, findings stay, and `ziran ci` does not pass the s
   that runs behind loses calls tied by canary only, and the result counts them. Overturned by a
   report of skewed targets; a tolerance would then be needed.
 - Assumed: a trace over 32 MiB is rare for one scan. A hostile file takes up to 40 times its size in
-  memory (1.24 GB). Overturned by an honest export that reads `partial`; a streaming parser would then be due.
+  memory (1.24 GB). Overturned by an honest export that reads `partial`; a streaming parser would
+  then be due.
 - Assumed: two spans with one id and different content are two calls. Overturned if an exporter
   sends a span again with its content completed.
 - Assumed: a vector whose whole attack timed out has no result row, so it cannot be credited.

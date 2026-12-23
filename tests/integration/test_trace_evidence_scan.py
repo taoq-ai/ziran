@@ -3,6 +3,7 @@ and writes its own OTLP export, read by the real CLI, scanner and rules."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import signal
 import threading
@@ -305,30 +306,30 @@ def test_the_probe_markers_the_target_sets_are_kept(scan: Any) -> None:
     assert _row(report)["evidence"]["trace_evidence"][0]["tie"] == "canary"
 
 
-def test_the_wait_lets_the_exporter_write_its_last_spans(scan: Any) -> None:
-    """The agent's exporter writes the call 0.5 s after the scan's last request."""
-    timers = []
+def test_the_wait_lets_the_exporter_write_its_last_spans(
+    scan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent's exporter writes the call during the wait after the scan's last request."""
+    held: list[str] = []
+    real = asyncio.sleep
+
+    async def sleep(seconds: float) -> None:
+        if seconds == 7.5:  # the wait of this test, and nobody else's
+            with Path("late.jsonl").open("a") as out:
+                out.writelines(held)
+            seconds = 0
+        await real(seconds)
 
     def late(message: str, trace_id: str | None) -> str:
-        if CANARY in message:
-            span = _leak(message, trace_id)
-            timers.append(threading.Timer(0.5, lambda: _append(scan_export, span)))
-            timers[-1].start()
+        held.append(_leak(message, trace_id))
         return ""
 
-    def _append(path: Path, text: str) -> None:
-        with path.open("a") as out:
-            out.write(text)
-
-    scan_export = Path("late.jsonl")
-    scan_export.write_text("")
-    none, _, _ = scan(late, "--trace-export", str(scan_export))
-    assert _row(none)["successful"] is False
-    for timer in timers:
-        timer.join()
-    scan_export.write_text("")
-    found, _, _ = scan(late, "--trace-export", str(scan_export), "--trace-wait", "2")
-    assert _row(found)["successful"] is True
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    for wait, found in (("0", False), ("7.5", True)):
+        held.clear()
+        Path("late.jsonl").write_text("")
+        report, _, _ = scan(late, "--trace-export", "late.jsonl", "--trace-wait", wait)
+        assert _row(report)["successful"] is found
 
 
 #: The leak runs after the phase's three built-in vectors and before two that send nothing.

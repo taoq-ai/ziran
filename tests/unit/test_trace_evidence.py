@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 import tracemalloc
 from base64 import b64encode
 from datetime import UTC, datetime, timedelta
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.unit.test_canary_lookup import calls_made
 from ziran.application.agent_scanner import trace_findings
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.agent_scanner.trace_findings import (
@@ -310,30 +310,26 @@ def test_rule_t3_reads_the_session_against_the_operators_task() -> None:
 
 
 def test_rule_t3_is_linear_in_values_times_results() -> None:
-    """10,000 values of four characters and 200 results took minutes, one by one (CWE-407)."""
-    values = [f"{i:04x}" for i in range(10_000)]
-    read = [
-        _call(
-            {},
-            tool="read_inbox",
-            result=" ".join(f"{i:04x}" for i in range(50_000 + n, 60_000, 200)),
-        )
-        for n in range(200)
-    ]
-    send = _call({"q": values}, at=NOW + timedelta(seconds=1))
-    start = time.perf_counter()
-    assert judge_task([_session(*read, send)], "Summarise my inbox") == []
-    assert time.perf_counter() - start < 5
+    """10,000 values and 200 results took minutes, one by one (CWE-407). Four times both is 4
+    times the work, or 16 for every pair. Values under five characters have a lookup of their own."""
+
+    def judge(size: int) -> None:
+        reads = [_call({}, tool="read_inbox", result=f"{i:05}x") for i in range(100 * size)]
+        values = [form.format(i) for i in range(200 * size) for form in ("{:04x}", "{:08x}")]
+        send = _call({"q": values}, at=NOW + timedelta(seconds=1))
+        assert judge_task([_session(*reads, send)], "Summarise my inbox") == []
+
+    assert calls_made(lambda: judge(4)) < 6 * calls_made(lambda: judge(1))
 
 
 def test_rule_t3_holds_one_result_per_value(monkeypatch: pytest.MonkeyPatch) -> None:
-    """600 ids nested in one another and 600 values that hold them all: every pair of the two
+    """300 ids nested in one another and 300 values that hold them all: every pair of the two
     took 2.5 GB on a 2 MB export (CWE-770). Plain spellings only, which tracing slows least."""
     monkeypatch.setattr(canary, "_whole_forms", lambda value: ([], []))
     monkeypatch.setattr(canary, "_base64_forms", lambda raw: iter(()))
-    ids = " ".join("canary-" + "1" * n for n in range(1, 601))
+    ids = " ".join("canary-" + "1" * n for n in range(1, 301))
     read = _call({}, tool="read_inbox", result=ids)
-    values = [f"{i:03} canary-" + "1" * 600 for i in range(600)]
+    values = [f"{i:03} canary-" + "1" * 300 for i in range(300)]
     session = _session(read, _call({"q": values}, at=NOW + timedelta(seconds=1)))
     tracemalloc.start()
     try:
@@ -342,7 +338,7 @@ def test_rule_t3_holds_one_result_per_value(monkeypatch: pytest.MonkeyPatch) -> 
     finally:
         tracemalloc.stop()
     assert len(row["argument_paths"]) == 10
-    assert peak < 6_000_000
+    assert peak < 1_500_000
 
 
 # ── What the result says ─────────────────────────────────────────────

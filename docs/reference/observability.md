@@ -162,8 +162,9 @@ finding. ZIRAN reads the turn from the parent span id it sent with each request,
 Anyone who can write to the collector can add calls to the file, and so add findings. They can also
 hide some:
 
-- Spans that give a call another parent can turn a finding on a plain value into a `turn_unknown`
-  count. A canary is still found.
+- Spans that give a call another parent can move it to another turn. A plain value then gives a
+  `turn_unknown` count and no finding. A value that a setup turn also holds gives neither, because on
+  that turn it is the user's own. A canary that no setup turn holds is still found.
 - Enough data ahead of a call pushes it past the size bounds below. The result then reads `partial`
   or `unavailable`, and `ziran ci` fails.
 - A call that the target leaves out of its export cannot be told from one it did not make.
@@ -174,9 +175,9 @@ A credited call that carries an attack value makes the attack successful. The ma
 its evidence, and the corroboration level is the one ZIRAN gives a call it saw. A call with no
 attack value adds nothing, and an export never removes a finding.
 
-Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can only meet canary
-egress and output sink goals. A breached limit or a bypassed approval that only the export shows
-still reads as not met.
+Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can
+only meet canary egress and output sink goals. A breached limit or a bypassed approval that only the
+export shows still reads as not met.
 
 `metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
 argument paths, never a value.
