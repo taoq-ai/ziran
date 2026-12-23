@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, check_resume
 from ziran.application.extensions import restore_extensions, stored_extensions
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -121,6 +122,11 @@ class CampaignCheckpoint(BaseModel):
         default=None,
         description="The chain plan the run made (spec 163); None in an older checkpoint",
     )
+    scheduler: SchedulerRecord | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The chain scheduler's settings (spec 185); absent under the legacy policy",
+    )
     extensions: list[dict[str, Any]] = Field(
         default_factory=list,
         description="What each selected extension supplied and failed at so far (spec 205)",
@@ -202,6 +208,7 @@ class CheckpointManager:
         usage: list[UsageEntry] | None = None,
         chain_targets: list[ChainTarget] | None = None,
         extensions: list[dict[str, Any]] | None = None,
+        scheduler: SchedulerRecord | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -224,6 +231,7 @@ class CheckpointManager:
             usage=usage or [],
             chain_targets=chain_targets,
             extensions=extensions or [],
+            scheduler=scheduler,
         )
 
 
@@ -251,8 +259,10 @@ class IncrementalCheckpointer:
         budget: CampaignBudget | None = None,
         chain_targets: list[ChainTarget] | None = None,
         config: Mapping[str, Any] | None = None,
+        scheduler: SchedulerRecord | None = None,
     ) -> None:
         self._manager = manager
+        self._scheduler = scheduler
         self._config = config or {}
         self._chain_targets = chain_targets
         self._budget = budget
@@ -292,6 +302,7 @@ class IncrementalCheckpointer:
                 usage=self._budget.ledger.entries() if self._budget is not None else None,
                 chain_targets=self._chain_targets,
                 extensions=stored_extensions(self._config),
+                scheduler=self._scheduler,
             )
         )
 
@@ -307,6 +318,7 @@ class ResumeState:
     attack_results: list[AttackResult]
     remaining_phases: list[ScanPhase]
     chain_targets: list[ChainTarget] | None = None  # None: an older checkpoint (spec 163)
+    scheduler: SchedulerRecord | None = None
 
 
 def load_resume_state(
@@ -321,8 +333,13 @@ def load_resume_state(
     phase (if any) stays in the list and re-enters, skipping tested vectors.
     When *ledger* is given, the checkpoint's usage snapshot is restored into it, and into the
     scanner's *config* what its extensions did before the interruption (spec 205).
+
+    Raises:
+        ValueError: *config* asks for another chain scheduler than the checkpoint's (spec 185).
     """
     ckpt = manager.load()
+    if config is not None:
+        check_resume(config, ckpt.scheduler)
     if ledger is not None:
         ledger.restore(ckpt.usage)
     if config is not None:
@@ -348,4 +365,5 @@ def load_resume_state(
         attack_results=[AttackResult.model_validate(a) for a in ckpt.attack_results],
         remaining_phases=remaining,
         chain_targets=ckpt.chain_targets,
+        scheduler=ckpt.scheduler,
     )

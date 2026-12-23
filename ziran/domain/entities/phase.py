@@ -114,6 +114,20 @@ class ChainRank(BaseModel):
     prior_version: str | None = None
     agent: str | None = None
     estimate_kind: Literal["beta_1_1", "ranking_score"] = "beta_1_1"
+    score: float | None = Field(
+        default=None,
+        ge=0.0,
+        exclude_if=lambda x: x is None,
+        description="What mean and thompson rank by (spec 185): the posterior mean, or the draw, "
+        "times impact; None under the legacy policy",
+    )
+    draw: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        exclude_if=lambda x: x is None,
+        description="The product of the chain's draws under thompson",
+    )
 
 
 class PhaseResult(BaseModel):

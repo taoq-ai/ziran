@@ -1,0 +1,132 @@
+"""The campaign scheduler's settings and the record a resume needs (spec 185).
+
+The scanner's config asks for a policy with ``chain_scheduler`` (``legacy``, the default, ``mean``
+or ``thompson``) and may fix ``scheduler_seed``. What a ranking depends on beside the results is
+decided once, before the first attempt, and kept in the checkpoint: the planner recomputes every
+count from the attempt records, so nothing else has to be stored.
+"""
+
+from __future__ import annotations
+
+import platform
+import secrets
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, Field, NonNegativeInt
+
+from ziran.domain.entities.capability import chain_key
+from ziran.infrastructure.logging.logger import get_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from ziran.application.agent_scanner.chain_targeting import ChainSteering
+    from ziran.application.agent_scanner.scanner import AgentScanner
+
+logger = get_logger(__name__)
+
+Policy = Literal["legacy", "mean", "thompson"]
+POLICY_VERSION = 1  # part of every draw's key: raise it when a policy ranks differently
+
+
+class SchedulerRecord(BaseModel):
+    """What a ranking under ``mean`` or ``thompson`` depends on, beside the results."""
+
+    policy: Literal["mean", "thompson"]
+    policy_version: int = POLICY_VERSION
+    seed: int
+    model_shape: Literal["nested", "end_to_end"] = Field(
+        default="end_to_end",
+        description="One shape for every ranked chain: a posterior per stage, or one per attempt",
+    )
+    basis: dict[str, Literal["oracle", "judge"]] = Field(
+        default_factory=dict,
+        description="Chain key -> what decides an attempt, fixed before the chain's first one",
+    )
+    prior_sha256: str | None = None
+    python: str = Field(default_factory=platform.python_version)
+    phase_occurrence: NonNegativeInt = Field(
+        default=0, description="Phases ended so far, so a phase that runs twice draws twice"
+    )
+
+
+def observed_tools(scanner: AgentScanner) -> frozenset[str]:
+    """The tools ziran's wrapper covers; none under ``legacy``, which ranks without stages."""
+    config = getattr(scanner, "config", None) or {}
+    if config.get("chain_scheduler", "legacy") == "legacy":
+        return frozenset()
+    return frozenset(scanner.adapter.intercepted_tools)
+
+
+def schedule(
+    steering: ChainSteering, scanner: AgentScanner, stored: SchedulerRecord | None
+) -> SchedulerRecord | None:
+    """The scan's record, or None under ``legacy``; a resume goes on from the *stored* one."""
+    config = getattr(scanner, "config", None) or {}
+    if config.get("chain_scheduler", "legacy") == "legacy":
+        return None
+    aimed = {
+        (tuple(t.tools), t.vulnerability_type, t.agent) for t in steering.targets if t.vector_ids
+    }
+    chains = [
+        c
+        for c in steering.chains
+        if (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")) in aimed
+    ]
+    wrapped = observed_tools(scanner)
+    # a receiver or a declared state check can decide the send of any chain
+    anywhere = config.get("state_checks") or (config.get("extensions") or {}).get("receiver")
+    basis = {
+        chain_key(c): "oracle" if anywhere or c.tools[-1] in wrapped else "judge" for c in chains
+    }
+    artifact = steering.priors.artifact
+    nested = [
+        set(c.tools) <= wrapped if artifact is None else steering.priors.of(c).shape == "nested"
+        for c in chains
+    ]
+    seed = config.get("scheduler_seed")
+    if stored is not None:
+        seed = stored.seed
+    elif seed is None:
+        seed = secrets.randbits(32)
+    record = SchedulerRecord(
+        policy=config["chain_scheduler"],
+        seed=seed,
+        model_shape="nested" if all(nested) else "end_to_end",
+        basis={**basis, **(stored.basis if stored is not None else {})},  # type: ignore[dict-item]
+        prior_sha256=None if artifact is None else artifact.sha256,
+        phase_occurrence=0 if stored is None else stored.phase_occurrence,
+    )
+    logger.info("chain_scheduler", **record.model_dump(exclude={"basis"}))
+    return record
+
+
+def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> None:
+    """Refuse a resume that would rank otherwise than the interrupted run did.
+
+    Raises:
+        ValueError: the policy, its version, the seed or the prior differs, by name.
+    """
+    artifact = config.get("exploit_prior")
+    now = {"policy": config.get("chain_scheduler", "legacy")}
+    was: dict[str, Any] = {"policy": "legacy"}
+    if stored is not None:
+        was = {
+            "policy": stored.policy,
+            "policy version": stored.policy_version,
+            "seed": stored.seed,
+            "prior": stored.prior_sha256,
+        }
+        now |= {
+            "policy version": POLICY_VERSION,
+            "seed": stored.seed if (s := config.get("scheduler_seed")) is None else s,
+            "prior": None if artifact is None else artifact.sha256,
+        }
+        if stored.python != platform.python_version():
+            logger.warning("chain_scheduler_python_changed", stored=stored.python)  # may draw anew
+    for name, value in was.items():
+        if now[name] != value:
+            raise ValueError(
+                f"The checkpoint has a different chain scheduler {name}: {value}, now {now[name]}. "
+                "Resume with the settings the scan started with, or start a new scan."
+            )

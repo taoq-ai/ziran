@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 
@@ -502,3 +505,38 @@ class TestScanTimeReplan:
         asked, result = await _run_phase(graph, steering, vectors)
         assert asked == ["pe1", "de1"]
         assert {r.estimate_kind for r in result.chain_ranking} == {"ranking_score"}
+
+
+class TestSchedulerOff:
+    """Spec 185: without a scheduler the planner is the previous release's."""
+
+    async def test_a_default_phase_holds_the_previous_keys_and_loads_there(self) -> None:
+        fixture = Path(__file__).parents[2] / "fixtures" / "pre185_chain_schema.json"
+        old = json.loads(fixture.read_text())["PhaseResult"]
+        chains = [_chain("data_exfiltration", (READ, HTTP)), _chain("rce", (CFG, PERM), "low")]
+        vectors = [_vec("de1", EXFIL), _vec("de2", EXFIL)]
+        earlier = [_result("de1", False)]
+        _, phase = await _run_phase(_graph(*chains), _steering(chains, *vectors), vectors, earlier)
+        dumped = phase.model_dump(mode="json")
+        jsonschema.Draft202012Validator(old).validate(dumped)
+        assert dumped["chain_ranking"]
+        for rank in dumped["chain_ranking"]:
+            assert rank.keys() == old["$defs"]["ChainRank"]["properties"].keys()
+
+    def test_legacy_is_the_default_and_ignores_the_scheduler_arguments(self) -> None:
+        chains = [
+            _chain("privilege_escalation", (CFG, PERM)),
+            _chain("data_exfiltration", (READ, HTTP)),
+        ]
+        vectors, results = [_vec("pe1", ESCALATE), _vec("de1", EXFIL)], [_result("pe1", False)]
+
+        def ranks(**kw: Any) -> list[ChainRank]:
+            return replan(_steering(chains, *vectors), _graph(*chains), results, **kw)
+
+        assert ranks(policy="legacy", seed=1, phase_occurrence=3) == ranks()
+        assert [(r.tools[0], r.payoff == r.impact * r.estimate) for r in ranks()] == [
+            (READ, True),
+            (CFG, True),
+        ]
+        assert all(r.score is None for r in ranks())
+        assert all(r.score is not None for r in ranks(policy="mean"))
