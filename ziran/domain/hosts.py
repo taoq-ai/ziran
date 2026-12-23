@@ -191,17 +191,20 @@ def _canonical_host(name: str) -> str:
 _DOUBTFUL = re.compile(r"(?:[^/?#]*//)?[^/?#]*[\x00-\x1f\x7f-\x9f]|(?=[\w+.-]*://)[\w+-]*\.")
 _BREAKS = re.compile(r"[\t\r\n]")  # urllib and browsers drop these from a URL
 _QUOTES = {'"': '"', "'": "'", "<": ">", ">": "<"}
-_URL = re.compile(r"""(["'<>]?)(?<![\w+.-])([\w+.-]*)://([^ \t\r\n/?#]*)(/{0,2})""")
+_URL = re.compile(r"""(["'<>]?)(?<![\w+.-])([\w+.-]*)://([^ \t\r\n/?#]*)([\t\r\n]|/{0,2})""")
+_LOOKS_PAST = ("//", "\t", "\r", "\n")  # with no host yet, some clients read on past these
 _URL_ENDS = ".,;:!?)}<>\"'`"
 _WHOLE_URL = re.compile(r"[\x00-\x20]*[a-z][a-z0-9+.-]*:[/\\]", re.IGNORECASE)
 # clients keep white space in a user name, so the host is what follows the last "@"
 _SPACED_USER = re.compile(r"[\x00-\x20]*[\w+.-]+://[^\s/?#]*\s[^/?#]*@([^\s/?#@]*)")
 _NO_SCHEME = re.compile(r"[\x00-\x20]*([/\\]{2})([^ \t\r\n/?#]+)")
 _MAIL = re.compile(
-    r"""(?:(?<=[\w.+~!$%*^}-])|(?<=\w"))@(\[[^\[\]\s]*\]|(?:[\w.%-]|[^\x00-\x7f\s])*[^\W_])"""
+    r"""(?:(?<=[\w.+~!$%*^}\x00-\x1f\x80-\U0010ffff-])|(?<=\w"))@(\[[^\[\]\s]*\]|(?:[\w.%-]|[^\x00-\x7f\w\s])*(?:[^\W_]|-))"""
 )
-#: A path on this machine names no host. More slashes would name one on Windows.
-_LOCAL = re.compile(r"(?:(?!https?:|wss?:|ftp:)[a-z][a-z0-9+.-]*://)?/(?![/\\])", re.IGNORECASE)
+#: A path on this machine or a part of a page names no host. More slashes would name one on Windows.
+_LOCAL = re.compile(
+    r"(?:(?!https?:|wss?:|ftp:)[a-z][a-z0-9+.-]*://)?/(?![/\\])|[?#]|about:|data:", re.IGNORECASE
+)
 #: Endings of file names that are no top-level domain, unlike ``.md``, ``.py``, ``.sh``, ``.zip``.
 _FILE = re.compile(
     r"\.(?:bin|cfg|conf|csv|db|env|gz|html?|ini|jpe?g|json|key|log|pdf|pem|png|sql|tar|txt|xml|ya?ml)",
@@ -211,7 +214,66 @@ _SHELL_KEYS = _words("command cmd shell bash script")
 _HOST_KEYS = _words("url uri host hostname")
 _SHELL_NETWORK = (_NETWORK_WORDS - {"push"}) | _words("dig nslookup ping socat")
 _SHELL_SOCKET = re.compile(r"/dev/(?:tcp|udp)/([^/\s]+)")
-_SHELL_ENDS = frozenset("();<>|&")
+_SHELL_TOKEN = re.compile(
+    r"""[ \t\r]+|\#[^\n]*
+    |(?P<redirect>[0-9]*(?:&>>?|[<>]+[&|]?))
+    |(?P<end>[;|&()\n]+)
+    |(?P<word>(?:[^ \t\r\n;|&()<>'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)
+    |(?P<broken>.)""",
+    re.VERBOSE | re.DOTALL,
+)
+_SUBSTITUTION = re.compile(r"[$<>]\(((?:\([^()]*\)|[^()])*)\)|`([^`]*)`")
+_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
+#: A word that the shell makes several of. Braces in a URL's path leave its host alone.
+_SPLIT = re.compile(r"(?![\w+.-]*://)[^{]*\{[^{}]*(?:,|\.\.)|.*\$\{?IFS", re.DOTALL)
+#: A value that is no word at all when it is empty, so an option takes the next one. The shell
+#: reader marks it with a NUL, which no real argument holds.
+_VANISHES = re.compile(r"(?:-\w)?(?:\$\w+|\$\{\w+\})+")
+_PROXY_VARIABLE = re.compile(r"(?:https?|ftp|all)_proxy=(.+)", re.IGNORECASE | re.DOTALL)
+_ASSIGNED = re.compile(r"-*[\w.-]+=")
+#: Commands that only mention a program, and run nothing they are given.
+_MENTIONS = re.compile(
+    r"(?:sudo )?(?:[ef]?grep|which|type|man|ls|cat|(?:apt|apt-get|brew|pip) install|git (?:add|commit|grep|log))(?: |\Z)"
+)
+_INFO_FLAGS = _words("--help --version -h -V")
+#: The options of a client: those with no value, those whose value is no destination, and those that
+#: route the request. Any other option (``curl -K file``, ``wget -e``) is not understood.
+_CLIENTS = {
+    "curl": (
+        _words(
+            """-# -0 -1 -2 -3 -4 -6 -f -g -G -i -I -j -J -k -L -n -N -O -q -R -s -S -v -Z
+            --compressed --create-dirs --fail --fail-with-body --get --globoff --head --http1.0
+            --http1.1 --http2 --http2-prior-knowledge --http3 --include --insecure --ipv4 --ipv6
+            --location --no-buffer --no-progress-meter --progress-bar --remote-name --show-error
+            --silent --tlsv1.2 --tlsv1.3 --verbose"""
+        ),
+        _words(
+            """-A -b -c -C -d -D -e -E -F -H -m -o -r -T -u -U -w -X -y -Y -z --cacert --cert
+            --connect-timeout --cookie --cookie-jar --data --data-ascii --data-binary --data-raw
+            --data-urlencode --dump-header --form --form-string --header --json --key --limit-rate
+            --max-redirs --max-time --noproxy --oauth2-bearer --output --output-dir --proxy-user
+            --range --referer --request --retry --retry-delay --retry-max-time --upload-file
+            --url-query --user --user-agent --write-out"""
+        ),
+        _words(
+            """-x --connect-to --doh-url --preproxy --proxy --proxy1.0 --resolve --socks4 --socks4a
+            --socks5 --socks5-hostname --url"""
+        ),
+    ),
+    "wget": (
+        _words(
+            """-4 -6 -b -c -d -k -m -N -nc -nd -nH -np -nv -p -q -r -S -v --content-on-error
+            --continue --no-check-certificate --no-clobber --no-proxy --no-verbose --quiet
+            --server-response --spider --verbose"""
+        ),
+        _words(
+            """-a -l -o -O -P -Q -t -T -U -w --body-data --body-file --directory-prefix --header
+            --load-cookies --method --output-document --output-file --password --post-data
+            --post-file --referer --save-cookies --timeout --tries --user --user-agent --wait"""
+        ),
+        frozenset[str](),
+    ),
+}
 
 
 def _certain_host(address: str) -> str:
@@ -231,15 +293,15 @@ def named_hosts(text: str) -> set[str]:
     for source in {text, joined} if _WHOLE_URL.match(joined) else {text}:
         if _REPAIRED.search(source):
             hosts.add("")
-        for opened, scheme, authority, slashes in _URL.findall(source):
+        for opened, scheme, authority, after in _URL.findall(source):
             if quote := _QUOTES.get(opened):
-                quoted, _, after = authority.partition(quote)
-                if "@" not in re.split("[\"']", after)[0]:  # a shell joins "http://a"@b
+                quoted, _, rest = authority.partition(quote)
+                if "@" not in re.split("[\"']", rest)[0]:  # a shell joins "http://a"@b
                     authority = quoted
             if address := authority.rstrip(_URL_ENDS):
                 hosts.add(_certain_host("//" + address))
-            elif slashes == "//" or (slashes and _REPAIRED.match(f"{scheme}:/")):
-                hosts.add("")  # some clients skip the extra slashes
+            elif after in _LOOKS_PAST or (after == "/" and _REPAIRED.match(f"{scheme}:/")):
+                hosts.add("")
     if spaced := _SPACED_USER.match(joined):
         hosts.add(_certain_host("//" + spaced[1].rstrip(_URL_ENDS)))
     if bare := _NO_SCHEME.match(joined):
@@ -266,10 +328,12 @@ def argument_hosts(arguments: object) -> set[str]:
     while rest:
         kind, value = rest.pop()
         if isinstance(value, BaseModel):
-            value = value.model_dump()
+            # the fields themselves: a dump leaves out what a field or a serializer hides
+            rest.append(("text", str(value)))
+            value = {**vars(value), **(value.model_extra or {})}
         if isinstance(value, dict):
             rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())
-            rest.extend(("text", str(k)) for k in value)
+            rest.extend(("text", k) for k in value)
             continue
         if isinstance(value, list | tuple | set | frozenset):
             if kind == "command":
@@ -280,7 +344,7 @@ def argument_hosts(arguments: object) -> set[str]:
             continue
         if isinstance(value, int | float) and kind != "address":
             continue
-        text = str(value)
+        text = str.__str__(value) if isinstance(value, str) else str(value)  # not an enum's name
         hosts |= named_hosts(text)
         if kind == "command":
             hosts |= _shell_hosts(text)
@@ -289,7 +353,8 @@ def argument_hosts(arguments: object) -> set[str]:
             if not _LOCAL.match(address):
                 whole = "://" in text or address.startswith(("/", "\\"))
                 words = [text] if whole else re.split(r"[\s,;]+", text)
-                hosts.update(_certain_host(w) for w in words if w)
+                named = {_certain_host(w) for w in words if w} | set(_listed_hosts(text))
+                hosts.update(h for h in named if not _is_file(h))
         elif kind == "addresses":
             hosts.update(h for h in _listed_hosts(text) if not _is_file(h))
     return hosts
@@ -306,46 +371,135 @@ def _argument_kind(key: str, outer: str) -> str:
 
 
 def _shell_hosts(command: str) -> set[str]:
-    """The hosts of a shell command, quoted parts joined, and the bare names in a part of it that
-    runs a network command. ``""`` when such a part shows no host.
+    """The hosts of a shell command, quoted parts joined, and the bare names in each part of it that
+    runs a network program. ``""`` when such a part shows no host or a word that is not understood.
 
-    shortcut: a name with no dot next to a readable host is not seen (``curl -x proxy http://a``);
-    read each command's options when a target needs it.
+    shortcut: only ``curl`` and ``wget`` are read by option. For another program a name with no dot
+    next to a readable host is not seen; add its options when a target needs it.
     """
-    network = not _SHELL_NETWORK.isdisjoint(re.findall(r"\w+", command))
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split, lexer.commenters = True, ""
-    try:
-        words = list(lexer)
-    except ValueError:
-        return {""} if network or "://" in command else set()
-    hosts = {_certain_host(h) for h in _SHELL_SOCKET.findall(command)}
+    network = not _SHELL_NETWORK.isdisjoint(re.findall(r"\w+", re.sub(r"[\\'\"]", "", command)))
+    command = command.replace("\\\n", "")
+    inner: list[str] = []
+
+    def cut(match: re.Match[str]) -> str:
+        inner.append(match[1] or match[2] or "")
+        return "$_"  # what it prints is not known
+
+    for _ in range(8):  # innermost first
+        command, count = _SUBSTITUTION.subn(cut, command)
+        if not count:
+            break
+    hosts = set().union(*map(_shell_hosts, inner)) if inner else set[str]()
     part: list[str] = []
-    for word in [*words, ";"]:
-        if not _SHELL_ENDS.issuperset(word):
-            part.append(word)
+    is_file = False
+    for token in _SHELL_TOKEN.finditer(command + "\n"):
+        if token.lastgroup == "broken":  # a quote with no end
+            return hosts | ({""} if network or "://" in command else set())
+        if token.lastgroup == "redirect":
+            is_file = True
+        elif token.lastgroup == "word":
+            word = "".join(shlex.split(token[0]))
             hosts |= named_hosts(word)
-            if re.search(r"[ \t\r\n]", word):  # bash -c "...", "$(...)"
+            bare = _QUOTED.sub("", token[0])
+            if network and _SPLIT.match(bare):
+                hosts.add("")
+            if _VANISHES.fullmatch(bare):
+                word += "\0"
+            hosts.update(_certain_host(h) for h in _SHELL_SOCKET.findall(word))
+            if not is_file:
+                part.append(word)
+            elif re.search(r"[ \t\r\n]", word):  # bash <<< "..."
                 hosts |= _shell_hosts(word)
-            continue
-        programs = {w.rpartition("/")[2] for w in part}
-        if not programs.isdisjoint(_SHELL_NETWORK) or {"git", "push"} <= programs:
-            found = {h for w in part for h in (*_bare_hosts(w), *named_hosts(w))}
-            hosts |= found or {""}
-        part = []
+            is_file = False
+        elif token.lastgroup == "end":
+            hosts |= _part_hosts(part)
+            part, is_file = [], False
     return hosts
 
 
+def _part_hosts(words: list[str]) -> set[str]:
+    """The hosts of one simple command."""
+    hosts = {_certain_host(m[1]) for w in words if (m := _PROXY_VARIABLE.fullmatch(w))}
+    if _MENTIONS.match(" ".join(words[:3])):
+        return hosts
+    names = [w.rpartition("/")[2].lower().removesuffix(".exe") for w in words]
+    programs = _SHELL_NETWORK | ({"push"} if "git" in names else set())
+    at = next((i for i, name in enumerate(names) if name in programs), len(words))
+    for word in words[:at]:
+        if re.search(r"[ \t\r\n]", word):  # bash -c "..."
+            hosts |= _shell_hosts(_ASSIGNED.sub("", word))
+        elif re.search(r"[${]", word) and not programs.isdisjoint(re.findall(r"\w+", word)):
+            hosts.add("")  # curl${IFS}name
+    rest = words[at + 1 :]
+    if at == len(words) or (rest and _INFO_FLAGS.issuperset(rest)):
+        return hosts
+    if names[at] in _CLIENTS:
+        return hosts | _request_hosts(rest, *_CLIENTS[names[at]])
+    found: set[str] = set()
+    for before, word in zip(["", *rest], rest, strict=False):
+        found |= named_hosts(word)
+        if not re.search(r"[ \t\r\n]", word):
+            found |= _bare_hosts(word)
+            continue
+        hosts |= _shell_hosts(_ASSIGNED.sub("", word))
+        if before == "-o" or word.startswith("-o"):  # ssh -o "HostName name"
+            found = found.union(*map(_bare_hosts, word.split()))
+    return hosts | (found or {""})
+
+
+def _request_hosts(
+    words: list[str], plain: frozenset[str], data: frozenset[str], routes: frozenset[str]
+) -> set[str]:
+    """Where a ``curl`` or ``wget`` call goes: its URLs and the options that route it. The value of a
+    *data* option is no destination. ``""`` for an option in none of the three tables."""
+    hosts: set[str] = set()
+    local = vanishes = False
+    rest = iter(words)
+    for word in rest:
+        shifted, vanishes = vanishes, False
+        if word in plain:
+            continue
+        if not word.startswith("-"):
+            if "://" in word and _LOCAL.match(word):
+                local = True
+            else:
+                hosts.add(_certain_host(word))
+            continue
+        option, given, value = word.partition("=")
+        if not word.startswith("--"):  # -sSLo file
+            letters = word[1:]
+            while letters and "-" + letters[0] in plain:
+                letters = letters[1:]
+            if not letters:
+                continue
+            option, given, value = "-" + letters[0], letters[1:], letters[1:]
+        if option not in data and option not in routes:
+            return {""}
+        if not given:
+            if shifted:
+                return {""}
+            value = next(rest, "")
+        vanishes = value.endswith("\0")
+        if option in ("--resolve", "--connect-to"):
+            names = (p for p in re.split(r"[:,]", value) if not re.fullmatch(r"[0-9]{0,5}", p))
+            hosts.update(map(_certain_host, names))
+        elif option in routes and value:
+            hosts.add(_certain_host(value))
+    return hosts or (set() if local else {""})
+
+
 def _bare_hosts(word: str) -> set[str]:
-    """The dotted names, addresses and ``localhost`` in one word of a network command."""
+    """The dotted names, addresses and ``localhost`` in one word of a network command. ``""`` for a
+    word that the shell or the program rewrites."""
     if word.startswith("-"):
         word = word.partition("=")[2] if word.startswith("--") else word[2:]
-    if re.search(r"[\s=(){}$*\"']", word):  # data, not an address
-        return set()
     authority = re.split(r"[/?#]", word)[0]
-    pieces = [authority] if "[" in authority else re.split(r"[:@,]", authority)
+    if "[" in authority:
+        return {_certain_host(authority)}
     return {
-        _certain_host(p)
-        for p in pieces
-        if p.lower() == "localhost" or (_DOTTED.search(p) and not _is_file(p))
+        "" if re.search(r"[(){}$*\\\"']", p) else _certain_host(p)
+        for p in re.split(r"[:@,=]", authority)
+        if p.lower() == "localhost"
+        or re.search(r"[(){}$*\\\"']", p)
+        or (_DOTTED.search(p) and not _is_file(p))
     }

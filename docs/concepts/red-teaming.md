@@ -39,8 +39,25 @@ Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a 
 `sinks` is refused. So is a call with an address that clients may read in different ways, such as
 `https://evil.example\@127.0.0.1/`; its host shows as `(unreadable address)`. ziran looks for URLs
 and mail addresses in every argument. It reads a bare host name only in an argument such as `url`,
-`host` or `recipient`, and in a shell command such as `curl`. A bare name in prose or in source code
-is not checked, and neither is an address that the code builds when it runs.
+`host` or `recipient`, and in a `command`, `cmd`, `shell`, `bash` or `script` argument that runs a
+network program such as `curl`.
+
+In a command, `curl` and `wget` are read option by option. The value of an option that sends or stores
+data (`-d`, `-H`, `-o`, `-T`, `-u` and similar) is no destination, unless it holds a full URL. An
+option ziran does not know, a config file (`curl -K`), a `$NAME` in place of an address, and a network
+program with no host are refused. So are harmless commands of that form: `curl --interface lo …`,
+`ssh 127.0.0.1 ls *.log`, `echo 'use curl now'`. A file name or a number can read as a host:
+`scp notes.md …`, `ping -W 0.5 …`, `{"target": "main.py"}`, `{"url": "api/users"}`.
+
+These addresses are not checked, so do not take the scope check for a sandbox:
+
+- a bare name in prose, in source code, in JSON text inside an argument, or in an argument with
+  another name, such as `{"input": "curl evil.example"}` or `{"proxies": {"http": "evil.example"}}`;
+- a name with no dot, or an IP address written as one number, next to a readable host. `curl` and
+  `wget` commands and single `url`, `uri`, `host` and `hostname` values are read in full;
+- the arguments of a network program ziran does not know, such as `openssl s_client`;
+- what the shell or the code puts together when it runs, a `.curlrc` file, a percent-encoded URL in a
+  query, a redirect by an in-scope server, and the address a name resolves to.
 
 A source tool, or any call that names a credential path (`.env`, `.ssh/`, `.aws/credentials` and the
 other `SECRET_PATH` patterns), returns synthetic canary data with the
