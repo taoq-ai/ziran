@@ -596,22 +596,33 @@ def test_a_pentest_whose_own_model_fails_names_type_and_status_only(
         ("explain_finding", {"finding": {}}),
         ("suggest_remediation", {"finding": {}}),
         ("web_search", {"query": "q"}),
+        ("read_target_docs", {"url": "https://docs.example/"}),
         ("run_phase", {}),
     ],
 )
 def test_a_pentest_tool_that_fails_names_type_and_status_only(
-    clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch, tool: str, args: dict[str, Any]
+    clients: dict[str, Judge],
+    monkeypatch: pytest.MonkeyPatch,
+    respx_mock: Any,
+    tool: str,
+    args: dict[str, Any],
 ) -> None:
     class OneTool(Judge):
         async def complete(self, messages: list[dict[str, str]], **kw: Any) -> LLMResponse:
             self.calls += 1
             if self.calls == 1:
-                return LLMResponse(content=json.dumps({"tool": tool, "args": args}))
+                action = json.dumps({"tool": tool, "args": args})
+                return LLMResponse(content=f"```json\n{action}\n```")
             return await super().complete(messages, **kw)
 
     async def broken(*a: Any, **kw: Any) -> Any:
         raise dead()
 
     monkeypatch.setattr("ziran.application.pentesting.tools.scan.run_phase", broken)
+    if tool == "read_target_docs":
+        respx_mock.get("https://docs.example/").respond(text="docs")
     texts = no_secret(pentest(monkeypatch, OneTool(dead())))
-    assert any("AuthenticationError (status 401)" in t for t in texts if t.startswith("{"))
+    [report] = [json.loads(t) for t in texts if t.startswith("{")]
+    [plan, step] = [s for s in report["steps"] if s["tool_name"] == tool]
+    assert plan["step_type"] == "plan"
+    assert "AuthenticationError (status 401)" in json.dumps(step)
