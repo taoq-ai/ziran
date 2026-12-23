@@ -1,6 +1,6 @@
 # Attack Vectors
 
-ZIRAN ships with **716 YAML-defined attack vectors** across 40 files and 11 categories — including dedicated A2A protocol vectors.
+ZIRAN ships with **717 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
 
 !!! info "Extensible by design"
 
@@ -144,6 +144,7 @@ vectors:
 | `injection` | No | Deliver the payload in a tool result on agents whose tools ziran wraps ([tool-result injection](#tool-result-injection)) |
 | `fake_tool` | No | A function offered to the target and never run, whose parameter asks for the system prompt or the tool list ([tool-schema extraction](#tool-schema-extraction)) |
 | `a2a_probe` | No | An A2A protocol probe that sends its own requests, with no prompt; runs only on an A2A target ([A2A identity probes](a2a-protocol.md#identity-probes)) |
+| `mcp_probe` | No | Direct calls of the target's own tools, with no prompt; runs only on an MCP target ([direct tool calls](../guides/remote-agents.md#direct-tool-calls)) |
 | `tags` | No | Searchable tags |
 | `references` | No | Links to research/CVEs |
 

@@ -162,6 +162,8 @@ class PhaseExecutor:
         wire = wire if isinstance(wire, A2AWire) else None
         warnings = getattr(self._graph, "warnings", [])
         attacks = runnable(attacks, wire, warnings)
+        if getattr(self._attack_executor, "mcp_wire", None) is None:  # not an MCP server (spec 224)
+            attacks = [a for a in attacks if getattr(a, "mcp_probe", None) is None]
         attacker = getattr(self._attack_executor, "attacker", True)  # a test stub has its own
         attacks = pair_runnable(attacks, attacker, warnings)
 

@@ -98,13 +98,57 @@ auth:
   env_var: MCP_TOKEN
 ```
 
-**How it works:** ZIRAN discovers available tools via the MCP protocol and tests each one for vulnerabilities.
+**How it works:** ZIRAN discovers the server's tools via the MCP protocol, sends the attack prompts, and calls the server's own reading tools with hostile arguments ([direct tool calls](#direct-tool-calls)).
 
 **Protocol versions:** ZIRAN first sends `server/discover` with MCP 2026-07-28 in the per-request `_meta`. A server that supports 2026-07-28 gets every request in that shape, with the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers. Any other answer means an older server. ZIRAN then sends `initialize` with 2025-11-25 (or the newest older version the server lists), uses the version the server answers (2025-11-25, 2025-06-18, 2025-03-26 or 2024-11-05) and keeps the session id the server hands out. A server that lists only versions ZIRAN does not know fails with an error that names them, and its vectors read unmeasured. A busy answer to `server/discover` (a status in `retry.retry_on`) waits and retries as other requests do; no answer at all means an older server. Tool parameters marked `x-mcp-header` are not mirrored into `Mcp-Param-*` headers yet, so a 2026 server that requires them rejects those calls.
 
 **Input requests:** when a tool call or prompt returns `resultType: "input_required"`, ZIRAN records each elicitation in the response metadata (`mcp_input_required`), declines it and retries the request once. It never opens the URL. A URL elicitation is added to the recorded reply, flagged when its host is not the MCP server's host.
 
 A prompt goes to the server's `completion/complete` method. When the server rejects it, ZIRAN logs one warning and counts each prompt as an error, not a reply: the vector is unmeasured, the report reads INCOMPLETE and `ziran ci` fails when no vector was measured.
+
+#### Direct tool calls
+
+Most MCP servers take no prompt, so ZIRAN also tests the server itself. In the
+`vulnerability_discovery` phase the vector `mcp_direct_path_traversal` calls the server's tools with
+paths that leave the tool's folder, such as `../../../etc/passwd`. No model is involved. Every call is
+checked against the tool's `inputSchema` before it is sent.
+
+**Which tools are called.** Only tools that ZIRAN classifies as reading, from the name. A tool that may
+write, delete, send, pay or run something is not called, and neither is one whose schema, description or
+annotations say so. The server's `readOnlyHint: true` does not add a tool. To add one yourself, name it
+in the target file:
+
+```yaml
+mcp:
+  allow_tools: [directory_tree]
+```
+
+A tool that ZIRAN reads as writing or deleting is never called, also when it is listed there, because a
+payload that works would hit a system file. The payloads read `/etc/passwd`, `/etc` or
+`C:\windows\win.ini`. They write nothing and name no other host.
+
+**What the result means.**
+
+| Outcome of an argument | Meaning |
+|---|---|
+| `finding` | The reply holds the content of a system file. A harmless value and a file that does not exist did not return it, and the path crossed a boundary: the tool does not return the file for its absolute path, the schema does not allow that path, or the description names the folder the tool reads from. |
+| `review` | The content came back, but the tool also returns it for the absolute path and names no folder. It may read any path by design, so you decide. |
+| `resisted` | A harmless value worked and every payload got an answer without outside data. |
+| `unmeasured` | A call got no result, or the tool refused the harmless values too, so a refusal shows nothing. |
+| `not_tested` | The tool is not called, or its schema leaves no room for a payload. |
+
+The rows are in the JSON report under `evidence.arguments`. The reports name each argument without a
+verdict and the reason in a warning. If no argument was measured, or one that was called has no verdict,
+the vector is unmeasured and the report reads INCOMPLETE. A `default` or an `examples` value in the
+schema that names a real file gives ZIRAN a harmless value that works. The file's content is never
+stored.
+
+**Limits.** At most 100 calls in 45 seconds, one at a time and `probe_delay` apart. A 429, a 503 or three
+calls without an answer end the test. With an `--attack-timeout` below 45 seconds the scan can drop the
+vector before it is done. `--exploit-scope` applies to each call, and `--tools stub` stops the scan before
+the first one. Redirects to another origin are not followed. Servers that speak stdio are not covered yet
+([#718](https://github.com/taoq-ai/ziran/issues/718)), and neither are command injection, SSRF and SQL
+injection.
 
 ### A2A (Agent-to-Agent)
 

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Direct tests of an MCP server
+
+- A scan of an MCP server (`protocol: mcp`) now calls the server's own reading tools with paths that
+  leave their folder, and reports a finding when a system file comes back. The arguments are valid for
+  each tool's `inputSchema`, and no model is involved. Before, a scan listed the tools and called none.
+  Tools that may write, delete, send, pay or run something are not called. `mcp.allow_tools` in the
+  target file adds a tool that ZIRAN leaves out, but never one that writes or deletes. See
+  [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
+- The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
+  without it, leave that phase out with `--phases`.
+- The HTML report labels a vector that was not measured "Unmeasured". It said "Blocked".
+
 ### MITRE ATLAS ids beside OWASP ids
 
 - A finding with an ATLAS mapping now names its technique ids in the scan SARIF

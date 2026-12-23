@@ -17,6 +17,7 @@ from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
+from ziran.application.mcp_direct import report_notes
 from ziran.domain.entities.capability import ChainStatus, chain_key
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
@@ -272,13 +273,10 @@ class ResultBuilder:
                 key: [r.model_dump(mode="json") for r in records]
                 for key, records in attempts_unmeasured.items()
             }
-        warnings = list(
-            dict.fromkeys(
-                [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
-            )
-        )
+        warnings = [*self._graph.warnings, *self._unreached_tags_warning(radii)]
+        warnings += [*analysis.warnings, *report_notes(attack_results)]  # spec 224
         if warnings:  # analysis the scan skipped (spec 086); absent when none
-            metadata[WARNINGS_METADATA_KEY] = warnings
+            metadata[WARNINGS_METADATA_KEY] = list(dict.fromkeys(warnings))
         if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete
             metadata["chain_analysis"] = analysis.status
 
