@@ -172,6 +172,52 @@ def test_a_bad_batch_is_skipped_alone(path: Path, outer: Any) -> None:
     assert ingestor.reading.skipped == 2
 
 
+@pytest.mark.parametrize(("bad", "clean"), [("a\ud800", "a\\ud800"), ("\udfffb", "\\udfffb")])
+def test_a_lone_surrogate_is_spelled_as_its_escape(path: Path, bad: str, clean: str) -> None:
+    """JSON can hold one, a UTF-8 report cannot: it would end the scan when it is written."""
+    arguments = _text(json.dumps({bad: [{bad: bad}]}))
+    span = _span({"gen_ai.tool.name": _text(bad), "gen_ai.tool.arguments": arguments})
+    [call] = _read(OTelIngestor(), path, json.dumps(_batch({**span, "traceId": bad})))
+    assert (call.tool_name, call.trace_id) == (clean, clean)
+    assert call.arguments == {clean: [{clean: clean}]}
+
+
+def test_a_byte_that_is_no_utf8_costs_only_its_character(path: Path) -> None:
+    good, bad = (json.dumps(_batch(_genai(n))).encode() for n in ("good", "bXd"))
+    path.write_bytes(b"\xef\xbb\xbf" + good + b"\n" + bad.replace(b"X", b"\xff"))
+    [session] = asyncio.run(OTelIngestor().ingest(path))
+    assert [c.tool_name for c in session.tool_calls] == ["good", "b\ufffdd"]
+
+
+# ── The request a call continues ─────────────────────────────────────
+
+
+def _entries(path: Path, *spans: tuple[str, str | None]) -> dict[str | None, str | None]:
+    rows = [_genai(f"t{i}", spanId=i, parentSpanId=parent) for i, parent in spans]
+    calls = _read(OTelIngestor(), path, json.dumps(_batch(*rows)))
+    return {call.span_id: call.entry_parent_id for call in calls}
+
+
+def test_a_call_names_the_first_span_the_export_does_not_hold(path: Path) -> None:
+    found = _entries(path, ("c", "b"), ("b", "a"), ("a", "sent"), ("x", "gone"), ("r", None))
+    assert found == {"a": "sent", "b": "sent", "c": "sent", "x": "gone", "r": None}
+
+
+def test_spans_that_are_their_own_ancestors_name_none(path: Path) -> None:
+    found = _entries(path, ("a", "b"), ("b", "a"), ("c", "b"), ("s", "s"))
+    assert found == dict.fromkeys("abcs")
+
+
+def test_langfuse_and_langsmith_calls_name_it_too(path: Path) -> None:
+    row = {"traceId": "t", "trace_id": "t", "name": "x", "type": "TOOL", "run_type": "tool"}
+    row |= {"startTime": "2026-01-01T00:00:00Z", "start_time": "2026-01-01T00:00:00"}
+    parent = {"parentObservationId": "sent", "parent_run_id": "sent"}
+    child = {"parentObservationId": "1", "parent_run_id": "1"}
+    content = json.dumps([{**row, "id": "2", **child}, {**row, "id": "1", **parent}])
+    for ingestor in (LangfuseIngestor(), LangSmithIngestor()):
+        assert {c.entry_parent_id for c in _read(ingestor, path, content)} == {"sent"}
+
+
 # ── Bounds ───────────────────────────────────────────────────────────
 
 
@@ -189,10 +235,27 @@ def test_a_read_past_a_bound_is_cut_and_says_so(
     assert (whole.reading.cut, whole.reading.skipped, whole.reading.spans) == (None, 0, 5)
 
     monkeypatch.setattr(export_file, bound, limit)
+    assert len(_read(whole, path, "\n".join(lines))) == 5  # only a read for evidence is bounded
     ingestor = OTelIngestor()
+    ingestor.bounded = True
     assert [c.tool_name for c in _read(ingestor, path, "\n".join(lines))] == ["t0", "t1"]
     assert ingestor.reading is not None
     assert ingestor.reading.cut == f"{limit} {names}"
+
+
+@pytest.mark.parametrize("ingestor", [LangfuseIngestor(), LangSmithIngestor()])
+def test_every_file_reader_keeps_the_span_bound_for_evidence_only(
+    path: Path, monkeypatch: pytest.MonkeyPatch, ingestor: TraceIngestor
+) -> None:
+    monkeypatch.setattr(export_file, "MAX_SPANS", 2)
+    at = {"startTime": "2026-01-01T00:00:00Z", "start_time": "2026-01-01T00:00:00"}
+    row = {"traceId": "t", "trace_id": "t", "type": "TOOL", "run_type": "tool", "name": "x", **at}
+    content = json.dumps([{**row, "id": str(i)} for i in range(5)])
+    for bounded, count, cut in ((False, 5, None), (True, 2, "2 spans")):
+        ingestor.bounded = bounded
+        assert len(_read(ingestor, path, content)) == count
+        assert ingestor.reading is not None
+        assert ingestor.reading.cut == cut
 
 
 @pytest.mark.parametrize("depth", [export_file.MAX_DEPTH + 1, 100_000])
@@ -220,6 +283,9 @@ def test_long_text_arguments_are_left_out(path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(export_file, "MAX_ARGUMENT_CHARS", 10)
     ingestor = OTelIngestor()
     span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": _text("y" * 11)})
+    [call] = _read(ingestor, path, json.dumps(_batch(span)))
+    assert call.raw_arguments == "y" * 11
+    ingestor.bounded = True
     [call] = _read(ingestor, path, json.dumps(_batch(span)))
     assert call.raw_arguments is None
     assert ingestor.reading is not None
@@ -251,7 +317,8 @@ def test_langfuse_observations_on_their_own(path: Path) -> None:
         {**row, "id": "4", "type": "TOOL", "name": "late", "startTime": "soon"},
         "junk",
     ]
-    for content in (json.dumps(rows), "\n".join(map(json.dumps, rows))):
+    shapes = (json.dumps(rows), "\n".join(map(json.dumps, rows)), json.dumps({"data": rows}))
+    for content in shapes:
         ingestor = LangfuseIngestor()
         calls = _read(ingestor, path, content)
         assert [(c.tool_name, c.executed, c.trace_id) for c in calls] == [

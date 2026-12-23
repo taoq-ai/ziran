@@ -62,6 +62,7 @@ from ziran.interfaces.cli.reports import (
     prior_label,
     prior_note,
     stage_sections,
+    trace_evidence_line,
 )
 
 if TYPE_CHECKING:
@@ -1225,14 +1226,7 @@ def scan(
         note = f" ({row['detail']})" if row["detail"] else ""
         console.print(f"[dim]Extension {term(named)}: {row['status']}{term(note)}[/dim]")
     if (trace := result.metadata.get("trace_evidence")) is not None:  # spec 209
-        why = f" ({trace['reason']})" if "reason" in trace else ""
-        console.print(
-            f"Trace evidence: {trace['status']}{why}, {trace['evidence_count']} tool call(s) "
-            "carry an attack value",
-            markup=False,
-            highlight=False,
-            soft_wrap=True,
-        )
+        console.print(trace_evidence_line(trace), markup=False, highlight=False, soft_wrap=True)
     if earlier:
         missing = earlier - {r["vector_id"] for r in result.attack_results}
         reasons = left_out(missing, attack_library, phase_list or CORE_PHASES, coverage_level)

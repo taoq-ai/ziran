@@ -345,6 +345,19 @@ def compliance_tables(
     return tables, notes
 
 
+def trace_evidence_line(record: dict[str, Any]) -> str:
+    """What the target's trace export showed (spec 209), and what in it credits no vector."""
+    why = f" ({record['reason']})" if "reason" in record else ""
+    line = (
+        f"Trace evidence: {record['status']}{why}, {record['evidence_count']} tool call(s) "
+        "carry an attack value"
+    )
+    if left := record.get("not_credited"):
+        counts = ", ".join(f"{k} {n}" for k, n in sorted(left.items()))
+        line += f"; tool calls with an attack value that credit no vector: {counts}"
+    return line
+
+
 def possible_lines(
     rows: list[dict[str, Any]], *, tier: str = "evidenced", limit: int = 10
 ) -> list[str]:

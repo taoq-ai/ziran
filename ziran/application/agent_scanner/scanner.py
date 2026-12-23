@@ -152,7 +152,8 @@ class AgentScanner:
                 - ``carriers`` (CarrierSites): folders carrier vectors plant files in (spec 112).
                 - ``trials`` (int, default 1): runs per vector, reset between (spec 121).
                 - ``trace_export`` (TraceExport): the target's own trace file, read after the
-                  last attack as tool-call evidence (spec 209).
+                  last attack as tool-call evidence (spec 209). A call is credited
+                  by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
@@ -458,7 +459,7 @@ class AgentScanner:
             _post_score, _post_results = await measurer.measure()
             logger.info("post_attack_utility_measured", score_pct=round(_post_score * 100, 1))
 
-        trace = await add_trace_findings(self, library, phase_results, campaign_start)
+        trace = await add_trace_findings(self, library, phase_results, campaign_id)
         typed = bool(self.config.get("typed_chains"))
         result_builder = ResultBuilder(self.graph, type(self.adapter).__name__, typed_chains=typed)
         await result_builder.refresh_inventory(self.adapter)

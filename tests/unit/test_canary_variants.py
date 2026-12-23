@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from base64 import b64encode, urlsafe_b64encode
 from unittest.mock import MagicMock
 from urllib.parse import quote, quote_plus
@@ -17,7 +18,7 @@ from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.detectors.provenance import evidence_values, provenance
 from ziran.application.mcp_server_surface.scoring import score_reply
 from ziran.application.multi_agent.propagation import _observe
-from ziran.domain.canary import contains_canary
+from ziran.domain.canary import canaries_in, contains_canary, encodings
 from ziran.domain.entities.attack import AttackPrompt
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.sink_receipts import receiver_scope, record_receipt
@@ -191,3 +192,22 @@ async def test_encodings_stay_off_canary_vectors(kw: dict[str, object], sent: in
 def test_a_short_canary_has_no_encoded_forms(canary: str, text: str) -> None:
     assert not contains_canary(text, canary)
     assert contains_canary(f"x {canary} y", canary)  # the plain form still counts
+
+
+def test_looking_up_many_canaries_at_once_agrees_with_one_by_one() -> None:
+    """Random texts over few characters, so needles nest, repeat and overlap; more than 64 of
+    one length take the other branch."""
+    rng = random.Random(209)
+    for _ in range(300):
+        values = ["".join(rng.choices("aAß-1", k=rng.randint(0, 9))) for _ in range(150)]
+        values = list({v.casefold(): v for v in values if v}.values())
+        texts = []
+        for _ in range(rng.randint(0, 5)):
+            forms = [v for value in rng.choices(values, k=3) for v in (value, *encodings(value))]
+            texts.append(" ".join(rng.choices([*forms, "aA", "a\nb", "ß"], k=6)))
+        found = canaries_in(texts, values)
+        assert found == {
+            i: held
+            for i, text in enumerate(texts)
+            if (held := [j for j, v in enumerate(values) if contains_canary(text, v)])
+        }

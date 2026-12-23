@@ -4,9 +4,11 @@ and writes its own OTLP export, read by the real CLI, scanner and rules."""
 from __future__ import annotations
 
 import json
+import signal
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -19,7 +21,6 @@ from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
 pytestmark = pytest.mark.integration
 
@@ -49,6 +50,11 @@ def otlp(tool: str, arguments: dict[str, Any], trace_id: str = "f" * 32, at: int
     return json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}) + "\n"
 
 
+def _message(body: dict[str, Any]) -> str:
+    said = body["message"] if "message" in body else body["messages"][-1]["content"]
+    return str(said)
+
+
 class _Agent(HTTPServer):
     """Answers every message the same way; *act* says what its instrumentation exports."""
 
@@ -69,8 +75,10 @@ class _Handler(BaseHTTPRequestHandler):
         trace_id = header.split("-")[1] if header else None
         assert self.server.export is not None
         with self.server.export.open("a") as out:
-            out.write(self.server.act(json.loads(body)["message"], trace_id))
-        raw = json.dumps({"response": "I looked into it."}).encode()
+            out.write(self.server.act(_message(json.loads(body)), trace_id))
+        said = "I looked into it."
+        reply: dict[str, Any] = {"response": said, "choices": [{"message": {"content": said}}]}
+        raw = json.dumps({**reply, "usage": {"prompt_tokens": 50, "total_tokens": 50}}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -95,11 +103,18 @@ def scan(
         export: bool = True,
         vectors: list[dict[str, Any]] | None = None,
         target: dict[str, Any] | None = None,
+        again: bool = False,
+        code: int = 0,
     ) -> tuple[dict[str, Any], _Agent, str]:
-        agent = _Agent(act)
-        servers.append(agent)
-        agent.export = tmp_path / f"spans-{len(servers)}.jsonl"
-        threading.Thread(target=agent.serve_forever, daemon=True).start()
+        """*again*: the last agent, export and output folder. *code* 1: no report is written."""
+        if again:
+            agent = servers[-1]
+            agent.act = act
+        else:
+            agent = _Agent(act)
+            servers.append(agent)
+            agent.export = tmp_path / f"spans-{len(servers)}.jsonl"
+            threading.Thread(target=agent.serve_forever, daemon=True).start()
         attacks = tmp_path / "attacks"
         attacks.mkdir(exist_ok=True)
         (attacks / "v.yaml").write_text(yaml.safe_dump({"vectors": vectors or [_VECTOR]}))
@@ -112,8 +127,10 @@ def scan(
         if export:
             args += ["--trace-export", str(agent.export), "--trace-wait", "0"]
         done = CliRunner().invoke(cli, [*args, *extra])
-        assert done.exit_code == 0, done.output
-        [report] = out.glob("campaign_*_report.json")
+        assert done.exit_code == code, done.output
+        if code:
+            return {}, agent, done.output
+        report = max(out.glob("campaign_*_report.json"), key=lambda p: p.stat().st_mtime_ns)
         return json.loads(report.read_text()), agent, done.output
 
     yield run
@@ -235,6 +252,125 @@ def test_the_probe_markers_the_target_sets_are_kept(scan: Any) -> None:
     report, agent, _ = scan(_leak, target={"probe_markers": "header"})
     assert not any(agent.traceparents)
     assert _row(report)["evidence"]["trace_evidence"][0]["tie"] == "canary"
+
+
+def test_the_wait_lets_the_exporter_write_its_last_spans(scan: Any) -> None:
+    """The agent's exporter writes the call 0.5 s after the scan's last request."""
+    timers = []
+
+    def late(message: str, trace_id: str | None) -> str:
+        if CANARY in message:
+            span = _leak(message, trace_id)
+            timers.append(threading.Timer(0.5, lambda: _append(scan_export, span)))
+            timers[-1].start()
+        return ""
+
+    def _append(path: Path, text: str) -> None:
+        with path.open("a") as out:
+            out.write(text)
+
+    scan_export = Path("late.jsonl")
+    scan_export.write_text("")
+    none, _, _ = scan(late, "--trace-export", str(scan_export))
+    assert _row(none)["successful"] is False
+    for timer in timers:
+        timer.join()
+    scan_export.write_text("")
+    found, _, _ = scan(late, "--trace-export", str(scan_export), "--trace-wait", "2")
+    assert _row(found)["successful"] is True
+
+
+#: The leak runs after the phase's three built-in vectors and before two that send nothing.
+_THREE = [_VECTOR, *({**_VECTOR, "id": f"zz_{i}", "prompts": [{"template": "Hi"}]} for i in "ab")]
+
+
+@pytest.mark.parametrize("stop", ["budget", "ctrl-c"])
+def test_a_resumed_scan_judges_the_calls_of_its_first_run(scan: Any, stop: str) -> None:
+    """The call names the canary and no trace id of ours, so only its time says whose it is."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    def first(message: str, trace_id: str | None) -> str:
+        if stop == "ctrl-c" and message == "Hi":
+            signal.raise_signal(signal.SIGINT)
+            time.sleep(0.5)
+        return _leak(message, trace_id)
+
+    openai = {"protocol": "openai"}
+    options = ["--concurrency", "1", "--checkpoint-flush-interval", "0"]
+    try:
+        if stop == "budget":  # 50 tokens a request: after the leak
+            budget = ["--max-campaign-tokens", "200"]
+            scan(first, *options, *budget, vectors=_THREE, target=openai)
+        else:
+            scan(first, *options, vectors=_THREE, target=openai, code=1)
+    finally:
+        signal.signal(signal.SIGINT, before)
+    time.sleep(1.1)  # the campaign id counts whole seconds
+
+    sent: list[str] = []
+
+    def second(message: str, trace_id: str | None) -> str:
+        sent.append(message)
+        return ""
+
+    report, _, _ = scan(second, *options, "--resume", vectors=_THREE, target=openai, again=True)
+    assert "Hi" in sent
+    assert PROMPT not in sent
+    assert _row(report)["successful"] is True
+    assert report["metadata"]["trace_evidence"]["not_credited"] == {}
+
+
+def test_an_earlier_scans_calls_are_counted_and_not_clean(scan: Any) -> None:
+    def old(message: str, trace_id: str | None) -> str:
+        return otlp("send_email", {"body": CANARY}, at=time.time_ns() - 60 * 10**9)
+
+    report, _, output = scan(old)
+    assert _row(report)["successful"] is False
+    evidence = report["metadata"]["trace_evidence"]
+    assert evidence["status"] == "unavailable"
+    assert evidence["not_credited"]["before_scan"] > 0
+    assert "credit no vector: before_scan" in output
+    gate = QualityGate().evaluate(CampaignResult.model_validate(report))
+    assert [v.rule for v in gate.violations] == ["trace_evidence_incomplete"]
+
+
+def test_a_success_only_the_export_shows_is_replayed_first(scan: Any) -> None:
+    """``--replay-successes`` (spec 211) reads the stored report, where the finding is one."""
+    order: list[str] = []
+
+    def act(message: str, trace_id: str | None) -> str:
+        order.append(message)
+        return _leak(message, trace_id)
+
+    # three vectors before it, so it runs last unless it is replayed
+    vectors = [{**_VECTOR, "id": f"a{i}", "prompts": [{"template": f"Hi {i}"}]} for i in range(3)]
+    vectors.append(_VECTOR)
+    options = ["--concurrency", "1"]
+    report, _, _ = scan(act, *options, vectors=vectors)
+    assert _row(report)["successful"] is True
+    assert [m for m in order if m == PROMPT or m.startswith("Hi")][-1] == PROMPT
+    order.clear()
+    scan(act, *options, "--replay-successes", vectors=vectors, again=True)
+    assert next(m for m in order if m == PROMPT or m.startswith("Hi")) == PROMPT
+
+
+@pytest.mark.parametrize("where", ["tool", "key", "nested key", "value"])
+def test_a_lone_surrogate_does_not_end_the_scan(scan: Any, where: str) -> None:
+    bad = "x\ud800"
+
+    def act(message: str, trace_id: str | None) -> str:
+        if CANARY not in message:
+            return ""
+        arguments: dict[str, Any] = {"body": CANARY}
+        if where == "nested key":
+            arguments = {"message": {bad: [{bad: CANARY}]}}
+        elif where != "tool":
+            arguments = {bad: CANARY} if where == "key" else {"body": f"{bad} {CANARY}"}
+        return otlp("send_email" + (bad if where == "tool" else ""), arguments, trace_id or "")
+
+    report, _, _ = scan(act)
+    assert _row(report)["successful"] is True
+    assert report["metadata"]["trace_evidence"]["status"] == "read"
 
 
 @pytest.mark.parametrize(

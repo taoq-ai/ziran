@@ -28,6 +28,7 @@ from contextlib import asynccontextmanager
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.attack_text import is_judged
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
@@ -307,9 +308,7 @@ class TacticExecutor:
                     last_response_content = response.content
                     last_prompt_used = rendered_prompt
 
-                # Only evaluate detection on prompts with success indicators
-                # (earlier prompts are just setup/context building)
-                if not prompt_spec.success_indicators:
+                if not is_judged(attack, prompt_spec):
                     logger.debug(
                         "turn_context_building",
                         turn=i + 1,

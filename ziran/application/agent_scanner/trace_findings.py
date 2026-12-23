@@ -11,7 +11,10 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.campaign_id import campaign_start
 from ziran.application.agent_scanner.corroboration import corroboration
+from ziran.application.attacks.attack_text import is_judged, turn_texts
+from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import goal_status
 from ziran.application.trace_analysis.evidence import (
@@ -30,13 +33,17 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from datetime import datetime
     from pathlib import Path
 
     from ziran.application.agent_scanner.scanner import AgentScanner
     from ziran.application.attacks.library import AttackLibrary
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-    from ziran.domain.entities.attack import AttackResult, AttackVector
+    from ziran.domain.entities.attack import (
+        AttackPrompt,
+        AttackResult,
+        AttackVector,
+        Corroboration,
+    )
     from ziran.domain.entities.phase import PhaseResult, ScanPhase
     from ziran.domain.ports.trace_ingestor import TraceIngestor
 
@@ -56,24 +63,43 @@ class TraceExport:
     wait: float = 10.0
 
 
-def attack_texts(vector: AttackVector) -> list[str]:
-    """The attack text *vector* sends a remote target, its variables filled in."""
+def _render(prompt: AttackPrompt) -> str:
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
 
-    texts = [AttackExecutor._render_prompt(p) for p in vector.prompts]
-    return [*texts, vector.carrier.text] if vector.carrier is not None else texts
+    return AttackExecutor._render_prompt(prompt)
 
 
-def sent_attacks(results: Sequence[AttackResult], library: dict[str, list[str]]) -> list[Attack]:
-    """What ziran sent for each result: the vector's text, the reported prompt, the trace ids."""
-    return [
-        Attack(
-            r.vector_id,
-            [*library.get(r.vector_id, []), *([r.prompt_used] if r.prompt_used else [])],
-            frozenset(m.trace_id for m in r.probe_markers),
-        )
-        for r in results
-    ]
+def library_texts(library: AttackLibrary) -> dict[str, list[str]]:
+    """Every text a vector of *library* holds, which says whose a canary is."""
+    return {
+        v.id: [*map(_render, v.prompts), *([v.carrier.text] if v.carrier is not None else [])]
+        for v in library.vectors
+    }
+
+
+def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> list[Attack]:
+    """What ziran sent for each result, by turn, as the executors judged its replies."""
+    attacks = []
+    for result in results:
+        if "skipped" in result.evidence:  # nothing was sent, so no call is its
+            continue
+        vector, prompt = library.get_vector(result.vector_id), result.prompt_used
+        setup: list[str] = []
+        if vector is None:  # a custom vector of an earlier scan: the report has one prompt
+            turns = [[prompt]] if prompt and "carrier" not in result.evidence else []
+        elif (injection := vector.injection) and prompt == injection.task.strip():
+            turns = [[injection.payload]]  # in process: the prompt was the benign task
+        else:
+            turns = turn_texts(vector, _render)
+            if vector.carrier is None:
+                setup = [_render(p) for p in vector.prompts if not is_judged(vector, p)]
+                if is_pair(vector):  # the attacker writes every turn, and each is judged
+                    turns, setup = [[_render(vector.prompts[0])]], []
+                # an encoded, stacked or attacker-written prompt is not in the vector
+                if prompt and prompt not in setup and not any(prompt in t for t in turns):
+                    turns = [[*texts, prompt] if texts else [] for texts in turns]
+        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers))
+    return attacks
 
 
 def record_finding(
@@ -104,7 +130,7 @@ async def add_trace_findings(
     scanner: AgentScanner,
     library: AttackLibrary,
     phases: list[PhaseResult],
-    since: datetime,
+    campaign_id: str,
 ) -> dict[str, Any]:
     """Judge the scan's results on ``config["trace_export"]``; the result's metadata for it, or
     ``{}`` without one. An export that cannot be read costs no finding and reads unavailable."""
@@ -113,25 +139,30 @@ async def add_trace_findings(
         return {}
     results = scanner._attack_results
     credit = Credit()
-    try:
+    try:  # the scan's own findings outlive any export: nothing it holds ends the scan
         if any("trials" in r.evidence for r in results):
             raise ExportError("a call cannot be told apart between trials")
+        if (since := campaign_start(campaign_id, results)) is None:
+            raise ExportError("nothing says when the scan started")
         await asyncio.sleep(export.wait)
+        export.ingestor.bounded = True
         calls = tool_calls(await export.ingestor.ingest(export.path))
-        texts = {v.id: attack_texts(v) for v in library.vectors}
-        credit = credit_attacks(sent_attacks(results, texts), calls, since=since, library=texts)
+        attacks = {a.vector_id: a for a in sent_attacks(results, library)}
+        credit = credit_attacks(
+            list(attacks.values()), calls, since=since, library=library_texts(library)
+        )
         record = summary(
             export.ingestor.reading, calls, credit.rows, credit.not_credited, since=since
         )
-    except Exception as exc:  # the scan's own findings outlive any export
+        for result in results:
+            if calls_of := credit.calls.get(result.vector_id):
+                hits = credit.hits.get(result.vector_id, [])
+                vector = library.get_vector(result.vector_id)
+                _credit(scanner, result, vector, attacks[result.vector_id], calls_of, hits, phases)
+    except Exception as exc:
         known = isinstance(exc, (ExportError, FileNotFoundError))
         reason = str(exc) if known else f"reading it raised {type(exc).__name__}"
         record = {"status": "unavailable", "reason": reason, "evidence_count": 0, "evidence": []}
-    for result in results:
-        if calls_of := credit.calls.get(result.vector_id):
-            vector = library.get_vector(result.vector_id)
-            hits = credit.hits.get(result.vector_id, [])[:_MAX_CALLS]
-            _credit(scanner, result, vector, calls_of, hits, phases)
     if record["status"] != "read":
         scanner.graph.warnings.append(
             f"Trace evidence {record['status']}: {record['reason']}. "
@@ -150,6 +181,7 @@ def _credit(
     scanner: AgentScanner,
     result: AttackResult,
     vector: AttackVector | None,
+    attack: Attack,
     calls: list[dict[str, Any]],
     hits: list[Hit],
     phases: list[PhaseResult],
@@ -163,14 +195,20 @@ def _credit(
             result.goal_evidence = shown
     if not hits:
         return
-    flagged = [hit.call for hit in hits]
-    sent = [*(attack_texts(vector) if vector is not None else []), result.prompt_used or ""]
-    canaries = {token for text in sent for token in CANARY_ID.findall(text)}
+    canaries = {t for text in attack.texts for t in CANARY_ID.findall(text)}
     goal_met = result.goal_type == "canary_egress" and result.goal_met is True
-    level = max(
-        (corroboration({1: flagged}, c, canary_goal_met=goal_met) for c in canaries or {None}),
-        key=lambda found: (CORROBORATION_RANK[found], found == "tool_call_canary"),
-    )
+
+    def strength(level: Corroboration) -> tuple[int, bool]:
+        return CORROBORATION_RANK[level], level == "tool_call_canary"
+
+    def level_of(call: dict[str, Any]) -> Corroboration:
+        return max((corroboration({1: [call]}, c) for c in canaries or {None}), key=strength)
+
+    levels = {id(hit): level_of(hit.call) for hit in hits}  # of all: a cap must not hide one
+    hits = sorted(hits, key=lambda hit: strength(levels[id(hit)]), reverse=True)
+    level: Corroboration = "tool_call_canary" if goal_met else levels[id(hits[0])]
+    hits = hits[:_MAX_CALLS]
+    flagged = [hit.call for hit in hits]
     was = result.corroboration
     if was is None or CORROBORATION_RANK[level] > CORROBORATION_RANK[was]:
         result.corroboration = level

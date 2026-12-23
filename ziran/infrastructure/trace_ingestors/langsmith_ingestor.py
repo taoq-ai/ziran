@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSession
-from ziran.domain.ports.trace_ingestor import ExportError, TraceIngestor
+from ziran.domain.ports.trace_ingestor import TraceIngestor
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.trace_ingestors.export_file import (
     BAD_SPAN,
     call_fields,
-    objects,
-    read_documents,
+    export_rows,
+    trace_entry,
     within_spans,
 )
 from ziran.infrastructure.trace_ingestors.langfuse_ingestor import _parse_iso_datetime
@@ -38,20 +38,16 @@ class LangSmithIngestor(TraceIngestor):
             ExportError: the file is empty or holds no valid JSON.
         """
         path = Path(source)
-        self.reading = reading = ExportReading()
+        self.reading = reading = ExportReading(bounded=self.bounded)
         if not path.exists():
             raise FileNotFoundError(f"LangSmith trace file not found: {path}")
-        documents = read_documents(path, reading)
-        if not documents:
-            raise ExportError(f"LangSmith trace file is empty: {path}")
-        rows: list[Any] = []
-        for doc in documents:
-            runs = doc["runs"] if isinstance(doc, dict) and "runs" in doc else doc
-            rows += runs if isinstance(runs, list) else [runs]
-
         calls: dict[str, list[ToolCallEvent]] = defaultdict(list)
-        for run in within_spans(objects(rows, reading), reading):
+        parents: dict[tuple[str, str], Any] = {}
+        rows = export_rows(path, reading, "runs", "LangSmith")
+        for run in within_spans(rows, reading):
             try:
+                key = str(run.get("trace_id") or run.get("id")), str(run.get("id"))
+                parents[key] = run.get("parent_run_id")
                 if str(run.get("run_type")).lower() != "tool":
                     continue
                 trace_id = run.get("trace_id") or run["id"]
@@ -68,6 +64,7 @@ class LangSmithIngestor(TraceIngestor):
                 continue
             calls[trace_id].append(call)
 
+        trace_entry((call for found in calls.values() for call in found), parents)
         sessions = []
         for trace_id, found in calls.items():
             found.sort(key=lambda c: c.timestamp)

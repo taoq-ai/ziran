@@ -20,6 +20,8 @@ class TraceIngestor(ABC):
 
     #: What the last file read skipped or cut; None when the ingestor does not say.
     reading: ExportReading | None = None
+    #: Stop a file read at the size bounds. Set when the file is evidence: its content is hostile.
+    bounded: bool = False
 
     @abstractmethod
     async def ingest(self, source: Path | str, **kwargs: Any) -> list[TraceSession]:

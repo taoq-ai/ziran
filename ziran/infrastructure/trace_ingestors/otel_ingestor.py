@@ -5,7 +5,7 @@ and reconstructs :class:`TraceSession` objects grouped by ``session.id``
 (span attribute, then resource attribute), else ``traceId``.
 
 A tool call is a span with the GenAI attribute ``gen_ai.tool.name``
-(https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/#execute-tool-span) or an
+(https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md) or an
 OpenInference ``TOOL`` span (https://openinf.dev/spec/attributes/semantic-conventions.html).
 """
 
@@ -25,6 +25,7 @@ from ziran.infrastructure.trace_ingestors.export_file import (
     call_fields,
     objects,
     read_documents,
+    trace_entry,
     within_spans,
 )
 
@@ -115,7 +116,7 @@ class OTelIngestor(TraceIngestor):
             ExportError: If the file has content but no valid JSON.
         """
         path = Path(source)
-        self.reading = reading = ExportReading()
+        self.reading = reading = ExportReading(bounded=self.bounded)
         if not path.exists():
             msg = f"OTel trace file not found: {path}"
             raise FileNotFoundError(msg)
@@ -123,9 +124,14 @@ class OTelIngestor(TraceIngestor):
         calls: dict[str, list[ToolCallEvent]] = defaultdict(list)
         ends: dict[str, datetime] = {}
         agent_names: dict[str, str] = {}
-        batches = objects(read_documents(path, reading, "OTLP JSON"), reading)
+        parents: dict[tuple[str, str], Any] = {}
+        documents = read_documents(path, reading, "OTLP JSON")
+        batches = (batch for doc in documents for batch in objects([doc], reading))
         for key, agent, span in within_spans(self._spans(batches), reading):
             try:
+                parents[str(span.get("traceId")), span.get("spanId") or ""] = span.get(
+                    "parentSpanId"
+                )
                 end = _nano_to_datetime(span.get("endTimeUnixNano") or "0")
                 call = _tool_call(span, reading)
             except BAD_SPAN:
@@ -136,6 +142,7 @@ class OTelIngestor(TraceIngestor):
             if call is not None:
                 calls[key].append(call)
 
+        trace_entry((call for found in calls.values() for call in found), parents)
         sessions = [
             self._build_session(key, found, agent_names[key], ends[key])
             for key, found in calls.items()

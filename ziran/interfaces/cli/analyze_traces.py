@@ -9,15 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ziran.domain.text import printable
+from ziran.domain.text import md_code, printable
 from ziran.interfaces.cli._text import term
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 console = Console()
 
@@ -184,6 +187,7 @@ def analyze_traces(
     try:
         # Build ingestor
         ingestor = _build_ingestor(source)
+        ingestor.bounded = scan_result_path is not None or trusted_task is not None
 
         # Determine source path or API mode
         ingest_source: Path | str
@@ -370,7 +374,8 @@ def _trace_evidence(
     ingestor: Any, sessions: list[Any], scan_result: Path | None, task: str | None
 ) -> dict[str, Any]:
     """The tool calls of *sessions* that rule P1 (with *scan_result*) or T3 (with *task*) flags."""
-    from ziran.application.agent_scanner.trace_findings import attack_texts, sent_attacks
+    from ziran.application.agent_scanner.campaign_id import campaign_start
+    from ziran.application.agent_scanner.trace_findings import library_texts, sent_attacks
     from ziran.application.attacks.library import get_attack_library
     from ziran.application.trace_analysis.evidence import (
         Credit,
@@ -381,37 +386,37 @@ def _trace_evidence(
     )
     from ziran.domain.entities.attack import AttackResult
 
-    calls, credit = tool_calls(sessions), Credit()
+    calls, credit, since = tool_calls(sessions), Credit(), None
     if scan_result is not None:
         report = json.loads(scan_result.read_text(encoding="utf-8"))
         rows = report.get("attack_results") if isinstance(report, dict) else None
         if not rows:
             raise ValueError(f"--scan-result {scan_result}: no attack_results")
         results = [AttackResult.model_validate(row) for row in rows]
-        library = {v.id: attack_texts(v) for v in get_attack_library().vectors}
-        sent = [m.sent_at for r in results for m in r.probe_markers]
+        since = campaign_start(str(report.get("campaign_id", "")), results)
+        if since is None:  # an older call would read as this scan's
+            raise ValueError(f"--scan-result {scan_result}: nothing in it says when it started")
+        library = get_attack_library()
         credit = credit_attacks(
-            sent_attacks(results, library), calls, since=min(sent, default=None), library=library
+            sent_attacks(results, library), calls, since=since, library=library_texts(library)
         )
     evidence = [*credit.rows, *(judge_task(sessions, task) if task is not None else [])]
-    return summary(ingestor.reading, calls, evidence, credit.not_credited)
+    return summary(ingestor.reading, calls, evidence, credit.not_credited, since=since)
 
 
-def _evidence_lines(result: Any) -> list[str]:
-    """What the trace export showed (spec 209), one line per tool call."""
+def _evidence_lines(result: Any, tool: Callable[[str], str] = printable) -> list[str]:
+    """What the trace export showed (spec 209), one line per tool call; *tool* escapes a name."""
+    from ziran.interfaces.cli.reports import trace_evidence_line
+
     lines = []
     export = result.metadata.get("trace_export")
     if export is not None:
         cut = f", stopped at {export['cut']}" if export["cut"] else ""
         lines.append(f"Trace export not read whole: {export['skipped']} part(s) skipped{cut}")
     if (record := result.metadata.get("trace_evidence")) is not None:
-        why = f" ({record['reason']})" if "reason" in record else ""
-        lines.append(
-            f"Trace evidence: {record['status']}{why}, {record['evidence_count']} tool call(s) "
-            "carry an attack value"
-        )
+        lines.append(trace_evidence_line(record))
         lines += [
-            printable(f"  {row['rule']} {row['vector_id'] or 'trusted task'}: {row['tool']}")
+            f"  {row['rule']} {tool(row['vector_id'] or 'trusted task')}: {tool(row['tool'])}"
             for row in record["evidence"]
         ]
     return lines
@@ -503,7 +508,7 @@ def _render_markdown(result: Any) -> str:
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 
     lines.append("")
-    if found := _evidence_lines(result):
+    if found := _evidence_lines(result, md_code):
         lines += ["## Trace Evidence", "", *(f"- {line.strip()}" for line in found), ""]
     from ziran.interfaces.cli.reports import possible_markdown
 

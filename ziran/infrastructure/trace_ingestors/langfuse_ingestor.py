@@ -24,13 +24,14 @@ from typing import Any
 import httpx
 
 from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSession
-from ziran.domain.ports.trace_ingestor import ExportError, TraceIngestor
+from ziran.domain.ports.trace_ingestor import TraceIngestor
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.trace_ingestors.export_file import (
     BAD_SPAN,
     call_fields,
+    export_rows,
     objects,
-    read_documents,
+    trace_entry,
     within_spans,
 )
 
@@ -106,13 +107,8 @@ class LangfuseIngestor(TraceIngestor):
             msg = f"Langfuse trace file not found: {path}"
             raise FileNotFoundError(msg)
 
-        self.reading = reading = ExportReading()
-        documents = read_documents(path, reading)
-        if not documents:
-            raise ExportError(f"Langfuse trace file is empty: {path}")
-        rows = objects(
-            [row for doc in documents for row in (doc if isinstance(doc, list) else [doc])], reading
-        )
+        self.reading = reading = ExportReading(bounded=self.bounded)
+        rows = export_rows(path, reading, "data", "Langfuse")
         traces: list[dict[str, Any]] = []
         observations: list[dict[str, Any]] = []
         for row in rows:  # an observation has a type, a trace has none
@@ -277,9 +273,13 @@ class LangfuseIngestor(TraceIngestor):
         session_id = trace_data.get("sessionId") or trace_id
 
         tool_calls: list[ToolCallEvent] = []
+        parents: dict[tuple[str, str], Any] = {}
         for obs in within_spans(
             objects(trace_data.get("observations"), self.reading), self.reading
         ):
+            parents[str(obs.get("traceId") or trace_id), str(obs.get("id"))] = obs.get(
+                "parentObservationId"
+            )
             obs_type = obs.get("type", "")
             if obs_type not in _TOOL_TYPES:
                 continue
@@ -308,6 +308,7 @@ class LangfuseIngestor(TraceIngestor):
             return None
 
         tool_calls.sort(key=lambda tc: tc.timestamp)
+        trace_entry(tool_calls, parents)
 
         # Determine session time bounds
         start_str = trace_data.get("startTime", "")

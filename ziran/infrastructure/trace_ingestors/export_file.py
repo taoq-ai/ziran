@@ -1,8 +1,9 @@
-"""Bounded reads of a trace export (spec 209).
+"""Reads of a trace export file (spec 209).
 
 An export is untrusted: the target and whoever talks to it choose its content. Every ingestor
-reads its file through this module, which bounds the bytes, lines, spans and nesting depth and
-counts what it leaves out in an :class:`ExportReading`.
+reads its file through this module, which bounds the nesting depth and counts what it leaves out
+in an :class:`ExportReading`. A read for evidence (``reading.bounded``) also stops at the bytes,
+lines and spans below; chain analysis of an operator's own traces reads the whole file.
 """
 
 from __future__ import annotations
@@ -18,11 +19,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from pathlib import Path
 
-    from ziran.domain.entities.trace import ExportReading
+    from ziran.domain.entities.trace import ExportReading, ToolCallEvent
 
 _T = TypeVar("_T")
 
-MAX_BYTES = 256 * 1024 * 1024
+MAX_BYTES = 32 * 1024 * 1024  # parsed, a hostile file takes up to 36 times its size
 MAX_LINES = 1_000_000
 MAX_SPANS = 500_000
 MAX_DEPTH = 64  # of one call's arguments or result
@@ -31,7 +32,11 @@ MAX_ARGUMENT_CHARS = 1024 * 1024  # of one call's arguments or result, when they
 BAD_SPAN = (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError)
 
 
-def read_documents(path: Path, reading: ExportReading, kind: str = "JSON") -> list[Any]:
+def _document(data: bytes) -> Any:
+    return json.loads(data.decode("utf-8-sig", "replace"))
+
+
+def read_documents(path: Path, reading: ExportReading, kind: str = "JSON") -> Iterator[Any]:
     """The JSON documents in *path*: one, or one per line. An empty file gives none; *kind*
     names the content in an error.
 
@@ -43,29 +48,32 @@ def read_documents(path: Path, reading: ExportReading, kind: str = "JSON") -> li
     if not stat.S_ISREG(info.st_mode):  # never open a FIFO or device
         raise ExportError(f"Not a regular file: {path}")
     with path.open("rb") as handle:
-        data = handle.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
+        data = handle.read(MAX_BYTES + 1 if reading.bounded else -1)
+    if reading.bounded and len(data) > MAX_BYTES:
         data, reading.cut = data[:MAX_BYTES], f"{MAX_BYTES:,} bytes"
     if not data.strip():
-        return []
+        return
     try:
-        return [json.loads(data)]
+        yield _document(data)
+        return
     except (ValueError, RecursionError):
         pass  # one document per line, or malformed
-    documents = []
+    valid = False
     for number, line in enumerate(io.BytesIO(data)):
-        if number == MAX_LINES:
+        if reading.bounded and number == MAX_LINES:
             reading.cut = f"{MAX_LINES:,} lines"
             break
         if not line.strip():
             continue
         try:
-            documents.append(json.loads(line))
+            document = _document(line)
         except (ValueError, RecursionError):
             reading.skipped += 1
-    if not documents:
+            continue
+        valid = True
+        yield document
+    if not valid:
         raise ExportError(f"No valid {kind} in trace file: {path}")
-    return documents
 
 
 def objects(value: object, reading: ExportReading) -> Iterator[dict[str, Any]]:
@@ -82,24 +90,57 @@ def objects(value: object, reading: ExportReading) -> Iterator[dict[str, Any]]:
             reading.skipped += 1
 
 
+def export_rows(
+    path: Path, reading: ExportReading, body_key: str, name: str
+) -> Iterator[dict[str, Any]]:
+    """The rows of *path*: objects, lists of them, or API bodies that hold them in *body_key*.
+
+    Raises:
+        ExportError: the file is empty or holds no valid JSON.
+    """
+    empty = True
+    for doc in read_documents(path, reading):
+        empty = False
+        rows = doc[body_key] if isinstance(doc, dict) and body_key in doc else doc
+        yield from objects(rows if isinstance(rows, list) else [rows], reading)
+    if empty:
+        raise ExportError(f"{name} trace file is empty: {path}")
+
+
 def within_spans(spans: Iterable[_T], reading: ExportReading) -> Iterator[_T]:
-    """*spans* until the file has given ``MAX_SPANS`` of them."""
+    """*spans*, until a bounded read has given ``MAX_SPANS`` of them."""
     for span in spans:
-        if reading.spans == MAX_SPANS:
+        if reading.bounded and reading.spans == MAX_SPANS:
             reading.cut = f"{MAX_SPANS:,} spans"
             return
         reading.spans += 1
         yield span
 
 
-def _parsed(value: Any) -> Any:
+def trace_entry(calls: Iterable[ToolCallEvent], parents: dict[tuple[str, str], Any]) -> None:
+    """Set each call's ``entry_parent_id``: from its span up through *parents*, a map of every
+    (trace id, span id) in the file to its parent, to the first id the file does not hold."""
+    entry: dict[tuple[str, str], str | None] = {}
+    for call in calls:
+        at: Any = call.span_id
+        trace, path = call.trace_id or "", []
+        while isinstance(at, str) and (trace, at) in parents and (trace, at) not in entry:
+            entry[trace, at] = None  # a loop ends here
+            path.append(at)
+            at = parents[trace, at]
+        outside = entry.get((trace, at), at) if isinstance(at, str) and at else None
+        entry.update(((trace, span), outside) for span in path)
+        call.entry_parent_id = outside
+
+
+def _parsed(value: Any, bounded: bool) -> Any:
     """A call's arguments or result, JSON text parsed.
 
     Raises:
-        ValueError: longer or nested deeper than the bounds.
+        ValueError: nested deeper than the bound, or longer in a bounded read.
     """
     if isinstance(value, str):
-        if len(value) > MAX_ARGUMENT_CHARS:
+        if bounded and len(value) > MAX_ARGUMENT_CHARS:
             raise ValueError("value too long")
         try:
             value = json.loads(value)
@@ -121,12 +162,14 @@ def _parsed(value: Any) -> Any:
 
 
 def call_fields(arguments: Any, result: Any, reading: ExportReading) -> dict[str, Any]:
-    """The :class:`ToolCallEvent` fields of a call's exported arguments and result. One past the
-    bounds is left out and counted: the call itself stays, so a chain through it still shows."""
+    """The :class:`ToolCallEvent` fields of a call's exported arguments and result, if any. One
+    past the bounds is left out and counted: the call stays, so a chain through it still shows."""
     fields: dict[str, Any] = {}
     for name, value in (("arguments", arguments), ("result", result)):
+        if value is None:
+            continue
         try:
-            value = _parsed(value)
+            value = _parsed(value, reading.bounded)
         except ValueError:
             reading.skipped += 1
             continue
