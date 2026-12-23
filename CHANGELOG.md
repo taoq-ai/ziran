@@ -85,6 +85,21 @@
   server that sends its answer too slowly now counts as unreachable. See the
   [CLI reference](docs/reference/cli.md#ziran-watch-registry) for the limits.
 
+### Watched MCP servers that answer with too much
+
+- `ziran watch-registry` limits what one server can make it do: 16 MiB for its answer, 10,000
+  tools, 1024 characters for a tool name and 20,000 findings. A server over a limit is named on
+  stderr with the reason, the exit code is `2`, and its snapshot stays as it was. Before, an HTTP
+  answer without end filled the memory, and 16,000 tools with an allowlist of 50 names took almost a
+  minute. See the [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+- A tool description with a long run of spaces no longer keeps the metadata analysis of
+  `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
+- The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
+  most severe first, and say how many are only in the report. The alert that says so names the server
+  and the tools.
+- The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
+  indentation would make more than 8 times larger, is written without indentation.
+
 ### Hosts in chain findings
 
 - `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a

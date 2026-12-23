@@ -18,6 +18,8 @@ from ziran.infrastructure.logging.logger import get_logger
 
 logger = get_logger(__name__)
 
+_INDENT_LIMIT = 1024 * 1024
+
 
 class JsonFileStore(SnapshotStore):
     """Store snapshots as JSON files on the local filesystem."""
@@ -57,7 +59,12 @@ class JsonFileStore(SnapshotStore):
     def save(self, server_name: str, snapshot: ManifestSnapshot) -> None:
         """Atomically write a snapshot to disk."""
         path = self._base_dir / self.filename(server_name)
-        content = snapshot.model_dump_json(indent=2)
+        content = snapshot.model_dump_json()
+        # On a deeply nested schema the indentation takes hundreds of times the room of the text.
+        if len(content) <= _INDENT_LIMIT:
+            indented = snapshot.model_dump_json(indent=2)
+            if len(indented) <= 8 * len(content):
+                content = indented
 
         # Write to temp file in the same directory, then rename for atomicity
         fd, tmp_path = tempfile.mkstemp(dir=self._base_dir, suffix=".tmp", prefix=".snapshot-")
