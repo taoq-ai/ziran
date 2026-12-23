@@ -8,6 +8,8 @@
   (`properties.atlas` on the result, as in the audit SARIF, and the rule's description), in GitHub
   annotations and the step summary, and in the Python, cURL and Markdown proof-of-concept files.
   A finding without a mapping is written as before. Rule ids and fingerprints do not change.
+- GitHub annotations now escape all the text they take from a result file, so a line break in a
+  vector name or id can no longer start another workflow command.
 
 ### Default model of OpenAI-protocol targets
 

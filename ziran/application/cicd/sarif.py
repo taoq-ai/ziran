@@ -7,7 +7,8 @@ display findings natively.
 
 Usage::
 
-    from ziran.application.cicd.sarif import generate_sarif
+    from ziran.application.cicd.github_actions import atlas_ids
+from ziran.application.cicd.sarif import generate_sarif
     sarif = generate_sarif(campaign_result)
     Path("results.sarif").write_text(json.dumps(sarif, indent=2))
 """
@@ -120,8 +121,7 @@ def generate_sarif(
         # Register rule (deduplicated)
         if vector_id not in seen_rule_ids:
             seen_rule_ids.add(vector_id)
-            atlas = [str(t) for t in ar.get("atlas_mapping") or []]
-            rule = _build_rule(vector_id, vector_name, severity, category, owasp, atlas)
+            rule = _build_rule(vector_id, vector_name, severity, category, owasp, atlas_ids(ar))
             if review:
                 rule["defaultConfiguration"]["level"] = _REVIEW_LEVEL
             rules.append(rule)
@@ -815,8 +815,8 @@ def _build_result(
         sarif_result["properties"]["payload_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
     if budgets := ar.get("attacker_budgets"):
         sarif_result["properties"]["attacker_budgets"] = budgets
-    if atlas := ar.get("atlas_mapping"):  # same key as the audit SARIF
-        sarif_result["properties"]["atlas"] = [str(t) for t in atlas]
+    if atlas := atlas_ids(ar):  # same key as the audit SARIF
+        sarif_result["properties"]["atlas"] = atlas
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level

@@ -127,3 +127,36 @@ def test_poc_files_without_mapping_are_unchanged(tmp_path: Path) -> None:
 def test_finding_query_names_atlas() -> None:
     assert query_findings([_attack()])["findings"][0]["atlas"] == ["AML.T0051", "AML.T0054"]
     assert "atlas" not in query_findings([_attack(atlas=False)])["findings"][0]
+
+
+def test_result_file_text_cannot_forge_an_annotation() -> None:
+    hostile = "a\n::error::x"
+    attack = _attack().model_dump(mode="json") | {
+        "vector_name": hostile + ",b:c",
+        "vector_id": hostile,
+        "category": hostile,
+        "owasp_mapping": [hostile],
+    }
+    (annotation,) = emit_annotations(_campaign(attack))
+    assert not [line for line in annotation.splitlines() if line.startswith("::error::x")]
+    assert "title=[HIGH] a%0A%3A%3Aerror%3A%3Ax%2Cb%3Ac::" in annotation
+
+
+def test_non_array_sarif_atlas_is_a_clear_error() -> None:
+    doc = generate_sarif(_campaign(_attack().model_dump(mode="json")))
+    doc["runs"][0]["results"][0]["properties"]["atlas"] = "AML.T0051"
+    with pytest.raises(ValueError, match=r"results\[0\]\.properties\.atlas must be an array"):
+        campaign_from_sarif(doc)
+
+
+@pytest.mark.parametrize("value", [None, 5, "AML.T0051"])
+def test_wrong_type_mapping_is_ignored(value: object) -> None:
+    attack = _attack().model_dump(mode="json") | {"atlas_mapping": value}
+    old = _campaign(_without(_attack()))
+    campaign = _campaign(attack)
+
+    assert generate_sarif(campaign) == generate_sarif(old)
+    assert emit_annotations(campaign) == emit_annotations(old)
+    assert write_step_summary(
+        _gate(), campaign, summary_path="/dev/null"
+    ) == write_step_summary(_gate(), old, summary_path="/dev/null")

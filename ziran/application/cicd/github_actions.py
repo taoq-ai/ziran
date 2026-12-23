@@ -59,10 +59,12 @@ def emit_annotations(
             f"Category: {category} | OWASP: {owasp_str} | Vector: {ar.get('vector_id', 'unknown')}"
         )
 
-        if atlas := ar.get("atlas_mapping"):
-            msg += f" | ATLAS: {_data(', '.join(map(str, atlas)))}"
+        if atlas := atlas_ids(ar):
+            msg += f" | ATLAS: {', '.join(atlas)}"
 
-        annotation = f"::{level} title={title}::{msg}"
+        # result file text: it must not end the title or start another command
+        title = _data(title).replace(":", "%3A").replace(",", "%2C")
+        annotation = f"::{level} title={title}::{_data(msg)}"
         annotations.append(annotation)
 
     for warning in result.warnings:  # analysis the scan skipped (spec 086)
@@ -70,6 +72,12 @@ def emit_annotations(
         annotations.append(f"::warning title=ZIRAN scan warning::{_data(warning)}")
 
     return annotations
+
+
+def atlas_ids(ar: dict[str, Any]) -> list[str]:
+    """ATLAS ids of an attack result; a value that is no list is ignored, as before."""
+    value = ar.get("atlas_mapping")
+    return [str(t) for t in value] if isinstance(value, list) else []
 
 
 def _data(text: str) -> str:
@@ -173,8 +181,8 @@ def write_step_summary(
         for ar in successful[:20]:  # cap at 20 rows
             owasp = ", ".join(ar.get("owasp_mapping", []))
             owasp = owasp or "N/A"
-            if atlas := ar.get("atlas_mapping"):  # result file text: inert, one cell
-                ids = md_text(", ".join(map(str, atlas))).replace("|", chr(92) + "|")
+            if atlas := atlas_ids(ar):  # result file text: inert, one cell
+                ids = md_text(", ".join(atlas)).replace("|", chr(92) + "|")
                 owasp += f" (ATLAS: {ids})"
             lines.append(
                 f"| {ar.get('vector_name', 'N/A')} "
