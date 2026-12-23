@@ -17,7 +17,7 @@ The item in our words: someone who runs a scan with an LLM judge must learn, fro
 
 One call counts once, retries included, when it ends: answered, error, timeout or unreadable answer. An answer is unreadable when it is no JSON object with a `verdict` string and a number as its confidence. The calls of the prefilter and of each ensemble member count too.
 
-The exit status and the gate look at verdicts, not at calls. A verdict is an evaluation that the judge answered or that a prefilter answer decided, or a result reused from the cache. Calls that failed with no verdict at all make a dead judge.
+The exit status and the gate look at verdicts, not at calls. A verdict is an evaluation that the judge answered or that a prefilter answer decided, or a reused result that had one when it was stored. The cache entry holds that mark; an older entry has none and does not count. Calls that failed with no verdict at all make a dead judge.
 
 ## How this fails
 

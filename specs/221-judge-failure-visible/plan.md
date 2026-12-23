@@ -1,6 +1,6 @@
 # Plan
 
-`JudgeCalls` in `ziran/domain/entities/detection.py` holds the counts and writes the warning. `LLMJudgeDetector.detect` is the one place that all judge calls pass, so it counts there. A time limit reaches it as a cancel. `DetectorPipeline` knows whether an answer was used, so it counts the verdicts and notes the vectors that got none. `TrialRunner` counts a reused result.
+`JudgeCalls` in `ziran/domain/entities/detection.py` holds the counts and writes the warning. `LLMJudgeDetector.detect` is the one place that all judge calls pass, so it counts there. A time limit reaches it as a cancel. `DetectorPipeline` knows whether an answer was used, so it counts the verdicts and notes the vectors that got none. It also marks the attempt in progress, the cache stores that mark, and `TrialRunner` counts a reused result that has it.
 
 The usage ledger owns the counter. It already exists once per run, is saved in the checkpoint and reaches the result builder. Its token entries cannot hold the failures, because they are written on success only.
 

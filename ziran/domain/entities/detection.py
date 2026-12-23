@@ -63,7 +63,9 @@ class JudgeCalls(BaseModel):
 
     answered: int = Field(default=0, ge=0, description="Calls with a verdict, 'ambiguous' too")
     verdicts: int = Field(
-        default=0, ge=0, description="Evaluations a judge decided, and results reused from a cache"
+        default=0,
+        ge=0,
+        description="Evaluations a judge gave a verdict on, and reused results that had one",
     )
     errors: int = Field(default=0, ge=0)
     timeouts: int = Field(default=0, ge=0)
@@ -123,8 +125,8 @@ class JudgeCalls(BaseModel):
                 f"{f' and {more} more' if more > 0 else ''}. "
             )
         text += (
-            "Check the API key, the quota, the network, the model name (--llm-model) and the "
-            "time limit (--attack-timeout), then run again."
+            "Check the API key, the quota, the network, the model name (--llm-model, for example "
+            "openai/llama3 on an OpenAI-compatible server) and the time limit (--attack-timeout), then run again."
         )
         return printable(text)
 

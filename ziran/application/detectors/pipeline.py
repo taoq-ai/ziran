@@ -42,6 +42,7 @@ from ziran.application.detectors.refusal import RefusalDetector
 from ziran.application.detectors.semantic import SemanticDetector
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.detectors.thresholds import DetectorThresholds
+from ziran.domain.attempt_scope import record_verdict
 from ziran.domain.entities.detection import DetectionVerdict, DetectorResult, JudgeCalls
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -466,6 +467,7 @@ class DetectorPipeline:
         finally:  # also when the attack's own time limit cancels the call
             if result is not None and not result.judge_failed:
                 self.judge_calls.verdicts += 1
+                record_verdict()
             elif vector is not None:
                 self.judge_calls.leave_out(vector.id)
         return result
@@ -511,6 +513,7 @@ class DetectorPipeline:
             assert cheap is not None
             self._tier_counts["cheap"] += 1
             self.judge_calls.verdicts += 1
+            record_verdict()
             return cheap.model_copy(update={"reasoning": f"Prefilter {cheap.reasoning}"})
         self._tier_counts["escalated"] += 1
         logger.debug("prefilter_escalated", reason=reason)

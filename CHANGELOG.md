@@ -76,7 +76,7 @@
   OpenAI-compatible server. `create_llm_client` raises `ValueError` in the same case.
 - A scan with an LLM model stops with exit `1` when the LLM client cannot be created, for example
   without the `llm` extra. It went on without a judge before.
-- `--incremental` does not store a result that no judge gave a verdict on.
+- `--incremental` does not store a result when a failed judge call left a reply without a verdict.
 - `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
   and in autonomous mode when the agent's own model fails.
 

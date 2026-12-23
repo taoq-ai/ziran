@@ -227,7 +227,7 @@ class TrialRunner:
         else:
             with attempt_scope() as attempt:
                 attempt.replayed = True
-            if self.budget is not None:
+            if self.budget is not None and attempt.judged:
                 self.budget.ledger.judge_calls.verdicts += 1
         if self.budget is not None:  # per trial, so the cap sees each run
             tu = result.token_usage

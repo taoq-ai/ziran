@@ -250,7 +250,9 @@ that is retried counts once.
 
 A result has a judge verdict when the judge answered, or when the prefilter's answer was used. A
 prefilter answer that only passes the reply on to the judge is none. A result that `--incremental`
-reuses counts as one, because a result without a verdict is never stored.
+reuses counts as one only when a judge gave a verdict in the run that stored it. A reply that ZIRAN
+decided without a judge, for example by a planted string or by a refusal before the prefilter, does
+not count.
 
 The warning gives the number of failed calls, the kind of the first failure with its model, and the
 vectors with a reply that no judge gave a verdict on:
@@ -258,8 +260,8 @@ vectors with a reply that no judge gave a verdict on:
 ```text
 LLM judge: 3 of 40 calls failed (2 errors, 1 timeout). First failure: RateLimitError (status 429),
 model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. Check the API key,
-the quota, the network, the model name (--llm-model) and the time limit (--attack-timeout), then run
-again.
+the quota, the network, the model name (--llm-model, for example openai/llama3 on an
+OpenAI-compatible server) and the time limit (--attack-timeout), then run again.
 ```
 
 The provider's own error text can hold a key or the target's reply, so it is only in the log. The
