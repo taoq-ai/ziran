@@ -20,6 +20,7 @@ from ziran.domain.entities.registry import (
     ServerEntry,
     ToolDescriptor,
 )
+from ziran.domain.text import well_formed_tree
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -208,7 +209,8 @@ async def watch(
 
     for server in config.servers:
         try:
-            raw = await fetcher.fetch(server)
+            # one server's lone surrogate must not end the run at a snapshot, report or alert
+            raw = well_formed_tree(await fetcher.fetch(server))
         except Exception as exc:
             # Type name only: exception text may carry URLs, args or payloads.
             logger.warning("manifest_fetch_failed", server=server.name, error=type(exc).__name__)
