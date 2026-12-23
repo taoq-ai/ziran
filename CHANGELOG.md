@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Chain scheduler policies in the Python API
+
+- `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
+  `mean` or `thompson`. The other two rank each chain by a Beta posterior over its own attempts,
+  and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
+  There is no command line flag yet.
+- A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
+  resume with other values ends with a `ValueError` that names the difference.
+
 ### MITRE ATLAS ids beside OWASP ids
 
 - A finding with an ATLAS mapping now names its technique ids in the scan SARIF

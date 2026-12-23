@@ -7,19 +7,22 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 ## Phase 1: default off (US1)
 
-- [ ] T001 [US1] Extend `tests/unit/application/test_graph_planner.py` and
+- [x] T001 [US1] Extend `tests/unit/application/test_graph_planner.py` and
   `tests/unit/application/test_chain_status.py`: with default arguments `replan` and `attempts`
   equal today's output field by field on every existing fixture; calling `replan` with
   `policy="mean"` and `should_run` at all must fail with a missing-API error before the code
   exists; the new `ChainAttempt` fields are absent from the dump of a legacy result, which the
   previous release's models (vendored as a fixture schema) load.
-- [ ] T002 [US1] Add the keyword arguments to `replan` and `attempts` with `policy="legacy"` as
+- [x] T002 [US1] Add the keyword arguments to `replan` and `attempts` with `policy="legacy"` as
   the unchanged path; add the `ChainAttempt` and `ChainRank` fields with omitted-when-unset
   dumping.
+  Done for `replan` and `ChainRank` (`score`, `draw`). A field is added with the code that fills
+  it, so the `ChainAttempt` fields and the arguments of `attempts` come with T012 and T015, and
+  `ChainRank.eligible` and `rung` with T012 and T019.
 
 ## Phase 2: posteriors, order and the simulation (US1)
 
-- [ ] T003 [US1] Write `tests/unit/application/test_chain_scheduler.py`, ordering part: counts
+- [x] T003 [US1] Write `tests/unit/application/test_chain_scheduler.py`, ordering part: counts
   from attempt records on each basis; replayed records skipped; the model shape rule (all nested
   gives nested; one end-to-end chain makes every chain end to end); stage counts only from
   attempts that reached the stage; `mean` and `thompson` scores; the sort key including the
@@ -27,16 +30,20 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   seed, results and scheduler record give the same ranking with chains supplied in reverse
   order and in a subprocess; with injected draws a tied posterior is ordered by the draw; two
   agents with equal tool names keep separate posteriors; a cross-owner chain is keyed by scope.
-- [ ] T004 [P] [US1] Write `tests/unit/application/test_chain_scheduler_sim.py` per
+- [x] T004 [P] [US1] Write `tests/unit/application/test_chain_scheduler_sim.py` per
   `contracts/simulation.md`: the three keyed streams; cases A, B, C with their assertions on
   worlds 0 to 1999; case D printed; case E equal counts under another execution order; case F.
-- [ ] T005 [US1] Extend `tests/integration/test_scanner_incremental_checkpoint.py` first: a
+  To keep the file near 20 seconds, the rows that are printed and not asserted use fewer worlds
+  and the variant that ranks before every attempt is left to the benchmark (T022). Case F is in
+  `test_chain_scheduler.py`.
+- [x] T005 [US1] Extend `tests/integration/test_scanner_incremental_checkpoint.py` first: a
   resume mid-campaign gives the same order; a repeated phase draws again; a changed witness
   starts a new stream; a resume with a changed seed, policy, prior or threshold is refused; a
   stored target with no vector ids and a replay outcome survives.
-- [ ] T006 [US1] Implement posteriors, the model shape, the two policies and the sort key in
+  The threshold is compared from T012 on, when `--stop-below` exists.
+- [x] T006 [US1] Implement posteriors, the model shape, the two policies and the sort key in
   `chain_planner.py`.
-- [ ] T007 [US1] Add `CampaignCheckpoint.scheduler`; pass policy, seed and phase occurrence from
+- [x] T007 [US1] Add `CampaignCheckpoint.scheduler`; pass policy, seed and phase occurrence from
   `phase_executor.py` and `chain_targeting.campaign_context`.
 
 ## Phase 3: stopping, the bound and the cap (US2, US4)
