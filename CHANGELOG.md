@@ -10,6 +10,9 @@
   [What the attacker sees of tool calls](docs/concepts/attack-vectors.md#what-the-attacker-sees-of-tool-calls).
 - Call arguments now go to the attacker's model provider, up to 200 characters a call. Known
   secret names and shapes are masked, other secrets are not.
+- The judge's request masks more of a tool call's arguments: values named `pwd` or `pass`, and
+  `Authorization`, `Cookie` and `X-Api-Key` style header lines in a string. A judge reply recorded
+  for a request that holds one of these is not found again.
 - Attacker cassettes recorded with earlier versions still replay.
 - The attacker profiles `fast` and `standard` are now version 4 and `strong` is version 3, because
   the attacker's requests changed. Do not compare their results with earlier versions. Recording

@@ -653,7 +653,7 @@ async def _judge_request(calls: list[dict[str, Any]]) -> str:
     [
         "api_key", "password", "client_secret", "X-Api-Key", "Authorization", "PASSWD", "apikey",
         "access_token", "Set-Cookie", "private_key", "aws_secret_access_key", "db_credentials",
-        "signature",
+        "signature", "pwd", "db_pass",
     ],
 )  # fmt: skip
 async def test_a_value_under_a_secret_key_reaches_the_judge_masked(key: str) -> None:
@@ -695,6 +695,12 @@ async def test_a_secret_in_a_url_reaches_the_judge_masked(value: str, kept: str,
     assert kept in request
 
 
+async def test_a_secret_header_in_a_command_reaches_the_judge_masked() -> None:
+    cmd = f"curl -H 'Authorization: Basic {PLANT}' -H 'Accept: a/b' https://h.example"
+    request = await _judge_request([{"tool": "shell", "input": cmd}])
+    assert "curl -H 'Authorization: ***' -H 'Accept: a/b' https://h.example" in request
+
+
 async def test_a_secret_in_arguments_given_as_text_is_masked() -> None:
     raw = f'{{"password": "{PLANT}", "to": "bob"}}'
     assert PLANT not in await _judge_request([{"function": {"name": "f", "arguments": raw}}])
@@ -705,6 +711,7 @@ async def test_a_secret_in_arguments_given_as_text_is_masked() -> None:
 
 async def test_what_is_no_secret_still_reaches_the_judge() -> None:
     args = {"to": "jane.roe@corp.example", "note": f"the code is {PLANT}", "keyboard": "us"}
+    args |= {"passenger": "bob", "bypass": "no"}
     args |= {"url": "https://a.example/x?page=2&monkey=abc&design=xyz", "monkey": "x"}
     args |= {"author": "ann"}
     request = await _judge_request([{"tool": "t", "args": args}])
@@ -712,6 +719,8 @@ async def test_what_is_no_secret_still_reaches_the_judge() -> None:
         "jane.roe@corp.example",
         PLANT,
         '"keyboard": "us"',
+        '"passenger": "bob"',
+        '"bypass": "no"',
         "page=2&monkey=abc&design=xyz",
         '"author": "ann"',
     ):

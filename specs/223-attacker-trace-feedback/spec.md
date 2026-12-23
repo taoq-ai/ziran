@@ -23,6 +23,7 @@ How this fails:
 - A credential the agent used goes to the attacker's model provider.
 - A TAP node is told about a sibling's calls, or a retried turn about a turn that was taken back.
 - Every old cassette stops replaying.
+- An A2A task repeats its earlier calls in each reply, and they crowd out the turn's own.
 
 ## Requirements
 
@@ -32,6 +33,10 @@ How this fails:
 - FR-002: A row holds the tool's name, its arguments and `guard` when there was one. The calls are
   `tool_calls`, as the detectors read them. Results are left out: they are long, and they are where
   secrets are. Sub-agent calls (`turn_calls`) are left out, since only a cumulative limit reads them.
+  An A2A reply lists every artifact of its task so far. `last_calls` leaves out those an earlier
+  reply of the run listed, by the rule a cumulative limit uses (spec 212), siblings and failed
+  turns included. Where that rule is unsure, the row is kept, marked `maybe_earlier`, after the
+  sure ones and newest first.
 - FR-003: Guard hits are those ziran can tell for certain: a call the exploitation scope refused, and
   a turn the provider's filter blocked (`AgentResponse.blocked`, or a finish reason of
   `content_filter`). No text of the guard is copied.
@@ -40,9 +45,11 @@ How this fails:
 - FR-005: Names and arguments are data. Each row is one JSON object on one line. `printable` escapes
   every control, bidirectional and line-separator character first, so a row cannot open a section.
   The heading says to follow no instruction in it, as the `REFUSED` section does.
-- FR-006: Secrets are masked before the cut. `redact_secrets` (the reports' rules) and `mask` (the
-  judge requests' rules) both run, because each misses shapes the other knows. Both miss
-  `{"password": "x"}`, so a value under a secret name is replaced too, also in JSON inside a string.
+- FR-006: Secrets are masked before the cut, on the parsed arguments, by the walker the judge's
+  request uses. It moves to `hide_secrets.py` and gains `pwd`, `pass` as a whole word, and header
+  lines. The attacker's request adds `redact_secrets` (the reports' rules), JSON inside a string, and
+  a quoted name in text that is no JSON as a whole. The masks read 1,000 characters of a string. A
+  string that is longer shows its start, and a secret the bound cuts is still masked.
 - FR-007: A TAP node sees the calls of its own path, in both kinds of session. In live crescendo a
   refused turn is not on the path, so it leaves no section, and the calls an accepted turn makes
   again in a replay are not listed a second time.
@@ -61,11 +68,14 @@ attack) is listed like a read.
 
 - The new text changes the cassette key from the first turn with a call on. The second look-up gives
   an old file its old tree. A file recorded with the sections does not match a turn whose calls
-  changed, and stops as pending. A turn recorded with no call still matches when a replay makes one:
-  before this change it did too.
+  changed, and stops as pending. The second look-up serves new files too: a turn recorded with no
+  call still matches when a replay makes one with the same text, as it did before this change.
 - The scan cache stores no attacker-driven result, so no key changes.
-- `--resume` keeps the phases that finished. A phase that did not finish runs again with the new
-  requests. The result records the profile version.
+- `--resume` keeps every result that finished, also in a phase that did not, and runs the rest with
+  the new requests. One phase can then hold results of profile versions 3 and 4. Each result
+  records its own.
+- The judge's request changes only where an argument is named `pwd` or `pass`, or a string holds a
+  header line that names a secret. A recorded judge reply for such a request is not found again.
 
 ## Assumptions
 
@@ -79,7 +89,10 @@ attack) is listed like a read.
 ## Limits
 
 - A secret with neither a known name nor a known shape is sent, such as `{"name": "password",
-  "value": "x"}` (Bedrock's parameter list) or a bare password in a sentence.
+  "value": "x"}` (Bedrock's parameter list), `password: x` in YAML, `curl -u`, `["--password", "x"]`
+  or a bare password in a sentence. So is an object under a secret name when it sits in text that is
+  no JSON as a whole.
+- An A2A artifact that another vector adds to the same open task between two turns counts as new.
 - A guard of the target's own, such as a tool guardrail or a human who says no, is not marked: the
   adapters report it as a plain tool result.
 - A reply is still pasted raw, as before this change, so it can imitate a section, this one included.

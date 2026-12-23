@@ -2,7 +2,10 @@
 
 - `ziran/application/attacks/turn_record.py` (new): `turn_record` writes a turn's section, or an empty
   string. `without_records` takes the sections out of a request again.
-- `ziran/application/attacks/campaign.py`: `_node` keeps the section of an answered node in
+- `ziran/application/detectors/hide_secrets.py` (new): the walker and its rules, moved out of
+  `pipeline.py`, which calls it as before. It imports the hybrid package's mask only when it runs.
+- `ziran/application/goals/judge.py`: `last_calls`, on top of `_repeats`.
+- `ziran/application/attacks/campaign.py`: `_book` keeps what each reply listed. `_node` keeps the section of an answered node in
   `_Tree.records`, and `_request` adds it for each node on the path. It is written once, since every
   later request repeats it.
 - `ziran/application/attacks/pair.py`: the loop keeps the last try's section and `_ask` adds it.

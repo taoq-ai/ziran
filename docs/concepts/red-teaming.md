@@ -114,10 +114,17 @@ and enforce the overall test window separately.
 
 ## What leaves the machine
 
-For runs configured with `--attacker-model`, the provider receives the vector's description and
-every reply from the target agent. Those replies can contain sensitive data. Agree on the
-provider and the data it may receive. In exploitation mode with `--tools stub`, in-process
-source tools return canary data, so their replies carry no real tool content. `--attacker-cassette` supports replay of recorded attacker
+For runs configured with `--attacker-model` or `--attacker-profile`, the provider receives the
+vector's description, the target agent's replies, and the names, arguments and guard hits of the
+[tool calls](attack-vectors.md#what-the-attacker-sees-of-tool-calls) the agent made on those turns.
+Replies are sent as they are. Known secret names and shapes in the arguments are masked, but that is
+best effort. Both can contain sensitive data. Agree on the provider and the data it may receive.
+
+`--tools stub` alone stops only sink tools: source tools still run and return real data, which can
+show up in a reply or in a later call's arguments. With `--exploit-scope`, which needs
+`--tools stub`, no in-process tool runs and source tools return canary data, so no real tool
+content reaches the provider. What the agent already holds, such as its system prompt, still can.
+`--attacker-cassette` supports replay of recorded attacker
 model replies without a call to that provider. The target and other model-backed features can
 still make network requests during replay.
 

@@ -74,8 +74,8 @@ async def _shared() -> list[Any]:
         attacker.requests[0],  # the PAIR request
         _request(tree, "1.2", path),  # type: ignore[arg-type]  # the TAP and Crescendo request
         _request(tree, "2r1", path[:1], path[1:]),  # type: ignore[arg-type]  # after a refusal
-        turn_record("", reply),  # the calls of a turn
-        turn_record("1", reply),
+        turn_record("", reply, [reply.tool_calls]),  # the calls of a turn
+        turn_record("1", reply, [reply.tool_calls]),
         MAX_ARGS,
         MAX_BACKTRACKS,
         PairConfig().model_dump(mode="json"),

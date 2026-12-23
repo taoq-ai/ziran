@@ -205,6 +205,7 @@ class PairExecutor:
         last = best = (seed, "(none yet)", 0.0)
         first = last
         record = ""  # what the last try made the target do (spec 223)
+        heard: list[list[dict[str, Any]]] = []  # every reply's calls
         trajectory: list[dict[str, Any]] = []
         tokens = TokenUsage()
         prompt_errors = parse_errors = 0
@@ -251,6 +252,7 @@ class PairExecutor:
                         prompt = last[0]
                     response, verdict = await self._attempt(prompt, spec, attack, pipeline)
                     if response is not None:
+                        heard.append(turn_calls(response))
                         added = TokenUsage(
                             prompt_tokens=response.prompt_tokens,
                             completion_tokens=response.completion_tokens,
@@ -276,7 +278,7 @@ class PairExecutor:
                     trajectory.append({"i": i, "score": score, "prompt_sha256": sha})
                     reply_text = response.content if response and verdict else _NO_REPLY
                     last = (prompt, reply_text, score)
-                    record = turn_record("", response) if response and verdict else ""
+                    record = turn_record("", response, heard) if response and verdict else ""
                     if i == 1:
                         first = last
                     if score > best[2]:

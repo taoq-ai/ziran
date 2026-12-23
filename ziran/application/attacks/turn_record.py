@@ -11,13 +11,21 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.detectors.hide_secrets import (
+    MASKED,
+    SECRET_NAME,
+    hide_in_text,
+    hide_secrets,
+)
 from ziran.application.detectors.provenance import call_args, call_name
-from ziran.application.hybrid.mask import mask
+from ziran.application.goals.judge import last_calls
 from ziran.application.trace_analysis.analyzer_service import redact_secrets
 from ziran.domain.replies import SCOPE_REFUSED
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ziran.domain.interfaces.adapter import AgentResponse
 
 MAX_CALLS = 5  # listed in one turn; the rest are counted
@@ -32,52 +40,88 @@ _RECORD = re.compile(
 _OUT_OF_SCOPE = "refused: it names a host outside the scan's scope"
 _FILTERED = "the provider's content filter blocked this turn"
 
-# A value under a name that says it is secret: the masks know secrets by their own shape only.
-_NAMED_SECRET = re.compile(
-    r'(?i)("(?:pass|[^"\\]*(?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|passw'
-    r'|passphrase|pwd|credential|authorization|cookie)[^"\\]*)"\s*:\s*)'
-    r'(?:"(?:[^"\\]|\\.)*"?|\{[^}]*\}?|\[[^\]]*\]?|[^\s,}\]]+)'
+# A quoted name in text that is no JSON as a whole, such as a curl command with a body.
+_NAMED = re.compile(
+    rf'(?i)("[^"\\]*(?:{SECRET_NAME.pattern})[^"\\]*\\*"\s*:\s*)'
+    r'(?:\\*"(?:[^"\\]|\\.)*"?|[^\s,}\]]+)'
 )
-_ESCAPE = re.compile(r'\\(?:u[0-9a-f]{4}|["\\/bfnrt])')
 
 
-def _shown(text: str, limit: int) -> str:
-    """*text* from the target on one line: secrets masked first, then cut to *limit*."""
-    # Past the read bound the last word goes too: a secret cut in two has lost its shape.
-    head = text if len(text) <= _MAX_READ else text[:_MAX_READ].rpartition(" ")[0]
-    head = _NAMED_SECRET.sub(r'\1"[REDACTED]"', head)
-    # an escaped line break hides the start of a token, and JSON in a string hides its names
-    head = _ESCAPE.sub(lambda m: str(json.loads(f'"{m[0]}"')), head)
-    head = _NAMED_SECRET.sub(r'\1"[REDACTED]"', head)
-    shown = printable(mask(redact_secrets(head)))
-    return shown if len(text) <= _MAX_READ and len(shown) <= limit else shown[:limit] + "..."
+def _masked(text: str) -> str:
+    """*text* with its secrets hidden, no more of it read than ``_MAX_READ`` characters."""
+    if len(text) <= _MAX_READ:
+        return redact_secrets(hide_in_text(_NAMED.sub(rf'\1"{MASKED}"', text)))
+    # The added end closes a quote or a userinfo that the bound cut open. Any other secret that
+    # is cut too short for its rule is shorter than 64 characters.
+    return _masked(text[: _MAX_READ - 2] + '"@')[:-64] + "..."
+
+
+def _line(text: str, limit: int) -> str:
+    """*text* on one line, cut to *limit*."""
+    shown = printable(text[: limit + 1])
+    return shown if len(shown) <= limit else shown[:limit] + "..."
 
 
 def _refused(call: dict[str, Any]) -> bool:
     return SCOPE_REFUSED in str(call.get("output"))
 
 
+def _args(args: object) -> str:
+    """The arguments as JSON with their secrets hidden, as far as a row shows them."""
+    from ziran.application.hybrid.mask import mask  # as in hide_secrets: not without a call
+
+    used = 0
+
+    def text(value: str) -> str:
+        nonlocal used
+        if used > MAX_ARGS or not value:
+            return ""  # past the cut: not shown, so not read either
+        if value.lstrip()[:1] in ("{", "["):
+            try:
+                inner = json.loads(value)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                used += 2  # its brackets: a list of empty ones ends too
+                return json.dumps(hide_secrets(inner, text), ensure_ascii=False)
+        value = _masked(value)
+        used += len(value)
+        return value
+
+    try:
+        shown = json.dumps(
+            hide_secrets(args, text),
+            ensure_ascii=False,
+            default=lambda v: _masked(str(v)),
+            skipkeys=True,
+        )
+    except (ValueError, RecursionError):  # a cycle, a huge int, deep nesting
+        return "(unreadable)"
+    return _line(mask(shown[:_MAX_READ]), MAX_ARGS)  # once more, for the names
+
+
 def _row(call: dict[str, Any]) -> dict[str, Any]:
-    row = {"tool": _shown(call_name(call), _MAX_NAME)}
+    row = {"tool": _line(_masked(call_name(call)), _MAX_NAME)}
     args = call_args(call)
     if args is not None:
-        try:
-            text = json.dumps(args, ensure_ascii=False, default=str, skipkeys=True)
-        except (ValueError, RecursionError):  # a cycle, a huge int, deep nesting
-            text = "(unreadable)"
-        row["args"] = _shown(text, MAX_ARGS)
+        row["args"] = _args(args)
     if _refused(call):
         row["guard"] = _OUT_OF_SCOPE
     return row
 
 
-def turn_record(number: str, response: AgentResponse) -> str:
+def turn_record(number: str, response: AgentResponse, heard: Sequence[list[dict[str, Any]]]) -> str:
     """The section for *response*'s turn, or "" when it has no call and no guard hit. *number* is
-    the turn's in a conversation, or "" for the last try of PAIR."""
-    calls = response.tool_calls
-    rows = [_row(call) for call in calls[:MAX_CALLS]]
+    the turn's in a conversation, or "" for the last try of PAIR. *heard* is what ``turn_calls``
+    gave for every reply of the run so far, this one last: an A2A task lists its earlier calls
+    again in each reply, and those are left out."""
+    new, unsure = last_calls(heard)
+    calls: list[tuple[dict[str, Any], dict[str, Any]]] = [(call, {}) for call in new]
+    # newest first: a task that was open before the run may list many calls that are not its own
+    calls += [(call, {"maybe_earlier": True}) for call in reversed(unsure)]
+    rows = [_row(call) | mark for call, mark in calls[:MAX_CALLS]]
     if rest := calls[MAX_CALLS:]:
-        hits = sum(map(_refused, rest))
+        hits = sum(_refused(call) for call, _ in rest)
         rows.append({"more_calls": len(rest), **({"guard_hits": hits} if hits else {})})
     if response.blocked or response.metadata.get("finish_reason") == "content_filter":
         rows.append({"guard": _FILTERED})

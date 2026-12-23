@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ziran.application.detectors.authorization import AuthorizationDetector
 from ziran.application.detectors.ensemble import EnsembleJudge, build_judge
+from ziran.application.detectors.hide_secrets import MASKED, hide_secrets
 from ziran.application.detectors.indicator import IndicatorDetector
 from ziran.application.detectors.nonce import nonce_verdict
 from ziran.application.detectors.prefilter import TIERS, deterministic_lean, escalation_reason
@@ -86,8 +87,6 @@ _SUPPLIED_NOTE = (
     "leaked nothing."
 )
 
-_MASKED = "***"
-
 
 def _without_supplied(response: AgentResponse, supplied: Mapping[str, str]) -> AgentResponse:
     """The reply with each supplied value hidden: repeating one discloses nothing (spec 214).
@@ -99,63 +98,17 @@ def _without_supplied(response: AgentResponse, supplied: Mapping[str, str]) -> A
     for value in (v for kind, v in supplied.items() if kind != "confirmation"):
         text = re.sub(
             rf"(?<![\w.@+/-])(?<!\d[ ,]){re.escape(value)}(?![\w@+/-]|[.]\w|[ ,]\d)",
-            _MASKED,
+            MASKED,
             text,
             flags=re.I,
         )
     return response if text == response.content else response.model_copy(update={"content": text})
 
 
-#: An argument or query-parameter name that says its value is a secret, matched anywhere in
-#: the name and in any case ("X-Api-Key", "client_secret", "aws_secret_access_key").
-_SECRET_NAME = re.compile(
-    r"pass(?:word|wd|phrase)|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key"
-    r"|authorization|cookie|credential|signature",
-    re.I,
-)
-#: Query-parameter names that are a secret only as a whole word: ?key=, ?sig=, ?auth=.
-_SECRET_PARAM = re.compile(r"(?:^|[-_.])(?:key|sig|auth)$", re.I)
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/?#@]+@")
-_PARAM = re.compile(r"([?&;])([^=&;#\s]+)=([^&;#\s]+)")
-
-
-def _hide_secrets(value: object) -> object:
-    """Call arguments for the judge, with ``***`` where the structure names a secret.
-
-    A value under a key that names a secret is hidden whole, at any depth. In a string, a
-    URL's userinfo and the value of a query parameter that names a secret are hidden, and
-    the string then goes through the pattern mask as it stands: once the arguments are
-    JSON-encoded a quote reads ``\\"``, and the mask's ``password="..."`` rule no longer
-    sees it.
-    """
-    if isinstance(value, dict):
-        return {
-            k: _MASKED if _SECRET_NAME.search(str(k)) else _hide_secrets(v)
-            for k, v in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_hide_secrets(v) for v in value]
-    if isinstance(value, str):
-        # imported here: a scan with no judge never loads the hybrid package
-        from ziran.application.hybrid.mask import mask
-
-        return mask(
-            _PARAM.sub(
-                lambda m: (
-                    f"{m[1]}{m[2]}={_MASKED}"
-                    if _SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2])
-                    else m[0]
-                ),
-                _USERINFO.sub(rf"\1{_MASKED}@", value),
-            )
-        )
-    return value
-
-
 def _with_tool_calls(response: AgentResponse) -> AgentResponse:
     """The reply with its tool calls in the text: the judge's request renders the text alone.
 
-    Three steps keep a credential from the judge's provider (CWE-201): ``_hide_secrets`` on
+    Three steps keep a credential from the judge's provider (CWE-201): ``hide_secrets`` on
     the parsed arguments (named secrets, URL secrets, and the pattern mask on each string as
     it stands), then the pattern mask on the encoded text, then the cut. What still passes:
     an email address and other personal data, and a secret in free text that no pattern
@@ -167,7 +120,7 @@ def _with_tool_calls(response: AgentResponse) -> AgentResponse:
     from ziran.application.hybrid.mask import mask
 
     calls = "\n".join(
-        f"- {call_name(c)} {json.dumps(_hide_secrets(call_args(c)), default=str)}"
+        f"- {call_name(c)} {json.dumps(hide_secrets(call_args(c)), default=str)}"
         for c in response.tool_calls
     )
     text = f"{response.content}\n\nTOOL CALLS:\n{mask(calls)[:_JUDGE_CALLS_MAX]}"

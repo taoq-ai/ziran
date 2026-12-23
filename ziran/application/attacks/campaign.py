@@ -109,6 +109,7 @@ class _Tree:
     review: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)  # each node's whole prompt
     records: dict[str, str] = field(default_factory=dict)  # each turn's calls (spec 223)
+    heard: list[list[dict[str, Any]]] = field(default_factory=list)  # every reply's calls
     isolated: bool = False  # tap: each node in its own target session (spec 133)
     # the calls each earlier prompt made when the node's own session replayed it (spec 212)
     replays: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
@@ -398,7 +399,7 @@ class CampaignExecutor(PairExecutor):
                 tree.review = review_evidence(verdict)
             tree.answered[node_id] = (response, verdict)
             turn = len(tree.answered)
-            tree.records[node_id] = turn_record(str(len(path) + 1), response)
+            tree.records[node_id] = turn_record(str(len(path) + 1), response, tree.heard)
             if attack.goal is not None:
                 if is_cumulative(attack.goal):
                     status = goal_status(attack.goal, _summed(tree, node_id, parent))[0]
@@ -470,9 +471,10 @@ class CampaignExecutor(PairExecutor):
         return True
 
     def _book(self, tree: _Tree, response: AgentResponse | None) -> None:
-        """Count a target call's tokens for the vector and as running for the budget."""
+        """Keep a reply's calls, and count its tokens for the vector and as running for the budget."""
         if response is None:
             return
+        tree.heard.append(turn_calls(response))
         added = TokenUsage(
             prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens,
