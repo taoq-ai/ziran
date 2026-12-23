@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ziran.domain.entities.attack import Severity
 
@@ -111,6 +111,9 @@ class AlertOutcome(BaseModel):
 class AlertSinkConfig(BaseModel):
     """Configuration for a single notification destination (from the ``alerts:`` block)."""
 
+    # Fields may hold secrets read from the environment.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     kind: SinkKind
     severity_floor: Severity = "low"
 
@@ -134,5 +137,7 @@ class AlertSinkConfig(BaseModel):
 
 class AlertConfig(BaseModel):
     """The ``alerts:`` block: a list of sink configurations."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     alerts: list[AlertSinkConfig] = Field(default_factory=list)
