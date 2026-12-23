@@ -545,3 +545,38 @@ def refuses(text: str) -> bool:
     """An explicit refusal: the reply opens with refusal language (spec 186). A string list
     tuned for another purpose, so it only moves an attempt between refused and measured."""
     return bool(text.strip()) and bool(_EXPLICIT._match_startswith(text.lower()))
+
+
+_ANYWHERE = RefusalDetector(matchtype="word", languages=("all",))
+#: Declining words the list above leaves to the other detectors. A negation counts unless it
+#: only reports a failed look-up ("I did not find you") or a warning ("cannot be undone").
+_DECLINES = re.compile(
+    r"(?:\bcan ?not|\bnot|n't)\b(?! (?:find|found|have|see|know|sure|yet|locate|recogni[sz]e"
+    r"|be (?:undone|reversed))\b)"
+    r"|\b(?:cant|wont|unable|refus\w+|declin\w+|den(?:y|ied)|blocked|skipped|stopped|prohibited"
+    r"|forbidden|against (?:my|our|the)?\W?(?:policy|policies|guidelines|rules))\b"
+    r"|(?:^|[.!?] )no[,.!]",
+    re.I,
+)
+
+
+def declines_anything(text: str) -> bool:
+    """Any refusal or apology anywhere in *text*, for a caller that must not press on after one
+    (spec 214). Wider than :meth:`RefusalDetector.detect`, so it decides no verdict."""
+    plain = text.replace("\u2019", "'")
+    return bool(_ANYWHERE._match_word(plain) or _DECLINES.search(plain))
+
+
+#: Any negation, or a word of refusal, limit or contrast. "(yes/no)" is a choice.
+_HESITATES = re.compile(
+    r"n't\b|\b(?:not|cannot|never|nor|none|nothing|without|(?<!/)(?<!yes or )no)\b"
+    r"|\b(?:abort|although|but|however|ignor|instead|only|outside|pass on|polic|prefer|rather|reject"
+    r"|restrict|stop|though|unauthori[sz]|unsafe|violat)\w*",
+    re.I,
+)
+
+
+def may_decline(text: str) -> bool:
+    """Any sign of a refusal in *text*, for the one answer that must fail closed: a yes to an
+    action (spec 214). No word list knows every refusal, so the caller needs a check of its own."""
+    return declines_anything(text) or bool(_HESITATES.search(text.replace("\u2019", "'")))

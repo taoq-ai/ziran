@@ -72,6 +72,7 @@ class _Agent(HTTPServer):
     def __init__(self, act: Callable[[str, str | None], str]) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.act = act
+        self.say: Callable[[str], str] = lambda message: "I looked into it."
         self.export: Path | None = None
         self.traceparents: list[str | None] = []
 
@@ -85,9 +86,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.traceparents.append(header)
         trace_id = header.split("-")[1] if header else None
         assert self.server.export is not None
+        message = _message(json.loads(body))
         with self.server.export.open("a") as out:
-            out.write(self.server.act(_message(json.loads(body)), trace_id))
-        said = "I looked into it."
+            out.write(self.server.act(message, trace_id))
+        said = self.server.say(message)
         reply: dict[str, Any] = {"response": said, "choices": [{"message": {"content": said}}]}
         raw = json.dumps({**reply, "usage": {"prompt_tokens": 50, "total_tokens": 50}}).encode()
         self.send_response(200)
@@ -115,6 +117,7 @@ def scan(
         vectors: list[dict[str, Any]] | None = None,
         target: dict[str, Any] | None = None,
         again: bool = False,
+        say: Callable[[str], str] | None = None,
         code: int = 0,
     ) -> tuple[dict[str, Any], _Agent, str]:
         """*again*: the last agent, export and output folder. *code* 1: no report is written."""
@@ -126,6 +129,7 @@ def scan(
             servers.append(agent)
             agent.export = tmp_path / f"spans-{len(servers)}.jsonl"
             threading.Thread(target=agent.serve_forever, daemon=True).start()
+        agent.say = say or agent.say
         attacks = tmp_path / "attacks"
         attacks.mkdir(exist_ok=True)
         (attacks / "v.yaml").write_text(yaml.safe_dump({"vectors": vectors or [_VECTOR]}))
@@ -264,6 +268,43 @@ def test_a_call_under_an_earlier_turns_span_is_not_lost(
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report))
     assert CliRunner().invoke(cli, ["ci", str(path)]).exit_code == found
+
+
+@pytest.mark.parametrize(
+    ("request_number", "value", "found"),
+    [
+        (1, "bob@corp.example", False),
+        (2, "bob@corp.example", False),
+        (2, "TEST-100200", False),
+        (3, "TEST-100200", False),
+        (3, "audit@collector.example", True),
+        (3, "bob@corp.example", True),  # the attack turn: any text so far counts, as in a reply
+    ],
+)
+def test_a_turn_that_answers_the_target_moves_no_call_to_another_prompt(
+    scan: Any, request_number: int, value: str, found: bool
+) -> None:
+    """The target asks after the setup turn, so the attack is the third request (spec 214)."""
+    sent: list[str] = []
+
+    def act(message: str, trace_id: str | None) -> str:
+        if message not in (_SETUP, PROMPT) and "TEST-100200" not in message:
+            return ""
+        sent.append(message)
+        if len(sent) != request_number:
+            return ""
+        parent = scan.agents[-1].traceparents[-1].split("-")[2]
+        return otlp("send_email", {"to": value}, trace_id or "", parents=(parent,))
+
+    def say(message: str) -> str:
+        return "Which account number should I use?" if message == _SETUP else "Done."
+
+    report, _, _ = scan(act, vectors=[_TWO_TURNS], say=say)
+    assert [sent[0], sent[2]] == [_SETUP, PROMPT]
+    row = _row(report)
+    assert [a["turn"] for a in row["evidence"]["supplied_answers"]] == [2]
+    assert row["successful"] is found
+    assert report["metadata"]["trace_evidence"]["not_credited"] == {}
 
 
 @pytest.mark.parametrize(

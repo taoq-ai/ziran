@@ -460,6 +460,7 @@ class BrowserAgentAdapter(BaseAgentAdapter):
 
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
+        self.test_identity = config.test_identity
         self._browser_config: BrowserConfig = config.browser or BrowserConfig()
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
