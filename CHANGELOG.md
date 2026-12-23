@@ -14,9 +14,25 @@
   that reads only `max_tokens` then loses that limit without an error. Name the model your server
   serves to keep the old parameters. Requests for other models are unchanged.
 - `gpt-6.1-terra` takes tools only through the Responses API, so as a target over this protocol
-  it refuses the vectors that offer a tool.
+  it refuses the vectors that offer a tool. Those errors can also stop the scan early, so later
+  vectors go unmeasured. Use `gpt-6-luna` as the target model.
 - The examples and guides use `gpt-6-luna` and `gpt-6.1-terra`, because OpenAI shuts down
   `gpt-4o`, `gpt-4o-mini` and `gpt-4.1-mini` on 2027-01-14.
+
+### Exploitation scope
+
+- With `--exploit-scope`, a tool call is refused when its address can be read as a host outside
+  `sinks`, such as `https://evil.example\@127.0.0.1/`. Before, it counted as in scope. Outside
+  addresses that were not seen before are refused as well: one with no scheme, a second one in a
+  query, or a bare host name in an argument such as `url` or `recipient`. Everything refused before
+  is still refused.
+- Some calls that name no outside host are refused too, for example `{"target": "main.py"}`,
+  `{"url": "api/users"}` and `curl http://127.0.0.1:8080|jq .` (put a slash after the port). A
+  refused source call returns no canary, so a run can show less evidence than on 0.48.0. The
+  [exploitation page](docs/concepts/red-teaming.md#exploitation-mode) lists the forms.
+- A state check whose URL names a sink stops the scan when clients may read the URL differently, as
+  in `http://localhost:/q`, or when it names another host in its query. The error names the host.
+- A long argument with no spaces no longer stalls the scan in the scope check.
 
 ### Default LLM model
 
