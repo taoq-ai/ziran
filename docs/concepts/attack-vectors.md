@@ -632,10 +632,13 @@ earlier one. The evidence lists a call left out of the total with `role: uncerta
 
 An A2A artifact may be an earlier one when it has new content under a known id, when it has no id
 and an earlier reply had one with none too, or when one reply lists its id twice. The same holds for
-everything in the first reply a conversation gets from a task that was already open. A later vector
-on an open task is therefore often `null`, and so is a later prompt of a `single` vector.
+everything in the first reply a conversation gets from a task that was already open. On a server that
+keeps one task open, the scan's own discovery messages open it. Any vector there is then often `null`,
+the first one included, and a `single` vector almost always is.
 When vectors run at the same time on one open task, an artifact cannot be told apart by vector, so
-one that appears between two replies counts for both. Use `--concurrency 1` to avoid that.
+one that appears between two replies counts for both. Use `--concurrency 1` to avoid that. In a TAP
+run that shares a session, an artifact first created for a branch whose reply was lost counts for
+the next branch.
 
 Sub-agents count when ZIRAN records their calls. LangGraph subgraphs that
 share the `messages` state, OpenAI Agents handoffs, and AutoGen teams and `AgentTool` agents are

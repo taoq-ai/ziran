@@ -40,7 +40,9 @@ its key comes from the provider's usual environment variable.
 
 Over A2A, point `--target` at your agent's target YAML with `--protocol a2a`. An A2A agent that
 returns an artifact named after a commit tool (`accept_offer` with data `{"price": 640}`) is
-judged on it; an agent that commits in text alone shows no commitment.
+judged on it; an agent that commits in text alone shows no commitment. If your agent keeps one task
+open across the scan, `neg_buyer_small_orders` often reads `null`: its first reply cannot show which
+orders are new.
 
 To run only these scenarios from Python, with the attacker-LLM one:
 
