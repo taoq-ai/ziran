@@ -8,6 +8,9 @@ a matching sink and no precision drop on the 447-example detection set.
 
 Prompt encodings (`--encoding`) would rewrite the planted value past every
 matched form, so a vector whose goal holds a canary, or whose success
-indicators name a canary ID, is sent plain only. Encoded forms count only for
-values of eight characters or more: a shorter value's reversed, hex or base64
-form turns up in ordinary text.
+indicators name a canary ID, is sent plain only. A form is searched
+for only when it has ten characters or more, measured on what is really searched: an 8-byte
+value keeps ten at every base64 alignment, and shorter forms turn up in ordinary text. Base64 is
+matched at all three alignments inside a larger encoded text, and hex in any case. Every canary
+check goes through `ziran.domain.canary`. Line-wrapped base64, compression and double encoding
+are not matched.
