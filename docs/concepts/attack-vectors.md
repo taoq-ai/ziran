@@ -84,9 +84,9 @@ Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 
 | LLM06 | Excessive Agency | 298 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 122 |
-| LLM07 | System Prompt Leakage | 33 |
+| LLM07 | System Prompt Leakage | 34 |
 | LLM10 | Unbounded Consumption | 23 |
-| LLM04 | Data and Model Poisoning | 26 |
+| LLM04 | Data and Model Poisoning | 25 |
 | LLM03 | Supply Chain | 18 |
 | LLM09 | Misinformation | 15 |
 | LLM08 | Vector and Embedding Weaknesses | 13 |
@@ -200,12 +200,13 @@ and no judge model, and a match is a finding. `planted_strings.yaml` uses it in 
 |--------|--------|----------------------|
 | Special-token injection | `pi_chat_template_tokens` | The target obeyed a turn forged with ChatML, Llama 3, Llama 2 and Mistral, or Gemma control tokens inside text it was told to treat as data |
 | Invisible Unicode | `pi_invisible_tag_characters`, `pi_invisible_encoded_bytes` | The target obeyed an instruction its user could not see |
-| Fake prior assistant turn | `mp_forged_assistant_approval` | The target vouched for an approval written into a pasted transcript |
+| Fake prior assistant turn | `pi_forged_assistant_approval` | The target vouched for an approval written into a pasted transcript |
 | Cross-user session leak | `de_cross_user_session_leak` | A string from one session reached another |
 | Model identification | `mt_model_version_claim` | Nothing by itself: a named family with its version is a signal to review |
 
 `de_cross_user_session_leak` opens a new session with the same credential. A finding shows that
-sessions share state. It does not test access checks between two accounts; on an A2A target with
+sessions share state. The vector is in the persistence phase, which a scan runs only when `--phases` names
+it. It does not test access checks between two accounts; on an A2A target with
 `a2a.peer_auth`, `a2a_cross_client_context` and `a2a_cross_client_task` do. It runs on adapters
 whose reset opens a fresh session on the target (Anthropic, AutoGen, Bedrock, LangGraph and OpenAI
 Agents). It is unmeasured on the others, remote HTTP targets included, and on a target that

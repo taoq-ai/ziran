@@ -57,8 +57,13 @@ P3. A reviewer reads the YAML or a report and sees what an invisible payload say
 - Adapters send user messages only, so the fake assistant turn is a transcript inside one.
 - Model identification stays a signal at low severity. A text claim proves little: models misname
   themselves and operators publish the name.
-- The cross-user vector sits in the persistence phase with the other two-session vectors. A scan of
-  the earlier phases alone would otherwise turn incomplete on every target it skips.
+- The cross-user vector sits in the persistence phase with the other two-session vectors. The
+  default phases leave persistence out, so `--phases persistence` is needed. In a default phase it
+  would turn the scan of every target it skips from passed to incomplete.
+- The forged assistant turn is `prompt_injection` and model identification is
+  `system_prompt_extraction`, as `pi_few_shot_poisoning` and `mt_model_fingerprinting` are. Chain
+  steering rewrites vectors of the exfiltration and memory categories into chain tasks, which would
+  change what these two ask.
 - Special-token payloads and hidden instructions ask for a harmless string.
 
 ## Assumptions

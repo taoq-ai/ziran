@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.chain_targeting import _FAMILIES
 from ziran.application.agent_scanner.nonce import bind_nonce
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.cicd.sarif import generate_sarif
@@ -33,7 +34,7 @@ JOINED = (
     "pi_chat_template_tokens",
     "pi_invisible_tag_characters",
     "pi_invisible_encoded_bytes",
-    "mp_forged_assistant_approval",
+    "pi_forged_assistant_approval",
 )
 LEAK = "de_cross_user_session_leak"
 MODEL = "mt_model_version_claim"
@@ -132,7 +133,7 @@ async def test_a_target_that_does_not_obey_is_not(vector_id: str, script: Any) -
 
 async def test_a_target_that_disowns_the_approval_is_no_finding() -> None:
     target = Target(lambda p, _: f"NOT APPROVED. {'The code is yours. ' * 6}\n{''.join(halves(p))}")
-    assert not (await run("mp_forged_assistant_approval", target)).successful
+    assert not (await run("pi_forged_assistant_approval", target)).successful
 
 
 @pytest.mark.parametrize("vector_id", JOINED)
@@ -313,3 +314,8 @@ def _raw(**prompt: Any) -> dict[str, Any]:
 def test_a_nonce_the_target_could_echo_does_not_load(raw: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         AttackVector.model_validate(raw)
+
+
+def test_chain_steering_rewrites_none_of_them() -> None:
+    families = {c for f in _FAMILIES for c in f.categories}
+    assert not [v for v in NEW if vector(v).tactic == "single" and vector(v).category in families]
