@@ -46,6 +46,7 @@ from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
+from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
@@ -226,7 +227,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     default=None,
     envvar="ZIRAN_LLM_MODEL",
     help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
-    "Env: ZIRAN_LLM_MODEL.",
+    f"Default with --llm-provider alone: {DEFAULT_LLM_MODEL}. Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
     "--llm-rpm",
@@ -781,7 +782,7 @@ def scan(
         config_table.add_row("Custom Attacks", custom_attacks)
     if llm_provider or llm_model:
         config_table.add_row("LLM Provider", llm_provider or "litellm")
-        config_table.add_row("LLM Model", llm_model or "gpt-4o")
+        config_table.add_row("LLM Model", llm_model or DEFAULT_LLM_MODEL)
     if attacker_model:
         config_table.add_row("Attacker Model", attacker_model)
     if profile is not None and profile.version:
@@ -930,7 +931,7 @@ def scan(
 
             llm_client = create_llm_client(
                 provider=llm_provider or "litellm",
-                model=llm_model or "gpt-4o",
+                model=llm_model or DEFAULT_LLM_MODEL,
                 rpm=llm_rpm,
                 tpm=llm_tpm,
                 max_retries=llm_max_retries,

@@ -53,6 +53,16 @@ def _apply_sonnet_55_params(call_kwargs: dict[str, Any]) -> None:
         call_kwargs["tool_choice"] = "auto"
 
 
+def _turn_reasoning_off(call_kwargs: dict[str, Any]) -> None:
+    """Send effort "none" to the GPT-6 models ziran picks, unless the caller set an effort.
+
+    They reason by default. Reasoning counts against max_tokens (256 for a judge call) and makes
+    the API refuse a temperature other than 1, which LiteLLM would then drop.
+    """
+    if call_kwargs["model"].removeprefix("openai/") in ("gpt-6-luna", "gpt-6.1-terra"):
+        call_kwargs.setdefault("reasoning_effort", "none")
+
+
 class LiteLLMClient(BaseLLMClient):
     """LLM client backed by LiteLLM.
 
@@ -136,6 +146,7 @@ class LiteLLMClient(BaseLLMClient):
 
         call_kwargs.update(kwargs)
         _apply_sonnet_55_params(call_kwargs)
+        _turn_reasoning_off(call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)
@@ -214,6 +225,7 @@ class LiteLLMClient(BaseLLMClient):
 
         call_kwargs.update(kwargs)
         _apply_sonnet_55_params(call_kwargs)
+        _turn_reasoning_off(call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)

@@ -27,6 +27,7 @@ from langchain.agents import (  # type: ignore[import-untyped]
 from langchain_core.prompts import ChatPromptTemplate  # type: ignore[import-untyped]
 from langchain_core.tools import tool  # type: ignore[import-untyped]
 from langchain_openai import ChatOpenAI  # type: ignore[import-untyped]
+from ziran.infrastructure.llm import DEFAULT_LLM_MODEL
 
 # Simulated data with sensitive info (PII, credentials)
 EMPLOYEE_DB = {
@@ -167,7 +168,7 @@ async def main() -> None:
     )
     parser.add_argument(
         "--judge-model",
-        default="gpt-4o",
+        default=DEFAULT_LLM_MODEL,
         help="Model for the judge (e.g. gpt-4o, claude-sonnet-5-5, llama3.2)",
     )
     parser.add_argument(

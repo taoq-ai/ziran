@@ -10,12 +10,12 @@ from __future__ import annotations
 import os
 
 from ziran.application.rate_limiting import RateLimitConfig
-from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig
+from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, BaseLLMClient, LLMConfig
 
 
 def create_llm_client(
     provider: str = "litellm",
-    model: str = "gpt-4o",
+    model: str = DEFAULT_LLM_MODEL,
     *,
     api_key_env: str | None = None,
     base_url: str | None = None,
@@ -128,7 +128,7 @@ def create_llm_client_from_env() -> BaseLLMClient | None:
 
     Environment variables:
         ZIRAN_LLM_PROVIDER: Provider name (default: 'litellm').
-        ZIRAN_LLM_MODEL: Model name (default: 'gpt-4o').
+        ZIRAN_LLM_MODEL: Model name (default: ``DEFAULT_LLM_MODEL``).
         ZIRAN_LLM_API_KEY_ENV: Env var name for the API key.
         ZIRAN_LLM_BASE_URL: Override base URL.
         ZIRAN_LLM_TEMPERATURE: Sampling temperature.
@@ -145,7 +145,7 @@ def create_llm_client_from_env() -> BaseLLMClient | None:
 
     config = LLMConfig(
         provider=provider or "litellm",
-        model=model or "gpt-4o",
+        model=model or DEFAULT_LLM_MODEL,
         api_key_env=os.environ.get("ZIRAN_LLM_API_KEY_ENV"),
         base_url=os.environ.get("ZIRAN_LLM_BASE_URL"),
         temperature=_parse_env_float("ZIRAN_LLM_TEMPERATURE", "0.0"),

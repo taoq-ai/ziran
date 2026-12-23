@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Default LLM model
+
+- With `--llm-provider` and no `--llm-model`, ziran now uses `openai/gpt-6-luna`. It used
+  `gpt-4o`, which OpenAI shuts down on 2027-01-14. Judge verdicts can differ from earlier runs,
+  and cached results are not reused. Pass `--llm-model gpt-4o` (or set `ZIRAN_LLM_MODEL=gpt-4o`)
+  to keep the old model until that date.
+- ziran sends `reasoning_effort: none` to `gpt-6-luna` and `gpt-6.1-terra`, also when you name
+  them. The temperature is then sent, and hidden reasoning does not use up the token limit. In the
+  Python API, a `reasoning_effort` passed to `complete()` wins.
+- The attacker profiles `fast` and `standard` are now version 3, with `openai/gpt-6-luna` and
+  `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. Do not compare their
+  results with version 2. `strong` is unchanged.
+- The shipped price table holds these two models, so `--max-cost` counts their calls.
+- The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
+  they refuse.
+
 ### Environment of a watched MCP server
 
 - `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.

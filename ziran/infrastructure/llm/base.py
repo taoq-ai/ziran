@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel, Field
 
+# The model used when none is named. The prefix routes it without LiteLLM's model list.
+DEFAULT_LLM_MODEL = "openai/gpt-6-luna"
+
 
 class LLMConfig(BaseModel):
     """Configuration for the internal LLM backbone.
@@ -30,7 +33,7 @@ class LLMConfig(BaseModel):
         description="LLM provider: 'litellm' (recommended), 'openai', 'anthropic', 'bedrock'",
     )
     model: str = Field(
-        default="gpt-4o",
+        default=DEFAULT_LLM_MODEL,
         description="Model name (provider-specific, e.g. 'gpt-4o', 'claude-sonnet-5-5')",
     )
     api_key_env: str | None = Field(
