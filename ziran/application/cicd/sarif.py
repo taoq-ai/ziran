@@ -264,8 +264,14 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    # specs 181 and 205
-    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY, "chain_analysis", "extensions")
+    # specs 181, 205 and 209
+    keys = (
+        UNMEASURED_METADATA_KEY,
+        WARNINGS_METADATA_KEY,
+        "chain_analysis",
+        "extensions",
+        "trace_evidence",
+    )
     return {
         "schema": _GATE_SCHEMA,
         "attack_count": len(result.attack_results),

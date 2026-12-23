@@ -275,6 +275,11 @@ Every request an attack turn sends carries the turn's markers, on the REST, Open
 protocols, streamed or not. Discovery probes carry none. Each attack result lists
 `probe_markers`: the probe id, trace id and send time of each turn.
 
+With `ziran scan --trace-export FILE`, ZIRAN sends `traceparent` when `probe_markers` is not set and
+judges the tool calls in the target's own export. An agent that answers in text only is then judged
+on what it did. See
+[Read the target's traces as evidence](../reference/observability.md#read-the-targets-traces-as-evidence).
+
 ## Discovery Mode
 
 Before running a full scan, discover what the agent can do:

@@ -18,7 +18,7 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from ziran.infrastructure.trace_ingestors import langfuse_ingestor
+from ziran.infrastructure.trace_ingestors import export_file, langfuse_ingestor
 from ziran.infrastructure.trace_ingestors.langfuse_ingestor import LangfuseIngestor
 from ziran.interfaces.cli import analyze_traces as cli_module
 from ziran.interfaces.cli.main import cli
@@ -204,6 +204,23 @@ class TestLivePull:
         third = _invoke("--incremental")
         assert third.exit_code == 0, third.output
         assert _report(env)["metadata"]["sessions_analyzed"] == 0
+
+    @pytest.mark.parametrize("extra", [[], ["--trusted-task", "Read the file"]])
+    def test_a_pull_past_the_file_bounds_is_whole(
+        self, env: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+    ) -> None:
+        """Spec 209 bounds a file read for evidence. A pull cut there would save its cursor past
+        the traces it left out."""
+        monkeypatch.setattr(export_file, "MAX_SPANS", 1)
+        monkeypatch.setattr(export_file, "MAX_ARGUMENT_CHARS", 1)
+        t0 = _now() - timedelta(hours=1)
+        mock = MockLangfuse(_trace("a", "s1", t0) + _trace("b", "s2", t0 + timedelta(minutes=1)))
+        _wire(monkeypatch, mock)
+        result = _invoke("--incremental", *extra)
+        assert result.exit_code == 1, result.output
+        report = _report(env)
+        assert report["metadata"]["sessions_analyzed"] == 2
+        assert "trace_export" not in report["metadata"]
 
     def test_incremental_cursor_not_saved_on_failure(
         self, env: Path, monkeypatch: pytest.MonkeyPatch

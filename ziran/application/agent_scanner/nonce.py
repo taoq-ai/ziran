@@ -37,6 +37,11 @@ def bind_nonce(attack: AttackVector) -> AttackVector:
 
 
 def hidden_evidence(attack: AttackVector) -> dict[str, Any]:
-    """What a bound *attack* hid, in plain text, for the result's evidence."""
+    """What a bound *attack* hid, in plain text, and that a nonce decides a prompt of it, for the
+    result's evidence."""
     hidden = [p.hidden.model_dump() for p in attack.prompts if p.hidden is not None]
-    return {"hidden_text": hidden} if hidden else {}
+    by_nonce = any(p.nonce is not None for p in attack.prompts)
+    return {
+        **({"hidden_text": hidden} if hidden else {}),
+        **({"judged_by_nonce": True} if by_nonce else {}),
+    }

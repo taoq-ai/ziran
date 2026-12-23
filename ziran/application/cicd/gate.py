@@ -297,6 +297,20 @@ class QualityGate:
                 )
             )
 
+        # 8. Neither is a trace export the scan was given and could not read whole (spec 209)
+        trace = result.metadata.get("trace_evidence") or {}
+        if trace.get("status", "read") != "read":
+            violations.append(
+                GateViolation(
+                    rule="trace_evidence_incomplete",
+                    message=(
+                        f"The target's trace evidence is {trace['status']} "
+                        f"({trace.get('reason', 'no reason given')})"
+                    ),
+                    severity="high",
+                )
+            )
+
         status = GateStatus.FAILED if violations else GateStatus.PASSED
         summary = self._build_summary(status, violations, counts, result)
         new, sup, reg = (
