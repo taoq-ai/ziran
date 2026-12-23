@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from ziran.domain.entities.alerting import DeliveryResult
 from ziran.domain.ports.alert_sink import AlertSink
+from ziran.domain.text import fitted, md_block, md_code
 
 if TYPE_CHECKING:
     from ziran.domain.entities.alerting import AlertableFinding
 
 _API_ROOT = "https://api.github.com"
 _MARKER_PREFIX = "ziran-fingerprint:"
+_MAX_TITLE = 256
+_MAX_BODY = 65_536
+# Authors that a stranger on a public repository cannot be.
+_TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
 class _DedupUnavailableError(Exception):
@@ -26,15 +32,25 @@ class _DedupUnavailableError(Exception):
 
 
 def marker(fingerprint: str) -> str:
-    """Hidden HTML-comment marker embedded in issue bodies for dedup."""
+    """Hidden HTML-comment marker, the last line of an issue body, for dedup."""
     return f"<!-- {_MARKER_PREFIX} {fingerprint} -->"
+
+
+def _inert(text: str) -> str:
+    """Untrusted *text* as code. GitHub links ``#1``, a SHA or an address in any other text, even
+    where the Markdown is escaped."""
+    text = re.sub("(`{79})`+", r"\1...", text)  # md_code cannot fence a longer run
+    if "\n" not in text:
+        return md_code(text)
+    return f"\n\n{md_block(text)}\n".replace("\n", "\n  ")  # indented: it can be in a list
 
 
 class GitHubIssueSink(AlertSink):
     """Opens a GitHub issue per finding, deduping via an embedded fingerprint marker.
 
     Dedup is stateless: before creating, the sink searches open *and* closed
-    issues for the marker via the Search API; a hit short-circuits to ``deduped``.
+    issues for the marker via the Search API. A hit whose last line is the marker and whose
+    author is trusted short-circuits to ``deduped``.
     """
 
     name = "github_issue"
@@ -61,15 +77,21 @@ class GitHubIssueSink(AlertSink):
         }
 
     def _body(self, finding: AlertableFinding) -> str:
-        lines = [finding.summary, ""]
+        # Each text gets an equal share, after room for ZIRAN's own words and the marker.
+        share = (_MAX_BODY - 1000) // (len(finding.fields) + len(finding.links) + 2) - 50
+
+        def shown(text: str) -> str:
+            return fitted(text, share, _inert)
+
+        lines = [shown(finding.summary), ""]
         for key, value in finding.fields.items():
-            lines.append(f"- **{key}:** {value}")
+            lines.append(f"- **{key}:** {shown(value)}")
         if finding.links:
             lines.append("")
             for link in finding.links:
-                lines.append(f"- [{link.label}]({link.url})")
+                lines.append(f"- {shown(f'{link.label}: {link.url}')}")
         if finding.remediation:
-            lines.extend(["", "## Suggested remediation", "", finding.remediation])
+            lines.extend(["", "## Suggested remediation", "", shown(finding.remediation)])
         lines.extend(["", marker(finding.fingerprint)])
         return "\n".join(lines)
 
@@ -110,14 +132,18 @@ class GitHubIssueSink(AlertSink):
             )
 
     async def _find_existing(self, client: httpx.AsyncClient, fingerprint: str) -> str | None:
-        """Return the existing issue URL, or None if the search proved absence.
+        """Return the URL of the issue that ZIRAN filed, or None if the search proved absence.
+
+        The search finds words anywhere in a body, whoever wrote them, so each hit is checked. It
+        takes the 100 newest: where others hide the issue it is filed again, and is then the newest.
 
         Raises:
             _DedupUnavailableError: the search did not complete, so absence is
                 unproven. Callers must not treat this as "no issue exists".
         """
         query = f'repo:{self._repo} in:body "{_MARKER_PREFIX} {fingerprint}" is:issue'
-        resp = await client.get(f"{_API_ROOT}/search/issues", params={"q": query})
+        params = {"q": query, "sort": "created", "per_page": "100"}
+        resp = await client.get(f"{_API_ROOT}/search/issues", params=params)
         if resp.status_code != httpx.codes.OK:
             raise _DedupUnavailableError(f"search responded {resp.status_code}: {resp.text[:200]}")
         try:
@@ -133,14 +159,34 @@ class GitHubIssueSink(AlertSink):
             raise _DedupUnavailableError(
                 f"search 'items' was {type(items).__name__}, expected list"
             )
-        if items:
-            url: str = items[0].get("html_url", "")
-            return url
+        own_line = f"\n{marker(fingerprint)}"
+        marked = [i for i in items if i["user"] and (i["body"] or "").rstrip().endswith(own_line)]
+        ours = [
+            i for i in marked if i["user"]["type"] == "Bot" or i["author_association"] in _TRUSTED
+        ]
+        if marked and not ours:  # by strangers, or by our own token without a role there
+            login = await self._login(client)
+            ours = [i for i in marked if i["user"]["login"] == login]
+        if ours:
+            return str(ours[0]["html_url"])
+        if payload.get("incomplete_results"):
+            raise _DedupUnavailableError("search was incomplete")
         return None
 
+    async def _login(self, client: httpx.AsyncClient) -> str | None:
+        """The account of the token, or None for an App's token, which has none."""
+        resp = await client.get(f"{_API_ROOT}/user")
+        if resp.status_code == httpx.codes.FORBIDDEN:
+            return None
+        if resp.status_code != httpx.codes.OK:
+            raise _DedupUnavailableError(f"user lookup responded {resp.status_code}")
+        login: str = resp.json()["login"]
+        return login
+
     async def _create(self, client: httpx.AsyncClient, finding: AlertableFinding) -> DeliveryResult:
+        prefix = f"{finding.kind}: "
         payload: dict[str, Any] = {
-            "title": f"{finding.kind}: {finding.title}"[:256],
+            "title": prefix + fitted(finding.title, _MAX_TITLE - len(prefix), md_code),
             "body": self._body(finding),
         }
         if self._labels:

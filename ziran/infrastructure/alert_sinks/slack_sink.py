@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import html
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from ziran.domain.entities.alerting import DeliveryResult
 from ziran.domain.ports.alert_sink import AlertSink
+from ziran.domain.text import fitted, printable, printable_lines
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ziran.domain.entities.alerting import AlertableFinding
 
 _SEVERITY_EMOJI = {
@@ -18,10 +22,29 @@ _SEVERITY_EMOJI = {
     "medium": ":large_orange_diamond:",
     "low": ":white_circle:",
 }
+# What Slack takes; it advises at most 4,000 characters for the notification text.
+_MAX_HEADER = 150
+_MAX_FIELD = 2000
+_MAX_TEXT = 3000
+
+
+def _lines(text: str) -> str:
+    """*text* with its lines kept, each later one marked: a value must not look like a field."""
+    return printable_lines(text).replace("\n", "\n> ")
+
+
+def _plain(
+    text: str, limit: int, label: str = "", escape: Callable[[str], str] = printable
+) -> dict[str, str]:
+    """ZIRAN's *label* and the untrusted *text* as an object that Slack shows as written."""
+    return {"type": "plain_text", "text": label + fitted(text, limit - len(label), escape)}
 
 
 class SlackWebhookSink(AlertSink):
-    """Posts a Block Kit message per finding to a Slack incoming webhook."""
+    """Posts a Block Kit message per finding to a Slack incoming webhook.
+
+    A finding holds untrusted text, so it goes into ``plain_text`` objects.
+    """
 
     name = "slack"
 
@@ -34,7 +57,7 @@ class SlackWebhookSink(AlertSink):
         blocks: list[dict[str, Any]] = [
             {
                 "type": "header",
-                "text": {"type": "plain_text", "text": f"{emoji} {finding.title}"[:150]},
+                "text": _plain(finding.title, _MAX_HEADER, f"{emoji} "),
             }
         ]
         if finding.fields:
@@ -42,8 +65,7 @@ class SlackWebhookSink(AlertSink):
                 {
                     "type": "section",
                     "fields": [
-                        {"type": "mrkdwn", "text": f"*{k}:*\n{v}"}
-                        for k, v in finding.fields.items()
+                        _plain(v, _MAX_FIELD, f"{k}:\n", _lines) for k, v in finding.fields.items()
                     ][:10],
                 }
             )
@@ -52,14 +74,18 @@ class SlackWebhookSink(AlertSink):
                 {
                     "type": "context",
                     "elements": [
-                        {"type": "mrkdwn", "text": f"<{link.url}|{link.label}>"}
-                        for link in finding.links
-                    ],
+                        _plain(f"{link.label}: {link.url}", _MAX_FIELD) for link in finding.links
+                    ][:10],
                 }
             )
+        text = f"{emoji} [{finding.kind}] {finding.summary}"
         return {
-            "text": f"{emoji} [{finding.kind}] {finding.summary}",
+            "text": fitted(text, _MAX_TEXT, lambda t: html.escape(printable(t), quote=False)),
             "blocks": blocks,
+            "mrkdwn": False,
+            "parse": "none",
+            "unfurl_links": False,
+            "unfurl_media": False,
         }
 
     async def emit(self, finding: AlertableFinding) -> DeliveryResult:

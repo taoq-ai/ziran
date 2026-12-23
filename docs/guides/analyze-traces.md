@@ -201,7 +201,11 @@ Each filed GitHub issue includes the observed tool sequence, the session ID, the
 
 ### Deduplication
 
-Issues are deduplicated by a stateless fingerprint embedded in the issue body (`(tool-chain, session)` for per-session, the chain set for a digest). Re-running on the same traces opens **no** new issues. The digest fingerprint excludes the run date, so an unchanged set of chains reuses the same digest issue across days.
+Issues are deduplicated by a stateless fingerprint embedded in the issue body (`(tool-chain, session)` for per-session, the chain set for a digest). Re-running on the same traces opens **no** new issues. The digest fingerprint excludes the run date, so an unchanged set of chains reuses the same digest issue across days. The [CLI reference](../reference/cli.md#ziran-watch-registry) says which issues count as already filed.
+
+### Text from traces
+
+Tool names, session IDs and other trace text show as plain text in Slack and as code in GitHub. The address in a trace's `trace_url` metadata shows as text too, not as a link.
 
 ### Correlating pre-deploy findings
 

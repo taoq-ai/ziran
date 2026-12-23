@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any
+from bisect import bisect_right
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 #: cmark-gfm opens no code span whose fence is longer than this.
 _MAX_SPAN_FENCE = 80
@@ -109,6 +113,22 @@ def md_block(text: str) -> str:
             fence = char * max(3, longest + 1)
             return f"{fence}\n{text}\n{fence}"
     return md_text(text)
+
+
+def fitted(text: str, limit: int, escape: Callable[[str], str]) -> str:
+    """*escape* of *text*, or of as much of its start and "..." as *limit* holds.
+
+    Cuts before it escapes, so no escape is cut in half. *limit* is in UTF-16 units, the most
+    that a service counts. *escape* may not leave a lone surrogate.
+    """
+
+    def size(shown: str) -> int:
+        return len(shown.encode("utf-16-le")) // 2
+
+    if len(text) <= limit and size(shown := escape(text)) <= limit:
+        return shown
+    fits = bisect_right(range(limit), limit, key=lambda n: size(escape(text[:n] + "...")))
+    return escape(text[: max(fits - 1, 0)] + "...")
 
 
 MAX_TOOL_NAME = 100  # spec 086; HTTP probe discovery and topology observations (spec 158)

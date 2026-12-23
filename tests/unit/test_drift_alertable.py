@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ziran.application.registry_watch.watcher_service import _left_out_alert
 from ziran.domain.entities.alerting import drift_fingerprint
 from ziran.domain.entities.registry import DriftFinding
 
@@ -49,3 +50,20 @@ def test_to_alertable_maps_fields_and_inline_diff() -> None:
     assert a.fields["Current"] == "['fs:write']"
     assert a.links == []
     assert a.fingerprint == _finding().fingerprint()
+
+
+def test_only_the_typosquat_of_a_tool_has_another_fingerprint_than_before() -> None:
+    """Another fingerprint files an existing issue again."""
+    added = _finding(server_name="s", tool_name="t", drift_type="tool_added")
+    assert added.fingerprint() == "5b135dc93d708fa8"
+    server = _finding(server_name="s", tool_name=None, drift_type="typosquat")
+    assert server.fingerprint() == "f2462aad7ff66b87"
+    assert _left_out_alert("s", [added]).fingerprint == "91d7e55f14541c7a"
+    assert _left_out_alert("s2", [added]).fingerprint != "91d7e55f14541c7a"
+
+    tool = [
+        _finding(server_name="near", tool_name="near", drift_type="typosquat", source=s)
+        for s in ("s", "s2")
+    ]
+    assert len({f.fingerprint() for f in tool}) == 2
+    assert tool[1].to_alertable().fields["Server"] == "s2"

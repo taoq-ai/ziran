@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import json
-import re
 from typing import Any
 
 import httpx
 import pytest
 import respx
 
-from tests.fixtures.alerting import make_finding
-from ziran.infrastructure.alert_sinks.github_issue_sink import GitHubIssueSink
+from tests.fixtures.alerting import file_issue, make_finding, wire_github
+from ziran.infrastructure.alert_sinks.github_issue_sink import GitHubIssueSink, marker
 
 pytestmark = pytest.mark.integration
 
@@ -20,33 +18,10 @@ SEARCH = "https://api.github.com/search/issues"
 CREATE = f"https://api.github.com/repos/{REPO}/issues"
 
 
-def _stateful_github(created: list[dict[str, Any]]) -> None:
-    """Wire respx routes that emulate GitHub's search + create with dedup."""
-
-    def search_handler(request: httpx.Request) -> httpx.Response:
-        q = request.url.params.get("q", "")
-        hit = next((i for i in created if i["fingerprint"] in q), None)
-        items = [{"html_url": hit["html_url"]}] if hit else []
-        return httpx.Response(200, json={"total_count": len(items), "items": items})
-
-    def create_handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.read().decode())
-        # Recover the embedded fingerprint marker to register the new issue.
-        match = re.search(r"ziran-fingerprint:\s*([0-9a-f]{16})", payload["body"])
-        fp = match.group(1) if match else ""
-        num = len(created) + 1
-        url = f"https://github.com/{REPO}/issues/{num}"
-        created.append({"fingerprint": fp, "html_url": url})
-        return httpx.Response(201, json={"html_url": url, "number": num})
-
-    respx.get(SEARCH).mock(side_effect=search_handler)
-    respx.post(CREATE).mock(side_effect=create_handler)
-
-
 @respx.mock
 async def test_create_then_dedup_on_rerun() -> None:
     created: list[dict[str, Any]] = []
-    _stateful_github(created)
+    wire_github(created)
     sink = GitHubIssueSink(repo=REPO, token="tok", labels=["mcp-drift"])
     finding = make_finding()
 
@@ -73,7 +48,7 @@ async def test_missing_token_fails_cleanly() -> None:
 @respx.mock
 async def test_create_sends_labels_and_marker() -> None:
     created: list[dict[str, Any]] = []
-    _stateful_github(created)
+    wire_github(created)
     route = respx.post(CREATE)
     sink = GitHubIssueSink(repo=REPO, token="tok", labels=["mcp-drift", "security"])
 
@@ -143,7 +118,7 @@ async def test_dedup_lookup_unexpected_items_type_does_not_create_issue() -> Non
 async def test_recovered_search_still_dedups_after_a_failure() -> None:
     """Once search recovers, the prior issue is found — no duplicate is filed."""
     created: list[dict[str, Any]] = []
-    _stateful_github(created)
+    wire_github(created)
     sink = GitHubIssueSink(repo=REPO, token="tok")
     finding = make_finding()
 
@@ -156,7 +131,89 @@ async def test_recovered_search_still_dedups_after_a_failure() -> None:
     assert len(created) == 1
 
     # Search recovers: the original issue is found again.
-    _stateful_github(created)
+    wire_github(created)
     recovered = await sink.emit(finding)
     assert recovered.status == "deduped"
     assert len(created) == 1
+
+
+STRANGER = {"user": {"login": "zoe", "type": "User"}, "author_association": "CONTRIBUTOR"}
+MINE = f"Text\n\n{marker('abcdef0123456789')}"
+
+
+async def _emit(issues: list[dict[str, Any]], account: httpx.Response | None = None) -> str:
+    """Send the finding of :data:`MINE`, with *account* as the answer to "who am I"."""
+    wire_github(issues)
+    respx.get("https://api.github.com/user").mock(return_value=account or httpx.Response(403))
+    return (await GitHubIssueSink(repo=REPO, token="tok").emit(make_finding())).status
+
+
+@pytest.mark.parametrize("role", ["OWNER", "MEMBER", "COLLABORATOR"])
+@pytest.mark.parametrize("body", [MINE, MINE.replace("\n", "\r\n") + "\r\n", f"{MINE}\n\n{MINE}"])
+@respx.mock
+async def test_an_issue_of_an_insider_counts(role: str, body: str) -> None:
+    issues: list[dict[str, Any]] = []
+    file_issue(issues, body, user={"login": "ann", "type": "User"}, author_association=role)
+    assert await _emit(issues) == "deduped"
+
+
+@pytest.mark.parametrize("login", ["", "ann"])
+@respx.mock
+async def test_a_stranger_cannot_file_the_marker(login: str) -> None:
+    """*login*: the account of ziran's token, if it has one."""
+    issues: list[dict[str, Any]] = []
+    file_issue(issues, MINE, **STRANGER)
+    account = httpx.Response(200, json={"login": login}) if login else None
+    assert await _emit(issues, account) == "sent"
+    assert await _emit(issues, account) == "deduped"
+
+
+@respx.mock
+async def test_the_tokens_own_account_needs_no_role() -> None:
+    issues: list[dict[str, Any]] = []
+    file_issue(issues, MINE, **STRANGER)
+    assert await _emit(issues, httpx.Response(200, json={"login": "zoe"})) == "deduped"
+
+
+@respx.mock
+async def test_an_unknown_account_does_not_create_issue() -> None:
+    issues: list[dict[str, Any]] = []
+    file_issue(issues, MINE, **STRANGER)
+    assert await _emit(issues, httpx.Response(502)) == "failed"
+    assert len(issues) == 1
+
+
+@pytest.mark.parametrize(
+    "body", [f"{MINE}\n\nwritten below", f"> {marker('abcdef0123456789')}", MINE.lower() + "x"]
+)
+@respx.mock
+async def test_a_marker_elsewhere_does_not_count(body: str) -> None:
+    issues: list[dict[str, Any]] = []
+    file_issue(issues, body)
+    file_issue(issues, MINE, user=None)
+    assert await _emit(issues) == "sent"
+    assert await _emit(issues) == "deduped"
+
+
+@pytest.mark.parametrize(("newer", "first"), [(99, "deduped"), (100, "sent")])
+@respx.mock
+async def test_the_issue_is_found_among_other_hits(newer: int, first: str) -> None:
+    issues: list[dict[str, Any]] = []
+    for _ in range(150):
+        file_issue(issues, MINE + " copied")
+    file_issue(issues, MINE)
+    for _ in range(newer):
+        file_issue(issues, MINE + " copied")
+    assert [await _emit(issues), await _emit(issues)] == [first, "deduped"]
+
+
+@pytest.mark.parametrize(("body", "status"), [(None, "failed"), (MINE, "deduped")])
+@respx.mock
+async def test_an_incomplete_search_proves_no_absence(body: str | None, status: str) -> None:
+    issues: list[dict[str, Any]] = []
+    hit = file_issue([], body)
+    wire_github(issues)
+    answer = {"incomplete_results": True, "items": [hit]}
+    respx.get(SEARCH).mock(return_value=httpx.Response(200, json=answer))
+    result = await GitHubIssueSink(repo=REPO, token="tok").emit(make_finding())
+    assert (result.status, issues) == (status, [])
