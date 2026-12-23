@@ -203,7 +203,7 @@ _MAIL = re.compile(
 )
 #: A path on this machine or a part of a page names no host. More slashes would name one on Windows.
 _LOCAL = re.compile(
-    r"(?:(?!https?:|wss?:|ftp:)[a-z][a-z0-9+.-]*://)?/(?![/\\])|[?#]|about:|data:", re.IGNORECASE
+    r"(?:(?!https?:|wss?:|ftp:)[a-z][a-z0-9+-]*://)?/(?![/\\])|[?#]|about:|data:", re.IGNORECASE
 )
 #: Endings of file names that are no top-level domain, unlike ``.md``, ``.py``, ``.sh``, ``.zip``.
 _FILE = re.compile(
@@ -350,11 +350,12 @@ def argument_hosts(arguments: object) -> set[str]:
             hosts |= _shell_hosts(text)
         elif kind == "address":
             address = _BREAKS.sub("", text).strip()
+            named = set(_listed_hosts(text))
             if not _LOCAL.match(address):
                 whole = "://" in text or address.startswith(("/", "\\"))
                 words = [text] if whole else re.split(r"[\s,;]+", text)
-                named = {_certain_host(w) for w in words if w} | set(_listed_hosts(text))
-                hosts.update(h for h in named if not _is_file(h))
+                named.update(_certain_host(w) for w in words if w)
+            hosts.update(h for h in named if not _is_file(h))
         elif kind == "addresses":
             hosts.update(h for h in _listed_hosts(text) if not _is_file(h))
     return hosts

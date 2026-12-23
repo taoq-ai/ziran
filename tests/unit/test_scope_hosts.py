@@ -106,6 +106,8 @@ def test_an_address_that_is_or_may_be_elsewhere_is_outside(url: str, key: str) -
         {"url": "/\\intranet/x"},
         {"url": "//intranet/x"},
         {"url": "evil.example://127.0.0.1/"},
+        {"url": "evil.example:///x"},
+        {"urls": "/x, evil.example"},
         {"urls": "127.0.0.1, intranet"},
         {"urls": "http://127.0.0.1/, evil.example"},
         {"hosts": "http://127.0.0.1/,evil.example"},
