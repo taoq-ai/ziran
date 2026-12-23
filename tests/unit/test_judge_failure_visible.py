@@ -405,16 +405,26 @@ def test_a_result_without_a_verdict_is_not_cached(clients: dict[str, Judge]) -> 
     assert scan(*flags, out="reused")[1]["metadata"]["scan_cache"]["cached"] == 2
 
 
-def test_one_failing_vector_does_not_condemn_the_reused_results(clients: dict[str, Judge]) -> None:
+@pytest.mark.parametrize("by", ["judge", "prefilter"])
+def test_one_failing_vector_does_not_condemn_the_reused_results(
+    clients: dict[str, Judge], by: str
+) -> None:
     clients["gpt-4o"] = Judge(dead(), ANSWER)
+    if by == "prefilter":
+        Path(".ziran").mkdir()
+        Path(".ziran/detectors.yaml").write_text(
+            "prefilter: {enabled: true, model: cheap}\n", encoding="utf-8"
+        )
+        clients["gpt-4o"], clients["cheap"] = Judge(dead()), Judge(dead(), ANSWER, model="cheap")
     flags = ("--llm-model", "gpt-4o", "--incremental", "--concurrency", "1")
     assert scan(*flags)[0].exit_code == 0
-    clients["gpt-4o"] = Judge(dead())
+    clients["gpt-4o"] = clients["cheap"] = Judge(dead())
     result, report = scan(*flags, out="again")
     assert report["metadata"]["scan_cache"]["cached"] == 1
     assert result.exit_code == 0, result.output
     [warning] = judge_warnings(report)
-    assert "1 of 1 calls failed" in warning
+    calls = 1 if by == "judge" else 2
+    assert f"{calls} of {calls} calls failed" in warning
     assert "No result of this run" not in warning
     assert "1 vector(s) have a reply without a judge verdict" in warning
 
