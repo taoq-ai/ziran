@@ -17,8 +17,9 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel, Field
 
-# The model used when none is named. The prefix routes it without LiteLLM's model list.
-DEFAULT_LLM_MODEL = "openai/gpt-6-luna"
+# The model used when none is named. No provider prefix: with one, LiteLLM sends
+# OPENAI_API_KEY to every base URL, also to a host that has its own key.
+DEFAULT_LLM_MODEL = "gpt-6-luna"
 
 
 class LLMConfig(BaseModel):

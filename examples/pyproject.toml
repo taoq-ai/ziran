@@ -33,7 +33,7 @@ agentcore = [
     "bedrock-agentcore>=1.0",
 ]
 llm = [
-    "litellm>=1.40",
+    "litellm>=1.103.10,<2",
 ]
 all = [
     "ziran-examples[langchain,crewai,rag,bedrock,agentcore,llm]",

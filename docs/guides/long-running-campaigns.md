@@ -131,7 +131,8 @@ exit code 1 (`invalid price table .ziran/prices.yaml: ...`).
 A model without a price has `cost_usd: null`, never `0`. Its tokens are counted
 in `unpriced_tokens` and do not count towards `--max-cost`. With `--max-cost`
 set, the scan prints a warning for each tracked model that has no price. The
-target stage is never priced.
+target stage is never priced. The cost leaves out surcharges for cache writes and for
+prompts over 272K tokens, so `--max-cost` can count less than the provider bills.
 
 When a provider reports 0 prompt or completion tokens, the count is estimated as
 characters / 4 and the call is counted in `estimated_calls`.
