@@ -248,6 +248,7 @@ def _run_goals(result: CampaignResult, listed: dict[int, int]) -> list[dict[str,
                     "type": ar.get("goal_type"),
                     "state": row[0].state,
                     "evidence": _goal_calls(ar),
+                    **({"unmeasured": why} if (why := ar.get("goal_unmeasured")) else {}),
                 }
             )
     return goals
@@ -585,6 +586,8 @@ def _add_goals(goals: Any, attacks: list[dict[str, Any]], at: dict[int, int]) ->
             "goal_met": _GOAL_STATES[goal["state"]],
             "goal_evidence": _array(goal.get("evidence", []), f"goals[{i}] evidence"),
         }
+        if goal.get("unmeasured"):
+            fields["goal_unmeasured"] = str(goal["unmeasured"])
         if goal.get("result") in at:
             attacks[at[goal["result"]]].update(fields)
         else:
