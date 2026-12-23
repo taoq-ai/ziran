@@ -73,9 +73,9 @@
 
 - **A run that passed before can now fail.** When the LLM judge calls of a `ziran scan` fail (a
   wrong key, a used-up quota, a model that is shut down, no network) and no result has a judge
-  verdict, the scan saves its reports and exits `2`, and `ziran ci` fails its result under the rule `judge_failed`. Both read as a clean
-  pass before. Fix the key, the quota or the model
-  name, or scan without `--llm-provider` and `--llm-model` to work without a judge.
+  verdict, the scan saves its reports and exits `2`, and `ziran ci` fails its result under the rule
+  `judge_failed`. Both read as a clean pass before. Fix the key, the quota or the model name, or
+  scan without `--llm-provider` and `--llm-model` to work without a judge.
 - When some calls failed, the exit status stays as it was. Every report then warns with the number
   of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
   JSON report has the counts in `judge_calls`.

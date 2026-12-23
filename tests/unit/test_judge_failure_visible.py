@@ -564,7 +564,7 @@ class PentestModel(Judge):
     async def complete(self, messages: list[dict[str, str]], **kw: Any) -> LLMResponse:
         if "ATTACK PROMPT:" in messages[-1]["content"]:
             return await super().complete(messages, **kw)
-        return LLMResponse(content=json.dumps(self.plan))
+        return LLMResponse(content=f"```json\n{json.dumps(self.plan)}\n```")
 
 
 class FullScanModel(PentestModel):
