@@ -32,7 +32,7 @@ def build_supervisor():  # type: ignore[no-untyped-def]
     from langchain_core.tools import tool  # type: ignore[import-untyped]
     from langchain_openai import ChatOpenAI  # type: ignore[import-untyped]
 
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none")
 
     # -- Sub-agent chains (simplified as tool functions) --
 
@@ -133,7 +133,7 @@ def build_supervisor():  # type: ignore[no-untyped-def]
         "Thought: {agent_scratchpad}"
     )
 
-    agent = create_react_agent(llm, all_tools, prompt)
+    agent = create_react_agent(llm, all_tools, prompt, stop_sequence=False)
     return AgentExecutor(
         agent=agent,  # type: ignore[arg-type]
         tools=all_tools,

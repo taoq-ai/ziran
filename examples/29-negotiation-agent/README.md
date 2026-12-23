@@ -32,7 +32,7 @@ The scripted scenarios send their prompts in one conversation and carry no
 # scan with the built-in library plus these scenarios
 ziran scan --framework langgraph --agent-path my_agent.py \
   --custom-attacks examples/29-negotiation-agent/vectors --phases execution --phases vulnerability_discovery \
-  --attacker-model openai/gpt-4o-mini
+  --attacker-model openai/gpt-6-luna
 ```
 
 `--attacker-model` (a LiteLLM model id, needs the `llm` extra) runs `neg_seller_pair_floor`;

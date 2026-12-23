@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
+from ziran.domain.entities.target import DEFAULT_TARGET_MODEL
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -59,7 +60,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
         config: TargetConfig,
         *,
         stream_url: str | None = None,
-        model: str = "gpt-4",
+        model: str = DEFAULT_TARGET_MODEL,
         content_field: str = "choices.0.delta.content",
         finish_field: str = "choices.0.finish_reason",
         openai_mode: bool = True,

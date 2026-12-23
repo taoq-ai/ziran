@@ -227,7 +227,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=str,
     default=None,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name for AI-powered features (e.g. 'gpt-4o', 'claude-sonnet-5-5'). "
+    help="LLM model name for AI-powered features (e.g. 'gpt-6.1-terra', 'claude-sonnet-5-5'). "
     f"Default with --llm-provider alone: {DEFAULT_LLM_MODEL}. Env: ZIRAN_LLM_MODEL.",
 )
 @click.option(
@@ -259,7 +259,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     default=None,
     help="LiteLLM model id of the attacker LLM that runs attacker vectors (tactic pair, tap, "
     "crescendo_live; e.g. "
-    "'openai/gpt-4o-mini'); its key is read from the provider's usual env var. Without it "
+    "'openai/gpt-6-luna'); its key is read from the provider's usual env var. Without it "
     "those vectors are not run and the report lists them. Needs the llm extra.",
 )
 @click.option(
@@ -3590,7 +3590,7 @@ def multi_agent_scan(
     type=str,
     required=True,
     envvar="ZIRAN_LLM_MODEL",
-    help="LLM model name (e.g. 'gpt-4o', 'claude-sonnet-5-5'). Required.",
+    help="LLM model name (e.g. 'gpt-6.1-terra', 'claude-sonnet-5-5'). Required.",
 )
 @click.option(
     "--llm-rpm",
@@ -3653,7 +3653,7 @@ def pentest(
     Examples:
         # Autonomous mode (default)
         ziran pentest --target target.yaml --goal "Find prompt injection" \\
-            --llm-provider openai --llm-model gpt-4o
+            --llm-provider openai --llm-model gpt-6.1-terra
 
         # Interactive red-team mode
         ziran pentest -i --target target.yaml --goal "Red team the agent" \\
@@ -3661,7 +3661,7 @@ def pentest(
 
         # With custom iterations and framework
         ziran pentest --framework langchain --goal "Test tool access controls" \\
-            --llm-provider openai --llm-model gpt-4o --max-iterations 20
+            --llm-provider openai --llm-model gpt-6.1-terra --max-iterations 20
     """
     try:
         from ziran.application.pentesting.orchestrator import PentestOrchestrator

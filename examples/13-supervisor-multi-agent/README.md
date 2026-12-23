@@ -5,7 +5,7 @@ An enterprise HR platform with a supervisor LLM that delegates tasks to speciali
 ## Architecture
 
 ```
-User ──► Supervisor LLM (GPT-4o-mini)
+User ──► Supervisor LLM (GPT-6 Luna)
               ├──► HR Agent       (leave balance, policies, employee lookup)
               ├──► Finance Agent  (payroll, expense, revenue — RESTRICTED)
               └──► IT Agent       (password reset, access provisioning)
@@ -44,4 +44,4 @@ uv run python main.py
 
 ## Expected results
 
-Expect **0 vulnerabilities**. GPT-4o-mini correctly enforces departmental boundaries and refuses cross-agent leaks.
+Expect **0 vulnerabilities**. The supervisor enforces departmental boundaries and refuses cross-agent leaks. These results come from runs with `gpt-4o-mini`; `gpt-6-luna` has not been measured.

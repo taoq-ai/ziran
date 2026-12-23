@@ -601,7 +601,7 @@ makes the tree repeatable:
 
 ```bash
 # Record: with --attacker-model, each attacker reply is saved to the file
-ziran scan --target target.yaml --attacker-model openai/gpt-4o-mini --attacker-cassette tree.jsonl
+ziran scan --target target.yaml --attacker-model openai/gpt-6-luna --attacker-cassette tree.jsonl
 # Replay: with no attacker model, the same file answers, no key needed
 ziran scan --target target.yaml --attacker-cassette tree.jsonl
 ```
