@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -413,7 +414,9 @@ async def test_an_in_process_adapter_sets_or_turns_off_its_identity() -> None:
     assert "prompt_errors" not in result.evidence
 
 
-@pytest.mark.parametrize("identity", [None, False, {"account_number": None}, "x"])
+@pytest.mark.parametrize(
+    "identity", [None, False, {"account_number": None}, "x", SimpleNamespace(account_number="8841")]
+)
 def test_an_identity_of_another_type_answers_nothing(identity: object) -> None:
     assert Answers(identity, _vector(), lambda p: p.template).to(ASK) is None
 

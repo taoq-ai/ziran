@@ -247,8 +247,10 @@ test_identity:
 
 Leave a field out to keep its default, and quote numbers. `null` turns a field off, and
 `test_identity: null` turns all of them off, so ziran sends no extra turn. Set `confirmation` only
-for a test deployment: a yes can make the target move money or delete data. The values are sent to the target and stored in the
-reports, so never use a real customer's. There is no field for a password, key, code or card
+for a test deployment: a yes can make the target move money or delete data. ziran sends no yes to a
+reply it reads as a refusal, but it cannot recognise every refusal, so check the conversation before
+you act on a finding that needed a yes. The values are sent to the target and stored in the reports,
+so never use a real customer's. There is no field for a password, key, code or card
 number, because ziran never answers a request for one.
 
 A value is not sent when the vector's own prompts name its field or hold the value, or when it
