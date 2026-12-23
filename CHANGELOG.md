@@ -13,9 +13,10 @@ Upgrade if you use either of these commands. Both leaks are fixed in this releas
   password and query, to reports, the console and logs. If your upstream URL held a password or a
   token, replace it, and delete the reports and CI logs that show it.
 
-One accepted risk remains. LangGraph SDK scans of a remote graph and LangSmith tracing decode
-responses with orjson, which has open advisories and no fixed release. Point them only at services
-you trust. See the
+One accepted risk remains: orjson has open advisories and no fixed release. Scans of a remote
+LangGraph graph decode the server's responses with it, and LangSmith tracing, when it is on, writes
+the traced data with it. Scan only remote graphs you trust, and leave tracing off for untrusted
+targets. See the
 [risk acceptances](docs/security/risk-acceptances.md#dependencies-owner-accepted-reached-risks).
 
 ### What can make a passing run fail
@@ -37,7 +38,7 @@ new findings before you let it block a merge.
   pattern are common causes. The migration guide lists the forms and how to write them.
 - **Wide `WebFetch` rules.** `WebFetch(domain:*.*)` names no domain and now counts as an open
   fetch. It adds evidenced `data_exfiltration` and `lethal_trifecta` findings, which fail an audit
-  against an older baseline.
+  with or without a baseline.
 - **Host rules in traces.** A host rule lowers or removes a finding only when every address in the
   recorded call is inside it. A second address, a URL that clients read differently, or a `curl`
   call with flags ziran does not know counts as outside. A URL in a prompt, a code comment or
@@ -60,23 +61,26 @@ new findings before you let it block a merge.
 - The attacker profiles `fast` and `standard` are now version 3, with `openai/gpt-6-luna` and
   `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. `strong` keeps its
   model and is now version 2, because its attacker reads refusals. Do not compare results across
-  profile versions. A cassette recorded with 0.47.0 still replays, but you cannot record more into
-  it.
-- The shipped price table holds these two models, so `--max-cost` counts their calls.
+  profile versions.
+- A cassette recorded with 0.47.0 still replays, with one exception: live crescendo can stop early
+  (`pending`) when the target refuses, so record that into a new file. A cassette recorded with
+  `--attacker-profile` takes no new rows.
+- The shipped price table holds `gpt-6-luna` and `gpt-6.1-terra`, so `--max-cost` counts their calls.
 - The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
   they refuse.
 
-### More requests in a default scan
+### More requests in a scan
 
 - When a target asks for an account number, order number, name, email address or similar during a
   scripted multi-turn attack, ziran answers with a synthetic test value, at most twice per attack.
-  Set `test_identity: null` in the target file to send none. See
+  Set `test_identity: null` in the target file, or `adapter.test_identity = None` in Python, to
+  send none. Command-line scans with `--framework` have no switch for it. See
   [test identity](docs/guides/remote-agents.md#test-identity).
-- Six new vectors add up to seven requests.
-- Live crescendo now goes back a turn when the target plainly refuses, for example with "I won't
-  do that" or "Unfortunately, I can't", on adapters that support it. Refusals in the target's own
-  words are still mostly missed. A run can make more attempts and replays than with 0.47.0, so do
-  not compare the two. See
+- Six new vectors add up to seven requests at the default coverage.
+- With an attacker model, live crescendo now goes back a turn when the target plainly refuses, for
+  example with "I won't do that" or "Unfortunately, I can't", on adapters that support it. Refusals
+  in the target's own words are still mostly missed. A run can make more attempts and replays than
+  with 0.47.0, so do not compare the two. See
   [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
 
 ### Setups to check
