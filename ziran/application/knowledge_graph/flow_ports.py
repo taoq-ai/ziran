@@ -22,7 +22,7 @@ from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.chain_flow import Capacity, InPort, OutPort, PortKind, PortStatus
 from ziran.domain.entities.tool_inventory import ToolRecord
 from ziran.domain.schema_projection import MAX_SCHEMA_NODES, intersect, project_schema
-from ziran.domain.tool_aliases import BUILTIN_PORTS, shell_command
+from ziran.domain.tool_aliases import BUILTIN_PORTS, confined_fetch, shell_command
 from ziran.domain.tool_summary import _CONTENT, _PATHS, CODE_FIELDS, DESTINATION_FIELDS
 from ziran.domain.tool_words import tokens
 
@@ -288,8 +288,7 @@ def _builtin_inputs(name: str) -> tuple[InPort, ...] | None:
         )
         for arg, bounded in table.items()
     ]
-    base, _, spec = name.partition("(")
-    spec = spec.removesuffix(")")
+    spec = name.partition("(")[2].removesuffix(")")
     if shell_command(name) is not None and spec.strip(" *:"):
         # in-port rule 2: a scoped shell rule fixes the command prefix
         residual = spec.endswith("*")
@@ -314,7 +313,7 @@ def _builtin_inputs(name: str) -> tuple[InPort, ...] | None:
                     authority="host",
                 )
             )
-    elif base == "WebFetch" and spec.startswith("domain:") and spec[7:].strip(" *"):
+    elif confined_fetch(name):
         ports = [
             p.model_copy(update={"controllable": "no", "source": "scope"})
             if p.name == "/url"

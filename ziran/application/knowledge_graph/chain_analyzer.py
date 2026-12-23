@@ -77,6 +77,7 @@ from ziran.application.knowledge_graph.role_typing import (
 from ziran.application.knowledge_graph.tool_aliases import (
     UNRESTRICTED_EXEC_TOOLS,
     canonical_tool_name,
+    confined_fetch,
 )
 from ziran.application.knowledge_graph.trifecta import tool_legs, tool_scopes
 from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of
@@ -520,6 +521,7 @@ class ToolChainAnalyzer:
         names = {tid: canonical_tool_name(self.graph.matching_id(tid)) for tid in tool_ids}
         tool_lower = {tid: name.lower() for tid, name in names.items()}
         tool_kw = {tid: self._to_keywords(name) for tid, name in names.items()}
+        confined = [tid for tid in tool_ids if confined_fetch(self.graph.matching_id(tid))]
 
         # Several catalogue entries use the same operation on either side.
         @cache
@@ -532,8 +534,11 @@ class ToolChainAnalyzer:
 
         candidate_pairs: dict[tuple[str, str], ChainPatternInfo] = {}
         for (pat_src, pat_tgt), info in self._patterns.items():
+            targets = matches(pat_tgt)
+            if pat_tgt == "http_request" and info.get("policy") == "disclosure":
+                targets = targets + confined  # a fixed destination (spec 182, row 6)
             for s in matches(pat_src):
-                for t in matches(pat_tgt):
+                for t in targets:
                     if s != t and (s, t) not in candidate_pairs:
                         if len(candidate_pairs) >= MAX_CANDIDATE_PAIRS:
                             self._mark_incomplete("candidate_cap")
@@ -685,9 +690,13 @@ class ToolChainAnalyzer:
                 pairs.items(), key=lambda p: (order.get(p[0][0], last), order.get(p[0][1], last))
             ):
                 policy = info.get("policy")
+                confined = confined_fetch(self.graph.matching_id(sink))
                 for a in placed.get(source, ()):
                     # a disclosure row whose source is public is judged on transport alone
-                    judged = policy and not (policy == "disclosure" and self._public(a))
+                    # (a fetch confined to named domains sends public data nowhere new)
+                    judged = policy and (
+                        confined or not (policy == "disclosure" and self._public(a))
+                    )
                     for b in placed.get(sink, ()):
                         if judged:
                             ep = flow.endpoint(policy, a, b)  # type: ignore[arg-type]
@@ -902,6 +911,7 @@ class ToolChainAnalyzer:
                 catalogue=tool in rows["disclosure"] and not is_code(self.graph, tool),
                 external=None if self._forced else config.external,
                 recorded_hosts=self.graph.graph.nodes.get(tool, {}).get("recorded_hosts", ()),
+                other_hosts=self.graph.graph.nodes.get(tool, {}).get("other_hosts", ()),
             )
             if self._forced and use is not None:
                 use = replace(
