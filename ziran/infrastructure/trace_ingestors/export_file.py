@@ -72,7 +72,8 @@ def read_documents(path: Path, reading: ExportReading, kind: str = "JSON") -> It
         valid = True
         yield document
     if not valid:
-        raise ExportError(f"No valid {kind} in trace file: {path}")
+        why = f"; the read stopped at {reading.cut}" if reading.cut else ""
+        raise ExportError(f"No valid {kind} in trace file: {path}{why}")
 
 
 def objects(value: object, reading: ExportReading) -> Iterator[dict[str, Any]]:

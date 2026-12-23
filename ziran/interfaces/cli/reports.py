@@ -353,8 +353,9 @@ def trace_evidence_line(record: dict[str, Any]) -> str:
         "carry an attack value"
     )
     if left := record.get("not_credited"):
-        counts = ", ".join(f"{k} {n}" for k, n in sorted(left.items()))
-        line += f"; tool calls with an attack value that credit no vector: {counts}"
+        from ziran.application.trace_analysis.evidence import uncredited
+
+        line += f"; {uncredited(left)}"
     return line
 
 

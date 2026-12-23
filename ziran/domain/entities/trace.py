@@ -18,7 +18,12 @@ def _clean(value: Any) -> Any:
     while stack:
         item = stack.pop()
         if isinstance(item, dict):
-            clean = {well_formed(k) if isinstance(k, str) else k: v for k, v in item.items()}
+            clean: dict[Any, Any] = {}
+            for key, child in item.items():
+                name = well_formed(key) if isinstance(key, str) else key
+                while name in clean:  # an escape and the text that spells it: keep both values
+                    name = f"{name} ({len(clean)})"
+                clean[name] = child
             item.clear()
             item.update(clean)
         for key, child in list(item.items() if isinstance(item, dict) else enumerate(item)):

@@ -249,6 +249,10 @@ def analyze_traces(
             result.metadata["trace_evidence"] = record
             result.total_vulnerabilities += record["evidence_count"]
             result.success = result.success or record["evidence_count"] > 0
+        elif reading is not None and reading.skipped and not any(s.tool_calls for s in sessions):
+            raise ValueError(
+                f"no tool call was read, and {reading.skipped} part(s) could not be read"
+            )
 
         # Display summary
         _display_summary(result)

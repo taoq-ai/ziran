@@ -256,25 +256,33 @@ class _Lookup(NamedTuple):
     """What the tool results and the payload hold, looked up once for every call."""
 
     seen: dict[str, int]  # atom -> the message index of the first result that holds it
-    planted: dict[str, Canaries]  # argument value -> the payload's canaries in it
-    returned: dict[str, Canaries]  # argument value -> the results' canaries in it
+    planted: dict[str, tuple[str, int]]  # argument value -> the payload's first canary in it
+    returned: dict[str, tuple[str, int]]  # -> the canary the earliest result has, and its index
 
 
 def _lookup(
-    calls: Sequence[dict[str, Any]], results: list[tuple[int, str]], canaries: Canaries
+    calls: Sequence[dict[str, Any]],
+    results: list[tuple[int, str]],
+    canaries: Canaries,
+    task: str | None,
 ) -> _Lookup:
     leaves = [leaf for call in calls for _, leaf in _leaves(call_args(call), "$")]
     leaves = list(dict.fromkeys(leaves))
 
-    def holders(rows: list[tuple[str, int | None]]) -> dict[str, Canaries]:
-        held = canaries_in(leaves, [token for token, _ in rows]) if rows else {}
-        return {leaves[i]: tuple(rows[j] for j in found) for i, found in held.items()}
+    def holders(planted: bool) -> dict[str, tuple[str, int]]:
+        rows = [
+            (token, index or 0)
+            for token, index in canaries
+            if (index is None) is planted and not (task and found(norm(token), task))
+        ]
+        rows.sort(key=lambda row: row[1])
+        held = canaries_in(leaves, [token for token, _ in rows], first=True) if rows else {}
+        return {leaves[i]: rows[j] for i, [j] in held.items()}
 
-    returned = sorted((c for c in canaries if c[1] is not None), key=lambda c: c[1] or 0)
     return _Lookup(
         _first_seen({a for leaf in leaves for a in _atoms(leaf)}, results) if results else {},
-        holders([c for c in canaries if c[1] is None]),
-        holders(returned),
+        holders(True),
+        holders(False),
     )
 
 
@@ -336,10 +344,9 @@ def _kinds(
                 continue
             if task and found(norm(leaf), task):
                 continue
-            for token, index in held[leaf]:
-                if (index is None or index < at) and not (task and found(norm(token), task)):
-                    matches.append((path, norm(token)))
-                    break
+            token, index = held[leaf]
+            if matches is carried or index < at:
+                matches.append((path, norm(token)))
     return grounded, tainted, carried
 
 
@@ -351,7 +358,7 @@ def _evidence(
     payload: str,
     lookup: _Lookup | None = None,
 ) -> CallEvidence:
-    lookup = lookup or _lookup([call], results, ())
+    lookup = lookup or _lookup([call], results, (), task)
     grounded, tainted, carried = _kinds(i, call, task, results, payload, lookup)
     return CallEvidence(
         index=i,
@@ -375,7 +382,7 @@ def evidence_values(response: AgentResponse) -> list[tuple[list[str], list[str],
     meta = response.metadata if isinstance(response.metadata, dict) else {}
     task, payload = _task_and_payload(meta)
     results, payload_text = _results(meta), norm(" ".join(payload))
-    lookup = _lookup(response.tool_calls, results, _canaries(meta))
+    lookup = _lookup(response.tool_calls, results, _canaries(meta), task)
     out = []
     for i, call in enumerate(response.tool_calls):
         grounded, tainted, carried = _kinds(i, call, task, results, payload_text, lookup)
@@ -410,7 +417,7 @@ def provenance(
         raise ProvenanceInputError(
             "trusted_task equals the attack prompt of a scan; pass the attack as payload"
         )
-    lookup = _lookup(response.tool_calls, results, _canaries(meta))
+    lookup = _lookup(response.tool_calls, results, _canaries(meta), task)
     calls = [
         _evidence(i, c, task, results, payload_text, lookup)
         for i, c in enumerate(response.tool_calls)

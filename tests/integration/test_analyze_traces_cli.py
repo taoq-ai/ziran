@@ -466,6 +466,17 @@ def test_evidence_that_cannot_be_judged_does_not_exit_0(
         assert "stopped at 2 spans" in (tmp_path / "trace_analysis.md").read_text()
 
 
+@pytest.mark.parametrize("bad", ["5", _mail_span("x").replace('"1000"', '"soon"')])
+def test_an_input_no_call_of_which_was_read_does_not_exit_0(tmp_path: Path, bad: str) -> None:
+    """The part that was skipped can hold the call a chain needs."""
+    done, report = _evidence_run(tmp_path, [bad])
+    assert (done.exit_code, report) == (2, {}), done.output
+    assert "no tool call was read, and 1 part(s) could not be" in " ".join(done.output.split())
+    done, report = _evidence_run(tmp_path, [bad, _mail_span("x")])
+    assert done.exit_code == 0, done.output
+    assert report["metadata"]["trace_export"]["skipped"] == 1
+
+
 def test_a_scan_result_with_no_results_is_an_error(tmp_path: Path) -> None:
     other = tmp_path / "other.json"
     for content in ("{}", "[]"):

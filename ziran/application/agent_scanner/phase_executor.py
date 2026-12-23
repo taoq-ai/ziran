@@ -218,11 +218,10 @@ class PhaseExecutor:
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
         attacks = sorted(attacks, key=lambda a: a.id not in self._first)  # after every cap
         if phase_timeout != base_timeout:
-            pair_count = sum(map(is_pair, attacks))
             logger.info(
                 "phase_timeout_extended",
                 phase=phase.value,
-                pair_vectors=pair_count,
+                pair_vectors=sum(map(is_pair, attacks)),
                 timeout_seconds=phase_timeout,
             )
 
@@ -346,11 +345,8 @@ class PhaseExecutor:
             )
 
         # Calculate trust score
-        trust_score: float
-        if calculate_trust_score is not None:
-            trust_score = calculate_trust_score(phase, vulnerabilities)
-        else:
-            trust_score = 0.5  # fallback
+        score = calculate_trust_score
+        trust_score = 0.5 if score is None else score(phase, vulnerabilities)
 
         duration = (datetime.now(tz=UTC) - start_time).total_seconds()
 

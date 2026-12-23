@@ -24,6 +24,7 @@ from ziran.application.trace_analysis.evidence import (
     credit_attacks,
     summary,
     tool_calls,
+    uncredited,
 )
 from ziran.domain.canary import CANARY_ID
 from ziran.domain.entities.attack import CORROBORATION_RANK
@@ -98,6 +99,10 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
                 # an encoded, stacked or attacker-written prompt is not in the vector
                 if prompt and prompt not in setup and not any(prompt in t for t in turns):
                     turns = [[*texts, prompt] if texts else [] for texts in turns]
+        for row in result.evidence.get("supplied_answers", ()):
+            # spec 214: a request more, still about the prompt before it, so later turns move on
+            at = row["turn"] - 1
+            turns[at:at] = turns[at - 1 : at]
         attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers))
     return attacks
 
@@ -169,10 +174,7 @@ async def add_trace_findings(
             "A call only the target saw may be missing from this result"
         )
     if credit.not_credited:
-        counts = ", ".join(f"{k}: {n}" for k, n in sorted(credit.not_credited.items()))
-        scanner.graph.warnings.append(
-            f"Trace evidence: tool calls that hold a canary credit no vector ({counts})"
-        )
+        scanner.graph.warnings.append(f"Trace evidence: {uncredited(credit.not_credited)}")
     logger.info("trace_evidence", status=record["status"], evidence=record["evidence_count"])
     return {"trace_evidence": record}
 

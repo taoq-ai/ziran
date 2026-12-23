@@ -41,6 +41,7 @@ def test_many_at_once_agree_with_one_by_one(monkeypatch: pytest.MonkeyPatch, few
             held = {v.casefold() for v in values if contains_canary(text, v)}
             assert {values[j].casefold() for j in found.get(i, [])} == held
             encoded += sum(any(encoded_hits(text, v)) for v in values)
+        assert canaries_in(texts, values, first=True) == {i: r[:1] for i, r in found.items()}
     assert encoded > 300
 
 

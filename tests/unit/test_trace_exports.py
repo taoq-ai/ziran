@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -269,9 +270,21 @@ def test_arguments_past_the_depth_bound_are_left_out(path: Path, depth: int) -> 
     assert ingestor.reading.skipped == 1
 
 
+def test_arguments_no_parser_can_nest_keep_the_call_and_are_counted(path: Path) -> None:
+    bomb = '{"a":' + "[" * 200_000 + "]" * 200_000 + "}"
+    ingestor = OTelIngestor()
+    span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": _text(bomb)})
+    [call] = _read(ingestor, path, json.dumps(_batch(span)))
+    assert (call.tool_name, call.arguments, call.raw_arguments) == ("x", {}, None)
+    assert ingestor.reading is not None
+    assert ingestor.reading.skipped == 1
+
+
 def test_only_a_read_for_evidence_has_the_depth_bound(path: Path) -> None:
-    """Deeper than Python's stack, as develop read it before spec 209."""
-    text = '{"a":' + "[" * 5000 + '"\\ud800"' + "]" * 5000 + "}"
+    """As develop read it before spec 209, deeper than Python's stack where the parser is: on
+    3.11 it stops with the stack, at 1,000, which the test above covers."""
+    depth = 5000 if sys.version_info >= (3, 12) else 500
+    text = '{"a":' + "[" * depth + '"\\ud800"' + "]" * depth + "}"
     ingestor = OTelIngestor()
     span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": _text(text)})
     [call] = _read(ingestor, path, json.dumps(_batch(span)))
@@ -321,6 +334,24 @@ def test_long_text_arguments_are_left_out(path: Path, monkeypatch: pytest.Monkey
 def test_a_whole_document_bomb_is_malformed(path: Path) -> None:
     with pytest.raises(ExportError, match="No valid"):
         _read(OTelIngestor(), path, "[" * 200_000 + "]" * 200_000)
+
+
+def test_one_document_past_the_size_bound_names_the_bound(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_file, "MAX_BYTES", 40)
+    ingestor = LangfuseIngestor()
+    ingestor.bounded = True
+    with pytest.raises(ExportError, match=r"No valid JSON .* the read stopped at 40 bytes"):
+        _read(ingestor, path, json.dumps([{"name": "x" * 50}]))
+
+
+def test_keys_that_read_the_same_once_cleaned_all_stay(path: Path) -> None:
+    text = json.dumps({"\ud800": "one", "\\ud800": "two", "\\ud800 (1)": "three"})
+    span = _span({"gen_ai.tool.name": _text("x"), "gen_ai.tool.arguments": _text(text)})
+    [call] = _read(OTelIngestor(), path, json.dumps(_batch(span)))
+    assert sorted(call.arguments.values()) == ["one", "three", "two"]
+    assert "\\ud800" in call.arguments
 
 
 def test_a_fifo_is_refused_before_it_is_opened(tmp_path: Path) -> None:

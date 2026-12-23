@@ -207,28 +207,38 @@ def _search_all(
                 hit = link[hit]
 
 
-def canaries_in(texts: Sequence[str], values: Sequence[str]) -> dict[int, list[int]]:
+def canaries_in(
+    texts: Sequence[str], values: Sequence[str], *, first: bool = False
+) -> dict[int, list[int]]:
     """Which of *values* each of *texts* contains, by index and in order: what
     :func:`contains_canary` says of every pair, without trying every pair. Of values with one
-    plain form, such as two spellings of an id, the first stands for all."""
+    plain form, such as two spellings of an id, the first stands for all.
+
+    With *first* only the first value of each text is kept: values that nest in one another make
+    as many pairs as there are characters, and gigabytes of them (CWE-770)."""
     if len(texts) * len(values) <= _FEW:
         pairs = (
             (i, [j for j, v in enumerate(values) if contains_canary(t, v)])
             for i, t in enumerate(texts)
         )
-        return {i: found for i, found in pairs if found}
+        return {i: found[:1] if first else found for i, found in pairs if found}
     held: dict[int, set[int]] = defaultdict(set)
-    first: dict[str, int] = {}
+    spelled: dict[str, int] = {}
     order: dict[str, int] = {}
     for j, value in enumerate(values):
-        first.setdefault(value.casefold(), j)
+        spelled.setdefault(value.casefold(), j)
         order.setdefault(value, j)
 
+    def hold(i: int, found: list[int]) -> None:
+        held[i].update(found)
+        if first and len(held[i]) > 1:
+            held[i] = {min(held[i])}
+
     def plain(needle: str, i: int, _: int) -> bool:
-        held[i].add(first[needle])
+        hold(i, [spelled[needle]])
         return True
 
-    search(first, [text.casefold() for text in texts], plain)
+    search(spelled, [text.casefold() for text in texts], plain)
     lowered = [text.lower() for text in texts]
     for batch in _batches(order, _BATCH // 20):  # the forms of a value are twenty times as long
         # needle -> the values it is a form of, each with the edges its base64 needs
@@ -247,7 +257,7 @@ def canaries_in(texts: Sequence[str], values: Sequence[str]) -> dict[int, list[i
             ) -> bool:
                 edges = needles[needle]
                 fits = [j for j, b, a in edges if _blob_hit(haystacks[i], at, b, needle, a)]
-                held[i].update(fits)
+                hold(i, fits)
                 return len(fits) == len(edges)
 
             search(needles, haystacks, form_of)
