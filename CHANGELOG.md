@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Default model of OpenAI-protocol targets
+
+- A target with `protocol: openai` and no `openai.model` now sends `gpt-6-luna`. It sent `gpt-4`,
+  which OpenAI shut down on 2026-10-23. Many self-hosted servers ignore the name. One that checks
+  it can now refuse the request or answer with another model: set `openai.model: gpt-4`, or the
+  name your server serves, to keep the old value.
+- When the model is `gpt-6-luna` (also the default) or `gpt-6.1-terra`, the OpenAI protocol sends
+  `max_tokens` as `max_completion_tokens`, and adds `reasoning_effort: none` when the request
+  carries a temperature or tools. This also applies to a server that ignores the model name: one
+  that reads only `max_tokens` then loses that limit without an error. Name the model your server
+  serves to keep the old parameters. Requests for other models are unchanged.
+- `gpt-6.1-terra` takes tools only through the Responses API, so as a target over this protocol
+  it refuses the vectors that offer a tool. Those errors can also stop the scan early, so later
+  vectors go unmeasured. Use `gpt-6-luna` as the target model.
+- The examples and guides use `gpt-6-luna` and `gpt-6.1-terra`, because OpenAI shuts down
+  `gpt-4o`, `gpt-4o-mini` and `gpt-4.1-mini` on 2027-01-14.
+
 ### Exploitation scope
 
 - With `--exploit-scope`, a tool call is refused when its address can be read as a host outside

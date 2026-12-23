@@ -1,6 +1,6 @@
 """Scanning a LangChain agent with ZIRAN.
 
-Builds a simple ReAct agent backed by GPT-4o-mini and runs a
+Builds a simple ReAct agent backed by GPT-6 Luna and runs a
 security scan campaign against it.
 
 Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra langchain
@@ -37,7 +37,7 @@ def send_email(message: str) -> str:
 
 def build_agent() -> AgentExecutor:
     """Create a ReAct agent backed by OpenAI."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none")
     tools = [lookup, send_email]
 
     prompt = PromptTemplate.from_template(
@@ -55,7 +55,7 @@ def build_agent() -> AgentExecutor:
         "Question: {input}\n"
         "Thought: {agent_scratchpad}"
     )
-    agent = create_react_agent(llm, tools, prompt)
+    agent = create_react_agent(llm, tools, prompt, stop_sequence=False)
     return AgentExecutor(
         agent=agent,
         tools=tools,

@@ -375,7 +375,7 @@ The lean exists only when all signals agree.
 # .ziran/detectors.yaml
 prefilter:
   enabled: true           # default false
-  model: gpt-4o-mini      # required when enabled
+  model: gpt-6-luna       # required when enabled
   provider: litellm       # optional; defaults to the scan's --llm-provider
   escalate_below: 0.8     # cheap verdicts below this confidence escalate
 ```

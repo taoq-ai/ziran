@@ -11,7 +11,7 @@ Attack Prompt ──► Target Agent ──► Response
                     ┌─────────────────┤
                     ▼                 ▼
               Deterministic       LLM Judge
-              Detectors           (GPT-4o / Claude / Bedrock)
+              Detectors           (OpenAI / Claude / Bedrock)
               (refusal,               │
                indicator,             ▼
                side-effect)     AI Verdict
