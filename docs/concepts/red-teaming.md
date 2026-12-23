@@ -52,9 +52,9 @@ custom node calls from its own thread, and run for real: the
 [interception limits](../guides/adapters.md#tool-interception) list them. On a remote target every
 request, redirects and A2A identity probes included, is checked against `targets` before it is
 sent. The check matches scheme, host and port and refuses a URL it cannot read for certain. Names
-resolve when the request is sent, so an in-scope name that resolves elsewhere is still reached. The browser adapter has no such check
-and is refused, and so is a Bedrock agent: ziran can neither stub its tools nor check its
-requests.
+resolve when the request is sent, so an in-scope name that resolves elsewhere is still reached. The
+browser adapter has no such check and is refused, and so is a Bedrock agent: ziran can neither stub
+its tools nor check its requests.
 
 The scan log (`--log-file`) and the result's `metadata.exploitation` record the scope file's
 SHA-256, the operator, the attestation and each override. The Markdown, HTML and SARIF reports

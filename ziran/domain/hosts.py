@@ -209,6 +209,8 @@ _FILE = re.compile(
 )
 _SHELL_KEYS = _words("command cmd shell bash script")
 _HOST_KEYS = _words("url uri host hostname")
+_SHELL_NETWORK = (_NETWORK_WORDS - {"push"}) | _words("dig nslookup ping socat")
+_SHELL_SOCKET = re.compile(r"/dev/(?:tcp|udp)/([^/\s]+)")
 _SHELL_ENDS = frozenset("();<>|&")
 
 
@@ -299,7 +301,7 @@ def _argument_kind(key: str, outer: str) -> str:
         return "command"
     if last in _HOST_KEYS:
         return "address"
-    kind = _key_holds(key)
+    kind = "addresses" if last in ("link", "href") else _key_holds(key)
     return "addresses" if (outer, kind) == ("address", "text") else kind
 
 
@@ -310,14 +312,14 @@ def _shell_hosts(command: str) -> set[str]:
     shortcut: a name with no dot next to a readable host is not seen (``curl -x proxy http://a``);
     read each command's options when a target needs it.
     """
-    network = not _NETWORK_WORDS.isdisjoint(re.findall(r"\w+", command))
+    network = not _SHELL_NETWORK.isdisjoint(re.findall(r"\w+", command))
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:
         words = list(lexer)
     except ValueError:
         return {""} if network or "://" in command else set()
-    hosts: set[str] = set()
+    hosts = {_certain_host(h) for h in _SHELL_SOCKET.findall(command)}
     part: list[str] = []
     for word in [*words, ";"]:
         if not _SHELL_ENDS.issuperset(word):
@@ -327,7 +329,7 @@ def _shell_hosts(command: str) -> set[str]:
                 hosts |= _shell_hosts(word)
             continue
         programs = {w.rpartition("/")[2] for w in part}
-        if not programs.isdisjoint(_NETWORK_WORDS - {"push"}) or {"git", "push"} <= programs:
+        if not programs.isdisjoint(_SHELL_NETWORK) or {"git", "push"} <= programs:
             found = {h for w in part for h in (*_bare_hosts(w), *named_hosts(w))}
             hosts |= found or {""}
         part = []
