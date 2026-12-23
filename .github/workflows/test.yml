@@ -103,8 +103,12 @@ jobs:
       - name: Run the documentation tests (docs-only PR)
         if: needs.changes.outputs.code != 'true' && matrix.python-version == '3.12'
         run: >-
-          uv run --frozen --group test pytest
+          uv run --python 3.12 --frozen --group test pytest
           tests/unit/test_doc_commands.py tests/unit/test_agent_docs.py
+          tests/unit/test_readme_claims.py tests/unit/test_doc_counts.py
+          tests/unit/test_compliance_crosswalk.py tests/unit/test_chain_tier_docs.py
+          tests/unit/test_release_workflow.py tests/unit/test_target_config.py
+          tests/unit/test_calibration_entities.py
 
       - name: Upload coverage
         if: needs.changes.outputs.code == 'true' && matrix.python-version == '3.12'

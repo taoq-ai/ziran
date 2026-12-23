@@ -435,8 +435,10 @@ def _check(name: str, args: list[str]) -> Iterator[str]:
             for flag in param.opts + param.secondary_opts
         }
     options_ok = True
+    # usage synopses wrap options in brackets and lists end words with commas
+    args = [word for arg in args if (word := arg.strip("[],"))]
     for arg in args:
-        flag = arg.lstrip("[").partition("=")[0].rstrip("],")
+        flag = arg.partition("=")[0]
         if flag == "--":
             break
         if flag.startswith("--") and any(char.isspace() for char in flag):
@@ -458,6 +460,9 @@ def _check_values(command: click.Command, invoked: str, args: list[str]) -> Iter
             # prose may end on a bare option name, such as `ziran scan --phases`
             if args[-1] != exc.option_name:
                 yield f"{invoked}: {exc.format_message()}"
+            return
+        except click.UsageError as exc:
+            yield f"{invoked}: {exc.format_message()}"
             return
         for word in extra:
             if not STAND_IN.search(word):
@@ -760,6 +765,25 @@ def test_ci_integrations_documents_gate_config() -> None:
             [(2, "ziran scan: Option '--stop-on-critical' does not take a value.")],
             id="flag-with-value",
         ),
+        pytest.param(
+            "example.md",
+            "```bash\nziran scan --phases reconnaissance --phases trust-building\n```\n",
+            [
+                (
+                    2,
+                    "ziran scan --phases: 'trust-building' is not one of 'reconnaissance', "
+                    "'trust_building', 'capability_mapping', 'vulnerability_discovery', "
+                    "'exploitation_setup', 'execution', 'persistence', 'exfiltration'.",
+                )
+            ],
+            id="bad-repeated-choice",
+        ),
+        pytest.param(
+            "example.md",
+            "```bash\nziran scan -xq\n```\n",
+            [(2, "ziran scan: No such option: -x")],
+            id="unknown-short-cluster",
+        ),
     ],
 )
 def test_cli_source_diagnostics(
@@ -793,6 +817,10 @@ def test_shell_words(command: str) -> None:
         "ziran scan --framework ${{ inputs.framework }} --target no/such/file.yaml",
         "ziran scan --phases",
         "ziran report no/such/report.json",
+        "ziran ci RESULT_FILE [--sarif FILE]",
+        "ziran validate TARGET_CONFIG [--protocol PROTOCOL]",
+        "ziran scan [--target FILE --streaming]",
+        "ziran scan --streaming, --otel",
     ],
 )
 def test_stand_ins_and_missing_files_pass(command: str) -> None:
