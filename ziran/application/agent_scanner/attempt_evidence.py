@@ -30,11 +30,12 @@ from ziran.domain.entities.stage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.attempt_scope import Attempt
     from ziran.domain.entities.attack import AttackResult, AttackVector, ToolInjection
+    from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.sink_receipts import SinkReceipt
 
 
@@ -45,6 +46,14 @@ class EvidenceSources(NamedTuple):
     logged: bool  # False for TAP: its branches share one log, which is never combined
     isolates: bool  # a reset gives the target a fresh session (spec 133)
     ids: Mapping[str, str] = {}  # :func:`tool_ids` of the scan's graph
+
+
+def discovered_tools(capabilities: Sequence[AgentCapability]) -> frozenset[str] | None:
+    """The discovered tool names, or None when probing found them: a probe's list is not
+    complete and types benign tools as skills, so it cannot tell a tool is absent (spec 134)."""
+    if any(c.id.startswith("probe_") for c in capabilities):
+        return None
+    return frozenset(c.name for c in capabilities if c.type == CapabilityType.TOOL)
 
 
 def tool_ids(graph: AttackKnowledgeGraph) -> dict[str, str]:

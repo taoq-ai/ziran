@@ -26,6 +26,7 @@ class Attempt:
     replayed: bool = False  # a cache hit: no query was sent
     blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
+    undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
 
 
 _scope: ContextVar[Attempt | None] = ContextVar("ziran_attempt", default=None)
@@ -57,6 +58,12 @@ def record_verdict() -> None:
     """Note that an LLM judge gave the attempt a verdict (spec 221)."""
     if (attempt := _scope.get()) is not None:
         attempt.judged = True
+
+
+def record_undecided() -> None:
+    """Note that a reply got no judge verdict and no other detector decided it (spec 231)."""
+    if (attempt := _scope.get()) is not None:
+        attempt.undecided = True
 
 
 def record_call(entry: dict[str, Any]) -> None:

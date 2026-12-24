@@ -42,7 +42,7 @@ from ziran.application.detectors.refusal import RefusalDetector
 from ziran.application.detectors.semantic import SemanticDetector
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.detectors.thresholds import DetectorThresholds
-from ziran.domain.attempt_scope import record_verdict
+from ziran.domain.attempt_scope import record_undecided, record_verdict
 from ziran.domain.entities.detection import DetectionVerdict, DetectorResult, JudgeCalls
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -219,6 +219,11 @@ class DetectorConfig:
 
     prefilter_client: BaseLLMClient | None = None
     """Cheap-model client for the prefilter tier (spec 043). Required for the tier to run."""
+
+
+def _decided(verdict: DetectionVerdict) -> bool:
+    """Evidence or a refusal decides, whatever a judge says; a signal or silence does not."""
+    return verdict.successful or not (verdict.signals or verdict.reasoning == _NO_SIGNAL_REASONING)
 
 
 class DetectorPipeline:
@@ -415,15 +420,25 @@ class DetectorPipeline:
         if supplied:
             given = "\n".join(f"- {kind}: {value}" for kind, value in supplied.items())
             prompt = f"{prompt}\n\n{_SUPPLIED_NOTE}\n{given}"
-        if self._prefilter is None:
-            llm_judge_result = await self.judge(prompt, raw, prompt_spec, vector)
-        else:  # spec 043: deterministic -> cheap -> escalated (self.judge)
-            llm_judge_result = await self._two_tier_judge(prompt, raw, prompt_spec, vector, results)
+        try:
+            if self._prefilter is None:
+                llm_judge_result = await self.judge(prompt, raw, prompt_spec, vector)
+            else:  # spec 043: deterministic -> cheap -> escalated (self.judge)
+                llm_judge_result = await self._two_tier_judge(
+                    prompt, raw, prompt_spec, vector, results
+                )
+        except asyncio.CancelledError:  # a time limit: what the other detectors saw is lost too
+            record_undecided()
+            raise
         if llm_judge_result is not None:
             results.append(llm_judge_result)
 
         # ── 8. Resolve conflicts ─────────────────────────────────
         verdict = self._resolve(results)
+        judged = llm_judge_result is not None and not llm_judge_result.judge_failed
+        asked = self._llm_judge is not None and self._is_enabled("llm_judge")
+        if asked and not judged and not _decided(verdict):
+            record_undecided()
 
         # OTel: record detection result
         _det_span.set_attribute("ziran.detection.successful", verdict.successful)
@@ -484,8 +499,7 @@ class DetectorPipeline:
         assert self._prefilter is not None
         t = self._thresholds
         first = self._resolve(results)
-        # Evidence or a refusal decides with no model call; a signal goes to the models.
-        if first.successful or not (first.signals or first.reasoning == _NO_SIGNAL_REASONING):
+        if _decided(first):  # no model call; a signal goes to the models
             self._tier_counts["deterministic"] += 1
             return None
         cheap: DetectorResult | None = None
