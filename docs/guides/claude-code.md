@@ -257,8 +257,9 @@ a plugin `.mcp.json` or user settings, starts or reaches each one and fetches it
 `${CLAUDE_PLUGIN_ROOT}` defaults to the config file's directory. Values of `env` and `headers` are
 used only to reach the server and are never written or logged. A started server does not receive
 your shell's other variables: [name the ones it needs](../reference/cli.md#ziran-watch-registry)
-in its `env`. On the first run (no snapshot) the tool metadata is scanned for `tool_poisoning`; later runs diff against the snapshot, so delete
-`reports/snapshots` to repeat the first-run result.
+in its `env`. The first run (no snapshot) checks the text of every tool for `tool_poisoning`. Later runs
+compare with the snapshot and check the tools that are new or changed, so delete `reports/snapshots`
+to repeat the first-run result.
 
 Each example plugin's `.mcp.json` starts the local stand-in server `mcp_server.py` (needs
 `python3` on `PATH`) with that plugin's `mcp-tools.json`:

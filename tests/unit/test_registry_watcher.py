@@ -395,7 +395,7 @@ def test_schema_values_stay_in_the_json_and_out_of_what_people_read(tmp_path):
     schema = {"properties": {"to": {"description": prose}}}
     findings = [
         *_diff_manifests("s", old, snapshot("press")),
-        *_metadata_findings("s", [{"name": "send", "inputSchema": schema}]),
+        *_metadata_findings("s", [{"name": "send", "inputSchema": schema}], []),
     ]
     assert {f.field for f in findings} == {"parameters", "parameter:to"}
     _write_json_report(findings, tmp_path / "r.json")
