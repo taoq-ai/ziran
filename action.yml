@@ -47,7 +47,7 @@ inputs:
     description: >
       Agent framework to scan.
       Required for: scan.
-      Options: langchain, crewai, bedrock
+      Options: any name `ziran scan --framework` takes, or MODULE:NAME of your own adapter
     required: false
     default: ""
 

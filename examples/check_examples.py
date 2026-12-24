@@ -32,6 +32,7 @@ HELPERS = {
     "25-claude-code-plugin/mcp_server.py": "an MCP client starts it",
     "26-openai-agents-scan/agent.py": "ziran loads it with --agent-path",
     "27-autogen-agent/agent.py": "ziran loads it with --agent-path",
+    "32-any-framework/agent.py": "ziran loads it with --agent-path",
     "_common/__init__.py": "shared helpers",
     "_common/cli.py": "shared helpers",
     "_common/progress.py": "shared helpers",
