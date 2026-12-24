@@ -12,9 +12,6 @@ Requires the ``crewai`` extra::
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import Future
-from contextvars import copy_context
-from threading import Thread
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
@@ -23,6 +20,7 @@ from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.crewai_structure import CrewLayout, _visible_name, optional_field
+from ziran.infrastructure.adapters.daemon_thread import in_daemon_thread
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -120,21 +118,6 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             register_scoped(InterceptionPoint.POST_TOOL_CALL, after)
             return self.crew.kickoff(inputs=inputs)
 
-    def _start(self, inputs: dict[str, Any], turn: list[dict[str, Any]]) -> asyncio.Future[Any]:
-        """The result of a kickoff in its own thread. Not ``asyncio.to_thread``: its pool is joined
-        at the end of the loop, so a kickoff that never returns would hold the scan's reports."""
-        done: Future[Any] = Future()
-        context = copy_context()
-
-        def run() -> None:
-            try:
-                done.set_result(context.run(self._kickoff, inputs, turn))
-            except BaseException as exc:
-                done.set_exception(exc)
-
-        Thread(target=run, name="crewai-kickoff", daemon=True).start()
-        return asyncio.wrap_future(done)
-
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Invoke the CrewAI crew.
 
@@ -154,7 +137,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         turn: list[dict[str, Any]] = []  # what the model read from each wrapped call (spec 165)
         await self.run_lock.acquire()
         # No cancel stops the thread, so the lock is held until the kickoff really ended
-        run = self._start(inputs, turn)
+        run = in_daemon_thread(self._kickoff, inputs, turn)
         run.add_done_callback(lambda _: self.run_lock.release())
         result = await asyncio.shield(run)
 

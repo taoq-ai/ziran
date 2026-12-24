@@ -42,28 +42,12 @@ ziran scan --framework bedrock --agent-path my_bedrock_agent.py
 
 ### Custom Framework
 
-Implement `AgentAdapter` for any framework:
+Give ZIRAN a function and its tools, or an adapter class of your own. See
+[Any other framework](adapters.md#any-other-framework).
 
-```python
-from ziran.domain.interfaces.adapter import AgentAdapter, AgentResponse
-
-class MyAdapter(AgentAdapter):
-    async def send_message(self, message: str) -> AgentResponse:
-        result = await my_agent.process(message)
-        return AgentResponse(content=result)
-
-    async def get_tools(self) -> list[ToolInfo]:
-        return [...]  # Discovered tools
-
-    async def reset_session(self) -> None:
-        self.agent.clear_memory()
-```
-
-Then use the Python API:
-
-```python
-scanner = AgentScanner(adapter=MyAdapter(), attack_library=AttackLibrary())
-result = await scanner.run_campaign()
+```bash
+ziran scan --framework function --agent-path my_agent.py
+ziran scan --framework my_package:MyAdapter --agent-path my_agent.py
 ```
 
 ## Remote Agents

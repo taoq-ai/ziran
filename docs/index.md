@@ -51,7 +51,7 @@ Five stages. **DISCOVER** probes tools, permissions and data access. **MAP** bui
 
 Two more things ZIRAN checks that text-only scanners cannot:
 
-- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN judges the tool calls, not the chat reply. On LangChain, LangGraph, CrewAI, OpenAI Agents and AutoGen agents it wraps each tool and records the call before it runs (`--tools record`, the default), or answers risky tools with a stub (`--tools stub`); on other adapters it reads the tool calls the agent reports after the turn.
+- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN judges the tool calls, not the chat reply. On an in-process agent whose adapter supports it, ZIRAN wraps each tool and records the call before it runs (`--tools record`, the default), or answers risky tools with a stub (`--tools stub`); on other adapters it reads the tool calls the agent reports after the turn.
 - **Trust between agents.** In supervisor, router and peer-to-peer systems, an agent that accepts peer messages without validation is a lateral movement path.
 
 Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule-based reordering) and `llm-adaptive` (an LLM reads the results and the dangerous chains after each phase and plans the next). See [Adaptive Campaigns](concepts/adaptive-campaigns.md).

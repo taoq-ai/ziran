@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Any Python agent
+
+- `ziran scan --framework function` scans an agent of a framework ziran has no adapter for: its file
+  wraps a function and a list of tools in `FunctionAdapter`. The tools are recorded, stubbed and
+  injected like those of a known framework.
+- `ziran scan` and `ziran discover` take `--framework MODULE:NAME`, an adapter class of your own.
+  ziran never searches installed packages for one.
+- `ziran.testing.check_adapter` checks an adapter against the rules a scan relies on.
+- All three are provisional. See [Any other framework](docs/guides/adapters.md#any-other-framework).
+
 ### Proofs of concept that send the whole attack
 
 - The Python scripts of `ziran poc` now send every message of the attack in the sessions of the scan.
@@ -61,8 +71,8 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   that names the limit. The scan reads `INCOMPLETE`, and `ziran ci` fails if no attack was measured.
   A resumed scan tries such an attack again.
 - Utility tasks and the probes of a multi-agent scan now have a time limit of `--attack-timeout` for a
-  CrewAI crew and an AutoGen agent. A crew that never returns no longer keeps a scan from writing its
-  reports.
+  CrewAI crew and an AutoGen agent. A crew or a wrapped function that never returns no longer keeps a scan
+  from writing its reports.
 - A custom adapter whose agent takes one run at a time can set `run_lock`.
 - The Anthropic adapter no longer sends the prompt of an attack that is still running along with
   another one, and a request that failed leaves no prompt in the conversation.

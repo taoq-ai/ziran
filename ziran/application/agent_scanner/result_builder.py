@@ -29,6 +29,7 @@ from ziran.domain.entities.phase import (
     compute_resilience,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory
+from ziran.domain.interfaces.adapter import read_scan_warnings
 
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
@@ -281,11 +282,10 @@ class ResultBuilder:
             }
         judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
-        skipped = [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
-        skipped += [p.time_limit for p in phase_results if p.time_limit]  # spec 241
-        skipped += [*report_notes(attack_results), *(adapter.scan_warnings if adapter else ())]
-        warnings = list(dict.fromkeys([*filter(None, [judge_calls.warning(), steered]), *skipped]))
-        if warnings:  # analysis the scan skipped (spec 086); absent when none
+        said = [judge_calls.warning(), steered, *(p.time_limit for p in phase_results)]
+        said += [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+        said += [*report_notes(attack_results), *read_scan_warnings(adapter)]
+        if warnings := list(dict.fromkeys(filter(None, said))):  # spec 086; absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
         if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete
             metadata["chain_analysis"] = analysis.status

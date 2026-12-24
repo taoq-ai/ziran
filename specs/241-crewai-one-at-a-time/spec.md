@@ -66,6 +66,7 @@ The limits outside the phases are for agents that take one run at a time. Other 
 - A LangGraph graph with a checkpointer mixes the conversations of parallel attacks. A lock would fix it, and make every scan of such a graph up to five times slower. `--concurrency 1` avoids it. The failing case is in `test_parallel_attacks.py`.
 - Attacks of one phase share the target's conversation until a reset, as before, also one at a time.
 - A kickoff that never ends holds the crew for the rest of the scan. Each phase then ends at its time limit and says what it left out. The scan then writes its reports. After that the process waits at its exit for a thread that CrewAI started itself, as before this change, and has to be stopped by hand. ZIRAN cannot stop a thread of CrewAI.
+- A plain function in a `FunctionAdapter` that never returns goes on in its thread, and the scan and the process end without it. The entry point of an `AgentCoreAdapter` still runs in the pool of `asyncio.to_thread`, so one that never returns holds the reports.
 - A lock belongs to one event loop. An adapter that is used in a second `asyncio.run` while a kickoff of the first still runs raises an error.
 - `--safe-controls` sends one question at a time, and a question after one that timed out can lose time to its kickoff.
 - `metadata.max_concurrent_attacks` keeps the value of `--concurrency`.
