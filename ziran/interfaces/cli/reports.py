@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 from pydantic import ValidationError
 
 from ziran.application.agent_scanner.attempt_view import trial_gaps
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.sarif import safe_stage_projection
@@ -952,10 +953,12 @@ class ReportGenerator:
                     level = corroboration_label(artifact)
                     replay = replay_label(artifact.get("evidence"))
                     answers = answers_label(artifact.get("evidence"))
+                    arrival = arrival_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
+                        + (f" ({arrival})" if arrival else "")
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
                         + (f", Answered the target: {_md_text(answers)}" if answers else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")

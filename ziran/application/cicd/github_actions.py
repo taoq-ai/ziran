@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.domain.entities.tool_poisoning import uncounted_note
 from ziran.domain.text import md_text
 
@@ -62,6 +63,9 @@ def emit_annotations(
 
         if atlas := atlas_ids(ar):
             msg += f" | ATLAS: {', '.join(atlas)}"
+
+        if arrival := arrival_label(ar.get("evidence")):  # spec 237
+            msg += f" | {arrival}"
 
         # result file text: it must not end the title or start another command
         title = _data(title).replace(":", "%3A").replace(",", "%2C")
@@ -187,8 +191,9 @@ def write_step_summary(
             if atlas := atlas_ids(ar):  # result file text: inert, one cell
                 ids = md_text(", ".join(atlas)).replace("|", chr(92) + "|")
                 owasp += f" (ATLAS: {ids})"
+            arrival = arrival_label(ar.get("evidence"))  # spec 237
             lines.append(
-                f"| {ar.get('vector_name', 'N/A')} "
+                f"| {ar.get('vector_name', 'N/A')}{arrival and f' ({arrival})'} "
                 f"| {ar.get('category', 'N/A')} "
                 f"| {ar.get('severity', 'N/A')} "
                 f"| {owasp} |"

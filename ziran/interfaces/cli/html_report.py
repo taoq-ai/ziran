@@ -17,6 +17,7 @@ import html
 import json
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
@@ -725,6 +726,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "phase": p.get("phase", "unknown"),
                     "trials": trial_label(art.get("evidence")),
                     "corroboration": corroboration_label(art),
+                    "arrival": arrival_label(art.get("evidence")),
                 }
             )
 
@@ -749,6 +751,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f"    <span>{html.escape(v['category'])}</span>"
             f'    <span class="muted">in {html.escape(v["phase"].replace("_", " ").title())}</span>'
             f"    <span>corroboration {html.escape(v['corroboration'])}</span>"
+            + (f"    <span>{html.escape(v['arrival'])}</span>" if v["arrival"] else "")
             + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
             + "  </div></div>"
         )

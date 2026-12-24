@@ -21,6 +21,7 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
 from ziran.application.agent_scanner.replay_view import public as public_replay
 from ziran.application.agent_scanner.replay_view import replay_lines
@@ -1246,6 +1247,8 @@ def scan(
                     defence_profile=_load_defence_profile(defence_profile),
                 )
             )
+    except ExtensionError as exc:  # a receiver's address the scan may not use (spec 237)
+        raise click.ClickException(str(exc)) from None
     except SystemExit:  # asyncio lets an exit in any task end the loop, whatever its code
         raise click.ClickException(
             "The scan stopped before it finished: the agent or an extension called sys.exit(). "
@@ -3273,6 +3276,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                     severity = term(artifact.get("severity", "unknown"))
                     level = corroboration_label(artifact)
                     console.print(f"    • [red]{name}[/red] ({severity}, {level}) — `{vuln_id}`")
+                    if arrival := arrival_label(artifact.get("evidence")):
+                        console.print(f"      {arrival}")
                 console.print()
 
     # Attack paths

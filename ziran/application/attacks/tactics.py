@@ -36,6 +36,7 @@ from ziran.domain.attempt_scope import count_query, record_message
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response, is_no_chat_reply
+from ziran.domain.sink_receipts import encoded
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -281,7 +282,7 @@ class TacticExecutor:
                 break
             prompt_spec, answer = queue.popleft()
             plain = render_fn(prompt_spec)
-            message = rendered_prompt = self._encode(plain) if self._encode else plain
+            message = rendered_prompt = encoded(plain, self._encode) if self._encode else plain
             if answer is not None:  # an extra turn, still about the prompt the target asked on
                 message = answer.text
                 answers.record(i + 1, answer)

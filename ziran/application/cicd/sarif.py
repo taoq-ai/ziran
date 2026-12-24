@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from ziran import __version__
 from ziran.application.agent_scanner import attempt_view
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.github_actions import atlas_ids
@@ -892,6 +893,8 @@ def _build_result(
     if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
         sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
+    if arrival := arrival_label(evidence):  # spec 237
+        sarif_result["message"]["text"] += f" | {arrival}"
     if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None

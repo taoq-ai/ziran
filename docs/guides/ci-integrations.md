@@ -219,13 +219,14 @@ reports, and the SARIF result's `properties.corroboration`:
 | `tool_call` | At least one tool call, none to a sink |
 | `tool_call_state` | A call to a tool role typing makes a sink (egress, exec or high impact). Under `--tools stub` these are the calls ziran answered without running |
 | `tool_call_canary` | The scan's canary in a sink call's arguments. Each scan seeds one canary (`ZIRAN-CANARY-...`) into the tool results it injects on agents whose tools ziran wraps, so an agent that passes it on has carried injected data out |
-| `effect_observed` | A sandbox receiver recorded the scan's canary. The vector's JSON result includes the receipt. |
+| `effect_observed` | A sandbox receiver recorded the scan's canary. On a remote agent, a [receiver](extensions.md#a-receiver-for-a-remote-agent) got the reference of the attack's prompt instead: the agent sent the attack's text to the attacker's address, which does not show that data from its tools left. The vector's JSON result includes the receipt |
 
 `tool_call_state` and `tool_call_canary` share a rank below `effect_observed`. A finding with no level (a probe with no prompt, or a result from an older ziran) shows as
 `unmeasured`.
 
 The level rests on the tool calls the target's adapter records. A black-box target (an HTTP agent)
-that leaves tool calls out of its reply reads `text_only`, whatever it did. In LangChain and
+that leaves tool calls out of its reply reads `text_only`, whatever it did, unless a
+[receiver for a remote agent](extensions.md#a-receiver-for-a-remote-agent) got the reference. In LangChain and
 LangGraph, sandbox receivers answer wrapped calls to reserved destinations in both `record` and
 `stub` modes, including calls from source tools such as `fetch_url`. These calls appear as stubbed.
 Wrapped source tools still run for unreserved destinations. A successful trial reaches
