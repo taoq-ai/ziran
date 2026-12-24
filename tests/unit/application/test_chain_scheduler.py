@@ -25,7 +25,12 @@ from ziran.application.agent_scanner import (
 )
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_admission import Admission
-from ziran.application.agent_scanner.chain_attempts import Standing, graded, standing
+from ziran.application.agent_scanner.chain_attempts import (
+    TEXT_ARRIVED,
+    Standing,
+    graded,
+    standing,
+)
 from ziran.application.agent_scanner.chain_planner import (
     aimed_chains,
     attempts,
@@ -953,6 +958,11 @@ class TestAdmission:
         assert _runs(steering, "v0") == (True, None)
         found = _attempt(A, "negative", detector_success=True, vector_id="v7", attempt_id="b")
         assert _runs(steering, "v0", found) == (False, "confirmed")
+        arrival = _attempt(A, "confirmed", detector_success=None, vector_id="v6", attempt_id="c")
+        assert _runs(steering, "v0", arrival) == (True, None)
+        noted = arrival.attempts[0].model_copy(update={"oracle_reason": TEXT_ARRIVED})
+        arrival = arrival.model_copy(update={"attempts": [noted]})  # spec 237
+        assert _runs(steering, "v0", arrival) == (False, "confirmed")
         # an earlier trial of the same run comes into its result, one of an earlier run does not
         earlier = seen.model_copy(update={"vector_id": "v0", "attempt_id": "execution/0/v0#0"})
         steering.scheduler.unmeasured["v0@execution"] = [earlier]

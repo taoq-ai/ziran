@@ -21,6 +21,7 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
 from ziran.application.agent_scanner.replay_view import public as public_replay
 from ziran.application.agent_scanner.replay_view import replay_lines
@@ -55,7 +56,6 @@ from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
-    arrival_label,
     attacker_budget_rows,
     chain_status_summary,
     corroboration_label,

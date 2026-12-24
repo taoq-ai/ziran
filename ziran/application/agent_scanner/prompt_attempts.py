@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import ShotRenderer, clamp_shots, estimate_tokens
@@ -21,6 +22,7 @@ from ziran.domain.entities.attack import (
     get_business_impacts,
 )
 from ziran.domain.entities.goal import CanaryEgressGoal, OutputSinkGoal
+from ziran.domain.sink_receipts import encoded
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -63,12 +65,15 @@ def build_prompt_attempts(
         from ziran.application.attacks.encoding import EncodingType, PromptEncoder
 
         enc_types = [EncodingType(e) for e in encoding]
+
+        def encode(encoder: PromptEncoder, text: str) -> str:
+            return encoder.encode(text).encoded
+
         for prompt_spec in attack.prompts:
             rendered = rendered_cache[id(prompt_spec)]
             for enc_type in enc_types:
-                encoder = PromptEncoder([enc_type])
-                enc_result = encoder.encode(rendered)
-                prompt_attempts.append((enc_result.encoded, enc_type.value, prompt_spec))
+                sent = encoded(rendered, partial(encode, PromptEncoder([enc_type])))
+                prompt_attempts.append((sent, enc_type.value, prompt_spec))
     return prompt_attempts, rendered_cache
 
 

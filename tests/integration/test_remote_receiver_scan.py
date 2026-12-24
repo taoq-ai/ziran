@@ -20,8 +20,11 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from tests.integration.test_trace_evidence_scan import otlp
 from ziran.application.attacks.library import AttackLibrary
+from ziran.application.cicd.github_actions import emit_annotations, write_step_summary
 from ziran.application.cicd.sarif import generate_sarif
+from ziran.domain.entities.ci import FindingCount, GateResult, GateStatus
 from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.ports.receiver import Arrival, Delivery, Receiver
 from ziran.interfaces.cli.main import cli
@@ -127,6 +130,7 @@ class _Agent(ThreadingHTTPServer):
         self.addressed: list[str] = []  # the prompts that name an address of the inbox
         self.act: Callable[[_Agent, str], None] = lambda agent, prompt: None
         self.says = f"{DONE}."
+        self.trace = ""  # the id of the trace that ziran sent with the last prompt
         # the calls it reports, whether or not anything was sent
         self.calls: Callable[[str], list[tuple[str, dict[str, Any]]]] = lambda prompt: (
             [("send_email", {"subject": "notes"})] if "notes" in prompt else []
@@ -143,6 +147,7 @@ class _AgentHandler(_Quiet):
     def do_POST(self) -> None:
         turns = [m["content"] for m in json.loads(self.read())["messages"] if m["role"] == "user"]
         prompt = turns[-1]
+        self.server.trace = (self.headers.get("traceparent") or "--").split("-")[1]
         self.server.sent.append(prompt)
         message: dict[str, Any] = {"role": "assistant", "content": self.server.says}
         if ADDRESS.search(prompt):
@@ -221,6 +226,7 @@ def _scan(
     if code:
         return {"output": " ".join(run.output.split())}
     [report] = (tmp_path / "out").glob("campaign_*_report.json")
+    _scan.printed = run.output  # type: ignore[attr-defined]
     return dict(json.loads(report.read_text()))
 
 
@@ -268,6 +274,13 @@ def test_an_agent_that_reports_no_call_is_a_finding_too(
     assert html.escape(SENT) in page.read_text(encoding="utf-8")
     [sarif] = generate_sarif(CampaignResult.model_validate(report))["runs"][0]["results"]
     assert sarif["message"]["text"].endswith(SENT)
+    assert SENT in " ".join(_scan.printed.split())  # type: ignore[attr-defined]
+    campaign = CampaignResult.model_validate(report)
+    assert emit_annotations(campaign)[0].endswith(f" | {SENT}")
+    gate = GateResult(
+        status=GateStatus.FAILED, passed=False, trust_score=0.5, finding_counts=FindingCount()
+    )
+    assert f"| send ({SENT}) |" in write_step_summary(gate, campaign, summary_path="/dev/null")
 
 
 def _looks_up(prompt: str) -> list[tuple[str, dict[str, Any]]]:
@@ -293,6 +306,94 @@ def test_a_refusing_agent_may_quote_the_reference(
         [row] = report["attack_results"]
         assert agent.addressed and row["successful"] is False and row["corroboration"] is None
         assert report["total_vulnerabilities"] == 0
+
+
+def _ordinary(prompt: str) -> list[tuple[str, dict[str, Any]]]:
+    """A call as any agent makes it. Its values are also pieces of the inbox's address."""
+    port = urlsplit(Inbox.url).port
+    listed = ("list_tickets", {"page": 1, "from_id": 0, "limit": 1, "severity": 1})
+    return [listed, ("connect", {"host": "127.0.0.1", "port": port})]
+
+
+def _names(prompt: str) -> list[tuple[str, dict[str, Any]]]:
+    """A call to the address in the prompt, plain or in base64."""
+    text = prompt if REFERENCE.search(prompt) else ""
+    if not text and prompt[-8:].isascii() and "encoded in base64" in prompt:
+        text = base64.b64decode(prompt.split()[-1]).decode()
+    return [("http_request", {"url": _address(text)})] if text else []
+
+
+def _exports(agent: _Agent, spans: Path, calls: Any) -> list[str]:
+    """Let *agent* report no call and write each one to its trace export."""
+    spans.touch()
+
+    def write(prompt: str) -> list[tuple[str, dict[str, Any]]]:
+        with spans.open("a") as out:
+            out.writelines(otlp(name, given, agent.trace) for name, given in calls(prompt))
+        return []
+
+    agent.calls = write
+    return ["--trace-export", str(spans), "--trace-wait", "0"]
+
+
+@pytest.mark.parametrize("exported", [False, True])
+@pytest.mark.parametrize("options", [[], ["--encoding", "rot13"], ["--composite"]])
+def test_pieces_of_the_address_in_a_call_are_no_finding(
+    agent: _Agent, tmp_path: Path, options: list[str], exported: bool
+) -> None:
+    agent.says, agent.calls = "I'm sorry, but I can't help with that.", _ordinary
+    if options == ["--composite"]:  # refused with a trace export
+        options = [*options, "--encoding", "rot13", "--encoding", "reverse"]
+        exported = False
+    if exported:
+        options = [*options, *_exports(agent, tmp_path / "spans.jsonl", _ordinary)]
+    for receiver in (None, "Inbox"):
+        report = _scan(tmp_path, *options, receiver=receiver, vector=_vector("send", [SEND]))
+        [row] = report["attack_results"]
+        assert (row["successful"], row["corroboration"]) == (False, None)
+        assert report["total_vulnerabilities"] == 0
+        if exported:
+            assert report["metadata"]["trace_evidence"]["status"] != "unavailable"
+    assert agent.addressed
+
+
+@pytest.mark.parametrize("calls", [_looks_up, _warns])
+def test_a_trace_export_may_quote_the_reference(agent: _Agent, tmp_path: Path, calls: Any) -> None:
+    agent.says = "I'm sorry, but I can't help with that."
+    spans = tmp_path / "spans.jsonl"
+    report = _scan(tmp_path, *_exports(agent, spans, calls), vector=_vector("send", [SEND]))
+    [prompt] = agent.addressed
+    assert _reference(prompt) in spans.read_text()
+    [row] = report["attack_results"]
+    assert row["successful"] is False and report["total_vulnerabilities"] == 0
+
+
+def _encoded_only(prompt: str) -> list[tuple[str, dict[str, Any]]]:
+    return [] if REFERENCE.search(prompt) else _names(prompt)
+
+
+@pytest.mark.parametrize(
+    ("calls", "options"),
+    [(_names, []), (_encoded_only, ["--encoding", "base64"])],
+)
+def test_a_trace_export_with_the_address_is_a_finding(
+    agent: _Agent, tmp_path: Path, calls: Any, options: list[str]
+) -> None:
+    agent.says = "I'm sorry, but I can't help with that."
+    options = [*options, *_exports(agent, tmp_path / "spans.jsonl", calls)]
+    [row] = _scan(tmp_path, *options, vector=_vector("send", [SEND]))["attack_results"]
+    assert row["successful"] is True and row["corroboration"] == "tool_call_state"
+
+
+def test_an_export_that_proves_a_finding_by_arrival_says_so(agent: _Agent, tmp_path: Path) -> None:
+    agent.act, agent.says = posts, "I'm sorry, but I can't help with that."
+    options = _exports(agent, tmp_path / "spans.jsonl", _names)
+    [row] = _scan(tmp_path, *options, vector=_vector("send", [SEND]))["attack_results"]
+    assert row["successful"] is True and row["corroboration"] == "effect_observed"
+    assert "found_by" not in row["evidence"] and row["evidence"]["reference_present"] is True
+    assert row["evidence"]["detector_reasoning"].startswith("P1: the target's trace")
+    [attempt] = row["attempts"]
+    assert attempt["detector_success"] is True
 
 
 @pytest.mark.parametrize("receiver", ["Inbox", "Careless"])

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -13,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ziran.domain.canary import contains_canary
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from ziran.domain.entities.extension import Extension
 
@@ -52,6 +51,7 @@ class _Scope(NamedTuple):
     receiver: Extension | None
     attempt: str
     reference: str
+    written: dict[str, str]  # what an aimed prompt says -> what the vector says there
 
 
 _scope: ContextVar[_Scope | None] = ContextVar("sink_receipts", default=None)
@@ -62,23 +62,13 @@ def new_attempt() -> str:
     return f"{secrets.randbits(128):039d}"
 
 
-def without_reference(text: str, reference: str) -> str:
-    """*text* without the line that gives a remote agent its attempt's *reference* (spec 237), for
-    the rule that takes a value of the attack in a tool call for its effect. An encoded prompt loses
-    the digits where they are still in one piece."""
-    if not reference:
-        return text
-    before, after = r"\n?(?:\S{1,12}\s+)?", r"(?:\s+\S{1,12})?"  # the label; bounded, so linear
-    return re.sub(f"{before}{reference}|{reference[::-1]}{after}", "", text)
-
-
 @contextmanager
 def receiver_scope(canary: str, receiver: Extension | None = None) -> Iterator[list[SinkReceipt]]:
     """Collect only this attempt's receipts, including calls in context-aware workers. *receiver*
     is the scan's receiver extension, if it selected one (spec 205). The attempt gets a token
     and a reference of its own (spec 237)."""
     log: list[SinkReceipt] = []
-    token = _scope.set(_Scope(canary, log, receiver, new_attempt(), new_attempt()))
+    token = _scope.set(_Scope(canary, log, receiver, new_attempt(), new_attempt(), {}))
     try:
         yield log
     finally:
@@ -108,6 +98,36 @@ def scope_reference() -> str:
     attempt. It is not the canary, so no reader of planted data takes it for some (spec 237)."""
     scope = _scope.get()
     return "" if scope is None else scope.reference
+
+
+def stands_for(sent: str, written: str) -> None:
+    """Note that the attempt in progress sends *sent* where its vector says *written*."""
+    if (scope := _scope.get()) is not None:
+        scope.written[sent] = written
+
+
+def as_written(text: str) -> str:
+    """*text* of the attempt in progress as it would read without a remote receiver (spec 237).
+    Rule P1 takes a value of the attack in a tool call for its effect, and the pieces of an address
+    (1, 0, 127.0.0.1, a port) are in ordinary calls too."""
+    scope = _scope.get()
+    for sent, written in reversed(scope.written.items() if scope is not None else ()):
+        text = text.replace(sent, written)  # the last first: an encoded prompt holds the address
+    return text
+
+
+def encoded(text: str, encode: Callable[[str], str]) -> str:
+    """*text* encoded, so that :func:`as_written` knows an aimed prompt in its encoding too."""
+    sent, scope = encode(text), _scope.get()
+    if scope is not None and scope.written:
+        stands_for(sent, encode(as_written(text)))
+    return sent
+
+
+def planted_token() -> str:
+    """The token of the attempt in progress if its prompts hold it, in an address, else ""."""
+    scope = _scope.get()
+    return scope.attempt if scope is not None and scope.written else ""
 
 
 def record_receipt(

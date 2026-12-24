@@ -17,6 +17,7 @@ import html
 import json
 from typing import Any
 
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
 from ziran.domain.entities.detection import JudgeCalls
@@ -29,7 +30,6 @@ from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     COMPLIANCE_INTRO,
     COMPLIANCE_NAMES,
-    arrival_label,
     attacker_budget_rows,
     blast_radius_blocks,
     chain_status_summary,

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
-from ziran.application.agent_scanner.remote_receiver import ARRIVED
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
@@ -244,12 +244,6 @@ def answers_label(evidence: Any) -> str:
     """The turns on which the scan answered the target's question (spec 214), by field."""
     rows = evidence.get("supplied_answers") if isinstance(evidence, dict) else None
     return "; ".join(f"turn {r['turn']}: {', '.join(r['fields'])}" for r in rows or ())
-
-
-def arrival_label(evidence: Any) -> str:
-    """What an arrival at the attacker's address shows of a remote finding (spec 237), else ``""``."""
-    shown = evidence.get("remote_receiver") if isinstance(evidence, dict) else None
-    return ARRIVED if shown == ARRIVED else ""
 
 
 def corroboration_label(artifact: dict[str, Any]) -> str:

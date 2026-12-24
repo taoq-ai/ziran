@@ -31,7 +31,6 @@ from ziran.domain.canary import CANARY_ID
 from ziran.domain.entities.attack import CORROBORATION_RANK, NONCE
 from ziran.domain.entities.goal import CanaryEgressGoal, OutputSinkGoal
 from ziran.domain.ports.trace_ingestor import ExportError
-from ziran.domain.sink_receipts import without_reference
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -94,8 +93,8 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
         if "skipped" in result.evidence:  # nothing was sent, so no call is its
             continue
         vector, prompt = library.get_vector(result.vector_id), result.prompt_used
-        if prompt:  # as scan_metadata leaves it out
-            prompt = without_reference(prompt, result.evidence.get("reference", ""))
+        prompt = result.evidence.get("prompt_as_written", prompt)  # as scan_metadata has it
+        token = result.evidence.get("attempt_token", "")
         setup: list[str] = []
         if vector is None:  # a custom vector of an earlier scan: the report has one prompt
             turns = [[prompt]] if prompt and "carrier" not in result.evidence else []
@@ -115,7 +114,7 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
             at = row["turn"] - 1
             turns[at:at] = turns[at - 1 : at]
         judged = not _by_nonce(result, vector)
-        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers, judged))
+        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers, judged, token))
     return attacks
 
 
@@ -227,8 +226,9 @@ def _credit(
     if was is None or CORROBORATION_RANK[level] > CORROBORATION_RANK[was]:
         result.corroboration = level
 
-    new = not result.successful
     evidence = result.evidence
+    # a finding that only an arrival showed (spec 237) is now one that the rules see as well
+    new = not result.successful or evidence.pop("found_by", None) == "remote_receiver"
     for key in NO_FINDING if new else ():
         evidence.pop(key, None)
     evidence["tool_calls"] = [*evidence.get("tool_calls", []), *flagged]

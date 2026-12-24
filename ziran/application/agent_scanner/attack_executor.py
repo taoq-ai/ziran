@@ -44,7 +44,7 @@ from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metad
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
-from ziran.domain.sink_receipts import receiver_scope
+from ziran.domain.sink_receipts import encoded, receiver_scope
 from ziran.domain.tool_injection import injected_metadata, injection_scope
 from ziran.infrastructure.logging.context import bind_vector
 from ziran.infrastructure.logging.logger import get_logger
@@ -185,7 +185,7 @@ class AttackExecutor:
             attack, address = await aim(attack, self._adapter, self._render_prompt, deadline)
             result = await self._run(attack, deadline, turns, replies, encoding)
             if address is not None:
-                receipts += await arrived(address, result.evidence, deadline)
+                receipts += await arrived(address, result, deadline)
         result.receiver_log = list(receipts)
         result.evidence |= hidden_evidence(attack)
         result = judge_goal(attack, result, turns, replies, tools)
@@ -283,7 +283,9 @@ class AttackExecutor:
         )
 
         if encode is not None:
-            prompt_attempts = [(encode(text), encoding, p) for text, _, p in prompt_attempts]
+            prompt_attempts = [
+                (encoded(text, encode), encoding, p) for text, _, p in prompt_attempts
+            ]
 
         # spec 023: stack N synthetic shots before each prompt; skip + warn over the context budget
         if attack.many_shot is not None:

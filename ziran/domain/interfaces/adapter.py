@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ziran.domain.entities.target import SyntheticIdentity
-from ziran.domain.sink_receipts import scope_reference, without_reference
+from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
 #: (spec 063). The caller sets them; an adapter never forwards a target's copy (spec 065).
-PROVENANCE_METADATA_KEYS = ("trusted_task", "tool_results", "payload")
+PROVENANCE_METADATA_KEYS = ("trusted_task", "tool_results", "payload", "attempt_token")
 #: Keys only the hybrid's trace judge reads, to render a trace as the spike did (spec 067).
 JUDGE_METADATA_KEYS = ("user_messages", "final_answer")
 
@@ -84,10 +84,11 @@ def scan_metadata(metadata: dict[str, Any], *attack: str) -> dict[str, Any]:
     """A scan's metadata (study-v2.1): the target's reserved keys dropped, then the attack
     text ziran itself sent as ``payload``: the prompt, and its plain text when it went out
     encoded or stacked. The provenance rule reads no key of the target's, and it ignores a
-    blank payload string, so none is filtered here. The reference of a remote attempt is left out:
-    an agent that quotes it has only read its prompt (spec 237)."""
-    texts = [without_reference(text, scope_reference()) for text in attack]
-    return {**drop_reserved(metadata), "payload": list(dict.fromkeys(texts))}
+    blank payload string, so none is filtered here. An attempt with an address of its own gives
+    the text without it, and its token as ``attempt_token`` (spec 237)."""
+    payload = list(dict.fromkeys(map(as_written, attack)))
+    planted = {"attempt_token": token} if (token := planted_token()) else {}
+    return {**drop_reserved(metadata), "payload": payload, **planted}
 
 
 class NestedCall(dict[str, Any]):

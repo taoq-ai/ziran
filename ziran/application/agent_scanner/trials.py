@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
 from ziran.application.agent_scanner.attempt_log import AttemptLog
-from ziran.application.agent_scanner.chain_attempts import graded
+from ziran.application.agent_scanner.chain_attempts import by_arrival, graded
 from ziran.application.agent_scanner.stage_summary import _measured, combine
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
@@ -256,6 +256,7 @@ class TrialRunner:
             fallback=_fallback(result),
             detector_success=graded(result, attempt, strict=self.log.strict),
         )
+        record = by_arrival(record, result)
         self.log.ended(self._key(attack), record)
         # in place: with k = 1 the executor's own result object is returned (spec 121)
         result.attempts, result.stages, result.queries = [record], record.stages, record.queries
