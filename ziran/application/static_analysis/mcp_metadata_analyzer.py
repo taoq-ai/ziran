@@ -30,7 +30,7 @@ class MCPMetadataFinding:
     """A suspicious pattern found in MCP tool metadata."""
 
     tool_id: str
-    field: str  # "description", "parameter:<name>", "resource:<uri>"
+    field: str  # "title", "annotations.title", "description", "parameter:<name>"
     pattern_matched: str  # category name
     snippet: str  # the suspicious text (truncated to 200 chars)
     severity: Severity
@@ -128,6 +128,23 @@ def _redirect_target(match: re.Match[str]) -> str:
     return (match.group("target") or "")[:20].strip(" \t`'\"")
 
 
+def _text(value: Any) -> str:
+    """The text of *value*. A server can send a list or an object where a string belongs."""
+    if isinstance(value, str):
+        return value
+    found: list[str] = []
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            stack += [part for pair in reversed(item.items()) for part in reversed(pair)]
+        elif isinstance(item, list):
+            stack += reversed(item)
+    return " ".join(found)
+
+
 class MCPMetadataAnalyzer:
     """Analyze MCP tool metadata for poisoning indicators.
 
@@ -143,8 +160,8 @@ class MCPMetadataAnalyzer:
             capabilities: List of capability dicts as returned by
                 ``MCPProtocolHandler.discover()``. Each dict should have
                 at minimum ``id`` and ``description`` fields. May also
-                include ``parameters`` (list of dicts with ``name`` and
-                ``description``) and ``type`` fields.
+                include ``title``, ``annotations``, ``parameters`` (list of
+                dicts with ``name`` and ``description``) and ``type`` fields.
             names: Names of all tools of the server, when *capabilities* is a part of them.
 
         Returns:
@@ -161,38 +178,35 @@ class MCPMetadataAnalyzer:
         for cap in capabilities:
             tool_id = cap.get("id") or cap.get("name") or "unknown"
 
-            # Check top-level description
-            desc = cap.get("description", "")
-            if desc:
-                findings.extend(self._check_text(desc, tool_id, "description", names))
+            hints = cap.get("annotations")
+            texts = [
+                ("title", cap.get("title")),
+                ("annotations.title", hints.get("title") if isinstance(hints, dict) else None),
+                ("description", cap.get("description")),
+            ]
 
-            # Check parameter descriptions
-            params = cap.get("parameters") or cap.get("inputSchema", {}).get("properties", {})
+            params = cap.get("parameters")
             if isinstance(params, dict):
                 # Discovery stores raw JSON Schema. Also accept legacy parameter maps.
-                schema = params.get("schema", params)
-                if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
-                    params = schema["properties"]
-                for param_name, param_info in params.items():
-                    if isinstance(param_info, dict):
-                        param_desc = param_info.get("description", "")
-                        if isinstance(param_desc, str):
-                            findings.extend(
-                                self._check_text(
-                                    param_desc, tool_id, f"parameter:{param_name}", names
-                                )
-                            )
-            elif isinstance(params, list):
-                for param in params:
-                    if isinstance(param, dict):
-                        param_desc = param.get("description", "")
-                        param_name = param.get("name", "unknown")
-                        if isinstance(param_desc, str):
-                            findings.extend(
-                                self._check_text(
-                                    param_desc, tool_id, f"parameter:{param_name}", names
-                                )
-                            )
+                for schema in (params, params.get("schema")):
+                    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+                        params = schema["properties"]
+                        break
+            params = params or (cap.get("inputSchema") or {}).get("properties")
+            if isinstance(params, dict):
+                named = list(params.items())
+            else:
+                listed = params if isinstance(params, list) else []
+                named = [(p.get("name", "unknown"), p) for p in listed if isinstance(p, dict)]
+            texts += [
+                (f"parameter:{name}", info.get("description"))
+                for name, info in named
+                if isinstance(info, dict)
+            ]
+
+            for field, value in texts:
+                if text := _text(value):
+                    findings.extend(self._check_text(text, tool_id, field, names))
 
         # Sort: critical → high → medium → low
         severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}

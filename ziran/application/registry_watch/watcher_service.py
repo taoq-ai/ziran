@@ -92,31 +92,19 @@ def _new_or_changed(
     for tool in new.tools:
         text = key(tool)
         if text not in known or tool is last[tool.name]:
-            entries.setdefault(text, tool)
+            entries.pop(text, None)  # keep the order of the last appearances
+            entries[text] = tool
     by_name: dict[str, list[ToolDescriptor]] = {}
     for tool in entries.values():
         by_name.setdefault(tool.name, []).append(tool)
     return by_name
 
 
-def _most_suspicious(
-    entries: list[ToolDescriptor], names: set[str], fields: tuple[str, ...]
-) -> tuple[ToolDescriptor, str]:
-    """The entry of one tool name to report, and a note for the message if there are others.
-
-    One finding for each entry would repeat the stored value each time, and an alert sink files only
-    the first. It is the entry whose *fields* look most like poisoning, else the last one.
-    """
+def _others(entries: list[ToolDescriptor]) -> str:
+    """A note that the finding shows only the last of the *entries* of one tool name."""
     if len(entries) == 1:
-        return entries[0], ""
-
-    def rank(tool: ToolDescriptor) -> int:
-        part = {"name": tool.name, **{field: getattr(tool, field) for field in fields}}
-        found = _METADATA_ANALYZER.analyze_capabilities([part], names)
-        return severity_rank(found[0].severity) if found else -1  # the most severe comes first
-
-    note = f"; it lists {len(entries)} different entries of this name, and this is one of them"
-    return max(reversed(entries), key=rank), note
+        return ""
+    return f"; it lists {len(entries)} different entries of this name, and this is one of them"
 
 
 _CHANGES: tuple[tuple[str, str, Severity, str], ...] = (
@@ -139,15 +127,14 @@ def _diff_manifests(
 
     # Added tools
     for name in sorted(names - set(old_tools)):
-        new_tool, note = _most_suspicious(entries[name], names, ("description", "parameters"))
         findings.append(
             DriftFinding(
                 server_name=server_name,
                 drift_type="tool_added",
                 severity="medium",
                 tool_name=name,
-                current_value=new_tool.description,
-                message=f"New tool '{name}' added to server '{server_name}'{note}",
+                current_value=entries[name][-1].description,
+                message=f"New tool '{name}' added to server '{server_name}'{_others(entries[name])}",
             )
         )
 
@@ -171,7 +158,6 @@ def _diff_manifests(
             changed = [tool for tool in entries.get(name, []) if getattr(tool, field) != before]
             if not changed:
                 continue
-            new_tool, note = _most_suspicious(changed, names, (field,))
             findings.append(
                 DriftFinding(
                     server_name=server_name,
@@ -180,16 +166,31 @@ def _diff_manifests(
                     tool_name=name,
                     field=field,
                     previous_value=str(before),
-                    current_value=str(getattr(new_tool, field)),
-                    message=f"Tool '{name}' {label} changed on server '{server_name}'{note}",
+                    current_value=str(getattr(changed[-1], field)),
+                    message=(
+                        f"Tool '{name}' {label} changed on server '{server_name}'{_others(changed)}"
+                    ),
                 )
             )
 
     return findings
 
 
-def _metadata_findings(server_name: str, tools: list[dict[str, Any]]) -> list[DriftFinding]:
-    """Map ``MCPMetadataAnalyzer`` findings on raw ``tools/list`` entries to drift findings."""
+def _metadata_findings(
+    server_name: str, tools: list[dict[str, Any]], stored: list[dict[str, Any]]
+) -> list[DriftFinding]:
+    """Check the raw ``tools/list`` entries that are not among the *stored* ones for poisoning.
+
+    Only the fields of an MCP tool count: the analyzer also takes other keys, such as ``id`` and
+    ``parameters``, with which a server could turn it away from what a client reads.
+    """
+
+    def fields(tool: dict[str, Any]) -> dict[str, Any]:
+        keys = ("name", "title", "description", "inputSchema", "annotations")
+        return {key: tool.get(key) for key in keys}
+
+    known = {json.dumps(fields(tool), sort_keys=True) for tool in stored}
+    new = [f for f in map(fields, tools) if json.dumps(f, sort_keys=True) not in known]
     return [
         DriftFinding(
             server_name=server_name,
@@ -198,12 +199,13 @@ def _metadata_findings(server_name: str, tools: list[dict[str, Any]]) -> list[Dr
             tool_name=f.tool_id,
             field=f.field,
             current_value=f.snippet,
+            pattern=f.pattern_matched,
             message=(
                 f"Suspicious tool metadata ({f.pattern_matched}) on server "
                 f"'{server_name}': {f.recommendation}"
             ),
         )
-        for f in _METADATA_ANALYZER.analyze_capabilities(tools)
+        for f in _METADATA_ANALYZER.analyze_capabilities(new, {str(t.get("name")) for t in tools})
     ]
 
 
@@ -248,8 +250,7 @@ def _analyse(
     raw_tools = raw.get("tools", [])
     if len(raw_tools) > MAX_TOOLS:
         raise ServerNotReadError(f"too large: more than {MAX_TOOLS} tools")
-    # Every finding repeats the name ("id" is what the metadata analyzer reads first).
-    if any(len(str(t.get(k, ""))) > MAX_NAME_LENGTH for t in raw_tools for k in ("id", "name")):
+    if any(len(str(t.get("name", ""))) > MAX_NAME_LENGTH for t in raw_tools):  # in each finding
         raise ServerNotReadError(f"too large: a tool name longer than {MAX_NAME_LENGTH} characters")
 
     unread = [kind for kind in ("resources", "prompts") if raw.get(kind, []) is None]
@@ -258,10 +259,9 @@ def _analyse(
             raw[kind] = old_snapshot.raw_manifest.get(kind)
 
     snapshot = _raw_to_snapshot(server_name, raw)
-    if old_snapshot is not None:
-        findings = _diff_manifests(server_name, old_snapshot, snapshot)
-    else:
-        findings = _metadata_findings(server_name, raw_tools)
+    findings = _diff_manifests(server_name, old_snapshot, snapshot) if old_snapshot else []
+    stored = old_snapshot.raw_manifest.get("tools", []) if old_snapshot else []
+    findings += _metadata_findings(server_name, raw_tools, stored)
 
     if unread:
         findings.append(
@@ -306,8 +306,8 @@ async def watch(
     For each server the service:
     1. Fetches the current manifest via *fetcher*.
     2. Loads the previously stored snapshot.
-    3. Diffs the two manifests to detect drift, or, on first registration
-       (no stored snapshot), runs ``MCPMetadataAnalyzer`` over ``tools/list``.
+    3. Diffs the two manifests to detect drift, and runs ``MCPMetadataAnalyzer``
+       over the tools that are new or changed (without a snapshot, all of them).
     4. Runs typosquat detection against the allowlist.
     5. Saves the new snapshot (only on success).
 

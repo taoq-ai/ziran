@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Poisoned tools added to a watched MCP server
+
+- `ziran watch-registry` now checks each tool that is new or changed for poisoned text, with the
+  same `tool_poisoning` findings and severities as on the first run. Before, it checked the first run
+  only, so a server could add a poisoned tool later and get `tool_added` at `medium` with exit code
+  `0`. **A run that ended with exit code `0` can now end with `1`.** An unchanged tool is not reported
+  again. A changed one is checked in full, also when the poisoned text stayed the same.
+- A tool that an earlier version stored without this check is not reported until it changes. To check
+  all tools once, run with `--snapshot-dir` set to an empty folder, another `--out` folder and
+  `--dry-run-alerts` (a `snapshot_dir` in the config file wins over the option). Your snapshots stay
+  as they are.
+- The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
+  description that is a list or an object. A parameter named `schema` no longer hides the others.
+  `ziran scan` gets the same, except for `title`, which it does not read yet.
+- A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
+  `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
+
 ### Tool calls in attacker requests
 
 - In PAIR, TAP and live crescendo the attacker now sees which tools the target called on the turns
@@ -149,9 +166,8 @@
 
 - `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
   only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
-  several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
-  their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
-  `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
+  several pages reports the tools of its later pages as `tool_added` once.** That run also checks
+  them for poisoned text.
 - A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
   than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
   is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
@@ -163,7 +179,7 @@
   `2` before.
 - When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
   only the last one was, so a changed tool could hide in front of its old entry. The report has one
-  finding for a name and a field, and it shows the entry that looks most like poisoning.
+  finding for a changed name and field, and findings for each poisoned entry.
 - When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
   report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
   code does not change.
