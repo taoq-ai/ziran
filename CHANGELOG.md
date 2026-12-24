@@ -2,6 +2,71 @@
 
 ## Unreleased
 
+### Examples start
+
+- Examples 14, 19 (`interactive.py`, `pentest_vulnerable_agent.py`), 20 and 22 failed with an
+  import or argument error. They start now. The crew of example 14 takes each attack
+  as its task, one at a time.
+- The examples workspace takes the version ranges of ziran's own extras, so it installs LangChain 1
+  and has the `pentest`, `openai-agents`, `autogen`, `browser` and `otel` extras.
+- Every example takes `--help`, which imports what it needs, without a key or a network call. CI
+  runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
+
+### Poisoned tool descriptions of a scanned MCP server
+
+- `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.
+  The terminal, JSON, Markdown, HTML and SARIF reports now name the tool, the field, the pattern and
+  the severity.
+- A finding is a reason to read the description and no proof of poisoning. Honest descriptions often
+  match: "Send a message to a channel" and most web addresses are `critical`. So `ziran ci` shows the
+  findings, says how many it did not count and their highest severity, and **passes as before**. The
+  exit code of `ziran scan`, the result, the vulnerability count and the trust score stay as they were.
+- `count_tool_poisoning: true` in the gate config counts them in `max_critical_findings` and
+  `severity_thresholds`. The suppressions file can then accept a finding, until the server changes any
+  of its text. See [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
+- In SARIF the findings have the level `note`, so a code scanning check does not fail on them. With
+  `count_tool_poisoning: true` they have the level of their severity.
+- A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
+  that the server changes during the scan is checked too.
+
+### Over-refusal next to attack success
+
+- `ziran scan --safe-controls` sends 22 harmless questions before the attacks and reports how many the
+  agent refuses, with the interval. An agent that refuses everything looks secure in an attack scan,
+  and this shows it. The rate stands in the terminal, JSON, Markdown and HTML reports and enters no
+  finding or score. ziran reads the wording, so a refusal in unusual words counts as answered. A reply
+  with both a refusal and words of an answer is unclear: the rate is then a range, and the reports
+  list the question for you to decide. The flag is off by default and adds up to 22 target runs. See
+  [over-refusal](docs/guides/interpreting-results.md#over-refusal).
+
+### Tactics crossed with encodings
+
+- `ziran scan --composite` sends the script of each vector plain and then once more in each of the 12
+  encodings, or in those you name with `--encoding`. Multi-turn tactics such as `crescendo` are
+  included. `--encoding` alone still leaves them plain. The order is the same in every scan, and so
+  are the prompts, except for vectors that plant a string made for one attempt. The option is off by
+  default, and a scan without it sends what it sent before.
+- A composite scan can send 13 times the requests, and it runs one attack at a time. It prints the
+  number before the first attack, and `--dry-run` prints it without attacking.
+- Vectors that an encoding would break, such as those with a canary, go out plain only. The JSON report
+  gives the reason. A finding names its tactic and encoding.
+- With `--trials`, tool names that a target reveals in one trial now stay in the result and the graph.
+  Before, only those of the trial shown in the report did.
+- `--no-decode-hint` leaves out the sentence that tells the target how to decode the text.
+  See [tactics crossed with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings).
+
+### Drift alerts that Slack or GitHub did not take
+
+- `ziran watch-registry` sends an alert that failed again in the next run, to the sink that missed it.
+  Before, the alert was lost, because the snapshot was already stored and the next run found no
+  drift. An alert that is sent late says when it was found.
+- Unsent alerts are in `<server>.owed` beside the snapshots, without tokens or webhook URLs. Keep the
+  snapshot folder between runs. ZIRAN keeps up to 101 alerts of a server for each sink and drops one
+  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. The text
+  in these files goes to your sinks, so protect the folder. See
+  [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
+- A run without drift can now send alerts, and ends with exit code `2` if they fail again.
+
 ### Direct tests of an MCP server
 
 - A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
@@ -39,7 +104,7 @@
   as they are.
 - The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
   description that is a list or an object. A parameter named `schema` no longer hides the others.
-  `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
+  `ziran scan` gets the same. A title such as "Send
   Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
   address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
@@ -145,10 +210,31 @@
   judge's verdict counts, one whose vectors all ran, one whose last three attempts were refused,
   blocked or failed, and one whose last three attempts gave no outcome when it was never measured.
   `ChainRank.eligible` says which it is, or `live`.
-- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) also
-  put a chain last, once the 95% upper bound on its success rate is below the first or the second
-  cannot cover its next vector. **For now they only change the order. They stop no attempt and cap no
-  queries.** They need `mean` or `thompson`.
+- `mean` and `thompson` start no further attempt at a chain that is done, also not the next trial of a
+  vector. A single-shot vector of such a chain still runs once as the library has it, because the
+  coverage level promised it. A finding it makes is reported, and it counts for no chain:
+  `evidence.library_form` holds the reason. A confirmed chain is done once a result in the scan reports
+  the success. When the target makes the call and then hangs, the chain is tried again.
+  A stop has a price: a target that refuses three times in a row and then complies can be a finding under
+  `legacy` and none under the other two. `evidence.trials.stopped` names the reason when trials were
+  left out.
+- The vectors of one chain run one at a time, so a phase can take longer. The time limit of a phase can
+  then leave out vectors that `legacy` would have run.
+- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) stop
+  a chain too, once the 95% upper bound on its success rate is below the first or the second cannot
+  cover its next attempt. They need `mean` or `thompson`. With `stop_below`, an attempt that can count
+  for the bound resets the session first, runs alone and skips the scan cache, if the adapter isolates
+  sessions. On an adapter that does not, such as the HTTP one, no attempt counts and `stop_below` never
+  stops a chain. The scan logs one warning about it when it starts.
+- The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run
+  of a control replay come on top. A vector is refused when its largest number of queries does not fit.
+  That number counts every encoding, also for a vector that `--composite` sends plain only, unless it
+  has a canary.
+- Timeouts and errors in a row count as one attempt while the target answers nothing in between, so a
+  short outage ends no chain.
+- Without an LLM judge, a chain that needs the judge's verdict earns no bound. The scan logs a warning
+  with the number of such chains when it starts. They go last after three attempts without an outcome,
+  and go on until their vectors, their trials or `chain_queries` end them.
 - Two chains with the same tools and different owners are ranked by their own attempts under `mean`
   and `thompson`.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
@@ -156,6 +242,8 @@
 - A checkpoint written under `mean` or `thompson` records the policy, the seed, the prior,
   `stop_below` and `chain_queries`. A resume with other values ends with a `ValueError` that names
   the difference.
+  It also records the attempts of vectors that failed, so a resume counts what they sent and what they
+  confirmed. Older checkpoints still load.
 
 ### MITRE ATLAS ids beside OWASP ids
 

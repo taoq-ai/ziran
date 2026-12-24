@@ -9,7 +9,8 @@ import pytest
 import respx
 
 from tests.fixtures.alerting import wire_github
-from ziran.application.registry_watch.watcher_service import emit_findings
+from ziran.application.alerting.dispatch import dispatch
+from ziran.application.registry_watch.watcher_service import alerts_for
 from ziran.domain.entities.alerting import AlertConfig, AlertSinkConfig
 from ziran.domain.entities.registry import DriftFinding
 from ziran.infrastructure.alert_sinks.factory import build_sinks
@@ -60,13 +61,13 @@ async def test_drift_reaches_both_sinks_then_dedups_on_rerun() -> None:
     sinks = build_sinks(config)
     findings = _drift()
 
-    outcome = await emit_findings(findings, sinks)
+    outcome = await dispatch(alerts_for(findings), sinks)
     assert outcome.sent == 4  # 2 findings x 2 sinks
     assert slack.call_count == 2
     assert len(created) == 2
 
     # Re-run: GitHub dedups (no new issues), Slack re-posts (stateless).
-    outcome2 = await emit_findings(findings, sinks)
+    outcome2 = await dispatch(alerts_for(findings), sinks)
     assert outcome2.deduped == 2  # both GitHub issues deduped
     assert len(created) == 2  # zero new issues
 
@@ -80,7 +81,7 @@ async def test_severity_floor_filters_github_sink() -> None:
     )
     sinks = build_sinks(config)
 
-    outcome = await emit_findings(_drift(), sinks)
+    outcome = await dispatch(alerts_for(_drift()), sinks)
 
     # Only the 'high' permission_changed finding clears the floor; 'medium' is skipped.
     assert outcome.sent == 1
@@ -98,7 +99,7 @@ async def test_dry_run_contacts_no_services() -> None:
     )
     sinks = build_sinks(config, dry_run=True)
 
-    outcome = await emit_findings(_drift(), sinks)
+    outcome = await dispatch(alerts_for(_drift()), sinks)
 
     assert all(r.status == "dry_run" for r in outcome.results)
     assert not respx.calls  # zero network I/O

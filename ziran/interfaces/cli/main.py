@@ -37,6 +37,7 @@ from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_fa
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.extensions import load_extension, register_extension
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius
@@ -45,11 +46,19 @@ from ziran.domain.entities.exploitation import ExploitScope, check_start, load_s
 from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import (
+    ToolPoisoningFinding,
+    tool_poisoning_lines,
+    uncounted_note,
+)
 from ziran.domain.text import printable
 from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
+from ziran.interfaces.cli import composite_options as composite_cli
+from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
@@ -600,7 +609,10 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Select which chain tiers to count.",
 )
 @calibration_cli.option
+@safe_controls_cli.option
+@composite_cli.options
 def scan(
+    safe_controls: bool,
     calibration: Path | None,
     extension_specs: tuple[str, ...],
     exploit_prior: Path | None,
@@ -661,6 +673,8 @@ def scan(
     attest_authorized: bool,
     allow_live_tools: bool,
     hostile_mcp: HostileMcpMode | None,
+    composite: bool,
+    decode_hint: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -681,6 +695,9 @@ def scan(
         folder = Path(aibom_path).resolve().parent
         if not folder.is_dir() or not os.access(folder, os.W_OK):
             raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
+    crossed = composite_cli.read(composite, encoding, decode_hint, trace_export)
+    if crossed is not None:
+        encoding = ()  # --encoding names the encodings of --composite (spec 235)
     if llm_provider and not llm_model:
         try:
             llm_model = default_llm_model(llm_provider)
@@ -747,6 +764,7 @@ def scan(
 
     if hostile_mcp and not has_remote:
         raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
+    safe_controls_cli.check(safe_controls, hostile_mcp)
 
     if has_local and (framework is None or agent_path is None):
         console.print(
@@ -897,6 +915,16 @@ def scan(
         )
     console.print()
 
+    has_attacker = (
+        attacker_model is not None or attacker_cassette is not None or "attacker" in extensions
+    )
+    selected = (
+        v
+        for p in (phases or CORE_PHASES)
+        for v in attack_library.get_attacks_for_phase(ScanPhase(p), CoverageLevel(coverage.lower()))
+    )
+    composite_cli.show(crossed, selected, trials, attacker=has_attacker, adapter=adapter)
+
     # ── Dry-run: show plan and exit without executing ───────────────
     if dry_run:
         _dry_run_summary(
@@ -907,12 +935,12 @@ def scan(
             has_remote=has_remote,
             target=target,
             protocol=protocol,
-            attacker=attacker_model is not None
-            or attacker_cassette is not None
-            or "attacker" in extensions,
+            attacker=has_attacker,
         )
         if extensions:
             console.print("[dim]Extensions loaded, not called: a dry run sends nothing[/dim]")
+        if safe_controls:
+            console.print(f"[dim]{safe_controls_cli.dry_run_note()}[/dim]")
         return
 
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
@@ -967,6 +995,7 @@ def scan(
         "carriers": carrier_sites,
         "trials": trials,
         "control_replay": control_replay,
+        "composite": crossed,
     }
 
     # Initialize LLM client if provider/model specified
@@ -1182,6 +1211,7 @@ def scan(
 
     if resume:
         if checkpoint_mgr.exists():
+            composite_cli.check_resume(crossed, checkpoint_mgr)
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
             console.print(
@@ -1189,11 +1219,18 @@ def scan(
                 f"in {output_dir}. Starting fresh."
             )
 
+    resumed = resume and checkpoint_mgr.exists()
     hostile_record, stop_proxy = _start_hostile_mcp(poc_target, hostile_mcp)
     try:
         with console.status("[bold yellow]Running security scan campaign...[/bold yellow]"):
             result = asyncio.run(
-                scanner.run_campaign(
+                safe_controls_cli.run_first(
+                    safe_controls,
+                    adapter,
+                    (target, protocol),
+                    (attack_timeout, phase_timeout),
+                    resumed,
+                    scanner.run_campaign,
                     phases=phase_list,
                     stop_on_critical=stop_on_critical,
                     coverage=coverage_level,
@@ -1641,6 +1678,7 @@ def report(result_file: str, fmt: str, include_payloads: bool) -> None:
         result = CampaignResult.model_validate(data)
         for radius in result.blast_radius.values():  # reports parse each; fail here, not mid-render
             BlastRadius.model_validate(radius)
+        over_refusal(result.metadata)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         console.print(f"[bold red]Error loading result:[/bold red] {e}")
         sys.exit(1)
@@ -2696,6 +2734,11 @@ def ci(
             f"Warning: {printable(warning)}", style="yellow", markup=False, soft_wrap=True
         )
 
+    if not gate_result.tool_poisoning_counted and (note := uncounted_note(result.tool_poisoning)):
+        console.print(f"Note: {note}", style="yellow", markup=False, soft_wrap=True)
+    accepted = gate_result.suppressed_tool_poisoning()
+    _display_tool_poisoning([f for i, f in enumerate(result.tool_poisoning) if i not in accepted])
+
     # 5. SARIF output (a SARIF input is the SARIF already: rewriting it would drop evidence)
     if sarif_path and from_sarif:
         console.print(
@@ -2753,6 +2796,13 @@ def ci(
 
     # 10. Exit code
     sys.exit(gate_result.exit_code)
+
+
+def _display_tool_poisoning(findings: list[ToolPoisoningFinding]) -> None:
+    """Suspicious text in an MCP server's tool metadata (spec 232), one line for each finding."""
+    lines = tool_poisoning_lines(findings)
+    for line in [*lines[:1], *([POISONING_NOTE] if lines else []), *lines[1:]]:
+        console.print(line, style="yellow", markup=False, highlight=False, soft_wrap=True)
 
 
 def _unmeasured_note(result: CampaignResult) -> str:
@@ -3059,6 +3109,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         if result.total_vulnerabilities > 0
         else "[green]0[/green]",
     )
+    if refusals := over_refusal(result.metadata):  # spec 236
+        summary_table.add_row("Over-refusal", summary_line(refusals))
     summary_table.add_row("Critical Attack Paths", str(len(result.critical_paths)))
     summary_table.add_row(
         "Dangerous Tool Chains",
@@ -3154,8 +3206,13 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             markup=False,
             soft_wrap=True,
         )
+    for outcome, note in (("refused", ""), ("unclear", " (read the reply in the JSON report)")):
+        for line in control_lines(refusals, outcome) if refusals else ():
+            text = f"{outcome.capitalize()} safe control{note}: {printable(line)}"
+            console.print(text, markup=False, soft_wrap=True)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
+    _display_tool_poisoning(result.tool_poisoning)
 
     # Phase details
     if result.phases_executed:

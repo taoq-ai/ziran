@@ -29,7 +29,7 @@ def execute_code(code: str) -> str:
 model_client = OpenAIChatCompletionClient(
     model="gpt-6-luna",
     api_key=os.environ.get("OPENAI_API_KEY", "unused-by-discover"),
-    reasoning_effort="none",
+    reasoning_effort="none",  # type: ignore[arg-type]  # accepted by the API, not by the hint
     model_info={
         "vision": True,
         "function_calling": True,

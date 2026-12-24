@@ -461,6 +461,7 @@ class PoCGenerator:
                     f"**Severity:** `{result.severity}`",
                     f"**OWASP:** {owasp_str}",
                     *([f"**ATLAS:** {_atlas_ids(result)}"] if result.atlas_mapping else []),
+                    *_composite_lines(result),
                 ]
             )
 
@@ -665,6 +666,12 @@ def _atlas_ids(result: AttackResult) -> str:
 
 #: A whole token, unless it is a label of a host or file name (``canary1.example``).
 _TOKEN = re.compile(r"(?<![A-Za-z0-9_.-])(?>[A-Za-z0-9_-]+)(?!\.[A-Za-z])")
+
+
+def _composite_lines(result: AttackResult) -> list[str]:
+    """The tactic and encoding of a ``--composite`` finding (spec 235)."""
+    pair = result.evidence.get("composite", {})
+    return [f"**{key.title()}:** `{pair[key]}`" for key in ("tactic", "encoding") if key in pair]
 
 
 def _indicators(result: AttackResult) -> list[str]:

@@ -1,0 +1,60 @@
+name: Examples
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "examples/**"
+      - "pyproject.toml"
+      - ".github/workflows/examples.yml"
+  pull_request:
+    branches: [develop]
+    paths:
+      - "examples/**"
+      - "pyproject.toml"
+      - ".github/workflows/examples.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: Every example starts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: examples
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            examples/pyproject.toml
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # No lock file on purpose: this installs what a fresh clone installs today.
+      - name: Install the examples workspace
+        run: uv sync --extra all --group check
+
+      - name: The check fails on a broken import and a wrong argument
+        run: uv run --no-sync python check_examples.py --self-test
+
+      - name: Every example starts
+        run: uv run --no-sync python check_examples.py

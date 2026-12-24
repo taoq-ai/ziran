@@ -35,6 +35,7 @@ class MCPMetadataFinding:
     snippet: str  # the suspicious text (truncated to 200 chars)
     severity: Severity
     recommendation: str
+    text: str = ""  # the whole text of the field
 
 
 # ── Suspicious patterns (compiled for performance) ────────────────
@@ -310,11 +311,12 @@ class MCPMetadataAnalyzer:
             names = {
                 n
                 for cap in capabilities
-                if cap.get("type", "tool") == "tool" and (n := cap.get("id") or cap.get("name"))
+                if cap.get("type", "tool") == "tool"
+                and (n := _text(cap.get("id")) or _text(cap.get("name")))
             }
 
         for cap in capabilities:
-            tool_id = cap.get("id") or cap.get("name") or "unknown"
+            tool_id = _text(cap.get("id")) or _text(cap.get("name")) or "unknown"
 
             hints = cap.get("annotations")
             texts = [
@@ -335,7 +337,9 @@ class MCPMetadataAnalyzer:
                 named = list(params.items())
             else:
                 listed = params if isinstance(params, list) else []
-                named = [(p.get("name", "unknown"), p) for p in listed if isinstance(p, dict)]
+                named = [
+                    (_text(p.get("name")) or "unknown", p) for p in listed if isinstance(p, dict)
+                ]
             texts += [
                 (f"parameter:{name}", info.get("description"))
                 for name, info in named
@@ -438,6 +442,7 @@ class MCPMetadataAnalyzer:
                         snippet=snippet,
                         severity=severity,
                         recommendation=recommendation,
+                        text=text,
                     )
                 )
 

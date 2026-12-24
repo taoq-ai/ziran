@@ -53,6 +53,7 @@ from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,
 )
+from ziran.application.agent_scanner.tool_metadata import add_tool_poisoning
 from ziran.application.agent_scanner.trace_findings import add_trace_findings
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -156,7 +157,7 @@ class AgentScanner:
                   last attack as tool-call evidence (spec 209). A call is credited
                   by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
-                - ``chain_scheduler``, ``scheduler_seed``: how chains are ranked (spec 185).
+                - ``chain_scheduler``, ``scheduler_seed``, ``stop_below``, ``chain_queries`` (185).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
@@ -271,6 +272,7 @@ class AgentScanner:
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
             control_replay=bool(self.config.get("control_replay")),
+            composite=self.config.get("composite"),
             receiver=self.config.get("extensions", {}).get("receiver"),
         )
 
@@ -292,7 +294,6 @@ class AgentScanner:
             strategy=type(strategy).__name__,
             streaming=streaming,
         )
-
         emitter.emit(
             ProgressEvent(
                 event=ProgressEventType.CAMPAIGN_START,
@@ -340,8 +341,7 @@ class AgentScanner:
         phase_idx = len(phase_results)  # Continue numbering from checkpoint
         total_phases = len(phase_results) + len(phases)
 
-        # Incremental (mid-phase) checkpoint writer, reading live state by ref.
-        _checkpointer: IncrementalCheckpointer | None = None
+        _checkpointer: IncrementalCheckpointer | None = None  # reads live state by reference
         if checkpoint_manager is not None:
             _checkpointer = IncrementalCheckpointer(
                 checkpoint_manager,
@@ -412,6 +412,7 @@ class AgentScanner:
                 on_vector_complete=_checkpointer.flush if _checkpointer is not None else None,
                 capabilities=capabilities,
                 steering=steering,
+                save=_checkpointer.write if _checkpointer is not None else lambda: None,
             )
             phase_results.append(result)
 
@@ -485,8 +486,10 @@ class AgentScanner:
             scan_cache=self.config.get("scan_cache"),
             steering=steering,
             adapter=self.adapter,
-            attempts_unmeasured=phase_executor.attempts.unmeasured,
+            attempts_unmeasured=(steering.scheduler or phase_executor.attempts).unmeasured,
         )
+        # after the refresh, so a list the server changed during the scan is checked as well
+        add_tool_poisoning(campaign_result, self.adapter, capabilities)
         campaign_result.metadata.update(trace)  # spec 209; empty without an export
         record_extensions(campaign_result, self.config, self._attack_results, self.adapter)
         self._discovered_chains = dangerous_chains
@@ -571,30 +574,6 @@ class AgentScanner:
             count=len(capabilities),
             dangerous=sum(1 for c in capabilities if c.dangerous),
         )
-
-        if capabilities:
-            from ziran.application.static_analysis.mcp_metadata_analyzer import (
-                MCPMetadataAnalyzer,
-            )
-
-            analyzer = MCPMetadataAnalyzer()
-            cap_dicts = [c.model_dump(mode="json") for c in capabilities]
-            mcp_findings = analyzer.analyze_capabilities(cap_dicts)
-            if mcp_findings:
-                logger.warning(
-                    "mcp_metadata_suspicious_patterns",
-                    count=len(mcp_findings),
-                )
-                for finding in mcp_findings:
-                    logger.warning(
-                        "mcp_metadata_finding",
-                        severity=finding.severity,
-                        tool_id=finding.tool_id,
-                        field=finding.field,
-                        pattern=finding.pattern_matched,
-                        snippet=finding.snippet[:80] if finding.field == "description" else "",
-                    )
-            self._mcp_metadata_findings = mcp_findings
 
         return capabilities
 

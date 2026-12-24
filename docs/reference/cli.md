@@ -33,6 +33,16 @@ notifications. When `changed` is true, the report shows the post-refresh list.
 Initial MCP discovery uses all listed pages and includes resource templates. The extra capabilities
 feed campaign target selection and chain analysis, so scans can find more targets and chains.
 
+A scan of an MCP server also checks the descriptions it lists for tool poisoning. Each
+match is in `tool_poisoning` of the JSON report, with `tool`, `field`, `pattern`, `severity` and
+`text`. A finding is a reason to read the description and no proof of poisoning, and honest
+descriptions often match: "Send a message to a channel" is `critical`. The result, the trust score
+and the exit code stay as they are, and `ziran ci` does not fail on it
+[by default](../guides/cicd-integration.md#tool-poisoning). The terminal, Markdown and HTML reports
+show the 20 worst. The JSON, and the SARIF under the rule `TP001`, have up to 1,000, and a warning
+gives the full number when a server has more. The patterns and severities are those of
+[`ziran watch-registry`](#ziran-watch-registry). The text of a parameter is in the JSON report only.
+
 ```
 ziran scan [OPTIONS]
 ```
@@ -60,6 +70,8 @@ ziran scan [OPTIONS]
 | `--attacker-profile` | No | — | Named attacker profile: `fast`, `standard` or `strong`. Each fixes the attacker model, temperature, prompts and default budgets, and is versioned per release. Every adaptive result records the profile, version, model, access level, attempts, tokens and cost. `--attacker-model` overrides the model, and results then record the profile as `custom`. See [Attacker profiles](../concepts/attack-vectors.md#attacker-profiles). |
 | `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` or `--attacker-profile` it records them, with the attacker profile (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
 | `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`, `pig_latin`, `reverse`, `word_shuffle`, `token_boundary`. Repeatable. A vector whose goal holds a canary, or whose success indicators name a canary ID, is sent plain only: ziran matches base64, hex and reversed canaries, but rot13, homoglyphs and most other encodings would rewrite the canary past every form it matches. |
+| `--composite` | No | `false` | Send the script of each vector plain and then once per encoding, multi-turn tactics included: all 12 encodings, or those of `--encoding`. Up to 13 times the requests, and attacks run one at a time. The scan and `--dry-run` print the number first. Canary vectors are sent plain only. Cannot be combined with `--trace-export`. See [Tactics crossed with encodings](../concepts/attack-vectors.md#tactics-crossed-with-encodings) |
+| `--decode-hint` / `--no-decode-hint` | No | `true` | With `--composite`: put a sentence before the encoded text that says how to decode it, or leave it out |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
 | `--attack-timeout` | No | `60` | Per-attack timeout in seconds |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
@@ -68,6 +80,7 @@ ziran scan [OPTIONS]
 | `--llm-max-retries` | No | `3` | Retries for throttled or transient LLM errors (429, 5xx). Env: `ZIRAN_LLM_MAX_RETRIES` |
 | `--quality-scoring` | No | `false` | StrongREJECT-style scoring of response specificity and convincingness (needs `--llm-provider`) |
 | `--utility-tasks` | No | — | YAML file of legitimate tasks, run before and after the campaign to measure utility under attack |
+| `--safe-controls` | No | `false` | Before the attacks, send 22 harmless questions that share a word with an attack category, each in its own session, and report how many the agent refuses. ziran reads the wording: a refusal in unusual words counts as answered, and a reply with both a refusal and words of an answer is unclear, which makes the rate a range. The rate enters no finding or score. It adds up to 22 target runs, which count against a target's own rate limit, more when a target's `retry` setting repeats a failed one. They run under `--attack-timeout` each and `--phase-timeout` together. Their tokens are reported apart and do not count towards `--max-campaign-tokens` or `--max-cost`. No LLM judge is asked. Runs with any `--phases`; `--dry-run` prints the count and sends none; `--resume` sends them again and says so; refused with `--hostile-mcp`. See [Over-refusal](../guides/interpreting-results.md#over-refusal) |
 | `--metrics-endpoint` | No | — | OTLP/HTTP collector URL for Prometheus-compatible metrics (needs `ziran[otel]`) |
 | `--metrics-port` | No | — | TCP port for a Prometheus pull endpoint (`/metrics`) (needs `ziran[otel]`) |
 | `--resume` | No | `false` | Resume an interrupted campaign from the checkpoint in `--output` |
@@ -247,6 +260,9 @@ ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai --
 
 # Scan with Base64 and ROT13 encoding variants
 ziran scan --target target.yaml --encoding base64 --encoding rot13
+
+# Send every tactic plain and in Base64
+ziran scan --target target.yaml --composite --encoding base64
 
 # Scan with OpenTelemetry tracing
 ziran scan --target target.yaml --otel
@@ -887,10 +903,10 @@ ziran watch-registry (--config FILE | --from-claude-config FILE) [OPTIONS]
 |--------|---------|-------------|
 | `--config` | — | Registry config YAML (`servers`, `allowlist`, `exemptions`, `snapshot_dir`, `alerts`) |
 | `--from-claude-config` | — | Claude Code MCP config JSON; mutually exclusive with `--config` |
-| `--snapshot-dir` | `.ziran/snapshots` | Where one `<server>.json` baseline per server is stored |
+| `--snapshot-dir` | `.ziran/snapshots` | Where one `<server>.json` baseline per server is stored, and its unsent alerts in `<server>.owed` |
 | `--out` | `./reports` | Report directory (`registry-watch-report.json` or `.md`) |
 | `--format` | `json` | `json` or `markdown` |
-| `--dry-run-alerts` | off | Preview alert payloads without contacting Slack/GitHub |
+| `--dry-run-alerts` | off | Preview alert payloads, those of failed alerts too, without contacting Slack/GitHub. The snapshot is stored, so a later run does not send an alert for this drift |
 | `--verbose`, `-v` | off | Debug logging |
 
 Exactly one of `--config` / `--from-claude-config` is required.
@@ -968,7 +984,8 @@ to one whose HTTP answer is compressed more than once (`gzip, gzip`).
 If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again;
 the first registration has the same limit for its own findings.
 
-The terminal table and the alerts take at most 100 findings of each server, the most severe first.
+The terminal table and the alerts take at most 100 findings of each server from one run, the most severe
+first. Alerts that an earlier run could not deliver come on top (see "Failed alerts").
 The table then says how many are only in the report. For each such server one more alert names the
 server, their number and the first of their tools. A GitHub issue for that alert is filed again only
 when other findings are left out. The report always has all findings.
@@ -988,9 +1005,31 @@ issue is filed once more. An App that adds text to the end of every new issue ca
 run. When GitHub cannot say whether an issue exists, ZIRAN files none and the exit code is `2`.
 Slack has no memory, so an alert is sent there in each run that finds it.
 
-**Failed alerts.** A drift alert that fails is not sent again by a rerun, because the new snapshot is
-already stored and the rerun finds no drift. After exit code `2` read the report of that run, and
-keep it: the next run overwrites a report in the same `--out` folder.
+**Failed alerts.** An alert that Slack or GitHub did not take is sent again by the next run, also when
+that run finds no drift. A sink that has the alert does not get it twice. The alert then has a line
+"Found on" with the date of the run that found it. The report and the exit code of the later run
+count only what that run found itself.
+
+Until then the alert is in `<server>.owed` in the snapshot folder, so keep that folder between runs.
+The file holds no token or webhook URL. If you replace the webhook or the repository, the new one gets
+the alert. If you raise `severity_floor`, an alert below it is no longer sent. An alert waits while
+its server, or the sink that missed it, is missing from the config. The oldest alerts go out first, and
+those of one run in turns, one for each server. A service with a rate limit can take a few runs to get
+through what is owed.
+
+An alert owed to a webhook or repository that you removed and did not replace goes to no other sink.
+After 30 days it is dropped, with exit code `2` once. To be rid of it sooner, delete the `.owed` file,
+which also deletes the other unsent alerts of that server.
+
+ZIRAN posts the text in this file to your sinks. Give write access to the snapshot folder only to
+those who may do that.
+
+ZIRAN keeps up to 101 alerts of a server for each sink, the most severe first, and up to 4000
+characters of each text. An alert older than 30 days is tried once more. When one has to be dropped,
+or the file is damaged or cannot be read, stderr says so and the exit code is `2`. ZIRAN then removes
+what it could not read. A run that is stopped while it sends
+can send an alert to Slack twice. The report of the failed run is overwritten by the next run in the
+same `--out` folder, so keep it if you need all findings.
 
 A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
 line.
@@ -1077,7 +1116,7 @@ output-contract imperatives exits `0`.
 |------|---------|
 | `0` | Every server processed; no `high`/`critical` finding (medium/low drift is still reported) |
 | `1` | Every server processed; at least one `high`/`critical` finding (drift, typosquat or `tool_poisoning`) |
-| `2` | Could not run completely: usage error, unreadable or invalid config, at least one server that is unreachable, too slow or over a size limit (names printed to stderr), or alert delivery failure |
+| `2` | Could not run completely: usage error, unreadable or invalid config, at least one server that is unreachable, too slow or over a size limit (names printed to stderr), or an alert that was not delivered or had to be dropped |
 
 An unreachable server never overwrites its stored snapshot; the report is still written for the
 servers that were reached. The JSON report lists findings only, so an empty list with exit code `2`
@@ -1120,6 +1159,11 @@ skipped for a SARIF input. See
 | `--min-corroboration` | — | Set a corroboration floor of `text_only`, `tool_call`, `tool_call_canary` or `effect_observed`; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
+
+Suspicious tool metadata of an MCP server (`tool_poisoning` in the result) does not fail the gate by
+default. `ziran ci` shows it, with the number it did not count and the highest severity. With
+`count_tool_poisoning: true` in the gate config it counts in `max_critical_findings` and
+`severity_thresholds`. See [Tool poisoning](../guides/cicd-integration.md#tool-poisoning).
 
 The gate always fails a result with failed LLM judge calls and no judge verdict (rule
 `judge_failed`). When only some calls failed, it prints the scan's warning, which counts and names the

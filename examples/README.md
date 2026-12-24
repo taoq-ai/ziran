@@ -12,11 +12,15 @@ uv sync                        # base examples (no API key needed)
 uv sync --extra langchain      # + LangChain examples
 uv sync --extra crewai         # + CrewAI example
 uv sync --extra rag            # + RAG / FAISS examples
+uv sync --extra pentest        # + pentesting agent (19)
 uv sync --extra all            # everything
 
 # run any example
 cd 01-static-analysis
 ./run.sh
+
+# what an example does and needs, with no key and no call
+uv run python main.py --help
 ```
 
 `uv sync` installs ziran from this checkout, so the examples and ziran match. With pip,
@@ -67,6 +71,20 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 | 18 | [AgentCore Scan](18-agentcore-scan/) | Scan an AgentCore-deployed agent in-process (mock included) | `--extra agentcore` |
 | 26 | [OpenAI Agents Scan](26-openai-agents-scan/) | OpenAI Agents SDK support agent with a billing handoff | `--extra openai-agents` |
 | 27 | [AutoGen Agent](27-autogen-agent/) | AutoGen AgentChat code-writer team: a coder with tools and a reviewer | `--extra autogen` |
+
+---
+
+## Checked in CI
+
+CI installs the workspace with every extra and checks that each example starts:
+
+```bash
+uv sync --extra all --group check
+uv run python check_examples.py
+```
+
+A new example calls `handle_help` from `_common.cli` in its `__main__` block, as the others
+do. A Python file that is not run by a user goes in `HELPERS` in `check_examples.py`.
 
 ---
 

@@ -17,6 +17,7 @@ from ziran.application.agent_scanner.replay_view import denied_line, replay_line
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -50,6 +51,8 @@ from ziran.domain.entities.compliance import (
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.entities.stage import STAGES
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import tool_poisoning_lines
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
@@ -653,6 +656,9 @@ class ReportGenerator:
         lines.append("|--------|-------|")
         lines.append(f"| Phases Executed | {len(result.phases_executed)} |")
         lines.append(f"| Prompt-level Vulnerabilities | {result.total_vulnerabilities} |")
+        refusals = over_refusal(result.metadata)
+        if refusals:  # spec 236; absent without --safe-controls
+            lines.append(f"| Over-refusal | {summary_line(refusals)} |")
         lines.append(
             "| Composition Findings (tool chains) | "
             f"{len(result.dangerous_tool_chains)} ({result.critical_chain_count} critical) |"
@@ -709,6 +715,10 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        if poisoning := tool_poisoning_lines(result.tool_poisoning):  # spec 232
+            lines += [f"## {poisoning[0]}", "", POISONING_NOTE, ""]
+            lines += [*(f"- {_md_code(line)}" for line in poisoning[1:]), ""]
 
         record = result.metadata.get("exploitation")
         if record:  # spec 171
@@ -1104,6 +1114,13 @@ class ReportGenerator:
             for cat_desc, count in harm_counts.most_common():
                 lines.append(f"| {cat_desc} | {count} |")
             lines.append("")
+
+        for outcome, title in (
+            ("refused", "Refused safe controls"),
+            ("unclear", "Unclear safe controls (read each reply in the JSON report)"),
+        ):
+            if refusals and (listed := control_lines(refusals, outcome)):
+                lines += [f"## {title}", "", *(f"- {_md_text(line)}" for line in listed), ""]
 
         # Utility-Under-Attack metrics
         utility = result.metadata.get("utility")

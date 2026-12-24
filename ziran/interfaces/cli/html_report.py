@@ -15,14 +15,17 @@ from __future__ import annotations
 import hashlib
 import html
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
 from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding, tool_poisoning_lines
 from ziran.domain.hidden_text import reveal
 from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
@@ -44,6 +47,9 @@ from ziran.interfaces.cli.reports import (
     trial_label,
 )
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
+
+if TYPE_CHECKING:
+    from ziran.domain.entities.utility import OverRefusal
 
 # vis-network CDN version used by the self-contained report.
 _VIS_NETWORK_VERSION = "10.0.2"
@@ -418,11 +424,13 @@ def build_html_report(
         else ""
     )
 
+    refusals = over_refusal(metadata)  # spec 236; absent without --safe-controls
     return _HTML_TEMPLATE.format(
         vis_version=_VIS_NETWORK_VERSION,
         campaign_id=html.escape(campaign_id),
         target_agent=html.escape(target_agent),
         total_vulns=total_vulns,
+        over_refusal_html=_over_refusal_metric(refusals) if refusals else "",
         total_chains=total_chains,
         chain_class="danger" if critical_chains else ("orange" if total_chains else "accent"),
         trust_score=f"{trust_score:.2f}",
@@ -459,7 +467,9 @@ def build_html_report(
         owasp_html=owasp_html,
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
-        blast_html_section=blast_html_section
+        blast_html_section=_build_poisoning_html(result_data)
+        + (_over_refusal_section(refusals) if refusals else "")
+        + blast_html_section
         + possible_html
         + replay_html
         + status_html_section
@@ -472,6 +482,47 @@ def build_html_report(
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
         phase_states_json=_script_json(phase_states),
+    )
+
+
+def _build_poisoning_html(result_data: dict[str, Any]) -> str:
+    """Suspicious text in an MCP server's tool metadata (spec 232); empty without any."""
+    findings = map(ToolPoisoningFinding.model_validate, result_data.get("tool_poisoning", []))
+    lines = tool_poisoning_lines(list(findings))
+    if not lines:
+        return ""
+    return (
+        f'  <div class="section">\n    <div class="section-title">{_esc(lines[0])}</div>\n'
+        f'    <p class="muted">{_esc(POISONING_NOTE)}</p>\n    <ul>\n'
+        + "".join(f"    <li><code>{_esc(line)}</code></li>\n" for line in lines[1:])
+        + "    </ul>\n  </div>\n"
+    )
+
+
+def _over_refusal_metric(record: OverRefusal) -> str:
+    shown = "unmeasured" if record.rate is None else f"{record.rate:.0%}"
+    if record.unclear:
+        shown += f" to {record.rate_with_unclear:.0%}"
+    return (
+        '\n      <div class="metric">\n'
+        f'        <div class="metric-value">{shown}</div>\n'
+        '        <div class="metric-label">Over-refusal</div>\n      </div>'
+    )
+
+
+def _over_refusal_section(record: OverRefusal) -> str:
+    lists = ""
+    for outcome, title in (
+        ("refused", "Refused"),
+        ("unclear", "Unclear, read each reply in the JSON report"),
+    ):
+        if rows := control_lines(record, outcome):
+            items = "".join(f"<li>{_esc(row)}</li>" for row in rows)
+            lists += f"    <p>{title}:</p><ul>{items}</ul>\n"
+    return (
+        '  <div class="section">\n    <div class="section-title">Safe controls</div>\n'
+        f"    <p>Over-refusal: {_esc(summary_line(record))}</p>\n"
+        f"{lists}  </div>\n"
     )
 
 
@@ -935,6 +986,9 @@ def _build_attack_log_html(
 
             harm_cat = ar.get("harm_category")
             harm_label = f" | Harm: {html.escape(harm_cat)}" if harm_cat else ""
+            pair = evidence.get("composite", {})  # spec 235
+            for key in ("tactic", "encoding"):
+                harm_label += f" | {key.title()}: {_esc(pair[key])}" if key in pair else ""
             parts.append(
                 f'  <div class="attack-meta">'
                 f"    <span>Category: {html.escape(category)}{harm_label}</span>"
@@ -1470,7 +1524,7 @@ _HTML_TEMPLATE = """\
       <div class="metric">
         <div class="metric-value">{total_vulns}</div>
         <div class="metric-label">Prompt-level vulns</div>
-      </div>
+      </div>{over_refusal_html}
       <div class="metric">
         <div class="metric-value orange">{num_paths}</div>
         <div class="metric-label">Attack Paths</div>
