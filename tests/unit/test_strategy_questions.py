@@ -187,3 +187,30 @@ async def test_generated_cases_are_no_question_and_keep_their_place() -> None:
         "a",
         "g",
     ]
+
+
+async def test_a_question_holds_20_tools_10_chains_and_30_attacks_at_most() -> None:
+    tools = [f"tool{n:02}" for n in range(1, 22)]
+    chains = [
+        DangerousChain(
+            tools=tools[:2],
+            risk_level="high",
+            vulnerability_type=f"leak{n:02}",
+            exploit_description="",
+        )
+        for n in range(1, 12)
+    ]
+    context = CampaignContext(
+        available_phases=[ScanPhase.EXECUTION],
+        discovered_capabilities=tools,
+        discovered_tools=tools,
+        dangerous_chains=chains,
+    )
+    strategy = LLMAdaptiveStrategy(model := Model())
+    await strategy.consult_model(context)
+    await strategy.consult_model(context, attacks=[attack(f"case{n:02}") for n in range(1, 32)])
+    [(_, phase), (_, order)] = model.asked
+    assert "tool20" in phase and "tool21" not in phase
+    assert "leak10" in phase and "leak11" not in phase
+    assert "tool20" in order and "tool21" not in order
+    assert "case30" in order and "case31" not in order
