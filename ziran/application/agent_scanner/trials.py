@@ -119,7 +119,6 @@ class TrialRunner:
         for trial in range(self.trials):
             if trial and self._spent():  # trials left undone
                 budget_cut = True
-                self.log.missed[attack.id] = "budget"
                 break
             try:
                 # an isolating adapter resets before the first trial too, so k trials start alike

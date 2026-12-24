@@ -285,7 +285,6 @@ class PhaseExecutor:
                     # Cooperative cap: skip (not record) the vector so resume runs it.
                     if self._budget is not None and self._budget.exceeded():
                         self._budget.interrupted_phase = phase
-                        self.attempts.missed[attack.id] = "budget"
                         return
                     self._emitter.emit(
                         ProgressEvent(

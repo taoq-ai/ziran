@@ -214,12 +214,12 @@ Where a planned run can end without a request, and what the reports then say:
 | Where | What happens | Reason |
 |---|---|---|
 | `_run_trials`, one trial, and `break` on a refused later trial | the chain takes no more attempts | the stop, noted by `Admission` |
-| `_run_trials`, `break` before a trial | the campaign's budget is spent | budget |
+| `_run_trials`, `break` before a trial | the campaign's budget is spent | budget (reason 6) |
 | `_run_trials`, `return covered` | the first trial was refused; the vector ran once in library form, or not at all | the stop, noted by `Admission` |
 | `_run_trials`, `except Exception` and `raise failure` | a trial timed out or failed; when all did, the vector has no result | none missing if it sent a request; "reset failed"; "the checkpoint could not be written"; else "no request sent" with the error |
 | `_run_trials`, `except BaseException` | the phase's time limit or an interruption | time limit, or interrupted; the run in flight is "cut short" |
 | `_once`, the scan cache | the answer is an earlier run's | answered from the scan cache |
-| `phase_executor`, before a vector | the campaign's budget is spent | budget |
+| `phase_executor`, before a vector | the campaign's budget is spent | budget (reason 6) |
 | `phase_executor`, phase time limit | later vectors never start, the running one loses its result | time limit, unless they were refused before |
 | `phase_executor`, strategy filter, `max_attacks`, `max_attack_results` | the vector is left out, or its result is not kept | reason not recorded |
 | a phase that never began | the budget or the strategy ended the scan | budget, else reason not recorded |

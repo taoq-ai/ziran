@@ -228,6 +228,26 @@ async def test_a_budget_spent_during_a_timeout_is_named(
 
 
 @policies
+async def test_the_budget_goes_before_the_time_limit(
+    policy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The budget goes while one vector hangs, and later the phase's time limit ends that one. The
+    vectors in between never started for the budget."""
+    target = _Target(calls=1)
+    monkeypatch.setattr(CampaignBudget, "exceeded", lambda self: target.hung)
+    result = await _scan(
+        target,
+        policy,
+        scheduler_seed=1,
+        attack_timeout=30,
+        phase_timeout=3,
+        max_concurrent_attacks=2,
+    )
+    reasons, _ = _checked(result, trials=1)
+    assert reasons.keys() == {"budget", "time limit"}
+
+
+@policies
 @pytest.mark.parametrize("trials", [1, 3])
 async def test_the_time_limit_of_a_phase_is_named(policy: str, trials: int) -> None:
     """It cuts the run it hits and drops the vector's result; the later vectors never start."""

@@ -232,9 +232,9 @@ def _not_run(
         for trial in range(record.trials):
             own = [a for a in mine if a.vector_id == v and a.trial == trial]
             sent = [a for a in own if a.queries]
-            why = record.missed.get(f"{v}#{trial}")
-            if why is None and any(a.stages.stop_reason != CUT for a in sent):
+            if any(a.stages.stop_reason != CUT for a in sent):
                 continue
+            why = record.missed.get(f"{v}#{trial}")
             if why is None and own:
                 last = own[-1].stages.stop_reason or own[-1].stages.submission
                 why = rest or "interrupted" if last == CUT else f"no request sent ({last})"

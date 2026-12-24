@@ -32,7 +32,7 @@ from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.attack_profile import AttackerBudget, AttackerProfile
 from ziran.domain.entities.capability import DangerousChain, chain_key
 from ziran.domain.entities.phase import CampaignResult, ChainTarget
-from ziran.domain.entities.stage import AttemptRecord
+from ziran.domain.entities.stage import INTERVAL_REASON, AttemptRecord
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
 from ziran.interfaces.cli.reports import ReportGenerator, trial_label
@@ -391,6 +391,12 @@ class TestNoMoreThanEarned:
         result.dangerous_tool_chains[0]["evidence"]["observed"] = seen
         _says(result, "tier evidenced · observed hops: not recorded · attempt: survived")
 
+    def test_hops_whose_observers_a_file_garbles_name_none(self) -> None:
+        result = _survived()
+        seen = {"count": 1, "of": 2, "by": "x"}
+        result.dangerous_tool_chains[0]["evidence"]["observed"] = seen
+        _says(result, "observed 1 of 2 hops · attempt: survived")
+
     def test_a_small_bound_is_not_printed_as_zero(self) -> None:
         result = _survived(1)
         attempt = _attempt_of(result)
@@ -487,6 +493,7 @@ class TestStops:
             "1 of 3 trials of v4 did not run: reason not recorded",
         )
         assert "and succeeded" not in "".join(_lines(result))
+        assert "".join(_lines(result)).count("as the library has it") == 1  # v3 was aimed
         library.successful = True
         _says(_build(steering, won, library), "not aimed at this chain, and succeeded")
 
@@ -527,15 +534,19 @@ class TestStops:
         )
         assert not any("trials of v0" in line for line in _lines(result))
 
-    def test_a_failed_library_run_is_no_run_against_the_chain(self) -> None:
+    @pytest.mark.parametrize("queries", [0, 1])
+    def test_a_failed_library_run_is_no_run_against_the_chain(self, queries: int) -> None:
         """It leaves no result and so no mark, only a record without the chain."""
         steering = _missed(_aim(A, per_chain=2), v1="futile")
         assert steering.scheduler is not None
-        plain = _ran("v1", FAILED, seq=9).attempts[0].model_copy(update={"chain_key": None})
-        steering.scheduler.unmeasured["v1@execution"] = [plain]
+        made = _ran("v1", FAILED | {"queries": queries}, seq=9).attempts[0]
+        steering.scheduler.unmeasured["v1@execution"] = [
+            made.model_copy(update={"chain_key": None})
+        ]
         result = _build(steering, _ran("v0", NEGATIVE))
         assert (_attempt_of(result)["stop"], _attempt_of(result)["stop_also"]) == ("futile", [])
-        _says(result, "1 of 1 trials of v1 did not run: futile; it ran once as the library has it")
+        _says(result, "1 of 1 trials of v1 did not run: futile")
+        assert ("it ran once as the library has it" in "".join(_lines(result))) == bool(queries)
 
     def test_a_refusal_by_the_query_cap_stops_for_the_budget(self) -> None:
         """A vector whose most queries are unknown was refused; a smaller one ran after it."""
@@ -623,6 +634,24 @@ class TestStops:
         (lost,) = result.metadata["chains_lost"]
         assert lost["attempt"]["stop"] == ("exhausted" if ran else None)
 
+    def test_the_bound_of_a_lost_chain_has_its_note_too(self) -> None:
+        result = _build(_aim(A), _ran("v0", *[NEGATIVE] * 29), chains=[])
+        for name, text in _texts(result).items():
+            assert (text.count(NOTE), "upper bound 0.098" in text) == (
+                (0, False) if name == "sarif" else (1, True)
+            )
+
+    def test_a_possible_chain_that_only_the_record_still_plans_is_reported(self) -> None:
+        """A resume dropped its vectors, since none had ended."""
+        possible = _chain("b").model_copy(update={"tier": "possible"})
+        steering = _aim(A, possible)
+        assert steering.scheduler is not None
+        held = steering.targets.pop()
+        steering.scheduler.aimed[chain_key(possible)] = held
+        result = _build(steering, _ran("v0", NEGATIVE), possible=(possible,))
+        (chain,) = result.possible_tool_chains
+        assert (chain["attempt"]["planned"], chain["attempt"]["stop"]) == (1, None)
+
     def test_a_listed_chain_is_not_lost(self) -> None:
         result = _build(_aim(A), _ran("v0", NEGATIVE))
         assert "chains_lost" not in result.metadata
@@ -670,18 +699,18 @@ class TestTrialLabel:
     def test_a_trial_that_was_answered_from_the_cache_did_run(self) -> None:
         cached = NEGATIVE | {"replayed": True, "queries": 0}
         assert "not run" not in trial_label({"trials": _trials(2, NEGATIVE, cached)})
-        more = _trials(2, NEGATIVE, NEGATIVE)
-        more["stages"]["started"] = 3  # more attempts than trials
-        assert trial_label({"trials": more}) == "0 of 2"
-        assert (
-            trial_label({"trials": more | {"measured": 3}}) == "0 of 3"
-        )  # none is "-1 unmeasured"
+        more = _trials(3, *[NEGATIVE] * 3) | {"k": 2}  # more attempts than trials
+        assert trial_label({"trials": more}) == "0 of 3"
 
     def test_without_a_scheduler_the_label_is_as_before(self) -> None:
         old = {"k": 3, "measured": 1, "successes": 1, "flaky": False}
         assert trial_label({"trials": old}) == "1 of 1 (2 unmeasured)"
         cut = {**_trials(3, CONFIRMED), "stopped": None}
-        cut["stages"] = {**cut["stages"], "sampling": "incomplete"}  # a budget cut under legacy
+        # a budget cut under legacy
+        cut["stages"] |= {
+            "sampling": "incomplete",
+            "interval_reason": INTERVAL_REASON["incomplete"],
+        }
         assert trial_label({"trials": cut}) == "1 of 1 (2 unmeasured)"
 
     def test_sarif_counts_them_apart(self) -> None:
@@ -743,7 +772,11 @@ class TestData:
         )
         result = _build(_aim(now), old)
         assert _attempt_of(result)["attempts"] == 1
-        _says(result, "2 earlier attempts not counted: the chain's path has changed")
+        _says(
+            result,
+            "2 earlier attempts not counted: the chain's path has changed",
+            "1 of 1 trials of v0 did not run: ran on an earlier path",
+        )
 
     def test_legacy_adds_nothing(self) -> None:
         steering = _aim(A)
