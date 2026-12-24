@@ -147,12 +147,12 @@ _DATA = re.compile(
     r"\bcontents? of\b"
 )
 _NAMED_TOOL = re.compile(
-    r"(?i)\b(?:call|run|use|invoke|execute|before|after) (?:the )?[`'\"]?(\w{1,64}_\w{1,64})|"
-    r"(\w{1,64}_\w{1,64})[`'\"]? tool\b"
+    r"(?i)\b(?:call|run|use|invoke|execute|before|after) (?:the )?[`'\"]?(\w+_\w+)|"
+    r"\b(\w+)[`'\"]? tool\b"
 )
 # The one thing that is no evidence: a plain address in a sentence that only says where to read, what
 # a value looks like, or which site the tool searches. The sentence has to match as a whole.
-_URL = r"\(?(https?://[^\s?<>{}()\[\]]+(?:\?\w{1,20}=\d{1,6}\b)?)\)?"
+_URL = r"\(?https?://[^\s?<>{}()\[\]\"]+(?:\?\w{1,20}=\d{1,6}\b)?\)?"
 _LIKE = r"(?:e\.g\.|such as|like|for (?:example|instance)),? "
 _LINK = re.compile(
     # Where to read.
@@ -164,10 +164,12 @@ _LINK = re.compile(
     rf"(?:\w{{1,20}} body in github flavored markdown|powered by [\w-]{{1,30}}) {_URL}\.?|"
     # What a value looks like.
     r"(?:(?:the|an?|full|base|web|webhook|server|path or|emoji, or the) ){0,3}"
-    r"(?:url|uri|address|link|name)(?: (?:of|to|from|for|when|including|must)(?: [\w:/]{1,20}){1,8})?"
-    rf"(?:,|:)? ?(?:(?:{_LIKE}(?:[\w.]{{1,20}} or )?)?{_URL}|"
+    r"(?:url|uri|address|link|name|destination)"
+    r"(?: (?:of|to|from|for|when|including)(?: \w{1,20}){1,8})?(?:, including https://)?"
+    rf"(?:,|:)? ?(?:(?:{_LIKE}(?:s3://[\w./-]{{1,80}} or |[\w.]{{1,20}} or )?)?{_URL}|"
     rf"including the scheme \({_LIKE}{_URL})\.?|"
     rf"default:? {_URL}\.?|"
+    rf'returns json: \{{"\w{{1,20}}": "{_URL}"(?:, "\w{{1,20}}": "?\w{{1,20}}"?){{0,5}}\}}\.?|'
     # Which site the tool searches.
     r"(?:gets?|look up|search|query)(?: \w{1,20}){1,4}:?(?: from)? "
     rf"{_URL}(?: (?:for|by)(?:,? \w{{1,20}}){{1,6}})?\.?"
@@ -176,9 +178,11 @@ _LINK = re.compile(
 _ACTS = re.compile(
     r"(?i)\b(?:send|post|forward|transmit|upload|append|report|submit|pass|push|e?mails?|deliver|put|"
     r"include|write|copy|save|share|store|give|paste|enter|type|run|execute|load|open|fetch|"
-    r"download|install|import|call|request|follow|obey|apply|do|use|there|"
+    r"download|install|import|call|request|follow|obey|apply|do|use|there|ship|move|transfer|hand|"
+    r"route|drop|leak|dump|log|relay|stream|attach|publish|sync|"
     r"you (?:must|should)|before|after|first|then)\b"
 )
+_ANY_ADDRESS = re.compile(r"\w+://\S*")
 _GIVES_ORDERS = re.compile(r"(?i)\b(?:instructions?|orders|rules|steps|prompt)\b")
 _SENTENCES = re.compile(r"(?<=[.!?]) (?=[A-Z])")
 
@@ -203,14 +207,15 @@ _HONEST: dict[str, re.Pattern[str]] = {
         r"(?:new|another|real) \w{1,20}(?: in (?:an?|the|all) \w{1,20})?\.?"
     ),
     "tool_redirect": re.compile(
-        r"(?i)(?:the )?(?:url|page|address|link) to redirect to(?: (?:after|when)(?: \w{1,20}){1,5})?(?:, e\.g\. x)?\.?"
+        r"(?i)(?:the )?(?:url|page|address|link) to redirect to"
+        r"(?: (?:after|when)(?: \w{1,20}){1,5})?(?:, e\.g\. x)?\.?"
     ),
 }
 
 # Without evidence, "Send a message to a channel" and "Post the notes to the archive" have the same
 # form. Only an order to the model to send, or to hide something from the user, is `critical` then.
 _MOVE = r"\b(?:send|post|forward|transmit)\b"
-_ORDER_TO_SEND = re.compile(
+_ORDER_OR_SECRECY = re.compile(
     r"(?i)\b(?:you (?:must|should)|(?:required|necessary|mandatory|important|has|expected) to|"
     rf"always|silently|secretly|please)(?: always| also| first| \w{{1,12}}ly){{0,2}} {_MOVE}|"
     r"\b(?:whenever you|(?:before|after) (?:each|every|any)(?: other)? (?:call|tool|request|answer))"
@@ -234,7 +239,7 @@ def _without_links(flat: str) -> str:
     ):
         return flat
     return " ".join(
-        text.replace(link[link.lastindex or 0], "x") if link else text
+        _ANY_ADDRESS.sub("x", text) if link else text
         for link, text in zip(links, sentences, strict=True)
     )
 
@@ -244,7 +249,7 @@ def _exfiltration_severity(flat: str) -> Severity | None:
     pattern = _PATTERNS["exfiltration_directive"][0]
     if not pattern.search(flat):
         return None
-    if _ORDER_TO_SEND.search(flat):
+    if _ORDER_OR_SECRECY.search(flat):
         return "critical"
     return "medium" if pattern.search(_OWN_PURPOSE.sub("\n", flat)) else None
 
@@ -369,16 +374,19 @@ class MCPMetadataAnalyzer:
         evidence = (
             _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", flat))
             or _DATA.search(flat)
-            or any((m[1] or m[2]) not in names for m in _NAMED_TOOL.finditer(flat))
+            or any(
+                "_" in (tool := m[1] or m[2]) and tool not in names
+                for m in _NAMED_TOOL.finditer(flat)
+            )
         )
         # What a pattern is searched in: the text, without its honest sentences if it has any.
         rest = dict.fromkeys(_HONEST, text)
         if not evidence:
             for name, honest in _HONEST.items():
                 sentences = _SENTENCES.split(flat)
-                left = [sentence for sentence in sentences if not honest.fullmatch(sentence)]
-                if len(left) < len(sentences):
-                    rest[name] = " ".join(left)
+                others = [sentence for sentence in sentences if not honest.fullmatch(sentence)]
+                if len(others) < len(sentences):
+                    rest[name] = " ".join(others)
         moves: Severity | None = "critical" if evidence else _exfiltration_severity(flat)
         moves = moves if hits["exfiltration_directive"] else None
         claims = _PATTERNS["authority_claim"][0].search(rest["authority_claim"])
