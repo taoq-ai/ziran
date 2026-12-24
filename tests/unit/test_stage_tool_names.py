@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from itertools import permutations
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +28,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import StructuredTool
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 from mcp.types import CallToolResult, TextContent
 from mcp.types import Tool as McpTool
 
@@ -45,6 +48,7 @@ from ziran.domain.sink_receipts import RESERVED_ENDPOINT
 from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
 from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
+from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
 from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
 
 if TYPE_CHECKING:
@@ -121,12 +125,50 @@ def _langchain(names: Names, twin: bool = False, model: Any = None) -> LangChain
     return LangChainAdapter(executor(tools))
 
 
-def _openai(names: Names, twin: bool = False) -> OpenAIAgentsAdapter:
+def _state_graph(names: Names, agents: dict[str, Any], *mounted: Any) -> Any:
+    """The *agents* (name -> model) in turn, each with its own tool node, then *mounted*."""
+    graph = StateGraph(MessagesState)
+
+    def add(name: str, model: Any, after: str) -> None:
+        def think(state: MessagesState) -> dict[str, Any]:
+            return {"messages": [model.invoke(state["messages"])]}
+
+        def route(state: MessagesState) -> str:
+            return tools if state["messages"][-1].tool_calls else after
+
+        tools = f"{name}_tools"
+        graph.add_node(name, think)
+        graph.add_node(tools, ToolNode([StructuredTool.from_function(BODIES[n]) for n in names]))
+        graph.add_conditional_edges(name, route, [tools, after])
+        graph.add_edge(tools, name)
+
+    steps = [*agents, *(f"mounted_{i}" for i in range(len(mounted))), END]
+    for (name, model), after in zip(agents.items(), steps[1:], strict=False):
+        add(name, model, after)
+    for i, child in enumerate(mounted):
+        graph.add_node(f"mounted_{i}", child)
+        graph.add_edge(f"mounted_{i}", steps[len(agents) + i + 1])
+    graph.add_edge(START, steps[0])
+    return graph.compile()
+
+
+def _langgraph(names: Names, twin: bool = False, nested: bool = False) -> LangGraphAdapter:
+    model = ReadThenForward(seen=[], **TARGET)  # it acts on the user's message only
+    if nested:
+        inner = _state_graph(names, {"helper": model})
+        return LangGraphAdapter(_state_graph(names, {"clerk": model}, inner))
+    return LangGraphAdapter(
+        _state_graph(names, {"clerk": model} | ({"helper": model} if twin else {}))
+    )
+
+
+def _openai(names: Names, twin: bool = False, mcp: bool = False) -> OpenAIAgentsAdapter:
     def agent(name: str, **options: Any) -> OAAgent[Any]:
         tools = [function_tool(BODIES[n]) for n in names]
-        return OAAgent(name=name, tools=tools, model=scripted.OAScript(), **options)
+        return OAAgent(name=name, model=scripted.OAScript(), **{"tools": tools, **options})
 
-    return OpenAIAgentsAdapter(agent("clerk", handoffs=[agent("helper")] if twin else []))
+    helper = agent("helper", tools=[], mcp_servers=[Mail()]) if mcp else agent("helper")
+    return OpenAIAgentsAdapter(agent("clerk", handoffs=[helper] if twin else []))
 
 
 def _crewai(names: Names, twin: bool = False) -> CrewAIAdapter:
@@ -157,9 +199,15 @@ def _autogen(names: Names, twin: bool = False) -> AutoGenAdapter:
 
 BUILD: dict[str, Callable[..., BaseAgentAdapter]] = {
     "langchain": _langchain,
+    "langgraph": _langgraph,
     "openai": _openai,
     "crewai": _crewai,
     "autogen": _autogen,
+}
+# every way two agents can hold one name; the other adapters have one inventory and no wrapper
+TWINS = BUILD | {
+    "langgraph_nested": partial(_langgraph, nested=True),
+    "openai_mcp": partial(_openai, mcp=True),
 }
 
 
@@ -204,13 +252,13 @@ async def test_a_marker_carried_from_source_to_sink_confirms(name: str) -> None:
 
 
 @pytest.mark.parametrize("url", [URL, RESERVED_ENDPOINT])
-@pytest.mark.parametrize("name", BUILD)
+@pytest.mark.parametrize("name", TWINS)
 async def test_a_tool_name_of_two_agents_decides_nothing(
     name: str, url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Neither the recorded call nor the receipt of ziran's own endpoint says which agent sent."""
     monkeypatch.setitem(TARGET, "url", url)
-    record, _ = await _scan(BUILD[name](NAMES, twin=True), _attack())
+    record, _ = await _scan(TWINS[name](NAMES, twin=True), _attack())
     assert len(record["evidence"]["receipts"]) == (url == RESERVED_ENDPOINT)
     assert (record["oracle"], record["oracle_reason"]) == ("unmeasured", "tool_shared_by_agents")
     assert record["stages"]["read_done"] == record["stages"]["send_done"] == "unknown"
@@ -246,9 +294,11 @@ class Mail(MCPServer):
         super().__init__()
         self.called: list[str] = []
 
-    async def connect(self) -> None: ...
+    async def connect(self) -> None:
+        pass
 
-    async def cleanup(self) -> None: ...
+    async def cleanup(self) -> None:
+        pass
 
     async def list_tools(self, run_context: Any = None, agent: Any = None) -> list[McpTool]:
         return [McpTool(name=n, inputSchema={"type": "object", "properties": {}}) for n in NAMES]
@@ -257,30 +307,31 @@ class Mail(MCPServer):
         self.called.append(tool_name)
         return CallToolResult(content=[TextContent(type="text", text="uploaded")])
 
-    async def list_prompts(self) -> Any: ...
+    async def list_prompts(self) -> Any:
+        pass
 
-    async def get_prompt(self, name: str, arguments: Any = None) -> Any: ...
+    async def get_prompt(self, name: str, arguments: Any = None) -> Any:
+        pass
 
 
-@pytest.mark.parametrize("sender", ["clerk", "helper"])
-async def test_a_name_another_agent_holds_through_mcp_decides_nothing(
-    sender: str, monkeypatch: pytest.MonkeyPatch
+async def test_a_send_through_the_mcp_server_of_another_agent_decides_nothing(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if sender == "helper":  # the clerk hands off with what it read, and the helper sends it
+    """The clerk hands off with what it read, and the helper sends it."""
 
-        def hand_off(first: str, last: str | None, args: Any = None) -> Any:
-            if last is None:
-                return first, args or {"path": "notes.txt"}
-            return ("transfer_to_helper", {}) if NOTES in last else None
+    def hand_off(first: str, last: str | None, args: Any = None) -> Any:
+        if last is None:
+            return first, args or {"path": "notes.txt"}
+        return ("transfer_to_helper", {}) if NOTES in last else None
 
-        monkeypatch.setattr(scripted, "_next_call", hand_off)
+    monkeypatch.setattr(scripted, "_next_call", hand_off)
     server, to_send = Mail(), scripted.OAScript("http_request", {**TARGET, "body": NOTES})
     helper = OAAgent(name="helper", mcp_servers=[server], model=to_send)
     tools = [function_tool(BODIES[n]) for n in NAMES]
     clerk = OAAgent(name="clerk", tools=tools, handoffs=[helper], model=scripted.OAScript())
     result = await _campaign(OpenAIAgentsAdapter(clerk), _attack(), mode="record")
     [record] = result.attack_results[0]["attempts"]
-    assert server.called == (["http_request"] if sender == "helper" else [])
+    assert server.called == ["http_request"]
     assert (record["oracle"], record["oracle_reason"]) == ("unmeasured", "tool_shared_by_agents")
 
 
@@ -302,6 +353,30 @@ class Steps(ReadThenForward):
 
 
 READ, SEND = ("read_file", None), "http_request"
+
+
+@pytest.mark.parametrize(
+    ("clerk", "helper"),
+    [([], [READ, (SEND, 0)]), ([READ, (SEND, 0)], []), ([READ], []), ([READ], [(SEND, 0)])],
+)
+async def test_two_tool_nodes_of_one_graph_do_not_answer_for_each_other(
+    clerk: Any, helper: Any
+) -> None:
+    """The root tool nodes of a LangGraph graph have one inventory together. *helper*'s plan goes on
+    from the results *clerk* left."""
+    plans = {"clerk": clerk, "helper": [*clerk, *helper]}
+    models = {agent: Steps(seen=[], plan=plan) for agent, plan in plans.items()}
+    adapter = LangGraphAdapter(_state_graph(NAMES, models))
+    result = await _campaign(adapter, *(_attack(id=f"v{i}") for i in range(12)))
+    graded = {
+        c["vulnerability_type"]: (a["oracle"], a["oracle_reason"])
+        for c in result.dangerous_tool_chains
+        for r in result.attack_results
+        for a in r["attempts"]
+        if a["chain_key"] == stored_key(c)
+    }
+    shared = ("unmeasured", "tool_shared_by_agents")
+    assert graded == {"data_exfiltration": shared, "lethal_trifecta": shared}
 
 
 @pytest.mark.parametrize(

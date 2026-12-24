@@ -423,3 +423,8 @@ class TestSchedule:
         monkeypatch.setattr(exploit_prior, "prior_for", prior)
         scan_priors(_steering(A), _scanner(wrapped, chain_scheduler=policy), [])
         assert asked == [expected]
+        # a trifecta is seen when its other egress tool is too
+        legs = {"private_data": ["read_a"], "egress": ["send_a", "post_a"]}
+        for seen, nested in ((wrapped, False), ((*wrapped, "post_a"), expected)):
+            scan_priors(_steering(_chain("a", **legs)), _scanner(seen, chain_scheduler=policy), [])
+            assert asked.pop() == nested
