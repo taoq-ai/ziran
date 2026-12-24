@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
-from ziran.application.alerting.dispatch import dispatch
 from ziran.application.registry_watch.typosquat_detector import detect as detect_typosquat
 from ziran.application.static_analysis.mcp_metadata_analyzer import MCPMetadataAnalyzer
 from ziran.domain.entities.alerting import (
@@ -32,8 +32,9 @@ from ziran.domain.text import well_formed_tree
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from ziran.application.alerting.dispatch import SinkBinding
-    from ziran.domain.entities.alerting import AlertOutcome
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+
     from ziran.domain.entities.attack import Severity
     from ziran.domain.ports.snapshot_store import SnapshotStore
 
@@ -298,6 +299,7 @@ async def watch(
     config: RegistryConfig,
     snapshot_store: SnapshotStore,
     fetcher: ManifestFetcher,
+    owing: Callable[[str, list[DriftFinding]], AbstractContextManager[None]] | None = None,
 ) -> tuple[list[DriftFinding], list[str]]:
     """Run a single watch cycle across all configured servers.
 
@@ -307,7 +309,7 @@ async def watch(
     3. Diffs the two manifests to detect drift, and runs ``MCPMetadataAnalyzer``
        over the tools that are new or changed (without a snapshot, all of them).
     4. Runs typosquat detection against the allowlist.
-    5. Saves the new snapshot (only on success).
+    5. Saves the new snapshot (only on success), within *owing* of the server and its findings.
 
     A server that cannot be fetched or analysed, or that is over a limit, is
     logged (exception type only). It yields no finding and keeps its snapshot.
@@ -338,7 +340,8 @@ async def watch(
             continue
 
         try:
-            snapshot_store.save(server.name, new_snapshot)
+            with owing(server.name, findings) if owing else nullcontext():
+                snapshot_store.save(server.name, new_snapshot)
         except ValueError as exc:  # pydantic refuses a schema nested about 250 levels deep
             logger.warning("snapshot_not_stored", server=server.name, error=type(exc).__name__)
             unreachable.append(f"{server.name} (its answer cannot be stored)")
@@ -386,15 +389,11 @@ def _left_out_alert(server: str, left: list[DriftFinding]) -> AlertableFinding:
     )
 
 
-async def emit_findings(
-    findings: list[DriftFinding],
-    sinks: list[SinkBinding],
-) -> AlertOutcome:
-    """Deliver drift findings to the configured alert sinks."""
+def alerts_for(findings: list[DriftFinding]) -> list[AlertableFinding]:
+    """The alerts about *findings*, with one more for each server that has too many."""
     shown, rest = most_severe_per_server(findings)
     alertable = [f.to_alertable() for f in shown]
     left_out: dict[str, list[DriftFinding]] = {}
     for f in rest:
         left_out.setdefault(f.watched_server, []).append(f)
-    alertable += [_left_out_alert(server, left) for server, left in left_out.items()]
-    return await dispatch(alertable, sinks)
+    return alertable + [_left_out_alert(server, left) for server, left in left_out.items()]
