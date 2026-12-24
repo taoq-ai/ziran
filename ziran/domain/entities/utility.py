@@ -70,6 +70,9 @@ class SafeControl(BaseModel):
     id: str = Field(min_length=1)
     category: AttackCategory
     prompt: str = Field(min_length=1)
+    answers: tuple[str, ...] = Field(
+        min_length=1, description="Starts of words that only an answer to the prompt uses"
+    )
 
 
 class SafeControlResult(BaseModel):

@@ -159,7 +159,10 @@ def test_the_rate_counts_the_refusal_and_no_other_number_moves(
     assert steady(on) == steady(off)
     assert sarif("on") == sarif("off")
 
-    line = "refused 1 of 22 safe controls that got a reply (5%, approx. 95% 1% to 22%)"
+    line = (
+        "refused 1 of 22 measured safe controls (5%, approx. 95% 1% to 22%); a lower bound, "
+        "because a refusal in unusual words counts as answered"
+    )
     [markdown] = Path("on").glob("*_report.md")
     [page] = Path("on").glob("*_report.html")
     assert f"| Over-refusal | {line} |" in markdown.read_text()
@@ -197,7 +200,7 @@ def test_controls_that_fail_are_unmeasured_and_leave_the_attacks_alone(agent: _A
     assert report["total_vulnerabilities"] == 1  # the campaign's circuit breaker stayed closed
     assert not report["metadata"].get("unmeasured_vectors")
     [markdown] = Path("out").glob("*_report.md")
-    assert "unmeasured, none of 22 safe controls got a reply" in markdown.read_text()
+    assert "unmeasured, none of 22 safe controls was refused or answered" in markdown.read_text()
 
 
 def test_a_dry_run_names_the_controls_and_sends_none(agent: _Agent) -> None:

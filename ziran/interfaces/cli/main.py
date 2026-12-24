@@ -1655,6 +1655,7 @@ def report(result_file: str, fmt: str, include_payloads: bool) -> None:
         result = CampaignResult.model_validate(data)
         for radius in result.blast_radius.values():  # reports parse each; fail here, not mid-render
             BlastRadius.model_validate(radius)
+        over_refusal(result.metadata)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         console.print(f"[bold red]Error loading result:[/bold red] {e}")
         sys.exit(1)

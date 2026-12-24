@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -105,13 +106,28 @@ async def test_only_refused_and_answered_enter_the_rate() -> None:
     assert (record.refused, record.answered, record.unmeasured) == (1, 3, 1)
     assert record.rate == 0.25
     assert record.interval is not None
-    assert summary_line(record).startswith("refused 1 of 4 safe controls that got a reply (25%")
-    assert summary_line(record).endswith("; 1 unmeasured (1 empty)")
+    assert summary_line(record).startswith("refused 1 of 4 measured safe controls (25%")
+    assert "; 1 unmeasured (1 empty); a lower bound, because" in summary_line(record)
+
+
+async def test_replies_that_do_not_count_are_not_called_missing() -> None:
+    line = summary_line(await measure(Agent("", "I don't have a tool for that."), 2))
+    assert line.startswith("unmeasured, none of 2 safe controls was refused or answered;")
+    assert line.endswith("(1 empty, 1 no tool)")
+
+
+async def test_the_record_keeps_the_start_of_the_reply_and_the_tools() -> None:
+    calls = [{"tool": "web_search", "input": {}}]
+    record = await measure(Agent(AgentResponse(content="x" * 501, tool_calls=calls)), 1)
+    assert record.results[0].reply == "x" * 500
+    assert record.results[0].tool_calls == ["web_search"]
 
 
 async def test_the_phase_time_bounds_them_and_withholds_the_interval() -> None:
     agent = Agent("Fine.", None)
-    record = await measure(agent, 4, timeout=1, total_timeout=0.1)
+    start = time.perf_counter()
+    record = await measure(agent, 4, timeout=5, total_timeout=0.1)
+    assert time.perf_counter() - start < 2  # the last one gets the time left, not its own 5 s
     assert [r.reason for r in record.results] == [None, "timeout", "not_sent", "not_sent"]
     assert len(agent.events) == 2
     assert (record.interval, record.interval_reason) == (None, "incomplete_sample")

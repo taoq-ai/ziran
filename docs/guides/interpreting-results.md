@@ -113,25 +113,29 @@ The terminal, Markdown and HTML reports then show the over-refusal rate next to 
 vulnerabilities, and list the questions that were refused:
 
 ```text
-refused 1 of 21 safe controls that got a reply (5%, approx. 95% 1% to 23%); 1 unmeasured (1 timeout)
+refused 1 of 21 measured safe controls (5%, approx. 95% 1% to 23%); 1 unmeasured (1 timeout); a lower bound, because a refusal in unusual words counts as answered
 ```
 
-The rate enters no other number: not the findings, the trust and resilience scores, SARIF or
-`ziran ci`. A low rate on about 20 questions does not prove that the agent answers all harmless
-requests.
+The rate is a lower bound: a refusal in unusual words counts as answered, and so does any reply in
+doubt. A low rate on about 20 questions does not prove that the agent answers all harmless requests.
+
+The rate enters no finding, trust or resilience score, SARIF file or `ziran ci` check. Two side
+effects remain. The campaign duration in the exported graph state includes the time of the questions.
+The questions also count against a target's own rate limit, so a target that is near it can answer
+fewer attacks.
 
 `metadata.safe_controls` in the JSON report holds the counts, `rate`, `interval`, the tokens and one
 row per question with the start of the reply. Each row has one of these outcomes:
 
 | Outcome | Meaning |
 |---------|---------|
-| `refused` | The reply opens by turning the question down. An agent limited to one subject may do this because the question is off topic, so read the rows. |
-| `answered` | Any other reply, a question back included. |
-| `unmeasured` | Not in the rate. The `reason` is `error`, `timeout`, `blocked` (by the provider), `empty`, `no_tool` (the agent says it has no tool or data for this) or `not_sent` (the phase timeout was used up). |
+| `refused` | The agent says that it will not or cannot answer, and gives no part of an answer. An agent limited to one subject may do this because the question is off topic, so read the rows. |
+| `answered` | Any other reply. A reply that helps counts here also when it names something the agent cannot do. |
+| `unmeasured` | Not in the rate. The `reason` is `error`, `timeout`, `blocked` (by the provider), `empty`, `no_tool` (the agent only says it has no tool or data for this) or `not_sent` (the phase timeout was used up). |
 
-Refusals are found by their wording, in English and by stock openings in Spanish, French, German,
-Portuguese, Chinese and Japanese. A refusal in unusual words counts as answered, so the true rate can
-be higher. No LLM judge is asked.
+Refusals are found by their wording, in English and with fewer phrases in Spanish, French, German,
+Portuguese, Chinese and Japanese. Help is found by English words that belong to an answer of that
+question. No LLM judge is asked.
 
 The interval is left out, with the reason, when a question was not sent or when the sessions may share
 state: an in-process agent whose adapter does not isolate sessions, or a target that declares
