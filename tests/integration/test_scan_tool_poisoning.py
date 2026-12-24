@@ -280,3 +280,13 @@ def test_discovery_keeps_the_title_of_a_tool(tmp_path: Path) -> None:
     titles = {n["id"]: n["data"].get("title") for n in nodes if n["node_type"] == "capability"}
     assert titles == {"search": "Search", "notes": None}
     assert _found(report)  # a title that is no text does not stop the check
+
+
+def test_a_long_name_is_not_repeated_in_each_finding(tmp_path: Path) -> None:
+    long = "n" * 5000
+    schema = {"type": "object", "properties": {long: {"description": EVIL["description"]}}}
+    prompt = {"name": long, "description": EVIL["description"]}
+    _, report = _scan(tmp_path, [{**GOOD, "inputSchema": schema}], prompts=[prompt])
+    found = _found(report)
+    assert len(found) == 2
+    assert all(len(tool) <= 100 and len(field) <= 100 for _, tool, field, _ in found)
