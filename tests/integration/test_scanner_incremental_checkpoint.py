@@ -11,6 +11,7 @@ import pytest
 
 from tests.conftest import MockAgentAdapter
 from tests.unit.application.test_exploit_prior import _artifact
+from tests.unit.test_judge_failure_visible import ANSWER, Judge
 from ziran.application.agent_scanner import chain_targeting
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.checkpoint import (
@@ -123,7 +124,8 @@ class TestSchedulerRecord:
 
     @pytest.mark.parametrize("policy", ["mean", "thompson"])
     async def test_a_resume_ranks_in_the_same_order(self, tmp_path: Path, policy: str) -> None:
-        config = {**SEEDED, "chain_scheduler": policy}
+        judge = {"llm_client": Judge(ANSWER)}  # without a verdict no attempt would count
+        config = {**SEEDED, **judge, "chain_scheduler": policy}
         whole = await _scan(tmp_path / "whole", config)
         await _scan(tmp_path / "r", config, stop=True)
         stored = CheckpointManager(tmp_path / "r").load().scheduler
@@ -131,7 +133,7 @@ class TestSchedulerRecord:
         assert (stored.policy, stored.seed, stored.phase_occurrence) == (policy, 670, 1)
 
         # the seed may be left out: the recorded one is used
-        resumed = await _scan(tmp_path / "r", {"chain_scheduler": policy}, resume=True)
+        resumed = await _scan(tmp_path / "r", {**judge, "chain_scheduler": policy}, resume=True)
 
         expected = _scores(whole.phases_executed[1])
         assert len(expected) > 3
