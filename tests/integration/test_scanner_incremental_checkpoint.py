@@ -302,6 +302,8 @@ class TestSchedulerRecord:
         charged = Counter({chain: len(held) for chain, held in reserved.items()})  # one each
         charged.update(a["chain_key"] for a in new)
         assert max(charged.values()) == 4
+        measures = [m for c in resumed.dangerous_tool_chains if (m := c.get("measure"))]
+        assert measures and {m["stages"]["sampling"] for m in measures} == {"adaptive"}
 
     async def test_a_checkpoint_from_before_the_stop_still_loads(self, tmp_path: Path) -> None:
         """Without a scheduler record as in 0.48.0, or with one that lacks the later fields."""

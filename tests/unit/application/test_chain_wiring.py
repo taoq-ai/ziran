@@ -18,6 +18,7 @@ from tests.unit.test_cicd_suppressions import _campaign, _ci, _write_result
 from tests.unit.test_judge_failure_visible import Judge
 from tests.unit.test_pair_executor import ToyGuardAgent
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.chain_admission import Admission
 from ziran.application.agent_scanner.chain_attempts import attempts_by_chain, outstanding
 from ziran.application.agent_scanner.chain_planner import attempts, rank_chains
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
@@ -668,10 +669,41 @@ class TestLocks:
         result = (await scan.run())["a0"]
         assert [a.queries for a in result.attempts] == [0, 0, 1, 1] and scan.held() == 0
 
+    async def test_a_checkpoint_that_cannot_be_written_ends_its_trial_only(self) -> None:
+        """Nothing was sent, but the reservation stays: a cap never gets looser by an error."""
+
+        class Full(list[str]):
+            def append(self, text: str) -> None:
+                super().append(text)
+                if len(self) == 1:
+                    raise OSError("no space left")
+
+        scan = _Scan(_Target(), A, trials=3, chain_queries=9)
+        scan.saved = Full()
+        result = (await scan.run())["a0"]
+        assert result.evidence["trials"]["outcomes"] == [None, False, False]
+        assert [a.trial for a in result.attempts] == [1, 2] and scan.held() == 1
+
     async def test_an_attempt_that_waits_alone_is_not_overtaken_for_ever(self) -> None:
-        scan = _Scan(_Target(), A, others=20, stop_below=0.1)
-        await scan.run(max_concurrent=3)
-        assert scan.target.sent.index("aimed a0") <= 3
+        """Attempts that share the adapter overlap without a gap, so it is never free by itself."""
+        scan = _Scan(_Target(), A)
+        gate, order = Admission(scan.steering, []), []
+
+        async def hold(name: str, *, alone: bool = False) -> None:
+            async with gate.adapter(alone=alone):
+                order.append(name)
+                for _ in range(4):
+                    await asyncio.sleep(0)
+
+        running = [asyncio.create_task(hold("shared"))]
+        await asyncio.sleep(0)
+        running.append(asyncio.create_task(hold("alone", alone=True)))
+        for _ in range(20):
+            await asyncio.sleep(0)
+            running.append(asyncio.create_task(hold("shared")))
+        async with asyncio.timeout(5):
+            await asyncio.gather(*running)
+        assert order.index("alone") == 1
 
 
 class TestResume:
@@ -694,6 +726,23 @@ class TestResume:
         assert first.attempt_id == "execution/0/a0#0"
         assert result.attempts[0].attempt_id == "execution/1/a0#0"
         assert result.attempts[0].seq > first.seq
+
+    async def test_a_resume_charges_a_failed_attempt_once(self) -> None:
+        """What it sent, and not its reservation of two queries as well."""
+        scan = _Scan(_Target(then="down"), A, chain_queries=9)
+        scan.steering.vectors["a0"].prompts.append(AttackPrompt(template="again"))
+        await scan.run()
+        stored = SchedulerRecord.model_validate_json(self.last(scan))
+        assert list(stored.reservations[chain_key(A)].values()) == [2]
+        scanner: Any = SimpleNamespace(
+            _attack_results=[],
+            config={"chain_scheduler": "mean", "chain_queries": 9},
+            adapter=SimpleNamespace(intercepted_tools=frozenset()),
+            graph=AttackKnowledgeGraph(),
+        )
+        record = schedule(scan.steering, scanner, stored)
+        assert record is not None and record.reservations == {}
+        assert [a.queries for a in record.unmeasured["a0@execution"]] == [1]
 
     @staticmethod
     def last(scan: _Scan) -> str:
