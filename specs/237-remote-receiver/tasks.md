@@ -11,6 +11,9 @@
 - [x] Make a finding of an arrival with the reference, whatever the reply was, and say what it shows wherever it is named.
 - [x] Search every arrival before the cap, and never say "nothing arrived" when the reading stopped.
 - [x] Keep the strongest arrival in a combined row.
+- [x] Give rule P1 the prompt as it reads without a receiver, plain, encoded and for a trace export.
+- [x] Say "nothing arrived" only after a whole last answer.
+- [x] Keep a chain with a finding by arrival out of the futile stop.
 - [x] Compare the requests and result files with develop, without a receiver and with one of today's shape.
 - [x] Update the extensions guide, the contract of spec 205, the API page, the goal page and the changelog.
 - [x] Reverse each guard once and see a test fail.

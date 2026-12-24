@@ -84,8 +84,9 @@ A receiver that took no call while ziran lists no wrapped tool of the target add
   only failures. `unused`: neither. A resumed scan adds up both runs.
 - `attack_results[].evidence.generated_by`: `"<name> <version>"`.
 - `attack_results[].receiver_log[].receiver`: `"<name> <version>"`.
-- `attack_results[].receiver_log[].attempt` and `.reference_present`, and `remote_receiver`, `reference`
-  and `found_by` under `attack_results[].evidence`: spec 237.
+- `attack_results[].receiver_log[].attempt` and `.reference_present`, and `remote_receiver`,
+  `reference_present`, `attempt_token`, `prompt_as_written` and `found_by` under
+  `attack_results[].evidence`: spec 237.
 - `attack_results[].attacker_budgets[].profile`: `profile_id` is `extension:<name>`, with `version`.
 
 A key is absent when no extension supplied the thing it describes.

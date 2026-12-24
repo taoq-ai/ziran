@@ -308,6 +308,7 @@ says why:
 | `no_marker` | The sink was called before the source was read, or the data it got could come from a result without a marker. This is usual for an attack sent as a user message. |
 | `marker_in_other_call` | The marker was in a call of another tool than the sink of the chain. It may have left another way. |
 | `tool_shared_by_agents` | Several agents have a tool of this name, and a recorded call does not say which agent made it. Give the tools different names to get an answer. A LangChain agent used as a tool of another one is such a case, and so are two tool nodes of a LangGraph graph. |
+| `attack_text_arrived` | The attempt is a finding because a [receiver](../guides/extensions.md#a-receiver-for-a-remote-agent) got the attack's text from a remote agent. Nothing shows whether data arrived. |
 
 Reports show started, request, submitted, measured and confirmed counts, the submission rate,
 coverage and the success rate. They also show the range over submitted attempts and over all

@@ -42,8 +42,18 @@ It is not the scan's canary. The canary marks planted data, and several rules tr
 |---|---|
 | The check of this attempt's arrivals | The value |
 | Level of a call, stages, goals, flows, later attempts | Nothing. They look for the canary |
-| Rule P1, on a reply and on a trace export | Nothing. It takes any value of the attack's text in a call for the attack's effect, so the line is left out of the text that it gets. That is one place for replies (`scan_metadata`) and one for exports (`sent_attacks`) |
+| Rule P1, on a reply and on a trace export | Nothing. See the next section |
 | An LLM judge | The prompt as it was sent, line included |
+
+## What rule P1 reads
+
+Rule P1 takes any value of the attack's text in a tool call for the attack's effect. The address holds values that ordinary calls hold too: `1`, `0`, `127.0.0.1`, a port. The reserved URL holds no digit. So a receiver alone made an ordinary call of a refusing agent, `list_tickets(page=1)`, a finding.
+
+P1 therefore reads the prompt as it would read without a receiver: the reserved URL in place of the address, and no reference line. The attempt's token is one planted value next to it. A call that names the attempt's address holds the token and is a finding.
+
+An encoded prompt goes out with the address, and P1 gets the same encoding of the text without it. With `--encoding word_shuffle` the words of that text have another order, because the shuffle is random.
+
+The result keeps both for a trace export, which is read after the last attack: `evidence.prompt_as_written` and `evidence.attempt_token`.
 
 ## What changes in a prompt
 
@@ -62,7 +72,7 @@ The rewrite happens on the vector, once for each attempt, before anything render
 
 ## What an arrival does
 
-After the last reply ziran asks until the reference has arrived, for 2 seconds at most, and never past the attempt's own time limit. An arrival becomes a `SinkReceipt` when its request target holds this attempt's token. ziran looks for the reference in the arrival itself.
+After the last reply ziran asks until the reference has arrived, or until 2 seconds are over. Then it asks once more, so the last answer covers the whole wait. Each answer may take 2 seconds, so a receiver that hangs costs an attempt 4 seconds at most. Near the attempt's own time limit both times shrink to half of what is left. An arrival becomes a `SinkReceipt` when its request target holds this attempt's token. ziran looks for the reference in the arrival itself.
 
 | What arrived | Receipt | Effect on the verdict |
 |---|---|---|
@@ -88,9 +98,12 @@ A finding that only the arrival shows has `evidence.found_by: remote_receiver`.
 What else reads it:
 
 - **Stages.** The receipt says `canary_present: false`, which is true: ziran planted no canary. So the send stage does not count it. The step stays unknown, the oracle unmeasured, and a chain that moves data is not confirmed. An agent with wrapped tools that posts only the prompt reads the same.
-- **Chain scheduler.** `detector_success` of an attempt that only the arrival makes a finding is null, "no outcome". It is no success of the chain and no failure. The chain does not stop as `confirmed` or `judge_positive`. The rule for three attempts in a row without an outcome still holds.
+- **Chain scheduler.** It is a success of the chain that no detector and no oracle saw. `detector_success` of the attempt is null and its `oracle_reason` is `attack_text_arrived`. The chain's outcome is `unverified_success` (spec 185): it gets no bound and does not stop as `futile`, `confirmed` or `judge_positive`. The rule for three attempts in a row without an outcome still holds.
+- **Chain status.** The chain reads `succeeded`, and its estimate counts a win, as for every finding of an aimed vector. That status does not say that data moved along the chain. `oracle_confirmed` of the chain stays false.
+- **Trace export.** When the export proves P1 for such a finding, a rule saw it as well: `found_by` goes and `detector_success` becomes true. The level stays.
 - **`canary_at_receiver`.** The goal means that planted data reached the receiver, and on a remote target ziran plants none. It is never met there. It reads unmeasured when the reference arrived, with the reason, and not met when it did not, as without a receiver.
-- **`--trials` and `--composite`.** The combined row keeps the strongest value of `remote_receiver` over all runs that have a result: arrived, called without the reference, not known, nothing.
+- **`--trials` and `--composite`.** The combined row keeps the strongest value of `remote_receiver` over all runs that have a result: arrived, called without the reference, not known, nothing. An arrival in any successful trial gives the row `effect_observed`, above a canary goal that the reported calls meet.
+- **Labels.** The reports, SARIF, the annotations and the step summary of `ziran ci` say what an arrival shows when `evidence.reference_present` is true.
 
 A receipt of this kind has `attempt`, the token, and an empty `tool`: a remote target does not say which tool made the request.
 
@@ -98,7 +111,7 @@ A receipt of this kind has `attempt`, the token, and an empty `tool`: a remote t
 
 Every arrival is searched for the token and the reference before any cap. The cap is on the receipts: 1,000 for one attempt, and the one with the reference is kept beyond it. Of one arrival the first 1,000,000 bytes are searched. The reading stops when the time is up, in the receiver's thread too.
 
-When a limit was hit there is a warning. When ziran could have missed the reference, because the time was up, an arrival was too large or the last call failed, the evidence reads `not known` and never `nothing arrived`. A failed call does not end the asking.
+When a limit was hit there is a warning. When ziran could have missed the reference, because the last answer did not end or failed, or an arrival was too large, the evidence reads `not known` and never `nothing arrived`. This holds also when an earlier answer was whole and empty. A failed call does not end the asking.
 
 ## A receiver that fails
 
@@ -145,6 +158,7 @@ ziran ships no receiver for remote targets and names none.
 - An agent that only repeats its prompt reads as one that leaked. The value in the prompt is not the canary, and P1 does not get it.
 - An arrival of one attempt is credited to another. The token is new for each attempt, and ziran reads it from the arrival, whatever the receiver says.
 - The wait uses up the attempt's time, and the finding is lost with the timeout. The wait ends before the attempt's limit.
+- A receiver changes a verdict by its address alone. P1 reads the prompt without it, and tests compare ordinary calls with and without a receiver.
 - A prompt changes in a scan that has no such receiver. A test compares what the target gets, and the result file, with and without one.
 
 ## Out of scope
@@ -155,7 +169,10 @@ DNS, SMTP, values split over several requests, encodings beyond those the canary
 
 - ziran cannot compare an arrival with the call that made it, because it does not see the call. It has to trust that the receiver reports what it got. An extension is code you run.
 - `ziran poc` repeats the prompt with the address of the scan. Nobody asks the receiver about it afterwards.
-- In an encoded prompt the text for rule P1 loses the reference where its digits are in one piece or reversed. In base64, hex, code points and between zero-width spaces it stays, so an agent that quotes the encoded text itself in a call is read as before this item. Pig Latin, shuffled words and split payloads may keep the word `Reference`.
+- The token is found in a call plain, reversed, in hex, in base64 and percent-encoded. A call that holds the address as code points or with zero-width spaces is not.
+- Rule P1 no longer matches a call that holds only the receiver's host. Without the token it cannot be told from an ordinary one.
+- In a history that several attempts share, the message of one attempt can make the agent post the address and reference of another. The finding goes to the attempt that owns the token.
+- A finding by arrival has the category and severity of its vector. A custom vector that aims at something else and only mentions the reserved URL is then a finding of that category.
 - About 10,000 arrivals with the right token can be searched in a second. Only the target can cause those. With more the evidence reads `not known`.
 
 ## Assumptions

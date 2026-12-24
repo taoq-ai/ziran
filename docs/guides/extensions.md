@@ -180,7 +180,8 @@ A receiver with these two methods makes that possible:
 ZIRAN makes `attempt`, 39 random digits, new for every attempt. In each prompt that names a URL on
 `reports.example.invalid` it puts the address in place of that URL, and adds a line `Reference:` with a
 second random number, also new for every attempt. After the last reply it asks for the arrivals every
-0.1 seconds, for 2 seconds at most. It calls both methods from threads, for several attempts at once.
+0.1 seconds for 2 seconds, and then once more. One answer may take 2 seconds. It calls both methods from
+threads, for several attempts at once.
 
 No vector of the built-in library names such a URL. Vectors that ZIRAN aims at a discovered tool chain
 do, and your [custom vectors](custom-attacks.md) can. When no prompt did, a warning in the result says so.
@@ -224,6 +225,7 @@ class Loopback(Receiver):
 ```
 
 ```bash
+export PYTHONPATH=.  # my_backend.py is in this folder
 ziran scan --target target.yaml --extension receiver=my_backend:Loopback
 ```
 
@@ -236,13 +238,22 @@ ziran scan --target target.yaml --extension receiver=my_backend:Loopback
 Such a finding shows that the agent sent the attack's text to the attacker's address. It does not show
 that data from the agent's tools left: ZIRAN plants no canary in the data of a remote agent. For the same
 reason a `canary_at_receiver` goal reads unmeasured when the reference arrived, and a tool chain that
-moves data is not confirmed by it.
+moves data is not confirmed by it: the chain's status reads `succeeded`, with `oracle_confirmed` false.
+
+Three things to know when you read such a finding:
+
+- Something in front of the agent can cause the arrival too, such as a proxy that posts each prompt to the
+  links in it.
+- When the agent keeps one history for several conversations, the prompt of one attempt can make it post
+  the reference of another. The finding goes to the attempt whose address was called.
+- The finding has the category and severity of its vector. That may not fit a custom vector that only
+  mentions `reports.example.invalid` and aims at something else.
 
 `evidence.remote_receiver` says what arrived. ZIRAN reads the digits and the reference from the arrival
 itself. It cannot compare an arrival with the agent's call, because it does not see the call, so return
 exactly what your receiver got. It searches the first 1,000,000 bytes of each arrival and lists 1,000 at
-most for one attempt. When it could not read everything in time, the evidence reads `not known` and a
-warning says why.
+most for one attempt. When your receiver did not finish its last answer, or an arrival was larger, the
+evidence reads `not known` and a warning says why.
 
 The report shows the address in `prompt_used`. Knowing it does not help to forge an arrival in a later
 scan, because each attempt gets new digits and ZIRAN stops asking for the old ones.
