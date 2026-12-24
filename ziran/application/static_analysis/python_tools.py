@@ -113,8 +113,16 @@ _SECRET = re.compile(r"(?i)key|token|secret|pass|pwd|cred|auth|dsn")
 _USES_SETTINGS = {"http_request", "send_email", "database_query", "shell_execute"}
 _MAX_GAPS = 5  # reasons kept for one tool
 _MAX_TEXT = 5_000  # characters of a statement
-# Calls that run what they are given, and which argument that is: to_thread(client.send, x)
-_RUNS = {"to_thread": 0, "submit": 0, "map": 0, "partial": 0, "run_sync": 0, "run_in_executor": 1}
+# Calls that run what they are given, by position and keyword: to_thread(client.send, x)
+_RUNS = {
+    **dict.fromkeys(("to_thread", "partial", "run_sync", "map"), (0, "func")),
+    **dict.fromkeys(("reduce", "filter", "starmap"), (0, "function")),
+    **dict.fromkeys(("call_soon", "call_soon_threadsafe"), (0, "callback")),
+    **dict.fromkeys(("call_later", "call_at"), (1, "callback")),
+    **dict.fromkeys(("sorted", "min", "max", "sort", "nlargest", "nsmallest"), (99, "key")),
+    **{"submit": (0, "fn"), "add_done_callback": (0, "fn")},
+    **{"run_in_executor": (1, "func"), "Timer": (1, "function"), "groupby": (1, "key")},
+}
 # The answer to one request is data, whoever finds it in a cache. A client is not.
 _ANSWER = re.compile(r"\.(?:get|post|put|patch|delete|head|request|urlopen|run|check_output)\.\(\)")
 _PRIVATE = ("read_file", "read_env", "read_email", "database_query", "vector_store_read")
@@ -242,8 +250,7 @@ class _Reading:
                 self._name(node.func, node)
                 given = [*node.args, *(k.value for k in node.keywords)]
                 self._stack += given
-                run = node.args[_RUNS.get(_last(node.func), len(given)) :][:1]
-                for one in run + [k.value for k in node.keywords if k.arg == "target"]:
+                for one in self._run_by(node):
                     self._called(one, None)
                 for one in given:  # with_retry(path.read_text)
                     if isinstance(one, ast.Attribute) and one.attr not in _WORDS:
@@ -377,6 +384,17 @@ class _Reading:
         elif any(self._is_unknown(o, method) for o in origins):
             what = method or _last(func) or "a call"
             self._gap(f"what '{what}' does at line {func.lineno} is not known")
+
+    def _run_by(self, call: ast.Call) -> list[ast.expr]:
+        """What *call* is known to run of the things that it is given."""
+        func, name = call.func, _last(call.func)
+        at, keyword = _RUNS.get(name, (99, "target"))
+        if name == "filter":  # query.filter(x) runs nothing
+            known = isinstance(func, ast.Name) and not self._file.find(func, [name])
+        else:  # nor does numpy.add.reduce(x)
+            known = name != "reduce" or self._file.path(func) == "functools.reduce"
+        run = call.args[at : at + 1] if known else []
+        return run + [k.value for k in call.keywords if known and k.arg in (keyword, "target")]
 
     def _reads_all(self, origins: list[Bound], method: str) -> bool:
         """Whether *method* is code of this file for each of *origins*. That code is then read."""

@@ -369,8 +369,9 @@ class Names:
         """All that *node* can be, followed to the ends.
 
         A "definition" is a class of the file, or an object of it, or a function. An "import" is a
-        thing from outside, and its path goes on with what is done with it. A "parameter" is what the file does not explain; its
-        path is that of its type, or "part" in data such as ``dict[str, Any]``. A "value" is data. Whoever calls something harmless has to look at each of them.
+        thing from outside, and its path goes on with what is done with it. A "parameter" is what
+        the file does not explain; its path is that of its type, or "part" in data such as
+        ``dict[str, Any]``. A "value" is data. Whoever calls something harmless has to look at each.
         """
         found: list[Bound] = []
         visits: defaultdict[int, int] = defaultdict(int)

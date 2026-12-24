@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import time
 import tracemalloc
 from pathlib import Path
@@ -13,6 +15,7 @@ from click.testing import CliRunner
 
 from tests.unit import audit_agent_cases as cases
 from tests.unit.audit_agent_cases import TOOLS
+from tests.unit.audit_agent_values import VALUES
 from ziran.application.cicd.sarif import generate_audit_sarif
 from ziran.application.knowledge_graph import chain_analyzer
 from ziran.application.static_analysis import python_agent_audit
@@ -239,6 +242,71 @@ def test_no_way_to_reach_an_object_is_silent(tmp_path: Path, way: str) -> None:
     assert silent == []
 
 
+def _answers(tmp_path: Path, source: str) -> list[str]:
+    """ "row" for a combination, else the reasons of the agents that were not read."""
+    rows = _rows(tmp_path, TOOLS + source)
+    return ["row" if row.tier == "evidenced" else row.message for row in rows]
+
+
+@pytest.mark.parametrize("name", VALUES)
+def test_a_value_is_followed_to_its_ends_or_named(tmp_path: Path, name: str) -> None:
+    source, answer = VALUES[name]
+    found = _answers(tmp_path, source)
+    if answer == "clean":
+        assert found == []
+    elif answer == "row":
+        assert "row" in found
+    else:  # and no false row
+        assert found
+        assert all(answer in one for one in found if "'Desk'" in one or len(found) == 1)
+        assert "row" not in found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "sorted([x], key=client.go)",
+        "min([x], key=client.go)",
+        "max([x], key=client.go)",
+        "[x].sort(key=client.go)",
+        "heapq.nlargest(1, [x], key=client.go)",
+        "list(filter(client.go, [x]))",
+        "list(map(client.go, [x]))",
+        "list(itertools.starmap(client.go, [x]))",
+        "list(itertools.groupby([x], client.go))",
+        "functools.reduce(client.go, [x])",
+        "functools.partial(client.go, x)()",
+        "loop.call_soon(client.go, x)",
+        "loop.call_soon_threadsafe(client.go, x)",
+        "loop.call_later(1, client.go, x)",
+        "loop.call_at(1, client.go, x)",
+        "loop.run_in_executor(None, client.go, x)",
+        "asyncio.to_thread(client.go, x)",
+        "asyncio.current_task().add_done_callback(client.go)",
+        "threading.Timer(1, client.go, [x])",
+        "threading.Timer(1, function=client.go)",
+        "threading.Thread(target=client.go)",
+    ],
+)
+def test_what_a_call_is_known_to_run_is_no_data(tmp_path: Path, line: str) -> None:
+    source = (
+        "import asyncio, functools, heapq, itertools, threading\n"
+        "loop = asyncio.new_event_loop()\ndef build(client):\n    @tool\n    def push(x: str):\n"
+        f"        return {line}\n    return Agent(name='Desk', tools=[read_note, push])\n"
+    )
+    assert ["what 'go' does" in row for row in _answers(tmp_path, source)] == [True]
+    mailer = "class Mailer:\n    def go(self, x):\n        return requests.post(x)\n"
+    known = source.replace("(client):", "(client: Mailer):")
+    assert "row" in _answers(tmp_path, mailer + known)
+
+
+def test_the_text_of_a_decorator_fails_no_audit(tmp_path: Path) -> None:
+    text = "use the other one " * 15
+    source = f'@tool\n@warnings.deprecated("{text}")\ndef old(x: str):\n    return x\n'
+    source = f'import warnings\n{source}Agent(name="Desk", tools=[old, share])'
+    assert _answers(tmp_path, source) == []
+
+
 @pytest.mark.parametrize("source", cases.CLEAN + cases.SILENT)
 def test_no_row(tmp_path: Path, source: str) -> None:
     assert _rows(tmp_path, TOOLS + source) == []
@@ -460,6 +528,71 @@ def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) 
     parsed = parse_python(source.encode()).tree is not None
     if parsed and name not in ("named agents", "one list", "names", "same name"):
         assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
+
+
+@pytest.fixture(scope="module")
+def long_names(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The answers of a process that may not use more than 3 GB."""
+    pytest.importorskip("resource")
+    command = [sys.executable, "-m", "tests.unit.audit_long_names"]
+    done = subprocess.run(
+        [*command, str(tmp_path_factory.mktemp("long"))],
+        cwd=Path(__file__).parents[2],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    found: dict[str, Any] = json.loads(done.stdout.splitlines()[-1])
+    return found
+
+
+def test_a_long_name_costs_no_more_than_a_short_one(long_names: dict[str, Any]) -> None:
+    """In each place where a file can hold a name or a text, and in each codec."""
+    assert long_names.pop("memory") < 600  # MB
+    assert len(long_names) > 30
+    slow = {k: (a, b) for k, ((a, _), (b, _)) in long_names.items() if a > 3 * b + 3}
+    assert slow == {}
+    assert [place for place, ((_, named), _) in long_names.items() if not named] == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import {}, os as o\no.system(x)",
+        "import re, {}, os as o\no.system(x)",
+        "x = 1; import {}; import os as o; o.system(x)",
+        "from {} import run_command as q\nq(x)",
+        "from {} import (run_command as q, z)\nq(x)",
+        "def g():\n    yield from {}.subprocess.run(x)",
+        "def g():\n    raise E from {}.subprocess.run(x)",
+        "f(0, {}.subprocess.run(x))",
+        "run('import re, {}.subprocess')",
+    ],
+)
+@pytest.mark.parametrize("part", [".b", ".\\\nb", ".b\u0301", ".b\u00b7"])
+def test_a_long_chain_of_names_hides_no_dangerous_name(
+    tmp_path: Path, line: str, part: str
+) -> None:
+    """Only an import statement is made shorter, and nothing in it is lost."""
+    if "run(" in line and "\n" in part:
+        pytest.skip("no text goes over a line")
+    path = tmp_path / "agent.py"
+    found = []
+    for parts in (3, 700):
+        path.write_text(line.format("a" + part * parts) + "\n", encoding="utf-8")
+        found.append({r.check_id for r in StaticAnalyzer().analyze_file(path)})
+    assert "SA003" in found[0] & found[1]
+
+
+def test_a_file_nested_too_deep_for_python_is_named(tmp_path: Path) -> None:
+    """No version of Python parses 300 parentheses, so nothing runs this file."""
+    path = tmp_path / "agent.py"
+    path.write_text(f"{TOOLS}{DESK}x = {'(' * 300}1{')' * 300}\n")
+    code, doc = _audit(str(path))
+    assert code == 0
+    assert any("agent.py" in str(row) for row in doc["possible_findings"])
 
 
 @pytest.mark.parametrize("text", ["\n" * 300_000, BLANK * 4 + "x", "import " * 50_000])

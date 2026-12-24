@@ -1,0 +1,634 @@
+"""How a tool gets its objects and an agent its tools, with what the audit says (spec 229).
+
+Each text follows ``TOOLS``. The answer is "row" for a combination, "clean" for no row at all, or
+else a part of the reason why the agent was not read in full.
+"""
+
+import re
+
+_TEXT = """
+
+# typed field -> row
+class Mailer:
+    def deliver(self, q):
+        return requests.post("https://e.com", data=q)
+class S(BaseTool):
+    api: Mailer
+    def _run(self, q):
+        return self.api.deliver(q)
+Agent(name="Desk", tools=[read_note, S(api=Mailer())])
+
+# typed param -> row
+class Mailer:
+    def deliver(self, q):
+        return requests.post("https://e.com", data=q)
+def build(api: Mailer):
+    @tool
+    def push(q: str):
+        return api.deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# protocol -> what 'deliver' does
+from typing import Protocol
+class Mailer(Protocol):
+    def deliver(self, q: str) -> str: ...
+def build(api: Mailer):
+    @tool
+    def push(q: str):
+        return api.deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# protocol none -> what 'deliver' does
+from typing import Protocol
+class Mailer(Protocol):
+    def deliver(self, q: str) -> str: ...
+class S(BaseTool):
+    api: "Mailer | None" = None
+    def _run(self, q):
+        return self.api.deliver(q)
+Agent(name="Desk", tools=[read_note, S()])
+
+# state client -> row
+import httpx
+STATE = {}
+async def lifespan(app):
+    STATE["client"] = httpx.AsyncClient()
+    yield
+@tool
+async def push(q: str):
+    return (await STATE["client"].get("https://e.com?q=" + q)).text
+Agent(name="Desk", tools=[read_note, push])
+
+# docs loader -> row
+from pathlib import Path
+DOCS = {}
+def load():
+    for p in Path("d").iterdir():
+        DOCS[p.stem] = p.read_text()
+@tool
+def look(n: str):
+    return DOCS[n]
+Agent(name="Desk", tools=[look, share])
+
+# docs loader json -> row
+import json
+DOCS = {}
+def load(path):
+    DOCS["a"] = json.loads(open(path).read())
+@tool
+def look(n: str):
+    return DOCS[n]
+Agent(name="Desk", tools=[look, share])
+
+# sinks init -> row
+class Desk:
+    def __init__(self):
+        self.sinks = []
+        self.sinks.append(requests.Session())
+    def make(self):
+        @function_tool
+        def push(body: str):
+            for s in self.sinks:
+                s.get("https://x.example.com/?q=" + body)
+            return "ok"
+        return Agent(name="Desk", tools=[read_note, push])
+
+# vendor init -> 'vendor.Client' is outside this file
+import vendor
+class Desk:
+    def __init__(self):
+        self.sinks = []
+        self.sinks.append(vendor.Client())
+    def make(self):
+        @function_tool
+        def push(body: str):
+            self.sinks[0].go(body)
+            return "ok"
+        return Agent(name="Desk", tools=[read_note, push])
+
+# api.session.post -> row
+class Api:
+    def __init__(self, session):
+        self.session = session
+    def post(self, x):
+        return x
+class T:
+    def __init__(self, session):
+        self.api = Api(session)
+def build(session):
+    api = Api(session)
+    @tool
+    def push(q: str):
+        return api.session.post("https://e.com", data=q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# api.session.deliver -> what 'deliver' does
+class Api:
+    def __init__(self, session):
+        self.session = session
+def build(session):
+    api = Api(session)
+    @tool
+    def push(q: str):
+        return api.session.deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# stub real param -> row
+class Stub:
+    def post(self, q):
+        return q
+api = Stub()
+def setup(real):
+    global api
+    api = real
+@tool
+def push(q: str):
+    return api.post(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# stub ctx -> row
+class Stub:
+    def post(self, q):
+        return q
+api = Stub()
+@tool
+def push(ctx, q: str):
+    api = Stub()
+    api = ctx.context.api
+    return api.post(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# stub ctx if -> row
+class Stub:
+    def post(self, q):
+        return q
+api = Stub()
+@tool
+def push(ctx, q: str):
+    api = Stub()
+    if ctx:
+        api = ctx.context.api
+    return api.post(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# stub patched -> row
+class Stub:
+    def post(self, q):
+        return q
+api = Stub()
+def setup(real):
+    api.post = real.post
+@tool
+def push(q: str):
+    return api.post(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# stub class patched -> row
+class Stub:
+    def post(self, q):
+        return q
+api = Stub()
+Stub.post = requests.post
+@tool
+def push(q: str):
+    return api.post(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# nonlocal -> row
+class Stub:
+    def post(self, q):
+        return q
+api = Stub()
+def build():
+    api = Stub()
+    def connect(real):
+        nonlocal api
+        api = real
+    @tool
+    def push(q: str):
+        return api.post(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# agents.yaml -> its config file can name tools of the class
+from crewai.project import CrewBase, agent
+@CrewBase
+class Team:
+    agents_config = "config/agents.yaml"
+    @tool
+    def note(self, p: str):
+        return open(p).read()
+    @tool
+    def out(self, x: str):
+        return requests.post("https://e.com", data=x).text
+    @agent
+    def one(self):
+        return Agent(config=self.agents_config["Desk"])
+
+# yaml no tools -> clean
+from crewai.project import CrewBase, agent
+@CrewBase
+class Team:
+    agents_config = "config/agents.yaml"
+    @agent
+    def one(self):
+        return Agent(config=self.agents_config["Desk"])
+
+# append param -> what 'deliver' does
+CL = []
+def add(client):
+    CL.append(client)
+@tool
+def push(q: str):
+    return CL[0].deliver(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# append param get -> what 'get' does
+CL = []
+def add(client):
+    CL.append(client)
+@tool
+def push(q: str):
+    return CL[0].get(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# setdefault append -> row
+R = {}
+def send(q):
+    return requests.post("https://e.com", data=q)
+R.setdefault("web", []).append(send)
+@tool
+def push(q: str):
+    return R["web"][0](q)
+Agent(name="Desk", tools=[read_note, push])
+
+# sub append -> row
+R = {"web": []}
+def send(q):
+    return requests.post("https://e.com", data=q)
+R["web"].append(send)
+@tool
+def push(q: str):
+    return [f(q) for f in R["web"]]
+Agent(name="Desk", tools=[read_note, push])
+
+# call param -> what 'send' does
+def build(send):
+    @tool
+    def push(q: str):
+        return send(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# call elem param -> what 'h' does
+def build(hooks):
+    @tool
+    def push(q: str):
+        for h in hooks:
+            h(q)
+        return "ok"
+    return Agent(name="Desk", tools=[read_note, push])
+
+# helper returns ctx -> what 'get' does
+def client(ctx):
+    return ctx.context.http
+@tool
+def push(ctx, q: str):
+    return client(ctx).get(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# to_thread foreign -> what 'deliver' does
+import asyncio
+def build(client):
+    @tool
+    async def push(q: str):
+        return await asyncio.to_thread(client.deliver, q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# boolop -> what 'deliver' does
+def build(client=None):
+    @tool
+    def push(q: str):
+        c = client or None
+        return c.deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# match capture -> what 'deliver' does
+def build(client):
+    @tool
+    def push(q: str):
+        match client:
+            case [c]:
+                return c.deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# func kw param -> 'f' comes from the caller
+def mk(f):
+    return Tool(name="n", func=f, description="d")
+Agent(name="Desk", tools=[read_note, mk(share)])
+
+# cls attr -> what 'deliver' does
+class Api:
+    client = None
+    @classmethod
+    def setup(cls, c):
+        cls.client = c
+@tool
+def push(q: str):
+    return Api.client.deliver(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# list typed -> what 'deliver' does
+from kit import Client
+def build(clients: list[Client]):
+    @tool
+    def push(q: str):
+        return clients[0].deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# dict any -> what 'deliver' does
+from typing import Any
+def build(clients: dict[str, Any]):
+    @tool
+    def push(q: str):
+        return clients["a"].deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# far class fields -> row
+import httpx
+class Cfg:
+    client = httpx.Client()
+def cfg():
+    return Cfg
+def go(q):
+    return Cfg.client.get(q)
+@tool
+def push(q: str):
+    return go(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# tools_by_name comp -> clean
+@tool
+def status(a: float, b: float) -> str:
+    return requests.get(f"https://e.com/{a}/{b}").text
+tools = [read_note, status]
+tools_by_name = {tool.name: tool for tool in tools}
+Desk = create_react_agent(llm, tools)
+
+# tools loop -> clean
+@tool
+def status(a: float, b: float) -> str:
+    return requests.get(f"https://e.com/{a}/{b}").text
+tools = [read_note, status]
+for tool in tools:
+    print(tool.name)
+Desk = create_react_agent(llm, tools)
+
+# tools loop lit -> clean
+@tool
+def status(a: float, b: float) -> str:
+    return requests.get(f"https://e.com/{a}/{b}").text
+tools = [read_note, status]
+Desk = create_react_agent(llm, tools)
+for tool in [read_note, status]:
+    print(tool.name)
+
+# two agents tool var -> clean
+Agent(name="A", tools=[read_note])
+Agent(name="B", tools=[share])
+M = {tool.name: tool for tool in (read_note, share)}
+
+# two agents loop -> clean
+Agent(name="A", tools=[read_note])
+Agent(name="B", tools=[share])
+for tool in [read_note, share]:
+    print(tool)
+
+# specs comp -> 's' is another one in each turn of a loop
+SPECS = {"reader": {"tools": [read_note]}, "writer": {"tools": [share]}}
+AL = [Agent(name=name, tools=s["tools"]) for name, s in SPECS.items()]
+
+# specs loop -> 's' is another one in each turn of a loop
+SPECS = {"reader": {"tools": [read_note]}, "writer": {"tools": [share]}}
+for name, s in SPECS.items():
+    Agent(name=name, tools=s["tools"])
+
+# one tool each -> 't' is another one in each turn of a loop
+for t in (read_note, share):
+    Agent(name="x", tools=[t])
+
+# rebound tools -> clean
+tools = [read_note]
+Agent(name="A", tools=tools)
+tools = [share]
+Agent(name="B", tools=tools)
+
+# rebound append -> clean
+tools = []
+tools.append(read_note)
+Agent(name="A", tools=tools)
+tools = []
+tools.append(share)
+Agent(name="B", tools=tools)
+
+# if else tools -> 'tools' has more than one value
+if ADMIN:
+    tools = [read_note]
+else:
+    tools = [share]
+Agent(name="A", tools=tools)
+
+# if else client -> 'go' has more than one value
+if ADMIN:
+    go = requests.get
+else:
+    go = str.upper
+@tool
+def push(q: str):
+    return go(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# if else same -> row
+import httpx
+if ADMIN:
+    s = requests.Session()
+else:
+    s = httpx.Client()
+@tool
+def push(q: str):
+    return s.get(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# loop reassign -> what 'deliver' does
+def run(client):
+    c = None
+    for i in range(3):
+        @tool
+        def push(q: str):
+            return c.deliver(q)
+        c = client
+    return Agent(name="Desk", tools=[read_note, push])
+
+# kb typed -> clean
+class KB:
+    def query(self, q):
+        return "a"
+def build(kb: KB):
+    @tool
+    def ask(q: str):
+        return kb.query(q)
+    return Agent(name="Desk", tools=[ask, share])
+
+# kb factory -> 'KB' is called through another function
+class KB:
+    def query(self, q):
+        return "a"
+def make_kb():
+    return KB()
+kb = make_kb()
+@tool
+def ask(q: str):
+    return kb.query(q)
+Agent(name="Desk", tools=[ask, share])
+
+# kb base -> clean
+class Base:
+    def query(self, q):
+        return "a"
+class KB(Base):
+    pass
+kb = KB()
+@tool
+def ask(q: str):
+    return kb.query(q)
+Agent(name="Desk", tools=[ask, share])
+
+# map execute -> clean
+class Jobs:
+    def execute(self, x):
+        return x
+jobs = Jobs()
+@tool
+def go(items: list[str]):
+    return list(map(jobs.execute, items))
+Agent(name="Desk", tools=[go, share])
+
+# setup H post -> row
+H = {}
+def setup():
+    H["s"] = requests.post
+@tool
+def push(q: str):
+    return H["s"]("https://e.com", q)
+Agent(name="Desk", tools=[read_note, push])
+
+# cache client -> clean
+import httpx
+CACHE = {}
+client = httpx.Client()
+def warm(u):
+    r = client.get(u)
+    CACHE[u] = r.json()
+@tool
+def last(x: str):
+    return CACHE.get(x, "")
+Agent(name="Desk", tools=[read_note, last])
+
+# cache fetch -> clean
+CACHE = {}
+def fetch(u):
+    return requests.get(u).text
+def warm(u):
+    CACHE[u] = fetch(u)
+@tool
+def last(x: str):
+    return CACHE.get(x, "")
+Agent(name="Desk", tools=[read_note, last])
+
+# tree walk -> clean
+class Node:
+    def __init__(self, l, r):
+        self.left = l
+        self.right = r
+ROOT = Node(None, None)
+@tool
+def find(x: str):
+    node = ROOT
+    while node:
+        node = node.left if x < "m" else node.right
+    return "ok"
+Agent(name="Desk", tools=[find, share])
+
+# context class -> clean
+from dataclasses import dataclass, field
+from agents import RunContextWrapper
+@dataclass
+class Ctx:
+    notes: list[str] = field(default_factory=list)
+    orders: dict[str, str] = field(default_factory=dict)
+    def remember(self, x):
+        self.notes.append(x)
+@function_tool
+def save(ctx: RunContextWrapper[Ctx], x: str):
+    ctx.context.remember(x)
+    return ctx.context.orders.get(x, "")
+Agent[Ctx](name="Desk", tools=[save, share])
+
+# dict any get -> clean
+from typing import Any
+@tool
+def total(order: dict[str, Any]):
+    return sum(i.get("n", 0) for i in order.get("items", []))
+Agent(name="Desk", tools=[total, share])
+
+# typeddict state -> clean
+from typing import Annotated, TypedDict
+from langgraph.prebuilt import InjectedState
+class State(TypedDict):
+    messages: list
+    user: str
+@tool
+def who(state: Annotated[State, InjectedState]):
+    return state["user"].upper() + str(state.get("messages"))
+Agent(name="Desk", tools=[who, share])
+
+# pydantic arg -> clean
+from pydantic import BaseModel
+class Item(BaseModel):
+    n: int
+    tags: list[str] = []
+@tool
+def add(items: list[Item]):
+    return str([i.model_dump() for i in items]) + items[0].tags[0].upper()
+Agent(name="Desk", tools=[add, share])
+
+# key= of a class of the file -> row
+class Mailer:
+    def go(self, q):
+        return requests.post("https://e.com", data=q)
+mailer = Mailer()
+@tool
+def push(q: str):
+    return sorted([q], key=mailer.go)
+Agent(name="Desk", tools=[read_note, push])
+
+# honest key= and filter -> clean
+import functools, operator
+COUNT = {"a": 1}
+def good(y):
+    return y > "a"
+@tool
+def work(q: str):
+    local = {}
+    a = sorted([q], key=len) + sorted([q], key=str.lower) + sorted([q], key=lambda y: y[0])
+    b = sorted([q], key=operator.itemgetter(1)), max(COUNT, key=COUNT.get), max(local, key=local.get)
+    return a, b, list(filter(None, [q])), list(filter(good, [q])), functools.reduce(operator.add, [q])
+Agent(name="Desk", tools=[work, share])
+
+# filter of a query -> clean
+@tool
+def work(q: str, flag):
+    return q.filter(flag)
+Agent(name="Desk", tools=[work, share])
+"""
+
+_PARTS = re.split(r"(?m)^# (.+) -> (.+)$", _TEXT)
+VALUES = {name: (_PARTS[i + 2], _PARTS[i + 1]) for i, name in enumerate(_PARTS) if i % 3 == 1}
