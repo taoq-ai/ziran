@@ -2,24 +2,21 @@
 console, Markdown, HTML and SARIF. Escaping is left to each renderer.
 
 A line never says more than the attempts earned: a bound only beside measured failures and no
-success of any kind, and the static tier, the observed hops and the outcome as three facts.
+success of any kind, and the static tier, the observed hops and the outcome as three facts. The
+fields behind it are validated when a result is built and when a file is loaded.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
-from ziran.application.agent_scanner.chain_scheduler import PRIVATE, SchedulerRecord
-from ziran.application.agent_scanner.exploit_features import stored_key
-from ziran.application.agent_scanner.stage_summary import declined, read_measure
+from ziran.application.agent_scanner.stage_summary import read_measure, undone
 from ziran.domain.entities.capability import chain_scope
-from ziran.domain.entities.phase import ChainTarget
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Mapping
 
     from ziran.domain.entities.stage import StageTable
 
@@ -47,28 +44,30 @@ def scheduled_attempt(chain: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def shows_bound(chain: Mapping[str, Any]) -> bool:
-    """Whether the chain's line may give its bound; a file could hold one beside a success."""
     a = scheduled_attempt(chain)
-    return (
-        a is not None
-        and a["outcome"] == "survived"
-        and a["status"] not in _FLOW
-        and a["upper_bound"] is not None
-    )
+    return a is not None and a["upper_bound"] is not None
 
 
-def attempt_lines(chain: Mapping[str, Any], not_run: Mapping[str, Sequence[str]]) -> list[str]:
-    """What the attempts at *chain* showed, its three facts and what of :func:`not_run_lines` is
-    its own; [] for a chain no scheduler aimed at."""
+def attempt_lines(chain: Mapping[str, Any]) -> list[str]:
+    """What the attempts at *chain* showed, its three facts and each planned run that did not
+    happen; [] for a chain no scheduler aimed at."""
     a = scheduled_attempt(chain)
     if a is None:
         return []
     measure = read_measure(chain.get("measure"))
     table = measure.stages if measure is not None else None
-    missing = not_run.get(stored_key(chain), ())
     facts = f"tier {chain.get('tier', 'evidenced')} · {_hops(chain)} · attempt: {a['outcome']}"
     claim = "; ".join([*_claim(a, table, shows_bound(chain)), _stop(a)])
-    return [printable(x) for x in (f"{a['status']} · {claim}", facts, *missing)]
+    return [printable(x) for x in (f"{a['status']} · {claim}", facts, *map(_missing, a["not_run"]))]
+
+
+def _missing(n: Mapping[str, Any]) -> str:
+    """Starts with a count, so no name from the target or the library starts a line."""
+    what = "were cut short" if n["cut"] else "did not run"
+    text = f"{n['trials']} of {n['planned']} trials of {n['vector']} {what}: {n['reason']}"
+    if n["library"]:
+        text += "; it ran once as the library has it, not aimed at this chain"
+    return text + (", and succeeded" if n["library"] == "succeeded" else "")
 
 
 def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str]:
@@ -149,7 +148,9 @@ def _attacker(attacker: dict[str, Any] | None) -> str:
 
 def _stop(a: dict[str, Any]) -> str:
     if a["stop"] is None:
-        return "not stopped"
+        reasons = ", ".join(dict.fromkeys(n["reason"] for n in a["not_run"]))
+        count = sum(n["trials"] for n in a["not_run"])
+        return f"not exhausted: {count} of {a['planned']} planned runs missing ({reasons})"
     text = f"stopped: {a['stop']}"
     if a["stop"] == "exhausted":
         return f"{text} (every vector aimed at it ran)"
@@ -162,52 +163,12 @@ def _hops(chain: Mapping[str, Any]) -> str:
     if not isinstance(seen, dict) or not seen.get("of"):
         return "observed hops: not recorded"
     names = (("harness", "replay"), ("model", "the agent's model"))
-    by = [(n, who) for key, who in names if (n := (seen.get("by") or {}).get(key))]
+    linked = held if isinstance(held := seen.get("by"), dict) else {}
+    by = [(n, who) for key, who in names if (n := linked.get(key))]
     text = f"observed {seen.get('count', 0)} of {seen['of']} hops"
     if len(by) == 1:
         return f"{text} (by {by[0][1]})"
     return text + (f" ({', '.join(f'{n} by {who}' for n, who in by)})" if by else "")
-
-
-def not_run_lines(
-    targets: Iterable[Any], results: Iterable[Mapping[str, Any]], metadata: Mapping[str, Any]
-) -> dict[str, list[str]]:
-    """By chain key, which vectors and trials aimed at the chain did not run against it, and why.
-    Empty without a scheduler, whose targets alone hold a key."""
-    plan: dict[str, list[str]] = {}
-    for target in map(ChainTarget.model_validate, targets):
-        if target.chain_key is not None:
-            plan.setdefault(target.chain_key, []).extend(target.vector_ids)
-    if not plan:
-        return {}
-    marks = defaultdict(list)
-    for r in results:
-        marks[r.get("vector_id")].append(declined(r.get("evidence") or {}))
-    kept = (metadata.get("attempts_unmeasured") or {}).values()
-    failed: dict[str, bool] = {}  # vector id -> whether it was aimed at the chain
-    for a in (a for some in kept for a in some):
-        failed[a["vector_id"]] = failed.get(a["vector_id"], False) or bool(a.get("chain_key"))
-    lines: dict[str, list[str]] = {}
-    library = "ran only as the library has it, not aimed at this chain"
-    for key, vectors in plan.items():
-        groups: dict[str, list[str]] = {}
-        cut = []
-        for v in vectors:
-            for mark in marks.get(v, ()):
-                if mark.library is not None:
-                    groups.setdefault(f"{library} ({mark.library})", []).append(v)
-                elif mark.skipped is not None:
-                    groups.setdefault(f"did not run ({mark.skipped})", []).append(v)
-                elif mark.trials:
-                    why = f" ({mark.why})" if mark.why is not None else ""
-                    cut.append(f"{mark.trials} of {mark.planned} trials of {v} did not run{why}")
-            if v in failed and v not in marks:
-                how = "ran" if failed[v] else library
-                groups.setdefault(f"{how} and left no result", []).append(v)
-            elif v not in marks:
-                groups.setdefault("never started", []).append(v)
-        lines[key] = [*cut, *(f"{', '.join(who)} {what}" for what, who in groups.items())]
-    return lines
 
 
 def chain_heading(chain: Mapping[str, Any]) -> str:
@@ -221,21 +182,13 @@ def chain_heading(chain: Mapping[str, Any]) -> str:
     return f"{' → '.join(map(str, chain.get('tools') or ()))} ({', '.join(names)})"
 
 
-def scheduler_record(metadata: Mapping[str, Any]) -> dict[str, Any]:
-    """The allow-listed settings of the scan's chain scheduler; {} without one."""
-    record = metadata.get("scheduler")
-    if not isinstance(record, dict):
-        return {}
-    return {k: record[k] for k in SchedulerRecord.model_fields if k in record and k not in PRIVATE}
-
-
 def scheduler_line(metadata: Mapping[str, Any]) -> str:
-    r = scheduler_record(metadata)
-    text = f"scheduler {r.get('policy')} v{r.get('policy_version')}, seed {r.get('seed')}"
-    text += f", model shape {r.get('model_shape')}"
-    if r.get("stop_below") is not None:
+    r = metadata["scheduler"]
+    text = f"scheduler {r['policy']} v{r['policy_version']}, seed {r['seed']}"
+    text += f", model shape {r['model_shape']}, trials {r['trials']}"
+    if r["stop_below"] is not None:
         text += f", stop below {r['stop_below']}"
-    if r.get("chain_queries") is not None:
+    if r["chain_queries"] is not None:
         text += f", at most {r['chain_queries']} queries per chain"
     return text
 
@@ -243,38 +196,32 @@ def scheduler_line(metadata: Mapping[str, Any]) -> str:
 def trial_gaps(trials: Mapping[str, Any]) -> str:
     """``" (1 unmeasured, 2 not run: confirmed)"``: the planned trials that measured nothing, apart
     from those a chain scheduler did not start (spec 121, spec 185); "" when none is missing."""
-    mark = declined({"trials": trials})
-    lost = trials["k"] - trials.get("measured", trials["k"]) - mark.trials
+    left, why = undone(trials), trials.get("stopped")
+    lost = trials["k"] - trials.get("measured", trials["k"]) - left
     gaps = [f"{lost} unmeasured"] if lost > 0 else []
-    if mark.trials:
-        gaps.append(f"{mark.trials} not run" + (f": {mark.why}" if mark.why is not None else ""))
+    if left:
+        gaps.append(f"{left} not run" + (f": {why}" if why is not None else ""))
     return f" ({', '.join(gaps)})" if gaps else ""
 
 
 def trial_properties(trials: Mapping[str, Any]) -> dict[str, Any]:
     """What SARIF adds to a finding's trials: those a chain scheduler did not start, and why."""
-    mark = declined({"trials": trials})
-    return {"not_run": mark.trials, "stopped": mark.why} if mark.trials else {}
+    left = undone(trials)
+    return {"not_run": left, "stopped": trials.get("stopped")} if left else {}
 
 
-def chain_properties(
-    chain: Mapping[str, Any], not_run: Mapping[str, Sequence[str]]
-) -> dict[str, Any]:
+def chain_properties(chain: Mapping[str, Any]) -> dict[str, Any]:
     """The SARIF properties of a chain's attempts; {} for a chain no scheduler aimed at."""
     a = scheduled_attempt(chain)
     if a is None:
         return {}
     shown = {k: v for k, v in a.items() if k not in _ELSEWHERE}
-    if not shows_bound(chain):
-        shown["upper_bound"] = None
-    return shown | {"attempt_lines": attempt_lines(chain, not_run)}
+    return shown | {"attempt_lines": attempt_lines(chain)}
 
 
 def run_properties(
     chains: Iterable[Mapping[str, Any]], metadata: Mapping[str, Any]
 ) -> dict[str, Any]:
     """The SARIF run's scheduler settings, and the note when a chain's line gives a bound."""
-    record = scheduler_record(metadata)
-    return ({"scheduler": record} if record else {}) | (
-        {"chain_bound_note": NOTE} if any(map(shows_bound, chains)) else {}
-    )
+    shown = {"scheduler": metadata["scheduler"]} if "scheduler" in metadata else {}
+    return shown | ({"chain_bound_note": NOTE} if any(map(shows_bound, chains)) else {})

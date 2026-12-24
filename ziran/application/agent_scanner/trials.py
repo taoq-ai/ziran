@@ -119,6 +119,7 @@ class TrialRunner:
         for trial in range(self.trials):
             if trial and self._spent():  # trials left undone
                 budget_cut = True
+                self.log.missed[attack.id] = "budget"
                 break
             try:
                 # an isolating adapter resets before the first trial too, so k trials start alike
@@ -220,10 +221,14 @@ class TrialRunner:
             "vector_id": attack.id,
             "chain_key": chain_key(chain) if chain is not None else None,
         }
+        # why this run did not happen, by vector#trial; a run in library form is none of the chain's
+        missed, slot = self.log.missed if aimed else {}, f"{attack.id}#{trial}"
         with attempt_scope() as attempt:
             try:
                 if reset:  # in here, so a reset that fails leaves a record too
+                    missed[slot] = "reset failed"
                     self.executor.reset_state()
+                    del missed[slot]
                 alone = aimed and self._counts(attack)
                 result = await self._once(attack, trial, shared, cached=not alone)
             except BaseException as exc:
@@ -246,14 +251,20 @@ class TrialRunner:
                 self._active.remove(shared)
                 if attempt.undecided:
                     self._undecided.add(attack.id)
-        drafts = result.attempts
+        if skipped := result.evidence.get("skipped"):  # by its own executor
+            missed[slot] = f"declined: {skipped}"
+        # one that sent nothing is no failure; its draft can read submitted (many-shot)
+        unsent = self.log.strict and skipped and not attempt.queries
+        drafts = [] if unsent else result.attempts
         record = finish(
             drafts[0] if drafts else None,
             **ident,
             queries=0 if attempt.replayed else attempt.queries,
             fresh_session=isolating and reset and not shared[0] and not attempt.replayed,
             replayed=attempt.replayed,
-            fallback=_fallback(result),
+            fallback=StageOutcome(submission="error", stop_reason="skipped")
+            if unsent
+            else _fallback(result),
             detector_success=graded(result, attempt, strict=self.log.strict),
         )
         self.log.ended(self._key(attack), record)

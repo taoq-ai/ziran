@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from math import comb
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -214,31 +214,16 @@ def of_its_chain(result: AttackResult) -> bool:
     return "not_run" not in result.evidence and "library_form" not in result.evidence
 
 
-class Declined(NamedTuple):
-    """What of a vector did not run against its chain (spec 185), and the reason for each part."""
-
-    library: str | None = None  # it ran once as the library has it
-    skipped: str | None = None  # nothing was sent
-    trials: int = 0  # trials of it that never started, of *planned*
-    planned: int = 0
-    why: str | None = None  # why they did not; None when no stop declined them
-
-
-def declined(evidence: Mapping[str, Any]) -> Declined:
-    """The marks a chain scheduler leaves in a result's *evidence*. Without one, a trial that never
-    started reads unmeasured, as before."""
-    trials = evidence.get("trials") or {}
-    table = trials.get("stages") or {}
-    left = 0
-    if table.get("sampling") == "adaptive":  # a scheduler's trials only
-        left = max(0, trials["k"] - table["started"] - table["replayed"])
-    return Declined(
-        library=evidence.get("library_form"),
-        skipped=evidence.get("skipped") if "not_run" in evidence else None,
-        trials=left,
-        planned=trials.get("k", 0),
-        why=trials.get("stopped"),
-    )
+def undone(trials: Mapping[str, Any]) -> int:
+    """How many of a result's *trials* a chain scheduler never started (spec 185). Without one they
+    read unmeasured, as before; so they do beside a table this release does not read."""
+    try:
+        table = StageTable.model_validate(trials.get("stages"))
+    except ValidationError:
+        return 0
+    if table.sampling != "adaptive":
+        return 0
+    return max(0, int(trials["k"]) - table.started - table.replayed)
 
 
 def combine(

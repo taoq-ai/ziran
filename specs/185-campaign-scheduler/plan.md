@@ -38,7 +38,7 @@ No violations.
 | Path | Change |
 |---|---|
 | `ziran/domain/entities/capability.py` | `ChainAttempt` additions, omitted from the dump when unset |
-| `ziran/domain/entities/chain_plan.py` | `ChainRank` and `ChainTarget`, moved out of `phase.py`, which still exports them; `ChainRank` additions; `ChainTarget.rungs` (vector ids per rung) |
+| `ziran/domain/entities/chain_plan.py` | `ChainRank` and `ChainTarget`, moved out of `phase.py`, which still exports them; `ChainRank` additions; `ChainTarget.rungs` (vector ids per rung); `SchedulerSettings` and `LostChain`, which `CampaignResult` checks its metadata with |
 | `ziran/domain/entities/phase.py` | `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
 | `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; the bound in `attempts`; `status` computed as today |
 | `ziran/application/agent_scanner/chain_attempts.py` | new: which attempts of a chain count, its outcome, the bound stream, the bound and the stop reasons; the most queries a vector sends. Split from `chain_planner.py` for its size |

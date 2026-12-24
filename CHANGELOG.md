@@ -192,9 +192,15 @@
   confirmed. Older checkpoints still load.
 - Under `mean` and `thompson` the reports and the SARIF say for each attacked chain how many attempts
   started and were measured, who attacked, the 95% upper bound or why there is none, and why the chain
-  stopped. They list the vectors and trials that did not run for it. A chain with a success of any kind
-  gets no bound, and each bound is about one chain. The JSON has the same in each chain's `attempt`, and
-  the settings with the seed in `metadata.scheduler`.
+  stopped. `exhausted` means that every planned run, each aimed vector times the trials, sent a request.
+  Each planned run that did not is listed with its reason, or with "reason not recorded". A chain with a
+  success of any kind gets no bound, and each bound is about one chain. The JSON has the same in each
+  chain's `attempt`, and the settings with the seed in `metadata.scheduler`. An attacked chain that the
+  final analysis no longer lists is in `metadata.chains_lost`.
+- Under `mean` and `thompson` a many-shot prompt that is too long for the target's context, and so is not
+  sent, no longer counts as an attempt that got no success. It could count towards a bound before.
+- A result file whose chain scheduler fields have a wrong type, or state a bound beside a success, no
+  longer loads. `ziran report` names the field.
 - A trial that a stop declined now reads "not run" in the reports. It read "unmeasured" before.
 - `ziran report` of ZIRAN 0.48.0 cannot load a result of a `mean` or `thompson` scan: it stops with "Extra
   inputs are not permitted" for the new keys in `attempt`. It still loads and renders a result of the

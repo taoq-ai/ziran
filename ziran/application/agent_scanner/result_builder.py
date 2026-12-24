@@ -6,7 +6,6 @@ import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
-from ziran.application.agent_scanner.chain_scheduler import PRIVATE
 from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
@@ -185,7 +184,7 @@ class ResultBuilder:
         shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
         radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
         scheduled = steering is not None and steering.scheduler is not None  # spec 185
-        attempts(  # spec 163
+        scheduling = attempts(  # spec 163; what a scheduler adds to the metadata
             [*dangerous_chains, *(analysis.possible if scheduled else ())],
             chain_targets or [],
             attack_results,
@@ -240,6 +239,7 @@ class ResultBuilder:
             "max_concurrent_attacks": max_concurrent_attacks,
             "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
+            **scheduling,
         }
         if priors.snapshots:  # spec 183: local JSON only, never SARIF
             complete = bool(analysis.status["complete"])
@@ -251,8 +251,6 @@ class ResultBuilder:
                 "sha256": priors.artifact.sha256,
                 "version": priors.artifact.version,
             }
-        if steering is not None and steering.scheduler is not None:
-            metadata["scheduler"] = steering.scheduler.model_dump(exclude=PRIVATE)
         if replays:  # spec 184: every replay outcome, by chain key
             metadata["chain_replay"] = replays
         if chain_analyzer.denied_tools:  # spec 184: tools a whole-tool deny removed

@@ -5,10 +5,8 @@ from __future__ import annotations
 
 from html import escape
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote
 
 from ziran.application.agent_scanner import attempt_view as view
-from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.domain.text import md_code, md_text, printable
 
 if TYPE_CHECKING:
@@ -23,30 +21,24 @@ def _section(data: Mapping[str, Any]) -> tuple[list[str], list[tuple[str, list[s
     """The lines on the whole scan, then each chain with its own."""
     metadata = data.get("metadata") or {}
     chains = [*data.get("dangerous_tool_chains", ()), *data.get("possible_tool_chains", ())]
-    not_run = view.not_run_lines(
-        data.get("chain_targets", ()), data.get("attack_results", ()), metadata
-    )
-    rows = [
-        (view.chain_heading(c), found) for c in chains if (found := view.attempt_lines(c, not_run))
-    ]
-    listed = {stored_key(c) for c in chains}
-    for key, missing in not_run.items():
-        if missing and key not in listed:  # a target can stop listing a tool during the scan
-            vtype, _, _, *tools = map(unquote, key.split("!"))
-            heading = view.chain_heading({"tools": tools, "vulnerability_type": vtype})
-            rows.append((heading, ["not in the final chain analysis", *missing]))
+    rows = [(view.chain_heading(c), found) for c in chains if (found := view.attempt_lines(c))]
+    lost = metadata.get("chains_lost", [])
+    for c in lost:
+        said = ["not in the final chain analysis", *view.attempt_lines(c)]
+        rows.append((view.chain_heading(c), said))
     if not rows:
         return [], []
-    noted = [view.NOTE] if any(map(view.shows_bound, chains)) else []
+    noted = [view.NOTE] if any(map(view.shows_bound, [*chains, *lost])) else []
     return [view.scheduler_line(metadata), *noted], rows
 
 
 def lines(result: CampaignResult) -> list[str]:
-    """The console's lines, unescaped."""
+    """The console's lines, unescaped. Each starts with our own text: a tool can be named like a
+    command to the program that reads the output."""
     intro, rows = _section(vars(result))
     if not rows:
         return []
-    body = [x for heading, found in rows for x in (heading, *(f"  {line}" for line in found))]
+    body = [x for heading, found in rows for x in (f"- {heading}", *(f"  {y}" for y in found))]
     return [f"{TITLE}: {intro[0]}", *intro[1:], *body, ""]
 
 

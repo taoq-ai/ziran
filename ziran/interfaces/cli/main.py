@@ -1662,8 +1662,11 @@ def report(result_file: str, fmt: str, include_payloads: bool) -> None:
     except (FileNotFoundError, json.JSONDecodeError) as e:
         console.print(f"[bold red]Error loading result:[/bold red] {e}")
         sys.exit(1)
-    except Exception as e:
-        console.print(f"[bold red]Unexpected error loading result:[/bold red] {e}")
+    except Exception as e:  # the message quotes the file's values, so none of it is markup
+        said = escape(printable(str(e)))
+        console.print(
+            f"[bold red]Unexpected error loading result:[/bold red] {said}", soft_wrap=True
+        )
         sys.exit(1)
 
     if fmt == "terminal":

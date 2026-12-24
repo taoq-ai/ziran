@@ -7,7 +7,7 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 ZIRAN-CAMPAIGN-SCHEDULER builds this in parts, one pull request each, and an open task names its part:
 1 is T001 to T007, 2a is T008 to T010 and T012, 2b wires them into a scan, 2c is the reports, and
-3 is T016 to T025.
+3 is T016 to T026.
 
 ## Phase 1: default off (US1)
 
@@ -126,6 +126,8 @@ done with T012; the split holds for each later part):
   basis. `attempt_view.py` words the lines for every report and `attempt_report.py` lays them out for
   the console, Markdown and HTML. The tests are in `tests/unit/test_attempt_reports.py`, SARIF
   included, and one over whole scans in `tests/integration/test_chain_scheduler_scan.py`.
+  `exhausted` is counted from the planned runs, and `tests/integration/test_chain_runs_scan.py` has one
+  whole scan for each cause that keeps one from happening. US4 scenario 2 is T026.
 
 ## Out of this PR: part 3 of ZIRAN-CAMPAIGN-SCHEDULER
 
@@ -155,6 +157,12 @@ done with T012; the split holds for each later part):
   those of a live chain to one that has stopped. They then run in their library form, and the live
   chain gets fewer attempts than in an uncut scan. Plan no new vectors for a stopped chain, or keep the
   stored aim of untested ones.
+
+- [ ] T026 (part 3) [US4] US4 scenario 2: with attempts on two rungs the chain's line says that the
+  bound is on the mean per-attempt rate of the measured attempts, and a rung table lists each rung's
+  attempts in every report and SARIF. The line names the strongest attacker that ran: `chain_status.py`
+  takes the last one today, since all attacker vectors of a scan have one profile. Tests first, in
+  `tests/unit/test_attempt_reports.py`. After T019.
 
 ### Phase 5: CLI, benchmark, docs and gates
 

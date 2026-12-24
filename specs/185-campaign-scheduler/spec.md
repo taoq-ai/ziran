@@ -160,8 +160,8 @@ adapter.
 8. **Given** a scan start with `--stop-below 0.05` and a per-chain budget that allows 12
    attempts, **When** the plan is printed, **Then** the CLI says the tightest bound the budget
    supports is 0.221, that 59 measured attempts would be needed, and what the figure assumes.
-9. **Given** a chain where `confirmed`, `exhausted` and `budget` all hold after the same attempt,
-   **When** the stop is recorded, **Then** `stop` is `confirmed` and `stop_also` lists the rest.
+9. **Given** a chain where `confirmed` holds with `exhausted` or with `budget` after the same attempt,
+   **When** the stop is recorded, **Then** `stop` is `confirmed` and `stop_also` lists the other.
 10. **Given** a chain on the oracle basis whose attempts were submitted and all stayed unmeasured
     (`no_marker`, `tool_shared_by_agents`, `marker_in_other_call`), **When** the third in a row on
     the last rung ends, **Then** the chain stops with `stop = "no_outcome"`. No attempt of it is
@@ -328,7 +328,9 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   basis: a row without an outcome then only ranks the chain last, and only attempts that were not
   submitted end it. The scan says so when it starts. `futile` needs zero successes of any kind, no
   attempted action, a defined bound stream and `stats.zero_success_upper(n) < stop_below` over its n
-  measured failures.
+  measured failures. `exhausted` holds only when every planned run of the chain, each aimed vector
+  times the trials, sent a request of its own. Every missing run is reported with its reason, and
+  with "reason not recorded" where there is none ("Planned runs" in `data-model.md`).
 - **FR-009**: a vector is admitted only when the chain's spent queries plus its outstanding
   reservations plus the vector's configured maximum of target queries is at most `--chain-queries`.
   Admission and reservation happen under one lock. A vector with no configured maximum is not
@@ -338,11 +340,13 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   semantics and are checked as today.
 - **FR-010**: `ChainAttempt` gains the fields in `data-model.md`, each omitted from the dump
   when unset; `ChainRank` gains the draw, the score, the rung, the agent and the eligibility
-  reason. `ChainAttempt.status` keeps today's meaning under every policy.
+  reason. `ChainAttempt.status` keeps today's meaning under every policy, except that a chain with
+  measured attempts never reads `not_attempted` under a scheduler.
 - **FR-011**: `metadata["scheduler"]` records policy, policy version, seed, `stop_below`,
-  `chain_queries`, the model shape, the counting basis per chain, the prior's digest and the
+  `chain_queries`, the trials, the model shape, the counting basis per chain, the prior's digest and the
   Python version. The checkpoint holds the same record plus the phase occurrence counter, the open
-  reservations, whether the scan has a judge and the attempt records that no result holds.
+  reservations, whether the scan has a judge, the attempt records that no result holds, the vectors
+  planned against each chain and why planned runs did not happen.
 - **FR-012**: at scan start the CLI prints, for the targeted chains and the budget, the tightest
   bound each chain can reach, the measured attempts `--stop-below` needs, and the assumptions
   behind the figures.

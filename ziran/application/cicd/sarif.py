@@ -157,15 +157,12 @@ def generate_sarif(
 
     suppressed_chains = gate.suppressed_chains() if gate else {}
     chain_rules: dict[str, dict[str, Any]] = {}
-    not_run = attempt_view.not_run_lines(
-        result.chain_targets, result.attack_results, result.metadata
-    )
     chains = result.dangerous_tool_chains + result.possible_tool_chains
     for i, chain in enumerate(chains):
         tools = chain.get("tools") or []
         radius = result.blast_radius.get(str(tools[-1])) if tools else None
         chain_result = _chain_result(chain, chain_rules, radius)
-        chain_result["properties"] |= attempt_view.chain_properties(chain, not_run)  # spec 185
+        chain_result["properties"] |= attempt_view.chain_properties(chain)  # spec 185
         if i in suppressed_chains:
             chain_result["suppressions"] = [
                 {"kind": "external", "justification": suppressed_chains[i]}

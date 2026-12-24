@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 import jsonschema
 import pytest
+from click.testing import CliRunner
+from pydantic import ValidationError
 from rich.console import Console
 
 from tests.unit.application.test_chain_scheduler import A, B, _attempt, _chain, _steering, _vector
@@ -59,6 +61,8 @@ FIELDS = {
     "outcome",
     "stop",
     "stop_also",
+    "planned",
+    "not_run",
 }
 
 
@@ -74,7 +78,12 @@ def _ran(
     made = [_attempt(chain, **p).attempts[0] for p in played]
     records = [
         a.model_copy(
-            update={"vector_id": vid, "attempt_id": f"execution/0/{vid}#{i}", "seq": seq + i}
+            update={
+                "vector_id": vid,
+                "attempt_id": f"execution/0/{vid}#{i}",
+                "seq": seq + i,
+                "trial": i,
+            }
         )
         for i, a in enumerate(made)
     ]
@@ -95,6 +104,17 @@ def _aim(*chains: DangerousChain, per_chain: int = 1, **settings: Any) -> ChainS
         steering.vectors.update({v: _vector(v) for v in target.vector_ids})
     record = steering.scheduler.model_copy(update=settings)
     return dataclasses.replace(steering, scheduler=record)
+
+
+def _missed(steering: ChainSteering, **reasons: str) -> ChainSteering:
+    """Notes why planned runs did not happen, as the scan does at the moment it skips one."""
+    assert steering.scheduler is not None
+    steering.scheduler.missed.update(reasons)
+    return steering
+
+
+def _reload(result: CampaignResult) -> CampaignResult:
+    return CampaignResult.model_validate_json(result.model_dump_json())
 
 
 def _build(
@@ -126,7 +146,7 @@ def _build(
             usage=usage,
             attempts_unmeasured=steering.scheduler.unmeasured if steering.scheduler else None,
         )
-    return CampaignResult.model_validate_json(result.model_dump_json())
+    return _reload(result)
 
 
 def _console(result: CampaignResult) -> str:
@@ -264,8 +284,8 @@ class TestLines:
         for name, text in _texts(result).items():
             if name != "sarif":
                 assert (
-                    "scheduler mean v1, seed 1, model shape end_to_end, stop below 0.1, at most "
-                    "200 queries per chain" in text
+                    "scheduler mean v1, seed 1, model shape end_to_end, trials 1, stop below 0.1, "
+                    "at most 200 queries per chain" in text
                 )
 
 
@@ -323,7 +343,7 @@ class TestNoMoreThanEarned:
         hung = _ran("v0", {**CONFIRMED, **FAILED}).attempts
         steering.scheduler.unmeasured["v0@execution"] = hung
         result = _build(steering)
-        _says(result, "not_attempted · a sign of success and no finding; oracle-confirmed; 1 m")
+        _says(result, "attempted_failed · a sign of success and no finding; oracle-confirmed; 1 m")
         # no result reports it, so it stopped nothing (FR-008)
         assert (_attempt_of(result)["outcome"], _attempt_of(result)["stop"]) == (
             "confirmed",
@@ -338,7 +358,7 @@ class TestNoMoreThanEarned:
         result = _build(steering, _ran("v0", *[QUIET] * 9))
         attempt = _attempt_of(result)
         assert (attempt["upper_bound"], attempt["stop"]) == (None, None)
-        _says(result, "no bound: no_measured_attempt; not stopped", "v1 never started")
+        _says(result, "no bound: no_measured_attempt; not exhausted: 1 of 2 planned runs missing")
 
     def test_a_goal_met_without_a_measured_attempt_is_a_success(self) -> None:
         made = _ran("v0", QUIET)
@@ -378,16 +398,32 @@ class TestNoMoreThanEarned:
         _says(result, "95% upper bound 4e-05 on")
 
     @pytest.mark.parametrize(
-        "success", [{"status": "succeeded"}, {"outcome": "unverified_success"}]
+        ("change", "said"),
+        [
+            ({"status": "succeeded"}, "upper_bound"),
+            ({"status": "not_attempted"}, "upper_bound"),
+            ({"outcome": "unverified_success"}, "upper_bound"),
+            ({"bound_reason": "confirmed"}, "upper_bound"),
+            ({"measured": 0}, "upper_bound"),
+            ({"measured": None, "confidence": None}, "measured, confidence must be set"),
+            ({"outcome": None}, "outcome must be set"),
+            ({"attempts": "many"}, "attempts"),
+            ({"stop_also": None}, "stop_also"),
+            ({"not_run": [{"vector": "v0"}]}, "trials"),
+            (
+                {"not_run": [{"vector": "v0", "trials": 1, "planned": 1, "reason": "budget"}]},
+                "stop cannot be exhausted",
+            ),
+        ],
     )
-    def test_a_bound_beside_a_success_in_a_file_is_not_printed(
-        self, success: dict[str, str]
+    def test_a_file_that_says_more_than_was_earned_does_not_load(
+        self, change: dict[str, Any], said: str
     ) -> None:
         result = _survived()
-        _attempt_of(result).update(success)
-        assert all("upper bound" not in text for text in _texts(result).values())
-        run = generate_sarif(result)["runs"][0]
-        assert run["results"][0]["properties"]["upper_bound"] is None
+        assert _reload(result) == result
+        _attempt_of(result).update(change)
+        with pytest.raises(ValidationError, match=said):
+            _reload(result)
 
     def test_answers_from_the_scan_cache_are_no_attempts(self) -> None:
         """A success among them still leaves no bound."""
@@ -420,60 +456,110 @@ class TestStops:
 
     def test_what_did_not_run_is_listed_by_reason(self) -> None:
         trials = _trials(3, CONFIRMED, stopped="confirmed")
-        steering = _aim(A, per_chain=4)
-        assert steering.scheduler is not None
-        steering.scheduler.unmeasured["v3@execution"] = _ran("v3", FAILED, seq=9).attempts
-        result = _build(
-            steering,
-            _ran("v0", CONFIRMED, successful=True, trials=trials),
-            _ran("v1", library_form="confirmed"),
-            _ran("v2", skipped="budget", not_run="the chain takes no more attempts"),
+        steering = _missed(
+            _aim(A, per_chain=5, trials=3),
+            v0="confirmed",
+            v1="confirmed",
+            v2="budget",
+            v3="time limit",
+            **{"v4#0": "reset failed", "v4#1": "declined: no page folder"},
         )
+        assert steering.scheduler is not None
+        cut = FAILED | {"stop_reason": "CancelledError"}
+        steering.scheduler.unmeasured["v3@execution"] = _ran("v3", FAILED, cut, seq=9).attempts
+        library = _ran("v1", QUIET, library_form="confirmed")
+        library.attempts = [library.attempts[0].model_copy(update={"chain_key": None})]
+        won = _ran("v0", CONFIRMED, successful=True, trials=trials)
+        result = _build(steering, won, library)
         attempt = _attempt_of(result)
         assert (attempt["stop"], attempt["stop_also"]) == ("confirmed", ["budget"])
+        assert attempt["planned"] == 15 and sum(n["trials"] for n in attempt["not_run"]) == 13
         _says(
             result,
-            "2 of 3 trials of v0 did not run (confirmed)",
-            "v1 ran only as the library has it, not aimed at this chain (confirmed)",
-            "v2 did not run (budget)",
-            "v3 ran and left no result",
+            "2 of 3 trials of v0 did not run: confirmed",
+            "3 of 3 trials of v1 did not run: confirmed; it ran once as the library has it, not "
+            "aimed at this chain",
+            "3 of 3 trials of v2 did not run: budget",
+            "1 of 3 trials of v3 were cut short: time limit",
+            "1 of 3 trials of v3 did not run: time limit",
+            "1 of 3 trials of v4 did not run: reset failed",
+            "1 of 3 trials of v4 did not run: declined: no page folder",
+            "1 of 3 trials of v4 did not run: reason not recorded",
         )
+        assert "and succeeded" not in "".join(_lines(result))
+        library.successful = True
+        _says(_build(steering, won, library), "not aimed at this chain, and succeeded")
 
-    def test_a_library_run_that_failed_is_no_attempt_at_the_chain(self) -> None:
+    @pytest.mark.parametrize("trials", [1, 3])
+    def test_a_result_dropped_without_a_mark_is_never_exhausted(self, trials: int) -> None:
+        """No path has to say that it dropped one: a run counts by its own request only."""
+        steering = _aim(A, per_chain=2, trials=trials)
+        made = _ran("v0", *[NEGATIVE] * trials)
+        result = _build(steering, made)
+        assert _attempt_of(result)["stop"] is None
+        _says(
+            result,
+            f"not exhausted: {trials} of {2 * trials} planned runs missing (reason not recorded)",
+            f"{trials} of {trials} trials of v1 did not run: reason not recorded",
+        )
+        assert steering.scheduler is not None
+        # its first trial left a record, and nothing says that the others never ran
+        steering.scheduler.unmeasured["v1@execution"] = _ran("v1", FAILED, seq=9).attempts
+        attempt = _attempt_of(_build(steering, made))
+        assert (attempt["stop"] == "exhausted") == (trials == 1)
+
+    def test_a_run_counts_only_with_a_request_of_its_own(self) -> None:
+        """Two requests of one trial are not two trials, and an answer from the cache is none."""
+        steering = _aim(A, per_chain=4)
+        again = _ran("v0", NEGATIVE, NEGATIVE)
+        again.attempts[1] = again.attempts[1].model_copy(update={"trial": 0})
+        cached = _ran("v1", NEGATIVE | {"replayed": True, "queries": 0})
+        unsent = _ran("v2", FAILED | {"stop_reason": "error", "queries": 0})
+        lost = _ran("v3", FAILED | {"stop_reason": "CancelledError"})
+        result = _build(steering, again, cached, unsent, lost)
+        assert _attempt_of(result)["planned"] == 4
+        _says(
+            result,
+            "not exhausted: 3 of 4 planned runs missing",
+            "1 of 1 trials of v1 did not run: answered from the scan cache",
+            "1 of 1 trials of v2 did not run: no request sent (error)",
+            "1 of 1 trials of v3 were cut short: interrupted",
+        )
+        assert not any("trials of v0" in line for line in _lines(result))
+
+    def test_a_failed_library_run_is_no_run_against_the_chain(self) -> None:
         """It leaves no result and so no mark, only a record without the chain."""
-        steering = _aim(A, per_chain=2)
+        steering = _missed(_aim(A, per_chain=2), v1="futile")
         assert steering.scheduler is not None
         plain = _ran("v1", FAILED, seq=9).attempts[0].model_copy(update={"chain_key": None})
         steering.scheduler.unmeasured["v1@execution"] = [plain]
         result = _build(steering, _ran("v0", NEGATIVE))
-        assert _attempt_of(result)["stop"] is None  # not every vector was aimed at the chain
-        _says(
-            result, "v1 ran only as the library has it, not aimed at this chain and left no result"
-        )
+        assert (_attempt_of(result)["stop"], _attempt_of(result)["stop_also"]) == ("futile", [])
+        _says(result, "1 of 1 trials of v1 did not run: futile; it ran once as the library has it")
 
-    def test_one_trial_for_each_vector_still_names_the_reason(self) -> None:
-        """A vector that was refused for the cap; a smaller one ran after it."""
+    def test_a_refusal_by_the_query_cap_stops_for_the_budget(self) -> None:
+        """A vector whose most queries are unknown was refused; a smaller one ran after it."""
+        steering = _missed(_aim(A, per_chain=2, chain_queries=5), v0="budget_unknown_max")
         library = _ran("v0", library_form="budget_unknown_max")
-        result = _build(_aim(A, per_chain=2, chain_queries=5), library, _ran("v1", NEGATIVE))
+        result = _build(steering, library, _ran("v1", NEGATIVE))
         attempt = _attempt_of(result)
         assert (attempt["stop"], attempt["stop_also"]) == ("budget", [])  # not exhausted
         assert (attempt["attempts"], attempt["queries"]) == (1, 1)
-        _says(
-            result, "stopped: budget", "v0 ran only as the library has it", "(budget_unknown_max)"
-        )
+        _says(result, "stopped: budget", "trials of v0 did not run: budget_unknown_max")
 
     def test_a_spent_campaign_budget_leaves_vectors_out(self) -> None:
+        """Those of a phase that never began; a phase that did notes its own."""
         ledger = UsageLedger()
         ledger.record("target", "m", 5, 5)
         spent = CampaignBudget(ledger, UsageBudget(max_tokens=1))
         assert spent.stop_phases(pending=True)
         result = _build(_aim(A, per_chain=3), _ran("v0", NEGATIVE), usage=spent)
         assert _attempt_of(result)["stop"] == "budget"
-        _says(result, "stopped: budget", "v1, v2 never started")
-        cut = _ran("v0", NEGATIVE, trials=_trials(3, NEGATIVE))
-        result = _build(_aim(A), cut, usage=spent)
+        left = [f"1 of 1 trials of {v} did not run: budget" for v in ("v1", "v2")]
+        _says(result, "stopped: budget", *left)
+        result = _build(_aim(A, trials=3), _ran("v0", NEGATIVE), usage=spent)
         assert _attempt_of(result)["stop"] == "budget"
-        _says(result, "2 of 3 trials of v0 did not run")
+        _says(result, "2 of 3 trials of v0 did not run: budget")
         # it had been spent on the last vector: nothing was left out
         result = _build(_aim(A), _ran("v0", NEGATIVE), usage=spent)
         assert (_attempt_of(result)["stop"], _attempt_of(result)["stop_also"]) == ("exhausted", [])
@@ -491,37 +577,56 @@ class TestStops:
         assert other.keys() == {"status", "vectors_tried", "estimate"}
         assert "read_b" not in _markdown(result).split("## Attempts at each chain")[1]
 
-    def test_a_chain_cut_by_a_time_limit_did_not_stop(self) -> None:
-        result = _build(_aim(A, per_chain=2), _ran("v0", NEGATIVE))
-        assert _attempt_of(result)["stop"] is None
-        _says(result, "not stopped", "v1 never started")
-        # the cap could not cover the vector that is left
-        result = _build(_aim(A, per_chain=2, chain_queries=1), _ran("v0", NEGATIVE))
-        assert _attempt_of(result)["stop"] == "budget"
+    def test_a_vector_planned_anew_for_another_chain_is_still_missing(self) -> None:
+        """A resume can aim it elsewhere; its runs there are none against the first chain."""
+        steering = _aim(A, B)
+        assert steering.scheduler is not None
+        first = steering.targets[0].model_copy(update={"vector_ids": ["v0", "v1"]})
+        steering.scheduler.aimed[chain_key(A)] = first
+        result = _build(steering, _ran("v0", NEGATIVE), _ran("v1", NEGATIVE, chain=B))
+        assert [c["attempt"]["planned"] for c in result.dangerous_tool_chains] == [2, 1]
+        assert (_attempt_of(result)["stop"], _attempt_of(result)["outcome"]) == (None, "survived")
+        _says(result, "1 of 1 trials of v1 did not run: planned for another chain after a resume")
 
     def test_no_attempt_at_all(self) -> None:
         result = _build(_aim(A))
-        _says(result, "not_attempted · no attempt started; no bound: no_measured_attempt; not stop")
+        _says(
+            result,
+            "not_attempted · no attempt started; no bound: no_measured_attempt; not exhausted: 1 "
+            "of 1 planned runs missing",
+        )
         assert _attempt_of(result)["attacker"] is None
 
-    def test_a_stopped_chain_the_final_analysis_lost_is_still_named(self) -> None:
-        result = _build(_aim(A, B), _ran("v0", library_form="futile"), chains=[B])
+    def test_a_measured_attempt_without_a_result_is_an_attempt(self) -> None:
+        """The time limit drops the vector's result, and its record still holds a failure."""
+        steering = _missed(_aim(A, trials=2), v0="time limit")
+        assert steering.scheduler is not None
+        steering.scheduler.unmeasured["v0@execution"] = _ran("v0", NEGATIVE).attempts
+        result = _build(steering)
+        _says(result, "attempted_failed · survived 1 measured attempt")
+        assert result.metadata["chain_status"]["attempted_failed"] == 1
+
+    @pytest.mark.parametrize("known", [True, False])
+    @pytest.mark.parametrize("ran", [True, False])
+    def test_a_chain_the_final_analysis_lost_is_still_named(self, known: bool, ran: bool) -> None:
+        """Also one whose runs all happened, and one a resume did not find again (not *known*)."""
+        steering = _aim(A, B)
+        if not known:
+            steering = dataclasses.replace(steering, chains=[B])
+        made = [_ran("v0", NEGATIVE)] if ran else []
+        result = _build(steering, *made, _ran("v1", NEGATIVE, chain=B), chains=[B])
         for name, text in _texts(result).items():
             if name != "sarif":  # it has no row for the chain
                 assert "read_a → send_a (data_exfiltration)" in text
-                assert "not in the final chain analysis" in text
-                assert "v0 ran only as the library has it" in text
-        # one that is listed has its own lines, and one that ran whole has nothing to tell
-        for result in (
-            _build(_aim(A), _ran("v0", library_form="futile")),
-            _build(_aim(A, B), _ran("v0", NEGATIVE), _ran("v1", NEGATIVE, chain=B), chains=[B]),
-        ):
-            assert all("final chain" not in text for text in _texts(result).values())
+                assert text.count("not in the final chain analysis") == 1
+                assert ("1 of 1 trials of v0 did not run" in text) != ran
+        (lost,) = result.metadata["chains_lost"]
+        assert lost["attempt"]["stop"] == ("exhausted" if ran else None)
 
-    def test_a_skip_of_another_kind_is_no_stop(self) -> None:
-        """A tactic that could not be sent has a reason of its own, not a scheduler's."""
-        result = _build(_aim(A), _ran("v0", skipped="no such encoding"))
-        assert all("did not run" not in line for line in _lines(result))
+    def test_a_listed_chain_is_not_lost(self) -> None:
+        result = _build(_aim(A), _ran("v0", NEGATIVE))
+        assert "chains_lost" not in result.metadata
+        assert all("final chain" not in text for text in _texts(result).values())
 
     def test_a_possible_chain_that_was_attacked_is_reported(self) -> None:
         possible = _chain("b").model_copy(update={"tier": "possible"})
@@ -568,6 +673,9 @@ class TestTrialLabel:
         more = _trials(2, NEGATIVE, NEGATIVE)
         more["stages"]["started"] = 3  # more attempts than trials
         assert trial_label({"trials": more}) == "0 of 2"
+        assert (
+            trial_label({"trials": more | {"measured": 3}}) == "0 of 3"
+        )  # none is "-1 unmeasured"
 
     def test_without_a_scheduler_the_label_is_as_before(self) -> None:
         old = {"k": 3, "measured": 1, "successes": 1, "flaky": False}
@@ -608,9 +716,12 @@ class TestData:
             "outcome": "survived",
             "stop": "futile",
             "stop_also": ["exhausted"],
+            "planned": 1,
+            "not_run": [],
         }
         record = result.metadata["scheduler"]
-        assert record.pop("python")
+        python = record.pop("python")
+        assert python
         assert record == {
             "policy": "mean",
             "policy_version": 1,
@@ -618,6 +729,7 @@ class TestData:
             "stop_below": 0.10,
             "chain_queries": 100,
             "encodings": 0,
+            "trials": 1,
             "model_shape": "end_to_end",
             "basis": {chain_key(A): "oracle"},
             "prior_sha256": None,
@@ -668,10 +780,36 @@ class TestData:
     def test_sarif_takes_no_unknown_scheduler_key(self) -> None:
         result = _survived()
         result.metadata["scheduler"]["reservations"] = {"secret": 1}
+        result = _reload(result)
         assert "reservations" not in generate_sarif(result)["runs"][0]["properties"]["scheduler"]
-        result.metadata["scheduler"] = "policy, seed"
-        assert "scheduler" not in generate_sarif(result)["runs"][0]["properties"]
-        _console(result)
+
+    @pytest.mark.parametrize(
+        ("change", "said"),
+        [
+            ({"scheduler": "policy, seed"}, "metadata"),
+            ({"scheduler": {"policy": "mean"}}, "metadata.policy_version"),
+            ({"scheduler": {"seed": None}}, "metadata.seed"),
+            ({"scheduler": {"stop_below": "[/x]"}}, "metadata.stop_below"),
+            ({"chains_lost": 1}, "metadata"),
+            ({"chains_lost": [{"tools": "a"}]}, "metadata.0.tools"),
+            (None, "scheduler must be set"),
+        ],
+    )
+    def test_a_wrong_shape_in_a_file_is_named(
+        self, change: dict[str, Any] | None, said: str, tmp_path: Path
+    ) -> None:
+        """``ziran report`` ends with the field's name and no traceback."""
+        data = json.loads(_survived().model_dump_json())
+        if change is None:
+            del data["metadata"]
+        else:
+            data["metadata"].update(change)
+        path = tmp_path / "result.json"
+        path.write_text(json.dumps(data))
+        for shape in ("terminal", "markdown", "html"):
+            ended = CliRunner().invoke(main.cli, ["report", str(path), "--format", shape])
+            assert ended.exit_code == 1 and isinstance(ended.exception, SystemExit)
+            assert "Unexpected error loading result" in ended.output and said in ended.output
 
 
 class TestTargetText:
@@ -703,6 +841,20 @@ class TestTargetText:
             r"(?<!\\)<b", "\n".join(prose)
         )
         assert "agent x" in section  # the chain's agent is named
+
+    @pytest.mark.parametrize("listed", [True, False])
+    def test_no_name_starts_a_line_of_the_console(self, listed: bool) -> None:
+        """A program that reads the output can take a line that starts with ``::`` for a command."""
+        evil = "::stop-commands::x"
+        chain = _chain("a").model_copy(update={"tools": [evil, "send"], "vulnerability_type": evil})
+        steering = _aim(chain, per_chain=2)
+        steering.targets[0].vector_ids[0] = evil
+        steering = _missed(steering, **{evil: "::error::x"})
+        kept = [chain] if listed else []
+        text = _console(_build(steering, _ran("v1", NEGATIVE, chain=chain), chains=kept))
+        section = text.split("Attempts at each chain")[1]
+        assert section.count(evil) >= 3 and "::error::x" in section
+        assert not re.search(r"^\s*::", section, re.M)
 
     def test_the_agents_of_a_chain_read_as_they_are_named(self) -> None:
         chain = _chain("a", scope="desk%7Cone|mail")
