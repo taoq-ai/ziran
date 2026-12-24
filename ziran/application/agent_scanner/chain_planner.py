@@ -28,6 +28,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     outstanding,
     own_attempts,
     standing,
+    succeeded,
     verdict,
 )
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
@@ -290,10 +291,8 @@ def should_run(
     )
     held = {a.attempt_id for r in results for a in r.attempts}
     run = attempt_id.rpartition("#")[0]  # without the trial
-    reported = any(
-        r.detector_success and (r.attempt_id in held or r.attempt_id.rpartition("#")[0] == run)
-        for r in mine
-    )
+    done = [r.attempt_id for r in mine if succeeded(r)]
+    reported = any(i in held or i.rpartition("#")[0] == run for i in done)
     if stops := [s for s in state.stops if s != "confirmed" or reported]:
         return False, stops[0]
     return (False, "budget_unknown_max") if short is None else (True, None)

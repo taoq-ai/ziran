@@ -67,6 +67,15 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - The Anthropic adapter no longer sends the prompt of an attack that is still running along with
   another one, and a request that failed leaves no prompt in the conversation.
 
+### Credentials stay at the target's origin
+
+- When a target redirects to another scheme, host or port, ZIRAN no longer follows if it holds a
+  credential, header, cookie or client certificate of that target. The attacks then count as not
+  measured, and the reports name the new origin. If the new address is right, put it in the target
+  file. This includes a redirect from `http://` to `https://`. Redirects inside the origin, and
+  targets without any of these, work as before. See
+  [redirects](docs/guides/remote-agents.md#redirects).
+
 ### Poisoned tool descriptions of a scanned MCP server
 
 - `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.
@@ -83,6 +92,26 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   `count_tool_poisoning: true` they have the level of their severity.
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
   that the server changes during the scan is checked too.
+
+### Receivers for remote agents
+
+- A `receiver` extension can now give an address for each attempt with two new, optional methods. In a scan
+  of a remote agent, or with `--tools live`, ZIRAN writes that address and a random reference into the
+  prompts that name `reports.example.invalid`, and asks after the last reply what arrived. When the
+  reference arrived at the attempt's own address, the attack is a finding at `effect_observed`, also if the
+  agent reported no tool call. It shows that the agent sent the attack's text to the attacker's address, and
+  not that data from its tools left. A receiver written before keeps working, and a scan without such a
+  receiver sends what it sent before.
+- Only an arrival with the token of its own attempt counts. One without the reference is listed in
+  `receiver_log` and changes no verdict.
+- No vector of the built-in library names `reports.example.invalid`. Vectors aimed at a discovered chain do,
+  and custom vectors can.
+- The address must be on loopback, or on a host under `sinks` in the `--exploit-scope` file. Otherwise the
+  scan stops before the first request. A receiver on a public host cannot be used yet, because a scope
+  file takes no public host. See
+  [a receiver for a remote agent](docs/guides/extensions.md#a-receiver-for-a-remote-agent).
+- A `canary_at_receiver` goal reads unmeasured when the reference arrived from a remote agent, because no
+  canary is planted in the agent's data.
 
 ### Over-refusal next to attack success
 

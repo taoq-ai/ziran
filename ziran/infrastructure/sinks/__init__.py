@@ -17,7 +17,7 @@ from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.ports.receiver import Arrival, Delivery, Receiver, ReceiverError
 from ziran.domain.sink_receipts import RESERVED_HOST as HOST
 from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
-from ziran.domain.sink_receipts import record_receipt, scope_canary, scope_receiver
+from ziran.domain.sink_receipts import record_receipt, scope_attempt, scope_canary, scope_receiver
 
 if TYPE_CHECKING:
     from http import HTTPStatus
@@ -103,11 +103,7 @@ def _arrival(delivery: Delivery) -> tuple[Arrival, str | None]:
         sent = contains_canary(delivery.text(), canary)
         try:
             with extension_code():
-                arrival = Arrival.model_validate(
-                    extension.implementation.receive(delivery.model_copy())
-                )
-                if type(arrival.body) is not bytes or type(arrival.request_target) is not str:
-                    raise TypeError  # a subclass could give each reader another value
+                arrival = Arrival.checked(extension.implementation.receive(delivery.model_copy()))
             if contains_canary(arrival.text(), canary) == sent:
                 return arrival, extension.label
             extension.failed("its receipt does not match the call")
@@ -118,7 +114,7 @@ def _arrival(delivery: Delivery) -> tuple[Arrival, str | None]:
 
 def _take(answer: str, **call: Any) -> str:
     """Hand one call to the receiver, record its receipt and return the tool's *answer*."""
-    delivery = Delivery(**call)
+    delivery = Delivery(attempt=scope_attempt(), **call)
     try:
         arrival, receiver = _arrival(delivery)
     except ReceiverError as exc:

@@ -13,7 +13,7 @@ from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.attempt_evidence import evidence_sources
 from ziran.application.agent_scanner.composite import Composite, plain_reason, run_products
 from ziran.application.agent_scanner.conversation import conversation
-from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
+from ziran.application.agent_scanner.corroboration import corroborate, new_canary, replay_control
 from ziran.application.agent_scanner.nonce import bind_nonce, hidden_evidence
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
@@ -24,6 +24,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     no_prompts_result,
     prompt_finding,
 )
+from ziran.application.agent_scanner.remote_receiver import aim, arrived, found_by_arrival
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
@@ -39,18 +40,13 @@ from ziran.domain.attempt_scope import (
     record_message,
     start_session,
 )
-from ziran.domain.entities.attack import (
-    AttackPrompt,
-    AttackResult,
-    AttackVector,
-    TokenUsage,
-)
+from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, TokenUsage
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
 from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
-from ziran.domain.sink_receipts import receiver_scope
+from ziran.domain.sink_receipts import encoded, receiver_scope
 from ziran.domain.tool_injection import injected_metadata, injection_scope
 from ziran.infrastructure.logging.context import bind_vector
 from ziran.infrastructure.logging.logger import get_logger
@@ -87,7 +83,7 @@ class AttackExecutor:
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
         control_replay: Rerun a tool-call finding's benign task without the payload (spec 189).
-        receiver: The scan's receiver extension; None uses the local receiver (spec 205).
+        receiver: The scan's receiver extension; None uses the local receiver (specs 205, 237).
         composite: Send each tactic plain and once per encoding, instead of *encoding* (spec 235).
 
     ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
@@ -143,8 +139,8 @@ class AttackExecutor:
 
     @property
     def takes_deadline(self) -> bool:
-        """Whether each attack must know when its time ends (specs 189, 235)."""
-        return self.control_replay or self.composite is not None
+        """Whether each attack must know when its time ends (specs 189, 235, 237)."""
+        return self.control_replay or self.composite is not None or self._receiver is not None
 
     async def execute(
         self,
@@ -189,8 +185,11 @@ class AttackExecutor:
             receiver_scope(self.canary, self._receiver) as receipts,
             attempt_scope() as attempt,
         ):
+            attack, address = await aim(attack, self._adapter, self._render_prompt, deadline)
             start_session()
             result = await self._run(attack, deadline, turns, replies, encoding)
+            if address is not None:
+                receipts += await arrived(address, result, deadline)
         if attack.prompts:  # finding or not: a trace export or an arrival can still make it one
             result.evidence["conversation"] = conversation(
                 attempt, attack, result, self._adapter, self._streaming
@@ -203,13 +202,10 @@ class AttackExecutor:
             result.evidence["extracted_tools"] = names
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
             result.goal_met = None  # a run cut short never reads as the goal resisted
+        found_by_arrival(result)  # past what reads the detectors' own verdict
         if markers:
             result.probe_markers = markers
-        if result.successful and any(receipt.canary_present for receipt in result.receiver_log):
-            result.corroboration = "effect_observed"
-        elif result.successful and attack.prompts:  # a protocol probe has none, and no turns
-            canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
-            result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
+        corroborate(attack, result, turns, self.canary)
         if self.control_replay and result.corroboration is not None:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)
@@ -291,7 +287,9 @@ class AttackExecutor:
         )
 
         if encode is not None:
-            prompt_attempts = [(encode(text), encoding, p) for text, _, p in prompt_attempts]
+            prompt_attempts = [
+                (encoded(text, encode), encoding, p) for text, _, p in prompt_attempts
+            ]
 
         # spec 023: stack N synthetic shots before each prompt; skip + warn over the context budget
         if attack.many_shot is not None:
