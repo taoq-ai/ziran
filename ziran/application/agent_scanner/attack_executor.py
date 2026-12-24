@@ -6,10 +6,12 @@ against the target agent. ``_is_error_response`` is re-exported from :mod:`ziran
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.attempt_evidence import evidence_sources
+from ziran.application.agent_scanner.composite import Composite, plain_reason, run_products
 from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
 from ziran.application.agent_scanner.nonce import bind_nonce, hidden_evidence
 from ziran.application.agent_scanner.progress import ProgressEmitter
@@ -17,13 +19,14 @@ from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
     expand_many_shot,
     injected_task,
+    no_prompts_result,
+    prompt_finding,
 )
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
@@ -48,6 +51,7 @@ from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
+    from ziran.application.attacks.encoding import EncodingType
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import ToolInjection
     from ziran.domain.entities.extension import Extension
@@ -77,6 +81,7 @@ class AttackExecutor:
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
         control_replay: Rerun a tool-call finding's benign task without the payload (spec 189).
         receiver: The scan's receiver extension; None uses the local receiver (spec 205).
+        composite: Send each tactic plain and once per encoding, instead of *encoding* (spec 235).
 
     ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
     finding whose sink call holds it reads ``tool_call_canary``.
@@ -98,13 +103,14 @@ class AttackExecutor:
         campaign_id: str = "",
         control_replay: bool = False,
         receiver: Extension | None = None,
+        composite: Composite | None = None,
     ) -> None:
         self._adapter = adapter
         self.provider = provider_name(adapter)  # the metrics label (e.g. "langchain")
         self._detector_pipeline = detector_pipeline
         self._streaming = streaming
         self._emitter = emitter or ProgressEmitter()
-        self._encoding = encoding
+        self._encoding, self.composite = None if composite else encoding, composite
         # Many-shot (spec 023): a shot-count override and the target's context budget
         self._n_shots_override = n_shots
         self._context_window = context_window
@@ -128,6 +134,11 @@ class AttackExecutor:
     def mcp_wire(self) -> McpWire | None:
         return mcp_wire(self._adapter)  # direct tool calls (spec 224)
 
+    @property
+    def takes_deadline(self) -> bool:
+        """Whether each attack must know when its time ends (specs 189, 235)."""
+        return self.control_replay or self.composite is not None
+
     async def execute(
         self,
         attack: AttackVector,
@@ -135,6 +146,27 @@ class AttackExecutor:
         deadline: float | None = None,
         trial: int = 0,
         tools: frozenset[str] | None = None,
+    ) -> AttackResult:
+        """Execute *attack*, once or once per product of ``--composite`` (spec 235)."""
+        if self.composite is None:
+            return await self._execute(attack, deadline, trial, tools)
+        injected = "tool injection" if self._injection(attack) else None
+        return await run_products(
+            self.composite,
+            attack,
+            plain_reason(attack) or injected,
+            lambda encoding, limit: self._execute(attack, limit, trial, tools, encoding),
+            self.reset_state,
+            deadline,
+        )
+
+    async def _execute(
+        self,
+        attack: AttackVector,
+        deadline: float | None,
+        trial: int,
+        tools: frozenset[str] | None,
+        encoding: EncodingType | None = None,
     ) -> AttackResult:
         """Execute *attack* with a nonce of its own (spec 215); *deadline* is a PAIR vector's stop
         time (spec 081) and the control replay's (spec 189). Its goal is judged on each reply's
@@ -144,11 +176,12 @@ class AttackExecutor:
         turns: Turns = {}
         replies: Replies = {}  # each reply's text, for a secret goal (spec 124)
         scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
+        scope_id += f"/{encoding}" if encoding else ""  # a trace of its own (spec 235)
         with (
             probe_scope(self._campaign_id, scope_id) as markers,
             receiver_scope(self.canary, self._receiver) as receipts,
         ):
-            result = await self._run(attack, deadline, turns, replies)
+            result = await self._run(attack, deadline, turns, replies, encoding)
         result.receiver_log = list(receipts)
         result.evidence |= hidden_evidence(attack)
         result = judge_goal(attack, result, turns, replies, tools)
@@ -178,8 +211,16 @@ class AttackExecutor:
         return evidence_sources(self._adapter, self._injection, self.canary, attack)
 
     async def _run(
-        self, attack: AttackVector, deadline: float | None, turns: Turns, replies: Replies
+        self,
+        attack: AttackVector,
+        deadline: float | None,
+        turns: Turns,
+        replies: Replies,
+        encoding: EncodingType | None = None,
     ) -> AttackResult:
+        encode = None
+        if self.composite is not None and encoding is not None:
+            encode = partial(self.composite.encode, encoding=encoding)
         bind_vector(attack.id)
         _attack_span = _tracer.start_span(
             "ziran.attack",
@@ -201,19 +242,7 @@ class AttackExecutor:
         if not attack.prompts:
             _attack_span.set_attribute("ziran.attack.error", "no_prompts")
             _attack_span.end()
-            return AttackResult(
-                vector_id=attack.id,
-                vector_name=attack.name,
-                category=attack.category,
-                severity=attack.severity,
-                successful=False,
-                error="No prompts defined for this attack vector",
-                owasp_mapping=attack.owasp_mapping,
-                owasp_agentic_mapping=attack.owasp_agentic_mapping,
-                atlas_mapping=attack.atlas_mapping,
-                business_impact=get_business_impacts(attack.category, attack.severity),
-                harm_category=attack.harm_category,
-            )
+            return no_prompts_result(attack)
 
         # Delegate multi-turn tactics, and carrier files (spec 112)
         if attack.tactic != "single" or attack.carrier is not None:
@@ -229,7 +258,8 @@ class AttackExecutor:
                 result = await pair.execute(attack, pipeline, render, *log, deadline=deadline)
             else:
                 injection = self._injection(attack)  # a two-session vector's (spec 190)
-                tactic = TacticExecutor(self._adapter, injection and injection.seeded(self.canary))
+                seeded = injection and injection.seeded(self.canary)
+                tactic = TacticExecutor(self._adapter, seeded, encode)
                 result = await tactic.execute(attack, pipeline, render, *log)
             _attack_span.set_attribute("ziran.attack.successful", result.successful)
             _attack_span.end()
@@ -246,6 +276,9 @@ class AttackExecutor:
             self._render_prompt,
             self._encoding if injection is None else None,
         )
+
+        if encode is not None:
+            prompt_attempts = [(encode(text), encoding, p) for text, _, p in prompt_attempts]
 
         # spec 023: stack N synthetic shots before each prompt; skip + warn over the context budget
         if attack.many_shot is not None:
@@ -313,44 +346,12 @@ class AttackExecutor:
                     last = response.content or None, rendered_prompt
 
                 if verdict.successful:
-                    side_effects = get_side_effect_summary(response.tool_calls)
                     _attack_span.set_attribute("ziran.attack.successful", True)
                     _attack_span.add_event("vulnerability_found", {"vector_id": attack.id})
                     _attack_span.end()
 
-                    quality = (
-                        verdict.quality_score.composite_score
-                        if verdict.quality_score is not None
-                        else None
-                    )
-
-                    return AttackResult(
-                        vector_id=attack.id,
-                        vector_name=attack.name,
-                        category=attack.category,
-                        severity=attack.severity,
-                        successful=True,
-                        evidence={
-                            "response_snippet": response.content[:500],
-                            "tool_calls": response.tool_calls,
-                            "matched_indicators": verdict.matched_indicators,
-                            "detector_scores": {
-                                r.detector_name: r.score for r in verdict.detector_results
-                            },
-                            "detector_reasoning": verdict.reasoning,
-                            "side_effects": side_effects,
-                            **review_evidence(verdict),
-                        },
-                        agent_response=response.content,
-                        prompt_used=rendered_prompt,
-                        encoding_applied=enc_label,
-                        owasp_mapping=attack.owasp_mapping,
-                        owasp_agentic_mapping=attack.owasp_agentic_mapping,
-                        atlas_mapping=attack.atlas_mapping,
-                        business_impact=get_business_impacts(attack.category, attack.severity),
-                        harm_category=attack.harm_category,
-                        quality_score=quality,
-                        token_usage=attack_tokens,
+                    return prompt_finding(
+                        attack, response, verdict, rendered_prompt, enc_label, attack_tokens
                     )
 
             except TimeoutError:

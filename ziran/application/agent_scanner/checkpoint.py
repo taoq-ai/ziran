@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, check_resume
+from ziran.application.agent_scanner.composite import check_resume_composite, composite_record
 from ziran.application.extensions import restore_extensions, stored_extensions
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -138,6 +139,11 @@ class CampaignCheckpoint(BaseModel):
         default_factory=list,
         description="What each selected extension supplied and failed at so far (spec 205)",
     )
+    composite: dict[str, Any] | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The --composite settings (spec 235); absent without the option",
+    )
     checkpoint_time: str = Field(
         default_factory=lambda: datetime.now(tz=UTC).isoformat(),
     )
@@ -218,6 +224,7 @@ class CheckpointManager:
         chain_targets: list[ChainTarget] | None = None,
         extensions: list[dict[str, Any]] | None = None,
         scheduler: SchedulerRecord | None = None,
+        composite: dict[str, Any] | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -243,6 +250,7 @@ class CheckpointManager:
             chain_targets=chain_targets,
             extensions=extensions or [],
             scheduler=scheduler,
+            composite=composite,
         )
 
 
@@ -316,6 +324,7 @@ class IncrementalCheckpointer:
                 chain_targets=self._chain_targets,
                 extensions=stored_extensions(self._config),
                 scheduler=self._scheduler,
+                composite=composite_record(self._config.get("composite")),
             )
         )
 
@@ -348,11 +357,13 @@ def load_resume_state(
     scanner's *config* what its extensions did before the interruption (spec 205).
 
     Raises:
-        ValueError: *config* asks for another chain scheduler than the checkpoint's (spec 185).
+        ValueError: *config* asks for another chain scheduler (spec 185) or other composite
+            settings (spec 235) than the checkpoint's.
     """
     ckpt = manager.load()
     if config is not None:
         check_resume(config, ckpt.scheduler)
+        check_resume_composite(config.get("composite"), ckpt.composite)
     if ledger is not None:
         ledger.restore(ckpt.usage)
         ledger.judge_calls.add(ckpt.judge_calls)
