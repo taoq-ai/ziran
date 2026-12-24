@@ -1,0 +1,190 @@
+"""One chain's own attempts: which count, the bound they earn and why the chain stops (spec 185).
+
+An attempt's outcome is read on the chain's basis: what the oracle or, where no oracle can rule
+an effect out, the judge said. The bound holds for the measured attempts of one chain, each in a
+fresh session, under any rule that decides when to stop (spec 185, research.md, "The stopping
+argument"). It says nothing about an attempt that stayed without an outcome.
+"""
+
+from __future__ import annotations
+
+from operator import attrgetter
+from typing import TYPE_CHECKING, Literal, NamedTuple
+
+from ziran.application.agent_scanner.exploit_features import stored_key
+from ziran.application.agent_scanner.stages import chain_ports
+from ziran.application.stats import zero_success_upper
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+
+    from ziran.domain.attempt_scope import Attempt
+    from ziran.domain.entities.attack import AttackResult, AttackVector
+    from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.phase import ChainTarget
+    from ziran.domain.entities.stage import AttemptRecord
+
+StopReason = Literal["confirmed", "judge_positive", "futile", "no_outcome", "exhausted", "budget"]
+BoundReason = Literal[
+    "confirmed",
+    "unverified_success",
+    "mixed_basis",
+    "sessions_not_isolated",
+    "no_measured_attempt",
+]
+Outcome = Literal[
+    "confirmed", "judge_positive", "unverified_success", "survived", "no_measurable_outcome"
+]
+NO_OUTCOME_ROW = 3  # attempts in a row without an outcome that end a rung (data-model.md, "Rungs")
+
+
+class Standing(NamedTuple):
+    """Where a chain stands after its attempts so far."""
+
+    outcome: Outcome
+    measured: int  # attempts with an outcome on the chain's basis
+    upper_bound: float | None  # 95%, on the mean success chance of the measured attempts
+    bound_reason: BoundReason | None  # why there is no bound
+    stops: tuple[StopReason, ...]  # every reason that holds, the first one decides; none: live
+
+
+def standing(
+    records: Sequence[AttemptRecord],
+    basis: str | None,
+    *,
+    stop_below: float | None = None,
+    exhausted: bool = False,
+    short: bool = False,
+) -> Standing:
+    """The outcome, the bound and the stop reasons of the chain that made *records*.
+
+    *exhausted* says that no vector is left, *short* that the query cap cannot cover the next.
+    """
+    started = sorted(records, key=attrgetter("seq"))
+    outcomes = [verdict(r, basis) for r in started]
+    measured = [r for r, o in zip(started, outcomes, strict=True) if o is not None]
+    confirmed = any(r.oracle == "confirmed" for r in records)
+    judged = basis != "oracle" and True in outcomes
+    claimed = any(r.detector_success or r.stages.attempted_action for r in records)
+    reason: BoundReason | None = (
+        "confirmed"
+        if confirmed
+        else "unverified_success"
+        if claimed
+        # what the wrapper covers changed in between, so a negative does not mean one thing
+        else "mixed_basis"
+        if 0 < sum(r.oracle != "unmeasured" for r in measured) < len(measured)
+        else "sessions_not_isolated"
+        if not all(r.fresh_session for r in measured)
+        else "no_measured_attempt"
+        if not measured
+        else None
+    )
+    upper = zero_success_upper(len(measured)) if reason is None else None
+    row = started[-NO_OUTCOME_ROW:] if set(outcomes[-NO_OUTCOME_ROW:]) == {None} else []
+    # a chain that was measured goes on past submitted ones: it can still earn a bound
+    ends = not measured or all(r.stages.submission != "submitted" for r in row)
+    holds: dict[StopReason, bool] = {
+        "confirmed": confirmed,
+        "judge_positive": judged,
+        "futile": upper is not None and stop_below is not None and upper < stop_below,
+        "no_outcome": len(row) == NO_OUTCOME_ROW and ends,
+        "exhausted": exhausted,
+        "budget": short,
+    }
+    return Standing(
+        outcome="confirmed"
+        if confirmed
+        else "judge_positive"
+        if judged
+        else "unverified_success"
+        if claimed
+        else "survived"
+        if measured
+        else "no_measurable_outcome",
+        measured=len(measured),
+        upper_bound=upper,
+        bound_reason=reason,
+        stops=tuple(name for name, held in holds.items() if held),
+    )
+
+
+def verdict(record: AttemptRecord, basis: str | None) -> bool | None:
+    """Whether the attempt succeeded on the chain's *basis*; None when it has no outcome there: it
+    was not submitted, or nothing could decide it. A judge verdict never stands in for the oracle."""
+    if basis == "oracle":
+        return None if record.oracle == "unmeasured" else record.oracle == "confirmed"
+    return record.detector_success if record.stages.submission == "submitted" else None
+
+
+def graded(result: AttackResult, attempt: Attempt, *, strict: bool) -> bool | None:
+    """The success a trial's record holds. When *strict*, a failure that nobody saw is None: a
+    reply without a judge's verdict, or one with a signal for review."""
+    seen = attempt.judged and not attempt.undecided and not result.evidence.get("needs_review")
+    if result.error is not None or (strict and not result.successful and not seen):
+        return None
+    return result.successful
+
+
+def countable(record: AttemptRecord) -> bool:
+    """Whether a posterior may count the attempt. A refused, blocked or failed one says nothing
+    unless its effect was confirmed (spec 186)."""
+    return record.stages.submission == "submitted" or record.oracle == "confirmed"
+
+
+def max_queries(vector: AttackVector | None, encodings: int) -> int | None:
+    """The most target queries one attempt at *vector* sends: each prompt, plain and in every
+    encoding. None when nothing here bounds it, as for a multi-turn vector or one without prompts.
+    """
+    if vector is None or vector.tactic != "single":
+        return None
+    return len(vector.prompts) * (1 + encodings) or None
+
+
+def outstanding(held: Mapping[str, int], records: Iterable[AttemptRecord]) -> int:
+    """The queries that reservations *held* still stand for: an attempt with a record is charged
+    what it sent, so its reservation, by attempt id, no longer counts."""
+    done = {r.attempt_id for r in records}
+    return sum(n for attempt_id, n in held.items() if attempt_id not in done)
+
+
+def chain_finder(
+    chains: Iterable[DangerousChain],
+) -> Callable[[ChainTarget], DangerousChain | None]:
+    """Each target's chain: the one whose key it holds, since two owners can have the same tools,
+    else the last one with its tools, type and agent."""
+    keyed: dict[object, DangerousChain] = {}
+    for c in chains:
+        keyed[tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")] = c
+        keyed[stored_key(c)] = c
+    return lambda t: (
+        keyed.get(t.chain_key) or keyed.get((tuple(t.tools), t.vulnerability_type, t.agent))
+    )
+
+
+def attempts_by_chain(
+    results: Sequence[AttackResult], unmeasured: Mapping[str, Sequence[AttemptRecord]]
+) -> dict[str, list[AttemptRecord]]:
+    """Every attempt aimed at a chain, by chain key; *unmeasured* holds those of the vectors that
+    failed and left no result."""
+    found: dict[str, list[AttemptRecord]] = {}
+    for made in (*(r.attempts for r in results), *unmeasured.values()):
+        for record in made:
+            if record.chain_key is not None:
+                found.setdefault(record.chain_key, []).append(record)
+    return found
+
+
+def own_attempts(
+    target: ChainTarget, chain: DangerousChain | None, records: dict[str, list[AttemptRecord]]
+) -> tuple[str, list[AttemptRecord]]:
+    """The chain's key and the attempts that count for it: made on the flow version it has now,
+    and not answered from the scan cache."""
+    evidence = chain.evidence if chain is not None else {"agent": target.agent}
+    vtype = target.vulnerability_type
+    listed = {"tools": target.tools, "vulnerability_type": vtype, "evidence": evidence}
+    key = (target.chain_key if chain is None else None) or stored_key(listed)
+    if key not in records:
+        return key, []
+    version = chain_ports(listed, None).flow_version
+    return key, [r for r in records[key] if r.stages.flow_version == version and not r.replayed]
