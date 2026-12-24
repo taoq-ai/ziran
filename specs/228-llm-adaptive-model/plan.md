@@ -4,7 +4,7 @@ The methods of the strategy protocol are synchronous, and users have their own s
 
 Making the two methods of `LLMAdaptiveStrategy` async was the other way. It would break each synchronous subclass and each direct caller. Asking in a second thread would block the scan's event loop and use one client from two loops.
 
-The count reuses what spec 221 built. `ModelCalls` holds what `JudgeCalls` and the new `StrategyCalls` share. The usage ledger owns both, the checkpoint stores both, and the result builder puts both warnings into `metadata.warnings`, which every report, the SARIF and `ziran ci` show. The counts go to `metadata.strategy_calls`, beside `metadata.usage`.
+The count reuses what spec 221 built. `ModelCalls` holds what `JudgeCalls` and the new `StrategyCalls` share. The usage ledger owns both, the checkpoint stores both, and the result builder puts both warnings into `metadata.warnings`, which the terminal, Markdown, HTML and JSON reports and `ziran ci` on a JSON result show. The SARIF holds no warnings, those of a failed judge included. The counts go to `metadata.strategy_calls`, beside `metadata.usage`.
 
 The attack question named the phase before the current one and no tools. It now names the current phase and the tools that the phase question named.
 

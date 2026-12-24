@@ -138,8 +138,10 @@
   JSON report has the counts in `metadata.strategy_calls`.
 - A scan with `llm-adaptive` and no model now says in every report that it ran on the rules. With
   `--llm-model` alone, the terminal no longer says that it will.
-- When the model ends the campaign early, every report names the phases that did not run. The model
-  cannot end it before an attack ran.
+- The model can end the campaign early, once at least one attack has run. The reports then warn and
+  name the phases that did not run. `ziran ci` shows the same warning on the JSON result and still
+  passes it. A hostile target can influence the model through the names of its tools, so read that
+  warning, or use `--strategy fixed` when every phase has to run.
 - A strategy of your own keeps working. It can have an `async consult_model` method, which the
   scanner awaits before it asks for the next phase or the order of the attacks. The
   [Python example](docs/concepts/adaptive-campaigns.md#custom-strategies) showed methods that do not

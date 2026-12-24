@@ -67,7 +67,9 @@ The rules of `adaptive` then decide that question, and the scan goes on. This ha
 
 The terminal, Markdown, HTML and JSON reports then warn with the number of questions the model answered, the number the rules decided, and the first reason. `ziran ci` shows the same warning. The exit status and the gate do not change. The LLM judge often uses the same model, and [a judge that does not answer](detection-pipeline.md#a-judge-that-does-not-answer) does change them. The JSON report has the counts in `metadata.strategy_calls`, also when the model answered every question.
 
-When the model ends the campaign early, the reports warn with the phases that did not run. Such a result can still pass `ziran ci`, so read the warning before you rely on it: the target chooses its own tool names, and the model reads them. Use `fixed` when every phase has to run.
+#### When the model ends the campaign early
+
+The model can end the campaign once at least one attack has run. The reports then warn and name the phases that did not run. `ziran ci` shows the same warning on the JSON result and still passes it. A hostile target can influence the model through the names of its tools, so read that warning before you rely on the result. Use `fixed` when every phase has to run.
 
 ## Comparison
 

@@ -85,7 +85,7 @@ def test_the_rules_alone_give_another_order(clients: dict[str, Judge]) -> None:
 
 
 def test_its_calls_count_in_the_usage_and_the_budget(clients: dict[str, Judge]) -> None:
-    clients["gpt-4o"] = model = Model()
+    clients["gpt-4o"] = Model()
     _, report = scan(*SCAN)
     [entry] = [e for e in report["metadata"]["usage"]["entries"] if e["stage"] == "strategy"]
     assert (entry["calls"], entry["total_tokens"]) == (2, 220)
