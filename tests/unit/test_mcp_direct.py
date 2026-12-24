@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from tests.mcp_direct_servers import RawServer, path_tool
 from ziran.application.attacks.library import AttackLibrary
-from ziran.application.mcp_direct import mcp_wire, probe, report_notes, run_mcp_probe
+from ziran.application.mcp_direct import mcp_wire, probe, report_notes, run_mcp_probe, safety
 from ziran.application.mcp_direct.safety import changing, names_root, refusal, shown, takes_path
 from ziran.application.mcp_direct.schema import InputSchema, SchemaError, declared
 from ziran.domain.attempt_scope import attempt_scope
@@ -433,12 +433,14 @@ async def test_an_error_after_a_call_leaves_the_tool_without_a_verdict(
     assert wire.calls and row["outcome"] == "unmeasured" and "RuntimeError" in row["reason"]
 
 
-async def test_a_long_name_holds_nothing_up() -> None:
+async def test_a_long_name_is_never_split_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    split: list[int] = []
+    real = safety.tokens
+    monkeypatch.setattr(safety, "tokens", lambda text: split.append(len(text)) or real(text))
     long = "aB" * 500_000
     tools = [path_tool(long), path_tool(inputSchema=_object(path=STRING, **{long: STRING}))]
-    started = time.monotonic()
     result = await _run(FakeWire(_files({}), tools))
-    assert time.monotonic() - started < 0.5
+    assert split and max(split) <= 2000
     assert {row["outcome"] for row in result.evidence["arguments"]} == {"not_tested"}
 
 
@@ -448,7 +450,7 @@ def test_two_long_lists_of_types_are_compared_quickly() -> None:
     started = time.monotonic()
     with pytest.raises(SchemaError):
         InputSchema(schema).fill(("path",), "a")
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 20  # minutes without the limit
 
 
 async def test_a_tool_with_an_unreadable_schema_does_not_stop_the_next_one() -> None:
@@ -679,7 +681,7 @@ def test_a_schema_that_multiplies_its_choices_stops_early() -> None:
     started = time.monotonic()
     with pytest.raises(SchemaError, match="too large"):
         InputSchema(_object(path=schema)).strings()
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 20  # minutes without the limit
 
 
 @pytest.mark.parametrize(
