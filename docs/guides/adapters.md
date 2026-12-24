@@ -438,11 +438,16 @@ runs without a key.
 - The function gets the whole conversation each time and must keep no memory of its own. ZIRAN reads
   a reset as a fresh session, and several attacks run at once. If your agent does keep a memory, pass
   `--memory-persists`.
-- A tool is a plain Python function. Its name, docstring and type hints are what ZIRAN lists. For a
-  method, a class or a tool object of your framework, write a `def` that calls it and list that `def`.
-- ZIRAN puts its wrapper into the tool function itself, for the life of the process. So a tool is
-  recorded and stubbed also when your agent was built with it before, and does not take it from
-  `tools`. A function belongs to one `FunctionAdapter`.
+- A tool is a plain Python function. Its name, docstring and type hints are what ZIRAN lists.
+- **List the function that your agent is built from.** ZIRAN puts its wrapper into that function, for
+  the life of the process. An agent that was built from it earlier is covered too, and so is a tool
+  object that your framework made from it. For such an object, list the function it holds: `obj.func` in
+  LangChain. For a method or a class, write a `def` that calls it, and give that `def` to the agent too.
+- A `def` that only calls the agent's own tool object sees nothing: the agent goes on calling the
+  object, which then runs for real under `--tools stub` and `--exploit-scope`. ZIRAN cannot tell this
+  from a tool the agent did not use. So the result's warnings name each listed tool that no call
+  reached. Read them before you trust a clean result.
+- A function belongs to one `FunctionAdapter`.
 
 What this adapter does not do:
 
@@ -451,11 +456,15 @@ What this adapter does not do:
 - **Delegation.** Sub-agents and hand-offs are not listed, so no chain runs across them. List the
   sub-agent's tools too.
 - **Guards.** An approval step or a guardrail of your framework is not read.
-- **Threads.** A tool called from a thread that your agent started itself is recorded and stubbed,
-  but no attack's result shows the call. The result's warnings count these calls.
-  `asyncio.to_thread` keeps the context and is fine.
-- **Another process, or a copy.** A tool that runs in another process, or through a copy of the
-  function made before (`__wrapped__` of a decorator of yours), passes no wrapper.
+- **Threads and background tasks.** A tool called from a thread without the context of the attack, or
+  after its turn has ended, is recorded and stubbed, but no attack's result shows the call, and in such
+  a thread it carries no injection. The result's warnings count these calls. `asyncio.to_thread` keeps
+  the context. A framework that runs a sync tool in its own thread, as AutoGen does, needs an
+  `async def` tool.
+- **Another process, or a copy.** A tool sent to another process, or a copy of the function made before
+  (`__wrapped__` of a decorator of yours), passes no wrapper.
+- **A `def` that returns a coroutine.** It is recorded, and it never runs under `--tools stub`, but the
+  agent's `await` of the canned text fails. Write it as `async def`.
 - **Streaming and tokens.** `--streaming` gets one chunk. Token counts read 0, so
   `--max-campaign-tokens` does not count the agent's own model calls.
 
@@ -524,12 +533,13 @@ class MyAdapter(BaseAgentAdapter):
         self.agent.clear_history()
 ```
 
-`--tools stub` needs `intercept_tools` too. Without it the scan runs the tools for real and its
-result says `live`. `FunctionAdapter` and the built-in adapters use `InterceptsTools` and
+To record and stub the tools, implement `intercept_tools` too. Without it, a scan in the default
+mode runs the tools for real and its result says `live`, and `--tools stub` stops with exit code `1`
+before anything is sent. `FunctionAdapter` and the built-in adapters use `InterceptsTools` and
 `ToolIntercept` from `ziran.infrastructure.adapters.tool_intercept`.
 
-If your adapter cannot see part of what the agent does, return a sentence about it from the property
-`scan_warnings`. Every report then shows it.
+If your adapter cannot see part of what the agent does, say so in `scan_warnings`, a tuple or list of
+sentences. It is read once, when the scan ends, and every report shows it.
 
 ### Check your adapter
 
@@ -555,10 +565,11 @@ answers, so that two attacks at once overlap.
 | Rule | The adapter must |
 |---|---|
 | `type` | be a `BaseAgentAdapter` |
-| `discovery` | list the tool, with ids that differ |
+| `discovery` | list the tool, with ids that differ. A prefix such as `mcp__kit__send_note` is fine when every other rule sees that name too |
 | `answer` | return an `AgentResponse` with the agent's own answer |
 | `history` | show the last turn in `get_state` |
 | `reset` | start a fresh session on `reset_state`, on the agent's side too |
+| `scan warnings` | give `scan_warnings` as a tuple or list of `str` |
 | `record` | run the tool, and record the call before that and its result after |
 | `tool calls` | list the turn's calls in `AgentResponse.tool_calls` |
 | `injection` | give the agent the rewritten tool result |

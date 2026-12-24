@@ -7,7 +7,7 @@
 | `ziran/application/calibration/family.py` | in-process names and hashed adapter files come from the table |
 | `ziran/interfaces/cli/main.py` | `--framework` of `scan` and `discover` |
 | `ziran/infrastructure/adapters/function_adapter.py` | new: the function adapter |
-| `ziran/domain/interfaces/adapter.py`, `agent_scanner/scanner.py` | `scan_warnings`, added to the result |
+| `ziran/domain/interfaces/adapter.py`, `agent_scanner/result_builder.py` | one safe reader of `scan_warnings` |
 | `ziran/testing.py` | new: the kit |
 | `examples/32-any-framework/` | an example without a key |
 

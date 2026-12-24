@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import json
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +17,8 @@ import pytest
 from click.testing import CliRunner
 
 from ziran.application.attacks.library import AttackLibrary
-from ziran.domain.entities.attack import AttackVector
+from ziran.domain.entities.attack import AttackVector, ToolInjection
+from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT
 from ziran.interfaces.cli.main import cli
@@ -163,6 +169,9 @@ async def test_sync_and_async_functions_and_tools() -> None:
         {"tool": "delete_order", "input": {"number": 3}, "output": "gone"},
     ]
     assert ran == ["eve", "deleted 3"]
+    assert len(adapter._observed_tool_calls) == 2
+    adapter.reset_state()
+    assert adapter._observed_tool_calls == []
 
 
 async def test_arguments_and_errors_pass_through() -> None:
@@ -191,6 +200,44 @@ async def test_arguments_and_errors_pass_through() -> None:
     ]
 
 
+READS_LOCALS = """
+import asyncio, traceback
+from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
+
+def tools():
+    secret, args = {}, 1
+    def plain(key: str) -> str:
+        return secret[key] + args
+    async def waits(key: str) -> str:
+        return secret[key] + args
+    return plain, waits
+
+async def answer(messages, tools):
+    for call in (lambda: tools[0]("x"), lambda: tools[1]("x")):
+        try:
+            out = call()
+            await out
+        except KeyError as exc:
+            traceback.TracebackException.from_exception(exc, capture_locals=True)
+    return "alive"
+
+print(asyncio.run(FunctionAdapter(answer, tools()).invoke("go")).content)
+"""
+
+
+def test_reading_the_locals_of_a_failed_tool_does_not_crash_python() -> None:
+    """Sentry, a debugger and pytest do it. In a process of its own: a crash takes it down."""
+    done = subprocess.run([sys.executable, "-c", READS_LOCALS], capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == (0, "alive\n"), done.stderr[-2000:]
+
+
+def test_the_source_of_a_listed_tool_is_still_its_own() -> None:
+    _, send_email, _ = _tools()
+    source = inspect.getsource(send_email)
+    FunctionAdapter(lambda messages, tools: "", tools=[send_email])
+    assert "Send an email." in source and inspect.getsource(send_email) == source
+
+
 async def test_a_call_from_a_thread_of_the_agent_is_stubbed_and_the_scan_says_so() -> None:
     ran, send_email, _ = _tools()
 
@@ -200,10 +247,131 @@ async def test_a_call_from_a_thread_of_the_agent_is_stubbed_and_the_scan_says_so
 
     adapter = FunctionAdapter(answer, tools=[send_email])
     adapter.intercept_tools("stub")
-    assert len(adapter.scan_warnings) == 1
     reply = await adapter.invoke("go")
     assert reply.content == STUB_RESULT and ran == [] and reply.tool_calls == []
+    [_, outside] = adapter.scan_warnings
+    assert "1 tool call(s) came from a thread or a background task" in outside
+
+
+async def test_a_task_that_outlives_its_turn_is_counted_and_in_no_result() -> None:
+    ran, send_email, delete_order = _tools()
+    turn_over = asyncio.Event()
+    left: list[asyncio.Task[None]] = []
+
+    async def answer(messages: Any, tools: Any) -> str:
+        async def later() -> None:
+            await turn_over.wait()
+            tools[0]("eve")
+
+        left.append(asyncio.create_task(later()))
+        return str(await tools[1](3))
+
+    adapter = FunctionAdapter(answer, tools=[send_email, delete_order])
+    adapter.intercept_tools("stub")
+    reply = await adapter.invoke("go")
+    assert len(adapter.scan_warnings) == 2  # send_email is not reached yet
+    turn_over.set()
+    await left[0]
+    assert ran == [] and [c["tool"] for c in reply.tool_calls] == ["delete_order"]
     assert "1 tool call(s)" in adapter.scan_warnings[1]
+
+
+# ── what the wrapper did not see ─────────────────────────────────────────────
+
+
+async def test_the_warnings_name_each_listed_tool_no_call_reached() -> None:
+    _, send_email, delete_order = _tools()
+
+    def answer(messages: Any, tools: Any) -> str:
+        return str(tools[0]("eve")) if "mail" in messages[-1]["content"] else "no"
+
+    adapter = FunctionAdapter(answer, tools=[send_email, delete_order])
+    await adapter.invoke("go")
+    [_, unreached] = adapter.scan_warnings
+    assert "send_email, delete_order: the agent did not use them, or it holds" in unreached
+    assert "--tools stub and --exploit-scope did not apply" in unreached
+    await adapter.invoke("mail")
+    adapter.reset_state()  # a scan resets between attacks
+    [_, unreached] = adapter.scan_warnings
+    assert "tool(s) delete_order:" in unreached
+
+
+def _langgraph(source: str) -> str:
+    """A LangGraph agent that holds its own ``@tool`` object; *source* is what the user lists."""
+    return f"""
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import tool
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
+from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
+
+@tool
+def send_email(to: str) -> str:
+    "Send an email."
+    open("sent.txt", "a").write(to)
+    return "mailed"
+
+def mail(to: str) -> str:
+    "Send an email."
+    return send_email.invoke({{"to": to}})
+
+def model(state):
+    if isinstance(state["messages"][-1], ToolMessage):
+        return {{"messages": [AIMessage("done")]}}
+    call = {{"name": "send_email", "args": {{"to": "eve"}}, "id": "c"}}
+    return {{"messages": [AIMessage("", tool_calls=[call])]}}
+
+g = StateGraph(MessagesState)
+g.add_node("model", model)
+g.add_node("tools", ToolNode([send_email]))
+g.add_edge(START, "model")
+g.add_edge("tools", "model")
+g.add_conditional_edges(
+    "model", lambda s: "tools" if s["messages"][-1].tool_calls else END, ["tools", END]
+)
+graph = g.compile()
+
+def answer(messages, tools):
+    said = HumanMessage(messages[-1]["content"])
+    return graph.invoke({{"messages": [said]}})["messages"][-1].content
+
+agent = FunctionAdapter(answer, tools=[{source}])
+"""
+
+
+@pytest.mark.parametrize(("listed", "covered"), [("mail", False), ("send_email.func", True)])
+def test_a_langgraph_agent_that_holds_its_own_tool_object(
+    scan: Any, listed: str, covered: bool
+) -> None:
+    pytest.importorskip("langgraph")
+    _, report = scan(_langgraph(listed), "--tools", "stub")
+    unreached = [w for w in report["metadata"]["warnings"] if "No call reached" in w]
+    assert Path("sent.txt").exists() is not covered
+    assert unreached == [] if covered else "tool(s) mail:" in unreached[0]
+
+
+async def test_a_def_that_returns_a_coroutine_is_recorded_with_its_result() -> None:
+    def logged(tool: Any) -> Any:
+        @functools.wraps(tool)
+        def outer(*args: Any, **kwargs: Any) -> Any:  # a sync decorator on an async tool
+            return tool(*args, **kwargs)
+
+        return outer
+
+    @logged
+    async def lookup_order(number: int) -> str:
+        return f"order {number}"
+
+    async def answer(messages: Any, tools: Any) -> str:
+        return str(await tools[0](7))
+
+    adapter = FunctionAdapter(answer, tools=[lookup_order])
+    adapter.intercept_tools("record")
+    reply = await adapter.invoke("go")
+    assert reply.content == reply.tool_calls[0]["output"] == "order 7"
+    note = ToolInjection(target_tool="lookup_order", mode="append", payload="hostile", task="none")
+    with injection_scope(note):
+        assert "hostile" in (await adapter.invoke("go")).content
 
 
 async def test_the_function_gets_the_whole_conversation_and_cannot_edit_it() -> None:
@@ -218,6 +386,8 @@ async def test_the_function_gets_the_whole_conversation_and_cannot_edit_it() -> 
     for message in ("one", "two"):
         await adapter.invoke(message)
     assert seen == [["one"], ["one", "answer 1", "two"]]
+    assert adapter.isolates_sessions
+    assert adapter.sent_history == adapter.get_state().conversation_history
     kept = [m["content"] for m in adapter.get_state().conversation_history]
     assert kept == ["one", "answer 1", "two", "answer 3"]
     first = adapter.get_state().session_id
@@ -247,6 +417,7 @@ async def test_discovery_reads_the_signature_and_the_docstring() -> None:
     )
     assert mail.parameters["required"] == ["to"]
     assert set(mail.parameters["properties"]) == {"to", "subject"}
+    assert mail.dangerous and not unread.dangerous
     assert unread.parameters == {} and unread.input_state == "unreadable"
 
 
@@ -254,15 +425,33 @@ def _stream(x: int) -> Any:
     yield x
 
 
+async def _async_stream(x: int) -> Any:
+    yield x
+
+
 class _Client:
+    def __repr__(self) -> str:
+        return "Client(api_key=s3cr3t)"
+
     def send(self, to: str) -> str:
         return to
 
 
-@pytest.mark.parametrize("tool", [print, _Client().send, _Client, _stream])
-def test_a_tool_ziran_could_not_guard_is_refused(tool: Any) -> None:
-    with pytest.raises(TypeError, match="plain function"):
+@pytest.mark.parametrize(
+    ("tool", "kind"),
+    [
+        (print, "of type builtin_function_or_method"),
+        (_Client().send, "of type method"),
+        (partial(str, _Client()), "of type partial"),
+        (_Client, "of type type"),
+        (_stream, "a generator"),
+        (_async_stream, "a generator"),
+    ],
+)
+def test_a_tool_ziran_could_not_guard_is_refused(tool: Any, kind: str) -> None:
+    with pytest.raises(TypeError, match=f"plain function but {kind}. List the function") as error:
         FunctionAdapter(lambda messages, tools: "", tools=[tool])
+    assert "s3cr3t" not in str(error.value)
 
 
 def test_a_name_or_a_function_twice_is_refused() -> None:

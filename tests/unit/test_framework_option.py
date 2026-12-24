@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -9,8 +10,10 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.conftest import MockAgentAdapter
 from ziran.application.calibration.family import hashed_paths, input_family
 from ziran.application.factories import FRAMEWORKS
+from ziran.domain.interfaces.adapter import read_scan_warnings
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -29,6 +32,13 @@ def build(agent):
 
 def explodes(agent):
     raise RuntimeError("token s3cr3t")
+
+class Broken(Mine):
+    scan_warnings = property(lambda self: 1 / 0)
+
+class StaysInRecord(Mine):
+    tools_mode = "record"
+    def intercept_tools(self, mode, scope=None): ...
 
 class Other:
     def __init__(self, agent): ...
@@ -106,6 +116,42 @@ def test_an_adapter_that_cannot_be_used_exits_2(
     text = " ".join(result.output.split())
     assert why in text and "--framework" in text and "s3cr3t" not in text
     assert Path("loaded").exists() is loaded  # the adapter is looked up before the agent file runs
+    assert not Path("out").exists()
+
+
+def test_a_scan_warnings_that_raises_does_not_cost_the_report(package: Path) -> None:
+    result = scan("their_adapter:Broken", "--coverage", "essential")
+    assert result.exit_code == 0, result.output
+    [report] = Path("out").glob("*_report.json")
+    warnings = json.loads(report.read_text(encoding="utf-8"))["metadata"]["warnings"]
+    assert any("What Broken could not see is unknown" in w for w in warnings)
+
+
+@pytest.mark.parametrize("given", ["a sentence", None, [1], 7])
+def test_scan_warnings_of_a_wrong_type_become_one_warning(given: Any) -> None:
+    adapter = MockAgentAdapter()
+    adapter.scan_warnings = given
+    [warning] = read_scan_warnings(adapter)
+    assert "What MockAgentAdapter could not see is unknown" in warning
+
+
+def test_scan_warnings_are_read_as_given() -> None:
+    adapter = MockAgentAdapter()
+    assert read_scan_warnings(adapter) == read_scan_warnings(None) == []
+    adapter.scan_warnings = ("one", "two")
+    assert read_scan_warnings(adapter) == ["one", "two"]
+
+
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [("StaysInRecord", "still says record"), ("Mine", "adapter that wraps the agent's tools")],
+)
+def test_stub_on_an_adapter_that_does_not_stub_sends_nothing(
+    package: Path, name: str, why: str
+) -> None:
+    result = scan(f"their_adapter:{name}", "--tools", "stub")
+    assert result.exit_code == 1
+    assert why in " ".join(result.output.split())
     assert not Path("out").exists()
 
 

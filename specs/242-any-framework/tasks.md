@@ -10,3 +10,8 @@
 - [x] Scan the example with the real command in record and stub mode, and a safe variant.
 - [x] Write the guide, the example, the references and the changelog entry.
 - [x] Reverse each guard in a copy and check that a test fails.
+- [x] Name the listed tools that no call reached, and prove it on a LangGraph agent that holds its own tool object.
+- [x] Count the calls after a turn has ended, and await a coroutine that a `def` returns.
+- [x] Refuse `--tools stub` when the adapter stays in another mode.
+- [x] Let each half of a kit rule have a broken adapter that only this half catches.
+- [x] Compile the guard with the free variables of the tool, so that reading its locals is safe.

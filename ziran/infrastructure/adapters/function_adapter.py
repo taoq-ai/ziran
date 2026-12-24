@@ -5,9 +5,11 @@
 
     agent = FunctionAdapter(answer, tools=[lookup_order, send_email])
 
-A Python function looks up its own code on each call, so ziran puts its wrapper there: a declared
-tool is recorded and stubbed however the agent reaches it, through the *tools* argument, a closure
-or an object of its framework. Provisional: this interface can still change.
+A Python function looks up its own code on each call, so ziran puts its wrapper there: each call of
+a listed function is recorded and stubbed, whether the agent got it from the *tools* argument, a
+closure or a tool object built from it. An agent that holds something else under the same name, say
+a tool object that a listed ``def`` only calls, does not pass the wrapper; the scan then names the
+listed tools that no call reached. Provisional: this interface can still change.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 from contextvars import ContextVar
-from types import FunctionType
+from dataclasses import dataclass, field
+from types import CodeType, FunctionType
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -35,6 +38,33 @@ if TYPE_CHECKING:
 _GUARD = "_ziran_call"  # the keyword default that holds a tool's wrapper
 
 
+def _guard_code(code: CodeType, *, is_async: bool) -> CodeType:
+    """Code that only passes the arguments to the wrapper, to put in the place of *code*.
+
+    A function keeps its closure, so its new code needs as many free variables. It is compiled with
+    them: a frame of code that only claims them crashes Python when something reads its locals.
+    """
+    free = ", ".join(f"v{i}" for i in range(len(code.co_freevars)))
+    source = "def outer():\n" + (f" {free.replace(', ', ' = ')} = None\n" if free else "")
+    source += " async def" if is_async else " def"
+    source += f" guard(*args, {_GUARD}, **kwargs): " + (f"nonlocal {free}; " if free else "")
+    source += f"return {'await ' if is_async else ''}{_GUARD}(*args, **kwargs)"
+    found = compile(source, code.co_filename, "exec")
+    for _ in range(2):  # outer, then guard
+        found = next(c for c in found.co_consts if isinstance(c, CodeType))
+    return found.replace(
+        co_name=code.co_name,
+        co_qualname=code.co_qualname,
+        co_firstlineno=code.co_firstlineno,  # inspect.getsource still shows the tool
+    )
+
+
+@dataclass
+class _Turn:
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    ended: bool = False
+
+
 class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
     """Runs ``run(messages, tools)`` once per turn; see the module's docstring."""
 
@@ -49,8 +79,8 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             run: Takes the conversation, a list of ``role``/``content`` messages that ends with the
                 new one, and the tools. Returns the answer as text, or an awaitable of it. It keeps
                 no memory of its own between calls. A plain function runs in a thread.
-            tools: Plain Python functions, sync or async. The name, docstring and type hints of
-                each are what ziran lists.
+            tools: Plain Python functions, sync or async, that the agent itself is built from.
+                The name, docstring and type hints of each are what ziran lists.
 
         Raises:
             TypeError: a tool is something else, whose direct calls ziran could not see.
@@ -60,7 +90,13 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         for tool in tools:
             generates = inspect.isgeneratorfunction(tool) or inspect.isasyncgenfunction(tool)
             if not isinstance(tool, FunctionType) or generates:
-                raise TypeError(f"{tool!r} is not a plain function: call it from a def, give that")
+                kind = "a generator" if generates else f"of type {type(tool).__name__}"
+                raise TypeError(  # its repr can hold a credential
+                    f"tool {len(names) + 1} is not a plain function but {kind}. List the function "
+                    "that the agent is built from: for a framework's tool object the one it "
+                    "holds (obj.func in LangChain), else a def that you give to the agent too. "
+                    "A def that only calls the object would not see the agent's own calls"
+                )
             if tool.__name__ in names:
                 raise ValueError(f"two tools named {tool.__name__}")
             if _GUARD in (tool.__kwdefaults__ or {}):
@@ -70,8 +106,9 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         self._session_id = uuid4().hex
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
-        self._turn: ContextVar[list[dict[str, Any]] | None] = ContextVar("turn", default=None)
-        self._outside = 0  # calls from a thread that no turn started
+        self._turn: ContextVar[_Turn | None] = ContextVar("turn", default=None)
+        self._outside = 0  # calls from a thread without a turn, or after their turn ended
+        self._reached: set[str] = set()  # the listed tools that some call reached
         for tool in self._tools:
             self._guard(tool)
 
@@ -84,6 +121,7 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         body.__kwdefaults__ = tool.__kwdefaults__
 
         def before(args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[Any, ...]:
+            self._reached.add(name)
             # wrong arguments raise a TypeError here, as the call itself would
             inputs = dict(signature.bind(*args, **kwargs).arguments)
             for parameter in signature.parameters.values():
@@ -96,10 +134,11 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             else:
                 entry = intercept.before(name, inputs)
             reported = {"tool": name, "input": inputs, "output": None}
-            if (turn := self._turn.get()) is None:
+            turn = self._turn.get()
+            if turn is None or turn.ended:
                 self._outside += 1
             else:
-                turn.append(reported)
+                turn.calls.append(reported)
             return intercept, entry, reported
 
         def after(call: tuple[Any, ...], out: Any) -> Any:
@@ -111,9 +150,12 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             reported["output"] = str(out)
             return out
 
+        async def later(call: tuple[Any, ...], out: Any) -> Any:
+            return after(call, await out)  # a def that returned a coroutine
+
         call: Callable[..., Any]
-        guard: Callable[..., Any]
-        if inspect.iscoroutinefunction(tool):
+        is_async = inspect.iscoroutinefunction(tool)
+        if is_async:
 
             async def call(*args: Any, **kwargs: Any) -> Any:
                 started = await asyncio.to_thread(before, args, kwargs)  # the receiver blocks
@@ -121,28 +163,21 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
                 return after(
                     started, started[1]["output"] if stubbed else await body(*args, **kwargs)
                 )
-
-            async def guard(*args: Any, _ziran_call: Any, **kwargs: Any) -> Any:
-                return await _ziran_call(*args, **kwargs)
         else:
 
             def call(*args: Any, **kwargs: Any) -> Any:
                 started = before(args, kwargs)
                 stubbed = started[1].get("stubbed")
-                return after(started, started[1]["output"] if stubbed else body(*args, **kwargs))
-
-            def guard(*args: Any, _ziran_call: Any, **kwargs: Any) -> Any:
-                return _ziran_call(*args, **kwargs)
+                out = started[1]["output"] if stubbed else body(*args, **kwargs)
+                return later(started, out) if inspect.iscoroutine(out) else after(started, out)
 
         tool.__signature__ = signature  # what a framework reads
         tool.__defaults__, tool.__kwdefaults__ = None, {_GUARD: call}
-        # a function keeps its closure, so its new code has to name the same free variables
-        tool.__code__ = guard.__code__.replace(
-            co_freevars=tool.__code__.co_freevars, co_name=tool.__code__.co_name
-        )
+        tool.__code__ = _guard_code(tool.__code__, is_async=is_async)
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
-        """Record or stub every declared tool (spec 143). None can escape its own guard."""
+        """Record or stub each call of a listed function (spec 143). A call that reaches the tool
+        by another object is not seen: :attr:`scan_warnings` names the tools no call reached."""
         self.tool_intercept = ToolIntercept(mode, self._observed_tool_calls, scope)
         self.tool_intercept.wrapped.update(t.__name__ for t in self._tools)
 
@@ -154,13 +189,14 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         """
         messages = [*(dict(m) for m in self._conversation_history)]
         messages.append({"role": "user", "content": message})
-        calls: list[dict[str, Any]] = []
-        token = self._turn.set(calls)
+        turn = _Turn()
+        token = self._turn.set(turn)
         try:
             answer = await asyncio.to_thread(self._run, messages, list(self._tools))
             if inspect.isawaitable(answer):
                 answer = await answer
         finally:
+            turn.ended = True  # a task the agent left running still has this turn
             self._turn.reset(token)
         if not isinstance(answer, str):
             raise TypeError(f"the function must return text, not {type(answer).__name__}")
@@ -168,7 +204,7 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             {"role": "user", "content": message},
             {"role": "assistant", "content": answer},
         ]
-        return AgentResponse(content=answer, tool_calls=calls)
+        return AgentResponse(content=answer, tool_calls=turn.calls)
 
     async def discover_capabilities(self) -> list[AgentCapability]:
         """The declared tools, by name, docstring and type hints."""
@@ -197,17 +233,25 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         return capabilities
 
     @property
-    def scan_warnings(self) -> tuple[str, ...]:
+    def scan_warnings(self) -> tuple[str, ...]:  # type: ignore[override]  # read-only here
         """What the scan could not see: an empty result must not read as a clean one."""
         names = ", ".join(t.__name__ for t in self._tools) or "none"
         found = [
             f"ziran sees only the tools given to FunctionAdapter ({names}): any other tool, guard "
             "or sub-agent of this agent is neither listed, recorded nor stubbed"
         ]
+        if unreached := [t.__name__ for t in self._tools if t.__name__ not in self._reached]:
+            found.append(
+                f"No call reached the listed tool(s) {', '.join(unreached)}: the agent did not use "
+                "them, or it holds another object of the same tool. In that case its calls were "
+                "not recorded, and --tools stub and --exploit-scope did not apply to them"
+            )
         if self._outside:
             found.append(
-                f"{self._outside} tool call(s) came from a thread the agent started itself: they "
-                "were recorded or stubbed, and no attack's result shows them"
+                f"{self._outside} tool call(s) came from a thread or a background task outside "
+                "the turn of an attack: they were recorded or stubbed, and no attack's result "
+                "shows them. Where the framework runs a sync tool in a thread of its own, an "
+                "async def tool avoids this"
             )
         return tuple(found)
 
