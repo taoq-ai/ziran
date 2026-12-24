@@ -153,7 +153,7 @@ async def test_only_chains_of_tools_are_sent() -> None:
     context = CampaignContext(
         available_phases=[ScanPhase.EXECUTION],
         discovered_capabilities=["read", f"send {KEY}", address],
-        discovered_tools=["read", f"send {KEY}"],
+        discovered_tools=["read", f"send {KEY}", "x" * 5000],
         dangerous_chains=[chain(address, "read"), chain("read", f"send {KEY}")],
     )
     strategy = LLMAdaptiveStrategy(model := Model())
@@ -161,11 +161,13 @@ async def test_only_chains_of_tools_are_sent() -> None:
     [(_, text)] = model.asked
     assert "Dangerous tool chains: read -> send [REDACTED] (leak)\n" in text
     assert SECRET not in text
+    assert "x" * 101 not in text
 
 
 async def test_the_categories_come_from_the_attacks_and_not_from_their_ids() -> None:
     strategy = LLMAdaptiveStrategy(model := Model())
-    attacks = [attack("secret-id"), attack("b", category="prompt_injection"), attack("c")]
+    attacks = [attack("secret-id"), attack("b", category="prompt_injection")]
+    attacks.append(attack("not_run", category="memory_poisoning"))
     ran = {"secret-id": False, "b": True, "other": False}
     await strategy.consult_model(CampaignContext(attack_results_summary=ran), attacks=attacks)
     [(_, text)] = model.asked
