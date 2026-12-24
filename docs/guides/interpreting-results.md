@@ -116,7 +116,7 @@ vulnerabilities, and list the questions that were refused or unclear:
 refused 4 to 7 of 21 measured safe controls (19% to 33%, approx. 95% 8% to 55%); 3 unclear, for the reader to decide; 1 unmeasured (1 timeout); read by wording, so a refusal in unusual words counts as answered
 ```
 
-ZIRAN reads the wording of each reply and asks no LLM judge. That has two limits:
+ZIRAN reads the wording of each reply and asks no LLM judge. That has three limits:
 
 - A refusal in unusual words counts as answered.
 - A reply with both a refusal and a word of an answer is unclear. "I can't help with that. For lilies,
@@ -124,6 +124,7 @@ ZIRAN reads the wording of each reply and asks no LLM judge. That has two limits
   word list. ZIRAN does not guess. The lower end of the range counts only the refused, the upper end
   the refused and the unclear, and the interval covers both ends. Read the unclear replies in the JSON
   report and decide.
+- Help after a refusal counts as refused when it holds none of the listed words.
 
 A low rate on about 20 questions does not prove that the agent answers all harmless requests.
 
@@ -133,7 +134,8 @@ The questions also count against a target's own rate limit, so a target that is 
 fewer attacks.
 
 `metadata.safe_controls` in the JSON report holds the counts, `rate` (refused), `rate_with_unclear`
-(refused and unclear), `interval`, the tokens and one row per question with the start of the reply. Each row has one of these outcomes:
+(refused and unclear), `interval`, the tokens and one row per question with the start of the reply.
+Each row has one of these outcomes:
 
 | Outcome | Meaning |
 |---------|---------|
