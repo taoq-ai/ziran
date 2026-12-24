@@ -112,12 +112,12 @@ async def _read_list(
     kind: str,
     ask: Callable[[int, str, dict[str, Any]], Awaitable[dict[str, Any]]],
     request_ids: Iterator[int],
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
     """Read every page of ``<kind>/list``, or raise: part of a list is never returned.
 
     *ask* sends one request and limits the bytes; the ids are shared by all lists of a server and
-    so count its pages. A server without the method has an empty list, except for tools: an empty
-    list would remove the tools that a later run compares with.
+    so count its pages. A server without the method has an empty list. For tools it is ``None``,
+    because ``watch()`` takes that for an error if there are stored tools.
     """
     method = f"{kind}/list"
     items: list[dict[str, Any]] = []
@@ -129,9 +129,9 @@ async def _read_list(
         try:
             result = _result(method, await ask(request_id, method, params))
         except _NotOfferedError:
-            if params or kind == "tools":
+            if params:
                 raise
-            return []
+            return None if kind == "tools" else []
         page = result.get(kind)
         if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
             raise _ListNotReadError(f"{method} returned no list of objects")

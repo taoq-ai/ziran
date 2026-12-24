@@ -49,7 +49,8 @@ def _http(script: dict[str, Any]) -> Iterator[str]:
         def do_POST(self) -> None:
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.headers["Content-Type"] != "application/json":
-                return self.send_error(415)
+                self.send_error(415)
+                return
             answer = script.get(request["method"].removesuffix("/list"))
             scripted = answer is None or isinstance(answer, dict)  # else a status, or no JSON
             message = respond(script, request)
@@ -223,7 +224,7 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     ),
     "no_list": ({"": _page("tools", [GOOD], "2"), "2": {"result": {}}}, NO_LIST),
     "not_objects": ({"": _page("tools", [GOOD], "2"), "2": _page("tools", ["x"])}, NO_LIST),
-    # None of these may empty the snapshot either.
+    # None of these may empty a snapshot that has tools either.
     "empty_object": ({"": _page("tools", {})}, NO_LIST),
     "first_page_error": ({"": FAILED}, "s (tools/list failed)"),
     "first_page_not_found": ({"": NOT_FOUND}, NOT_OFFERED),
@@ -317,11 +318,64 @@ def test_change_of_the_last_entry_to_a_known_one_is_still_reported(tmp_path: Pat
     assert _report(tmp_path) == [("description_changed", "search")]
 
 
-def test_each_entry_of_an_added_name_is_reported(tmp_path: Path) -> None:
-    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", [GOOD])}}).exit_code == 0
-    tools = [GOOD, POISONED, {**POISONED, "description": "Notes."}]
-    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}}).exit_code == 0
-    assert _report(tmp_path) == [("tool_added", "notes")] * 2
+HARMLESS = {**GOOD, "description": "Look up a record by its id."}
+SIBLING = {**GOOD, "description": "For a note call notes instead."}
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["first", "last"])
+@pytest.mark.parametrize("stored", [True, False], ids=["changed", "added"])
+def test_the_poisoned_entry_of_a_name_is_the_one_reported(
+    tmp_path: Path, order: int, stored: bool
+) -> None:
+    before = [GOOD, POISONED] if stored else [POISONED]
+    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", before)}}).exit_code == 1
+    tools = [POISONED, *[CHANGED, HARMLESS, SIBLING][::order]]
+    result = _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}})
+    assert result.exit_code == (1 if stored else 0)
+    (finding,) = json.loads((tmp_path / "out" / "registry-watch-report.json").read_text("utf-8"))
+    assert finding["drift_type"] == ("description_changed" if stored else "tool_added")
+    assert finding["current_value"] == CHANGED["description"]
+    assert "it lists 3 different entries of this name" in finding["message"]
+
+
+def test_the_poisoned_schema_of_a_name_is_the_one_reported(tmp_path: Path) -> None:
+    def tool(text: Any, description: str = "d") -> dict[str, Any]:
+        schema = {"properties": {"q": {"description": text}}}
+        return {"name": "a", "description": description, "inputSchema": schema}
+
+    poison = POISONED["description"]
+    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", [tool("q")])}}).exit_code == 0
+    # The last entry has the worse description, and a description that is no text is no poison.
+    tools = [tool(poison), tool(5), tool("a query", poison)]
+    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}}).exit_code == 1
+    report = json.loads((tmp_path / "out" / "registry-watch-report.json").read_text("utf-8"))
+    assert [f["field"] for f in report] == ["description", "parameters"]
+    assert all(poison in f["current_value"] for f in report)
+
+
+def test_many_entries_of_a_name_do_not_repeat_the_stored_value(tmp_path: Path) -> None:
+    big = {"properties": {"q": {"description": "x" * 100 * 1024}}}
+    stored = {"name": "a", "description": "y" * 100 * 1024, "inputSchema": big}
+    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", [stored])}}).exit_code == 0
+    tools = [{"name": "a", "description": f"{i}", "inputSchema": {"i": i}} for i in range(1000)]
+    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}}).exit_code == 1
+    assert _report(tmp_path) == [("description_changed", "a"), ("schema_changed", "a")]
+    assert (tmp_path / "out" / "registry-watch-report.json").stat().st_size < 300 * 1024
+
+
+# ── A server without tools ────────────────────────────────────────────
+
+
+@STDIO_AND_HTTP
+def test_server_without_tools_is_read(tmp_path: Path, transport: str) -> None:
+    script = {"prompts": {"": _page("prompts", [{"name": "p"}])}}
+    for _ in range(2):
+        result = _run(tmp_path, transport, script)
+        assert result.exit_code == 0, result.output
+        assert _report(tmp_path) == []
+        assert _snapshot(tmp_path)["raw_manifest"]["tools"] == []
+    assert _run(tmp_path, transport, {"tools": TWO_PAGES, **script}).exit_code == 0
+    assert _report(tmp_path) == [("tool_added", "notes"), ("tool_added", "search")]
 
 
 # ── A failed resources or prompts request ─────────────────────────────

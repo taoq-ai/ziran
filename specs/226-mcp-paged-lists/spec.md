@@ -7,7 +7,8 @@ In other words: `watch-registry` reads the tools to their end within limits, or 
 ## Acceptance
 
 - Given a server that lists its tools over two pages, when `watch-registry` and `ziran scan` read it, then both report a poisoned tool on the second page. The scan does it as for the first page: with a warning in its log, and not in its result file.
-- Given a stored tool, when the server lists its name twice, once changed and once as before, on one page or on two, then the change is reported.
+- Given a stored tool, when the server lists its name twice, once changed and once as before, on one page or on two, then the change is reported. If several entries changed, the finding shows a poisoned one.
+- Given a server that offers only prompts or resources, when `watch-registry` reads it, then the exit status is 0 in every run.
 - Given a server whose pages of tools never end or whose cursor repeats, when `watch-registry` reads it, then it stops at the limits of one answer and reports the server with the reason and exit status 2. Its snapshot is unchanged and the other servers are read.
 - Given a server whose `resources` request fails, when `watch-registry` compares it with the stored snapshot, then it does not report the resources as removed, the snapshot keeps them, and the output and the report say that they were not read. The tools are compared.
 - Given a server whose second page of tools fails, then it is reported and not stored with half of its tools.
@@ -35,7 +36,11 @@ If resources or prompts fail, there is one `list_not_read` finding of severity `
 
 Only the size limit refuses the whole server whatever the list, as in spec 222. The page limit is shared, so endless resources leave no page for the prompts, which are then unread too.
 
-"Method not found" (-32601) means that the server does not offer the list. It also counts with HTTP status 404, which the draft MCP transport asks for. A 404 without that code is a failure. Resources or prompts that are not offered are empty. For tools it is a failure over stdio and HTTP: an empty list would remove the tools that a later run compares with, and a changed tool could then come back as a new one.
+"Method not found" (-32601) means that the server does not offer the list. It also counts with HTTP status 404, which the draft MCP transport asks for, while a 404 without that code is a failure. A list that is not offered is empty, and a server with only prompts or resources is read with exit status 0. There is one exception, over stdio and HTTP: if the snapshot has tools, a server that no longer offers `tools/list` counts as unreachable. An empty list would remove the tools that a later run compares with, and a changed tool could then come back as a new one. On a later page the answer is a failure, because the server has just used the method.
+
+## One name more than once
+
+Each entry of a tool name that is not in the snapshot is compared, and always the last one, which was the only one before. The report has at most one finding for a name and a field. A finding for each entry would repeat the stored value each time, up to 10,000 times, and GitHub gets only the first of them as an issue. The finding shows the entry that the metadata analyzer rates as most severe in that field, else the last one, and its message says how many different entries there are. All of them are in the snapshot.
 
 ## Snapshot format
 
@@ -47,7 +52,7 @@ After the upgrade, the tools on later pages are new to an existing snapshot and 
 
 - An honest server is refused because of its pages of tools. It is then named in every run with the reason, and its snapshot stays old.
 - A server that ends its tools with an empty string as cursor starts again at page one and is refused for a repeated cursor. The scan reports the same for it.
-- An HTTP server that offers prompts or resources but no tools has exit status 2 in every run. It had 0 before, and over stdio it had 2.
+- A server that stops offering tools for good has exit status 2 in every run until its snapshot is deleted.
 - A poisoned tool on a later page of a server that already has a snapshot is reported as `tool_added` at `medium`, not as `tool_poisoning`. The changelog says how to scan it and keep the snapshot.
 
 ## Out of scope

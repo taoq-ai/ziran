@@ -78,6 +78,7 @@ class _Mcp(ThreadingHTTPServer):
         self.sent = 0
         self.asked: list[str] = []
         self.offered: list[str] = []
+        self.content_types: list[str | None] = []
         self.url = f"http://127.0.0.1:{self.server_port}/mcp"
 
     def lists(self, kind: str, items: list[Any]) -> None:
@@ -92,6 +93,7 @@ class _Handler(BaseHTTPRequestHandler):
         kind = request["method"].split("/")[0]
         self.server.asked.append(kind)
         self.server.offered += self.headers.get_all("Accept-Encoding", [])
+        self.server.content_types.append(self.headers["Content-Type"])
         status, headers, chunks = self.server.answers.get(kind, _NOT_OFFERED)
         try:
             self.send_response(status)
@@ -334,6 +336,17 @@ async def test_only_gzip_is_offered_and_resources_need_not_be_json(mcp: _Mcp) ->
     )
     assert (await MCPManifestFetcher().fetch(server))["resources"] is None
     assert mcp.offered == ["gzip"] * 3
+
+
+@pytest.mark.parametrize("own", [None, "application/json; charset=utf-8"])
+async def test_content_type_is_json_unless_the_entry_has_its_own(
+    mcp: _Mcp, own: str | None
+) -> None:
+    mcp.lists("tools", _tools(1))
+    headers = {"content-type": own} if own else {}
+    server = ServerEntry.model_validate({"name": "s", "url": mcp.url, "headers": headers})
+    await MCPManifestFetcher().fetch(server)
+    assert mcp.content_types == [own or "application/json"] * 3
 
 
 async def test_error_body_is_not_read(mcp: _Mcp) -> None:

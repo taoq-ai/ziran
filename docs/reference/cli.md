@@ -979,9 +979,13 @@ line.
 **Lists in pages.** ZIRAN follows `nextCursor` to the last page of a list. A list cannot be read when
 a page fails, when a cursor comes back a second time, when a cursor is not a string of at most 8192
 characters, or when the pages run out. An empty string is a cursor like any other. If the tools
-cannot be read, or the server answers `tools/list` with "method not found", it counts as unreachable
-and its snapshot stays as it was. If a server lists one tool name more than once, each entry is
-compared with the snapshot.
+cannot be read, the server counts as unreachable and its snapshot stays as it was. A server that
+answers `tools/list` with "method not found" has no tools. If its snapshot has some, it counts as
+unreachable instead. Delete the snapshot if the server has dropped its tools for good.
+
+If a server lists one tool name more than once, each entry is compared with the snapshot. The report
+has one finding for a name and a field: it shows the entry that looks most like poisoning, else the
+last one, and says how many different entries there are.
 
 **Resources and prompts.** ZIRAN also reads these two lists from an HTTP server and stores them in
 the snapshot. Drift is reported for tools only. A server that answers "method not found" (also with

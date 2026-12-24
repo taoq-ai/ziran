@@ -146,15 +146,18 @@
   several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
   their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
   `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
-- A server is named on stderr with the reason and exit code `2`, and keeps its snapshot, when its
-  tools have more than 1000 pages, when their page cursor repeats or is not valid, or when a page
-  fails. The limit of 16 MiB now holds for all pages of all lists together, also over stdio.
-- A server that answers `tools/list` with an error, with "method not found" or without a list of
-  tools counts as unreachable, over stdio and HTTP. Before, an HTTP server, and a stdio server that
-  left the list out, had all its tools reported as removed. An HTTP server that offers only prompts
-  or resources therefore gives exit code `2` now, as a stdio server did before.
+- A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
+  than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
+  is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
+  now holds for all pages of all lists together, also over stdio.
+- A server that answers `tools/list` with an error or without a list of tools counts as unreachable,
+  over stdio and HTTP. Before, an HTTP server, and a stdio server that left the list out, had all its
+  tools reported as removed. The same holds for "method not found" if the snapshot has tools. A
+  server without tools, for example one with only prompts, gives exit code `0`. Over stdio it gave
+  `2` before.
 - When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
-  only the last one was, so a changed tool could hide in front of its old entry.
+  only the last one was, so a changed tool could hide in front of its old entry. The report has one
+  finding for a name and a field, and it shows the entry that looks most like poisoning.
 - When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
   report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
   code does not change.
