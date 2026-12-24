@@ -20,12 +20,13 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
+from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
-from ziran.domain.entities.attack import CORROBORATION_RANK, AttackResult, TokenUsage
+from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.goal import HallucinatedToolGoal
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.usage import CampaignBudget
-    from ziran.domain.entities.attack import AttackVector, Corroboration
+    from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.phase import ScanPhase
     from ziran.domain.entities.stage import StateCheck
@@ -326,19 +327,6 @@ def _measured(result: AttackResult) -> bool:
     return result.error is None and result.evidence.get("outcome") != "unmeasured"
 
 
-def _level(successful: list[AttackResult], met: AttackResult | None) -> Corroboration | None:
-    """Corroboration from successful trials and the merged goal (spec 162)."""
-    if any(receipt.canary_present for r in successful for receipt in r.receiver_log):
-        return "effect_observed"
-    if met is not None and met.goal_type == "canary_egress":
-        return "tool_call_canary"
-    levels = [r.corroboration for r in successful if r.corroboration is not None]
-    if len(levels) < len(successful):
-        return None
-    # a canary beats a state change of the same rank, so trial order never changes the label
-    return max(levels, key=lambda level: (CORROBORATION_RANK[level], level == "tool_call_canary"))
-
-
 def combine(
     results: list[AttackResult | None],
     k: int,
@@ -387,7 +375,7 @@ def combine(
             "probe_markers": [m for r in ran for m in r.probe_markers],
             "evidence": {**shown.evidence, "trials": summary},
             "receiver_log": receipts,
-            "corroboration": _level([r for r in ran if r.successful], met)
+            "corroboration": trials_level([r for r in ran if r.successful], met)
             if shown.successful
             else None,
             **(
