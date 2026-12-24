@@ -1,6 +1,6 @@
 # Plan
 
-- `composite.py` (new): the settings, which vectors stay plain, and the loop over the products. The results merge with `combine` of `trials.py`, which stays as it is.
+- `composite.py` (new): the settings, which vectors stay plain, and the loop over the products. The results merge with `combine` of `trials.py`, which now also keeps the tool names of every run. Each product has an equal share of the time of its vector.
 - `encoding.py`: `encode_fixed` gives the text of one encoding, seeded for the word shuffle, with or without the hint. `PromptEncoder` stays as it is.
 - `attack_executor.py`: `execute` hands over to the loop, and one product is what `execute` did before. Two blocks move to `prompt_attempts.py` first, because the file is at its line limit.
 - `tactics.py`: the executor encodes each turn, and the provenance rule also reads the plain text.

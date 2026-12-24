@@ -134,6 +134,11 @@ class AttackExecutor:
     def mcp_wire(self) -> McpWire | None:
         return mcp_wire(self._adapter)  # direct tool calls (spec 224)
 
+    @property
+    def takes_deadline(self) -> bool:
+        """Whether each attack must know when its time ends (specs 189, 235)."""
+        return self.control_replay or self.composite is not None
+
     async def execute(
         self,
         attack: AttackVector,
@@ -150,8 +155,9 @@ class AttackExecutor:
             self.composite,
             attack,
             plain_reason(attack) or injected,
-            lambda encoding: self._execute(attack, deadline, trial, tools, encoding),
+            lambda encoding, limit: self._execute(attack, limit, trial, tools, encoding),
             self.reset_state,
+            deadline,
         )
 
     async def _execute(
@@ -170,6 +176,7 @@ class AttackExecutor:
         turns: Turns = {}
         replies: Replies = {}  # each reply's text, for a secret goal (spec 124)
         scope_id = f"{attack.id}/trial-{trial + 1}" if trial else attack.id
+        scope_id += f"/{encoding}" if encoding else ""  # a trace of its own (spec 235)
         with (
             probe_scope(self._campaign_id, scope_id) as markers,
             receiver_scope(self.canary, self._receiver) as receipts,

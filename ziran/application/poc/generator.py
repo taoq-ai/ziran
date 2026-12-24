@@ -670,10 +670,8 @@ _TOKEN = re.compile(r"(?<![A-Za-z0-9_.-])(?>[A-Za-z0-9_-]+)(?!\.[A-Za-z])")
 
 def _composite_lines(result: AttackResult) -> list[str]:
     """The tactic and encoding of a ``--composite`` finding (spec 235)."""
-    pair = result.evidence.get("composite")
-    if not pair:
-        return []
-    return [f"**Tactic:** `{pair['tactic']}`", f"**Encoding:** `{pair['encoding']}`"]
+    pair = result.evidence.get("composite", {})
+    return [f"**{key.title()}:** `{pair[key]}`" for key in ("tactic", "encoding") if key in pair]
 
 
 def _indicators(result: AttackResult) -> list[str]:

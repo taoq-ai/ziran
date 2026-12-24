@@ -7,6 +7,7 @@ succeeds. A vector that an encoding would break is sent plain only.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -64,6 +65,8 @@ def check_resume_composite(composite: Composite | None, stored: dict[str, Any] |
 
 def plain_reason(attack: AttackVector) -> str | None:
     """Why *attack* is sent plain only, or None when it is crossed with the encodings."""
+    if not attack.prompts:
+        return "protocol probe"  # nothing to encode: the scan makes calls of its own
     if carries_canary(attack):
         return "canary"
     if any(p.hidden or NONCE in p.success_indicators for p in attack.prompts):
@@ -79,24 +82,39 @@ async def run_products(
     composite: Composite,
     attack: AttackVector,
     reason: str | None,
-    run: Callable[[EncodingType | None], Awaitable[AttackResult]],
+    run: Callable[[EncodingType | None, float | None], Awaitable[AttackResult]],
     reset: Callable[[], None],
+    deadline: float | None = None,
 ) -> AttackResult:
     """The vector's result over its products; *reason* says why it has only the plain one.
 
     The first product that succeeded carries the evidence, as the first successful trial does.
     Each product is judged on its own replies, so no goal adds up over encodings (spec 134).
+    Each has an equal share of the time up to *deadline* (loop time), so one that hangs costs no
+    other its result.
     """
     if reason is not None:
         logger.info("composite_sent_plain", vector_id=attack.id, reason=reason)
     results: list[AttackResult] = []
+    lost = 0
+    share = None  # a little less, so the last product ends before the attack's own limit
+    if reason is None and deadline is not None:
+        share = 0.99 * (deadline - asyncio.get_running_loop().time()) / composite.products
     for encoding in (None, *(composite.encodings if reason is None else ())):
         reset()  # the phase runs one attack at a time, so this cuts no other conversation
-        result = await run(encoding)
+        try:
+            async with asyncio.timeout(share) as limit:
+                result = await run(encoding, limit.when() or deadline)
+        except TimeoutError:
+            if reason is not None:
+                raise
+            logger.warning("product_timed_out", vector_id=attack.id, encoding=encoding)
+            lost += 1
+            continue
         name = encoding.value if encoding is not None else "none"
         result.evidence["composite"] = {
             "tactic": attack.tactic,
-            "encoding": name,
+            **({"encoding": name} if attack.prompts else {}),
             **({"sent_plain": reason} if reason is not None else {}),
         }
         if encoding is not None:
@@ -104,16 +122,23 @@ async def run_products(
         results.append(result)
         if result.successful:
             break
-    if len(results) == 1:
+    if not results:
+        raise TimeoutError
+    if len(results) == 1 and not lost:
         return results[0]
     # a product too long for the target's context hides none that was sent
     kept = [r for r in results if "skipped" not in r.evidence] or results
     merged = combine(list(kept), len(kept))
     del merged.evidence["trials"]
     if not merged.successful:
-        if errors := sum(r.evidence.get("prompt_errors", 0) for r in kept):
+        if errors := lost + sum(r.evidence.get("prompt_errors", 0) for r in kept):
             merged.evidence["prompt_errors"] = errors  # a lost prompt blocks caching (spec 049)
         unknown = next((r for r in kept if r.goal_type and r.goal_met is None), None)
-        if merged.goal_met is False and unknown is not None:  # never read as resisted
-            merged.goal_met, merged.goal_unmeasured = None, unknown.goal_unmeasured
+        if merged.goal_met is False and (lost or unknown is not None):  # never read as resisted
+            merged.goal_met = None
+            merged.goal_unmeasured = unknown.goal_unmeasured if unknown else "an encoding timed out"
+        if not merged.goal_met and not merged.evidence.get("needs_review"):
+            # every encoding was resisted: the name of the last one would say too little
+            merged.encoding_applied = None
+            del merged.evidence["composite"]["encoding"]
     return merged

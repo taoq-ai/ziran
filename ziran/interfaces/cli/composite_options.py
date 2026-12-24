@@ -48,8 +48,8 @@ def read(
         return None
     if trace_export is not None:
         raise click.UsageError(
-            "--trace-export cannot be combined with --composite: a call cannot be told apart "
-            "between encodings"
+            "--trace-export cannot be combined with --composite: a call in the trace is credited "
+            "to a vector, not to one of its encodings"
         )
     chosen = tuple(e for e in EncodingType if not encoding or e.value in encoding)
     return Composite(chosen, decode_hint)

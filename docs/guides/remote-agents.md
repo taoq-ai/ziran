@@ -332,6 +332,7 @@ probe_markers: both   # traceparent | header | both
 - `traceparent` adds a W3C `traceparent` header. The trace id is one per attack (derived from
   the campaign id and vector id); the parent id is one per turn. An OpenTelemetry-instrumented
   agent continues that trace, so its own spans carry the attack's trace id.
+  With `--composite`, each encoding of an attack has a trace id of its own.
 - `header` adds `X-Ziran-Probe: <campaign id>/<vector id>/<turn>`.
 - `both` adds both.
 

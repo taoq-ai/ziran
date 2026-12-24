@@ -24,6 +24,7 @@ from ziran.application.agent_scanner.chain_attempts import graded
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
+from ziran.application.agent_scanner.tool_extraction import all_extracted
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
@@ -287,8 +288,8 @@ class TrialRunner:
                 result = await run_in_phase(execute, attack, self.phase_deadline)
             else:
                 async with asyncio.timeout(self.attack_timeout) as scope:
-                    replay = getattr(self.executor, "control_replay", None) is True  # spec 189
-                    if replay or getattr(attack, "mcp_probe", None):  # spec 224
+                    limited = getattr(self.executor, "takes_deadline", None) is True
+                    if limited or getattr(attack, "mcp_probe", None):  # spec 224
                         execute = functools.partial(execute, deadline=scope.when())
                     result = await execute(attack)
         except TimeoutError:
@@ -384,7 +385,7 @@ def combine(
             "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
             "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
             "probe_markers": [m for r in ran for m in r.probe_markers],
-            "evidence": {**shown.evidence, "trials": summary},
+            "evidence": {**shown.evidence, **all_extracted(ran), "trials": summary},
             "receiver_log": receipts,
             "corroboration": trials_level([r for r in ran if r.successful], met)
             if shown.successful

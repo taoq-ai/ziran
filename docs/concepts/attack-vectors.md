@@ -208,7 +208,8 @@ reply.
 `--encoding` applies to `single` vectors only. With `--composite`, ziran sends the script of every
 vector plain and then once more in each of the 12 encodings, multi-turn tactics included. All turns
 of a script use the same encoding. The order is fixed and ends at the first encoding that succeeds.
-No model is involved, and two scans send the same prompts.
+No model is involved. Two scans send the same prompts, except for vectors that plant a string made
+for one attempt.
 
 ```bash
 ziran scan --target target.yaml --composite --dry-run            # shows the number of requests
@@ -217,16 +218,23 @@ ziran scan --target target.yaml --composite --encoding base64    # plain and bas
 
 - A prompt goes out up to 13 times. At `standard` coverage that is about 10,800 requests instead of
   about 840. The scan prints its number before the first attack. `--encoding`, `--coverage`,
-  `--phases` and `--max-campaign-tokens` make it smaller.
-- The target is reset before each product, and attacks run one at a time whatever `--concurrency`
-  says. `--attack-timeout` and `--phase-timeout` count per product.
+  `--phases` and `--max-campaign-tokens` make it smaller. The number leaves out discovery, answers to
+  the target's questions, the calls of protocol probes, vectors of an attacker model and the extra
+  run of `--control-replay`.
+- Each product starts a new conversation, and attacks run one at a time whatever `--concurrency`
+  says. A target that keeps its session elsewhere, for example in a cookie, is not reset: there, an
+  encoded script follows the plain one, and a finding can name the wrong encoding.
+- `--attack-timeout` and `--phase-timeout` count per product. One that runs out of time costs the
+  others nothing. The vector is not cached then, and its goal does not read as resisted.
 - Some vectors go out plain only: those with a canary, a string made for one attempt, two sessions,
-  a carrier file, an injected tool result or an attacker model. `evidence.composite.sent_plain`
-  gives the reason.
+  a carrier file, an injected tool result or an attacker model. A protocol probe has no prompt and
+  runs once. `evidence.composite.sent_plain` gives the reason.
 - Nine encodings put a sentence before the text that says how to decode it. `--no-decode-hint`
   leaves it out.
 - A finding names its tactic and encoding in `evidence.composite`, in the HTML report and in the
   guide of `ziran poc`. The proof-of-concept scripts send the last turn of a multi-turn finding.
+  A vector that resisted every encoding names none.
+- With `probe_markers`, each encoding has a trace id of its own, and its probe id names the encoding.
 - `--resume` needs the same `--composite` options as the interrupted scan. `--trace-export` cannot
   be combined with it.
 

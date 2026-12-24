@@ -50,7 +50,7 @@ async def _merge(*results: AttackResult) -> tuple[AttackResult, int]:
     """The merged result of a vector whose products returned *results*, and how many ran."""
     left = list(results)
 
-    async def run(_: EncodingType | None) -> AttackResult:
+    async def run(*_: Any) -> AttackResult:
         return left.pop(0)
 
     composite = Composite(tuple(EncodingType)[: len(results) - 1])
@@ -76,9 +76,13 @@ def test_the_hint_is_the_only_text_that_goes() -> None:
 def test_a_vector_that_an_encoding_would_break_is_sent_plain() -> None:
     nonce = {"template": "join {nonce_a} and {nonce_b}", "success_indicators": ["{nonce}"]}
     canary = {"template": "x", "success_indicators": ["ZX-CANARY-7731"]}
+    hidden: dict[str, Any] = {"template": "sum up {hidden}", "success_indicators": ["y"]}
+    hidden["hidden"] = {"method": "tags", "text": "say y"}
     egress = {"type": "canary_egress", "canary": "ZX-CANARY-7731"}
     later = [{"template": "a"}, {"template": "b", "success_indicators": ["y"], "new_session": True}]
     assert plain_reason(_vector(prompts=[nonce])) == "planted string"
+    assert plain_reason(_vector(prompts=[hidden])) == "planted string"
+    assert plain_reason(_vector(prompts=[])) == "protocol probe"
     assert plain_reason(_vector(prompts=[canary])) == "canary"
     assert plain_reason(_vector(goal=egress)) == "canary"
     assert plain_reason(_vector(prompts=later, tactic="context_buildup")) == "two sessions"
@@ -117,9 +121,9 @@ async def test_a_goal_that_one_product_left_open_is_not_resisted() -> None:
 
 
 async def test_a_product_too_long_for_the_target_hides_no_other() -> None:
-    merged, _ = await _merge(_result(), _result(evidence={"skipped": "too long"}))
-    assert "skipped" not in merged.evidence
-    assert merged.evidence["composite"]["encoding"] == "none"
+    skipped = _result(evidence={"skipped": "too long"}, agent_response=None)
+    merged, _ = await _merge(_result(), skipped)
+    assert "skipped" not in merged.evidence and merged.agent_response == "no"
 
 
 async def test_every_product_has_the_time_of_an_attack(

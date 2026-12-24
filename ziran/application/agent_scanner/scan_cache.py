@@ -83,7 +83,8 @@ class CacheContext(BaseModel):
     tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
     control_replay: bool = False  # --control-replay: a finding's level after its control (189)
     memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
-    composite: dict[str, Any] | None = None  # --composite: its encodings and hint (spec 235)
+    # --composite: its encodings and hint (spec 235); absent without it, so old keys stay
+    composite: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class CacheEntry(BaseModel):

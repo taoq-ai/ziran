@@ -10,4 +10,5 @@
 - [x] Name the tactic and encoding in the reports and the proof of concept.
 - [x] Reverse each guard once and see a test fail.
 - [x] Update the CLI reference, the concept page, the caching guide and the changelog.
+- [x] Run a vector without a prompt once, keep the tool names of every product, and limit the time of each product (review round 1).
 - [x] Run the tests and the repository checks.
