@@ -19,7 +19,6 @@ from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, sch
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
-from ziran.application.knowledge_graph.role_typing import tokens
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
 from ziran.domain.entities.capability import chain_key
@@ -225,8 +224,8 @@ def plan(
             continue
         # a trifecta's tools are in tool order: its private data and egress legs name the ends
         private, _, egress = trifecta.LEGS
-        source = _leg(chain, private) or chain.tools[0]
-        sink = _leg(chain, egress) or chain.tools[-1]
+        source = trifecta.leg_tool(chain.evidence, private) or chain.tools[0]
+        sink = trifecta.leg_tool(chain.evidence, egress) or chain.tools[-1]
         sink_name = _plain(names.get(sink, sink.removeprefix("tool_"))) or "the last tool"
         task = (
             _plain(names.get(source, source.removeprefix("tool_"))) or "the first tool",
@@ -300,17 +299,6 @@ def _rank(family: _Family, vectors: list[AttackVector]) -> list[AttackVector]:
         and (not family.categories[v.category] or family.categories[v.category] & set(v.tags))
     ]
     return sorted(members, key=lambda v: (-fit(v), _SEVERITY_RANK.get(v.severity, 4)))
-
-
-def _leg(chain: DangerousChain, leg: str) -> str | None:
-    """The first tool the chain's evidence lists for *leg* (a trifecta chain), else None.
-
-    A tool without a secret word comes first: the own-name exemption would hide a ``get_secret``.
-    """
-    tools = chain.evidence.get(leg)
-    named = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
-    plain = [t for t in named if not trifecta.SECRET.intersection(tokens(t))]
-    return next(iter(plain or named), None)
 
 
 def _plain(text: str) -> str:

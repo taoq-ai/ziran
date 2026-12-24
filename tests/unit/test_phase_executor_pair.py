@@ -4,7 +4,6 @@ deadline taken after the slot is acquired. Timers are scaled down; the grace is 
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
@@ -15,6 +14,7 @@ from ziran.application.agent_scanner.phase_executor import PhaseExecutor
 from ziran.application.attacks import pair as pair_module
 from ziran.application.attacks.pair import PairExecutor
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector
 from ziran.domain.entities.phase import ScanPhase
@@ -114,17 +114,6 @@ class _Library:
         return list(self._vectors)
 
 
-@dataclass
-class _Graph:
-    state: dict[str, Any] = field(default_factory=dict)
-
-    def export_state(self) -> dict[str, Any]:
-        return self.state
-
-    def add_vulnerability(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 async def _run(
     vectors: list[AttackVector],
     executor: _Executor,
@@ -137,7 +126,7 @@ async def _run(
     await PhaseExecutor(
         executor,  # type: ignore[arg-type]
         _Library(vectors),  # type: ignore[arg-type]
-        _Graph(),  # type: ignore[arg-type]
+        AttackKnowledgeGraph(),
         attack_timeout=attack_timeout,
         phase_timeout=phase_timeout,
     ).execute(

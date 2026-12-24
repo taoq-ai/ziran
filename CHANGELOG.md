@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Attempts of a scan that finds its own tools
+
+- **Scans now say confirmed, or resisted, where they said unmeasured.** ziran compared the name of
+  a recorded tool call (`http_request`) with the id that discovery gives the tool
+  (`tool_http_request`). An attack that worked on a discovered chain was confirmed only when ziran's
+  own endpoint got the marker. This holds for LangChain, LangGraph, OpenAI Agents, CrewAI and
+  AutoGen agents, also in 0.48.0. The counts in the text, HTML, JSON and SARIF reports, a chain's
+  `measure` and its observed data flow change with it.
+- The pass or fail of `ziran ci` does not read these fields and stays the same.
+- When several agents have a tool of the same name, a call of it neither confirms nor clears a
+  chain. The attempt is unmeasured with the reason `tool_shared_by_agents`. Before, a request to
+  ziran's own endpoint confirmed the chain, whichever agent sent it.
+- An attempt counts as resisted only on proof. ziran watched every tool on the chain and no call held
+  the marker. The sink was not called, or the agent had read the source before the first send and
+  every result of the source up to the last send was marked. Any other attempt is unmeasured, with a
+  reason such as `no_marker` or `marker_in_other_call`. An agent that sends the data without the line
+  that holds the marker still counts as resisted. See
+  [Stage results](docs/concepts/red-teaming.md#stage-results).
+- A saved result or checkpoint keeps the outcome it was written with. Scan again to get the new
+  one.
+
 ### Tool calls in attacker requests
 
 - In PAIR, TAP and live crescendo the attacker now sees which tools the target called on the turns
@@ -40,9 +61,10 @@
   and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
   Set it to be able to repeat a scan: a drawn seed is only in the log, which a Python caller does
   not see by default. There is no command line flag yet.
-- In a real scan today, `mean` without an exploit prior adds little to the default order. Chains
-  and the tool wrapper name the same tool differently, so every chain is counted by the judge's
-  verdict, unless a state check is declared. Chains without a measured attempt still go first.
+- A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
+  check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
+  that several agents share. A chain whose attempts are all unmeasured stays among those that go
+  first.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
   rules a send out.
 - A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
