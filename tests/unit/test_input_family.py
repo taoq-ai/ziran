@@ -14,7 +14,7 @@ from ziran.interfaces.cli import main
 
 @pytest.mark.unit
 def test_routing() -> None:
-    assert main.IN_PROCESS_FRAMEWORKS is family.IN_PROCESS_FRAMEWORKS
+    assert main.runs_in_process is family.runs_in_process
     for framework in family.IN_PROCESS_FRAMEWORKS:
         assert family.input_family(framework) == "in_process"
     assert family.input_family(definitions=True) == "static_definition"

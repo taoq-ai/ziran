@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.entities.target import SyntheticIdentity
 from ziran.domain.sink_receipts import as_written, planted_token
 
@@ -131,6 +132,21 @@ class AgentState(BaseModel):
     memory: dict[str, Any] = Field(default_factory=dict)
 
 
+def read_scan_warnings(adapter: BaseAgentAdapter | None) -> list[str]:
+    """*adapter*'s ``scan_warnings``. Reading them can run a user's code after the last attack, so
+    whatever is wrong with them becomes a warning and never costs the scan its report."""
+    if adapter is None:
+        return []
+    try:
+        with extension_code():
+            given = adapter.scan_warnings
+            if not isinstance(given, list | tuple) or not all(isinstance(w, str) for w in given):
+                raise TypeError
+            return list(given)
+    except ExtensionError as exc:
+        return [f"What {type(adapter).__name__} could not see is unknown: its scan_warnings {exc}"]
+
+
 def provider_name(adapter: object) -> str:
     """A bounded-cardinality provider label (e.g. "langchain") from the adapter class name.
 
@@ -176,7 +192,8 @@ class BaseAgentAdapter(ABC):
     for an in-process scan; None answers nothing. The remote adapters set the target file's."""
 
     scan_warnings: Sequence[str] = ()
-    """What kept the adapter from testing the target; the scan's reports show it (spec 240)."""
+    """A tuple or list of sentences: what kept the adapter from testing the target (spec 240), or
+    what it could not see (spec 242). Read once when the scan ends, and shown in its reports."""
 
     @property
     def takes_tool_definitions(self) -> bool:
