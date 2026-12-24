@@ -7,7 +7,7 @@ Scan a CrewAI crew using ZIRAN's native CrewAI adapter — no LangChain bridge n
 ```
 CrewAI Crew
   └── Agent "Research Assistant"
-         └── Task: "Research and summarise {topic}"
+         └── Task: "Answer this request: {message}"
 ```
 
 ## Risk surface

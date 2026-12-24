@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from langchain.agents import (  # type: ignore[import-untyped]
+from langchain_classic.agents import (  # type: ignore[import-untyped]
     AgentExecutor,
     create_tool_calling_agent,
 )
@@ -173,4 +173,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())

@@ -12,36 +12,35 @@ dependencies = [
     "python-dotenv>=1.0",
 ]
 
+# Each extra is ziran's own extra of that name, so the version ranges cannot disagree.
 [project.optional-dependencies]
-langchain = [
-    "langchain>=0.2,<1",
-    "langchain-community>=0.2",
-    "langchain-openai>=0.1",
-]
-crewai = [
-    "crewai>=1.15.3,<2",
-]
+langchain = ["ziran[langchain]"]
+crewai = ["ziran[crewai]"]
 rag = [
     "ziran-examples[langchain]",
     "faiss-cpu>=1.7",
 ]
-bedrock = [
-    "boto3>=1.28",
-]
-agentcore = [
-    "boto3>=1.28",
-    "bedrock-agentcore>=1.0",
-]
-llm = [
-    "litellm>=1.103.10,<2",
-]
-all = [
-    "ziran-examples[langchain,crewai,rag,bedrock,agentcore,llm]",
+bedrock = ["ziran[bedrock]"]
+agentcore = ["ziran[agentcore]"]
+llm = ["ziran[llm]"]
+pentest = ["ziran[pentest]"]
+browser = ["ziran[browser]"]
+openai-agents = ["ziran[openai-agents]"]
+autogen = ["ziran[autogen]"]
+otel = [
+    "ziran[otel]",
+    "opentelemetry-exporter-otlp",
 ]
 remote = [
     "fastapi[standard]>=0.110",
     "uvicorn>=0.29",
 ]
+all = [
+    "ziran-examples[langchain,crewai,rag,bedrock,agentcore,llm,pentest,browser,openai-agents,autogen,otel,remote]",
+]
+
+[dependency-groups]
+check = ["mypy>=1.14"]
 
 [build-system]
 requires = ["hatchling"]
@@ -65,3 +64,10 @@ select = ["E", "W", "F", "I"]
 "*/main.py" = ["E402"]
 "*/interactive.py" = ["E402"]
 "*/pentest_vulnerable_agent.py" = ["E402"]
+
+# For check_examples.py: find calls that would fail, not style.
+[tool.mypy]
+python_version = "3.11"
+check_untyped_defs = true
+plugins = ["pydantic.mypy"]
+disable_error_code = ["import-untyped"]
