@@ -864,14 +864,21 @@ class TestScanBom:
         assert run.exit_code == 2, run.output
         assert bom_path.read_text() == ""
 
+    @pytest.mark.parametrize("framework", ["langchain", "function", "their_adapter:Mine"])
     @pytest.mark.parametrize(("pin", "listed"), [("0.22.0", False), ("0.21.0", True)])
     def test_local_scan_bom_reads_installed_versions(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin: str, listed: bool
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        pin: str,
+        listed: bool,
+        framework: str,
     ) -> None:
         from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
         from ziran.domain.entities.capability import AgentCapability, CapabilityType
 
         scanner_cls, args = self._local_scan(tmp_path, monkeypatch)
+        args[args.index("langchain")] = framework
         graph = AttackKnowledgeGraph()
         cap = AgentCapability(id=ATLASSIAN_TOOL, name=ATLASSIAN_TOOL, type=CapabilityType.TOOL)
         graph.add_capability(cap.id, cap)

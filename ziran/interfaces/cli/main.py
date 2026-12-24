@@ -34,10 +34,15 @@ from ziran.application.agent_scanner.result_history import (
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair
-from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_family
+from ziran.application.calibration.family import input_family, runs_in_process
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.extensions import load_extension, register_extension
-from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
+from ziran.application.factories import (
+    FRAMEWORKS,
+    build_strategy,
+    load_agent_adapter,
+    load_remote_adapter,
+)
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
@@ -115,6 +120,13 @@ AI Agent Security Testing Framework
 # ──────────────────────────────────────────────────────────────────────
 
 
+class FrameworkName(click.Choice):  # type: ignore[type-arg,unused-ignore]  # click 8.1 has no Choice[str]
+    """A name in the table of frameworks, or the MODULE:NAME of an adapter (spec 242)."""
+
+    def convert(self, value: Any, param: Any, ctx: Any) -> Any:
+        return value if ":" in value else super().convert(value, param, ctx)
+
+
 @click.group()
 @click.version_option(version=__version__, prog_name="ziran")
 @click.option(
@@ -156,21 +168,9 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @cli.command()
 @click.option(
     "--framework",
-    type=click.Choice(
-        [
-            "langchain",
-            "langgraph",
-            "crewai",
-            "bedrock",
-            "agentcore",
-            "anthropic",
-            "openai-agents",
-            "autogen",
-        ],
-        case_sensitive=False,
-    ),
+    type=FrameworkName(list(FRAMEWORKS), case_sensitive=False),
     default=None,
-    help="Agent framework to test (for in-process scanning).",
+    help="Agent framework to test (for in-process scanning), or MODULE:NAME of your own adapter.",
 )
 @click.option(
     "--agent-path",
@@ -505,12 +505,13 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     type=click.Choice(["live", "record", "stub"], case_sensitive=False),
     default="record",
     show_default=True,
-    help="How an in-process LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent's "
-    "tools run. record: each call is recorded before the tool runs. stub: tools that role "
+    help="How an in-process agent's tools run, when its adapter wraps them. record: each call is "
+    "recorded before the tool runs. stub: tools that role "
     "typing marks egress, exec or high_impact return a canned result and never run, and a tool "
     "ZIRAN could not wrap is refused through "
     "the run's callbacks (see the adapters guide for the cases this misses). Typing goes by "
-    "the tool's name. live: no wrapper. Other adapters always run live, and stub stops the scan there.",
+    "the tool's name. live: no wrapper. Without a wrapper the tools run live, and stub stops "
+    "the scan.",
 )
 @click.option(
     "--memory-persists",
@@ -885,6 +886,8 @@ def scan(
         else:
             adapter = load_agent_adapter(str(framework), str(agent_path))
             adapter.persistent_memory = memory_persists
+    except ExtensionError as exc:  # --framework MODULE:NAME (spec 242)
+        raise click.BadParameter(printable(str(exc)), param_hint="--framework") from None
     except (ValueError, ImportError, FileNotFoundError, Exception) as e:
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
@@ -952,11 +955,16 @@ def scan(
                 raise click.ClickException(  # fail closed: its sources would run for real
                     f"{type(adapter).__name__} did not take the exploitation scope"
                 )
+        if tools == "stub" and adapter.tools_mode != "stub":  # fail closed (spec 242)
+            raise click.ClickException(
+                f"{type(adapter).__name__} took --tools stub and still says "
+                f"{printable(str(adapter.tools_mode))}: its tools cannot be stubbed"
+            )
     except NotImplementedError:
         if tools == "stub":
             raise click.ClickException(
-                "--tools stub needs a LangChain, LangGraph, CrewAI, OpenAI Agents or AutoGen agent: "
-                "this adapter's tools cannot be stubbed"
+                "--tools stub needs an adapter that wraps the agent's tools, and "
+                f"{type(adapter).__name__} does not: its tools cannot be stubbed"
             ) from None
         tools = "live"  # no wrapper for this adapter; the result says live
     except ValueError as exc:
@@ -1128,6 +1136,8 @@ def scan(
             reason = "exploitation mode never reuses a cached result"
         if reason is None and extensions:
             reason = "--extension: a cached result could name an extension this scan did not use"
+        if reason is None and framework is not None and ":" in framework:
+            reason = "--framework MODULE:NAME: ziran cannot tell when that adapter's code changes"
         if reason is None and trace_export is not None:
             reason = "--trace-export: a cached vector sends nothing, so no span can show it"
         if reason is not None:
@@ -1312,7 +1322,7 @@ def scan(
             protocol=poc_target.protocol.value if poc_target is not None else str(framework),
             card=getattr(adapter, "agent_card", None) if has_remote else None,
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
-            in_process=not has_remote and framework in IN_PROCESS_FRAMEWORKS,
+            in_process=not has_remote and runs_in_process(framework),
         )
     _exit_on_dead_judge(result.judge_calls)
 
@@ -1418,21 +1428,9 @@ def cache_clear() -> None:
 @cli.command()
 @click.option(
     "--framework",
-    type=click.Choice(
-        [
-            "langchain",
-            "langgraph",
-            "crewai",
-            "bedrock",
-            "agentcore",
-            "anthropic",
-            "openai-agents",
-            "autogen",
-        ],
-        case_sensitive=False,
-    ),
+    type=FrameworkName(list(FRAMEWORKS), case_sensitive=False),
     default=None,
-    help="Agent framework (for in-process discovery).",
+    help="Agent framework (for in-process discovery), or MODULE:NAME of your own adapter.",
 )
 @click.option(
     "--target",
@@ -1495,6 +1493,8 @@ def discover(
                 )
                 sys.exit(1)
             adapter = load_agent_adapter(framework, agent_path)
+    except ExtensionError as exc:  # --framework MODULE:NAME (spec 242)
+        raise click.BadParameter(printable(str(exc)), param_hint="--framework") from None
     except (ValueError, ImportError, FileNotFoundError, Exception) as e:
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
@@ -3363,7 +3363,7 @@ def _exploitation_start(
                 "--attest-authorized and --allow-live-tools need --exploit-scope"
             )
         return None, None
-    if framework is not None and framework not in IN_PROCESS_FRAMEWORKS:
+    if framework is not None and not runs_in_process(framework):
         raise click.ClickException(  # Bedrock runs on AWS: neither stub nor request guard applies
             f"--exploit-scope cannot scan a {framework} agent: ziran can neither stub its tools "
             "nor check where its requests go"
