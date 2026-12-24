@@ -25,7 +25,7 @@ from ziran.application.agent_scanner import (
 )
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_admission import Admission
-from ziran.application.agent_scanner.chain_attempts import Standing, standing
+from ziran.application.agent_scanner.chain_attempts import Standing, graded, standing
 from ziran.application.agent_scanner.chain_planner import (
     aimed_chains,
     attempts,
@@ -47,7 +47,7 @@ from ziran.application.detectors import pipeline
 from ziran.application.detectors.pipeline import DetectorConfig, DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.stats import attempts_needed, zero_success_upper
-from ziran.domain.attempt_scope import record_undecided, record_verdict
+from ziran.domain.attempt_scope import Attempt, record_undecided, record_verdict
 from ziran.domain.entities.attack import (
     AttackCategory,
     AttackPrompt,
@@ -871,6 +871,11 @@ class TestJudgeWithoutAVerdict:
             runner = TrialRunner(executor, 1, ScanPhase.EXECUTION, "standard", 5, log=log)
             (record,) = (await runner.run(_vector("v0"))).attempts
             assert record.detector_success is (None if asked and scheduled else False)
+
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_a_failed_run_has_no_verdict(self, strict: bool) -> None:
+        failed = _attempt(A).model_copy(update={"error": "unreachable"})
+        assert graded(failed, Attempt(judged=True), strict=strict) is None
 
     async def test_the_default_policy_records_what_it_did(self) -> None:
         _, state = await _judged(None, policy=False)
