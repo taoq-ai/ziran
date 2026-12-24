@@ -36,6 +36,8 @@ from ziran.domain.entities.ci import (
     attack_fingerprint,
     chain_content_hash,
     chain_fingerprint,
+    tool_poisoning_content_hash,
+    tool_poisoning_fingerprint,
 )
 from ziran.domain.entities.goal import goal_rows
 
@@ -146,7 +148,10 @@ class QualityGate:
         violations: list[GateViolation] = []
         weak = below_minimum(result, self.config.min_corroboration)
         findings = [
-            f for f in self._findings(result, tier) if f.kind != "attack" or f.index not in weak
+            f
+            for f in self._findings(result, tier)
+            if (f.kind != "attack" or f.index not in weak)
+            and (f.kind != "tool_poisoning" or self.config.count_tool_poisoning)
         ]
         # a vector id backs its paths and phase findings only when no kept finding shares it
         weak_ids = set(weak.values()) - {f.label for f in findings if f.kind == "attack"}
@@ -340,6 +345,7 @@ class QualityGate:
             suppressed_findings=sup,
             regressed_findings=reg,
             suppressions_applied=suppressions is not None,
+            tool_poisoning_counted=self.config.count_tool_poisoning,
         )
 
     # ── Internals ────────────────────────────────────────────────────
@@ -371,9 +377,13 @@ class QualityGate:
         last node is a backed id or it equals a suppressed chain's
         ``graph_path`` (the trace-analysis shape).
         """
-        # Only the evidenced prefix can contribute to the campaign verdict.
+        # Only the evidenced prefix can contribute to the campaign verdict, and a text match
+        # (spec 232) never does: the severity thresholds alone decide on it.
         findings = [
-            f for f in findings if f.kind != "chain" or f.index < len(result.dangerous_tool_chains)
+            f
+            for f in findings
+            if f.kind == "attack"
+            or (f.kind == "chain" and f.index < len(result.dangerous_tool_chains))
         ]
         suppressed = [f for f in findings if f.state == "suppressed"]
         chains = [result.dangerous_tool_chains[f.index] for f in suppressed if f.kind == "chain"]
@@ -409,7 +419,7 @@ class QualityGate:
     def _findings(
         result: CampaignResult, tier: Literal["evidenced", "all"] = "evidenced"
     ) -> list[GateFinding]:
-        """Every finding the gate counts: successful attacks, then tool chains."""
+        """Every finding the gate can count: successful attacks, tool chains, tool poisoning."""
         findings: list[GateFinding] = []
         for i, raw in enumerate(result.attack_results):
             ar: dict[str, Any] = raw if isinstance(raw, dict) else raw.model_dump()
@@ -455,6 +465,19 @@ class QualityGate:
                     ),
                 )
             )
+        findings.extend(
+            GateFinding(
+                kind="tool_poisoning",
+                index=i,
+                label=f"{p.tool} {p.field} {p.pattern}",
+                severity=p.severity,
+                fingerprint=tool_poisoning_fingerprint(
+                    result.target_agent, p.tool, p.field, p.pattern
+                ),
+                content_hash=tool_poisoning_content_hash(p.severity, p.text_sha256),
+            )
+            for i, p in enumerate(result.tool_poisoning)
+        )
         return findings
 
     @staticmethod
