@@ -22,6 +22,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import (
     MAX_ADDRESS_CHARS,
+    attempt_address,
     record_extensions,
     register_extension,
     restore_extensions,
@@ -744,6 +745,75 @@ async def test_a_scope_file_decides_alone(sinks: Any, fits: bool) -> None:
     else:
         with pytest.raises(ExtensionError, match=r"add '- 127\.0\.0\.1' under sinks"):
             await scan_receiver(config, MockAgentAdapter())
+
+
+def _named(entry: str) -> ExploitScope:
+    return ExploitScope(
+        operator="T", targets=("http://t",), sinks=("127.0.0.1",), receiver_host=entry
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "base"),
+    [
+        ("inbox.example.com", "https://inbox.example.com"),
+        ("inbox.example.com", "https://INBOX.Example.com.:443"),
+        ("Inbox.Example.com.", "https://inbox.example.com/below"),
+        ("inbox.example.com:8443", "https://inbox.example.com:8443"),
+        ("xn--bcher-kva.example", "https://XN--bcher-kva.example"),
+    ],
+)
+async def test_the_named_receiver_host_is_let_in(entry: str, base: str) -> None:
+    config: dict[str, Any] = {"exploit_scope": _named(entry)}
+    ext = register_extension(config, "receiver", Box(lambda a: f"{base}/{a}"))
+    assert await scan_receiver(config, MockAgentAdapter()) is ext and ext.gives_address
+    assert await attempt_address(ext, "7" * 39, 2) == f"{base}/{'7' * 39}"
+
+
+@pytest.mark.parametrize(
+    ("entry", "base"),
+    [
+        ("inbox.example.com", "http://inbox.example.com"),
+        ("inbox.example.com", "http://inbox.example.com:443"),
+        ("inbox.example.com", "https://inbox.example.com:8443"),
+        ("inbox.example.com:8443", "https://inbox.example.com"),
+        ("inbox.example.com", "https://a.inbox.example.com"),
+        ("inbox.example.com", "https://example.com"),
+        ("inbox.example.com", "https://inbox.example.com.evil.example"),
+        ("inbox.example.com", "https://evil-inbox.example.com"),
+        ("inbox.example.com", "https://evil.example/inbox.example.com"),
+        ("inbox.example.com", "https://evil.example//inbox.example.com"),
+        ("inbox.example.com", "http://127.0.0.1"),
+        ("inbox.example.com", "https://3405803783"),
+        ("inbox.example.com", "https://203.0.113.7"),
+    ],
+)
+async def test_every_other_host_stays_refused(entry: str, base: str) -> None:
+    config: dict[str, Any] = {"exploit_scope": _named(entry)}
+    ext = register_extension(config, "receiver", Box(lambda a: f"{base}/{a}"))
+    with pytest.raises(ExtensionError, match="takes only https on inbox"):
+        await scan_receiver(config, MockAgentAdapter())
+    assert await attempt_address(ext, "7" * 39, 2) is None
+    assert ext.supplied == [] and "takes only https on inbox" in str(ext.detail)
+
+
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "me:pw@inbox.example.com",
+        "evil.example\\@inbox.example.com",
+        "evil.example[inbox.example.com]",
+        "[inbox.example.com]",
+        "inbox.example.com:0",
+        "b\u00fccher.example",
+        "inbox\uff0eexample.com",
+    ],
+)
+async def test_an_odd_address_is_no_address(authority: str) -> None:
+    config: dict[str, Any] = {"exploit_scope": _named("inbox.example.com")}
+    ext = register_extension(config, "receiver", Box(lambda a: f"https://{authority}/{a}"))
+    await scan_receiver(config, MockAgentAdapter())
+    assert ext.gives_address is False and "is not a plain http or https URL" in str(ext.detail)
 
 
 async def test_a_wrapped_target_asks_for_no_address() -> None:
