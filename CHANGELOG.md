@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### Direct tests of an MCP server
+
+- A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
+  and reports a finding when a system file comes back. This also happens with `protocol: auto` when the
+  target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
+  involved. Before, a scan listed the tools and called none. Only tools that the server marks
+  `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
+  others. `mcp.allow_tools` in the target file adds one of them. It never adds a tool that writes or
+  deletes, or that has an argument which deletes, overwrites, sends or pays. Scan a test instance.
+  See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
+- The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
+  without it, leave that phase out with `--phases`.
+- The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
+  review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
+- A finding without a prompt gets no proof-of-concept script, and `ziran poc` says so. The guide names
+  the tool, the argument and the payload of a direct tool call.
+
+### A2A probes that did not run
+
+- An A2A identity probe that had nothing to send, because its key in the target file is unset, now counts
+  as neither tested nor passed. It is left out of the OWASP and compliance tables, and out of the
+  `ziran ci` check that something was measured. A saved A2A report in which every prompt was unmeasured
+  passed that check before because of such probes, and now fails it.
+
+### Poisoned tools added to a watched MCP server
+
+- `ziran watch-registry` now checks each tool that is new or changed for poisoned text, with the
+  same `tool_poisoning` findings and severities as on the first run. Before, it checked the first run
+  only, so a server could add a poisoned tool later and get `tool_added` at `medium` with exit code
+  `0`. **A run that ended with exit code `0` can now end with `1`.** An unchanged tool is not reported
+  again. A changed one is checked in full, also when the poisoned text stayed the same.
+- A tool that an earlier version stored without this check is not reported until it changes. To check
+  all tools once, run with `--snapshot-dir` set to an empty folder, another `--out` folder and
+  `--dry-run-alerts` (a `snapshot_dir` in the config file wins over the option). Your snapshots stay
+  as they are.
+- The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
+  description that is a list or an object. A parameter named `schema` no longer hides the others.
+  `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
+  Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
+  address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
+- A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
+  `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
+
 ### `ziran audit`: SA003 on Python leaves out text that is no code
 
 - `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
@@ -229,9 +272,8 @@
 
 - `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
   only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
-  several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
-  their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
-  `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
+  several pages reports the tools of its later pages as `tool_added` once.** That run also checks
+  them for poisoned text.
 - A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
   than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
   is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
@@ -243,7 +285,7 @@
   `2` before.
 - When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
   only the last one was, so a changed tool could hide in front of its old entry. The report has one
-  finding for a name and a field, and it shows the entry that looks most like poisoning.
+  finding for a changed name and field, and findings for each poisoned entry.
 - When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
   report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
   code does not change.
