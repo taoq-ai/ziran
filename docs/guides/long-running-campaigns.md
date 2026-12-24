@@ -170,7 +170,7 @@ a [judge verdict](../concepts/detection-pipeline.md#a-judge-that-does-not-answer
   contribute 0, and no estimate is applied to the target.
 - Calls cancelled by a timeout or failing in the provider are not recorded.
 - Semantic-tier embedding calls, utility tasks and pentest budgets are not
-  tracked.
+  tracked. `--safe-controls` reports its target tokens in its own record and not here.
 - After a mid-phase stop, the resumed run's result for that phase lists only the
   vulnerabilities found after the resume. The earlier ones remain in
   `attack_results`. Crash resume behaves the same way.
