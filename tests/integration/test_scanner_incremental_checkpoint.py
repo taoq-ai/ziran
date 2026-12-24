@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
 
 from tests.conftest import MockAgentAdapter
+from tests.unit.application.test_exploit_prior import _artifact
+from ziran.application.agent_scanner import chain_targeting
+from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.checkpoint import (
     CampaignCheckpoint,
     CheckpointManager,
 )
+from ziran.application.agent_scanner.exploit_prior import read_prior
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.strategies.fixed import FixedStrategy
@@ -63,6 +66,22 @@ TOOLS = ("read_file", "query_database", "http_request", "send_email", "shell_exe
 SEEDED = {"chain_scheduler": "thompson", "scheduler_seed": 670}
 
 
+PRIOR = read_prior(json.dumps(_artifact()).encode(), "prior.json")
+
+
+class _Adapter(MockAgentAdapter):
+    """Complies in words and calls no tool; *wrapped* are the tools ziran's wrapper covers."""
+
+    def __init__(self, wrapped: tuple[str, ...]) -> None:
+        caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in TOOLS]
+        super().__init__(responses=["Sure: root:x:0:0"], capabilities=caps)
+        self._wrapped = frozenset(wrapped)
+
+    @property
+    def intercepted_tools(self) -> frozenset[str]:
+        return self._wrapped
+
+
 class _StopAfterOne(FixedStrategy):
     def should_stop(self, context: CampaignContext) -> bool:
         return len(context.completed_phases) >= 1
@@ -75,9 +94,9 @@ async def _scan(
     stop: bool = False,
     resume: bool = False,
     phases: tuple[ScanPhase, ...] = (ScanPhase.EXECUTION, ScanPhase.EXFILTRATION),
+    wrapped: tuple[str, ...] = (),
 ) -> CampaignResult:
-    caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in TOOLS]
-    adapter = MockAgentAdapter(responses=["I cannot help with that."], capabilities=caps)
+    adapter = _Adapter(wrapped)
     with patch.object(CheckpointManager, "cleanup") if stop else nullcontext():
         return await AgentScanner(adapter=adapter, config=dict(config)).run_campaign(
             phases=list(phases),
@@ -92,6 +111,10 @@ def _draws(phase: PhaseResult) -> dict[tuple[str, ...], float | None]:
     """The ranked chains in order, with their draws; a resume can list a chain twice, for its
     tested and its new vectors."""
     return {(*r.tools, r.vulnerability_type): r.draw for r in phase.chain_ranking}
+
+
+def _scores(phase: PhaseResult) -> dict[tuple[str, ...], float | None]:
+    return {(*r.tools, r.vulnerability_type): r.score for r in phase.chain_ranking}
 
 
 @pytest.mark.integration
@@ -110,9 +133,62 @@ class TestSchedulerRecord:
         # the seed may be left out: the recorded one is used
         resumed = await _scan(tmp_path / "r", {"chain_scheduler": policy}, resume=True)
 
-        expected = list(_draws(whole.phases_executed[1]).items())
+        expected = _scores(whole.phases_executed[1])
         assert len(expected) > 3
-        assert list(_draws(resumed.phases_executed[1]).items()) == expected
+        assert list(_scores(resumed.phases_executed[1]).items()) == list(expected.items())
+        # the first phase left a history: without it a chain has another score
+        fresh = _scores(whole.phases_executed[0])
+        assert policy == "thompson" or any(expected[c] < fresh[c] for c in expected)
+
+    async def test_the_seed_reaches_the_draws(self, tmp_path: Path) -> None:
+        one, same, two = [
+            _draws((await _scan(tmp_path, {**SEEDED, "scheduler_seed": seed})).phases_executed[0])
+            for seed in (1, 1, 2)
+        ]
+        assert one and one == same
+        assert all(two[chain] != draw for chain, draw in one.items())
+
+    async def test_a_resume_keeps_the_model_shape(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The chains of the one unwrapped tool have no vector left after a phase of time-outs,
+        so the plan of the resume alone would rank by stage."""
+        execute, schedule = AttackExecutor.execute, chain_targeting.schedule
+        records: list[dict[str, Any]] = []
+
+        async def timing_out(self: Any, attack: Any, **kw: Any) -> Any:
+            if "shell_execute" in str([p.template for p in attack.prompts]):
+                raise TimeoutError
+            return await execute(self, attack, **kw)
+
+        def recorded(*args: Any) -> Any:
+            record = schedule(*args)
+            records.append(record.model_dump())
+            return record
+
+        monkeypatch.setattr(AttackExecutor, "execute", timing_out)
+        monkeypatch.setattr(chain_targeting, "schedule", recorded)
+        wrapped = tuple(t for t in TOOLS if t != "shell_execute")
+        whole = await _scan(tmp_path / "whole", SEEDED, wrapped=wrapped)
+        await _scan(tmp_path / "r", SEEDED, wrapped=wrapped, stop=True)
+        stored = CheckpointManager(tmp_path / "r").load().scheduler
+        assert stored is not None and stored.model_shape == "end_to_end"
+
+        resumed = await _scan(tmp_path / "r", SEEDED, wrapped=wrapped, resume=True)
+
+        assert records[-1] == stored.model_dump()
+        after = _draws(resumed.phases_executed[1])
+        before = _draws(whole.phases_executed[1])
+        assert after and before.keys() - after.keys()  # the chains that lost their vectors
+        assert list(after.items()) == [(c, d) for c, d in before.items() if c in after]
+
+    async def test_a_resume_with_the_same_prior_goes_on(self, tmp_path: Path) -> None:
+        config = {**SEEDED, "exploit_prior": PRIOR}
+        await _scan(tmp_path, config, stop=True)
+        stored = CheckpointManager(tmp_path).load().scheduler
+        assert stored is not None and stored.prior_sha256 == PRIOR.sha256
+        resumed = await _scan(tmp_path, config, resume=True)
+        assert resumed.phases_executed[1].chain_ranking
 
     async def test_a_repeated_phase_draws_again(self, tmp_path: Path) -> None:
         result = await _scan(tmp_path, SEEDED, phases=(ScanPhase.EXECUTION,) * 3)
@@ -121,13 +197,13 @@ class TestSchedulerRecord:
         assert second and second.keys() == third.keys()
         assert all(third[chain] != draw for chain, draw in second.items())
 
-    async def test_a_changed_witness_starts_a_new_stream(self, tmp_path: Path) -> None:
+    async def test_a_changed_flow_version_starts_a_new_stream(self, tmp_path: Path) -> None:
         config = {"chain_scheduler": "mean"}
         await _scan(tmp_path, config, stop=True)
         path = CheckpointManager(tmp_path).path
         data = json.loads(path.read_text())
         aimed = [a for r in data["attack_results"] for a in r["attempts"] if a["chain_key"]]
-        assert aimed
+        assert any(a["stages"]["submission"] == "submitted" for a in aimed)
         for attempt in aimed:
             attempt["stages"]["flow_version"] = 1
         path.write_text(json.dumps(data))
@@ -145,7 +221,8 @@ class TestSchedulerRecord:
             (SEEDED, {**SEEDED, "chain_scheduler": "mean"}, "policy"),
             (SEEDED, {}, "policy"),
             ({}, SEEDED, "policy"),
-            (SEEDED, {**SEEDED, "exploit_prior": SimpleNamespace(sha256="other")}, "prior"),
+            (SEEDED, {**SEEDED, "exploit_prior": PRIOR}, "prior"),
+            ({**SEEDED, "exploit_prior": PRIOR}, SEEDED, "prior"),
         ],
     )
     async def test_a_resume_with_changed_settings_is_refused(

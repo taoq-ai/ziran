@@ -63,10 +63,16 @@ def replan(
     Under another *policy* than ``legacy`` the order is: chains with no measured attempt, the
     others by score, chains with a success no oracle confirmed, confirmed chains; ties by
     betweenness, then by chain key. ``steering.scheduler`` holds each chain's basis and the
-    model shape (without one: the judge's verdict, end to end).
+    model shape.
+
+    Raises:
+        ValueError: *policy* is not ``legacy`` and the steering has no scheduler record.
     """
     if not steering.targets:
         return []
+    scheduler = steering.scheduler if policy != "legacy" else None
+    if policy != "legacy" and scheduler is None:
+        raise ValueError(f"the {policy} policy needs the record in steering.scheduler")
     wins, losses = tally(results)
     chains = {
         (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
@@ -114,12 +120,12 @@ def replan(
             estimate_kind="ranking_score" if prior.informed else "beta_1_1",
         )
         order_by: tuple[Any, ...]
-        if policy == "legacy":
+        if scheduler is None:
             order_by = (rank.demonstrated, -round(rank.payoff, 9), -rank.betweenness)
         else:
             key, mine = _own_attempts(target, chain, records)
             draws = f"{seed}/{POLICY_VERSION}/{phase_occurrence}" if policy == "thompson" else None
-            order_by = _score(rank, key, mine, prior, steering.scheduler, draws)
+            order_by = _score(rank, key, mine, prior, scheduler, draws)
         ranked.append((order_by, rank, target.vector_ids))
     for (u, v, edge_type), (s, f) in pooled.items():
         graph.set_success_estimate(u, v, edge_type, 1 + s, 1 + f)
@@ -157,12 +163,12 @@ def _score(
     key: str,
     records: Sequence[AttemptRecord],
     prior: ExploitPrior,
-    scheduler: SchedulerRecord | None,
+    scheduler: SchedulerRecord,
     draws: str | None,
 ) -> tuple[Any, ...]:
     """Score *rank* by its posterior mean, or by a draw keyed by *draws*, and return its place."""
-    yes, no = _outcomes(records, scheduler.basis.get(key) if scheduler is not None else None)
-    if scheduler is not None and scheduler.model_shape == "nested":
+    yes, no = _outcomes(records, scheduler.basis.get(key))
+    if scheduler.model_shape == "nested":
         betas = _stage_betas(records, prior)
     else:
         betas = {"end_to_end": (prior.a + yes, prior.b + no)}

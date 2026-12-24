@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import random
@@ -222,6 +223,28 @@ class TestOrder:
         # low has the least impact and still goes first: it has no measured attempt
         assert _names(_rank(steering, *results)) == ["low", "d", "c", "b", "a"]
 
+    def test_a_confirmation_the_judge_missed_still_goes_last(self) -> None:
+        results = [_attempt(A, "confirmed"), _attempt(B, detector_success=True), _attempt(C)]
+        assert _names(_rank(_steering(A, B, C, basis="judge"), *results)) == ["c", "b", "a"]
+
+    def test_a_chain_rediscovery_lost_keeps_its_agents_attempts(self) -> None:
+        lost = _chain("a", agent="x")
+        steering = _steering(lost)
+        steering.chains.clear()
+        others = [_attempt(A, "negative")] * 2  # the same tools under no agent
+        (rank,) = _rank(steering, _attempt(lost, "negative"), *others)
+        assert rank.score == pytest.approx(rank.impact / 3)
+
+    def test_float_noise_in_a_score_is_a_tie(self) -> None:
+        odds = (A, 0.3), (B, 0.1 + 0.2)  # 0.30000000000000004
+        priors = {chain_key(c): ExploitPrior(a=a, b=0.7, informed=True) for c, a in odds}
+        assert _names(_rank(_steering(B, A, priors=priors))) == ["a", "b"]
+
+    def test_a_policy_without_a_record_is_refused(self) -> None:
+        steering = dataclasses.replace(_steering(A), scheduler=None)
+        with pytest.raises(ValueError, match="scheduler"):
+            _rank(steering)
+
     def test_full_ties_follow_the_chain_key_in_any_input_order(self) -> None:
         chains = [_chain("a"), _chain("a", agent="x"), _chain("b"), _chain("a", scope="x|y")]
         ordered = sorted(map(chain_key, chains))
@@ -289,7 +312,8 @@ class TestSchedule:
             (_scanner(("read_a",), chain_scheduler="mean"), "judge"),
             (_scanner(("send_a",), chain_scheduler="mean"), "oracle"),
             (_scanner(chain_scheduler="mean", state_checks=["check"]), "oracle"),
-            (_scanner(chain_scheduler="mean", extensions={"receiver": object()}), "oracle"),
+            # a receiver can confirm a send and never rule one out
+            (_scanner(chain_scheduler="mean", extensions={"receiver": object()}), "judge"),
         ],
     )
     def test_the_basis_is_oracle_where_the_send_can_be_decided(
@@ -331,6 +355,31 @@ class TestSchedule:
         record = schedule(_steering(A, B), scanner, stored)
         assert record is not None and (record.seed, record.phase_occurrence) == (9, 2)
         assert record.basis == {chain_key(A): "judge", chain_key(B): "oracle"}
+
+    @pytest.mark.parametrize("seed", ["670", 1.5, True])
+    def test_a_seed_that_is_no_integer_is_refused_at_the_start(self, seed: Any) -> None:
+        with pytest.raises(ValueError, match="seed"):
+            schedule(_steering(A), _scanner(chain_scheduler="mean", scheduler_seed=seed), None)
+        stored = SchedulerRecord(policy="mean", seed=670)
+        with pytest.raises(ValueError, match=f"seed: 670, now {seed!r}"):
+            check_resume({"chain_scheduler": "mean", "scheduler_seed": seed}, stored)
+
+    def test_a_negative_phase_count_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="phase_occurrence"):
+            SchedulerRecord(policy="mean", seed=1, phase_occurrence=-1)
+
+    @pytest.mark.parametrize(
+        ("stored", "wrapped", "expected"),
+        [
+            ("end_to_end", ALL_TOOLS, "end_to_end"),
+            ("nested", ALL_TOOLS, "nested"),
+            ("nested", A.tools, "end_to_end"),  # rediscovery found a chain ziran cannot see into
+        ],
+    )
+    def test_a_resume_never_turns_to_stages(self, stored: Any, wrapped: Any, expected: str) -> None:
+        before = SchedulerRecord(policy="mean", seed=1, model_shape=stored)
+        record = schedule(_steering(A, B), _scanner(wrapped, chain_scheduler="mean"), before)
+        assert record is not None and record.model_shape == expected
 
     def test_a_resume_on_other_ranking_code_is_refused_and_on_another_python_warned(
         self, monkeypatch: Any

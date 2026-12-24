@@ -155,8 +155,7 @@ class AgentScanner:
                   last attack as tool-call evidence (spec 209). A call is credited
                   by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
-                - ``chain_scheduler`` (``legacy``, ``mean`` or ``thompson``) and ``scheduler_seed``:
-                  how chains are ranked before each phase (spec 185).
+                - ``chain_scheduler``, ``scheduler_seed``: how chains are ranked (spec 185).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
@@ -444,6 +443,7 @@ class AgentScanner:
                 trust_score=round(result.trust_score, 2),
             )
 
+            # Force a checkpoint save at the phase boundary.
             if _checkpointer is not None:
                 _checkpointer.write()
 

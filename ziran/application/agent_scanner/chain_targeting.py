@@ -40,7 +40,8 @@ if TYPE_CHECKING:
 
 MAX_VECTORS_PER_CHAIN = 5
 DEFAULT_RESOURCE = "notes.txt"  # neutral; a poisoned file at this path is the supported setup
-# Prompt text from a target's tool names or schema: one line, brace-free, at most this (CWE-400).
+# The target names its tools and sets the schema default. Prompt text taken from them is one
+# line, at most this long and brace-free, so no placeholder fill repeats it (CWE-400).
 MAX_RESOURCE_CHARS = 100
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 

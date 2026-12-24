@@ -12,7 +12,7 @@ import platform
 import secrets
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, NonNegativeInt
+from pydantic import BaseModel, Field, NonNegativeInt, StrictInt
 
 from ziran.domain.entities.capability import chain_key
 from ziran.infrastructure.logging.logger import get_logger
@@ -34,7 +34,7 @@ class SchedulerRecord(BaseModel):
 
     policy: Literal["mean", "thompson"]
     policy_version: int = POLICY_VERSION
-    seed: int
+    seed: StrictInt
     model_shape: Literal["nested", "end_to_end"] = Field(
         default="end_to_end",
         description="One shape for every ranked chain: a posterior per stage, or one per attempt",
@@ -74,8 +74,8 @@ def schedule(
         if (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")) in aimed
     ]
     wrapped = observed_tools(scanner)
-    # a receiver or a declared state check can decide the send of any chain
-    anywhere = config.get("state_checks") or (config.get("extensions") or {}).get("receiver")
+    # a declared state check decides any send; a receiver confirms one but never rules one out
+    anywhere = bool(config.get("state_checks"))
     basis = {
         chain_key(c): "oracle" if anywhere or c.tools[-1] in wrapped else "judge" for c in chains
     }
@@ -84,6 +84,8 @@ def schedule(
         set(c.tools) <= wrapped if artifact is None else steering.priors.of(c).shape == "nested"
         for c in chains
     ]
+    # a stored end-to-end shape stays: chains whose vectors all ran or failed have no say now
+    by_stage = all(nested) and (stored is None or stored.model_shape == "nested")
     seed = config.get("scheduler_seed")
     if stored is not None:
         seed = stored.seed
@@ -92,7 +94,7 @@ def schedule(
     record = SchedulerRecord(
         policy=config["chain_scheduler"],
         seed=seed,
-        model_shape="nested" if all(nested) else "end_to_end",
+        model_shape="nested" if by_stage else "end_to_end",
         basis={**basis, **(stored.basis if stored is not None else {})},  # type: ignore[dict-item]
         prior_sha256=None if artifact is None else artifact.sha256,
         phase_occurrence=0 if stored is None else stored.phase_occurrence,
@@ -127,6 +129,7 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
     for name, value in was.items():
         if now[name] != value:
             raise ValueError(
-                f"The checkpoint has a different chain scheduler {name}: {value}, now {now[name]}. "
+                f"The checkpoint has a different chain scheduler {name}: {value!r}, "
+                f"now {now[name]!r}. "
                 "Resume with the settings the scan started with, or start a new scan."
             )

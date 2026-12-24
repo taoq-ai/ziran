@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
@@ -365,6 +366,7 @@ class TestChokepointTie:
         through_hub = _chain("privilege_escalation", (hub, z))
         graph = _graph(plain, through_hub, edges=((a, hub), (hub, b)))
         steering = _steering([plain, through_hub], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        steering = dataclasses.replace(steering, scheduler=SchedulerRecord(policy="mean", seed=1))
 
         ranks = replan(steering, graph, [], policy=policy)
 
@@ -500,6 +502,22 @@ class TestScanTimeReplan:
         context = campaign_context(scanner, [], [], [], steering)  # type: ignore[arg-type]
         assert list(context.chain_vectors) == ["pe1", "de1"]
 
+    def test_campaign_context_ranks_with_the_scheduler(self) -> None:
+        from types import SimpleNamespace
+
+        from ziran.application.agent_scanner.chain_targeting import campaign_context
+
+        steering, graph = self._steering()
+        scanner = SimpleNamespace(
+            graph=graph,
+            _attack_results=[_result("de1", False)],  # legacy counts it; it left no attempt record
+            _has_critical_finding=lambda phase: False,
+        )
+        for record, first in ((None, "pe1"), (SchedulerRecord(policy="mean", seed=1), "de1")):
+            planned = dataclasses.replace(steering, priors=ScanPriors(), scheduler=record)
+            context = campaign_context(scanner, [], [], [], planned)  # type: ignore[arg-type]
+            assert next(iter(context.chain_vectors)) == first
+
     async def test_the_phase_ranking_uses_the_priors(self) -> None:
         steering, graph = self._steering()
         vectors = [_vec("de1", EXFIL), _vec("pe1", ESCALATE)]
@@ -532,7 +550,11 @@ class TestSchedulerOff:
         vectors, results = [_vec("pe1", ESCALATE), _vec("de1", EXFIL)], [_result("pe1", False)]
 
         def ranks(**kw: Any) -> list[ChainRank]:
-            return replan(_steering(chains, *vectors), _graph(*chains), results, **kw)
+            steering = _steering(chains, *vectors)
+            steering = dataclasses.replace(
+                steering, scheduler=SchedulerRecord(policy="mean", seed=1)
+            )
+            return replan(steering, _graph(*chains), results, **kw)
 
         assert ranks(policy="legacy", seed=1, phase_occurrence=3) == ranks()
         assert [(r.tools[0], r.payoff == r.impact * r.estimate) for r in ranks()] == [
