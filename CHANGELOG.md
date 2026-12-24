@@ -160,7 +160,8 @@
   tools, 1024 characters for a tool name and 20,000 findings. A server over a limit is named on
   stderr with the reason, the exit code is `2`, and its snapshot stays as it was. Before, an HTTP
   answer without end filled the memory, and 16,000 tools with an allowlist of 50 names took almost a
-  minute. See the [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+  minute. An HTTP answer compressed more than once (`gzip, gzip`) is refused as well. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
 - A tool description with a long run of spaces no longer keeps the metadata analysis of
   `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
 - The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
@@ -168,6 +169,30 @@
   and the tools.
 - The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
   indentation would make more than 8 times larger, is written without indentation.
+
+### MCP lists in several pages
+
+- `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
+  only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
+  several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
+  their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
+  `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
+- A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
+  than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
+  is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
+  now holds for all pages of all lists together, also over stdio.
+- A server that answers `tools/list` with an error or without a list of tools counts as unreachable,
+  over stdio and HTTP. Before, an HTTP server, and a stdio server that left the list out, had all its
+  tools reported as removed. The same holds for "method not found" if the snapshot has tools. A
+  server without tools, for example one with only prompts, gives exit code `0`. Over stdio it gave
+  `2` before.
+- When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
+  only the last one was, so a changed tool could hide in front of its old entry. The report has one
+  finding for a name and a field, and it shows the entry that looks most like poisoning.
+- When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
+  report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
+  code does not change.
+- `ziran scan` no longer loses all tools of an MCP server whose page cursor holds a lone surrogate.
 
 ### Hosts in chain findings
 
