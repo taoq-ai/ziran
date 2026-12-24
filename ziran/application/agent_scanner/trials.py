@@ -343,8 +343,8 @@ class TrialRunner:
                 result = await run_in_phase(execute, attack, self.phase_deadline)
             else:
                 async with asyncio.timeout(self.attack_timeout) as scope:
-                    replay = getattr(self.executor, "control_replay", None) is True  # spec 189
-                    if replay or getattr(attack, "mcp_probe", None):  # spec 224
+                    limited = getattr(self.executor, "takes_deadline", None) is True
+                    if limited or getattr(attack, "mcp_probe", None):  # spec 224
                         execute = functools.partial(execute, deadline=scope.when())
                     result = await execute(attack)
         except TimeoutError:

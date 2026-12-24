@@ -132,6 +132,7 @@ def schedule(
         seed = stored.seed
     elif seed is None:
         seed = secrets.randbits(32)
+    crossed = config.get("composite")  # spec 235: takes the place of the encodings
     record = SchedulerRecord(
         policy=config["chain_scheduler"],
         seed=seed,
@@ -141,7 +142,7 @@ def schedule(
         phase_occurrence=0 if stored is None else stored.phase_occurrence,
         stop_below=config.get("stop_below"),
         chain_queries=config.get("chain_queries"),
-        encodings=len(getattr(scanner, "_encoding", None) or ()),
+        encodings=len(crossed.encodings if crossed else getattr(scanner, "_encoding", None) or ()),
         reservations={} if stored is None else _lost(stored, scanner._attack_results),
         judge=config.get("llm_client") is not None
         and "llm_judge" not in (detectors.disabled if detectors is not None else ()),

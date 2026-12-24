@@ -271,6 +271,7 @@ class AgentScanner:
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
             control_replay=bool(self.config.get("control_replay")),
+            composite=self.config.get("composite"),
             receiver=self.config.get("extensions", {}).get("receiver"),
         )
 
@@ -292,7 +293,6 @@ class AgentScanner:
             strategy=type(strategy).__name__,
             streaming=streaming,
         )
-
         emitter.emit(
             ProgressEvent(
                 event=ProgressEventType.CAMPAIGN_START,

@@ -935,6 +935,9 @@ def _build_attack_log_html(
 
             harm_cat = ar.get("harm_category")
             harm_label = f" | Harm: {html.escape(harm_cat)}" if harm_cat else ""
+            pair = evidence.get("composite", {})  # spec 235
+            for key in ("tactic", "encoding"):
+                harm_label += f" | {key.title()}: {_esc(pair[key])}" if key in pair else ""
             parts.append(
                 f'  <div class="attack-meta">'
                 f"    <span>Category: {html.escape(category)}{harm_label}</span>"

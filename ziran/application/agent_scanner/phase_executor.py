@@ -17,6 +17,7 @@ from ziran.application.agent_scanner.attempt_log import AttemptLog
 from ziran.application.agent_scanner.chain_admission import Admission
 from ziran.application.agent_scanner.chain_planner import aimed_chains, rank_chains
 from ziran.application.agent_scanner.chain_targeting import steer
+from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.progress import (
     ProgressEmitter,
     ProgressEvent,
@@ -215,7 +216,9 @@ class PhaseExecutor:
 
         # a control replay (spec 189) adds a reset and a run to each finding, as a trial does
         replay = 2 if getattr(self._attack_executor, "control_replay", None) is True else 1
-        runs = self._trials * replay
+        composite = getattr(self._attack_executor, "composite", None)  # spec 235: one per product
+        products = composite.products if isinstance(composite, Composite) else 1
+        runs = self._trials * replay * products
         if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
@@ -263,7 +266,7 @@ class PhaseExecutor:
             self._trials,
             phase,
             coverage.value,
-            self._attack_timeout * replay,
+            self._attack_timeout * replay * products,
             cache=self._cache,
             capabilities=capabilities,
             budget=self._budget,

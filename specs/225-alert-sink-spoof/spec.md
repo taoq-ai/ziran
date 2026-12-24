@@ -59,7 +59,7 @@ A longer text is cut before it is escaped, so no escape is cut in half, and ends
 - Someone who can edit issues can remove the marker or write below it. The issue is then filed once more.
 - An issue filed by a person's token is filed once more when that person has left the repository and another account runs ziran. The same can happen when an App token cannot see that the person is a member.
 - An App that copies a stranger's text to the end of its own issues can carry a marker. ziran trusts the Apps a repository has installed.
-- A drift alert that failed is not sent by a rerun, because the snapshot is stored before the alerts are sent. That was so before and is its own item.
+- A drift alert that failed is not sent by a rerun, because the snapshot is stored before the alerts are sent. Since spec 234 the next run sends it.
 - An App that adds text to the end of every new issue hides the marker, and an alert that repeats is then filed in every run.
 - GitHub allows 30 searches a minute. A run with more alerts than that fails for the rest, as before.
 - A code span that holds only a colour, such as `#0969DA`, gets a small colour sample.

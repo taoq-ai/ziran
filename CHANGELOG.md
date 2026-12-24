@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Tactics crossed with encodings
+
+- `ziran scan --composite` sends the script of each vector plain and then once more in each of the 12
+  encodings, or in those you name with `--encoding`. Multi-turn tactics such as `crescendo` are
+  included. `--encoding` alone still leaves them plain. The order is the same in every scan, and so
+  are the prompts, except for vectors that plant a string made for one attempt. The option is off by
+  default, and a scan without it sends what it sent before.
+- A composite scan can send 13 times the requests, and it runs one attack at a time. It prints the
+  number before the first attack, and `--dry-run` prints it without attacking.
+- Vectors that an encoding would break, such as those with a canary, go out plain only. The JSON report
+  gives the reason. A finding names its tactic and encoding.
+- With `--trials`, tool names that a target reveals in one trial now stay in the result and the graph.
+  Before, only those of the trial shown in the report did.
+- `--no-decode-hint` leaves out the sentence that tells the target how to decode the text.
+  See [tactics crossed with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings).
+
+### Drift alerts that Slack or GitHub did not take
+
+- `ziran watch-registry` sends an alert that failed again in the next run, to the sink that missed it.
+  Before, the alert was lost, because the snapshot was already stored and the next run found no
+  drift. An alert that is sent late says when it was found.
+- Unsent alerts are in `<server>.owed` beside the snapshots, without tokens or webhook URLs. Keep the
+  snapshot folder between runs. ZIRAN keeps up to 101 alerts of a server for each sink and drops one
+  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. The text
+  in these files goes to your sinks, so protect the folder. See
+  [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
+- A run without drift can now send alerts, and ends with exit code `2` if they fail again.
+
 ### Direct tests of an MCP server
 
 - A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,

@@ -40,6 +40,7 @@ from ziran.application.agent_scanner.chain_scheduler import (
     schedule,
 )
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan_steering
+from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
 from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
@@ -491,6 +492,14 @@ class TestSchedule:
         record = schedule(_steering(A), scanner, None)
         assert record is not None
         assert (record.stop_below, record.chain_queries, record.encodings) == (0.1, 200, 2)
+
+    def test_a_composite_attempt_reserves_a_query_for_each_encoding(self) -> None:
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0")
+        scanner = _scanner(chain_scheduler="mean", chain_queries=13, composite=Composite())
+        steering = dataclasses.replace(steering, scheduler=schedule(steering, scanner, None))
+        assert _runs(steering, "v0", chain_queries=13) == (True, None)
+        assert _runs(steering, "v0", chain_queries=12) == (False, "budget")
 
     @pytest.mark.parametrize("seed", ["670", 1.5, True])
     def test_a_seed_that_is_no_integer_is_refused_at_the_start(self, seed: Any) -> None:
