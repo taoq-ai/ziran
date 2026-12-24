@@ -58,7 +58,7 @@ class _World(ThreadingHTTPServer):
             return 201, file_issue(self.issues, sent["body"], sent["title"])
         if sent.get("method") == "tools/list":
             return 200, {"result": {"tools": self.tools[path.removeprefix("/mcp/")]}}
-        return 404, {}
+        return 404, {"error": {"code": -32601}}
 
 
 class _Handler(BaseHTTPRequestHandler):

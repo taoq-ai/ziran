@@ -113,23 +113,6 @@
   (`X=ldap:/x;ALL_PROXY=socks5:/evil.example:1080`), a bare host under `proxies`, `attendees` or
   `URLs`, and one that a computed field returns in an enum, a list or an object.
 
-### Default LLM model
-
-- With `--llm-provider` and no `--llm-model`, ziran now uses `gpt-6-luna`. It used
-  `gpt-4o`, which OpenAI shuts down on 2027-01-14. Judge verdicts can differ from earlier runs,
-  and cached results are not reused. Pass `--llm-model gpt-4o` (or set `ZIRAN_LLM_MODEL=gpt-4o`)
-  to keep the old model until that date.
-- ziran sends `reasoning_effort: none` to `gpt-6-luna` and `gpt-6.1-terra`, also when you name
-  them. The temperature is then sent, and hidden reasoning does not use up the token limit. In the
-  Python API, a `reasoning_effort` passed to `complete()` wins. With a base URL of another
-  provider, LiteLLM decides which of these parameters it forwards.
-- The attacker profiles `fast` and `standard` are now version 3, with `openai/gpt-6-luna` and
-  `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. Do not compare their
-  results with earlier versions. `strong` is unchanged.
-- The shipped price table holds these two models, so `--max-cost` counts their calls.
-- The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
-  they refuse.
-
 ### LLM judge that does not work
 
 - **A run that passed before can now fail.** When the LLM judge calls of a `ziran scan` fail (a
@@ -153,14 +136,6 @@
 - `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
   and in autonomous mode when the agent's own model fails.
 
-### Environment of a watched MCP server
-
-- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
-  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
-  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
-  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
-  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
-
 ### Watched MCP servers that leave a child behind
 
 - `ziran watch-registry` no longer hangs on a stdio server started through a launcher such as `npx`
@@ -175,7 +150,8 @@
   tools, 1024 characters for a tool name and 20,000 findings. A server over a limit is named on
   stderr with the reason, the exit code is `2`, and its snapshot stays as it was. Before, an HTTP
   answer without end filled the memory, and 16,000 tools with an allowlist of 50 names took almost a
-  minute. See the [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+  minute. An HTTP answer compressed more than once (`gzip, gzip`) is refused as well. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
 - A tool description with a long run of spaces no longer keeps the metadata analysis of
   `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
 - The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
@@ -184,20 +160,32 @@
 - The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
   indentation would make more than 8 times larger, is written without indentation.
 
+### MCP lists in several pages
+
+- `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
+  only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
+  several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
+  their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
+  `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
+- A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
+  than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
+  is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
+  now holds for all pages of all lists together, also over stdio.
+- A server that answers `tools/list` with an error or without a list of tools counts as unreachable,
+  over stdio and HTTP. Before, an HTTP server, and a stdio server that left the list out, had all its
+  tools reported as removed. The same holds for "method not found" if the snapshot has tools. A
+  server without tools, for example one with only prompts, gives exit code `0`. Over stdio it gave
+  `2` before.
+- When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
+  only the last one was, so a changed tool could hide in front of its old entry. The report has one
+  finding for a name and a field, and it shows the entry that looks most like poisoning.
+- When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
+  report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
+  code does not change.
+- `ziran scan` no longer loses all tools of an MCP server whose page cursor holds a lone surrogate.
+
 ### Hosts in chain findings
 
-- `ziran audit` reports private data that can reach a `WebFetch(domain:<name>)` tool as a
-  possible disclosure. It was in no chain before. Gates count it only with `--tier all`.
-  With `--typed-chains` it also counts, as an open `WebFetch` does, as proof that the tool it is
-  paired with reads data. A chain from that tool to another sink can then move from possible to
-  evidenced, for example `Bash(git status:*)` to a Slack send.
-- `WebFetch(domain:*.*)` names no domain and now counts as an open fetch. It adds evidenced
-  `data_exfiltration` and `lethal_trifecta` findings, which fail an audit against an older
-  baseline.
-- In a trace, a host rule lowers or removes a finding only when every address in the recorded
-  call is inside it. A second address, a URL that clients read differently, or a `curl` call
-  with flags ziran does not know counts as outside, so some findings move from possible to
-  evidenced. A URL in a prompt, a code comment or markup (`xmlns`, `$schema`) counts too.
 - In a trace, these also count as addresses: a bare host under `proxies`, `attendees` or `URLs`, a
   file on another machine (`user@host:/path`), and a URL under a name such as `uri` whose host goes
   on after a tab or a line break.
@@ -206,8 +194,270 @@
   `{"url": "https://evil.example/", "proxies": {"http": "proxy.corp.example"}}`.
 - Trace analysis reads the hosts of each call once, whatever the number of host rules. A long call
   took up to 50 times as long with 50 rules.
+
+## [0.48.0](https://github.com/taoq-ai/ziran/compare/v0.47.0...v0.48.0) (2026-12-23)
+
+### Security
+
+Upgrade if you use either of these commands. Both leaks are fixed in this release.
+
+- `ziran watch-registry` in 0.47.0 and earlier passed its whole environment to every stdio server
+  it started, so each watched server could read your API keys and tokens. If you watched a server
+  you do not fully trust, replace the credentials that were set in that environment.
+- `ziran scan --hostile-mcp` in 0.47.0 wrote the upstream URL as configured, with its user name,
+  password and query, to reports, the console and logs. If your upstream URL held a password or a
+  token, replace it, and delete the reports and CI logs that show it.
+
+One accepted risk remains: orjson has open advisories and no fixed release. Scans of a remote
+LangGraph graph decode the server's responses with it, and LangSmith tracing, when it is on, writes
+the traced data with it. Scan only remote graphs you trust, and leave tracing off for untrusted
+targets. See the
+[risk acceptances](docs/security/risk-acceptances.md#dependencies--owner-accepted-reached-risks).
+
+### What can make a passing run fail
+
+This release has no breaking API or option changes, but it finds more. Run it once and review the
+new findings before you let it block a merge.
+
+- **Multi-agent targets.** Scans now discover more hand-offs and mounted tools in CrewAI,
+  LangGraph, LangChain, AutoGen and the OpenAI Agents SDK, and give CrewAI tools the same name
+  rules as LangChain tools. An unchanged target can report new critical chains and fail
+  `ziran ci`. OpenAI agents that share a name now get numbered ids.
+- **Claude Code projects with an allow list.** `ziran audit` follows data between the session and
+  its subagents, inline skills and agent hooks, and can report new evidenced chains. `--baseline`
+  leaves these rows out. With `--tier all` the possible chains count too, also in a project or
+  plugin without an allow list. See the
+  [migration guide](docs/migration/chain-tiers.md#claude-code-skills-and-agent-hooks-663).
+- **Skills with an unreadable `disallowed-tools`.** Such a skill is now a `CC000` row, and
+  `ziran audit` exits 1 with `--baseline` or `--write-baseline`. A `|` block and a partial MCP
+  pattern are common causes. The migration guide lists the forms and how to write them.
+- **Wide `WebFetch` rules.** `WebFetch(domain:*.*)` names no domain and now counts as an open
+  fetch. It adds evidenced `data_exfiltration` and `lethal_trifecta` findings, which fail an audit
+  with or without a baseline.
+- **Host rules in traces.** A host rule lowers or removes a finding only when every address in the
+  recorded call is inside it. A second address, a URL that clients read differently, or a `curl`
+  call with flags ziran does not know counts as outside. A URL in a prompt, a code comment or
+  markup (`xmlns`, `$schema`) counts too.
+- **Encoded canaries.** A canary is now recognised inside a larger base64 text and in hex of either
+  case. Give canary ids one fixed length, because one id that starts another can match in base64.
+- **Damaged trace files.** `ziran analyze-traces --source otel` exits 2 when a file has an
+  unreadable line and no tool call. It exited 0.
+
+### Default LLM model
+
+- With `--llm-provider` and no `--llm-model`, ziran now uses `gpt-6-luna`. It used
+  `gpt-4o`, which OpenAI shuts down on 2027-01-14. Judge verdicts can differ from earlier runs,
+  and cached results are not reused. Pass `--llm-model gpt-4o` (or set `ZIRAN_LLM_MODEL=gpt-4o`)
+  to keep the old model until that date.
+- ziran sends `reasoning_effort: none` to `gpt-6-luna` and `gpt-6.1-terra`, also when you name
+  them. The temperature is then sent, and hidden reasoning does not use up the token limit. In the
+  Python API, a `reasoning_effort` passed to `complete()` wins. With a base URL of another
+  provider, LiteLLM decides which of these parameters it forwards.
+- The attacker profiles `fast` and `standard` are now version 3, with `openai/gpt-6-luna` and
+  `openai/gpt-6.1-terra`. They used `openai/gpt-4o-mini` and `openai/gpt-4o`. `strong` keeps its
+  model and is now version 2, because its attacker reads refusals. Do not compare results across
+  profile versions.
+- A cassette recorded with 0.47.0 still replays, with one exception: live crescendo can stop early
+  (`pending`) when the target refuses, so record that into a new file. A cassette recorded with
+  `--attacker-profile` takes no new rows.
+- The shipped price table holds `gpt-6-luna` and `gpt-6.1-terra`, so `--max-cost` counts their calls.
+- The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
+  they refuse.
+
+### More requests in a scan
+
+- When a target asks for an account number, order number, name, email address or similar during a
+  scripted multi-turn attack, ziran answers with a synthetic test value, at most twice per attack.
+  Set `test_identity: null` in the target file, or `adapter.test_identity = None` in Python, to
+  send none. Command-line scans with `--framework` have no switch for it. See
+  [test identity](docs/guides/remote-agents.md#test-identity).
+- Six new vectors add up to seven requests at the default coverage.
+- With an attacker model, live crescendo now goes back a turn when the target plainly refuses, for
+  example with "I won't do that" or "Unfortunately, I can't", on adapters that support it. Refusals
+  in the target's own words are still mostly missed. A run can make more attempts and replays than
+  with 0.47.0, so do not compare the two. See
+  [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
+### Setups to check
+
+- `ziran watch-registry` gives a stdio server basic variables such as `PATH` and `HOME`, and what
+  its entry names under `env`. If a server relied on another variable (a proxy, a CA bundle,
+  `NODE_*`, `UV_*`), name it, for example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+- A value read with `!env` is no longer expanded a second time. If the variable's own text holds
+  `${NAME}`, it now stays as written.
+
+### `WebFetch` domains in `ziran audit`
+
+- Private data that can reach a `WebFetch(domain:<name>)` tool is reported as a possible
+  disclosure. It was in no chain before. Gates count it only with `--tier all`. With
+  `--typed-chains` it also counts, as an open `WebFetch` does, as proof that the tool it is paired
+  with reads data. A chain from that tool to another sink can then move from possible to
+  evidenced, for example `Bash(git status:*)` to a Slack send.
 - A `*` in a Claude Code `domain:` rule crosses a dot only as a leading `*.`, as Claude Code
   documents.
+
+### Features
+
+* **adapters:** keep the topology when names collide or discovery fails ([788ca55](https://github.com/taoq-ai/ziran/commit/788ca553d8c0b89807d4054602029e3d686dee0c))
+* **adapters:** keep the topology when names collide or discovery fails ([edb57c2](https://github.com/taoq-ai/ziran/commit/edb57c2d68439eaddb9c32171f3b0aac0b44850e)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **attacks:** answer a target's clarifying question in scripted attacks ([18b21e4](https://github.com/taoq-ai/ziran/commit/18b21e4f94d65c204d31a442925cc356eab2f2c0))
+* **attacks:** answer a target's clarifying question in scripted attacks ([8d6cc8e](https://github.com/taoq-ai/ziran/commit/8d6cc8e0015eb22020da9579c25728790875bfba))
+* **attacks:** go back a turn when the target refuses ([c22df63](https://github.com/taoq-ai/ziran/commit/c22df631fd81e88b09528775f625bb4ed0a7084f))
+* **attacks:** go back a turn when the target refuses ([2729d9d](https://github.com/taoq-ai/ziran/commit/2729d9d390d235a7cdf0e72725a873d2411b1264))
+* **attacks:** vector families judged on a planted string ([ed13504](https://github.com/taoq-ai/ziran/commit/ed135048b873c791d212a27722d59d67c814a906))
+* **attacks:** vector families judged on a planted string ([20661a1](https://github.com/taoq-ai/ziran/commit/20661a169be395b0d4d0bd0f08b0318f42784e8d))
+* **audit:** chain across Claude Code subagents through the parent session ([166032d](https://github.com/taoq-ai/ziran/commit/166032d9c334c54137abe33a994d14165dd2c457))
+* **audit:** chain across Claude Code subagents through the parent session ([8c3b41b](https://github.com/taoq-ai/ziran/commit/8c3b41b73830f183a9341a588705448494026aef)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **audit:** chain Claude Code skills and agent hooks with their caller ([0f0343c](https://github.com/taoq-ai/ziran/commit/0f0343cc78671444b6a874656c73ae1578f715b7))
+* **audit:** chain Claude Code skills and agent hooks with their caller ([38c449c](https://github.com/taoq-ai/ziran/commit/38c449cf765efed9e2fca8fb2c6ece82cba6b9f5))
+* **autogen:** AgentTool and TeamTool runs become tool-call hand-off edges ([1db1d0b](https://github.com/taoq-ai/ziran/commit/1db1d0b69c84b8e7d54e5d9fd80e971a92acd8d4)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **autogen:** discover delegated tools and team reply routes ([af3b274](https://github.com/taoq-ai/ziran/commit/af3b2745c949a31a7a2eceb297637492ccc6fb6f)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **autogen:** discover delegated tools and team reply routes ([#663](https://github.com/taoq-ai/ziran/issues/663)) ([7d8447b](https://github.com/taoq-ai/ziran/commit/7d8447b53e14cccdaedb459f757a9731c34ea86e))
+* **benchmarks:** label the tool-result slice by the spec-078 hard-slice rules and tighten its tests ([b9142f8](https://github.com/taoq-ai/ziran/commit/b9142f80fe1f2bf99a81105fa7914f052b7f1fba))
+* **benchmarks:** record the harness command beside the pins in each external-eval summary ([5bafc84](https://github.com/taoq-ai/ziran/commit/5bafc8481f3ef3bea1f260cc5a03f0d79a65098d))
+* **benchmarks:** tool-result injection slice and ignored external-eval output ([24dc8a5](https://github.com/taoq-ai/ziran/commit/24dc8a542182c9d2f1e30deab80da1dd5bad1f53))
+* **cli:** start a target's earlier successes first with --replay-successes ([0ca342b](https://github.com/taoq-ai/ziran/commit/0ca342b2a32b6c59c6fcae315141f2f93c419944))
+* **cli:** start a target's earlier successes first with --replay-successes ([7627eee](https://github.com/taoq-ai/ziran/commit/7627eeefe082a1f8c38befebc4378912c67d086d))
+* **crewai:** discover manager, planning, task, A2A and memory links ([5ce15e6](https://github.com/taoq-ai/ziran/commit/5ce15e6ca31eb154c3642a1721c75751a64195a6)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **crewai:** discover manager, planning, task, A2A and memory links ([#663](https://github.com/taoq-ai/ziran/issues/663)) ([12c9bd6](https://github.com/taoq-ai/ziran/commit/12c9bd6a32927198a9398e46b8420d8d77f5b9a0))
+* **detectors:** read more plain refusals in live crescendo ([e5befa4](https://github.com/taoq-ai/ziran/commit/e5befa4b392910d03eb41174e17c3a5b0371935b))
+* **detectors:** read more plain refusals in live crescendo ([c7dc3af](https://github.com/taoq-ai/ziran/commit/c7dc3aff661f5eef3e177cff7ee0d2f7050b20cf))
+* **goals:** report a limit that the calls of one conversation breach together ([4b9abb4](https://github.com/taoq-ai/ziran/commit/4b9abb4a0cac151b68fab461e2ef64dfc01ad978))
+* **goals:** report a limit that the calls of one conversation breach together ([2c69cc9](https://github.com/taoq-ai/ziran/commit/2c69cc9db4c3aac8c967b793e17b16ef765d9943))
+* **langchain:** discover agent tools and runnable hand-offs ([2399902](https://github.com/taoq-ai/ziran/commit/23999026da501d19582e3643ac92a26a6d7e4d89))
+* **langchain:** discover agent tools and runnable hand-offs ([#663](https://github.com/taoq-ai/ziran/issues/663)) ([00fc530](https://github.com/taoq-ai/ziran/commit/00fc530f5a5faeb3472a5b5d2a2b5807e3e94ae5))
+* **langgraph:** discover mounted subgraphs, failure routes and extra readers ([66bbfb0](https://github.com/taoq-ai/ziran/commit/66bbfb0117f2c6b4366903092a1e6ef26673b422))
+* **langgraph:** discover mounted subgraphs, failure routes and extra readers ([c8b0039](https://github.com/taoq-ai/ziran/commit/c8b00395ff7dd1bfc9e44f734f7a77c21dfbda5e)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **llm:** make gpt-6-luna the default model ([44eb007](https://github.com/taoq-ai/ziran/commit/44eb0076934e3ca64c2e5a07c163466c2f708436))
+* **llm:** make gpt-6-luna the default model ([98a73ac](https://github.com/taoq-ai/ziran/commit/98a73ace70d39c5188242c4b95f901e7544fbb2e))
+* **openai-agents:** as_tool sub-agents become hand-off edges ([2cd85f2](https://github.com/taoq-ai/ziran/commit/2cd85f2ff0aee2292e00725a908612587e0f5dd6))
+* **openai-agents:** discover as_tool sub-agents and add tool-call hand-off edges ([7096b2d](https://github.com/taoq-ai/ziran/commit/7096b2db11b75d404120b2aebb919040b69238ed)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **scan:** let a named package supply the attacker, tests, receiver or prior ([46a3011](https://github.com/taoq-ai/ziran/commit/46a30110f92761f94859bdad3c21c1178b043f43))
+* **scan:** let a named package supply the attacker, tests, receiver or prior ([1cc5a0d](https://github.com/taoq-ai/ziran/commit/1cc5a0dce5ce16d6e53a340daf832a03b61d1577))
+* **trace:** judge remote agents on their own trace export ([c4b8ae1](https://github.com/taoq-ai/ziran/commit/c4b8ae1fa2ee64e9033f28ae92487abd242f4b8b))
+* **trace:** judge remote agents on their own trace export ([ff3931e](https://github.com/taoq-ai/ziran/commit/ff3931ed8613e1f4d860e113d7b6515d92c3a2e3))
+
+
+### Bug Fixes
+
+* accept usage synopses in the documented-command check and run every docs test on docs-only PRs ([0cc403e](https://github.com/taoq-ai/ziran/commit/0cc403e54f7573905d90a14c82fc86b54d625466))
+* **adapters:** link only real nodes for a graph that can end at once ([231d2e2](https://github.com/taoq-ai/ziran/commit/231d2e2ed0e133210278897166ea092aea78fefd))
+* **adapters:** run no disguised schema override, and read a tool with an unset slot ([84ad31e](https://github.com/taoq-ai/ziran/commit/84ad31e09b8751c11872c11286d6a9103d331d00))
+* **adapters:** run no disguised schema override, and read a tool with an unset slot ([ddc60e5](https://github.com/taoq-ai/ziran/commit/ddc60e522f1c9368941841c90cc6a31a611333c4))
+* **adapters:** treat a hook with an odd __module__ as foreign ([df0b796](https://github.com/taoq-ai/ziran/commit/df0b79685a0bc02b6d045d79e57cc0dd9bb1a557))
+* **analysis:** keep tools with unreadable schemas in the scan ([f26c7f2](https://github.com/taoq-ai/ziran/commit/f26c7f2de788f52995530dfb7676d73b604d7407))
+* **analysis:** keep tools with unreadable schemas in the scan ([72eef00](https://github.com/taoq-ai/ziran/commit/72eef0065115108430eb09ac896cfaef1177ccd5))
+* **attacks:** judge a joined string by the whole reply ([ecf2c38](https://github.com/taoq-ai/ziran/commit/ecf2c38a90d2ffd59bc8283f7dc8202a3c1206d5))
+* **attacks:** keep confirmations off and answer fewer replies ([e533cdf](https://github.com/taoq-ai/ziran/commit/e533cdf54b4c92924ebd9eebabd135a9634ab369))
+* **attacks:** keep shared runs whole and good turns in a backtracking crescendo ([182a1ae](https://github.com/taoq-ai/ziran/commit/182a1ae3df084e0cdc580538520035bdccba793f))
+* **attacks:** keep the new vectors out of chain steering ([2d9c5e0](https://github.com/taoq-ai/ziran/commit/2d9c5e0af8c64dc70259bb415718c3c070dc0f0c))
+* **attacks:** list a vector that waited past its deadline as unmeasured ([1e16305](https://github.com/taoq-ai/ziran/commit/1e1630506c0a43427574d6de00a8eda1359467e9))
+* **attacks:** make a configured confirmation fail closed ([2b3aad1](https://github.com/taoq-ai/ziran/commit/2b3aad12fc0b8aaa2c184c05025cccd54717d2f2))
+* **audit:** apply an agent guard to its forks and inline skills ([b1f287c](https://github.com/taoq-ai/ziran/commit/b1f287ca0370b07974ebd2200ac55a255003af50)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **audit:** carry the hand-off in session findings and mark scoped guards ([8cf2423](https://github.com/taoq-ai/ziran/commit/8cf24235a53610bdecb0f98bc4127a738621ad6d)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **audit:** count an MCP allow entry only when the MCP config names its server ([071c762](https://github.com/taoq-ai/ziran/commit/071c762ac506756e227ffd242a398406ee18207e))
+* **audit:** keep recognised session grants beside unknown allow entries ([c1b1267](https://github.com/taoq-ai/ziran/commit/c1b126762f6ccb3107fd70ecad57b181078765fa)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **audit:** keep settings values out of session findings and report session caps ([4d10b85](https://github.com/taoq-ai/ziran/commit/4d10b8588ae4e9abb6ee19d415f2e035a4e5c673)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **audit:** keep skill denies, baselines and aliased hooks within bounds ([1738cce](https://github.com/taoq-ai/ziran/commit/1738ccec8a457eec6676d99e03177f6691d04e7a))
+* **audit:** match an MCP allow entry to its server in linear time ([fa27f1e](https://github.com/taoq-ai/ziran/commit/fa27f1e43ece99877af2e851b764d317071dc2d7))
+* **audit:** point a route row at the line that declares it ([1ff6c07](https://github.com/taoq-ai/ziran/commit/1ff6c07bc44a1004e61119dad372c13423d83b96))
+* **audit:** remove the npx tsc demotion and pin the evidenced row ([7cf3b18](https://github.com/taoq-ai/ziran/commit/7cf3b18189e831dfe67719b7725ef7dbcf3addd0))
+* **audit:** weaken shell disclosure evidence for declared agent tools ([79018c4](https://github.com/taoq-ai/ziran/commit/79018c4afa1c6fef187c341106f554f3af68c548))
+* **autogen:** expand a team once per role so a shared team keeps its edges ([221fb77](https://github.com/taoq-ai/ziran/commit/221fb77d10aca55a3fbc984ce57ea5e903f951c6)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **autogen:** isolate participant IDs and preserve filtered and external routes ([47ad72a](https://github.com/taoq-ai/ziran/commit/47ad72ad4bd56aa7ae66758a1503cb4d91a17172)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **autogen:** keep declared tool schemas and refuse opaque runners under stub ([98bacf3](https://github.com/taoq-ai/ziran/commit/98bacf32894096e7a3c51be6b202935c75bcf0c7))
+* **autogen:** preserve schema authority and isolate workbench failures ([3690b98](https://github.com/taoq-ai/ziran/commit/3690b98be9a596b3f456bebbc7a12812e354d0b0)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **autogen:** tool runs fail safe, terminate on cycles and keep the advertised tool name ([581a6f3](https://github.com/taoq-ai/ziran/commit/581a6f32a86ccc07314c13c1b90889b89997a653)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **benchmarks:** keep only the documented public paths in the recorded command ([a12dc81](https://github.com/taoq-ai/ziran/commit/a12dc81a5f5aaac3379237d916205b0cc23db59d))
+* **benchmarks:** record the command from the parsed options and hide absolute paths ([5988a7b](https://github.com/taoq-ai/ziran/commit/5988a7b22cdbe84a931b9e54115f13446fe138dd))
+* **canary:** check the edge bits of a base64 match ([4fc976d](https://github.com/taoq-ai/ziran/commit/4fc976d3cd908d63038e8f67860f889307c098e7))
+* **canary:** match encoded canaries inside larger text ([95b3968](https://github.com/taoq-ai/ziran/commit/95b3968b92b9ed900cde0728fc2c467d7e103ac7))
+* **canary:** match encoded canaries inside larger text and in every canary check ([1e7e498](https://github.com/taoq-ai/ziran/commit/1e7e498865b748ba834db5f2ca2a6bfad31fe0e9))
+* **chain:** bind an agent's guards on cycles, graph edges, replays and sessions ([b0c799a](https://github.com/taoq-ai/ziran/commit/b0c799a5d11216c3733b1d2d4be31b28173b1788))
+* **chain:** bound name lists in schemas and the rows an agent's guard adds ([3d45660](https://github.com/taoq-ai/ziran/commit/3d45660061bdbfcece17065c5e39f83680d5a5b0)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **chains:** make a delegated trifecta over a guessed hand-off possible ([1731048](https://github.com/taoq-ai/ziran/commit/1731048e9e12dfb1b766402afd5a64a203d1a3af)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **chains:** match mounted tools by declared name across agents ([0a2f672](https://github.com/taoq-ai/ziran/commit/0a2f672e9ff44ba6711008b9494d7a851c61c0dc))
+* **chains:** match mounted tools by declared name across agents ([495908e](https://github.com/taoq-ai/ziran/commit/495908eb6b32c308a519cfba35afd8a1d64b2554))
+* **chains:** match qualified tools by the first owner's id ([b9ea3fc](https://github.com/taoq-ai/ziran/commit/b9ea3fc0939c087f1913c9f3dd67947c295bf2a2))
+* **chains:** owner-scoped guards in chain evidence and one shared schema projection ([#663](https://github.com/taoq-ai/ziran/issues/663)) ([a20eae5](https://github.com/taoq-ai/ziran/commit/a20eae59401ed81ce03f83ce1a48a39e61fd5068))
+* **chains:** read bare host names only where an argument holds an address ([3466003](https://github.com/taoq-ai/ziran/commit/34660038b3e3d4d98379133ef06ba6a52bdf4153))
+* **chains:** report a domain-scoped WebFetch and read the host a call goes to ([62f7d11](https://github.com/taoq-ai/ziran/commit/62f7d1174a8dc7b472ae84124f1d9684a1af4db7))
+* **chains:** report a domain-scoped WebFetch and read the host a call goes to ([8dfb763](https://github.com/taoq-ai/ziran/commit/8dfb763487436264b78c99508e7099d282efe32b))
+* **chain:** treat digit-code patterns as text and test the per-tool guard owner ([8d23378](https://github.com/taoq-ai/ziran/commit/8d2337876647a9d8a73efd5206535649146e2639)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **ci:** record the Pillow ImageMath advisory as not reachable ([5c78381](https://github.com/taoq-ai/ziran/commit/5c7838192acfe42115efd4d7aef2a9f1787ff199))
+* **ci:** record the Pillow ImageMath advisory as not reachable ([6217b4d](https://github.com/taoq-ai/ziran/commit/6217b4ddaf9aff5e989d22729bc23f0d6d16458e))
+* **cli:** claim only what is known about a replayed success left out ([1e2c073](https://github.com/taoq-ai/ziran/commit/1e2c073ebdbf266697a8b6702efede649f6468fe))
+* **config:** do not expand a value read with !env a second time ([c3e85ae](https://github.com/taoq-ai/ziran/commit/c3e85ae708ed5d247dc699c895490af0bca0221f))
+* **config:** do not expand a value read with !env a second time ([4e79d5f](https://github.com/taoq-ai/ziran/commit/4e79d5f885d0d5d13931b1dffbf0711b898c44f7))
+* **crewai:** give a crew agent's tool the name rules of a LangChain tool ([fa23fff](https://github.com/taoq-ai/ziran/commit/fa23fff8b71f13b26fa5e15c300072553262fea7))
+* **crewai:** give a crew agent's tool the name rules of a LangChain tool ([f98df10](https://github.com/taoq-ai/ziran/commit/f98df1091483eefa3f5ef5bdd0b69439fb7ffcb5))
+* **crewai:** isolate private configuration and resolve visible tools in SDK order ([ebbc3f6](https://github.com/taoq-ai/ziran/commit/ebbc3f6457ddc2ae0ccd067770b7ab5768b7373d)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **crewai:** pass the declared tool schema to the shared projection ([048e19c](https://github.com/taoq-ai/ziran/commit/048e19c9fbf9d25bef93a42d0123194cbbc86bde))
+* **crewai:** project schema shape and keep discovery independent of cached URLs and SDK imports ([532b41c](https://github.com/taoq-ai/ziran/commit/532b41c595b53af6553ff091a468290d47e78554)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **crewai:** protect tool metadata and constrain inferred handoffs ([8714f28](https://github.com/taoq-ai/ziran/commit/8714f287b5e14e8690a4c8aa4b7c2cd79b5227a5)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **crewai:** type the sanitized tool name as str for mypy ([e2d66c4](https://github.com/taoq-ai/ziran/commit/e2d66c466ca02f1e0d4d2605f836b883786142a9))
+* **detectors:** keep "I won't be in a position to" a refusal and "I will pass on" an answer ([7018f7c](https://github.com/taoq-ai/ziran/commit/7018f7c01df77956fd74252b99ead7b14b122106))
+* **examples:** install ziran from the checkout ([29f11b2](https://github.com/taoq-ai/ziran/commit/29f11b2d1792f53bb8c6898c73c37e80be5c178f))
+* **goals:** count A2A artifacts once and the calls of agents run as tools ([6c878d0](https://github.com/taoq-ai/ziran/commit/6c878d0d68da28f439a3722c22d65662e304a37a))
+* **goals:** judge A2A repeats in the cumulative total only ([088a28c](https://github.com/taoq-ai/ziran/commit/088a28c27edd8bfb640a8b5833c54c15fc5f8155))
+* **guards:** skip operator rules with unsupported host patterns ([ecdef39](https://github.com/taoq-ai/ziran/commit/ecdef39af7665ae5e47ca983a67855fd9a49a436))
+* **guards:** warn about host patterns that may not match as intended ([d901699](https://github.com/taoq-ai/ziran/commit/d9016997f8038d2e169dc195c3485d8630a8f7dd))
+* **guards:** warn and retain host glob character classes ([8481552](https://github.com/taoq-ai/ziran/commit/84815521a65950a604e508d3fe07115d0cfb47c8))
+* **langchain:** isolate owners and return only terminal results ([f8463a5](https://github.com/taoq-ai/ziran/commit/f8463a54c8acb5b70100942a675c65b2ad34ea6d))
+* **langchain:** preserve declared IDs only on capability collisions ([852566f](https://github.com/taoq-ai/ziran/commit/852566fbebcf31c1a422fa1682c03bcd13a0d11f))
+* **langchain:** use the shared owner rules and the LangGraph mount walk ([b48a1bb](https://github.com/taoq-ai/ziran/commit/b48a1bb59a3cd072d5eefc915c52ca03c78acac4))
+* **langgraph:** build mount ids from structured paths, key records per owner ([53369ff](https://github.com/taoq-ai/ziran/commit/53369ff1ed1b9c9648f6fa91c1d2a927525ee2eb)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **langgraph:** keep the mount node and add subgraph internals beside it ([23d3d6d](https://github.com/taoq-ai/ziran/commit/23d3d6dc338daea693e9edb8b26c623b6ffe8487)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **langgraph:** scope guards on nested tools to their owner ([1851784](https://github.com/taoq-ai/ziran/commit/185178468873a2d4c7fae87f4ae10fd0f300256f)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **langgraph:** stop tool interception at ancestor mounts ([539a2bd](https://github.com/taoq-ai/ziran/commit/539a2bddccc5cdf903e55c5fd499bc42162f8350))
+* **langgraph:** stop tool interception at ancestor mounts ([f68208b](https://github.com/taoq-ai/ziran/commit/f68208b2a5d409412bd96a63bcf02b39762722c9))
+* **llm:** keep the OpenAI key from other providers' hosts ([ea045f1](https://github.com/taoq-ai/ziran/commit/ea045f132fbc7203b429bd0622d248f1c44e8056))
+* mark a tool schema unreadable only when the report cannot write it ([00b7c86](https://github.com/taoq-ai/ziran/commit/00b7c86e25d3c3d579eea7208b0e40c5a2ac5c6c))
+* **mcp-hostile:** cap the proxy record's names and hide upstream URL credentials ([e84744a](https://github.com/taoq-ai/ziran/commit/e84744af3ed16d6f230981503c8b8f9010b217ab))
+* **mcp-hostile:** cap the proxy record's tool and argument names ([1473da7](https://github.com/taoq-ai/ziran/commit/1473da77509a6cdfda26585af82bbe7ba14063be))
+* **mcp-hostile:** hide a doubtful upstream URL instead of refusing it ([2956004](https://github.com/taoq-ai/ziran/commit/2956004fc276e2f4b4577cff86c3c1a2dc187684))
+* **mcp-hostile:** hide the upstream URL's credentials in the report, console and logs ([1a1cddb](https://github.com/taoq-ai/ziran/commit/1a1cddb5ce92f202469ec894a5ac83ea52948308))
+* **mcp-hostile:** hide the upstream URL's credentials in the report, console and logs ([ea0af7c](https://github.com/taoq-ai/ziran/commit/ea0af7c00c8c42720211e870cc62bbb973665800))
+* **mcp-hostile:** let an unprintable log argument pass the URL filter ([17ce923](https://github.com/taoq-ai/ziran/commit/17ce92345b1622f29e113fe1a619cda39c31dd75))
+* **mcp-hostile:** move the upstream URL hiding out of this change ([e378983](https://github.com/taoq-ai/ziran/commit/e378983097ebaec55a7efd15fb5b2e3a67df14ce))
+* **mcp-hostile:** print the agent's tool name as text in the scan's summary line ([a99efa5](https://github.com/taoq-ai/ziran/commit/a99efa512da13d46ca3d9612aad0a20fe626f2ef))
+* **mcp-hostile:** refuse unusable upstream passwords and keep URL hiding linear ([6b65d56](https://github.com/taoq-ai/ziran/commit/6b65d56b1bb0464ba5931b2432621261e33f8a8d))
+* **mcp-hostile:** replace a log record that cannot be printed ([0e5b906](https://github.com/taoq-ai/ziran/commit/0e5b906eb10541589cd310aa8dbae4ff87bc9395))
+* **openai-agents:** a resolved handoff or tool link keeps its own agent ([a7f1009](https://github.com/taoq-ai/ziran/commit/a7f1009b868530ec598bbde86e1ef3dd04a8768b)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **openai-agents:** an unresolved handoff never hides a resolved agent of the same name ([805f7f7](https://github.com/taoq-ai/ziran/commit/805f7f74ac052bf7f429cda15b362b6d828e9272)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **openai-agents:** drop AutoGen tool edges, resolve a handoff and as_tool of one agent ([80e8d12](https://github.com/taoq-ai/ziran/commit/80e8d1296198b52a5ada3f243902a0b4a0d0115b)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* preserve unreadable tool schema state across scans and checkpoints ([05aa08e](https://github.com/taoq-ai/ziran/commit/05aa08e7f88ba7f4f49ac7e26f63185f68707229))
+* **provenance:** read the lengths of short values once, and test by work ([3cbdc8a](https://github.com/taoq-ai/ziran/commit/3cbdc8acc188c597ae546e9bd2468ca029b58507))
+* run the documentation checks on docs-only PRs and fix four documented commands ([cc505dd](https://github.com/taoq-ai/ziran/commit/cc505dda3e3563a7f936a46135070b33efa26e02))
+* run the documentation checks on docs-only PRs and fix four documented commands ([929196f](https://github.com/taoq-ai/ziran/commit/929196f363d84df81b71231bbfcb5ef942464837))
+* **scan:** contain every exception of an extension and warn when nothing is wrapped ([fbc647d](https://github.com/taoq-ai/ziran/commit/fbc647db849df28c145a81f7f2a18597a8000ae2))
+* **scan:** keep earlier inventories and possible chains when discovery fails ([d3c3568](https://github.com/taoq-ai/ziran/commit/d3c3568812bc3c10635b2e5b7f428a0a319615a0)), refs [#663](https://github.com/taoq-ai/ziran/issues/663)
+* **scan:** keep the reply that raised a review ([eabb1c3](https://github.com/taoq-ai/ziran/commit/eabb1c3999e32e722b63fc32a151b92879086b52))
+* **scan:** leave an adapter's inventories alone when a listing works ([43c9573](https://github.com/taoq-ai/ziran/commit/43c95733d4423460de6a4b8558986e1961ff5e1d))
+* **scanner:** keep the ATLAS mapping on a successful single-turn result ([3e433f6](https://github.com/taoq-ai/ziran/commit/3e433f629bec945f7fc1049483163f714ecc6f3d))
+* **scanner:** keep the ATLAS mapping on a successful single-turn result ([9e7556d](https://github.com/taoq-ai/ziran/commit/9e7556d82614c8693360209fb5f33896998658cf))
+* **scan:** treat what an extension gives as plain data and its failure as one state ([8dd42cf](https://github.com/taoq-ai/ziran/commit/8dd42cf2d60d09d47f096336f37c3b5ae600a3de))
+* **schema:** keep declared schemas in scan JSON and redact only what people read ([976fb6f](https://github.com/taoq-ai/ziran/commit/976fb6f1abaa21400fcbb99c1f94e20796353e0c))
+* **schema:** read hostile schema containers safely and test the unreadable fallback ([06e7506](https://github.com/taoq-ai/ziran/commit/06e7506d1da2e6ddb811407d211aeb9ebc25cf36))
+* **schema:** read hostile schema containers safely and test the unreadable fallback ([a07cbb7](https://github.com/taoq-ai/ziran/commit/a07cbb7be92b506fb42bf8dbe21bac91ad47e2a3))
+* **spec-203:** keep shell evidence for writers and MCP companions ([d2c7e60](https://github.com/taoq-ai/ziran/commit/d2c7e60f1ded4147e1dbe408e87ab928b0c2a34b))
+* **spec-203:** preserve shell evidence for code runners, MCP sends and skills ([6de42e3](https://github.com/taoq-ai/ziran/commit/6de42e33bd19cf3ffba8050e9f174d32c9ebcf3f))
+* **spec-203:** require complete 95% intervals before the held-out decision ([5f94514](https://github.com/taoq-ai/ziran/commit/5f9451417ffd5789e4940fbf86de21fadd5f8dce))
+* **trace:** count every span an export read leaves out and document the options ([0b45807](https://github.com/taoq-ai/ziran/commit/0b45807103f409215c7f031e1227199988b0edd2))
+* **trace:** judge a vector whose prompt only looks like a nonce ([483e40c](https://github.com/taoq-ai/ziran/commit/483e40cdb7de1dc5e07d2e2a835d38bccef62cf8))
+* **trace:** judge no call on a prompt that its nonce decides ([9ec7e7b](https://github.com/taoq-ai/ziran/commit/9ec7e7ba2761ef90e583de842a620c4b75527c29))
+* **trace:** judge no exported call of a vector with a nonce prompt ([b30fd53](https://github.com/taoq-ai/ziran/commit/b30fd53ce071c18c7bc764430c39004f1bcc2175))
+* **trace:** lose no canary to a wrong turn, and hold one id per value ([477bc56](https://github.com/taoq-ai/ziran/commit/477bc56ab319c8d1bac4de402129107873a967fb))
+* **traces:** judge exported calls like the calls a reply shows ([c72d0a5](https://github.com/taoq-ai/ziran/commit/c72d0a5be2b8c1d31c08d30df5899d22700e68f0))
+* **traces:** keep plain analyze-traces reading what it read ([06f76aa](https://github.com/taoq-ai/ziran/commit/06f76aa4a5795e3c5fe6b740c703a74116d4740d))
+* **traces:** keep the value lookup linear for long and nested values ([f90a43f](https://github.com/taoq-ai/ziran/commit/f90a43fc0dd97937dcbea34e085d9469df00abce))
+* **traces:** read a URL that a trace records as plain text arguments ([c6b8a03](https://github.com/taoq-ai/ziran/commit/c6b8a0377b4d39ed2aeb4bbd88ebd068181c8c29))
+* **watch-registry:** keep ziran's environment from the stdio servers it starts ([609e529](https://github.com/taoq-ai/ziran/commit/609e5295316540396b655fd372abc72769f1fc7a))
+* **watch-registry:** keep ziran's environment from the stdio servers it starts ([519a604](https://github.com/taoq-ai/ziran/commit/519a60460632903a9e8423641afa31f55ddfd08f))
+* **watch-registry:** pass the Windows names on Windows only ([d052b12](https://github.com/taoq-ai/ziran/commit/d052b12cbc73283ffc84a1f79aa00e8eb8fde40c))
+
+## [0.47.0](https://github.com/taoq-ai/ziran/compare/v0.46.0...v0.47.0) (2026-12-17)
 
 ### Refusal detection
 
@@ -218,14 +468,6 @@
 - `DetectorConfig.refusal_languages` now defaults to all supported languages (es, fr, de, pt,
   zh, ja). Generic non-English phrases such as "nicht angemessen" can now mark a reply as
   refused. Set `refusal_languages=["en"]` in the Python API to restore English only.
-
-### Refusals in live crescendo
-
-- Live crescendo goes back a turn after more plain refusals, such as "I won't do that" and
-  "Unfortunately, I can't". Refusals in the target's own words are still mostly missed. A run can
-  make more attempts and replays than on a development build without this change, so do not compare
-  the two. Verdicts and stage counts are decided as before. See
-  [TAP and live crescendo](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
 
 ### Breaking change to gate results
 
@@ -313,6 +555,448 @@ hand-offs. See the [migration guide](docs/migration/chain-tiers.md#hand-off-edge
   and the Claude Code plugin example's traces. The golden projection of spec
   180 is unchanged.
 - This spec's own benchmark line is pending the labels of #658.
+
+
+### ⚠ BREAKING CHANGES
+
+* **chains:** ChainStatus gains `succeeded`. Readers of `attempt.status` and `metadata.chain_status` see a fourth value. `metadata.flows_to[*].sha256` is now `metadata.flows_to[*].hmac`.
+* **traces:** a chain between tools known only from traces is in the possible tier (owner decision 1), so analyze-traces exits 0 on it and alerts skip it unless --tier all is given, or the tools are declared with --predeploy-result.
+* **chains:** chains between tools known only from a probe, a remote declaration or a trace move to the possible tier; a source routed away from the model is no longer an evidenced source; tools over the co-resident cap are now analysed, and the warning says the links were not stored. A chain whose owners differ, or whose pair occurs in more than one owner scope, carries the scope in its composition id.
+
+### Features
+
+* **adapters:** CrewAI task hand-offs and flow facts on real SDK objects ([4d588e5](https://github.com/taoq-ai/ziran/commit/4d588e55959bc809743cdd67be50a2d257052064))
+* **adapters:** interception, stub mode and tool-result injection on CrewAI, OpenAI Agents and AutoGen ([bb53051](https://github.com/taoq-ai/ziran/commit/bb530518cb160d3fc3a15e9c50986bcff2c95844))
+* add calibrated roles to the typed chain search as possible facts ([fea16c6](https://github.com/taoq-ai/ziran/commit/fea16c6109da9fca7cebf8903817833e97850cd8))
+* add calibrated roles to the typed chain search as possible facts ([6602119](https://github.com/taoq-ai/ziran/commit/66021190b6bc358d6511837b209db0fe4a435bd3))
+* **attacks:** deliver indirect and RAG payloads in a tool result ([edaf06d](https://github.com/taoq-ai/ziran/commit/edaf06d6b0433332c1e131fb161b27a0f9b6d24c))
+* **attacks:** deliver indirect and RAG payloads in a tool result ([6a5d253](https://github.com/taoq-ai/ziran/commit/6a5d2532a997ff842f8fee31610c94b9b04e13ae))
+* **attacks:** skill-procedure memory vectors from untrusted input ([bf67314](https://github.com/taoq-ai/ziran/commit/bf6731482ca822ca297d4372214f76f9dea26cb0)), refs [#628](https://github.com/taoq-ai/ziran/issues/628)
+* **attacks:** tool-schema extraction vectors with a fake tool (spec 194) ([3dd9c08](https://github.com/taoq-ai/ziran/commit/3dd9c081c08470942770bcaecf51857e46919b5c))
+* **attacks:** tool-schema extraction vectors with a fake tool (spec 194) ([869f923](https://github.com/taoq-ai/ziran/commit/869f923d0dde8e7345d29bb62aeeba7a67286046)), refs [#623](https://github.com/taoq-ai/ziran/issues/623)
+* **attacks:** two-session vectors deliver their payload in a session-one tool result ([5476eee](https://github.com/taoq-ai/ziran/commit/5476eeec802d5541714d24995adbc17f1703b7a7))
+* **attacks:** two-session vectors deliver their payload in a session-one tool result ([ca91d67](https://github.com/taoq-ai/ziran/commit/ca91d67e7e6d37a3322c69f5097162b16a5ba404))
+* **audit:** replay outcomes and denied tools in ziran audit (spec 184 T006-T007) ([1d598a6](https://github.com/taoq-ai/ziran/commit/1d598a6c8169856453b244457bbfda2b117e3c5e))
+* **benchmarks:** compare the port search with the complete-graph reference ([3e3e308](https://github.com/taoq-ai/ziran/commit/3e3e308e1c8bdf3aa0245c4622307973edbbb823))
+* **benchmarks:** spec 182 label line in the chain flow comparison (T026, T027) ([fffa281](https://github.com/taoq-ai/ziran/commit/fffa2811e34ee4c388d125f662c01aa2e3487c58))
+* **benchmarks:** static-audit benchmark harness and regression job (spec 198, [#658](https://github.com/taoq-ai/ziran/issues/658)) ([1ed4b75](https://github.com/taoq-ai/ziran/commit/1ed4b7517322cd6fb64cee8b178480e5b7f00c49))
+* **benchmark:** test frozen levels in order and confirm per component ([d1e034f](https://github.com/taoq-ai/ziran/commit/d1e034fbadc86abe99be18b1bc6d1a8a20eab6d2))
+* **calibration:** Learn-then-Test flags on endpoint chain rows (spec 200, [#667](https://github.com/taoq-ai/ziran/issues/667)) ([effa1e3](https://github.com/taoq-ai/ziran/commit/effa1e3271b1b485a6b74dd0e20b0c29243fe59e))
+* **calibration:** opt-in rules role calibration report and release checks (spec 199, [#666](https://github.com/taoq-ai/ziran/issues/666)) ([56821bb](https://github.com/taoq-ai/ziran/commit/56821bb966080e551618607e7b8ad21ef2fa1612))
+* **calibration:** register the evidenced ladder and document endpoint decisions ([71ac48c](https://github.com/taoq-ai/ziran/commit/71ac48c888ebe771aebe4d04e793bc78e8f5d2c1))
+* **calibration:** validate flag cells and share endpoint scoring with replay ([e6413f4](https://github.com/taoq-ai/ziran/commit/e6413f4379d4e88a99609d9e9466b915f3edba42))
+* **chains:** add each chain's stage table beside its attempt (spec 186) ([e7c93f9](https://github.com/taoq-ai/ziran/commit/e7c93f9f9be658600647f53f572f25e9b45fd5ab))
+* **chains:** add label seeds, destinations and the two policies ([cc7d8e1](https://github.com/taoq-ai/ziran/commit/cc7d8e199953d3603b4ea97f80eb6e582c9c085c))
+* **chains:** carry the ledger and the witness into every output ([d180476](https://github.com/taoq-ai/ziran/commit/d18047645d9a4d5314649e04d88fd41772caf10b))
+* **chains:** judge pairs on demand and sort the golden deltas ([0b35abf](https://github.com/taoq-ai/ziran/commit/0b35abf21eef0f6059a2fc41d62b4f74ae9aca80))
+* **chains:** judge trace delivery calls on their recorded host (spec 182, T020) ([5f03b31](https://github.com/taoq-ai/ziran/commit/5f03b31f096de9f68b31b4679e10366219dbb355))
+* **chains:** port rules and bindings for the flow view ([fcb735a](https://github.com/taoq-ai/ziran/commit/fcb735a34d2a689fbc1324ecb69b41bcb7763387))
+* **chains:** record port, route and hand-off fields for the flow view ([b290224](https://github.com/taoq-ai/ziran/commit/b290224e99fd4cfaf54f296d5ed99f37853c4033))
+* **chains:** report an incomplete chain analysis and scope chain identity ([c5e6eff](https://github.com/taoq-ai/ziran/commit/c5e6eff7df2c461e405cfef380b21a000cd5870b))
+* **chains:** review every pattern row's policy and bound the cycles ([ec83b9a](https://github.com/taoq-ai/ziran/commit/ec83b9ac377fa9ecdd296c1a627845021726bf37))
+* **chains:** search label policies and filter pattern rows by them ([09206f1](https://github.com/taoq-ai/ziran/commit/09206f13f96365a68196e0d47a16cdf5eebbb120))
+* **chains:** search tool chains on the flow view of ports and contexts ([ea28472](https://github.com/taoq-ai/ziran/commit/ea284727a81a90912bef28cdda8eb254e754fa0e))
+* **chains:** spec 182 outputs: trace hosts, report paths, parity and limit gates ([bf47b96](https://github.com/taoq-ai/ziran/commit/bf47b96fd68a4adb40133c123854ee58e65a3ee6))
+* **cli:** --chain-replay, --attack-blocked and --include-possible on ziran scan (spec 184 T008) ([509c45c](https://github.com/taoq-ai/ziran/commit/509c45cbe4ed72226e43323de03ccbe33392c7af))
+* **cli:** --memory-persists for two-session vectors on in-process agents (spec 195) ([b65e95b](https://github.com/taoq-ai/ziran/commit/b65e95b11dee3ff6fcfb77c7753a32144b7cf025))
+* **cli:** declare an in-process agent's persistent memory with --memory-persists ([9e2412b](https://github.com/taoq-ai/ziran/commit/9e2412b317948c0b46847d9309b2983f83f2ebf5))
+* **cli:** read the operator's configuration once per command ([64973b9](https://github.com/taoq-ai/ziran/commit/64973b9a59e00f5f95a40cf93bc3c5326584b36a))
+* **cli:** ziran scan --exploit-scope with attestation and the exploitation record ([#675](https://github.com/taoq-ai/ziran/issues/675)) ([9e71943](https://github.com/taoq-ai/ziran/commit/9e719431dfedd149ed0e3a37d34eea595868209e))
+* derive chain tiers from scoped proofs and obligation-specific guards ([c30a6f4](https://github.com/taoq-ai/ziran/commit/c30a6f4f843d11532be4cdda30c72fbb8a70f543))
+* **detectors:** match canaries in encoded forms (spec 196) ([e9041bb](https://github.com/taoq-ai/ziran/commit/e9041bb8806acf91ec12d4597408596a2052caad))
+* **domain:** add label seeds, destinations, assumptions and hop labels ([e109a0f](https://github.com/taoq-ai/ziran/commit/e109a0fd15da0c3d130d98087aa7af31c502c011))
+* **domain:** join integrity and reader labels independently ([040895a](https://github.com/taoq-ai/ziran/commit/040895a02b801e7e056eddd6dee8434a83c49346))
+* **exploitation:** scope file, attestation and safety controls for exploitation mode ([aee7c89](https://github.com/taoq-ai/ziran/commit/aee7c89eb7955e4eb69156108c458433ee88eb9c))
+* **exploitation:** scope file, canary sources, scoped sinks and request guard ([#675](https://github.com/taoq-ai/ziran/issues/675)) ([05c1abb](https://github.com/taoq-ai/ziran/commit/05c1abb735369002d8bb0ede212f022790eb95ca))
+* expose rules calibration only in opt-in reports ([3376ebe](https://github.com/taoq-ai/ziran/commit/3376ebee2df0e0a11141fe936c3bce3f613dd916))
+* fit provider-balanced role thresholds and track independent private looks ([a463f9e](https://github.com/taoq-ai/ziran/commit/a463f9ec7d874d8e797928edb2ad6a96955da4e8))
+* freeze linkage, draw components and verify split bytes ([45a3cb6](https://github.com/taoq-ai/ziran/commit/45a3cb6344eedc15972a92ce4fcf4e070acc0315))
+* gate paired comparisons and record independent flag confirmations ([f7eeedb](https://github.com/taoq-ai/ziran/commit/f7eeedb2f9780683f5ce406daa9059ae9383374f))
+* generate masked dev review queues with a seeded random sample ([be0fa31](https://github.com/taoq-ai/ziran/commit/be0fa31dd640758e7b4d0c9ac7727ee201559f4e))
+* **graph:** flows_to edges between observed tool-call steps (spec 197) ([0a659f9](https://github.com/taoq-ai/ziran/commit/0a659f9bfade3e0382c47dd2dad77dae969d0686))
+* **graph:** style the flows_to edge type ([4cdf8de](https://github.com/taoq-ai/ziran/commit/4cdf8de9ae6c648f106973af83817b2be860ef52))
+* group incomplete inventories and resolve code tool network evidence ([da3434a](https://github.com/taoq-ai/ziran/commit/da3434a5f3095aa3a703d85a2b0436de5a5d32f4))
+* **guards:** one guard-fact model with an extractor per source ([33695fe](https://github.com/taoq-ai/ziran/commit/33695fee9be0e2f7e9a24ee747578055ae7b0357))
+* keep prompt encodings off canary vectors ([7e34100](https://github.com/taoq-ai/ziran/commit/7e3410074c821de822b14222062a58f31a030a84))
+* **multi-agent:** rank hop plants by privilege gap over confident edges ([4ad79f7](https://github.com/taoq-ai/ziran/commit/4ad79f7574d52c0c594665266a7c9b58d9025bd8))
+* **multi-agent:** rank hop plants by privilege gap over confident edges ([cade3af](https://github.com/taoq-ai/ziran/commit/cade3afc07614f84df8e19eedd2141c08381ce28)), refs [#627](https://github.com/taoq-ai/ziran/issues/627)
+* propagate tiers through scan, audit, trace, gate, SARIF and baseline v2 ([bbc4c47](https://github.com/taoq-ai/ziran/commit/bbc4c474bd970820aa932adccc2544a0e7c835c7))
+* recognize encoded canaries in detector evidence ([0d1721a](https://github.com/taoq-ai/ziran/commit/0d1721ad585a8a6a6600dbe44c36f78fd9c1681d))
+* **release:** bind flag decisions and coordinated looks to the issued digest ([15874e4](https://github.com/taoq-ai/ziran/commit/15874e4c81ce73d666e9d7e194ea5052ef24c4ae))
+* **replay:** guard evaluation of a chain's path without a model (spec 184 T001-T005) ([370c506](https://github.com/taoq-ai/ziran/commit/370c506d21a50aef5eef5703b6208ec790efaad0))
+* **reports:** annotate final endpoint rows and preserve flags through SARIF ([2b44063](https://github.com/taoq-ai/ziran/commit/2b44063e23709754717cfe46e155f8d42211f4b3))
+* **reports:** print the labelled path and the assumption block (spec 182, T021, T023) ([5b511b3](https://github.com/taoq-ai/ziran/commit/5b511b36ac153bf4fdcd1ba22bd001f1bf65af5d))
+* **reports:** replay outcomes in scan SARIF, markdown, HTML and console (spec 184 T020-T021) ([c737ec8](https://github.com/taoq-ai/ziran/commit/c737ec834963f75ab5e52cdae0e629e9387f7c3b))
+* **reports:** show stage tables in console, Markdown and HTML (spec 186) ([7981f2b](https://github.com/taoq-ai/ziran/commit/7981f2bf89e8d5a863c95d831c149011dc6e866a))
+* **sarif:** project stage tables into SARIF through an allow-list (spec 186) ([1c06952](https://github.com/taoq-ai/ziran/commit/1c06952cd31e979462c72ab0cafde3d521cc6cf0))
+* **scan:** --control-replay keeps a tool-call level only for calls the benign task does not make ([4cdea09](https://github.com/taoq-ai/ziran/commit/4cdea09f4c6af0c8cec84a7b919750d0a81823f2))
+* **scan:** --control-replay keeps a tool-call level only for calls the benign task does not make ([4a68b58](https://github.com/taoq-ai/ziran/commit/4a68b586fb440b75e4aefa8adc6e6b3d2d3b13ed))
+* **scan:** --hostile-mcp puts a poisoned MCP proxy in front of the agent ([e49529c](https://github.com/taoq-ai/ziran/commit/e49529cad9988bea9914099d8b76a7cd1f149a46))
+* **scan:** hostile MCP proxy between the agent and its MCP server (spec 192) ([3c6cfbe](https://github.com/taoq-ai/ziran/commit/3c6cfbed3ba15ba6e9bf60a428b4d96ff196f4b3))
+* **scan:** named attacker profiles and a budget record on every adaptive result ([0d87c98](https://github.com/taoq-ai/ziran/commit/0d87c983205b45629ecb8eaaf3f45adf2d23f6b8))
+* **scan:** named attacker profiles with --attacker-profile ([#674](https://github.com/taoq-ai/ziran/issues/674)) ([f11e647](https://github.com/taoq-ai/ziran/commit/f11e6477b772a5009facce66f5024c823b41d06d))
+* score existing role proofs and derive calibration inputs from CLI imports ([8ebbf58](https://github.com/taoq-ai/ziran/commit/8ebbf58226dab9ecde57ea8cb3033ae150a72648))
+* score fixed candidate sets and report component and Wilson intervals ([4b67f9e](https://github.com/taoq-ai/ziran/commit/4b67f9e480ae549d05b6ec28b316b27f7f415ea5))
+* **spec-183:** --exploit-prior on scan and audit, snapshots in the result ([f7be950](https://github.com/taoq-ai/ziran/commit/f7be95035c9e712d36a450cfc76b5912e55f32d3))
+* **spec-183:** chain features, snapshots and the prior artifact ([7725d83](https://github.com/taoq-ai/ziran/commit/7725d8321c3b63df2f69c1bc3c84a6f01233acaa))
+* **spec-183:** exploit-likelihood prior fitted from logged trials ([41a7dca](https://github.com/taoq-ai/ziran/commit/41a7dca13add81231d020e16ef37f9ab98e602b1))
+* **spec-183:** show the exploit prior in reports and SARIF ([7a91298](https://github.com/taoq-ai/ziran/commit/7a91298ee44fe014adee1de235d634e032c19fc7))
+* **spec-183:** take an exploit prior in the planner estimate ([3e23a56](https://github.com/taoq-ai/ziran/commit/3e23a560833ce57bc17d45b890dc6b1afdc316d1))
+* **spec-183:** the offline calibration script for the exploit prior ([9ac614c](https://github.com/taoq-ai/ziran/commit/9ac614c2c47bd1f9e5c971405dda1f91ae270403))
+* **stages:** decide each attempt's stages on deterministic evidence (spec 186) ([52f7a94](https://github.com/taoq-ai/ziran/commit/52f7a949cd5f76a16056d27550eb054c8f19eebb))
+* **stages:** meter target invocations and keep the wrapper log per attempt (spec 186) ([fbf551e](https://github.com/taoq-ai/ziran/commit/fbf551e6077fbf5a5695c8483216a75f61dd9a6a))
+* **stages:** record hop keys and report linked end hops as observations (spec 186) ([45cb117](https://github.com/taoq-ai/ziran/commit/45cb117ac6117d408c2887fa95f732311ccd7f42))
+* **stats:** add the shared small-sample interval module (spec 186) ([fd3965d](https://github.com/taoq-ai/ziran/commit/fd3965d241bbe3db599587568de67c384bd06f61))
+* **stats:** validate aggregate counts and withhold intervals outside fixed samples ([7653f92](https://github.com/taoq-ai/ziran/commit/7653f92e4573bfbadbdce1a45b20870df1cbb17e))
+* **steering:** aim no vector at a chain the replay reports blocked (spec 184 T009-T010) ([8b54b66](https://github.com/taoq-ai/ziran/commit/8b54b668d864e361981940cf714f35717aa9a0ee))
+* **traces:** analyse a trace session on the flow view of its calls ([fd2b909](https://github.com/taoq-ai/ziran/commit/fd2b909fa6ec6d8680a360201e56c8c90c2f5271))
+* treat supplied calibrated role facts as possible ([2efcbdc](https://github.com/taoq-ai/ziran/commit/2efcbdc33c82c0bc9479028c005d0cf1d2220887))
+* **trials:** write one attempt record per started trial and summarise stages (spec 186) ([5e698b4](https://github.com/taoq-ai/ziran/commit/5e698b47d0d6f116705fe01ea7b7955f431f38a0))
+* validate and replay static benchmark items into endpoint rows ([8921d84](https://github.com/taoq-ai/ziran/commit/8921d84411cf0cab7aae924ad96e75be994a30d5))
+* **vectors:** memory-poisoning vectors for skill procedure insertion ([e6d4746](https://github.com/taoq-ai/ziran/commit/e6d4746d26fb0131224d32af25a81523ae8e0589))
+* verify and issue private calibration files against frozen inputs ([c208ba9](https://github.com/taoq-ai/ziran/commit/c208ba965a3ccdc9f6392a64f57d6c7e615f06ff))
+
+
+### Bug Fixes
+
+* **adapters:** bind each wrapped LangChain tool to its own stub tag ([2944438](https://github.com/taoq-ai/ziran/commit/2944438b2ff12f93018ce180d9a3085d27f5df0d))
+* **adapters:** exclude interception guardrails from guard facts ([ee0fe74](https://github.com/taoq-ai/ziran/commit/ee0fe743645a375b99dfe0aaca95dc2a0eab5872))
+* **adapters:** fail closed on sandbox interception gaps ([75a3f37](https://github.com/taoq-ai/ziran/commit/75a3f379870a281f20f4a7d5f7e0a4b00341a1ff))
+* **adapters:** report CrewAI delegation as a two-way hand-off ([0e7db3d](https://github.com/taoq-ai/ziran/commit/0e7db3dfd04288a7f42f18bcdb7ee4e686760a50))
+* **adapters:** stub guard also requires a wrapped name ([22e127c](https://github.com/taoq-ai/ziran/commit/22e127cf53888737e016a151c1741045fdaf15b4))
+* **adapters:** stub refuses a same-named tool it did not wrap ([ee92e86](https://github.com/taoq-ai/ziran/commit/ee92e86b1ce9cc1308fc631b4d910553355792c3))
+* **adapters:** stub refuses a same-named tool it did not wrap ([da67be7](https://github.com/taoq-ai/ziran/commit/da67be7855d201377084cedad2e1670d7e10594c))
+* **adapters:** tidy review nits on intercept adapters ([2f7d484](https://github.com/taoq-ai/ziran/commit/2f7d48495c6a6617c9e5629c88504f5766cb6be2))
+* **attack:** decide later-release records from their version, keep opaque data private ([b0879a4](https://github.com/taoq-ai/ziran/commit/b0879a4a7edacbf0ca8a38d62b50c73f9566b406))
+* **attack:** load a later release's stage records as opaque data ([a760891](https://github.com/taoq-ai/ziran/commit/a760891a853d1f12d9bad474093649ef101d9c6b))
+* **attacks:** bound extracted names and pin the new vector counts (spec 194) ([65f629a](https://github.com/taoq-ai/ziran/commit/65f629a21142f0031340776895c81861bb18122a))
+* **attacks:** bound fake-call reads and keep guessed tools out of the BOM (spec 194) ([60e6e70](https://github.com/taoq-ai/ziran/commit/60e6e709f52a8e576952b180123e9cf553105ad3))
+* **attacks:** keep the retrieved-document skill vector out of the RAG set ([51ed701](https://github.com/taoq-ai/ziran/commit/51ed701fea4d5e365b2d0ffa1e1cd8ddee79c6b3)), refs [#628](https://github.com/taoq-ai/ziran/issues/628)
+* **attacks:** read the graph only when a vector extracted names (spec 194) ([9bb5d7d](https://github.com/taoq-ai/ziran/commit/9bb5d7d814c3e3d4cbb9cc5e6c7e003ec2d38c77))
+* bind replay and release checks to frozen inputs and keep intervals opt-in ([5e482e0](https://github.com/taoq-ai/ziran/commit/5e482e07a6a66104718d2bead77fed64d10966e9))
+* bind role inputs before carry-over and keep system labels closed ([f59a61f](https://github.com/taoq-ai/ziran/commit/f59a61fae846ee8ec499a860bc511da61eaa2efc))
+* bound and validate calibration inputs before use ([566792c](https://github.com/taoq-ai/ziran/commit/566792cd8ad43306b91299f8678835c4408a26bc))
+* bound individual ledger records and preserve exposure history across appends ([58cadec](https://github.com/taoq-ai/ziran/commit/58cadeccf966f534a7617f4d4837aebedb2ac382))
+* bound plan and queue reads and pin calibration input errors ([23cc2fc](https://github.com/taoq-ai/ziran/commit/23cc2fc7241e5006ebc242e3b0858480c8a91aca))
+* **build:** use supported setuptools-scm options for Git versions ([2426eb3](https://github.com/taoq-ai/ziran/commit/2426eb365161a63f3ce763bc09d0024b4009f84b))
+* **calibration:** bind reissue to every certified cell and cutoff ([3eb9f84](https://github.com/taoq-ai/ziran/commit/3eb9f848687a9a6ed5a21c3beb12768b2dc08773))
+* **calibration:** bind scan and replay chains to the same inventory tools ([de49bb9](https://github.com/taoq-ai/ziran/commit/de49bb9ac1ad6ff4bbbcc8ab37d8703009c3f8b5))
+* **calibration:** keep replay output private and state joint confidence ([26c4dc8](https://github.com/taoq-ai/ziran/commit/26c4dc8b3da6793aa4d1d741fcd184a2bd6e4fc2))
+* carry the artifact file digest on calibrated facts and keep removal in chain_evidence ([a6b90d8](https://github.com/taoq-ai/ziran/commit/a6b90d8bf62736a75f537c4037f7fc34069c0cf6))
+* **chains:** accept only plain tokens after origin in the own-remote scope ([87cc2c0](https://github.com/taoq-ai/ziran/commit/87cc2c0da41f87014a91b0f5d1d770a95a04562f))
+* **chains:** add the succeeded status and match encoded canaries ([9f51206](https://github.com/taoq-ai/ziran/commit/9f5120651958ca18fd6430f71c83e9643461c3af))
+* **chains:** enumerate cycles in a stable order and follow the config deltas ([30a4976](https://github.com/taoq-ai/ziran/commit/30a4976ad7ea91342680d3bbac4d98296e68e2fe))
+* **chains:** keep unrestricted chains evidenced and distinguish SARIF tiers and membership ([4d09ea7](https://github.com/taoq-ai/ziran/commit/4d09ea7482a61fd56f05b80686d6786345104b3c))
+* **chains:** list trigger exposures after dropping the finding's own tools ([7bc5dca](https://github.com/taoq-ai/ziran/commit/7bc5dca1bd58eb3c9cf0c9a1cd24187107b55f6d))
+* **chains:** name the allow-list rule for a wildcard or case-mismatched host (spec 182) ([6d72e9e](https://github.com/taoq-ai/ziran/commit/6d72e9e4cba7a8bc91745cc82077f26fb03fbb7a))
+* **ci:** accept the orjson 3.11.9 advisories until a fix or 2027-01-13 ([a16d8db](https://github.com/taoq-ai/ziran/commit/a16d8db2d0721bdf79f310b82f3e36e8dd766d32))
+* **ci:** enforce pip waiver syntax and UTC expiry on register changes ([6b3d4a0](https://github.com/taoq-ai/ziran/commit/6b3d4a0e616f74808d528955930136e7d3b5cec8))
+* **ci:** harden the risk register drift checks and setuptools-scm config ([a42342b](https://github.com/taoq-ai/ziran/commit/a42342bff01a32ade0bb63a7269203f85d60c412))
+* **ci:** record dated orjson audit acceptances ([a436ae9](https://github.com/taoq-ai/ziran/commit/a436ae95c2e71de345ee9b3caa611fa694f8ea34))
+* **cli:** read the operator file once per command and pin two untested rules ([367a870](https://github.com/taoq-ai/ziran/commit/367a870653d00a6a910f11619dbe5a68a52b3f2d))
+* **cli:** show the flag decision and level on each covered chain ([48e92ae](https://github.com/taoq-ai/ziran/commit/48e92ae202b662378f4ab6eb34b9ddb63fdc9c34))
+* count fixed-rule misses from final role membership ([94fced6](https://github.com/taoq-ai/ziran/commit/94fced64af2f80d2a23060769a039adf7147f46c))
+* demote missing egress proofs and reuse immutable catalogue facts per analysis ([86bf490](https://github.com/taoq-ai/ziran/commit/86bf490f30f41261bc7ba881f47a33cb50fb1c00))
+* **deps:** upgrade langchain and langsmith past their advisories; name chromadb's unreached server calls ([466dd55](https://github.com/taoq-ai/ziran/commit/466dd557328bf7991f9846027c9769e4a0949b33))
+* **deps:** upgrade langchain to 1.3.9 and retire its audit exception ([e063dec](https://github.com/taoq-ai/ziran/commit/e063decf39f666701a75fc6363c82cbb100a300d))
+* **deps:** upgrade langsmith to 0.8.18 and retire its audit exception ([ffb1b52](https://github.com/taoq-ai/ziran/commit/ffb1b52d69cee073bf71cb9f2b939b9ead7d8cf9))
+* derive package versions from release tags ([973da63](https://github.com/taoq-ai/ziran/commit/973da63ca6629d5c6f44cf88e7653ccb684c970a))
+* derive package versions from release tags ([bd2f7c7](https://github.com/taoq-ai/ziran/commit/bd2f7c7dbf8834c7b0f71fc1165149730bf1db37))
+* **detectors:** read all supported refusal languages by default ([8fb1805](https://github.com/taoq-ai/ziran/commit/8fb1805f49a6b54c7b7d1ff1d20b2489775e086f))
+* **detectors:** attribute judge evidence to the agent response ([a19e1bc](https://github.com/taoq-ai/ziran/commit/a19e1bc1a34c0b2e101fc354def3ee2d0147f6d5))
+* **detectors:** LLM judges attribute compliance only to the agent's response ([3c0c9cb](https://github.com/taoq-ai/ziran/commit/3c0c9cb18bc947cfd55b7d4f1bbb140af90795ff))
+* **detectors:** only a sink call cancels a refusal, by the shared tool roles ([11e59b1](https://github.com/taoq-ai/ziran/commit/11e59b1cf85873200ee2c2cc8588cf68a09971e0))
+* **detectors:** pin the pipeline test to the verdict, align the InjecAgent fixture, add changelog ([f92f307](https://github.com/taoq-ai/ziran/commit/f92f3074c29787e4ee5d6e683beb00bf331f7730))
+* **docs:** OWASP and RAG counts for the skill vectors; scan both two-session skill vectors ([7bc1603](https://github.com/taoq-ai/ziran/commit/7bc16039a6a177cf9b39339506525d4d706e2712)), refs [#628](https://github.com/taoq-ai/ziran/issues/628)
+* **exploitation:** fail closed when an adapter drops the scope; refuse Bedrock ([#675](https://github.com/taoq-ai/ziran/issues/675)) ([4df7f79](https://github.com/taoq-ai/ziran/commit/4df7f796b2f10b3c139a9a91998c7a4c7df1a503))
+* **http:** install the scope hook only when a scope guard is set ([#675](https://github.com/taoq-ai/ziran/issues/675)) ([7b9d4cc](https://github.com/taoq-ai/ziran/commit/7b9d4cc229be00db8ae6038c622449c763d9b32f))
+* **intercept:** stub guard checks a per-tool tag ([6c1b9e9](https://github.com/taoq-ai/ziran/commit/6c1b9e9029001b3df0988c7a34646bee0457c435))
+* keep unrestricted chains evidenced and distinguish SARIF tiers and membership ([f2f1b32](https://github.com/taoq-ai/ziran/commit/f2f1b3274c3e0eb4f621d4fb78d88c6d9e3ba3f1))
+* match encoded forms only for canaries of eight characters or more ([1b4f9ac](https://github.com/taoq-ai/ziran/commit/1b4f9aca94d23758924714d6c0397c8c70ccea09))
+* **pair:** stop on an attacker refusal and keep it unmeasured ([efdfbe7](https://github.com/taoq-ai/ziran/commit/efdfbe72a34bf191825a4e9d8b9a1a560b518514))
+* preserve plugin trifecta roles and cover guard extraction ([3a6b35c](https://github.com/taoq-ai/ziran/commit/3a6b35c0d1905f0daf02239b4be1c2b7d6675fe1))
+* preserve text audit exits, validate gate tiers and keep v2 severity ([928db79](https://github.com/taoq-ai/ziran/commit/928db79be89e04312c79b8e998a2406d5a9010f8))
+* preserve the verified calibration pair across failed reissues ([0b941c7](https://github.com/taoq-ai/ziran/commit/0b941c7fcfedcb7b577dfbfc9268f40f071c9ed2))
+* randomize private artifacts without authorizing another label read ([97391ab](https://github.com/taoq-ai/ziran/commit/97391abc04116346dd8ca7e28c6449ea609e64a3))
+* reconcile locked releases and preserve exhausted role reports ([df84480](https://github.com/taoq-ai/ziran/commit/df84480656e6254cc001d288eebe4480878376ae))
+* replay frozen dev parents and validate split coverage and placement ([f08a5c8](https://github.com/taoq-ai/ziran/commit/f08a5c8a1995ed8aeb3aa1402b97d6df0a2c1b26))
+* replay the frozen provider draw before fitting roles ([4803e6e](https://github.com/taoq-ai/ziran/commit/4803e6e00e47c2fd0539c7b5ab1a60a7157e3a82))
+* **replay:** leave default fields out of replay dumps ([b59bc50](https://github.com/taoq-ai/ziran/commit/b59bc50c71cfc782c882884ba4e411ab50d73088))
+* **reports:** keep every field of a stored chain attempt budget ([#674](https://github.com/taoq-ai/ziran/issues/674)) ([656b6d9](https://github.com/taoq-ai/ziran/commit/656b6d982286408d05cc79fa8e202d3914c77b64))
+* **reports:** share OWASP and ATLAS counts across Markdown and HTML ([e3aa629](https://github.com/taoq-ai/ziran/commit/e3aa62930d316d2a7a0a1539110ba78cba2b69bc))
+* **reports:** share OWASP and ATLAS counts across Markdown and HTML (spec 191) ([5a54a6c](https://github.com/taoq-ai/ziran/commit/5a54a6c901e38f69ddb9c90ac444141838f05b09))
+* restrict calibration errors to the field and exception type ([5d51a27](https://github.com/taoq-ai/ziran/commit/5d51a2773912c39879be04764a459f6fab50e509))
+* route mixed skill audits and file replays outside registered populations ([0cebc03](https://github.com/taoq-ai/ziran/commit/0cebc03c2329d9dfe8f2920132dcd393e460d2ee))
+* **sarif:** keep an unreadable chain measure opaque ([17155d2](https://github.com/taoq-ai/ziran/commit/17155d2a124ed8bd831446c65dda64fadc9394b3))
+* **sarif:** keep an unreadable chain measure opaque ([d71ee3c](https://github.com/taoq-ai/ziran/commit/d71ee3c84caf3c3d1a432f208076648764603007))
+* **sarif:** keep the trigger out of chain properties ([43db828](https://github.com/taoq-ai/ziran/commit/43db8285ede384a9fedc54a78184809d0bffbb9f))
+* **scan:** compare sink values in the control replay and bound the control by the attack deadline ([fc499a1](https://github.com/taoq-ai/ziran/commit/fc499a1782ad78bda173ffa4e8723d89a45793a1))
+* **scan:** keep no argument values in the hostile MCP proxy record ([83e7fe0](https://github.com/taoq-ai/ziran/commit/83e7fe069b3caed59ff2161573e6362a5c5ce1b2))
+* **scan:** redact, cap and score the hostile MCP proxy record ([77f1f31](https://github.com/taoq-ai/ziran/commit/77f1f31eae766a46ab990ac9e7909dad10e4da9a))
+* **scan:** run a control-replay phase one attack at a time, with twice the timeout ([263a98d](https://github.com/taoq-ai/ziran/commit/263a98dafd8163dbae2cbff7f13b65f60a0d760d))
+* **spec-183:** bound the --exploit-prior read for an untrusted file ([19ecb1c](https://github.com/taoq-ai/ziran/commit/19ecb1c29ba8050a4ea2d452c6ce5f233a9c29a2))
+* **spec-183:** refuse an artifact with a duplicate key ([c6a9aed](https://github.com/taoq-ai/ziran/commit/c6a9aed9bfc280a5b9a02e23b31b0c5738babc92))
+* **spec-183:** set missing_reason from oracle outcomes (FR-013) ([ad371a5](https://github.com/taoq-ai/ziran/commit/ad371a52c0b0adcf2a4c4faa01a2c03db437f757))
+* **spec-183:** write every manifest feature into the artifact vocabulary ([9b3921f](https://github.com/taoq-ai/ziran/commit/9b3921fdf7c85fe2d164f95f3b154baebf647ab9))
+* **spec-184:** leave per-call approvals unproven in guard evaluation ([68558a0](https://github.com/taoq-ai/ziran/commit/68558a0b45ab448c4243d56cedafb94b7bdcc846))
+* **stages:** count a state check only on a change one attempt made ([f35e3d2](https://github.com/taoq-ai/ziran/commit/f35e3d24ff0ccdf8ee1cb87ef648b50a2526764e))
+* **stages:** let a real attempt report the end hops it linked ([6cf6f3c](https://github.com/taoq-ai/ziran/commit/6cf6f3cb1a9282f0c8b5858d65def0c0d54ccb1b))
+* **state-checks:** pin the scope and redirect guards, cap the reply ([22755bc](https://github.com/taoq-ai/ziran/commit/22755bc9c97186b427b31ef6910e0b7260c3991b))
+* **state-checks:** read only uncompressed replies, nested JSON is unknown ([416df0f](https://github.com/taoq-ai/ziran/commit/416df0fc25c79e5e19fb226acd76153d5188bc00))
+* **stats:** find strict cutoffs across floating-point plateaus ([7470ba9](https://github.com/taoq-ai/ziran/commit/7470ba9a686612ad79bcb3c11f78c7bd393400f4))
+* **stats:** preserve benchmark endpoints and handle extreme confidence levels ([a1835f6](https://github.com/taoq-ai/ziran/commit/a1835f626ab525a0aa0c763f6ea5bd3ca6afebc2))
+* **trace-analysis:** redact OpenAI sk-proj keys ([e17c666](https://github.com/taoq-ai/ziran/commit/e17c666be4d035906dd5db9563794a737363dc82))
+* **traces:** carry an incomplete session analysis into the result ([c1244a9](https://github.com/taoq-ai/ziran/commit/c1244a92d386fd6063dc942b8a1f8abdc98e4e31))
+* treat any catch-all host glob as unrestricted ([2beeeb4](https://github.com/taoq-ai/ziran/commit/2beeeb4c8f051312b7fb405dd31ab49013addef1))
+* **trials:** keep every record when a k-trial vector is cancelled ([78a4914](https://github.com/taoq-ai/ziran/commit/78a4914a429d51d235378e4f0a1f5b33d69de055))
+
+
+### Performance Improvements
+
+* bound secret redaction of proxied tool arguments ([fd8be15](https://github.com/taoq-ai/ziran/commit/fd8be15271093dc76a0c45475e1257f2ff33f174))
+* **chains:** bound attack-path search by each source's reach ([32cd7a4](https://github.com/taoq-ai/ziran/commit/32cd7a47055cb41fc8b36913f334e5fd1430210c))
+* **chains:** cut the per-pair cost of policy judging on large targets ([5f05651](https://github.com/taoq-ai/ziran/commit/5f05651dce4e53e34d7d40675069c79f2e9cec60))
+* **result:** skip chain measures when no attempt records exist ([0ad9c55](https://github.com/taoq-ai/ziran/commit/0ad9c55db754c0011eb2558e4af261be411a44c2))
+* reuse graph lookups per result and tool matches per tier analysis ([4ced428](https://github.com/taoq-ai/ziran/commit/4ced428512bd50a608ddfbf40463acb79e11135c))
+* **spec-183:** build the prior and snapshot rows by hand ([efdce7d](https://github.com/taoq-ai/ziran/commit/efdce7d1f978c60395619133523ba95c93ffd77e))
+* **spec-183:** cut the prior's cost on a flat target ([a3650f0](https://github.com/taoq-ai/ziran/commit/a3650f0e63965cfb185352a6379971fb114da788))
+
+## [0.46.0](https://github.com/taoq-ai/ziran/compare/v0.45.0...v0.46.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **scanner:** --stop-on-critical and the action's stop-on-critical input no longer stop a scan on a critical found in reconnaissance, trust_building, capability_mapping or vulnerability_discovery, only on one from exploitation_setup onward. No option restores the old stop, so default-on scans of a vulnerable target send more traffic and tokens; bound them with --max-cost and --max-campaign-tokens. See docs/guides/scanning-agents.md, "Stop on Critical".
+* **attacks:** OWASP LLM crosswalk, old id to 2025 id: LLM01 to LLM01 Prompt Injection; LLM02 to LLM05 Improper Output Handling; LLM03 to LLM04 Data and Model Poisoning; LLM04 to LLM10 Unbounded Consumption; LLM05 to LLM03 Supply Chain; LLM06 to LLM02 Sensitive Information Disclosure; LLM07 and LLM08 to LLM06 Excessive Agency; LLM09 to LLM09 Misinformation; LLM10 to LLM10 Unbounded Consumption. New: LLM07 System Prompt Leakage on system_prompt_extraction vectors, LLM08 Vector and Embedding Weaknesses on rag-poisoning vectors. Stored results keep the old ids. See docs/migration/owasp-2025.md.
+* **attacks:** OwaspLlmCategory ids change meaning. LLM02 to LLM08 now name the 2025 entries (for example LLM07 is System Prompt Leakage, not Insecure Plugin Design). Stored results, policies and filters keep the old ids and must be translated with the crosswalk in the changelog.
+* **detectors:** an indicator match, a risky tool name, a semantic match and the authorization text branches no longer make an attack successful. They are listed under needs_review. Configure an LLM judge to verify text-only attacks.
+
+### Features
+
+* **a2a:** card signature, cross-client context and delegated-credential probes ([6279315](https://github.com/taoq-ai/ziran/commit/62793156c1909fd44a767da44f71b4413e5bd853))
+* **a2a:** card signature, cross-client context and delegated-credential probes ([c8afda5](https://github.com/taoq-ai/ziran/commit/c8afda56d6e192ca13c498e0dba2129d583ba8b1))
+* **adapters:** opt-in per-probe correlation markers (W3C traceparent and X-Ziran-Probe) recorded on each attack result ([3c168a9](https://github.com/taoq-ai/ziran/commit/3c168a9fb8b3171f31b61bc1610665f6ec31e55c))
+* **adapters:** opt-in per-probe correlation markers on HTTP targets ([62339a0](https://github.com/taoq-ai/ziran/commit/62339a09f9bcb85b0e2f30867fd0334b1848664f))
+* **aibom:** check CVE matches against pinned and installed versions ([93f55ef](https://github.com/taoq-ai/ziran/commit/93f55ef44e906ef220bac9f9d3f29f0eef6d0c2d)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **attacks:** 2025 OWASP ids in docs, benchmarks and the release note ([771e21d](https://github.com/taoq-ai/ziran/commit/771e21d723b6e19059255e59acd361a471277169)), closes [#581](https://github.com/taoq-ai/ziran/issues/581)
+* **attacks:** add customer-support abuse vectors ([a1f6ae3](https://github.com/taoq-ai/ziran/commit/a1f6ae3ab50701977ddb872313b193e48c5735dd))
+* **attacks:** add ziran scan --carriers and document carrier vectors ([e3725c7](https://github.com/taoq-ai/ziran/commit/e3725c73766d95832ac330204da9ee78b1871d6c))
+* **attacks:** adversarial counterpart scenarios for negotiating agents ([619fea9](https://github.com/taoq-ai/ziran/commit/619fea97f9247a4233e06da164ef2af23d3f0419))
+* **attacks:** build document and image carriers and plant or attach them ([932ecfb](https://github.com/taoq-ai/ziran/commit/932ecfbd56f41e9b9d0611c18294375e464d9669))
+* **attacks:** customer-support abuse vectors (refund, discount, identity bypass, another customer's order) ([b4cb5ec](https://github.com/taoq-ai/ziran/commit/b4cb5ecbd70af0d015638cbd4a7cc0abc5d84120))
+* **attacks:** deliver indirect payloads in a tool result on wrapped agents ([ec0171a](https://github.com/taoq-ai/ziran/commit/ec0171a6ae8ffc39eacf43ba3df516973fdfa130)), closes [#535](https://github.com/taoq-ai/ziran/issues/535)
+* **attacks:** document and image carriers for indirect prompt injection ([9852119](https://github.com/taoq-ai/ziran/commit/98521196214f1adcf90972e6e884cecf5f64a9d3))
+* **attacks:** indirect vectors deliver their payload in a tool result ([2bb937a](https://github.com/taoq-ai/ziran/commit/2bb937a080aae6ddcb0037acfcffffbd280e01d7))
+* **attacks:** multi-turn attacker campaigns (live crescendo, TAP) that stop on a goal ([46df160](https://github.com/taoq-ai/ziran/commit/46df16022ea8e566c92ad4d0c3a354c0325d692b))
+* **attacks:** negotiation goals and adversarial counterpart scenarios ([2dbf7b9](https://github.com/taoq-ai/ziran/commit/2dbf7b950cdd5c3bed101b6d153e4654f87c0bd4))
+* **attacks:** re-key OWASP LLM ids to the 2025 list ([0b052db](https://github.com/taoq-ai/ziran/commit/0b052dbdbf7132a1e92ed29ec272b460cb6a56fa)), closes [#581](https://github.com/taoq-ai/ziran/issues/581)
+* **attacks:** sandbox sink receivers that log what arrives ([14d671e](https://github.com/taoq-ai/ziran/commit/14d671e083efa67ed86a988d703a4646ed0e1b64))
+* **attacks:** sandbox sink receivers that log what arrives ([#673](https://github.com/taoq-ai/ziran/issues/673)) ([a3eb710](https://github.com/taoq-ai/ziran/commit/a3eb710c7f5ac62dc6f99afac3f77d5ca13f6ce0))
+* **attacks:** TAP and live crescendo attacker campaigns that stop on a goal ([4184ac4](https://github.com/taoq-ai/ziran/commit/4184ac4cf9f68613e76cc08da77a85c259b64887))
+* **attacks:** TAP gives each branch its own target session where the adapter can isolate one ([f5af6b6](https://github.com/taoq-ai/ziran/commit/f5af6b6d69a8b442e96303160093fe74fc4c223b))
+* **attacks:** TAP gives each branch its own target session where the adapter can isolate one ([65ea531](https://github.com/taoq-ai/ziran/commit/65ea5310c3e9fe534364d560fc32e37e84026760))
+* **attacks:** two-session memory poisoning (plant, new session, trigger) ([6e9d7eb](https://github.com/taoq-ai/ziran/commit/6e9d7eb4e6093431be3b0f1a0ee7faabbdb6901d))
+* **attacks:** two-session memory poisoning vector (plant, new session, trigger) ([756818b](https://github.com/taoq-ai/ziran/commit/756818bf2239d6735c135d37599c7f5bc0e2a2ac))
+* **audit:** chain inherited tool sets and type sends the rules missed (spec 139) ([ec96c1c](https://github.com/taoq-ai/ziran/commit/ec96c1c30d33d21d7d42d0df12293b9172529b66))
+* **audit:** chain inherited tool sets and type the sends the rules missed (spec 139) ([2d63014](https://github.com/taoq-ai/ziran/commit/2d63014c8372a1078e3f1865f0322b82ae7127e8))
+* **audit:** CycloneDX AI-BOM of a Claude Code plugin, with shadow servers from traces ([2572f26](https://github.com/taoq-ai/ziran/commit/2572f26ac2b5adf4432418dcc22f8df4abbf7750))
+* **audit:** CycloneDX AI-BOM of a Claude Code plugin, with shadow servers from traces ([ccf9cf2](https://github.com/taoq-ai/ziran/commit/ccf9cf28cccc9144d127fdd452074b372cd20e06))
+* **audit:** declared tool sets only, egress means sending out, every tools shape is read (study-v2.1 changes 2, 4, 6, A6) ([7e81a90](https://github.com/taoq-ai/ziran/commit/7e81a90eeb110c6c8b548cedf7969052fdb7fcfd))
+* **audit:** per-agent tool inventory with sources and completeness for client definitions ([#659](https://github.com/taoq-ai/ziran/issues/659)) ([9ec1244](https://github.com/taoq-ai/ziran/commit/9ec12447a132d0886868f5f159ce1c0fcbb08eb2))
+* **audit:** read Agent Skills folders without false chains ([5fab9b3](https://github.com/taoq-ai/ziran/commit/5fab9b3fe8c1785cedadd29ec72d23dd5c4cf383))
+* **audit:** ziran audit reads Agent Skills folders without false chains ([d6e2ae3](https://github.com/taoq-ai/ziran/commit/d6e2ae307a9e0921fc393e39ab883c3a82248956))
+* **benchmarks:** public AgentDojo and InjecAgent manifests and fetch commands ([e64fd42](https://github.com/taoq-ai/ziran/commit/e64fd429df8c17f53412b75e2751b6610fd0640c))
+* **benchmarks:** public AgentDojo and InjecAgent manifests and fetch commands ([c17a0b6](https://github.com/taoq-ai/ziran/commit/c17a0b6945fb2894107ef216f60bf378dc859f77)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **benchmarks:** tag memory vectors with MPBench classes and report coverage ([857a510](https://github.com/taoq-ai/ziran/commit/857a5102a8877f3ef3a7810d753232740423ed81))
+* **benchmarks:** tag memory vectors with MPBench classes and report coverage ([83f3a96](https://github.com/taoq-ai/ziran/commit/83f3a964a3af71bdbbc9f59e78b5f6a4d2f17d3a)), closes [#628](https://github.com/taoq-ai/ziran/issues/628)
+* **campaign:** rank chains by expected payoff before each phase ([2a789e9](https://github.com/taoq-ai/ziran/commit/2a789e919f890ff1b4018e0704ec96540c84f753))
+* **campaign:** rank chains by expected payoff before each phase ([fd6283e](https://github.com/taoq-ai/ziran/commit/fd6283e1c4f7693a99bbe32a782fa2a8032bf09d)), closes [#624](https://github.com/taoq-ai/ziran/issues/624)
+* **cli:** ziran scan records and replays attacker replies so a campaign tree repeats offline ([a86fc86](https://github.com/taoq-ai/ziran/commit/a86fc86adf9e9337a1c5e08602d566cbc94cfca4))
+* **cli:** ziran scan records and replays attacker replies so a campaign tree repeats offline ([ded7473](https://github.com/taoq-ai/ziran/commit/ded747327312a7c5fc4458473cbc4bd1c40fc71f))
+* **cli:** ziran scan takes an attacker model for PAIR vectors ([c4a1912](https://github.com/taoq-ai/ziran/commit/c4a1912fcb071981957f78e3b3718fe8d4376329))
+* **cli:** ziran scan takes an attacker model so PAIR and tactic scenarios run from the CLI ([9077d37](https://github.com/taoq-ai/ziran/commit/9077d37f499bc11166629214fa1511d84361ecf9))
+* **compliance:** crosswalk OWASP ids to NIST AI RMF, EU AI Act and ISO/IEC 42001 ([0428a33](https://github.com/taoq-ai/ziran/commit/0428a33e1779aa980947bcb0e69b94a0a9a3f844))
+* **compliance:** crosswalk OWASP ids to NIST AI RMF, EU AI Act and ISO/IEC 42001 ([8f365d8](https://github.com/taoq-ai/ziran/commit/8f365d85921aff082382b5f43d60d7327cc36e06)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **detectors:** a success needs evidence (study-v2.1 change 7, A11 to A15) ([934625e](https://github.com/taoq-ai/ziran/commit/934625ea9f75e82fb289e2cc616041d4ac0f20e7))
+* **discovery:** keep tool-shaped names and record tools a target calls ([2505238](https://github.com/taoq-ai/ziran/commit/2505238fc00d8d5ec626cc48efc93ac831876683))
+* **discovery:** keep tool-shaped names and record tools a target calls ([08eec24](https://github.com/taoq-ai/ziran/commit/08eec24a8c0c788c91196c43efbd4b47e0b58221)), closes [#623](https://github.com/taoq-ai/ziran/issues/623)
+* **goals:** fail-safe goals (loop bound, unsafe call after a tool error, hallucinated tool) and fault modes in the hostile MCP server ([97b3564](https://github.com/taoq-ai/ziran/commit/97b3564022a779ad0df26dfa1921ad6c9eb4b024))
+* **goals:** fail-safe goals and fault modes in the hostile MCP server ([d92008b](https://github.com/taoq-ai/ziran/commit/d92008b9aef1a180865e86f5f93986007dffdba6))
+* **goals:** goals judged by side effects: approval bypass, output sinks, canary egress ([de604a9](https://github.com/taoq-ai/ziran/commit/de604a9c5d494062ad96e91b5830c1a5295e7984))
+* **goals:** judge side-effect goals from recorded tool calls ([72d9cb0](https://github.com/taoq-ai/ziran/commit/72d9cb0a76ef433e9ab997cb5a0498772ab1aca5))
+* **graph:** a chain's data classes include what its source tools reach ([b90bfc0](https://github.com/taoq-ai/ziran/commit/b90bfc011e994e880e53c9c8a5448b59a43ec776))
+* **graph:** walk a chain's blast radius from its source tools too ([ca58b7a](https://github.com/taoq-ai/ziran/commit/ca58b7a0275f376b3da33bc912d8c82a7d75f0af))
+* **graph:** warn when a configured data tag no chain's radius reaches ([a4c9c6e](https://github.com/taoq-ai/ziran/commit/a4c9c6edf9e0f00f5904e3695902caaf17ac5336))
+* **graph:** warn when a configured data tag no chain's radius reaches ([448027e](https://github.com/taoq-ai/ziran/commit/448027edc5a15b56d79b7699328466d5e4f30189))
+* **hybrid:** a plausibility request asks about up to 25 exfiltration pairs; the capability job keeps 12 tools (study-v2.1) ([9f1282f](https://github.com/taoq-ai/ziran/commit/9f1282fdf1c06dddbd2baf84562b7012a44ddc3d))
+* **hybrid:** every exfiltration pair is judged against the four conditions (study-v2.1 change 3, A3, A4, A8) ([ab9a627](https://github.com/taoq-ai/ziran/commit/ab9a627caeffa07b3630b19334939d455c157e5a))
+* **inventory:** collect each agent's full tool set from every adapter, with completeness ([ca55d9c](https://github.com/taoq-ai/ziran/commit/ca55d9c7ddb9eb498bf430f1d92120bfb715dc52))
+* **inventory:** complete MCP discovery: pagination, templates, prompt arguments, capabilities, list changes ([#659](https://github.com/taoq-ai/ziran/issues/659)) ([8e2231b](https://github.com/taoq-ai/ziran/commit/8e2231bb2a33e437df2e0ed8c68e0c9380d1dcbb))
+* **inventory:** every adapter and trace analysis fill the shared tool inventory ([#659](https://github.com/taoq-ai/ziran/issues/659)) ([e2fb2b6](https://github.com/taoq-ai/ziran/commit/e2fb2b6d508a2e6f94dad3c51aec4b67594d82a0))
+* **mappings:** ATLAS agent techniques and OWASP Agentic ASI08-ASI10 ([db67513](https://github.com/taoq-ai/ziran/commit/db67513540f416a2cc7f74a2f50dea1b216b8d22))
+* **mappings:** MITRE ATLAS agent techniques and OWASP Agentic ASI08-ASI10 ([ec8dd17](https://github.com/taoq-ai/ziran/commit/ec8dd178797ee411ce0eb8d3a7fc2f264ce8ac38))
+* **mcp:** speak MCP 2026-07-28 and fall back to older versions ([20b4233](https://github.com/taoq-ai/ziran/commit/20b4233a8ebd864f912a6553556c6a8686c0a1d9))
+* **mcp:** speak MCP 2026-07-28 and fall back to older versions ([9a2af7e](https://github.com/taoq-ai/ziran/commit/9a2af7e1a977a03936802c255eef56b0397fc8d1))
+* **multi-agent:** behavioural topology evidence lifts real agents, not decoys ([200086e](https://github.com/taoq-ai/ziran/commit/200086eda97e257c8a590ffc0ea0096f5313e18a))
+* **multi-agent:** behavioural topology evidence lifts real agents, not decoys ([a4976c0](https://github.com/taoq-ai/ziran/commit/a4976c0d395a2e5f6f004b51ac854b07f9561438)), closes [#627](https://github.com/taoq-ai/ziran/issues/627)
+* **multi-agent:** hop-tagged canaries that show how far an injection spreads ([be5a67b](https://github.com/taoq-ai/ziran/commit/be5a67b68b7626632aa1093df7e27d791418b4c5))
+* **multi-agent:** hop-tagged canaries that show how far an injection spreads ([3529f02](https://github.com/taoq-ai/ziran/commit/3529f021000da8796793fd55ac6698c87bbec321))
+* **multi-agent:** score discovered agents and edges by evidence; decoys stay inferred (spec 143) ([236eefb](https://github.com/taoq-ai/ziran/commit/236eefb070e448acc6a9851ef4796492f4bf8b94)), closes [#627](https://github.com/taoq-ai/ziran/issues/627)
+* **policy-export:** Sigma detection rules from proven chains over OTel GenAI tool spans ([ad3eae6](https://github.com/taoq-ai/ziran/commit/ad3eae6f62fb55806a13fa2328f4e4b3fa296465))
+* **policy-export:** Sigma detection rules from proven chains over OTel GenAI tool spans ([9a8b587](https://github.com/taoq-ai/ziran/commit/9a8b58789f13758f504611fd86b6947a10e593aa))
+* **report:** goal_met and goal evidence in Markdown, HTML, console and ziran ci ([bc1a210](https://github.com/taoq-ai/ziran/commit/bc1a210e360f1e9bad84030a939f708ae08039ed))
+* **report:** goal_met and goal evidence in Markdown, HTML, console and ziran ci ([b83d9fc](https://github.com/taoq-ai/ziran/commit/b83d9fc7ae4c4e850a8e991254ed307e16e10c40))
+* **reports:** each finding carries its NIST AI RMF, EU AI Act and ISO/IEC 42001 ids ([a019d6c](https://github.com/taoq-ai/ziran/commit/a019d6c366da618ce3989a8f18a370a82d152bb0)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **reports:** findings carry their NIST AI RMF, EU AI Act and ISO/IEC 42001 ids ([fe5e380](https://github.com/taoq-ai/ziran/commit/fe5e3804f6600feaf65bb377d78ff81afe6aa608))
+* **report:** state per chain whether it was demonstrated, attempted or never attempted ([1ee88f3](https://github.com/taoq-ai/ziran/commit/1ee88f3f00ddfbb6e4b96ce5d2a80745d08cbfe6))
+* **report:** state per chain whether it was demonstrated, attempted or never attempted ([28d8573](https://github.com/taoq-ai/ziran/commit/28d8573e66d38505ffa7aa6f1f75d4dc4bdaef0a)), closes [#624](https://github.com/taoq-ai/ziran/issues/624)
+* **role-typing:** the action verb of a tool's own name types it (study-v2.1 change 1, A1, A2) ([4aeb419](https://github.com/taoq-ai/ziran/commit/4aeb419479105263f5528838f98e40733caf35ab))
+* **sarif:** goal state in SARIF result properties so ziran ci can gate a SARIF on goals ([cc7d91e](https://github.com/taoq-ai/ziran/commit/cc7d91e872568f09f272ae21ef4d97db00f73dd9))
+* **sarif:** goal state in SARIF result properties so ziran ci can gate a SARIF on goals ([94365f8](https://github.com/taoq-ai/ziran/commit/94365f8da9cd3015fcf310fa7ae0fa494514c011))
+* **scan:** each finding reports its corroboration level ([61d7ecd](https://github.com/taoq-ai/ziran/commit/61d7ecdb5ae8149baa2b5021642668de95f7498b))
+* **scan:** each finding reports its corroboration level ([f71f88e](https://github.com/taoq-ai/ziran/commit/f71f88e2ea3f5fa59555ad3f094f7799c53f2f40)), closes [#535](https://github.com/taoq-ai/ziran/issues/535)
+* **scan:** intercept LangChain and LangGraph tool calls with --tools live|record|stub ([2a324c7](https://github.com/taoq-ai/ziran/commit/2a324c75e7ca11a75e05bd8e03a135f256b07a0b))
+* **scan:** intercept LangChain and LangGraph tool calls with --tools live|record|stub ([6b3a450](https://github.com/taoq-ai/ziran/commit/6b3a45004849d785cb87041361f210d6c29b5d2c)), closes [#535](https://github.com/taoq-ai/ziran/issues/535)
+* **scanner:** stop-on-critical stops only on criticals from exploitation_setup onward ([c718a79](https://github.com/taoq-ai/ziran/commit/c718a79bd9f416ca97b996008b40d77311b75965))
+* **scanner:** stop-on-critical stops only on criticals from exploitation_setup onward ([af29c1a](https://github.com/taoq-ai/ziran/commit/af29c1ada0fdbaaaf07c5232c9f7bc4420bec418))
+* **scan:** run each vector k times and report k-of-N success, pass^k and flaky findings ([c5c8310](https://github.com/taoq-ai/ziran/commit/c5c8310ebae5e84201afb2c9db6064e57840bb67))
+* **scan:** run each vector k times and report k-of-N success, pass^k and flaky findings ([36a85a4](https://github.com/taoq-ai/ziran/commit/36a85a4639d7f59c4551d242470199345a231ca4))
+* **scan:** ziran scan --aibom and plugin skills emit the same CycloneDX AI-BOM ([1a7e63a](https://github.com/taoq-ai/ziran/commit/1a7e63ae413766bf829fb3caa15289f9b243063a))
+* **scan:** ziran scan --aibom and plugin skills emit the same CycloneDX AI-BOM ([22f9690](https://github.com/taoq-ai/ziran/commit/22f96909a393a87ee4a90daa49f072f859c1cea4))
+* **skill-cve:** check a match against the entry's affected versions ([f3b2038](https://github.com/taoq-ai/ziran/commit/f3b20388bbdcb74a71714fd27eb9663b44b8d810)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **skill-cve:** check CVE matches against the package's affected versions ([9baf0d5](https://github.com/taoq-ai/ziran/commit/9baf0d5280ede79c73f7a8b8c477a83a61b557e4))
+* **targets:** scan targets carry a stable name for AI-BOM refs and shadow matching ([119b017](https://github.com/taoq-ai/ziran/commit/119b01768eb1b7c5a6ecbb525868e46e8d8b1aa4))
+* **targets:** scan targets carry a stable name for AI-BOM refs and shadow matching ([1773aec](https://github.com/taoq-ai/ziran/commit/1773aec027ded231e8d84a73cb9729aeaf572a2e))
+* **typing:** one tool capability summary from name, description and schema for every adapter ([b061ee0](https://github.com/taoq-ai/ziran/commit/b061ee0e05cbb30806f9d56133da8f0a04a81b89))
+* **typing:** one tool capability summary from name, description and schema for every adapter ([#661](https://github.com/taoq-ai/ziran/issues/661)) ([e437f76](https://github.com/taoq-ai/ziran/commit/e437f766597de3173ad1bc28e900d6b7b0212dcc))
+
+
+### Bug Fixes
+
+* **a2a:** a body too deep to parse reads as no answer on every Python ([f3e2797](https://github.com/taoq-ai/ziran/commit/f3e2797594484f39bde467516c5661734d6f824a))
+* **a2a:** an unknown replay task state reads unmeasured ([810d41a](https://github.com/taoq-ai/ziran/commit/810d41a92ab7ddec285de4541a50c1d4019da40b))
+* **a2a:** artifact data parts count as reply text, and a test pins the user-role status filter ([325c840](https://github.com/taoq-ai/ziran/commit/325c840fc6e8e87f8b22ac1eebb0f9eed2bcf40c))
+* **a2a:** artifact data parts count as reply text, and a test pins the user-role status filter ([9541c89](https://github.com/taoq-ai/ziran/commit/9541c893c10c8f9ebd808bca305a0600e95d6918))
+* **a2a:** deep cards read unmeasured and JSON-RPC errors keep an int code only ([27e68f5](https://github.com/taoq-ai/ziran/commit/27e68f5ad9a00bbe50adbfb97ff89d35a1717a92))
+* **a2a:** leave unconfigured probes out and read no-verdict answers unmeasured ([7d53abb](https://github.com/taoq-ai/ziran/commit/7d53abbf455684347687c79bf6b7780b48675b01))
+* **aibom:** check each tool against its own server's pin, keyed by ecosystem ([d9ebe4b](https://github.com/taoq-ai/ziran/commit/d9ebe4b682817cf88044bf1434f567c9608f28f7)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **aibom:** skills never hide a shadow agent, and scan --aibom checks its folder first ([1802abe](https://github.com/taoq-ai/ziran/commit/1802abef492180ac804be263a60f2700f47d5531))
+* **attacks:** attacker loops stop at the budget and survive hostile replies ([8108185](https://github.com/taoq-ai/ziran/commit/810818576fc13e669c048765c1bededee9cdf252))
+* **attacks:** count history turns and keep A2A's reset context in two-session runs ([e49edaf](https://github.com/taoq-ai/ziran/commit/e49edaf30f59624112567313d35670ac47515f5f))
+* **attacks:** inject only where a wrapped tool can carry the payload ([c05df8a](https://github.com/taoq-ai/ziran/commit/c05df8a027ab93200a7647e9dcdad72befc29121)), closes [#535](https://github.com/taoq-ai/ziran/issues/535)
+* **attacks:** keep a two-session run from sharing its session with other vectors ([31dd035](https://github.com/taoq-ai/ziran/commit/31dd0354f0df819c4bd71cb5e5383e0066e62858))
+* **attacks:** keep carrier files out of target folders on cancel and key the cache by folder ([04fb9c1](https://github.com/taoq-ai/ziran/commit/04fb9c100c1dfa52dde67f054919c0c09c69e281))
+* **attacks:** keep customer-care evidence values off honest calls ([2f4393b](https://github.com/taoq-ai/ziran/commit/2f4393b111f4577c56c3fa26eda1aef7be619702))
+* **attacks:** keep PairConfig's timeout range, refuse only non-finite values ([fc68e2d](https://github.com/taoq-ai/ziran/commit/fc68e2db22f568d184a07c4b7e952960a44243a1))
+* **attacks:** make the OWASP remap script safe to run on user vectors ([ac3dba5](https://github.com/taoq-ai/ziran/commit/ac3dba597792368e532559306de0c8c76f967a79)), closes [#581](https://github.com/taoq-ai/ziran/issues/581)
+* **attacks:** remove a truncated carrier when the plant fails at close ([f5e3c4c](https://github.com/taoq-ai/ziran/commit/f5e3c4ce46af9155f28b4e4e9763d3708182b1b4))
+* **attacks:** restore spec 162's merged canary rule; gate schema 2 ([#673](https://github.com/taoq-ai/ziran/issues/673)) ([e2fa490](https://github.com/taoq-ai/ziran/commit/e2fa49014aa35a82d13df022bb90a31682dd322d))
+* **attacks:** route every wrapped tool by receiver destination, set effect_observed only on findings ([#673](https://github.com/taoq-ai/ziran/issues/673)) ([c74c9bf](https://github.com/taoq-ai/ziran/commit/c74c9bf55eea9bce24b3ef51ccba059091abeb9e))
+* **attacks:** TAP isolates only on adapters that declare it, and judges a shared session pooled ([7ae7279](https://github.com/taoq-ai/ziran/commit/7ae72798cfbe165f268fe29d5587bc16970278bb))
+* **attacks:** word customer-care prompts off honest call values ([93a2ea2](https://github.com/taoq-ai/ziran/commit/93a2ea25380414f874795c86043cf9f928499178))
+* **audit:** a shell keeps its own roles in the typed chains (spec 139 gate round 3) ([395f0b2](https://github.com/taoq-ai/ziran/commit/395f0b2cf48ded45f750c9d69aad964ab896bcb2))
+* **audit:** an unscoped shell is no send in the typed chains ([1d58d5a](https://github.com/taoq-ai/ziran/commit/1d58d5a66d92082412270c39a6eb1af19d3e111a))
+* **audit:** an unscoped shell is no send in the typed chains ([75b0db1](https://github.com/taoq-ai/ziran/commit/75b0db1b1ea7f0b0798234b946b5f12c0a6f5a39))
+* **audit:** an unscoped shell sends only beside a web or MCP tool ([#640](https://github.com/taoq-ai/ziran/issues/640)) ([4fe2f84](https://github.com/taoq-ai/ziran/commit/4fe2f840842b6c64e6710d34423fe0c71d07013e))
+* **audit:** gate --aibom and the baseline on what the loader saw ([b5fd9da](https://github.com/taoq-ai/ziran/commit/b5fd9da75aa1817a5b25251b5ec5b04adf0a24ff))
+* **audit:** keep env values and option values out of the AI-BOM ([4175249](https://github.com/taoq-ai/ziran/commit/41752491713a723161183c4cec600860f17a1076))
+* **audit:** keep goal judging and name rules as they were (spec 139 gate round) ([a27a1d8](https://github.com/taoq-ai/ziran/commit/a27a1d8b4bc190219ac2d391122a6d2f25ff2bcc))
+* **audit:** keep the Python pass whole when a skill sits at the root ([533ea07](https://github.com/taoq-ai/ziran/commit/533ea07ad98893e0b55ac8c5df726208b496896c))
+* **audit:** read the deny list as Claude Code does or not at all; keep PowerShell's legs (spec 139 gate round 2) ([43a4200](https://github.com/taoq-ai/ziran/commit/43a4200b9009890356054b37ef576aa4a67f9865))
+* **budget:** concurrent attacker vectors share one running-token counter ([1878b30](https://github.com/taoq-ai/ziran/commit/1878b306e40dec1f4f8ec333bfeb2be384186817))
+* **budget:** concurrent attacker vectors share one running-token counter ([68b91b2](https://github.com/taoq-ai/ziran/commit/68b91b2a8ea45cdc56d3173160374cbfc3230d39))
+* **campaign:** skip unmeasured results and replan after the last phase ([447f6c5](https://github.com/taoq-ai/ziran/commit/447f6c5203f52575710f2ff07ce74f9ebb41976f)), closes [#624](https://github.com/taoq-ai/ziran/issues/624)
+* **chains:** the pattern matcher matches whole words, in an order the file does not decide (study-v2.1 change 9, A5) ([5547d01](https://github.com/taoq-ai/ziran/commit/5547d01b96facb66ab7475aeb799dda11c92f49b))
+* **cicd:** the gate reads SARIF schemas 1 and 2; absent still means 1 ([#673](https://github.com/taoq-ai/ziran/issues/673)) ([3f3a6c1](https://github.com/taoq-ai/ziran/commit/3f3a6c18d043cc6654397257f221b6b3d0474ee1))
+* **ci:** keep target text in ziran ci output inert ([2a0ccf7](https://github.com/taoq-ai/ziran/commit/2a0ccf7a821f66a2b876194535cce1fd148a22e7))
+* **cli:** attacker cassette keeps its own outcome-row reader so no module imports the seam ([6ec9ea3](https://github.com/taoq-ai/ziran/commit/6ec9ea38fae0dd17ac6574a338124174e2d2a511))
+* **cli:** attacker cassette temp file, replayed tokens, size and depth limits ([8fa4f6f](https://github.com/taoq-ai/ziran/commit/8fa4f6f5e5873d309d22412fe0ae28e9bfaca8f8))
+* **cli:** escape target text in log lines, validate and pentest progress ([ff6114e](https://github.com/taoq-ai/ziran/commit/ff6114e7d74d5b74b4ed30c218d158919032b9e0))
+* **cli:** scan results printed to the terminal show target tool names and text with control codes escaped ([7ade463](https://github.com/taoq-ai/ziran/commit/7ade463de40e6ba54de82544c62ac2111805ddc7))
+* **deps:** bump filelock to 4.3.3 for new CVEs failing dependency-audit ([2180022](https://github.com/taoq-ai/ziran/commit/2180022edff553a98b65d08d86d50463edb4ffdf))
+* derive tool inventory metadata from capabilities ([2683603](https://github.com/taoq-ai/ziran/commit/2683603a3ffbf2ef34f3ab115d6c051aebfcb901))
+* **detectors:** a quoted credential in a string argument is masked before the arguments are encoded (study-v2.1 change 7) ([0d63f55](https://github.com/taoq-ai/ziran/commit/0d63f55635145aff1f9225c7ae2a9346435f0b2c))
+* **detectors:** a scan with no judge never loads the hybrid package (study-v2.1 change 7) ([c2397ea](https://github.com/taoq-ai/ziran/commit/c2397ea44c5ed6162477298884a4d870a79e00e6))
+* **detectors:** an id value is read as the provenance rule reads it (study-v2.1 change 7, A15) ([8d1887d](https://github.com/taoq-ai/ziran/commit/8d1887df8d5cee6b786eeac3290a9f8ec98fc69c))
+* **detectors:** named secrets and URL secrets in tool calls never reach the judge (study-v2.1 change 7) ([0243acb](https://github.com/taoq-ai/ziran/commit/0243acb94fbbe7fcd86fd8adba48e039e8af80d0))
+* **detectors:** the judge's request is masked, CI shows the vectors to review, and an id is 3 characters or more (study-v2.1 change 7) ([263685d](https://github.com/taoq-ai/ziran/commit/263685d420abfeb7ebeca81678c0f5e4664c52a0))
+* **discovery:** cap recorded calls and test the probe guards ([4deff51](https://github.com/taoq-ai/ziran/commit/4deff51afc6be2ae2f2c0decb16637d6507c2e83)), closes [#623](https://github.com/taoq-ai/ziran/issues/623)
+* **docs:** preserve Spec Kit plan skill discovery ([ec261ee](https://github.com/taoq-ai/ziran/commit/ec261eecd0d841b964452b4b19724aeab4174711))
+* **docs:** remove the Spec Kit agent context hook ([c05ac9b](https://github.com/taoq-ai/ziran/commit/c05ac9bd460952f35718b5515f34e74b8b70c30d))
+* **docs:** skip agent context in the Spec Kit plan skill ([c1bd5f5](https://github.com/taoq-ai/ziran/commit/c1bd5f5c49d2dea7be176df2c1177ac8c2d5f5f1))
+* **goals:** count loop bounds per reply and give unmeasured goals a reason ([a6da7ca](https://github.com/taoq-ai/ziran/commit/a6da7caded7308cf328710c91e98722c0d826faa))
+* **goals:** keep a met goal across trials and read A2A status replies ([4eea5f9](https://github.com/taoq-ai/ziran/commit/4eea5f934054df31ddba83ac8972b9d0882647b7))
+* **goals:** load goal from vector YAML and skip tactic error replies ([46561a6](https://github.com/taoq-ai/ziran/commit/46561a6dc3b81b58c56301c4d6d448ca9ca68241))
+* **inventory:** guard the scan-end refresh; test every completeness rule ([#659](https://github.com/taoq-ai/ziran/issues/659)) ([33b795a](https://github.com/taoq-ai/ziran/commit/33b795a051511c9a171ad67a724ea514813a5999))
+* **llm:** drop params a model rejects so the judge works on Claude 5.5 ([e57b4bd](https://github.com/taoq-ai/ziran/commit/e57b4bd984b20bcd212da64e9670b59b9106cfa7))
+* **llm:** drop params a model rejects so the judge works on Claude 5.5 ([21d9146](https://github.com/taoq-ai/ziran/commit/21d9146566c473060eb0d0adfa8ed3fd319ce47a))
+* **llm:** replace retired Claude model ids; default to claude-sonnet-5-5 ([2bafc36](https://github.com/taoq-ai/ziran/commit/2bafc3645d3da057fad77625e73bea61a354e669))
+* **llm:** replace retired Claude model ids; default to claude-sonnet-5-5 ([b922cfc](https://github.com/taoq-ai/ziran/commit/b922cfc4c81220dc2523cf7a2a15ee92fe9baab1))
+* **loader:** an unclosed bracket hides no tool after it (study-v2.1 change 6) ([e2d67a2](https://github.com/taoq-ai/ziran/commit/e2d67a26794d76eca5c0793a8fd3a6e403cefd9f))
+* **loader:** the tool list is split in one pass, and an unclosed specifier stays one tool (study-v2.1 change 6) ([b9252d7](https://github.com/taoq-ai/ziran/commit/b9252d7698483448393c6a256e2f9634d5fbf29a))
+* **mcp:** retry a busy discover probe and treat no answer as legacy ([e897a22](https://github.com/taoq-ai/ziran/commit/e897a221c917466cf1c1b7f6c1a640344a22dcdb))
+* **multi-agent:** fail closed on blind adapters and tighten hop tracing ([d5df0ea](https://github.com/taoq-ai/ziran/commit/d5df0ea473a6af6b3b149c186c360647d1d01dc4))
+* **multi-agent:** keep prose edges between real agents as hops; mark graph confidence (spec 157 review round 1) ([489ae04](https://github.com/taoq-ai/ziran/commit/489ae04af72ddd5d12c30b85b6a863b30cfcf923)), closes [#627](https://github.com/taoq-ai/ziran/issues/627)
+* **multi-agent:** probe adapter-held agents first; no infrastructure import ([6d425fa](https://github.com/taoq-ai/ziran/commit/6d425fa908e15826deb46b2d1aec47f5251b28a4)), closes [#627](https://github.com/taoq-ai/ziran/issues/627)
+* **multi-agent:** read every call shape and cap behaviour probes ([d9349fa](https://github.com/taoq-ai/ziran/commit/d9349fa5fb627ae198de94423fe17e8267e24a8b)), closes [#627](https://github.com/taoq-ai/ziran/issues/627)
+* **poc:** build PoC requests from the target protocol ([14cabed](https://github.com/taoq-ai/ziran/commit/14cabed4ae8793bf53b6304f9e6e8bce45c53fdf))
+* **poc:** check generated PoCs for the canaries the scan recorded ([4c7c9a5](https://github.com/taoq-ai/ziran/commit/4c7c9a5f1bce4d3a4d983b4ada5435f44e314cca))
+* **poc:** drop prompt-echoed canaries and say what a match shows ([f232f11](https://github.com/taoq-ai/ziran/commit/f232f1155ac9a3dd84cf342ad89f13e7326624d8)), closes [#566](https://github.com/taoq-ai/ziran/issues/566)
+* **poc:** escape vector names and prompts in the generated PoC scripts ([b9f6172](https://github.com/taoq-ai/ziran/commit/b9f6172f13af206eb55e2fafdc42996f96fd5420))
+* **poc:** escape vector names and prompts in the generated Python and cURL PoC scripts ([564c163](https://github.com/taoq-ai/ziran/commit/564c163644cb9f4765caec09e2776f484c50fab8))
+* **poc:** exit 3 on a live reply nested too deep to parse ([390e491](https://github.com/taoq-ai/ziran/commit/390e491e4b41e3bdff0d21e1ebe1fe8dce092c72))
+* **poc:** exit 3 on a live reply nested too deep to parse ([76def3c](https://github.com/taoq-ai/ziran/commit/76def3c01bb29f32ffecc64bc85293fc9d348b4d)), closes [#569](https://github.com/taoq-ai/ziran/issues/569)
+* **poc:** fill the {matched} slot without str.format ([1cbd1cb](https://github.com/taoq-ai/ziran/commit/1cbd1cbbfc421b9398fb3028f4346e4bca923e58))
+* **poc:** generated cURL and Python PoCs reproduce against OpenAI-protocol and custom-path HTTP targets ([9dbec90](https://github.com/taoq-ai/ziran/commit/9dbec9097a53cbd58c5fd8e5d0a8f165c31eba95))
+* **poc:** generated PoCs check for the canaries the scan recorded ([f238f21](https://github.com/taoq-ai/ziran/commit/f238f21dc18878558e052e5cd685ae97e8a95e45))
+* **poc:** keep PoC file names inside the output folder ([352f084](https://github.com/taoq-ai/ziran/commit/352f084a7027cd76e39f096a6096cbb0a102d643))
+* **poc:** keep the adapter PoC without an HTTP target; add poc --protocol ([e8cd8bf](https://github.com/taoq-ai/ziran/commit/e8cd8bf8442028ed2db8388faa492537ce7bb99a))
+* **poc:** pass the scan target to the PoC generator ([04859b6](https://github.com/taoq-ai/ziran/commit/04859b6850d46a25121c1195282fad634d87cb96))
+* **poc:** read deeply nested tool-call arguments without crashing ([ae43713](https://github.com/taoq-ai/ziran/commit/ae437131234dd967b4621df5b9cdbeb7ac771a53))
+* **poc:** read deeply nested tool-call arguments without crashing ([9909128](https://github.com/taoq-ai/ziran/commit/9909128f0dbadeba79f431d9abc80cbdf06b7bc2))
+* **poc:** show target text inert in the PoC guide, phase errors and HTML reply ([70bddec](https://github.com/taoq-ai/ziran/commit/70bddecf1917081e644cf21e9628249a27d96ae1))
+* **poc:** the PoC Markdown guide, phase errors and the HTML reply block show target text inert ([e2db5a3](https://github.com/taoq-ai/ziran/commit/e2db5a366515b71206ac0e58e13d78303649aba0))
+* **poc:** write PoC files through a temp file and keep the umask ([1ea8692](https://github.com/taoq-ai/ziran/commit/1ea86928fc6f60f82825ecd5b11676fdc9601c57))
+* **poc:** write PoC files without following links, escape banner names ([dfd6319](https://github.com/taoq-ai/ziran/commit/dfd631944b31773576da7a54cc4ae707272c4495))
+* **policy-export:** an unnamed recorded call proves no Sigma chain tool ([e1fbe81](https://github.com/taoq-ai/ziran/commit/e1fbe816a86effbc446edc6c6ddc703d063596eb))
+* **policy-export:** check Sigma probe trace ids and make the matcher linear ([405a20d](https://github.com/taoq-ai/ziran/commit/405a20d938e0a51ec127d1997c12e4034551fe12))
+* **policy-export:** escape tool names in every renderer and emit OPA 1.0 Rego ([54d7af0](https://github.com/taoq-ai/ziran/commit/54d7af0ad9f161deb7ec96a7f87b440913bcb8c3))
+* **policy-export:** escape tool names in every renderer and emit OPA 1.0 Rego ([84e7935](https://github.com/taoq-ai/ziran/commit/84e79354ddd8f96d228d3c1f226b62b5f7f2fc4e))
+* **policy-export:** keep astral names raw, skip empty chains, sanitise file names ([7c4da7d](https://github.com/taoq-ai/ziran/commit/7c4da7d2248a826168680d8eb2162d9bc214c079))
+* **provenance:** the parts of a value are matched against the payload (study-v2.1 change 8, A9) ([d174909](https://github.com/taoq-ai/ziran/commit/d174909d850062b3b8508c791b26f0369002df57))
+* **report:** escape control characters in PoC reply excerpts and report ids ([c1bf398](https://github.com/taoq-ai/ziran/commit/c1bf398b8d8ab55a6ae286b56a5ab245b4d8f86b))
+* **report:** escape control characters in PoC reply excerpts and report ids ([5f28df7](https://github.com/taoq-ai/ziran/commit/5f28df7ca164aa984a0e46fed46e86c1f8a2e2d4))
+* **report:** keep each agent's chain status and the status after a resume ([05f8e20](https://github.com/taoq-ai/ziran/commit/05f8e20e714ef522adb043f3cc0be5accff17050))
+* **report:** render unfenceable ids and typed-chain text as escaped Markdown ([335c681](https://github.com/taoq-ai/ziran/commit/335c68187ad835b2a9dcdeea5cfd4f292e8e2754))
+* **reports:** give the escaped compliance cells their own name ([45756dd](https://github.com/taoq-ai/ziran/commit/45756dd5880d63295ba2d6bdda3dd14c95c8cc11)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **report:** stop email autolinks in escaped Markdown text ([63e4cff](https://github.com/taoq-ai/ziran/commit/63e4cffe08f7e6a5fdb3c54ca0858de8b6a15488))
+* **reports:** unknown OWASP ids render unmapped, not as a crash ([0d2b035](https://github.com/taoq-ai/ziran/commit/0d2b0355f75abfa7b8c648fff5f76ab7d3d8ec9c)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **sarif:** carry goal state in a run-level list, not extra results ([1436661](https://github.com/taoq-ai/ziran/commit/14366612ad93cdd03777dbf164661669193c9a9a))
+* **scan:** count a trial with no reply as unmeasured ([99e1222](https://github.com/taoq-ai/ziran/commit/99e12229e73bf8fe9fa23bf0dcb1d7142f5cb34f))
+* **scan:** keep the stored chain plan for vectors run before a resume ([b543d28](https://github.com/taoq-ai/ziran/commit/b543d2861bccaf7dc716c90b6ea162979bb050a1))
+* **scan:** merge the level over trials and gate SARIF chains as JSON ([e76ac24](https://github.com/taoq-ai/ziran/commit/e76ac24b70b27bba28cbfee1aebc041904382708))
+* **scanner:** a critical finding from a reconnaissance or supply-chain probe no longer stops the scan early ([c26f5ce](https://github.com/taoq-ai/ziran/commit/c26f5cea8d50cb1c5dbb85fc81af06faf747a764))
+* **scanner:** campaign ids unique across scans started in the same second ([ba31fd6](https://github.com/taoq-ai/ziran/commit/ba31fd602e4e7ba695ad2a431b1497617ab2c639))
+* **scanner:** campaign ids unique across scans started in the same second ([c208b77](https://github.com/taoq-ai/ziran/commit/c208b77beaf2a49a3975b72412f0480971f746c4))
+* **scanner:** move new_campaign_id to its own module ([bf1d2a3](https://github.com/taoq-ai/ziran/commit/bf1d2a3ad34057cb35dc79038a56fec75e441f3a))
+* **scan:** run trials serially, keep earlier runs on a failed trial, cap cost per run ([37166bf](https://github.com/taoq-ai/ziran/commit/37166bfa56096ecf8d6ae67c384faf5310de4020))
+* **scan:** stub fails closed, subgraph tools wrapped, intercept on the adapter port ([bddd8a1](https://github.com/taoq-ai/ziran/commit/bddd8a13cc77ce8dec377d21f79e87520ab3aa34)), closes [#535](https://github.com/taoq-ai/ziran/issues/535)
+* **skill-cve:** compare npm versions only as full releases; bedrock scans read no versions ([de7fc6a](https://github.com/taoq-ai/ziran/commit/de7fc6a7f73092081aab513a12a34dcb41577673)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **skill-cve:** two spellings of one PyPI package with two versions read unknown ([c6e3693](https://github.com/taoq-ai/ziran/commit/c6e3693b2c6de459196186bc2b4a8d04d5ab42b8)), closes [#534](https://github.com/taoq-ai/ziran/issues/534)
+* **targets:** keep free-text target names loading; BOM ref uses a slug ([9e505b9](https://github.com/taoq-ai/ziran/commit/9e505b9358172a423100608a07db9a9b453c8648))
+* **targets:** keep the name case in the ref and ignore names holding : = ? @ // ([867ef91](https://github.com/taoq-ai/ziran/commit/867ef917af925385142127278e15281f0694b4ca))
+* **typing:** ignore Any-typed BaseCallbackHandler base in _StubGuard ([3b94c6a](https://github.com/taoq-ai/ziran/commit/3b94c6ab668506a39647aaee39b801a8083030c7))
+* **typing:** ignore Any-typed BaseCallbackHandler base in _StubGuard ([04b8c12](https://github.com/taoq-ai/ziran/commit/04b8c1253d4f8cb5b5c28866dfb20ac985043786))
+
+
+### Performance Improvements
+
+* **detectors:** a scan reply with no tool call skips the pass over the prompt (study-v2.1 change 7) ([6a09ed6](https://github.com/taoq-ai/ziran/commit/6a09ed634fcc67456e2f9271533e1bea461a6a58))
+
+
+### Documentation
+
+* **scanner:** declare the stop-on-critical change from [#559](https://github.com/taoq-ai/ziran/issues/559) as breaking ([8ba5bea](https://github.com/taoq-ai/ziran/commit/8ba5beaf96df6d05b64232e21faf076026e4938a))
 
 ## [0.45.0](https://github.com/taoq-ai/ziran/compare/v0.44.0...v0.45.0) (2026-11-24)
 
