@@ -1,8 +1,8 @@
 # Packages that were read
 
-Each entry is a name and a version. The half is chosen by the first byte of the SHA-256 of the name: even is the first half.
+Each entry is a name and a version. The half is chosen by the first byte of the SHA-256 of the name: even is the first half. No entry says whether a server is good or bad.
 
-## First half, used to choose the sentences (64)
+## First half (64)
 
 npm: `12306-mcp 0.3.11`, `@aikidosec/mcp 1.0.37`, `@anyproto/anytype-mcp 2.0.3`, `@aventurevc/mcp-server 0.8.671`, `@benborla29/mcp-server-mysql 2.0.9`, `@bitbonsai/mcpvault 0.20.0`, `@circleci/mcp-server-circleci 0.21.0`, `@claude-flow/mcp 3.1.9`, `@coinbase/cds-mcp-server 9.34.0`, `@drawio/mcp 1.15.3`, `@esaio/esa-mcp-server 0.15.4`, `@flightradar24/fr24api-mcp 1.0.2`, `@hostinger/mcp 13.1.1`, `@hubspot/mcp-server 0.4.0`, `@infimind/image-mcp-cli 1.0.9`, `@maildev/mcp 3.0.1`, `@mantine/mcp-server 9.9.2`, `@nexus2520/bitbucket-mcp-server 4.0.0`, `@ory/mcp-server 1.17.0`, `@pandacss/mcp 2.8.0`, `@payloadcms/plugin-mcp 3.97.0`, `@prefecthq/fastmcp-ts 1.21.0`, `@procedures/mcp-server 0.75.1`, `@processon/mcp-server-processon-node 1.0.10`, `@qase/mcp-server 4.3.0`, `@reaatech/media-pipeline-mcp-server 0.4.0`, `@sentry/mcp-server 4.9.0`, `@serdnaley/metabase-mcp 0.5.0`, `@softeria/ms-365-mcp-server 0.208.0`, `@tacticlaunch/mcp-linear 1.4.6`, `@thirdstrandstudio/mcp-figma 0.7.0`, `@tsmztech/mcp-server-salesforce 0.0.8`, `@z_ai/mcp-server 0.1.6`, `@zencoderai/slack-mcp-server 0.0.1`, `agentation-mcp 1.3.2`, `comfyui-mcp 1.2.6`, `docusaurus-plugin-mcp-server 2.7.2`, `dsh-skill-mcp-market 0.5.367`, `dsh-windows-mcp 0.2.24`, `fettle-mcp 2.7.0`, `figma-developer-mcp 0.13.3`, `lsp-mcp-server 1.1.32`, `mcp-brave-search 1.0.1`, `mcp-hello-world 1.1.2`, `mcp-tenant-isolation 2.0.0`, `n8n-nodes-mcp 0.1.37`, `netsapiens-mcp 3.5.0`, `notion-mcp-server 3.6.4`, `nx-mcp 0.25.5`, `tiny-stdio-mcp-server 0.1.35`, `tlaplus-mcp 1.0.3`.
 

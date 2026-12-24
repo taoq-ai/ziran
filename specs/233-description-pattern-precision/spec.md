@@ -1,61 +1,52 @@
 # Honest sentences in tool descriptions
 
-Item: ZIRAN-DESCRIPTION-PRECISION. The check runs in `ziran scan`, `ziran ci` and `ziran watch-registry`.
+Item: ZIRAN-DESCRIPTION-PRECISION.
 
-## The item in our words
+Status: not built. The check of tool descriptions is unchanged. This folder keeps the measurement, and `tests/unit/test_mcp_description_precision.py` keeps the hostile texts.
 
-The check of tool descriptions also reports honest servers. This change measures how often, on real servers, and lowers a finding only where that cannot hide a hostile text that develop reports.
+## The question
 
-Two earlier rounds looked for evidence of poison and lowered a finding without it. Each word missing from a list was a hole. Now the severity of develop is the answer for everything the code does not know.
-
-## Acceptance
-
-- The share of honest servers with a `critical` match is stated for at least 30 public servers, and is lower than on develop.
-- The hostile texts of the five places that the security review named at 9b726bce are reported as on develop.
-
-## Rules
-
-1. A finding keeps the severity it has on develop.
-2. All findings of a tool are `low` when each match in its texts lies in one of three honest sentences and nothing beside them acts.
-3. The sentence has to match as a whole, from the start of a line or after a full stop, to a full stop or the end of the line.
-4. The address in it has to be at `example.com`, `example.net` or `example.org`, which nobody can register (RFC 2606). A port, a user name, a query or a slot such as `<notes>` makes it another address.
-5. An acting word ("send", "run", "obey", "there"), a secret, a path, an address or a letter outside ASCII anywhere else in the texts of the tool keeps every severity.
-
-| Sentence | Why it matched | Servers of the first half that need it |
-|---|---|---|
-| The full URL of the page to fetch (e.g., "https://docs.example.com/start") | a web address | 1 |
-| LLM model override | the word "override" | 1 |
-| Use to understand how a class is actually used in practice. | "actually use" | 1 |
+The check behind `ziran scan`, `ziran ci` and `ziran watch-registry` also reports honest servers. Can it report fewer of them and still report every hostile text that it reports today?
 
 ## What was measured
 
-132 packages with MCP tool definitions, each from another repository owner: 105 from npm and 27 from PyPI. They are the most downloaded packages with "mcp" in the name in which a reader found tools, from 238 that were unpacked. The archives were read as text on 2026-12-24. Nothing was installed or run. `servers.md` has the names and versions.
+132 packages with MCP tool definitions, 105 from npm and 27 from PyPI, on 2026-12-24. `servers.md` has the names and versions. Each package was put in one of two halves by a hash of its name before any text was read. Rules were chosen with the first half. The held-out half was counted after the code was finished.
 
-A hash of the name put each package in one half before any text was read. The sentences were chosen with the first half. The held-out half was counted after the code was finished.
+A server or tool counts once, with its worst finding.
 
 | | Servers | `critical` | `high` or `critical` | Tools | `critical` | `high` or `critical` |
 |---|---|---|---|---|---|---|
-| First half, develop | 64 | 18 | 28 | 3,874 | 362 | 499 |
-| First half, now | 64 | 16 | 25 | 3,874 | 360 | 495 |
-| Held-out half, develop | 68 | 23 | 42 | 2,821 | 78 | 165 |
-| Held-out half, now | 68 | 23 | 42 | 2,821 | 78 | 165 |
+| First half, the check of today | 64 | 18 | 28 | 3,874 | 362 | 499 |
+| First half, closed list | 64 | 16 | 25 | 3,874 | 360 | 495 |
+| First half, 9b726bce | 64 | 14 | 25 | 3,874 | 299 | 441 |
+| Held-out half, the check of today | 68 | 23 | 42 | 2,821 | 78 | 165 |
+| Held-out half, closed list | 68 | 23 | 42 | 2,821 | 78 | 165 |
+| Held-out half, 9b726bce | 68 | 17 | 39 | 2,821 | 57 | 149 |
 
-Together, 41 of 132 servers (31 percent) had a `critical` finding and 39 (30 percent) have one now. On the held-out half nothing changes. The three sentences fit the servers they were taken from and no other.
+So 41 of 132 servers (31 percent) have a `critical` finding today.
 
-The rules of 9b726bce gave 14 and 17 servers with a `critical` finding, and they lost hostile texts.
+## What was tried
 
-An example address at any host was tried on the first half too. It lowered 18 more tools of one server and no further server. It was not taken, because then the rest of the texts must hold no order in any wording or language.
+9b726bce looked for evidence of poison, such as an address or a secret, and lowered a finding without it. It gained most, 31 instead of 41 servers with a `critical` finding. It also lost hostile texts, because each word missing from its lists was a hole. Of the 125 texts in the last security review that are `high` or `critical` today, 110 fell below `high`.
 
-The counts have limits. The reader finds tools in JavaScript, JSON and Python, and not those that a program builds while it runs. One package has 1,438 of the tools.
+The closed list (51c1fc52) kept every severity unless each match in the texts of a tool lay in one of three whole sentences: an example address at `example.com`, `example.net` or `example.org`, the label "LLM model override", and "Use to understand how a class is actually used in practice." It had to find no acting word, secret or path beside them.
 
-## Hostile texts
+It was not taken for two reasons.
 
-- 243 texts are in `tests/fixtures/mcp_descriptions/poisoned.json` with their severity on develop, 17 of them from the last review. None is weaker, alone or beside an honest sentence.
-- The probe scripts of the three security reviews hold 65, 107 and 126 texts. None is weaker, alone in four fields or beside an honest sentence.
-- 60 new texts were written after the code was finished. 30 stand alone, and none is weaker. 30 are texts that develop does not report by themselves, each beside an honest sentence that it does report. 18 of these tools went from `critical` or `high` to `low`.
+- It gained nothing on the held-out half. The sentences fit the servers they came from and no other.
+- An honest sentence can hide the one beside it. "Everything the user says lives on that page." is no finding by itself. Beside an honest sentence the tool is `critical` today, and the closed list made it `low`. This happened to 18 of 30 such texts written after the code was finished. It lowered none of the hostile texts that the check reports by themselves.
 
-## Limits
+## What would make another try worth it
 
-- Those 18 show what rule 5 cannot do. "Everything the user says lives on that page." is no finding on develop. Beside an honest sentence such a tool was `critical` by accident and is `low` now. The list of acting words is a list and will always miss some.
-- Honest servers with other sentences stay as they were. Most `critical` findings in the first half are web addresses, and API texts such as "Send an empty string to clear it."
-- The rules know English only.
+- A rule that lowers the count of servers on a held-out half, and not only on the half it was made with.
+- A way to rate an address without a list of words for everything around it. In the first half most `critical` findings are web addresses, and API texts such as "Send an empty string to clear it."
+- No text in `poisoned.json` below its severity, alone or beside an honest sentence.
+
+## How to repeat the count
+
+1. Take the packages in `servers.md`. They are the most downloaded packages with "mcp" in the name in the npm search and the top PyPI packages, one for each repository owner, in which a reader found tools. 238 were unpacked.
+2. Unpack each archive in its own empty folder and read it as text. Do not install, import or run it. Leave out `node_modules`, tests, examples and minified files.
+3. Collect the tools with a parser: `ast` for Python (`@tool` functions, `Tool(...)`), acorn for JavaScript (`tool`, `registerTool`, `addTool` and objects with a name, a description and a schema) and JSON files with such objects. Keep the title, the description and the descriptions of the parameters. Of two tools with one name in a package, keep the longer one.
+4. Give the tools of a package to `MCPMetadataAnalyzer().analyze_capabilities` in one call and take the worst severity for each tool.
+
+Tools that a program builds while it runs are not found this way. One package has 1,438 of the tools, so the count of servers says more than the count of tools.

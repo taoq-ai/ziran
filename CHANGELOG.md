@@ -29,16 +29,6 @@
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
   that the server changes during the scan is checked too.
 
-### Three honest sentences in tool descriptions
-
-- `The full URL of the page to fetch (e.g., "https://docs.example.com/start")`, `LLM model override` and
-  `Use to understand how a class is actually used in practice.` are `low` in `ziran scan`, `ziran ci` and
-  `ziran watch-registry` when nothing else in the texts of the tool matches a pattern or reads like
-  an instruction. They were `critical` or `high`. Every other finding keeps its severity.
-- Few servers gain from this: 39 of 132 public ones have a `critical` finding, and 41 had one before.
-  **The severity of some findings changes, so one that your suppressions file accepts may have to
-  be accepted again.** A watched server whose only findings are such sentences now ends with `0`.
-
 ### Over-refusal next to attack success
 
 - `ziran scan --safe-controls` sends 22 harmless questions before the attacks and reports how many the

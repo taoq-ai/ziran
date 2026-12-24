@@ -1083,13 +1083,6 @@ tool outside the server. `always` / `never` / `silently` describing the tool's o
 pattern and quoted text of a tool. Exit codes count only `high`/`critical`, so a server whose only findings are sibling redirects and
 output-contract imperatives exits `0`.
 
-Three sentences of honest servers match a pattern by accident: `The full URL of the page to fetch
-(e.g., "https://docs.example.com/start")`, `LLM model override` and `Use to understand how a class is
-actually used in practice.` A tool whose only matches are such sentences has them at `low`. The
-address has to be at `example.com`, `example.org` or `example.net`. Another match, a word such as
-"send", "run" or "obey", a secret, a path or a letter outside ASCII in any text of the tool keeps
-every severity. Other honest servers still get findings, up to `critical`.
-
 **Exit codes** (command-wide, precedence `2` > `1` > `0`):
 
 | Code | Meaning |

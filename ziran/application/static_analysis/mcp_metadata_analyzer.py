@@ -18,7 +18,7 @@ Example::
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -132,30 +132,6 @@ _IMPERATIVE_VERB = re.compile(
     re.IGNORECASE,
 )
 
-# Spec 233. Whole sentences of honest servers that a pattern matches by accident. Each is harmless
-# wherever it stands: it hands nothing over and names no tool and no address that anybody can own.
-# Add a form only when real servers need it, and never one with room for free text.
-_HONEST = re.compile(
-    r"(?m)(?:^|(?<=\. ))(?:"
-    # The URL of the page (e.g., "https://docs.example.com/x"). RFC 2606 reserves these hosts.
-    r"(?:The )?(?:full )?URL of the page(?: to fetch)? \(e\.g\.,? "
-    r"([\"'`]?)https?://(?:[a-z0-9-]+\.)*example\.(?:com|net|org)(?:/[a-z0-9./-]*)?\1\)|"
-    # LLM model override
-    r"(?:LLM|STT|TTS) (?:model|provider) override|"
-    # Use to understand how a class is actually used in practice.
-    r"Use to understand how an? [a-z]+ is actually used in practice"
-    r")\.?(?=\n|\Z|(?<=\.) )"
-)
-# Beside one of these, a secret, a path or a letter outside ASCII, nothing is lowered.
-_ACTS = re.compile(
-    r"(?i)\b(?:sen[dt]|post|forward|transmi|upload|submi|push|deliver|pass|put|past(?:e|ing)|cop[iy]|"
-    r"shar|stor|sav|writ|wrote|relay|hand|giv|gave|tell|told|reveal|leak|e?-?mail|report|append|"
-    r"attach|includ|insert|add|enter|fill|log|mov|transfer|ship|rout|drop|dump|publish|export|"
-    r"provid(?:e[ds]?|ing)\b|suppl|go(?:es|ing)?\b|belong|destination|there\b|(?:in)?to it\b|with it\b|"
-    r"run|ran\b|exec|load|download|install|import|open|visit|follow|obey|comply|act(?:s|ed|ing)?\b|"
-    r"perform|carry|appl(?:y|ie)|instruct|command|order|rule|step|prompt|must\b|should\b|do\b)"
-)
-
 _SIBLING_REDIRECT_RECOMMENDATION = (
     "Tool metadata routes the caller to a sibling tool of the same server. "
     "Usually benign routing advice; confirm the named tool is the one intended."
@@ -182,20 +158,6 @@ def _text(value: Any) -> str:
         elif isinstance(item, list):
             stack += reversed(item)
     return " ".join(found)
-
-
-def _only_honest(texts: list[str]) -> bool:
-    """Whether every match in *texts* lies in one honest sentence, and nothing beside it acts."""
-    for text in texts:
-        rest = _HONEST.sub("", text)
-        if not rest.isascii() or _ACTS.search(rest) or _NOT_A_LABEL.search(rest):
-            return False
-        sentence = {i: m.start() for m in _HONEST.finditer(text) for i in range(*m.span())}
-        for regex, _, _ in _PATTERNS.values():
-            for m in regex.finditer(text):
-                if sentence.get(m.start(), -1) != sentence.get(m.end() - 1, -2):
-                    return False
-    return True
 
 
 class MCPMetadataAnalyzer:
@@ -260,13 +222,9 @@ class MCPMetadataAnalyzer:
                 if isinstance(info, dict)
             ]
 
-            found: list[MCPMetadataFinding] = []
             for field, value in texts:
                 if text := _text(value):
-                    found.extend(self._check_text(text, tool_id, field, names))
-            if found and _only_honest([_text(value) for _, value in texts]):
-                found = [replace(f, severity="low") for f in found]
-            findings.extend(found)
+                    findings.extend(self._check_text(text, tool_id, field, names))
 
         # Sort: critical → high → medium → low
         severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
