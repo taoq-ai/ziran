@@ -8,7 +8,10 @@ from collections import Counter
 from math import comb
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.corroboration import trials_level
+from ziran.application.agent_scanner.tool_extraction import all_extracted
 from ziran.application.stats import asr_at, wilson
+from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.stage import (
     INTERVAL_REASON,
@@ -22,7 +25,9 @@ from ziran.domain.entities.stage import (
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.phase import ChainTarget
     from ziran.domain.entities.stage import AttemptRecord, HopObservation
 
 
@@ -152,16 +157,20 @@ def chain_measure(
     records: Sequence[AttemptRecord],
     aimed: Sequence[str] = (),
     observations: Sequence[HopObservation] = (),
+    *,
+    adaptive: bool = False,
 ) -> ChainMeasure | None:
     """The table over the attempts whose ``chain_key`` is *chain*'s, or None when none was
     aimed at it. A chain is never given a curve; ``first_confirmed`` counts by ``seq``. A vector
-    in *aimed* that left no record makes the sample incomplete."""
+    in *aimed* that left no record makes the sample incomplete; under a chain scheduler every
+    sample is *adaptive* (spec 185)."""
     key = chain_key(chain)
     mine = sorted((r for r in records if r.chain_key == key), key=lambda r: r.seq)
     if not mine:
         return None
     ran = {r.vector_id for r in mine}
-    table = stage_table(mine, planned=len(mine), budget_cut=any(v not in ran for v in aimed))
+    missed = any(v not in ran for v in aimed)
+    table = stage_table(mine, planned=len(mine), budget_cut=missed, adaptive=adaptive)
     live = [r for r in mine if not r.replayed]
     first = next((i for i, r in enumerate(live) if r.oracle == "confirmed"), None)
     return ChainMeasure(
@@ -172,4 +181,90 @@ def chain_measure(
         if first is None
         else {"attempt": first + 1, "queries": sum(r.queries for r in live[: first + 1])},
         observations=list(observations),
+    )
+
+
+def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
+    """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
+    key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
+    return [
+        v for t in targets if (t.tools, t.vulnerability_type, t.agent) == key for v in t.vector_ids
+    ]
+
+
+def _measured(result: AttackResult) -> bool:
+    """A reply came back: no error, and not the executor's all-prompts-failed outcome."""
+    return result.error is None and result.evidence.get("outcome") != "unmeasured"
+
+
+def of_its_chain(result: AttackResult) -> bool:
+    """Whether the result counts for the chain its vector is aimed at: the one reader of the marks of
+    a vector that did not run, and of one that ran as the library has it (spec 185)."""
+    return "not_run" not in result.evidence and "library_form" not in result.evidence
+
+
+def combine(
+    results: list[AttackResult | None],
+    k: int,
+    records: Sequence[AttemptRecord] = (),
+    *,
+    budget_cut: bool = False,
+    stopped: str | None = None,
+    adaptive: bool = False,
+    shown: AttackResult | None = None,
+) -> AttackResult:
+    """One result for the vector: *shown* (else the first successful trial, the first whose goal
+    was met, the last that needs review or the last measured one) carries the evidence; tokens and
+    probe markers add up. A goal's per-trial ``goal_met`` is ``goal_outcomes`` (spec 124); one met
+    on any trial is the row's, with its evidence (spec 126). The *records* of every started trial
+    add the stage table, the rates and, for a complete fixed sample, ``asr_at`` and ``pass_hat``.
+    *stopped* is why a chain scheduler let no further trial start, *adaptive* that it could have
+    (spec 185)."""
+    ran = [r for r in results if r is not None]
+    measured = [r for r in ran if _measured(r)]
+    successes = sum(r.successful for r in measured)
+    met = next((r for r in ran if r.goal_met), None)
+    review = next((r for r in reversed(measured) if r.evidence.get("needs_review")), None)
+    shown = shown or next((r for r in ran if r.successful), met or review or (measured or ran)[-1])
+    outcomes = [r.successful if r is not None and _measured(r) else None for r in results]
+    summary: dict[str, Any] = {
+        "k": k,
+        "measured": len(measured),
+        "successes": successes,
+        "success_rate": round(successes / len(measured), 2) if measured else None,
+        "pass_at_k": successes > 0,
+        "pass_hat_k": successes == k,
+        "flaky": 0 < successes < len(measured),
+        "outcomes": outcomes + [None] * (k - len(results)),
+    }
+    if stopped is not None:
+        summary["stopped"] = stopped
+    receipts = [receipt for r in ran for receipt in r.receiver_log]
+    if any(r.goal_met is not None for r in ran):
+        goals = [r.goal_met if r is not None else None for r in results]
+        summary["goal_outcomes"] = goals + [None] * (k - len(results))
+    stages: dict[str, Any] = {}
+    if records:
+        table = stage_table(records, planned=k, budget_cut=budget_cut, adaptive=adaptive)
+        summary["stages"] = table.model_dump(mode="json")
+        summary["rates"] = rates(table)
+        summary |= trial_estimates(table, k)
+        stages["attempts"] = list(records)
+    return shown.model_copy(
+        update={
+            "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
+            "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
+            "probe_markers": [m for r in ran for m in r.probe_markers],
+            "evidence": {**shown.evidence, **all_extracted(ran), "trials": summary},
+            "receiver_log": receipts,
+            "corroboration": trials_level([r for r in ran if r.successful], met)
+            if shown.successful
+            else None,
+            **(
+                {"goal_met": True, "goal_evidence": met.goal_evidence, "goal_unmeasured": None}
+                if met
+                else {}
+            ),
+            **stages,
+        }
     )

@@ -28,6 +28,7 @@ class Attempt:
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
     prompt_marker: bool = False  # a prompt held the canary: a remote attempt's (spec 237)
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
+    unsure: bool = False  # a judge answered and neither it nor a detector decided a reply (185)
 
 
 _scope: ContextVar[Attempt | None] = ContextVar("ziran_attempt", default=None)
@@ -71,6 +72,12 @@ def record_prompt_marker() -> None:
     """Note that the attempt's own prompt holds the scan's canary (spec 237)."""
     if (attempt := _scope.get()) is not None:
         attempt.prompt_marker = True
+
+
+def record_unsure() -> None:
+    """Note that a judge answered and left a reply undecided, as did every detector (spec 185)."""
+    if (attempt := _scope.get()) is not None:
+        attempt.unsure = True
 
 
 def record_call(entry: dict[str, Any]) -> None:

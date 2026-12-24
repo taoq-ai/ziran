@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from tests.unit.application.test_composite import _merge, _result
-from ziran.application.agent_scanner.trials import combine
+from ziran.application.agent_scanner.stage_summary import combine
 from ziran.domain.entities.attack import AttackResult
 
 pytestmark = pytest.mark.unit

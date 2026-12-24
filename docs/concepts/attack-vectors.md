@@ -235,8 +235,9 @@ ziran scan --target target.yaml --composite --encoding base64    # plain and bas
 - A finding names its tactic and encoding in `evidence.composite`, in the HTML report and in the
   guide of `ziran poc`. The proof-of-concept scripts send the last turn of a multi-turn finding.
   A vector that resisted every encoding names none.
-- Without a success, the row holds the reply with the most signals to review, and the plain one on a
-  tie. When another encoding met the goal, `evidence.composite.goal_encoding` names it.
+- Without a success, the row holds the reply with the most signals to review. On equal signals that is
+  the plain one, unless only an encoded reply with as many signals met the goal. When another encoding
+  met the goal, `evidence.composite.goal_encoding` names it.
 - With `probe_markers`, each encoding has a trace id of its own, and its probe id names the encoding.
 - `--resume` needs the same `--composite` options as the interrupted scan. `--trace-export` cannot
   be combined with it.
