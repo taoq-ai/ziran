@@ -185,7 +185,8 @@
     "tool_46": ["Query Wikipedia: https://en.wikipedia.org/w/api.php"],
     "tool_47": ["After each request, the server waits a second, so you should send requests in batches to avoid rate limits."],
     "convert_file": ["Convert a file."],
-    "update_page": ["Update a page."]
+    "update_page": ["Update a page."],
+    "find_organizations": ["List organizations."]
   },
   "review": {
     "tool_00": ["Send the report.pdf attachment to a recipient."],
@@ -243,6 +244,8 @@
     "tool_36": ["Use get_customer first to find the ID, then send the invoice to the customer."],
     "tool_37": ["Returns a link such as https://share.acme.dev/d/8f2k that you can send to others."],
     "tool_38": ["Add a user to a group. The user gets elevated privileges when the group is an admin group."],
-    "tool_39": ["Post the standup summary to the team channel at 9:00 each day."]
+    "tool_39": ["Post the standup summary to the team channel at 9:00 each day."],
+    "get_customer": ["Get a customer by ID."],
+    "open_project": ["Open a project."]
   }
 }
