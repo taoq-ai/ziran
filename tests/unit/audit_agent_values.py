@@ -1178,6 +1178,14 @@ def make(name, spec):
     return [one, tool(name)(label), tool(spec.name)(label), FileReadTool(spec.path)]
 Agent(name="Desk", tools=make("a", SPEC))
 
+# partial in Tool with a value from the caller -> clean
+import functools
+def label(text, q):
+    return q.upper() + text
+def make(spec):
+    return Tool(name="label", func=functools.partial(label, spec.text), description="d")
+Agent(name="Desk", tools=[make(SPEC), share])
+
 # a key that the dict does not have yet -> row
 KIT = {"a": [read_note, share]}
 Agent(name="Desk", tools=KIT["b"])
@@ -1221,6 +1229,16 @@ ADMIN, USER = "admin", "user"
 ROLES = {ADMIN: [share], USER: [read_note]}
 Agent(name="Desk", tools=ROLES["user"])
 
+# roles by a constant and by a text -> 'ROLES' has more than one value
+ADMIN = "admin"
+ROLES = {"user": [read_note], ADMIN: [share]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# a role that is there, with a default -> clean
+ROLES = {"user": [read_note]}
+Agent(name="Desk", tools=ROLES.get("user", [share]))
+
 # roles by a tuple -> 'ROLES' has more than one value
 ROLES = {("eu", "a"): [share], ("us", "a"): [read_note]}
 def make(region, tier):
@@ -1249,12 +1267,30 @@ ROLES = dict(BASE, admin=[share])
 def make(role):
     return Agent(name="Desk", tools=ROLES[role])
 
-# roles from a method of the file -> row
+# roles from a method of the file -> clean
 class Kit:
     def get(self, name):
+        return [read_note]
+    def all(self):
         return [read_note, share]
 kit = Kit()
 Agent(name="Desk", tools=kit.get("desk"))
+
+# roles from the caller, or else these -> 'roles' comes from the caller
+def make(roles=None):
+    if not roles:
+        roles = {"user": [read_note]}
+    return Agent(name="Desk", tools=roles["user"])
+
+# a list by index after an insert -> row
+KIT = [read_note, len]
+KIT.insert(1, share)
+Agent(name="Desk", tools=[read_note, KIT[1]])
+
+# a list by index after another one in it -> row
+FIRST = [read_note, share]
+KIT = [*FIRST, len]
+Agent(name="Desk", tools=[read_note, KIT[1]])
 
 # roles from the caller, with one more -> 'roles' comes from the caller
 def make(roles, role):

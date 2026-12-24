@@ -427,7 +427,7 @@ class SourceFile(Names):
         if isinstance(holder, ast.Name | ast.Attribute):
             bound = self._whole(holder)
         held = [b.node for b in bound if b.kind == "value"]
-        if len(held) != 1 or any(b.loop or b.kind not in ("value", "added") for b in bound):
+        if len(held) != 1 or any(b.loop for b in bound):
             return {}
         if isinstance(held[0], ast.Name | ast.Attribute) and len(bound) == 1:
             return self._items(held[0])

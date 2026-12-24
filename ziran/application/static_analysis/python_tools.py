@@ -430,7 +430,7 @@ class _Reading:
         """What *call* is known to run of the things that it is given."""
         maker = call.func.func if isinstance(call.func, ast.Call) else call.func
         path = self._file.path(maker).removesuffix(".from_function")
-        if SDK.fullmatch(path.partition(".")[0]) and _MAKES_TOOL.fullmatch(path.rpartition(".")[2]):
+        if _MAKES_TOOL.fullmatch(path.rpartition(".")[2]):
             # the name comes first in Tool("x", f, "...") and tool("x", chain)
             second = _last(maker) in ("Tool", "tool") and len(call.args) > 1
             code = call.args[second : second + 1]
