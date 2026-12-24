@@ -81,6 +81,16 @@ done with T012; the split holds for each later part):
   success chances and a stop at an arbitrary n, in which the share of runs that reach "zero
   successes and mean chance above the bound" is at most 0.05 plus three standard errors; one
   stream for the chances and another for the outcomes.
+- [x] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
+  cap in `chain_planner.py` and `chain_attempts.py`, and the chain's lock with its reservations in
+  `chain_admission.py`. Add `ChainRank.eligible`, the `stop_below` and `chain_queries` arguments of
+  `replan`, and the comparison of both with the checkpoint on a resume, with its test in
+  `test_scanner_incremental_checkpoint.py`.
+
+## Out of this PR: parts 2b, 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
+
+### Rest of phase 3: wiring (2b) and reports (2c)
+
 - [ ] T011 (part 2b) [US2] Extend `tests/unit/test_phase_executor_pair.py` and
   `tests/unit/application/test_trials.py` first: a declined vector is `skipped` with the reason;
   one expensive vector per chain at a time; confirmation on trial one of three stops the other
@@ -89,11 +99,6 @@ done with T012; the split holds for each later part):
   and are counted as library coverage; under `--stop-below` each bound-eligible attempt is
   reset first, runs alone on the adapter and skips the cache; the gate's exit code is equal
   with and without the new fields.
-- [x] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
-  cap in `chain_planner.py` and `chain_attempts.py`, and the chain's lock with its reservations in
-  `chain_admission.py`. Add `ChainRank.eligible`, the `stop_below` and `chain_queries` arguments of
-  `replan`, and the comparison of both with the checkpoint on a resume, with its test in
-  `test_scanner_incremental_checkpoint.py`.
 - [ ] T013 (part 2b) [US2] Wire `Admission` into `phase_executor.py` and `trials.py`. Until then a
   stop only ranks a chain last. The records of finished trials have to be readable before the next
   trial of the same vector is asked for, and `budget` also has to hold when the campaign's budget is
@@ -111,7 +116,7 @@ done with T012; the split holds for each later part):
   omitted from the dump when unset, and the `policy` and `stop_below` arguments of `attempts` that
   fill them. Two chains of different owners are told apart by `ChainTarget.chain_key` there too.
 
-## Phase 4: rungs (US3)
+### Phase 4: rungs (US3)
 
 - [ ] T016 (part 3) [US3] Extend `tests/unit/application/test_chain_targeting.py`: attacker-tactic
   library vectors of a chain's family are bound through `_render`, and `plan` attaches a canary
@@ -134,7 +139,7 @@ done with T012; the split holds for each later part):
   `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`, and the
   most queries of a PAIR, TAP and live Crescendo vector to `max_queries`.
 
-## Phase 5: CLI, benchmark, docs and gates
+### Phase 5: CLI, benchmark, docs and gates
 
 - [ ] T020 (part 3) CLI tests: the four flags, the rejected combinations before the adapter loads,
   the plan preview numbers and its assumption lines (12 attempts gives 0.221; 0.05 needs 59), the
