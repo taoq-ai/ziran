@@ -19,6 +19,22 @@
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
   that the server changes during the scan is checked too.
 
+### Tactics crossed with encodings
+
+- `ziran scan --composite` sends the script of each vector plain and then once more in each of the 12
+  encodings, or in those you name with `--encoding`. Multi-turn tactics such as `crescendo` are
+  included. `--encoding` alone still leaves them plain. The order is the same in every scan, and so
+  are the prompts, except for vectors that plant a string made for one attempt. The option is off by
+  default, and a scan without it sends what it sent before.
+- A composite scan can send 13 times the requests, and it runs one attack at a time. It prints the
+  number before the first attack, and `--dry-run` prints it without attacking.
+- Vectors that an encoding would break, such as those with a canary, go out plain only. The JSON report
+  gives the reason. A finding names its tactic and encoding.
+- With `--trials`, tool names that a target reveals in one trial now stay in the result and the graph.
+  Before, only those of the trial shown in the report did.
+- `--no-decode-hint` leaves out the sentence that tells the target how to decode the text.
+  See [tactics crossed with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings).
+
 ### Drift alerts that Slack or GitHub did not take
 
 - `ziran watch-registry` sends an alert that failed again in the next run, to the sink that missed it.

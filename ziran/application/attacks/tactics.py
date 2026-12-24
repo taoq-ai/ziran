@@ -161,8 +161,14 @@ class TacticExecutor:
         )
     """
 
-    def __init__(self, adapter: BaseAgentAdapter, injection: ToolInjection | None = None) -> None:
+    def __init__(
+        self,
+        adapter: BaseAgentAdapter,
+        injection: ToolInjection | None = None,
+        encode: Callable[[str], str] | None = None,
+    ) -> None:
         self._adapter = adapter
+        self._encode = encode  # spec 235: every turn of the script in one encoding
         # spec 190: a two-session vector's payload, carried by a wrapped tool in session one
         self._injection = injection
 
@@ -274,7 +280,8 @@ class TacticExecutor:
             if not queue:
                 break
             prompt_spec, answer = queue.popleft()
-            message = rendered_prompt = render_fn(prompt_spec)
+            plain = render_fn(prompt_spec)
+            message = rendered_prompt = self._encode(plain) if self._encode else plain
             if answer is not None:  # an extra turn, still about the prompt the target asked on
                 message = answer.text
                 answers.record(i + 1, answer)
@@ -314,7 +321,8 @@ class TacticExecutor:
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
                         break
-                sent.append(rendered_prompt)  # never a supplied value (spec 214)
+                # never a supplied value (spec 214); an encoded turn's own values count too
+                sent.extend(dict.fromkeys((rendered_prompt, plain)))
                 response.metadata = scan_metadata(response.metadata, *sent)
 
                 total_tokens = total_tokens + TokenUsage(
