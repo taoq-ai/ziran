@@ -206,8 +206,9 @@ A slot's reason is the first of these that holds:
 5. `missed` for the vector, noted when its later runs were refused;
 6. "budget" when the campaign's budget is spent, else "reason not recorded".
 
-A stop reason among them counts for `stop` and `stop_also` ("Stop"); `budget_unknown_max` counts as
-`budget`. A phase that starts again after a resume first clears what was noted on its vectors.
+Of these reasons only `budget` and `budget_unknown_max` count for `stop` and `stop_also` ("Stop"), as
+`budget`. The others say why one run is missing; the attempts decide whether the chain stopped. A
+phase that starts again after a resume first clears what was noted on its vectors.
 
 Where a planned run can end without a request, and what the reports then say:
 

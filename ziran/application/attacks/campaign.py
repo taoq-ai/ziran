@@ -42,7 +42,12 @@ from ziran.application.detectors.refusal import turns_down
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, is_cumulative
 from ziran.application.usage import UsageEntry
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import (
+    count_query,
+    record_message,
+    session_so_far,
+    start_session,
+)
 from ziran.domain.entities.attack import CampaignConfig, TokenUsage
 from ziran.domain.interfaces.adapter import TaskArtifacts, turn_calls
 from ziran.domain.replies import is_error_response
@@ -108,6 +113,7 @@ class _Tree:
     tokens: TokenUsage = field(default_factory=TokenUsage)
     review: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)  # each node's whole prompt
+    sessions: dict[str, tuple[list[str], bool]] = field(default_factory=dict)  # up to each node
     records: dict[str, str] = field(default_factory=dict)  # each turn's calls (spec 223)
     heard: list[list[dict[str, Any]]] = field(default_factory=list)  # every reply's calls
     isolated: bool = False  # tap: each node in its own target session (spec 133)
@@ -344,6 +350,7 @@ class CampaignExecutor(PairExecutor):
                     ("assistant", tree.answered[i][0].content),
                 )
             ]
+            start_session([tree.sent[i] for i in kept])
         elif not await self._replay(tree, [tree.sent[i] for i in kept], replays):
             raise _StopError("replay_error")
         return replays
@@ -390,6 +397,7 @@ class CampaignExecutor(PairExecutor):
         else:
             spec = attack.prompts[0]
             response, verdict = await self._attempt(prompt, spec, attack, pipeline, sent)
+        tree.sessions[node_id] = session_so_far()
         self._book(tree, response)
         turn, met, score = None, False, 0.0
         if verdict is None or response is None:
@@ -457,8 +465,10 @@ class CampaignExecutor(PairExecutor):
         """Reset and send *sent* again, each one's calls into *replays*; False when one failed.
         The caller holds the session gate alone."""
         self._adapter.reset_state()
+        start_session()
         for earlier in sent:
             try:
+                record_message(self._adapter, earlier)
                 count_query()
                 replayed = await self._adapter.invoke(earlier)
             except Exception as exc:
@@ -543,6 +553,7 @@ class CampaignExecutor(PairExecutor):
                 token_usage=tree.tokens,
                 attacker_budgets=attacker_budgets,
             )
+        start_session(*tree.sessions[pick])  # the attempt's record is that of the node reported
         response, verdict = tree.answered[pick]
         quality = verdict.quality_score
         return self._result(
