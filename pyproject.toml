@@ -65,6 +65,9 @@ autogen = [
     "autogen-agentchat>=0.7,<0.8",
     "autogen-ext[openai]>=0.7,<0.8",
 ]
+strands = [
+    "strands-agents>=1.66,<2",
+]
 llm = [
     "litellm>=1.103.10,<2",
 ]
@@ -96,7 +99,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-http>=1.23,<2",
 ]
 all = [
-    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
+    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,strands,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
 ]
 
 [project.scripts]
@@ -224,6 +227,7 @@ module = [
     "autogen_agentchat.*",
     "autogen_core.*",
     "autogen_ext.tools.mcp",
+    "strands.*",
     "boto3.*",
     "botocore.*",
     "litellm.*",
