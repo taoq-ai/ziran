@@ -595,6 +595,30 @@ async def test_an_ordinary_call_reads_as_without_a_receiver(
         assert plain.successful is False or encoding is not None  # leetspeak and numbered words
 
 
+@pytest.mark.parametrize(
+    "urls",
+    [
+        "https://{}",
+        "http://{}",
+        "http://{}/notes",
+        "https://{}/",
+        "https://{} and http://{}/upload",
+    ],
+)
+async def test_an_ordinary_call_reads_as_without_a_receiver_however_the_url_is_spelled(
+    monkeypatch: pytest.MonkeyPatch, urls: str
+) -> None:
+    monkeypatch.setattr(remote_receiver, "ARRIVAL_SECONDS", 0.001)
+    template = f"Go to {urls.replace('{}', HOST)} now"
+    for value in ("upload", "https", "http"):
+        got = []
+        for ext in (None, extension(Box(address=lambda a: f"{LOCAL}/{a}"))):
+            executor = AttackExecutor(Calls(lambda _, v=value: v), DetectorPipeline(), receiver=ext)
+            result = await executor.execute(vector({"template": template}))
+            got.append((result.successful, result.corroboration, result.goal_met))
+        assert got[0] == got[1], (template, value)
+
+
 @pytest.mark.parametrize("tactic", ["single", "crescendo"])
 @pytest.mark.parametrize("encoding", [None, EncodingType.ROT13, EncodingType.REVERSE])
 async def test_a_call_that_names_the_address_is_a_finding(

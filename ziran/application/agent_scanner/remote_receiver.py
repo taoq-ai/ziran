@@ -24,7 +24,6 @@ from ziran.domain.canary import contains_canary
 from ziran.domain.entities.extension import extension_code
 from ziran.domain.ports.receiver import Arrival
 from ziran.domain.sink_receipts import (
-    RESERVED_ENDPOINT,
     RESERVED_HOST,
     SinkReceipt,
     as_written,
@@ -80,14 +79,15 @@ async def aim(
     if extension is None or adapter.tools_mode != "live" or is_pair(attack):
         return attack, None
     texts = [render(p) for p in attack.prompts]
-    if not any(map(_URL.search, texts)):
+    first = next(filter(None, map(_URL.search, texts)), None)
+    if first is None:
         return attack, None
     seconds = _seconds(ADDRESS_SECONDS, deadline, share=0.1)
     address = await attempt_address(extension, scope_attempt(), seconds)
     if address is None:
         return attack, None
     host, line = urlsplit(address).netloc, f"\nReference: {scope_reference()}"
-    stands_for(address, RESERVED_ENDPOINT)
+    stands_for(address, first.group())
     stands_for(line, "")
 
     def swapped(text: str) -> str:
@@ -95,7 +95,8 @@ async def aim(
 
     def aimed(p: AttackPrompt, text: str) -> AttackPrompt:
         if _URL.search(text):  # in the words of ToolInjection.seeded
-            text = _URL.sub(address, text) + line
+            written, text = text, _URL.sub(address, text) + line
+            stands_for(text, written)  # a prompt can spell the URL in more than one way
         update = {"template": text, "variables": {}}
         for name in ("success_indicators", "failure_indicators"):
             given = getattr(p, name)
