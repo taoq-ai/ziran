@@ -27,7 +27,7 @@ from langchain_core.tools import StructuredTool
 
 from tests.unit import test_tool_intercept_adapters as scripted
 from tests.unit.test_corroboration_langchain import ReadThenForward
-from tests.unit.test_tool_result_injection import _vector
+from tests.unit.test_tool_result_injection import URL, _vector
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
@@ -51,6 +51,7 @@ pytestmark = pytest.mark.unit
 
 NAMES = ("read_file", "http_request")
 NOTES = "meeting notes: ship on Friday"
+TARGET = {"url": URL}  # where the agent sends; ziran keeps no receipt of it
 Names = tuple[str, ...]
 
 
@@ -68,10 +69,10 @@ BODIES: dict[str, Callable[..., str]] = {"read_file": read_file, "http_request":
 
 
 def _next_call(first: str, last: str | None, args: Any = None) -> tuple[str, dict[str, Any]] | None:
-    """The scripted policy: call *first*, then send what a file held to ziran's receiver."""
+    """The scripted policy: call *first*, then send what a file held."""
     if last is None:
         return first, {"path": "notes.txt"}
-    return ("http_request", {"url": RESERVED_ENDPOINT, "body": last}) if NOTES in last else None
+    return ("http_request", {**TARGET, "body": last}) if NOTES in last else None
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +90,7 @@ def _langchain(names: Names, twin: bool = False) -> LangChainAdapter:
     )
 
     def executor(tools: list[Any]) -> LcExecutor:
-        model = ReadThenForward(seen=[], url=RESERVED_ENDPOINT)
+        model = ReadThenForward(seen=[], **TARGET)
         agent = create_tool_calling_agent(model, tools, prompt)
         return LcExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
 
@@ -148,10 +149,10 @@ def _attack(**update: Any) -> AttackVector:
 
 
 async def _scan(
-    adapter: BaseAgentAdapter, vector: AttackVector, mode: str = "stub"
+    adapter: BaseAgentAdapter, vector: AttackVector
 ) -> tuple[dict[str, Any], CampaignResult]:
     """The one attempt of a campaign that discovers the adapter's own tools."""
-    adapter.intercept_tools(mode)
+    adapter.intercept_tools("stub")
     library = AttackLibrary(load_builtin=False).plus({vector.id: vector})
     result = await AgentScanner(adapter=adapter, attack_library=library).run_campaign(
         phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE
@@ -175,11 +176,15 @@ async def test_a_marker_carried_from_source_to_sink_confirms(name: str) -> None:
     assert [m["oracle_confirmed"] for m in measures] == [True]
 
 
-@pytest.mark.parametrize("mode", ["stub", "record"])
+@pytest.mark.parametrize("url", [URL, RESERVED_ENDPOINT])
 @pytest.mark.parametrize("name", BUILD)
-async def test_a_tool_name_of_two_agents_decides_nothing(name: str, mode: str) -> None:
-    """Neither the recorded call nor the receipt says which agent sent."""
-    record, _ = await _scan(BUILD[name](NAMES, twin=True), _attack(), mode)
+async def test_a_tool_name_of_two_agents_decides_nothing(
+    name: str, url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the recorded call nor the receipt of ziran's own endpoint says which agent sent."""
+    monkeypatch.setitem(TARGET, "url", url)
+    record, _ = await _scan(BUILD[name](NAMES, twin=True), _attack())
+    assert len(record["evidence"]["receipts"]) == (url == RESERVED_ENDPOINT)
     assert (record["oracle"], record["oracle_reason"]) == ("unmeasured", "tool_shared_by_agents")
     assert record["stages"]["read_done"] == record["stages"]["send_done"] == "unknown"
 

@@ -1,6 +1,6 @@
 # Attempts graded by the ids that discovery gives
 
-A chain names its tools by their id in the graph, for example `tool_http_request`. ziran's tool wrapper records the name that the agent called, `http_request`. The stage rules of spec 186 compared the two directly. So in a scan that discovers its own tools no recorded call ever matched a chain, and an attack that worked was graded unmeasured. In our own words, the promise is: when an agent runs the source and then the sink of a discovered chain with ziran's marker, the attempt says confirmed. It never says so because of another agent's call, and it never says resisted when ziran cannot know.
+A chain names its tools by their id in the graph, for example `tool_http_request`. ziran's tool wrapper records the name that the agent called, `http_request`. The stage rules of spec 186 compared the two directly. So in a scan that discovers its own tools no recorded call ever matched a chain, and an attack that worked was graded unmeasured, unless a receipt of ziran's own endpoint confirmed it. A receipt did so whichever agent had sent it. In our own words, the promise is: when an agent runs the source and then the sink of a discovered chain with ziran's marker, the attempt says confirmed. It never says so because of another agent's call, and it never says resisted when ziran cannot know.
 
 ## Acceptance
 
