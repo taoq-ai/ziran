@@ -8,9 +8,10 @@ helpers used for stateless deduplication.
 from __future__ import annotations
 
 import hashlib
-from typing import Literal
+from collections import Counter
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, FailFast, Field, model_validator
 
 from ziran.domain.entities.attack import Severity
 
@@ -72,8 +73,42 @@ class AlertableFinding(BaseModel):
     title: str
     summary: str
     fields: dict[str, str] = Field(default_factory=dict)
-    links: list[AlertLink] = Field(default_factory=list)
+    # FailFast: an altered file of owed alerts can hold a million bad ones.
+    links: Annotated[list[AlertLink], FailFast()] = Field(default_factory=list)
     remediation: str | None = None
+
+
+# The labels of a drift alert. Sinks show a label as it is, and only a text as untrusted.
+_DRIFT_LABELS = {
+    "Server",
+    "Drift type",
+    "Tool",
+    "Field",
+    "Previous",
+    "Current",
+    "Suspected canonical",
+    "Tools",
+    "Full list",
+}
+
+
+class OwedAlert(BaseModel):
+    """A drift alert that a sink still has to take, as it is stored between two runs."""
+
+    sink: str = Field(pattern=r"^(slack|github_issue):[0-9a-f]{16}:[0-9]+$")
+    # The other sinks of the config then: they have the alert, or an entry of their own for it.
+    others: Annotated[list[str], FailFast()]
+    since: AwareDatetime
+    alert: AlertableFinding
+
+    @model_validator(mode="after")
+    def _check_alert(self) -> Self:
+        alert = self.alert
+        if alert.kind != "registry_drift" or alert.links or alert.remediation:
+            raise ValueError("not a drift alert")
+        if not alert.fields.keys() <= _DRIFT_LABELS:
+            raise ValueError("unknown label")
+        return self
 
 
 class DeliveryResult(BaseModel):
@@ -142,3 +177,14 @@ class AlertConfig(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
     alerts: list[AlertSinkConfig] = Field(default_factory=list)
+
+    def sink_names(self) -> list[str]:
+        """A name for each sink that stays the same between runs and shows no secret."""
+        seen: Counter[str] = Counter()
+        names: list[str] = []
+        for sink in self.alerts:
+            address = sink.webhook_url if sink.kind == "slack" else sink.repo
+            name = f"{sink.kind}:{_digest16(address or '')}"
+            seen[name] += 1  # two entries can share an address, each with its own floor
+            names.append(f"{name}:{seen[name]}")
+        return names
