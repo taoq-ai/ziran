@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
+    from ziran.domain.interfaces.mcp_wire import McpWire
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
 #: (spec 063). The caller sets them; an adapter never forwards a target's copy (spec 065).
@@ -225,6 +226,12 @@ class BaseAgentAdapter(ABC):
     def a2a_wire(self) -> A2AWire | None:
         """Raw A2A requests for the identity probes (spec 118); None unless the target speaks
         A2A, and the scan then skips every ``a2a_probe`` vector."""
+        return None
+
+    @property
+    def mcp_wire(self) -> McpWire | None:
+        """Direct tool calls on an MCP server (spec 224); None unless the target is one, and the
+        scan then skips every ``mcp_probe`` vector."""
         return None
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:

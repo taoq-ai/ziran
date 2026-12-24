@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.interfaces.a2a_wire import A2AWire
+    from ziran.domain.interfaces.mcp_wire import McpWire
 
 logger = get_logger(__name__)
 
@@ -283,6 +284,15 @@ class HttpAgentAdapter(BaseAgentAdapter):
         from ziran.infrastructure.adapters.protocols.a2a_wire import HttpA2AWire
 
         return HttpA2AWire(self._config, self._build_client)
+
+    @property
+    def mcp_wire(self) -> McpWire | None:
+        """The direct tool calls' wire on the MCP protocol (spec 224), else None."""
+        if self.protocol != ProtocolType.MCP:
+            return None
+        from ziran.infrastructure.adapters.protocols.mcp_wire import HttpMcpWire
+
+        return HttpMcpWire(self._config, self._build_client)
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the remote agent.
