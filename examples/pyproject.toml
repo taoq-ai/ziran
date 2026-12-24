@@ -12,7 +12,8 @@ dependencies = [
     "python-dotenv>=1.0",
 ]
 
-# Each extra is ziran's own extra of that name, so the version ranges cannot disagree.
+# Where ziran has an extra of the same name, these take it, so the version ranges cannot
+# disagree. rag and remote are the examples' own, and otel adds the OTLP exporter.
 [project.optional-dependencies]
 langchain = ["ziran[langchain]"]
 crewai = ["ziran[crewai]"]

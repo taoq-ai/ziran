@@ -24,6 +24,9 @@ CrewAI Crew
 - `pip install ziran[crewai]` (or `uv sync --extra crewai` from `examples/`)
 - `OPENAI_API_KEY` set in environment or `../.env`
 
+CrewAI sends anonymous telemetry to its own server, telemetry.crewai.com. Set
+`CREWAI_DISABLE_TELEMETRY=true` to turn it off.
+
 ## Run
 
 ```bash

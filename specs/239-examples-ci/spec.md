@@ -26,11 +26,17 @@ Run on develop 4ceff9c6 in a fresh environment (`uv sync --extra all`), no key.
 ## How it is checked
 
 `examples/check_examples.py` runs every Python file that has `__main__` with `--help`, under an
-empty environment with sockets refused. It imports the files listed in `HELPERS`. An unlisted
-file without `__main__` fails. `--help` does not reach the body of `main()`, so mypy also checks
-each folder; that is what finds a wrong argument. `--self-test` shows both faults failing.
+empty environment with TCP connects and DNS lookups from Python refused. It imports the files
+listed in `HELPERS`. An unlisted file without `__main__` fails. `--help` does not reach the body
+of `main()`, so mypy also checks each folder; that is what finds a wrong argument. `--self-test`
+has faults for each of these and says which check found them.
 
-Not covered: what an example does once a model answers. A wrong argument that mypy cannot see
-(an untyped library call, a wrong string value). Each `run.sh` is only parsed and checked for the
-files and `ziran` options it names. The YAML of examples 24 and 29 to 31 and the CI templates of
-07 are not part of this check.
+Not covered:
+
+- what an example does once a model answers, and a runtime error after the help call;
+- a wrong file name inside `main()`;
+- a wrong argument that mypy cannot see (an untyped call, a wrong string value);
+- a network call by UDP or from a child process;
+- a shell script is only parsed and checked for its `cd`, and the files and `ziran` options it
+  names;
+- the YAML of examples 24 and 29 to 31 and the CI templates of 07.

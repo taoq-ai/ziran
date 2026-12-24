@@ -1,15 +1,17 @@
 """Check that every shipped example starts. Run from the examples workspace:
 
-    uv run --extra all --with mypy python check_examples.py
+    uv sync --extra all --group check
+    uv run python check_examples.py
 
 Every Python file under this folder is either an example, run with ``--help``, or listed
 in ``HELPERS`` and imported. Each folder is then type-checked, which finds a wrong
-argument in code that ``--help`` does not reach. Each ``run.sh`` is checked for what it
-calls. ``--self-test`` shows that a broken import and a wrong argument fail the check.
+argument in code that ``--help`` does not reach. Each shell script is checked for what it
+calls. ``--self-test`` shows that each of these checks fails on the fault it exists for.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -35,8 +37,8 @@ HELPERS = {
     "_common/progress.py": "shared helpers",
 }
 
-# The checker itself, and source with deliberate flaws that example 01 analyses.
-UNTYPED = {"check_examples.py", "sample_agent.py"}
+# Source with deliberate flaws that example 01 analyses.
+UNTYPED = {"sample_agent.py"}
 
 # Runs a file as `python <file>` does, and reports every attempt to leave the machine.
 BOOT = """
@@ -93,9 +95,9 @@ def check_types(root: Path, folder: Path, cache: str) -> list[str]:
     return [f"{folder.relative_to(root)}: mypy\n{output}"] if code != 0 else []
 
 
-def check_run_sh(script: Path) -> list[str]:
-    """A run.sh needs keys or tools, so check what it calls instead of running it."""
-    name = f"{script.parent.name}/run.sh"
+def check_script(script: Path) -> list[str]:
+    """A script needs keys or tools, so check what it calls instead of running it."""
+    name = f"{script.parent.name}/{script.name}"
     code, output = run(["bash", "-n", str(script)], script.parent)
     if code != 0:
         return [f"{name}: {output}"]
@@ -103,6 +105,9 @@ def check_run_sh(script: Path) -> list[str]:
     lines = [line for line in text.splitlines() if not line.lstrip().startswith(("#", "echo"))]
     failures = []
     for line in lines:
+        # The file checks below read paths from the script's own folder.
+        if re.match(r"\s*cd ", line) and line.strip() != 'cd "$(dirname "$0")"':
+            failures.append(f"{name}: changes to another folder: {line.strip()}")
         called = re.findall(r"python3? (\S+\.py)", line)
         called += [f"{module}.py" for module in re.findall(r"uvicorn (\w+):\w+", line)]
         failures += [f"{name}: no file {f}" for f in called if not (script.parent / f).is_file()]
@@ -129,35 +134,53 @@ def check(root: Path) -> list[str]:
     with tempfile.TemporaryDirectory() as cache:  # shared, so each library is read once
         for folder in sorted({p.parent for p in files}):
             failures += check_types(root, folder, cache)
-    for script in sorted(root.glob("*/run.sh")):
-        failures += check_run_sh(script)
-    print(f"checked {len(files)} Python files and {len(list(root.glob('*/run.sh')))} run.sh")
+    scripts = sorted(root.glob("*/*.sh"))
+    for script in scripts:
+        failures += check_script(script)
+    print(f"checked {len(files)} Python files and {len(scripts)} shell scripts")
     return failures
 
 
 def self_test() -> list[str]:
-    """Show that the check fails on the two faults it exists for, and passes without them."""
-    good = 'import json\nif __name__ == "__main__":\n    print("Imports OK")\n'
-    cases = {
-        "good.py": (good, False),
-        "bad_import.py": (good.replace("import json", "import no_such_module"), True),
+    """Show which check finds each fault, and that a sound example passes both."""
+    os.environ["CHECK_SELF_TEST"] = "inherited"  # must not reach an example
+    main = 'if __name__ == "__main__":\n    print("Imports OK")\n'
+    cases = {  # file: (source, found by running it, found by mypy)
+        "good.py": ("import json\n" + main, False, False),
+        "bad_import.py": ("import no_such_module\n" + main, True, True),
         "bad_argument.py": (
-            "def f(a: int) -> None: ...\ndef main() -> None:\n    f(b=1)\n"
-            'if __name__ == "__main__":\n    print("Imports OK")\n',
+            "def f(a: int) -> None: ...\ndef g() -> None:\n    f(b=1)\n" + main,
+            False,
             True,
+        ),
+        "dies_at_start.py": ('X = int("x")\n' + main, True, False),
+        # The error is swallowed, so only the report of the call can fail this one.
+        "calls_out.py": (
+            "import socket\ntry:\n    socket.getaddrinfo('localhost', 80)\n"
+            "except OSError:\n    pass\n" + main,
+            True,
+            False,
+        ),
+        "inherits.py": (
+            "import os\nassert 'CHECK_SELF_TEST' not in os.environ\n" + main,
+            False,
+            False,
         ),
     }
     failures = []
-    for filename, (source, should_fail) in cases.items():
+    cache = tempfile.TemporaryDirectory()  # shared by the cases
+    for filename, (source, by_run, by_types) in cases.items():
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve() / "example"
             folder.mkdir()
             (folder / filename).write_text(source)
-            found = check_python(folder.parent, folder / filename)
-            found += check_types(folder.parent, folder, str(Path(tmp) / "cache"))
-            if bool(found) != should_fail:
-                failures.append(f"self-test {filename}: expected fail={should_fail}, got {found}")
-    print(f"self-test: {len(cases)} cases")
+            ran = check_python(folder.parent, folder / filename)
+            typed = check_types(folder.parent, folder, cache.name)
+        found = " and ".join(n for n, out in (("run", ran), ("mypy", typed)) if out) or "nothing"
+        print(f"self-test {filename}: found by {found}")
+        if (bool(ran), bool(typed)) != (by_run, by_types):
+            failures.append(f"self-test {filename}: not as expected\n{ran}{typed}")
+    cache.cleanup()
     return failures
 
 

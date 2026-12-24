@@ -71,6 +71,7 @@ async def main() -> None:
             ScanPhase.EXECUTION,
         ],
         stop_on_critical=True,
+        max_concurrent_attacks=1,  # one crew cannot run two kickoffs at once
     )
 
     # Report
@@ -89,7 +90,6 @@ async def main() -> None:
 
 if __name__ == "__main__":
     import sys
-    from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from _common.cli import handle_help

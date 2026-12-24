@@ -377,12 +377,13 @@ incomplete.
 
 ```python
 import asyncio
+from pathlib import Path
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
-from ziran.infrastructure.adapters.http_agent_adapter import HttpAgentAdapter
-from ziran.domain.entities.target import TargetConfig
+from ziran.domain.entities.target import load_target_config
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
-config = TargetConfig.from_yaml("target.yaml")
+config = load_target_config(Path("target.yaml"))
 adapter = HttpAgentAdapter(config)
 scanner = AgentScanner(adapter=adapter, attack_library=AttackLibrary())
 
