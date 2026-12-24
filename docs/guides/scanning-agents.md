@@ -14,7 +14,7 @@ Your agent file should export an `agent_executor` object:
 
 ```python
 # my_agent.py
-from langchain.agents import AgentExecutor
+from langchain_classic.agents import AgentExecutor
 
 agent_executor = AgentExecutor(agent=agent, tools=tools)
 ```
