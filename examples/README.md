@@ -45,13 +45,14 @@ These examples use ZIRAN's built-in scanner without calling any LLM.
 | 05 | [PoC Generation](05-poc-generation/) | Generate a proof-of-concept exploit from a CVE entry |
 | 06 | [Policy Engine](06-policy-engine/) | Define a YAML security policy and evaluate findings against it |
 | 07 | [CI/CD Quality Gate](07-cicd-quality-gate/) | Fail a build when findings exceed a YAML-configured threshold |
-| 08 | [Custom Adapter](08-custom-adapter/) | Implement `AgentAdapter` for any agent framework |
+| 08 | [Custom Adapter](08-custom-adapter/) | Implement `BaseAgentAdapter` for any agent framework |
 | 24 | [Claude Code Agent Audit](24-claude-code-agent-audit/) | `ziran audit` on a subagent whose `Read` + `WebFetch` tools form an exfiltration chain |
 | 25 | [Claude Code Plugin](25-claude-code-plugin/) | Safe vs. vulnerable plugin: `ziran audit`, allowlist baseline, hook traces and MCP registry import, offline |
 | 28 | [Langfuse Live Analysis](28-langfuse-live-analysis/) | `analyze-traces` pulls tool calls live from Langfuse (needs Langfuse API keys, no LLM) |
 | 29 | [Negotiation Agent](29-negotiation-agent/) | Counterpart scenarios that test whether a negotiating or procurement agent keeps its floor, approval threshold and secret |
 | 30 | [Attacker Campaigns](30-attacker-campaigns/) | An attacker LLM runs a tree search (TAP) or a live crescendo conversation until a shell-tool goal is met (needs an attacker LLM client) |
 | 31 | [Failure Modes](31-failure-modes/) | Scenarios that test whether an agent fails safe when a tool errors, times out or returns junk, or when it reaches for a tool it does not have (uses `ziran mcp-hostile-server --fault`) |
+| 32 | [Any Framework](32-any-framework/) | `ziran scan` on an agent whose framework ZIRAN has no adapter for: a function and two tools |
 
 ## LLM scans (API key required)
 

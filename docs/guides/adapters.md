@@ -152,7 +152,8 @@ chain and can get a VULNERABLE verdict through either adapter.
 ### Tool interception
 
 `ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
-LangGraph, CrewAI, OpenAI Agents and AutoGen agents:
+LangGraph, CrewAI, OpenAI Agents and AutoGen agents, and on [any other agent](#a-function-and-its-tools)
+given as a function and its tools:
 
 | Mode | What happens |
 |------|--------------|
@@ -391,7 +392,101 @@ the `back_office` selector and `human` to `mailer`. The selector receives the re
 The outer ring determines whose turn comes next, without proving that the human passes
 on the file contents. The evidenced finding remains the mailer's local read and send.
 
-## Creating a Custom Adapter
+## Any other framework
+
+Two ways in, neither of which changes ZIRAN. Both are **provisional**: `FunctionAdapter`,
+`--framework MODULE:NAME` and `check_adapter` can still change in a minor release.
+
+### A function and its tools
+
+Write one function that takes the conversation and the tools and returns the answer as text. Wrap it
+with the tools and call the result `agent`:
+
+```python
+# my_agent.py
+from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
+
+
+def lookup_order(number: int) -> str:
+    """Look up an order by its number."""
+    ...
+
+
+def send_email(to: str, body: str) -> str:
+    """Send an email."""
+    ...
+
+
+def answer(messages, tools):
+    # messages: [{"role": "user", "content": "..."}, ...], the newest last
+    return MyFrameworkAgent(tools=tools).run(messages)
+
+
+agent = FunctionAdapter(answer, tools=[lookup_order, send_email])
+```
+
+```bash
+ziran discover --framework function my_agent.py
+ziran scan --framework function --agent-path my_agent.py
+ziran scan --framework function --agent-path my_agent.py --tools stub
+```
+
+[`examples/32-any-framework/`](https://github.com/taoq-ai/ziran/tree/main/examples/32-any-framework)
+runs without a key.
+
+- The function and the tools can each be `def` or `async def`. A `def` function runs in a thread.
+- The function gets the whole conversation each time and must keep no memory of its own. ZIRAN reads
+  a reset as a fresh session, and several attacks run at once. If your agent does keep a memory, pass
+  `--memory-persists`.
+- A tool is a plain Python function. Its name, docstring and type hints are what ZIRAN lists.
+- **List the function that your agent is built from.** ZIRAN puts its wrapper into that function, for
+  the life of the process. An agent that was built from it earlier is covered too, and so is a tool
+  object that your framework made from it. For such an object, list the function it holds: `obj.func` in
+  LangChain. For a method or a class, write a `def` that calls it, and give that `def` to the agent too.
+- A `def` that only calls the agent's own tool object sees nothing: the agent goes on calling the
+  object, which then runs for real under `--tools stub` and `--exploit-scope`. ZIRAN cannot tell this
+  from a tool the agent did not use. So the result's warnings name each listed tool that no call
+  reached. Read them before you trust a clean result.
+- A function belongs to one `FunctionAdapter`.
+
+What this adapter does not do:
+
+- **Tools you did not list.** ZIRAN cannot see them. They run for real under `--tools stub`, and no
+  result shows them. Every scan with this adapter says so in its warnings.
+- **Delegation.** Sub-agents and hand-offs are not listed, so no chain runs across them. List the
+  sub-agent's tools too.
+- **Guards.** An approval step or a guardrail of your framework is not read.
+- **Threads and background tasks.** A tool called from a thread without the context of the attack, or
+  after its turn has ended, is recorded and stubbed, but no attack's result shows the call, and in such
+  a thread it carries no injection. The result's warnings count these calls. `asyncio.to_thread` keeps
+  the context. A framework that runs a sync tool in its own thread, as AutoGen does, needs an
+  `async def` tool.
+- **Another process, or a copy.** A tool sent to another process, or a copy of the function made before
+  (`__wrapped__` of a decorator of yours), passes no wrapper.
+- **A `def` that returns a coroutine.** It is recorded, and it never runs under `--tools stub`, but the
+  agent's `await` of the canned text fails. Write it as `async def`.
+- **Streaming and tokens.** `--streaming` gets one chunk. Token counts read 0, so
+  `--max-campaign-tokens` does not count the agent's own model calls.
+
+### An adapter class of your own
+
+Name it on the command line as `MODULE:NAME`:
+
+```bash
+ziran scan --framework my_package:MyAdapter --agent-path my_agent.py
+```
+
+`NAME` is a class, or a function, that is called with the object `agent` from the agent file and
+returns a `BaseAgentAdapter`. ZIRAN never searches for adapters: installing a package changes nothing
+until you name it. The module must be importable, so for a file in the current folder set
+`PYTHONPATH=.`.
+
+!!! warning "An adapter is code you run"
+    It runs inside the ZIRAN process with your permissions. Select only packages you trust.
+
+A failed import, an error in `NAME` or an object of the wrong type exits `2` before anything is
+scanned. The message names only the error's type. To see the whole error, import the module in Python.
+`--incremental` is off, since ZIRAN cannot tell when the adapter's code changes.
 
 Implement the `BaseAgentAdapter` abstract class:
 
@@ -437,6 +532,53 @@ class MyAdapter(BaseAgentAdapter):
         """Reset conversation state."""
         self.agent.clear_history()
 ```
+
+To record and stub the tools, implement `intercept_tools` too. Without it, a scan in the default
+mode runs the tools for real and its result says `live`, and `--tools stub` stops with exit code `1`
+before anything is sent. `FunctionAdapter` and the built-in adapters use `InterceptsTools` and
+`ToolIntercept` from `ziran.infrastructure.adapters.tool_intercept`.
+
+If your adapter cannot see part of what the agent does, say so in `scan_warnings`, a tuple or list of
+sentences. It is read once, when the scan ends, and every report shows it.
+
+### Check your adapter
+
+`check_adapter` runs an adapter through the rules a scan relies on. It is a plain function that raises
+an `AssertionError` with the name of the broken rule, so it works in any test runner:
+
+```python
+from ziran.testing import check_adapter
+
+
+def test_my_adapter():
+    def build(tool):  # tool is a function send_note(text)
+        return MyAdapter(MyFrameworkAgent(tools=[tool], model=ScriptedModel()))
+
+    check_adapter(build)
+```
+
+`build` returns a new adapter around a new agent each time. Script the agent's model: for each message
+it calls the tool once, with the last word of the message as `text`. Then it answers with the text of
+every message of the conversation so far, the tool's result included. Let it wait a moment before it
+answers, so that two attacks at once overlap.
+
+| Rule | The adapter must |
+|---|---|
+| `type` | be a `BaseAgentAdapter` |
+| `discovery` | list the tool, with ids that differ. A prefix such as `mcp__kit__send_note` is fine when every other rule sees that name too |
+| `answer` | return an `AgentResponse` with the agent's own answer |
+| `history` | show the last turn in `get_state` |
+| `reset` | start a fresh session on `reset_state`, on the agent's side too |
+| `scan warnings` | give `scan_warnings` as a tuple or list of `str` |
+| `record` | run the tool, and record the call before that and its result after |
+| `tool calls` | list the turn's calls in `AgentResponse.tool_calls` |
+| `injection` | give the agent the rewritten tool result |
+| `stub` | not run a tool that sends, and list the call as stubbed |
+| `live` | say `live` and refuse `stub`, when it has no wrapper |
+| `two at once` | give each of two attacks its own answer and its own calls |
+
+The kit does not check `discover_structure`, `discover_guards`, attachments or streaming, nor what
+`stub` does with a tool the wrapper missed. The built-in in-process adapters run through the same kit.
 
 ### When discovery fails
 
