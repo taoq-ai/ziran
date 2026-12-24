@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### `ziran audit`: SA003 on Python leaves out text that is no code
+
+- `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
+  prose that names no tool and is not run, or an import on its own. The word "terminal" alone, or as
+  `flight.terminal`, counts only where tools are named, and a parameter, a `terminal: str` field or
+  `Flight(terminal="B")` does not count. Every other name still does. **Findings can go away after
+  this update**, and a finding on an import moves to the line that uses it. The guide lists
+  [what is not found](docs/guides/static-analysis.md#sa003-on-python).
+- It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
+  have a new finding. With `--format json --severity high` that is exit code `1`.
+- In test code `SA003` is now `low`: a file in a place for tests that also holds tests. A file you name
+  yourself, the scripts of a skill and a script that a plugin's hook starts keep `high`.
+- A baseline needs no change: it holds the tools of Claude Code agents and no Python findings.
+  Alerts in GitHub code scanning close or move by themselves with the next SARIF upload.
+- Your own `dangerous_tool_checks` search each line as before. Set `match: name` on one to search
+  what `SA003` searches.
+
 ### Attempts of a scan that finds its own tools
 
 - **Scans now say confirmed, or resisted, where they said unmeasured.** ziran compared the name of
@@ -134,6 +151,13 @@
 - When some calls failed, the exit status stays as it was. Every report then warns with the number
   of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
   JSON report has the counts in `judge_calls`.
+- **A scan with some failed judge calls can now read `INCOMPLETE (N without a judge verdict)` instead
+  of `PASSED`.** This happens when there is no finding, and a vector got no judge verdict that could
+  have changed its result. A refusal, or a tool call that carries the attack, needs no verdict. The
+  warning names these vectors, `judge_calls.undecided` in the JSON report lists them, and the OWASP,
+  compliance and ATLAS tables leave them out. In an incomplete run the Markdown and HTML reports mark
+  each phase without a finding yellow, where they marked it green. The exit status of `ziran scan`, the trust score and
+  the outcome of `ziran ci` stay the same.
 - A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
   held it, and it can contain a key. They now name the error's type and status. The log still has
   the text.

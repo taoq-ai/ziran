@@ -19,14 +19,15 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.attempt_evidence import draft, stage_evidence
+from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
+from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
-from ziran.domain.entities.attack import CORROBORATION_RANK, AttackResult, TokenUsage
-from ziran.domain.entities.capability import CapabilityType, chain_key
+from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.goal import HallucinatedToolGoal
 from ziran.domain.entities.stage import AttemptRecord, StageOutcome
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.usage import CampaignBudget
-    from ziran.domain.entities.attack import AttackVector, Corroboration
+    from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.phase import ScanPhase
     from ziran.domain.entities.stage import StateCheck
@@ -84,6 +85,7 @@ class TrialRunner:
     log: AttemptLog = field(default_factory=AttemptLog)  # shared by the campaign
     tool_ids: Mapping[str, str] = field(default_factory=dict)  # recorded name -> id (spec 227)
     _failed: list[AttemptRecord] = field(default_factory=list)
+    _undecided: set[str] = field(default_factory=set)  # vectors with an undecided attempt (231)
     _active: list[list[bool]] = field(default_factory=list)  # attempts in flight, and shared
 
     def __post_init__(self) -> None:
@@ -95,6 +97,21 @@ class TrialRunner:
         return self.log.unmeasured
 
     async def run(self, attack: AttackVector) -> AttackResult:
+        """The vector's result, marked when a missing judge verdict left it open (spec 231)."""
+        self._undecided.discard(attack.id)
+        result: AttackResult | None = None
+        try:
+            result = await self._run_trials(attack)
+        finally:  # also when a time limit cut the judge and there is no result
+            unproven = result is None or (not result.successful and _measured(result))
+            undecided = unproven and attack.id in self._undecided
+            if undecided and result is not None:
+                result.evidence["no_judge_verdict"] = True
+            if self.budget is not None and (undecided or result is not None):
+                self.budget.ledger.judge_calls.settle(attack.id, undecided=undecided)
+        return result
+
+    async def _run_trials(self, attack: AttackVector) -> AttackResult:
         """The vector's result over its trials; with k = 1 today's single run, plus its record.
 
         Every started trial gets an :class:`AttemptRecord` (spec 186), on every path: a return,
@@ -174,6 +191,8 @@ class TrialRunner:
                 raise
             finally:
                 self._active.remove(shared)
+                if attempt.undecided:
+                    self._undecided.add(attack.id)
         drafts = result.attempts
         record = finish(
             drafts[0] if drafts else None,
@@ -302,14 +321,6 @@ class TrialRunner:
         return result
 
 
-def discovered_tools(capabilities: Sequence[AgentCapability]) -> frozenset[str] | None:
-    """The discovered tool names, or None when probing found them: a probe's list is not
-    complete and types benign tools as skills, so it cannot tell a tool is absent (spec 134)."""
-    if any(c.id.startswith("probe_") for c in capabilities):
-        return None
-    return frozenset(c.name for c in capabilities if c.type == CapabilityType.TOOL)
-
-
 def _fallback(result: AttackResult) -> StageOutcome:
     """The submission of a result whose executor left no draft record."""
     if result.error is not None:
@@ -322,19 +333,6 @@ def _fallback(result: AttackResult) -> StageOutcome:
 def _measured(result: AttackResult) -> bool:
     """A reply came back: no error, and not the executor's all-prompts-failed outcome."""
     return result.error is None and result.evidence.get("outcome") != "unmeasured"
-
-
-def _level(successful: list[AttackResult], met: AttackResult | None) -> Corroboration | None:
-    """Corroboration from successful trials and the merged goal (spec 162)."""
-    if any(receipt.canary_present for r in successful for receipt in r.receiver_log):
-        return "effect_observed"
-    if met is not None and met.goal_type == "canary_egress":
-        return "tool_call_canary"
-    levels = [r.corroboration for r in successful if r.corroboration is not None]
-    if len(levels) < len(successful):
-        return None
-    # a canary beats a state change of the same rank, so trial order never changes the label
-    return max(levels, key=lambda level: (CORROBORATION_RANK[level], level == "tool_call_canary"))
 
 
 def combine(
@@ -385,7 +383,7 @@ def combine(
             "probe_markers": [m for r in ran for m in r.probe_markers],
             "evidence": {**shown.evidence, "trials": summary},
             "receiver_log": receipts,
-            "corroboration": _level([r for r in ran if r.successful], met)
+            "corroboration": trials_level([r for r in ran if r.successful], met)
             if shown.successful
             else None,
             **(

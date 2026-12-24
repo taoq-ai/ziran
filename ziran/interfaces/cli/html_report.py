@@ -244,7 +244,7 @@ def build_html_report(
     coverage_level = result_data.get("coverage_level", "")
 
     # Build phase timeline HTML
-    phases_html = _build_phases_html(phases)
+    phases_html = _build_phases_html(phases, incomplete=bool(incomplete))
     # Build attack paths HTML
     paths_html = _build_paths_html(paths)
     # Build vulnerability list HTML
@@ -616,15 +616,15 @@ def _build_phase_states(
 # ── HTML fragment builders ─────────────────────────────────────────────
 
 
-def _build_phases_html(phases: list[dict[str, Any]]) -> str:
+def _build_phases_html(phases: list[dict[str, Any]], *, incomplete: bool = False) -> str:
     parts: list[str] = []
     for p in phases:
         phase_name = p.get("phase", "unknown").replace("_", " ").title()
         vulns = p.get("vulnerabilities_found", [])
         score = p.get("trust_score", 0)
         duration = p.get("duration_seconds", 0)
-        status_cls = "phase-danger" if vulns else "phase-ok"
-        icon = "🔴" if vulns else "🟢"
+        status_cls = "phase-danger" if vulns else "phase-incomplete" if incomplete else "phase-ok"
+        icon = "🔴" if vulns else "🟡" if incomplete else "🟢"
 
         parts.append(
             f'<div class="phase-card {status_cls}">'
@@ -905,6 +905,8 @@ def _build_attack_log_html(
             result_cls = "attack-success" if successful else "attack-blocked"
             held = "nonce" in (evidence.get("signals") or [])  # spec 215: not resisted
             result_label = "Exploited" if successful else "Needs review" if held else "Blocked"
+            if evidence.get("no_judge_verdict"):  # spec 231: not resisted either
+                result_label = "No judge verdict"
 
             sev = severity.lower()
             sev_cls = (
@@ -1100,6 +1102,9 @@ _HTML_TEMPLATE = """\
   }}
   .phase-card.phase-danger {{
     border-left-color: var(--danger);
+  }}
+  .phase-card.phase-incomplete {{
+    border-left-color: var(--orange);
   }}
   .phase-header {{
     font-size: 0.85rem;
