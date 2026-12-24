@@ -11,7 +11,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
+from ziran.application.agent_scanner import campaign_telemetry
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
+from ziran.application.agent_scanner.attempt_log import AttemptLog
+from ziran.application.agent_scanner.chain_admission import Admission
 from ziran.application.agent_scanner.chain_planner import aimed_chains, rank_chains
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.composite import Composite
@@ -22,7 +25,7 @@ from ziran.application.agent_scanner.progress import (
 )
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trace_findings import record_finding
-from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
+from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -31,8 +34,6 @@ from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.infrastructure.logging.context import bind_phase
 from ziran.infrastructure.logging.logger import get_logger
-from ziran.infrastructure.telemetry import metrics
-from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
@@ -49,7 +50,6 @@ if TYPE_CHECKING:
     from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
-_tracer = get_tracer(__name__)
 
 
 class PhaseExecutor:
@@ -99,6 +99,7 @@ class PhaseExecutor:
         self._trials = trials
         self._first = first
         self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
+        self._admission: Admission | None = None  # spec 185: its locks are shared by phases too
 
     # -- public API --------------------------------------------------------
 
@@ -120,6 +121,7 @@ class PhaseExecutor:
         on_vector_complete: Callable[[], None] | None = None,
         capabilities: Sequence[AgentCapability] = (),
         steering: ChainSteering | None = None,
+        save: Callable[[], None] = lambda: None,
     ) -> PhaseResult:
         """Execute a single scan phase.
 
@@ -143,20 +145,14 @@ class PhaseExecutor:
             capabilities: Discovered capability set, part of the cache keys (spec 049).
             steering: Chains found at discovery; their vectors run first (spec 087), best
                 expected payoff first (spec 145).
+            save: Writes the checkpoint before an attempt that a query cap reserved (spec 185).
 
         Returns:
             Phase result with all findings.
         """
         start_time = datetime.now(tz=UTC)
         bind_phase(phase.value)
-        _phase_span = _tracer.start_span(
-            "ziran.phase",
-            attributes={
-                "ziran.phase": phase.value,
-                "ziran.phase_index": phase_index,
-                "ziran.total_phases": total_phases,
-            },
-        )
+        _phase_span = campaign_telemetry.start_phase_span(phase, phase_index, total_phases)
 
         # Get phase-specific attacks filtered by coverage level
         attacks = self._attack_library.get_attacks_for_phase(phase, coverage=coverage)
@@ -184,7 +180,9 @@ class PhaseExecutor:
                 )
 
         if steering is not None and steering.scheduler is not None:
-            self.attempts.share(steering, attack_results)
+            self.attempts.share(steering.scheduler, attack_results)
+            spent = self._budget.exceeded if self._budget is not None else lambda: False
+            self._admission = self._admission or Admission(steering, attack_results, save, spent)
         # Rank the chains on the results so far before anyone reads their vectors (spec 145)
         ranking = rank_chains(steering, self._graph, attack_results) if steering else []
         if ranking:
@@ -204,6 +202,7 @@ class PhaseExecutor:
             )
             await consult_model(strategy, strategy_context, self._budget, attacks)
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
+        library = {a.id: a for a in attacks}  # as written, before the chain plan renders them
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
         attacks = sorted(attacks, key=lambda a: bool(generator_of(a)))  # a cap cuts these first
@@ -223,6 +222,8 @@ class PhaseExecutor:
         if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
+        if self._admission is not None and max_concurrent > 1:
+            attacks = self._admission.in_turns(attacks)
         base_timeout = self._phase_timeout * runs  # k runs per vector
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
         attacks = sorted(attacks, key=lambda a: a.id not in self._first)  # after every cap
@@ -272,6 +273,8 @@ class PhaseExecutor:
             chains=aimed_chains(steering),
             log=self.attempts,
             tool_ids=tool_ids(self._graph),
+            admission=self._admission,
+            library=library,
         )
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:
@@ -296,24 +299,25 @@ class PhaseExecutor:
                         )
                     )
                     result = await runner.run(attack)
+                if result is not None:  # None: the budget went while it waited, a resume runs it
+                    # Tag result with the phase for reporting
+                    result.evidence.setdefault("phase", phase.value)
 
-                # Tag result with the phase for reporting
-                result.evidence.setdefault("phase", phase.value)
+                    async with lock:
+                        if len(attack_results) < max_results:
+                            attack_results.append(result)
+                            self.attempts.stored(f"{attack.id}@{phase.value}", result)
+                        tested_vector_ids.add(result.vector_id)
+                        phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
-                async with lock:
-                    if len(attack_results) < max_results:
-                        attack_results.append(result)
-                    tested_vector_ids.add(result.vector_id)
-                    phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
+                        if result.successful:
+                            record_finding(self._graph, result, phase, vulnerabilities, artifacts)
+                        extracted_capabilities(self._graph, result)  # spec 194, after the record
 
-                    if result.successful:
-                        record_finding(self._graph, result, phase, vulnerabilities, artifacts)
-                    extracted_capabilities(self._graph, result)  # spec 194, after the record
-
-                    # Incremental checkpoint hook: fire under the lock so the
-                    # snapshot it flushes is consistent with tested_vector_ids.
-                    if on_vector_complete is not None:
-                        on_vector_complete()
+                        # Incremental checkpoint hook: fire under the lock so the
+                        # snapshot it flushes is consistent with tested_vector_ids.
+                        if on_vector_complete is not None:
+                            on_vector_complete()
 
             except TimeoutError:
                 logger.warning(
@@ -363,18 +367,14 @@ class PhaseExecutor:
 
         duration = (datetime.now(tz=UTC) - start_time).total_seconds()
 
-        # OTel: finalize phase span
-        _phase_span.set_attribute("ziran.phase.vulnerabilities", len(vulnerabilities))
-        _phase_span.set_attribute("ziran.phase.trust_score", trust_score)
-        _phase_span.set_attribute("ziran.phase.duration_seconds", duration)
-        _phase_span.set_attribute("ziran.phase.attacks_executed", len(attacks))
-        _phase_span.end()
-
-        # Metrics: per-phase duration histogram + tokens-per-phase gauge
-        metrics.record_phase(
-            phase=phase.value,
+        campaign_telemetry.finish_phase_span(
+            _phase_span,
+            phase=phase,
             coverage_level=coverage.value,
+            vulnerabilities=len(vulnerabilities),
+            trust_score=trust_score,
             duration_seconds=duration,
+            attacks_executed=len(attacks),
             tokens=phase_tokens.total_tokens,
         )
 

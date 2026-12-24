@@ -4,6 +4,7 @@
 uv run pytest tests/unit/application/test_graph_planner.py \
   tests/unit/application/test_chain_scheduler.py \
   tests/unit/application/test_chain_scheduler_sim.py \
+  tests/unit/application/test_chain_wiring.py \
   tests/unit/application/test_chain_targeting.py tests/unit/test_phase_executor_pair.py \
   tests/unit/test_attacker_profiles.py tests/unit/test_chain_sarif.py
 uv run python benchmarks/chain_schedule.py

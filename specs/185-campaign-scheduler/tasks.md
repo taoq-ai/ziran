@@ -87,34 +87,45 @@ done with T012; the split holds for each later part):
   `replan`, and the comparison of both with the checkpoint on a resume, with its test in
   `test_scanner_incremental_checkpoint.py`.
 
-## Out of this PR: parts 2b, 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
+- [x] T011 [US2] Write `tests/unit/application/test_chain_wiring.py` first: a declined vector is
+  `skipped` with the reason; one vector per chain at a time; confirmation on trial one of three stops
+  the other two; a stop takes effect at the next admission inside a phase, shown on a scripted adapter
+  with the queries it received; library-form single-shot vectors of a stopped chain still run and are
+  counted as library coverage; under `--stop-below` each bound-eligible attempt is reset first, runs
+  alone on the adapter and skips the cache; no order of phases, trials and cancellations deadlocks; one
+  outage ends no chain; the gate's exit code is equal with and without the new fields.
+  It has a file of its own because the tests share one scripted target.
+  `tests/integration/test_chain_scheduler_scan.py` compares whole scans with `legacy`: an effect before
+  a hang or a dropped connection hides no finding, library coverage counts for no chain, and an attempt
+  of `--composite` is charged with what it sent and stopped by it.
+- [x] T013 [US2] Wire `Admission` into `phase_executor.py` and `trials.py`, with the records of
+  finished trials readable before the next trial of the same vector is asked for. `budget` also holds
+  when the campaign's budget is spent. The checkpoint keeps the records of vectors that raised, so on a
+  resume a `confirmed` chain keeps its outcome and ranks last; it is tried again until a result reports
+  the success (FR-008); tested in `test_scanner_incremental_checkpoint.py`.
+  Without a judge, a row of attempts without an outcome only ranks a chain on the judge basis last,
+  and the scan says when it starts that such chains earn no bound. Only attempts that were not
+  submitted, the end of the vectors, the trials and the cap end it.
 
-### Rest of phase 3: wiring (2b) and reports (2c)
+## Out of this PR: parts 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
 
-- [ ] T011 (part 2b) [US2] Extend `tests/unit/test_phase_executor_pair.py` and
-  `tests/unit/application/test_trials.py` first: a declined vector is `skipped` with the reason;
-  one expensive vector per chain at a time; confirmation on trial one of three stops the other
-  two; a stop takes effect at the next admission inside a phase, shown on a scripted adapter
-  with the queries it received; library-form single-shot vectors of a stopped chain still run
-  and are counted as library coverage; under `--stop-below` each bound-eligible attempt is
-  reset first, runs alone on the adapter and skips the cache; the gate's exit code is equal
-  with and without the new fields.
-- [ ] T013 (part 2b) [US2] Wire `Admission` into `phase_executor.py` and `trials.py`. Until then a
-  stop only ranks a chain last. The records of finished trials have to be readable before the next
-  trial of the same vector is asked for, and `budget` also has to hold when the campaign's budget is
-  spent. The checkpoint has to keep the records of vectors that raised: today a resume forgets a
-  success among them, and a `confirmed` chain can come back as `futile`.
+### Rest of phase 3: reports (2c)
+
 - [ ] T014 (part 2c) [US4] Report tests for console, Markdown, HTML, JSON and SARIF
   (`tests/unit/test_chain_sarif.py`): each line of `contracts/scheduler-cli.md`; tier, observed
   hops and attempt outcome as three facts and no single level; the mixed-rung wording; the
   judge basis; the per-chain note with no count of expected wrong statements; no bound line
   with a success of any kind; no occurrence of "safe" or "secure" in a survived line; a chain
   without the contract's fields renders as today. A `no_outcome` stop is printed with the chain's
-  outcome and the number of its attempts by cause.
+  outcome and the number of its attempts by cause. With `--trials`, the trials that a stop declined
+  are not printed as unmeasured, since they never ran: today Markdown and HTML say "Reproduced: 1 of 1
+  (2 unmeasured)".
 - [ ] T015 (part 2c) [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
-  `metadata["scheduler"]`. Add the `ChainAttempt` fields of `data-model.md`, except `rungs`,
-  omitted from the dump when unset, and the `policy` and `stop_below` arguments of `attempts` that
-  fill them. Two chains of different owners are told apart by `ChainTarget.chain_key` there too.
+  `metadata["scheduler"]`. Add the `ChainAttempt` fields of `data-model.md`, except `rungs`, omitted
+  from the dump when unset, and the `policy` and `stop_below` arguments of `attempts` that fill
+  them. Print why a chain stopped also with one trial for each vector: only `evidence.library_form`
+  and `evidence.skipped` name the reason then. Two chains of different owners are told apart by
+  `ChainTarget.chain_key` there too.
 
 ### Phase 4: rungs (US3)
 
@@ -138,6 +149,10 @@ done with T012; the split holds for each later part):
 - [ ] T019 (part 3) [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
   `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`, and the
   most queries of a PAIR, TAP and live Crescendo vector to `max_queries`.
+  After a resume `plan` aims the untested vectors anew, as it does without a scheduler, and can give
+  those of a live chain to one that has stopped. They then run in their library form, and the live
+  chain gets fewer attempts than in an uncut scan. Plan no new vectors for a stopped chain, or keep the
+  stored aim of untested ones.
 
 ### Phase 5: CLI, benchmark, docs and gates
 
