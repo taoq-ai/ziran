@@ -39,7 +39,7 @@ ziran audit ./src/ --severity high
 The static analyzer uses pattern matching and AST analysis:
 
 1. **Pattern rules** — Regex patterns that match dangerous code constructs
-2. **Dangerous tool checks** — Identifies tools with risky capabilities
+2. **Dangerous tool checks** — Identifies tools with risky capabilities, from the names in Python code ([SA003](#sa003-on-python))
 3. **Input validation checks** — Traces data flow from user input to tool calls
 4. **Credential detection** — Scans for hardcoded secrets and API keys
 
@@ -58,6 +58,42 @@ graph LR
     style Source fill:#4051B5,color:#fff
     style Findings fill:#E53935,color:#fff
 ```
+
+## SA003 on Python
+
+`SA003` reads the syntax tree of a `.py` file. The file is parsed, never imported or run. A dangerous
+name counts wherever the code uses it: a call (`subprocess.run(...)`), a function handed on
+(`Tool(func=os.system)`), a definition, an argument, or a text that is a tool name as a whole
+(`"run_command"`, `"Bash(curl:*)"`). Imports are followed under their new names: `from os import system`
+and then `system(...)` is reported at the call.
+
+Only these are left out:
+
+- comments, docstrings, type annotations, and an import that nothing uses,
+- prose, which is text with other words in it, unless it names a tool (`Tool(name="Bash Runner")`), goes
+  to a call such as `run`, `exec`, `sudo` or `send`, or is a `command`,
+- the word "terminal" on its own, and an attribute such as `flight.terminal`, outside a place that
+  names tools (`tools=["terminal"]`, `Tool(name="terminal")`),
+- `terminal` as a parameter, as a field with a plain type (`terminal: str`), or as an argument with a
+  text or a number (`Flight(terminal="B")`).
+
+| Case | What you see |
+|------|--------------|
+| Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py` or `conftest.py`, that imports pytest or unittest or defines tests | `low`, and the message says that it is test code. A file you name yourself, the scripts of a skill and a script that a plugin's hook starts keep the full severity. |
+| A function no agent seems to use | Full severity. ZIRAN cannot yet tell which functions an agent reaches. |
+| A variable called `terminal` that is used, as in `terminal.run(...)` or `return terminal` | Still reported, also when it holds the terminal of an airport. |
+| A file over 256 KiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
+
+What is not found:
+
+- names built at run time or hidden, such as `getattr(os, "system")`,
+- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")`,
+  `HANDLERS = {"terminal": start}`, `t = sandbox.terminal` or `Toolkit(terminal="local")`,
+- tools listed in JSON or YAML text, unless the text goes straight to something named tools,
+- a command in text that reaches the call through a function or an object
+  (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text,
+- a command that is dangerous only for the word "terminal", such as
+  `sandbox.run("x-terminal-emulator -e ./x.sh")`.
 
 ## Example Output
 
@@ -101,12 +137,17 @@ patterns:
     severity: critical
     message: "Potential hardcoded secret"
 
-dangerous_tools:
-  - name: shell_execute
-    risk: critical
-  - name: file_delete
-    risk: high
+dangerous_tool_checks:
+  - pattern: 'shell\s*=\s*True'    # searched in each line, text included (the default)
+    description: "Shell started from Python"
+  - pattern: '(?i)drop_table\('     # searched in the names, as SA003 does
+    description: "Deletes a table"
+    severity: critical
+    match: name
 ```
+
+With `match: name` a call and a definition read as `name(`, with imports written in full:
+`subprocess.run(`. Each argument is searched on its own. The built-in `SA003` patterns use it.
 
 ## Python API
 
