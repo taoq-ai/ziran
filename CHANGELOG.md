@@ -18,6 +18,18 @@
 - `--no-decode-hint` leaves out the sentence that tells the target how to decode the text.
   See [tactics crossed with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings).
 
+### Drift alerts that Slack or GitHub did not take
+
+- `ziran watch-registry` sends an alert that failed again in the next run, to the sink that missed it.
+  Before, the alert was lost, because the snapshot was already stored and the next run found no
+  drift. An alert that is sent late says when it was found.
+- Unsent alerts are in `<server>.owed` beside the snapshots, without tokens or webhook URLs. Keep the
+  snapshot folder between runs. ZIRAN keeps up to 101 alerts of a server for each sink and drops one
+  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. The text
+  in these files goes to your sinks, so protect the folder. See
+  [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
+- A run without drift can now send alerts, and ends with exit code `2` if they fail again.
+
 ### Direct tests of an MCP server
 
 - A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,

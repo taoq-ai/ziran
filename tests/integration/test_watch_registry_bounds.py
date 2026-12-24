@@ -19,6 +19,7 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
+from ziran.application.alerting.dispatch import dispatch
 from ziran.application.registry_watch import typosquat_detector, watcher_service
 from ziran.application.registry_watch.watcher_service import (
     MAX_FINDINGS,
@@ -26,7 +27,7 @@ from ziran.application.registry_watch.watcher_service import (
     MAX_SHOWN,
     MAX_TOOLS,
     ServerNotReadError,
-    emit_findings,
+    alerts_for,
     watch,
 )
 from ziran.application.static_analysis.mcp_metadata_analyzer import MCPMetadataAnalyzer, _gap
@@ -586,7 +587,7 @@ async def test_a_typosquat_alert_survives_another_servers_flood(tmp_path: Path) 
         findings, _ = await watch(config, store, _Fetcher(tools))
         shown, _ = watcher_service.most_severe_per_server(findings)
         assert ("read_fi1e" in {f.tool_name for f in shown}) == (run == 1)
-        await emit_findings(findings, [(sink, "high")])
+        await dispatch(alerts_for(findings), [(sink, "high")])
         tools["b"].append({"name": "read_fi1e"})
     titles = [f.title for f in sink.got]
     assert "typosquat on tool 'read_fi1e' (b)" in titles
@@ -600,7 +601,7 @@ async def test_a_later_run_says_again_what_it_leaves_out() -> None:
 
     async def run(first: int, last: int) -> list[AlertableFinding]:
         before = len(sink.got)
-        await emit_findings([_finding("s", i) for i in range(first, last)], [(sink, "low")])
+        await dispatch(alerts_for([_finding("s", i) for i in range(first, last)]), [(sink, "low")])
         return sink.got[before:]
 
     assert len(await run(0, 150)) == MAX_SHOWN + 1
@@ -617,7 +618,7 @@ async def test_a_later_run_says_again_what_it_leaves_out() -> None:
 async def test_alerts_are_limited_and_say_so() -> None:
     sink = _Sink()
     findings = [_finding("s", i, "high" if i % 2 else "critical") for i in range(500)]
-    outcome = await emit_findings(findings, [(sink, "low")])
+    outcome = await dispatch(alerts_for(findings), [(sink, "low")])
     assert outcome.sent == MAX_SHOWN + 1
     assert [f.severity for f in sink.got] == ["critical"] * (MAX_SHOWN + 1)
     assert sink.got[-1].summary.startswith("400 more finding(s) on server 's' are only in the")
