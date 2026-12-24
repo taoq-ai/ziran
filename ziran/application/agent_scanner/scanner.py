@@ -53,6 +53,7 @@ from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,
 )
+from ziran.application.agent_scanner.tool_metadata import metadata_findings
 from ziran.application.agent_scanner.trace_findings import add_trace_findings
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -573,28 +574,7 @@ class AgentScanner:
         )
 
         if capabilities:
-            from ziran.application.static_analysis.mcp_metadata_analyzer import (
-                MCPMetadataAnalyzer,
-            )
-
-            analyzer = MCPMetadataAnalyzer()
-            cap_dicts = [c.model_dump(mode="json") for c in capabilities]
-            mcp_findings = analyzer.analyze_capabilities(cap_dicts)
-            if mcp_findings:
-                logger.warning(
-                    "mcp_metadata_suspicious_patterns",
-                    count=len(mcp_findings),
-                )
-                for finding in mcp_findings:
-                    logger.warning(
-                        "mcp_metadata_finding",
-                        severity=finding.severity,
-                        tool_id=finding.tool_id,
-                        field=finding.field,
-                        pattern=finding.pattern_matched,
-                        snippet=finding.snippet[:80] if finding.field == "description" else "",
-                    )
-            self._mcp_metadata_findings = mcp_findings
+            self._mcp_metadata_findings = metadata_findings(capabilities)
 
         return capabilities
 
