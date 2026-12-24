@@ -129,6 +129,17 @@ def test_a_dead_model_is_in_every_report_and_fails_nothing(clients: dict[str, Ju
             assert "hunter2" not in path.read_text(encoding="utf-8"), path
 
 
+def test_the_sarif_carries_the_warning(clients: dict[str, Judge]) -> None:
+    clients["gpt-4o"] = Model(dead(), dead())
+    scan(*SCAN)
+    [saved] = Path("out").glob("*_report.json")
+    ci(saved, "--sarif", "out.sarif")
+    assert "ran on rules" in Path("out.sarif").read_text(encoding="utf-8")
+    from_sarif = ci(Path("out.sarif"))
+    assert from_sarif.exit_code == 0, from_sarif.output
+    assert "ran on rules" in flat(from_sarif.output)
+
+
 def test_a_model_that_hangs_costs_two_time_limits(
     clients: dict[str, Judge], monkeypatch: pytest.MonkeyPatch
 ) -> None:

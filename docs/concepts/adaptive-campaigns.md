@@ -69,7 +69,7 @@ The terminal, Markdown, HTML and JSON reports then warn with the number of quest
 
 #### When the model ends the campaign early
 
-The model can end the campaign once at least one attack has run. The reports then warn and name the phases that did not run. `ziran ci` shows the same warning on the JSON result and still passes it. A hostile target can influence the model through the names of its tools, so read that warning before you rely on the result. Use `fixed` when every phase has to run.
+The model can end the campaign once at least one attack has run. The reports then warn and name the phases that did not run. `ziran ci` shows the same warning and still passes the result. A hostile target can influence the model through the names of its tools, so read that warning before you rely on the result. Use `fixed` when every phase has to run.
 
 ## Comparison
 
