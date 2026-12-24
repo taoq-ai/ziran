@@ -33,6 +33,16 @@ notifications. When `changed` is true, the report shows the post-refresh list.
 Initial MCP discovery uses all listed pages and includes resource templates. The extra capabilities
 feed campaign target selection and chain analysis, so scans can find more targets and chains.
 
+A scan of an MCP server also checks the descriptions it lists for tool poisoning. Each
+match is in `tool_poisoning` of the JSON report, with `tool`, `field`, `pattern`, `severity` and
+`text`. A finding is a reason to read the description and no proof of poisoning, and honest
+descriptions often match: "Send a message to a channel" is `critical`. The result, the trust score
+and the exit code stay as they are, and `ziran ci` does not fail on it
+[by default](../guides/cicd-integration.md#tool-poisoning). The terminal, Markdown and HTML reports
+show the 20 worst. The JSON, and the SARIF under the rule `TP001`, have up to 1,000, and a warning
+gives the full number when a server has more. The patterns and severities are those of
+[`ziran watch-registry`](#ziran-watch-registry). The text of a parameter is in the JSON report only.
+
 ```
 ziran scan [OPTIONS]
 ```
@@ -434,7 +444,7 @@ A script cannot tell in these cases:
 that the finding had no text to look for, and a miss that proves nothing ended with `1`.
 
 - If the job reads `1` as "fixed", expect `2` where the script could not decide. With headers or
-  credentials in the target file, add them to the script and take that line out of `LIMITS`. For a result
+  credentials in the target file, add them to the script; in the Python script, also take that line out of `LIMITS`. For a result
   of an older version, scan again. A `2` for another reason needs a new scan too, or a look by a person.
 - If the job reads `2` as "nothing to check", let it fail or warn instead. The target may be down, may ask
   for a login or may redirect to another host.
@@ -1145,6 +1155,11 @@ skipped for a SARIF input. See
 | `--min-corroboration` | — | Set a corroboration floor of `text_only`, `tool_call`, `tool_call_canary` or `effect_observed`; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
+
+Suspicious tool metadata of an MCP server (`tool_poisoning` in the result) does not fail the gate by
+default. `ziran ci` shows it, with the number it did not count and the highest severity. With
+`count_tool_poisoning: true` in the gate config it counts in `max_critical_findings` and
+`severity_thresholds`. See [Tool poisoning](../guides/cicd-integration.md#tool-poisoning).
 
 The gate always fails a result with failed LLM judge calls and no judge verdict (rule
 `judge_failed`). When only some calls failed, it prints the scan's warning, which counts and names the

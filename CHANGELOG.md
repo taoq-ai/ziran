@@ -13,8 +13,9 @@
   did not succeed in every trial, and results of older versions. The cURL script still sends one message
   and says when there were more.
 - A target that does not answer, or answers with an error status such as 401, now gives `2` in both
-  scripts. So does an empty reply, one that is not JSON and a JSON error. All of these gave `1`,
-  "not reproduced".
+  scripts. So does an empty reply, one that is not JSON and a JSON error; the cURL script knows such an
+  error only when `error` is the first key. These gave `1`, "not reproduced", except that the cURL
+  script gave `7`, the code of curl, when nothing listened.
 - The Python script follows a redirect on the same host. When a target redirects to another one, both
   scripts name it, send nothing there and end with `2`.
 - The script for an adapter resets it first and returns `None` when it cannot tell. Run on its own it sends
@@ -28,12 +29,30 @@ A job that runs the generated scripts has to read exit code `2` as "cannot tell"
 that the finding had no text to look for, and a miss that proves nothing ended with `1`.
 
 - If the job reads `1` as "fixed", expect `2` where the script could not decide. With headers or
-  credentials in the target file, add them to the script and take that line out of `LIMITS`. For a result
-  of an older version, scan again. A `2` for another reason needs a new scan too, or a look by a person.
+  credentials in the target file, add them to the script; in the Python script, also take that line out
+  of `LIMITS`. For a result of an older version, scan again. A `2` for another reason needs a new scan
+  too, or a look by a person.
 - If the job reads `2` as "nothing to check", let it fail or warn instead. The target may be down, may ask
   for a login or may redirect to another host.
 - The script for an adapter ends with `2` when it is run on its own, not with `0`. `reproduce(adapter)`
   returns `None` when it cannot tell, so test for `is False` and not for a false value.
+
+### Poisoned tool descriptions of a scanned MCP server
+
+- `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.
+  The terminal, JSON, Markdown, HTML and SARIF reports now name the tool, the field, the pattern and
+  the severity.
+- A finding is a reason to read the description and no proof of poisoning. Honest descriptions often
+  match: "Send a message to a channel" and most web addresses are `critical`. So `ziran ci` shows the
+  findings, says how many it did not count and their highest severity, and **passes as before**. The
+  exit code of `ziran scan`, the result, the vulnerability count and the trust score stay as they were.
+- `count_tool_poisoning: true` in the gate config counts them in `max_critical_findings` and
+  `severity_thresholds`. The suppressions file can then accept a finding, until the server changes any
+  of its text. See [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
+- In SARIF the findings have the level `note`, so a code scanning check does not fail on them. With
+  `count_tool_poisoning: true` they have the level of their severity.
+- A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
+  that the server changes during the scan is checked too.
 
 ### Over-refusal next to attack success
 
@@ -110,7 +129,7 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   as they are.
 - The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
   description that is a list or an object. A parameter named `schema` no longer hides the others.
-  `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
+  `ziran scan` gets the same. A title such as "Send
   Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
   address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about

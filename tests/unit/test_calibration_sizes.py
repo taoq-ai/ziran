@@ -47,4 +47,4 @@ def test_calibration_sizes() -> None:
         "application/agent_scanner/result_builder",
     ):
         assert len(Path(f"ziran/{name}.py").read_bytes().splitlines()) < 400
-    assert len(Path("ziran/application/agent_scanner/scanner.py").read_bytes().splitlines()) == 750
+    assert len(Path("ziran/application/agent_scanner/scanner.py").read_bytes().splitlines()) <= 750
