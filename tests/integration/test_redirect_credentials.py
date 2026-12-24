@@ -274,3 +274,15 @@ async def test_a_refusal_is_not_retried_and_keeps_the_circuit_closed(
             await adapter.invoke("hello")
     await adapter.close()
     assert len(target.seen) == 8 and adapter._circuit_breaker.state == CircuitState.CLOSED
+
+
+async def test_a_direct_tool_call_names_the_new_origin(servers: tuple[Server, Server]) -> None:
+    target, other = servers
+    target.location = other.url
+    adapter = _adapter(target.url, "mcp", auth=API_KEY)
+    adapter.protocol = ProtocolType.MCP
+    wire = adapter.mcp_wire
+    assert wire is not None
+    reply = await wire.call("read", {}, 5)
+    await wire.close()
+    assert other.url in (reply.error or "") and not reply.answered and other.seen == []
