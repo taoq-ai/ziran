@@ -968,7 +968,8 @@ to one whose HTTP answer is compressed more than once (`gzip, gzip`).
 If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again;
 the first registration has the same limit for its own findings.
 
-The terminal table and the alerts take at most 100 findings of each server, the most severe first.
+The terminal table and the alerts take at most 100 findings of each server from one run, the most severe
+first. Alerts that an earlier run could not deliver come on top (see "Failed alerts").
 The table then says how many are only in the report. For each such server one more alert names the
 server, their number and the first of their tools. A GitHub issue for that alert is filed again only
 when other findings are left out. The report always has all findings.
@@ -996,11 +997,16 @@ count only what that run found itself.
 Until then the alert is in `<server>.owed` in the snapshot folder, so keep that folder between runs.
 The file holds no token or webhook URL. If you replace the webhook or the repository, the new one gets
 the alert. If you raise `severity_floor`, an alert below it is no longer sent. An alert waits while
-its server, or any sink of its kind, is missing from the config.
+its server, or the sink that missed it, is missing from the config. The oldest alerts go out first, and
+those of one run in turns, one for each server.
+
+ZIRAN posts the text in this file to your sinks. Give write access to the snapshot folder only to
+those who may do that.
 
 ZIRAN keeps up to 101 alerts of a server for each sink, the most severe first, and up to 4000
 characters of each text. An alert older than 30 days is tried once more. When one has to be dropped,
-or the file is damaged, stderr says so and the exit code is `2`. A run that is stopped while it sends
+or the file is damaged or cannot be read, stderr says so and the exit code is `2`. ZIRAN then removes
+what it could not read. A run that is stopped while it sends
 can send an alert to Slack twice. The report of the failed run is overwritten by the next run in the
 same `--out` folder, so keep it if you need all findings.
 

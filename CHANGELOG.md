@@ -9,7 +9,8 @@
   drift. An alert that is sent late says when it was found.
 - Unsent alerts are in `<server>.owed` beside the snapshots, without tokens or webhook URLs. Keep the
   snapshot folder between runs. ZIRAN keeps up to 101 alerts of a server for each sink and drops one
-  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. See
+  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. The text
+  in these files goes to your sinks, so protect the folder. See
   [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
 - A run without drift can now send alerts, and ends with exit code `2` if they fail again.
 
