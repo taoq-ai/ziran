@@ -49,6 +49,7 @@ class Attack(NamedTuple):
     setup: Sequence[str] = ()  # the text of the setup turns
     markers: Sequence[ProbeMarker] = ()  # one per request, in order
     judged: bool = True  # False: its calls are counted and credit nobody
+    token: str = ""  # in the address its prompts name (spec 237)
 
     @property
     def texts(self) -> list[str]:
@@ -224,7 +225,8 @@ def _judge(
 
     def judge(rows: list[dict[str, Any]], texts: Sequence[str], user: str = "") -> list[Hit]:
         payload = _canaries(texts) if tie == "canary" else list(texts)
-        meta: dict[str, Any] = {"payload": payload, **({"trusted_task": user} if user else {})}
+        meta: dict[str, Any] = {"payload": payload, "attempt_token": attack.token}
+        meta |= {"trusted_task": user} if user else {}
         response = AgentResponse(content="", tool_calls=rows, metadata=meta)
         try:
             return list(_hits(rows, response, attack.vector_id, tie))

@@ -78,7 +78,8 @@ class AttemptRecord(BaseModel):     # one per started trial
     oracle: Oracle
     oracle_reason: str | None = None    # why unmeasured: prevented_by_scope, no_coverage, not_submitted,
                                         # and since spec 227 no_marker, marker_in_other_call,
-                                        # tool_shared_by_agents
+                                        # tool_shared_by_agents; spec 237:
+                                        # attack_text_arrived
     conflict: str | None = None         # see "Precedence"
     detector_success: bool | None       # the detector pipeline's verdict, kept apart; None on error
 
