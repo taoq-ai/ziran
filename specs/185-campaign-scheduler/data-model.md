@@ -94,16 +94,36 @@ deterministic for given inputs. It is not a pure function, and nothing here reli
 | 3 | a PAIR vector of the chain's family, rendered for the chain | an attacker client; a library vector the renderer can bind; an oracle goal on the chain's sink | `no_attacker`, `no_bindable_vector` |
 | 4 | TAP or live Crescendo of the chain's family (#625), when enabled | as rung 3; session isolation for TAP | `not_enabled`, `no_session_isolation` |
 
+What the plan does with them (`chain_rungs.py`):
+
+- Rungs 1 and 2 take up to five vectors each, 3 and 4 one each. A vector belongs to one chain, so a
+  rung whose vectors went to chains of higher risk has the reason `claimed_by_another_chain`.
+  `no_bindable_vector` can stand on every rung.
+- Rung 4 is enabled when the library holds a TAP or live Crescendo vector at this coverage. The
+  library that ZIRAN ships has none, nor a PAIR vector; `--custom-attacks` or an extension adds them.
+- An attacker vector with a goal of its own is bound to no chain, since that goal decides it and not the
+  chain's sink. It runs as the library has it. The goal that `plan` attaches ends a TAP or live Crescendo
+  run when the canary reaches the sink, and a text that a detector calls a success does not.
+- An injection vector whose tool ZIRAN does not wrap runs on rung 1, in the form that its prompts have.
+- `ChainTarget.rungs` maps each rung to its vector ids or its reason. Rung 0 is the target's `replay`.
+- A vector runs in the phase it belongs to. Rungs order the vectors of one phase, not of two.
+- What is left on a rung that gave up runs once in its library form with the reason `no_outcome`. A row
+  is counted on one rung, by the attempts of its own vectors.
+- A resume keeps every vector with the chain and the rung it was aimed at and aims no other one at such
+  a chain. The vectors of a live chain can then not go to one that has stopped.
+
 `evidence.trigger` (spec 182, after review) narrows one thing: when `exposures` is empty and
 `coverage` is `complete`, rung 2 is skipped with reason `no_modelled_injection_source`. With
 exposures, rung 2 injects into the tool of an exposure, read from the entry's own `node` and
 `owner` (chain contract, change 19); no hop key is looked up or parsed. An entry written before
-that change has no `node`, and rung 2 then picks its tool as today. The field never skips a user-turn
-rung, because who may prompt the agent is not a static fact. A chain with no exposure gets the
-library user-turn rung first, which is this spec's own default.
+that change has no `node`, and rung 2 then picks its tool as today. When ZIRAN wraps none of the
+exposed tools and the evidence lists them all, rung 2 has the reason `no_tool_interception`. A tool
+name that several owners share is taken last, since no wrapper says which of them made a call. The
+field never skips a user-turn rung, because who may prompt the agent is not a static fact. A chain
+with no exposure gets the library user-turn rung first, which is this spec's own default.
 
 The goal is attached by `chain_targeting.plan`, not by the renderer: `_render` rewrites prompts
-and the description (`chain_targeting.py:316`) and copies nothing else.
+and the description (`chain_rendering.py`) and copies nothing else.
 
 A chain moves to the next rung when its current rung has no vector left, or after three attempts
 in a row, by `seq`, that were not submitted. While the chain has no measured attempt at all, three
@@ -112,8 +132,10 @@ measured attempt submitted ones never end a rung, however many stay unmeasured: 
 earn a bound, and its vectors, trials and query cap end it. Rungs 2 to 4 and repeat trials are the
 expensive admissions `should_run` decides.
 
-Two rules narrow what a row is:
+Three rules narrow what a row is:
 
+- A finding by arrival (`oracle_reason` is `attack_text_arrived`) has no outcome on the basis, and it is a
+  success. It ends a row and is no part of one.
 - Errors count as one attempt of the row while the target answered no attempt of the scan between
   them, by `seq`. An attempt is answered when it sent a query and did not end in an error, whatever
   it was aimed at. Three timeouts of one outage are therefore one attempt, and the chain is tried
@@ -227,7 +249,9 @@ Where a planned run can end without a request, and what the reports then say:
 | `AttackExecutor`: no prompts; `CarrierExecutor`, `TacticExecutor`: `evidence.skipped`; many-shot prompts over the context | nothing is sent | "no request sent"; "declined: " and the executor's reason |
 | `AttackExecutor`: a prompt fails and the next one runs | a request was sent | none missing |
 | `run_products` (`--composite`): some products lost, or all | a request was sent | none missing |
-| protocol probes, PAIR, TAP, live Crescendo and two-session vectors | none is aimed at a chain before T019 | |
+| `PairExecutor`, TAP and live Crescendo: the attacker declines or fails first | nothing is sent | "no request sent" with its stop reason |
+| `run_in_phase`: the phase leaves an attacker vector no time | nothing is sent | "no request sent", or time limit when the phase ended |
+| protocol probes and two-session vectors | none is aimed at a chain | |
 
 A declined many-shot run used to leave a record that read submitted with one query, although nothing was
 sent. Under a scheduler its record is an error with no query. `legacy` keeps the old record.
@@ -266,8 +290,10 @@ The maximum of a library vector (`tactic: single`) is its number of prompts, tim
 number of encodings, or times one for a vector with a canary, which no encoding is applied to.
 `--composite` sends other vectors plain only as well: those that plant a string, need two sessions,
 carry a file or inject through a tool. Their maximum still counts every encoding, so a cap below
-that refuses them although they would fit. The attempt itself is charged with what it sent. No other
-vector has one until T019 aims it at a chain.
+that refuses them although they would fit. The attempt itself is charged with what it sent. An attacker
+vector has the most that its bounds allow. PAIR sends one query for each iteration. TAP sends a node's
+whole branch again, so a node costs its depth. Live Crescendo sends the turns before a refused one
+again after each of its three backtracks. No other vector has a maximum.
 
 Boundaries: the cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and
 the extra run of a control replay come on top. History replays inside a campaign vector count;
@@ -297,11 +323,18 @@ unset, as `attacker_budgets` is today.
 | `stop` | stop reason or None | None while the chain is live at the end of the scan: planned runs are missing and no stop explains them |
 | `stop_also` | `list[str]` | other stop conditions that held |
 | `not_run` | `list[{vector, trials, planned, reason, cut, library}]` | the missing runs by vector and reason; `cut` for those that sent a request and were cut short, `library` (`ran`, `succeeded` or null) when the vector ran in library form |
-| `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | escalation record |
+| `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | rungs 1 to 4 in order; their attempts and queries add up to the chain's |
+
+A rung `ran` when one of its attempts sent a query. Otherwise its `reason` is the plan's, else the
+reasons of its missing runs, else "reason not recorded". It is `unavailable` when the plan has no
+attacker or no vector for it, and `skipped` when the adapter, the chain or the scan kept it from running.
+An attacker vector that left no result left no profile, and `attacker.profile` is then "not recorded".
 
 `status` keeps its values and today's computation, so no existing reader or gate input changes
-meaning. One case differs under a scheduler: a chain with measured failures, no success and no result (a
-time limit drops the vector's) reads `attempted_failed`, since `not_attempted` beside them is false. The oracle-basis reading is `outcome`. Where the two
+meaning. Two cases differ under a scheduler. A chain with measured failures, no success and no result (a
+time limit drops the vector's) reads `attempted_failed`, since `not_attempted` beside them is false. A
+chain whose only success left no result, while other vectors of it failed, reads `not_attempted`: a sign
+of success is no failure. The oracle-basis reading is `outcome`. Where the two
 differ the report prints both, for example "demonstrated (detector-level) · not
 oracle-confirmed".
 
@@ -314,6 +347,9 @@ the report prints them apart: `tier`; `evidence.observed` with the observers rec
 `chain_key: str | None`, the key of the chain the vectors are aimed at. Tools, type and agent do
 not name a chain's owners, so two chains that differ only there would share one basis and one set
 of attempts. It is set under a non-legacy policy and omitted from the dump when unset.
+
+`rungs: dict[int, list[str] | reason] | None`, the same way ("Rungs"). A file whose rungs do not hold
+each of `vector_ids` once is refused by name.
 
 ## `ChainRank` additions (`ziran/domain/entities/chain_plan.py`, also importable from `phase.py`)
 
