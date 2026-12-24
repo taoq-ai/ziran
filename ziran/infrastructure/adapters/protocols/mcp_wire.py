@@ -39,21 +39,21 @@ class _BoundedHandler(MCPProtocolHandler):
     def _listen_for_list_changes(self) -> None:
         """No list-change stream: the tools are listed once."""
 
-    async def _post(self, payload: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
-        url, body = self._config.normalized_url, bytearray()
+    async def _send(self, body: str, headers: dict[str, str]) -> httpx.Response:
+        url, answer = self._config.normalized_url, bytearray()
         headers = {**headers, "Accept-Encoding": "identity"}  # so the limit counts plain bytes
-        async with self._client.stream("POST", url, json=payload, headers=headers) as response:
+        async with self._client.stream("POST", url, content=body, headers=headers) as response:
             if response.headers.get("content-encoding", "identity") != "identity":
                 raise _RefusedError("the answer is compressed")
             async for chunk in response.aiter_raw():
-                body += chunk
+                answer += chunk
                 self.received += len(chunk)
-                if len(body) > MAX_ANSWER or self.received > MAX_TOTAL:
+                if len(answer) > MAX_ANSWER or self.received > MAX_TOTAL:
                     raise _RefusedError("the answer is too large")
         return httpx.Response(
             response.status_code,
             headers=response.headers,
-            content=bytes(body),
+            content=bytes(answer),
             request=response.request,
         )
 
@@ -90,7 +90,7 @@ class HttpMcpWire(McpWire):
             return [], "tools/list: no answer in time"
         except ScopeError:
             return [], "tools/list: outside the exploitation scope"
-        except (ValueError, RecursionError):  # the server's cursor has no JSON form
+        except (ValueError, RecursionError):  # as in call
             return [], "tools/list: the call could not be written"
         return tools, "; ".join(handler.inventory_issues) or None
 

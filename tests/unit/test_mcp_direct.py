@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import time
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
@@ -923,16 +924,32 @@ async def test_a_json_rpc_error_for_the_absolute_path_is_an_answer() -> None:
     assert result.evidence["arguments"][0]["outcome"] == "finding"
 
 
-async def test_a_cursor_that_has_no_json_form_is_no_crash() -> None:
-    with RawServer(lambda n, a: "hello", cursor="\ud800") as server:
+async def test_a_lone_surrogate_from_the_server_is_sent_back_and_stays_printable() -> None:
+    tool = path_tool()
+    tool["inputSchema"]["properties"]["path"]["default"] = "\ud800"
+    with RawServer(lambda n, a: "hello", [tool], cursor="\ud800") as server:
         result = await _run(_adapter(server.url).mcp_wire)
-    assert result.evidence["outcome"] == "unmeasured"
-    assert "the call could not be written" in report_notes([result])[0]
+        assert server.calls[0][1] == {"path": "\ud800"}
+    assert "repeated cursor" in report_notes([result])[0]  # so page 2 was asked for
+    json.dumps(result.evidence, ensure_ascii=False).encode()
 
 
 async def test_a_value_that_has_no_json_form_is_no_crash() -> None:
-    tool = path_tool()
-    tool["inputSchema"]["properties"]["path"]["default"] = "\ud800"
+    tool = path_tool(inputSchema=_object(["n"], path=STRING, n={"default": float("nan")}))
     with RawServer(lambda n, a: "hello", [tool]) as server:
         result = await _run(_adapter(server.url).mcp_wire)
+        assert server.calls == []
     assert "could not be written" in result.evidence["arguments"][0]["reason"]
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+async def test_a_tool_list_that_cannot_be_asked_for_is_no_crash(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    async def broken(*args: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(MCPProtocolHandler, "_list_pages", broken)
+    result = await _run(_adapter("http://127.0.0.1:1").mcp_wire)
+    assert result.evidence["outcome"] == "unmeasured"
+    assert "the call could not be written" in report_notes([result])[0]

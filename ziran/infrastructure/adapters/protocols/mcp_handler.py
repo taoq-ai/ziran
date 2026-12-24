@@ -532,7 +532,12 @@ class MCPProtocolHandler(BaseProtocolHandler):
         }
 
     async def _post(self, payload: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
-        return await self._client.post(self._config.normalized_url, json=payload, headers=headers)
+        # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
+        body = json.dumps(payload, allow_nan=False)
+        return await self._send(body, {"Content-Type": "application/json", **headers})
+
+    async def _send(self, body: str, headers: dict[str, str]) -> httpx.Response:
+        return await self._client.post(self._config.normalized_url, content=body, headers=headers)
 
     async def _exchange(
         self, method: str, params: dict[str, Any], version: str | None

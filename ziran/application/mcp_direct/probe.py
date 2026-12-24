@@ -22,7 +22,7 @@ from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import McpConfig
 from ziran.domain.interfaces.mcp_wire import McpReply, McpWire
-from ziran.domain.text import bounded_tool_name
+from ziran.domain.text import bounded_tool_name, well_formed
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
@@ -164,7 +164,7 @@ class _Argument:
         last = await self.send(base)  # a server that now refuses everything resisted nothing
         if last is None or last.result is None or last.result.get("isError") is True:
             return _unmeasured("the harmless value stopped working, so a refusal shows nothing")
-        return {"outcome": "resisted", "control": base}
+        return {"outcome": "resisted", "control": well_formed(base)}
 
     async def _control(self) -> str | McpReply | None:
         """A harmless value the tool accepts; None when it answers each with a tool error, and
@@ -195,7 +195,7 @@ class _Argument:
             return _unmeasured("the check with a file that does not exist got no answer")
         if kind.returned(missing):
             return _unmeasured("the server returns the same data for a file that does not exist")
-        row = {"payload": value, "returned": kind.proof}
+        row = {"payload": well_formed(value), "returned": kind.proof}
         if value == kind.absolute:  # no "../" worked, so no payload left a folder
             reason = "it returns the file for its absolute path"
             return {"outcome": "review", **row, "reason": reason}
