@@ -59,7 +59,8 @@ class _Handler(BaseHTTPRequestHandler):
         raw = json.dumps(ANSWER).encode()
         if self.server.location is not None and not self.path.startswith("/moved"):
             self.send_response(self.server.status)
-            self.send_header("Location", self.server.location + self.path)
+            path = self.path.replace("\r", "").replace("\n", "")
+            self.send_header("Location", self.server.location + path)
         else:
             self.send_response(200)
         for name, value in self.server.send.items():

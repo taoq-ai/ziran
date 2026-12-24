@@ -145,7 +145,8 @@ async def test_an_agent_card_url_elsewhere_is_the_operators_choice() -> None:
 
     reply = await HttpA2AWire(config, build).get(f"{AWAY}/card", "target")
     assert seen == [f"{AWAY}/card"]
-    assert reply.status == 0 and "https://third.example" in (reply.error or "")
+    refused = RedirectRefusedError(httpx.URL("https://third.example/"))
+    assert (reply.status, reply.error) == (0, str(refused))
 
 
 @pytest.mark.parametrize("held", [True, False])
