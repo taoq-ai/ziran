@@ -4,15 +4,22 @@
 
 `chain_planner` recomputes everything from all results on each call, as today. Under a
 non-legacy policy the unit is spec 186's `AttemptRecord`, joined to a chain by `chain_key`.
-Records with `replayed` are skipped everywhere.
+Records with `replayed` are skipped everywhere. An attempt that was not submitted (refused,
+blocked or failed) counts in no posterior, stage counts included, unless the oracle confirmed its
+effect.
 
 Basis, one per chain, fixed before the chain's first attempt and written to
 `metadata["scheduler"]`:
 
 | Basis | When | A positive | A negative |
 |---|---|---|---|
-| `oracle` | the adapter's wrapper covers the chain's sink, or a receiver or a declared state check can decide `send_done` | `oracle == "confirmed"` | `oracle == "negative"` |
+| `oracle` | the adapter's wrapper covers the chain's sink, or a declared state check can decide `send_done` | `oracle == "confirmed"` | `oracle == "negative"` |
 | `judge` | otherwise | `detector_success` on a submitted attempt | a submitted attempt without it |
+
+A chain that only a receiver can observe is on the judge basis. A receiver confirms a send but
+never rules one out, so on the oracle basis such a chain would have no negative, and after 50
+failures it would still rank as one never tried. A receiver's confirmation still marks the chain
+as confirmed.
 
 A judge positive never becomes an oracle confirmation. On the judge basis a chain stops on a
 judge positive with `stop = "judge_positive"`, and its status stays what today's rule gives.
@@ -38,6 +45,10 @@ the chain's basis, whatever the shape.
 
 Counts are per chain. Two chains that share a tool do not share counts in this round.
 
+A resume keeps a stored `end_to_end` shape: chains whose vectors all ran before the interruption
+are no longer aimed at, so the shape computed again could differ with no setting changed. A stored
+`nested` shape becomes `end_to_end` only when an aimed chain has no nested shape.
+
 ## Score and order
 
 ```text
@@ -51,8 +62,9 @@ sort key = (confirmed, stopped, has_measured_attempt, -round(score, 9), -between
 
 The end-to-end shape is the same with one factor. `chain_key` is spec 181's public `chain_key(chain)`
 (`ziran/domain/entities/capability.py`, also `evidence.chain_key`), whose string order is total
-(a missing agent sorts before any named one). An arm is that key. `phase_occurrence` counts `replan` calls
-of the campaign and is kept in the checkpoint, so a phase that runs twice draws twice.
+(a missing agent sorts before any named one). An arm is that key. `phase_occurrence` counts the
+phases that have ended and is kept in the checkpoint, so a phase that runs twice draws twice and
+all `replan` calls of one phase agree.
 
 `replan` stays what it is today apart from the score: it writes pooled edge estimates to the
 graph and reorders `steering.vectors` in place (`chain_planner.py:34` to `88`). It is
@@ -174,7 +186,7 @@ There is no `level` field. The chain contract describes a chain by three separat
 the report prints them apart: `tier`; `evidence.observed` with the observers recorded by specs
 184 and 186; and `status` with `outcome`.
 
-## `ChainRank` additions (`ziran/domain/entities/phase.py`)
+## `ChainRank` additions (`ziran/domain/entities/chain_plan.py`, also importable from `phase.py`)
 
 `score: float`, `draw: float | None` (the product of draws under `thompson`), `rung: int`,
 `agent: str | None`, `eligible: str` (`live`, or the stop reason).
@@ -192,4 +204,5 @@ the report prints them apart: `tier`; `evidence.observed` with the observers rec
 differ from the stored record is refused before the adapter loads, naming the field. Results
 recorded before the checkpoint keep the snapshot they were made on: a chain whose key or
 `flow_version` changed after rediscovery starts a new stream and its old records are shown and
-not counted.
+not counted. `flow_version` is the version of the evidence format, not a digest of the witness: a
+path that changes under the same key and version keeps its stream.

@@ -5,30 +5,41 @@ estimate from the results of those vectors so far. Chains no vector has demonstr
 by expected payoff (estimate times impact; impact from severity and blast radius), chokepoints
 first on a tie, and their vectors are put in that order. The estimate is recomputed from all
 results each time, so a resumed or replayed phase never counts a result twice.
+
+Under the ``mean`` and ``thompson`` policies (spec 185) a chain is ranked by the Beta posterior of
+its own attempt records instead, by its mean or by a seeded draw. The rest stays as it is.
 """
 
 from __future__ import annotations
 
 import itertools
+import math
+import random
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
+from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
+from ziran.application.agent_scanner.stages import chain_ports
 from ziran.application.agent_scanner.trials import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ChainAttempt, ExploitPrior
 from ziran.domain.entities.phase import ChainRank
+from ziran.domain.entities.stage import STAGES
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from ziran.application.agent_scanner.chain_scheduler import Policy, SchedulerRecord
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.knowledge_graph.flows import Demonstration
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.phase import ChainTarget
+    from ziran.domain.entities.stage import AttemptRecord
 
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 _NO_PRIOR = ScanPriors()
@@ -39,14 +50,29 @@ def replan(
     graph: AttackKnowledgeGraph,
     results: Sequence[AttackResult],
     priors: ScanPriors | None = None,
+    *,
+    policy: Policy = "legacy",
+    seed: int | None = None,
+    phase_occurrence: int = 0,
 ) -> list[ChainRank]:
     """Rank *steering*'s chains, write the estimates to the graph, reorder ``steering.vectors``.
 
     Returns the ranking, best first; demonstrated chains come last. A chain's exploit prior
     (spec 183, *priors*) enters its estimate only; edges keep Beta(1 + s, 1 + f).
+
+    Under another *policy* than ``legacy`` the order is: chains with no measured attempt, the
+    others by score, chains with a success no oracle confirmed, confirmed chains; ties by
+    betweenness, then by chain key. ``steering.scheduler`` holds each chain's basis and the
+    model shape.
+
+    Raises:
+        ValueError: *policy* is not ``legacy`` and the steering has no scheduler record.
     """
     if not steering.targets:
         return []
+    scheduler = steering.scheduler if policy != "legacy" else None
+    if policy != "legacy" and scheduler is None:
+        raise ValueError(f"the {policy} policy needs the record in steering.scheduler")
     wins, losses = tally(results)
     chains = {
         (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
@@ -55,7 +81,8 @@ def replan(
     central = {n["id"]: n["centrality"] for n in graph.export_state()["nodes"]}
     config = graph.blast_radius_config
     pooled: dict[tuple[str, str, str], list[int]] = {}  # an edge two chains cross pools both
-    ranked: list[tuple[ChainRank, list[str]]] = []
+    records = _attempts_by_chain(results) if policy != "legacy" else {}
+    ranked: list[tuple[tuple[Any, ...], ChainRank, list[str]]] = []
     for target in steering.targets:
         if not target.vector_ids:
             continue  # a chain the replay held back (spec 184): nothing to rank
@@ -92,18 +119,120 @@ def replan(
             agent=target.agent,
             estimate_kind="ranking_score" if prior.informed else "beta_1_1",
         )
-        ranked.append((rank, target.vector_ids))
+        order_by: tuple[Any, ...]
+        if scheduler is None:
+            order_by = (rank.demonstrated, -round(rank.payoff, 9), -rank.betweenness)
+        else:
+            key, mine = _own_attempts(target, chain, records)
+            draws = f"{seed}/{POLICY_VERSION}/{phase_occurrence}" if policy == "thompson" else None
+            order_by = _score(rank, key, mine, prior, scheduler, draws)
+        ranked.append((order_by, rank, target.vector_ids))
     for (u, v, edge_type), (s, f) in pooled.items():
         graph.set_success_estimate(u, v, edge_type, 1 + s, 1 + f)
-    # stable sort: on a full tie the analyzer's risk order stands
-    ranked.sort(key=lambda r: (r[0].demonstrated, -round(r[0].payoff, 9), -r[0].betweenness))
+    ranked.sort(key=lambda r: r[0])  # stable: on a full legacy tie the analyzer's order stands
     order = {
-        vid: steering.vectors[vid] for _, ids in ranked for vid in ids if vid in steering.vectors
+        vid: steering.vectors[vid] for *_, ids in ranked for vid in ids if vid in steering.vectors
     }
     order |= steering.vectors  # a vector no target lists keeps its place after them
     steering.vectors.clear()  # in place: the scanner holds this dict for every later phase
     steering.vectors.update(order)
-    return [r for r, _ in ranked]
+    return [rank for _, rank, _ in ranked]
+
+
+def rank_chains(
+    steering: ChainSteering, graph: AttackKnowledgeGraph, results: Sequence[AttackResult]
+) -> list[ChainRank]:
+    """:func:`replan` with the priors and the scheduler the campaign's *steering* carries, so
+    every call of one phase gives one ranking."""
+    s = steering.scheduler
+    if s is None:
+        return replan(steering, graph, results, steering.priors)
+    return replan(
+        steering,
+        graph,
+        results,
+        steering.priors,
+        policy=s.policy,
+        seed=s.seed,
+        phase_occurrence=s.phase_occurrence,
+    )
+
+
+def _score(
+    rank: ChainRank,
+    key: str,
+    records: Sequence[AttemptRecord],
+    prior: ExploitPrior,
+    scheduler: SchedulerRecord,
+    draws: str | None,
+) -> tuple[Any, ...]:
+    """Score *rank* by its posterior mean, or by a draw keyed by *draws*, and return its place."""
+    yes, no = _outcomes(records, scheduler.basis.get(key))
+    if scheduler.model_shape == "nested":
+        betas = _stage_betas(records, prior)
+    else:
+        betas = {"end_to_end": (prior.a + yes, prior.b + no)}
+    if draws is None:
+        chance = math.prod(a / (a + b) for a, b in betas.values())
+    else:
+        chance = math.prod(_draw(f"{draws}/{key}/{s}", a, b) for s, (a, b) in betas.items())
+        rank.draw = chance
+    rank.score = rank.impact * chance
+    confirmed = any(r.oracle == "confirmed" for r in records)
+    groups = (confirmed, yes > 0, yes + no > 0)
+    return (*groups, -round(rank.score, 9), -rank.betweenness, key)
+
+
+def _attempts_by_chain(results: Sequence[AttackResult]) -> dict[str, list[AttemptRecord]]:
+    """The attempts a posterior may count, by chain key: not replayed, and submitted. A refused,
+    blocked or failed attempt says nothing unless its effect was confirmed (spec 186)."""
+    found: dict[str, list[AttemptRecord]] = {}
+    for record in (a for r in results for a in r.attempts):
+        submitted = record.stages.submission == "submitted" or record.oracle == "confirmed"
+        if record.chain_key is not None and submitted and not record.replayed:
+            found.setdefault(record.chain_key, []).append(record)
+    return found
+
+
+def _own_attempts(
+    target: ChainTarget, chain: DangerousChain | None, records: dict[str, list[AttemptRecord]]
+) -> tuple[str, list[AttemptRecord]]:
+    """The chain's key and its attempts, those on the flow version it has now."""
+    evidence = chain.evidence if chain is not None else {"agent": target.agent}
+    vtype = target.vulnerability_type
+    listed = {"tools": target.tools, "vulnerability_type": vtype, "evidence": evidence}
+    key = stored_key(listed)
+    if key not in records:
+        return key, []
+    version = chain_ports(listed, None).flow_version
+    return key, [r for r in records[key] if r.stages.flow_version == version]
+
+
+def _outcomes(records: Sequence[AttemptRecord], basis: str | None) -> tuple[int, int]:
+    """Positives and negatives on the chain's basis; a judge verdict never decides an oracle's."""
+    if basis == "oracle":
+        seen = [r.oracle for r in records]
+        return seen.count("confirmed"), seen.count("negative")
+    yes = sum(r.detector_success is True for r in records)
+    return yes, len(records) - yes
+
+
+def _stage_betas(
+    reached: Sequence[AttemptRecord], prior: ExploitPrior
+) -> dict[str, tuple[float, float]]:
+    """Each stage's posterior, over the attempts that passed every stage before it."""
+    betas = {}
+    for stage in STAGES:
+        a, b = prior.stages.get(stage, (1.0, 1.0))
+        seen = [getattr(r.stages, stage) for r in reached]
+        betas[stage] = (a + seen.count("yes"), b + seen.count("no"))
+        reached = [r for r, value in zip(reached, seen, strict=True) if value == "yes"]
+    return betas
+
+
+def _draw(key: str, a: float, b: float) -> float:
+    """One Beta draw that depends on *key* alone, not on which other chains exist."""
+    return random.Random(key).betavariate(a, b)
 
 
 def tally(results: Sequence[AttackResult]) -> tuple[Counter[str], Counter[str]]:

@@ -18,6 +18,9 @@ labelled as one; with `mean` or `thompson` the prior and the counts describe the
 
 ## Planner signatures
 
+The signatures once every part is built. As built after T007, `replan` has no `stop_below` or
+`chain_queries` and `attempts` has no `policy` or `stop_below`; T012 adds them.
+
 ```python
 def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
            phase_occurrence=0, stop_below=None, chain_queries=None) -> list[ChainRank]
@@ -29,7 +32,10 @@ def attempts(chains, targets, results, *, priors=None, policy="legacy",
 
 With the defaults `replan` and `attempts` are today's functions, field for field. `replan`
 writes edge estimates and reorders `steering.vectors`; the same arguments give the same ranking,
-so the calls in `phase_executor.py:177` and `chain_targeting.py:246` agree. `should_run` reads
+so the calls in `phase_executor.py` and `chain_targeting.campaign_context` agree. Under `mean` or
+`thompson` it reads the basis and the model shape from `steering.scheduler`, a `SchedulerRecord`
+(`chain_scheduler.py`), and raises a `ValueError` without one; `rank_chains(steering, graph,
+results)` passes the record's policy, seed and phase count. `should_run` reads
 and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`.
 FR-007 and this signature are the same thing.
 
