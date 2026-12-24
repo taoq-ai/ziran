@@ -65,8 +65,8 @@
   never imported or run. **A critical combination gives exit code `1`, so an audit that passed can
   fail after this update**, also with `--baseline`, which holds Claude Code agents only.
 - An agent that cannot be read in full, for example because its tools come from another file, is named
-  in the output and is a possible `CC001` row in JSON and SARIF. It does not change the exit code. An
-  analysis that a limit cut short does.
+  in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
+  not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
 - The guide lists [what is not found](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
 
 ### `ziran audit`: SA003 on Python leaves out text that is no code

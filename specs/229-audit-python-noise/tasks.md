@@ -24,7 +24,9 @@
 - [x] Test the acceptance line, and see it fail on `develop`.
 - [x] Measure hostile files, and run the reader over the source of the SDKs.
 - [x] Reverse each guard once and see a test fail.
-- [x] Update the guide and the changelog.
+- [x] Update the guide, the command reference and the changelog.
+- [x] Bound each name and text where it enters the reader, and name what a limit cut.
+- [x] Run the new tests on Python 3.11, 3.12, 3.13 and 3.14.
 
 ## Out of this PR: part 3, the other checks
 

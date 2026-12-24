@@ -124,19 +124,27 @@ outside this file (desk.py:12)
 
 | Case | What you see |
 |------|--------------|
-| A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know | The message above, as a possible `CC001` row in JSON and SARIF. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
-| Too many tools, agents or steps for one analysis | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1` |
+| A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
+| Too many tools, agents or steps for one analysis, a name that is too long, or a file that imports an SDK and is over 256 KiB or nested too deep for Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
 | An agent in [test code](#sa003-on-python) | `low` |
-| `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only. |
+| `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only, so there is no way yet to accept a combination of a Python agent. |
+| A symbolic link to a `.py` file | It is followed and read |
 
 What is not found:
 
-- combinations across agents that work together, by a handoff or in a crew,
+- combinations across agents that work together, by a handoff, in a crew, as `subagents`, or as two
+  `ToolNode`s of one graph,
 - one tool that sends a file with a fixed name or a row of a database, since its code decides that and
   not the model (a tool that sends the file the model names is reported),
 - an agent as a class with its tools in the class body (`class Desk(Agent): tools = [...]`),
-- agents in a file that imports none of the SDKs, and tools that a middleware adds,
-- a shell tool that only its description gives away.
+- agents in a file that imports none of the SDKs,
+- tools that reach an agent another way than `tools=`: through a middleware, `knowledge_sources`,
+  `llm.bind(functions=[...])`, or a function of the file that appends to the list it is given,
+- a web search tool, or `curl` started as a program, beside a tool that reads a file,
+- a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
+  with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
+
+Each file has its own limits for size and steps. There is no time limit for all files together.
 
 ## Example Output
 

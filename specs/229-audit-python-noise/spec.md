@@ -72,9 +72,9 @@ The audit starts from the whole. A name, a method or a list that no table and no
 | A key from the environment or a file with a fixed name, in a tool that sends or queries | It is the tool's own setting. In any other tool it counts as read. |
 | Two things that one tool does by itself | Its code decides that, not the model. A path or a variable that the model names, and that the same tool sends, does count. |
 
-**Rule, severity and exit code** are those of the chains that the audit reports for a Claude Code agent, so a gate or a baseline needs no new rule: `CC001`, and `LT001` for the lethal trifecta, with the severity of the chain. A critical one gives exit code `1`. The place is the line that makes the agent, and the message has each tool with its line. An agent that was not read in full is a `CC001` row of the possible tier, `medium`, of the type `incomplete_inventory`. Such a row does not change the exit code, as for Claude Code agents: an agent with tools from another file is ordinary code, and its owner could not make the audit pass. The text output names it.
+**Rule, severity and exit code** are those of the chains that the audit reports for a Claude Code agent, so a gate or a baseline needs no new rule: `CC001`, and `LT001` for the lethal trifecta, with the severity of the chain. A critical one gives exit code `1`. The place is the line that makes the agent, and the message has each tool with its line. An agent that was not read in full is a `CC001` row of the possible tier, `medium`, of the type `incomplete_inventory`. Such a row does not change the exit code, as for Claude Code agents: an agent with tools from another file is ordinary code, and its owner could not make the audit pass. The text output names it, and `--severity` never hides it.
 
-An analysis that a limit cut short fails the audit, as it does for a Claude Code agent: more than 100 things that the tools of one agent do, more agents than one analysis takes, or code that takes too many steps. At most ten tools that do the same are analysed for one agent. More of them make no new kind of combination.
+An analysis that a limit cut short names the agent or the file and fails the audit, as it does for a Claude Code agent: more than 100 things that the tools of one agent do, more agents than one analysis takes, code that takes too many steps, a name over 200 characters, an imported name over 500, or a file that imports an SDK and that Python cannot parse because of its size or its nesting. This holds for the scripts of a skill too. The checks `SA001` to `SA010` still read all of such a file. At most ten tools that do the same are analysed for one agent. More of them make no new kind of combination.
 
 A combination in test code is `low`. A baseline holds no Python agent, so `--baseline` never accepts one.
 
@@ -82,15 +82,18 @@ A combination in test code is `low`. A baseline holds no Python agent, so `--bas
 
 | Code | Why |
 |---|---|
-| `Agent(tools=[share], handoffs=[reader])`, a `Crew` of two agents, and other agents that work together | Each agent is read on its own. |
+| `Agent(tools=[share], handoffs=[reader])`, a `Crew` of two agents, two `ToolNode`s of one graph, and other agents that work together | Each agent is read on its own. |
+| `more(TOOLS)`, where `more` appends to the list, and `llm.bind(functions=[...])` | What a function does to a list that it gets is not followed, and `functions=` is not read. |
+| A web search tool, or `curl` started as a program, beside a tool that reads a file | The chain analysis has no pattern for these pairs. |
+| A shell tool on its own | A Claude Code agent with `Bash` gets an `unrestricted_execution` row. Here `SA003` reports the line. |
 | One tool that sends a file with a fixed name or a row of a database | Its code decides that, not the model. |
 | `class Desk(Agent): tools = [...]` | No call makes the agent with its tools. |
-| An agent in a file that imports no SDK, or tools that a middleware adds | Nothing in the file says that it is an agent, or has more tools. |
+| An agent in a file that imports no SDK, or tools that a middleware or `knowledge_sources` adds | Nothing in the file says that it is an agent, or has more tools. |
 | A shell tool that only its description gives away | Descriptions are not read. The library it uses does count. |
 
 ## A file that is not parsed
 
-A syntax error, Python 2, a null byte, nesting too deep for the parser, more than 256 KiB, aliases that would fill the memory, or any other failure: each line of that file is searched as text, as before this change, and the message says so. This is noisy and never silent, and the other files are not affected. The limit is 256 KiB because Python 3.11 and 3.12 need quadratic time for a long f-string. Files without the suffix `.py` are searched as text as well.
+A syntax error, Python 2, a null byte, nesting too deep for the parser (Python 3.11 gives up at chains of about 1,000 calls, later versions parse 3,000), more than 256 KiB, aliases that would fill the memory, or any other failure: each line of that file is searched as text, as before this change, and the message says so. This is noisy and never silent, and the other files are not affected. The limit is 256 KiB because Python 3.11 and 3.12 need quadratic time for a long f-string. Files without the suffix `.py` are searched as text as well.
 
 ## Own patterns
 
@@ -115,6 +118,7 @@ A user's pattern may look for an argument, such as `shell=True`, which no name h
 - A user's own pattern goes silent. It does not, because its default is the old meaning.
 - A combination is missed and the agent reads as clean. So all that is not understood is a gap, and the tests hold each shape that was tried.
 - An honest agent fails a build. The fixtures hold three agents for each SDK as its documentation writes them, five of them clean.
+- A very long name makes a pattern slow or a message huge. Names and texts are cut or refused where they enter the reader, and the tests hold a long name and a long blank run for each kind.
 - A hostile agent uses up the time so that another one is not read. Each agent has its own limit, one of the file is above it, and a cut analysis fails the audit.
 
 ## Dangerous lines that are silent now
@@ -143,6 +147,6 @@ Each of these was reported by the line search. They are in the test table too, a
 
 ## Out of scope
 
-`ziran audit` follows no import into another file of the project.
+`ziran audit` follows no import into another file of the project. It has no way yet to accept a combination of a Python agent, no time limit over all files together, and it follows a symbolic link to a file. The guide says so.
 
 SA009 (SQL in `execute`), SA007 (`load_tools`), SA006 (`traceback`) and SA002 (one `if not` anywhere counts as validation for all tools) could read calls from the same tree. Their comments and docstrings are part 3, see above.
