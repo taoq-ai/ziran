@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from ziran.domain.entities.attack import AttackVector
+    from ziran.domain.entities.exploitation import ExploitScope
 
 ExtensionPoint = Literal["attacker", "generator", "receiver", "prior"]
 
@@ -48,8 +49,8 @@ class Extension:
     supplied: list[str] = field(default_factory=list)
     failures: int = 0
     detail: str | None = None  # the first failure, in ziran's words
-    # the scope file's sinks, the hosts a receiver's address may name; None: loopback only (spec 237)
-    sinks: tuple[str, ...] | None = None
+    # what the hosts of a receiver's address are checked against; None: loopback only (spec 237)
+    scope: ExploitScope | None = None
     gives_address: bool = False  # a receiver with an address for a remote target (spec 237)
 
     def __post_init__(self) -> None:

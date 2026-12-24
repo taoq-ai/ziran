@@ -8,6 +8,8 @@ from collections import Counter
 from math import comb
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.remote_receiver import strongest_arrival
 from ziran.application.agent_scanner.tool_extraction import all_extracted
@@ -185,6 +187,15 @@ def chain_measure(
     )
 
 
+def read_measure(raw: Any) -> ChainMeasure | None:
+    """A chain's measure, or None when absent or of a shape this release does not read (kept
+    as opaque data, never projected)."""
+    try:
+        return ChainMeasure.model_validate(raw) if raw else None
+    except ValidationError:
+        return None
+
+
 def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
     """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
     key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
@@ -202,6 +213,18 @@ def of_its_chain(result: AttackResult) -> bool:
     """Whether the result counts for the chain its vector is aimed at: the one reader of the marks of
     a vector that did not run or was cut (241), and of one that ran as the library has it (185)."""
     return {"not_run", "library_form", "stopped_by"}.isdisjoint(result.evidence)
+
+
+def undone(trials: Mapping[str, Any]) -> int:
+    """How many of a result's *trials* a chain scheduler never started (spec 185). Without one they
+    read unmeasured, as before; so they do beside a table this release does not read."""
+    try:
+        table = StageTable.model_validate(trials.get("stages"))
+    except ValidationError:
+        return 0
+    if table.sampling != "adaptive":
+        return 0
+    return max(0, int(trials["k"]) - table.started - table.replayed)
 
 
 def combine(

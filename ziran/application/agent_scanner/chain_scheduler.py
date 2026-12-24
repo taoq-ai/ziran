@@ -14,13 +14,14 @@ import platform
 import secrets
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, NonNegativeInt, StrictInt
+from pydantic import Field, NonNegativeInt
 
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_attempts import chain_finder, outstanding
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.domain.entities.capability import chain_key
-from ziran.domain.entities.stage import AttemptRecord
+from ziran.domain.entities.chain_plan import ChainTarget, SchedulerSettings
+from ziran.domain.entities.stage import AttemptRecord  # noqa: TC001 (pydantic reads it)
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -38,33 +39,14 @@ POLICY_VERSION = 1  # part of every draw's key: raise it when a policy ranks dif
 LOST = "lost"  # what an interruption left without a record; no attempt id reads like it
 
 
-class SchedulerRecord(BaseModel):
-    """What a ranking under ``mean`` or ``thompson`` depends on, beside the results."""
+class SchedulerRecord(SchedulerSettings):
+    """What a ranking under ``mean`` or ``thompson`` depends on, beside the results. No result or
+    report shows the fields that this class adds: only a resume needs them."""
 
-    policy: Literal["mean", "thompson"]
     policy_version: int = POLICY_VERSION
-    seed: StrictInt
-    model_shape: Literal["nested", "end_to_end"] = Field(
-        default="end_to_end",
-        description="One shape for every ranked chain: a posterior per stage, or one per attempt",
-    )
-    basis: dict[str, Literal["oracle", "judge"]] = Field(
-        default_factory=dict,
-        description="Chain key -> what decides an attempt, fixed before the chain's first one",
-    )
-    prior_sha256: str | None = None
     python: str = Field(default_factory=platform.python_version)
     phase_occurrence: NonNegativeInt = Field(
         default=0, description="Phases ended so far, so a phase that runs twice draws twice"
-    )
-    stop_below: float | None = Field(
-        default=None, gt=0, lt=1, description="A chain is futile once its 95% bound is below this"
-    )
-    chain_queries: StrictInt | None = Field(
-        default=None, gt=0, description="The most target queries one chain may be charged"
-    )
-    encodings: NonNegativeInt = Field(
-        default=0, description="Encoded variants sent beside each prompt: part of a vector's most"
     )
     reservations: dict[str, dict[str, NonNegativeInt]] = Field(
         default_factory=dict,
@@ -75,6 +57,16 @@ class SchedulerRecord(BaseModel):
         default_factory=dict,
         description="Vector and phase -> the attempts no result holds: the vector failed, or it is "
         "still running",
+    )
+    aimed: dict[str, ChainTarget] = Field(
+        default_factory=dict,
+        description="Chain key -> its target with every vector planned against it, also by an "
+        "interrupted run: a resume keeps only the vectors that ended",
+    )
+    missed: dict[str, str] = Field(
+        default_factory=dict,
+        description="Why planned runs did not happen: by vector for those left, or by "
+        "vector#trial for that one",
     )
 
     def can_fail(self, key: str) -> bool:
@@ -133,6 +125,12 @@ def schedule(
     elif seed is None:
         seed = secrets.randbits(32)
     crossed = config.get("composite")  # spec 235: takes the place of the encodings
+    aimed_at = {} if stored is None else dict(stored.aimed)
+    for t in steering.targets:
+        if t.chain_key is not None and t.vector_ids:
+            ids = [*(aimed_at[t.chain_key].vector_ids if t.chain_key in aimed_at else ())]
+            ids = list(dict.fromkeys([*ids, *t.vector_ids]))
+            aimed_at[t.chain_key] = t.model_copy(update={"vector_ids": ids})
     record = SchedulerRecord(
         policy=config["chain_scheduler"],
         seed=seed,
@@ -147,8 +145,11 @@ def schedule(
         judge=config.get("llm_client") is not None
         and "llm_judge" not in (detectors.disabled if detectors is not None else ()),
         unmeasured={} if stored is None else stored.unmeasured,
+        trials=int(config.get("trials", 1)),
+        aimed=aimed_at,
+        missed={} if stored is None else stored.missed,
     )
-    private = {"basis", "reservations", "unmeasured"}
+    private = {"basis", "reservations", "unmeasured", "aimed", "missed"}
     logger.info("chain_scheduler", **record.model_dump(exclude=private))
     shared = record.stop_below is not None and not scanner.adapter.isolates_sessions
     if blind := sum(shared or not record.can_fail(key) for key in record.basis):
@@ -179,8 +180,8 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
     """Refuse a resume that would rank otherwise than the interrupted run did.
 
     Raises:
-        ValueError: the policy, its version, the seed, the prior, the threshold or the query cap
-            differs, by name.
+        ValueError: the policy, its version, the seed, the prior, the threshold, the query cap
+            or the number of trials differs, by name.
     """
     artifact = config.get("exploit_prior")
     now = {"policy": config.get("chain_scheduler", "legacy")}
@@ -193,6 +194,7 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
             "prior": stored.prior_sha256,
             "stop_below": stored.stop_below,
             "chain_queries": stored.chain_queries,
+            "trials": stored.trials,
         }
         now |= {
             "policy version": POLICY_VERSION,
@@ -200,6 +202,7 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
             "prior": None if artifact is None else artifact.sha256,
             "stop_below": config.get("stop_below"),
             "chain_queries": config.get("chain_queries"),
+            "trials": int(config.get("trials", 1)),
         }
         if stored.python != platform.python_version():
             logger.warning("chain_scheduler_python_changed", stored=stored.python)  # may draw anew

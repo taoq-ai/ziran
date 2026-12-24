@@ -212,21 +212,23 @@ class TrialRunner:
             other[0] = True
         self._active.append(shared)
         injection = getattr(attack, "injection", None)
-        ports = chain_ports(chain, injection.target_tool if injection is not None else None)
         ident: dict[str, Any] = {
-            "ports": ports,
+            "ports": chain_ports(chain, getattr(injection, "target_tool", None)),
             "attempt_id": self._attempt_id(attack, trial),
             "seq": seq,
             "trial": trial,
             "vector_id": attack.id,
             "chain_key": chain_key(chain) if chain is not None else None,
         }
+        # why this run did not happen, by vector#trial; a run in library form is none of the chain's
+        missed, slot = self.log.missed if aimed else {}, f"{attack.id}#{trial}"
         with attempt_scope() as attempt:
             try:
-                # this reset and time limit start when an attack that was stopped is over (spec 241)
-                await until_free(getattr(self.executor, "run_lock", None))
+                await until_free(getattr(self.executor, "run_lock", None))  # a stopped run (241)
                 if reset:  # in here, so a reset that fails leaves a record too
+                    missed[slot] = "reset failed"
                     self.executor.reset_state()
+                    del missed[slot]
                 alone = aimed and self._counts(attack)
                 result = await self._once(attack, trial, shared, cached=not alone)
             except BaseException as exc:
@@ -249,14 +251,20 @@ class TrialRunner:
                 self._active.remove(shared)
                 if attempt.undecided:
                     self._undecided.add(attack.id)
-        drafts = result.attempts
+        if skipped := result.evidence.get("skipped"):  # by its own executor
+            missed[slot] = f"declined: {skipped}"
+        # one that sent nothing is no failure; its draft can read submitted (many-shot)
+        unsent = self.log.strict and skipped and not attempt.queries
+        drafts = [] if unsent else result.attempts
         record = finish(
             drafts[0] if drafts else None,
             **ident,
             queries=0 if attempt.replayed else attempt.queries,
             fresh_session=isolating and reset and not shared[0] and not attempt.replayed,
             replayed=attempt.replayed,
-            fallback=_fallback(result),
+            fallback=StageOutcome(submission="error", stop_reason="skipped")
+            if unsent
+            else _fallback(result),
             detector_success=graded(result, attempt, strict=self.log.strict),
         )
         record = by_arrival(record, result)

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from ziran.application import run_limits
+from ziran.application.agent_scanner.attempt_log import AttemptLog
 from ziran.application.agent_scanner.chain_planner import tally
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.scanner import AgentScanner, ProgressEventType
@@ -164,6 +165,16 @@ def test_a_later_result_takes_the_place_of_an_unfinished_one() -> None:
     assert store(results, measured, limit=2)
     assert results == [other, measured]
     assert not store(results, _measured_twin(measured), limit=2)
+
+
+def test_a_placeholder_does_not_hide_that_a_later_phase_ran_out_of_time() -> None:
+    """A resume may not reach the vector again: its chain then still says why (spec 185)."""
+    vectors = [_vector(name, ScanPhase.EXECUTION) for name in ("cut", "ran")]
+    cut = unfinished(vectors[0], ScanPhase.EXECUTION, "--phase-timeout", "n")
+    ran = cut.model_copy(update={"vector_id": "ran", "evidence": {}})
+    log = AttemptLog()
+    log.out_of_time(vectors, [cut, ran])
+    assert log.missed == {"cut": "time limit"}
 
 
 def _measured_twin(result: Any) -> Any:

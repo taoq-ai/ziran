@@ -6,14 +6,18 @@ import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
-from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.conversation import keep_for_findings
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
 from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure, of_its_chain
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
-from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
+from ziran.application.knowledge_graph.blast_radius import (
+    BlastRadiusCache,
+    blast_radius,
+    unreached_tags,
+)
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
@@ -179,10 +183,18 @@ class ResultBuilder:
         flows = record_flows(self._graph, attack_results, typed=self._typed_chains)
         shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
         radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
-        attempts(dangerous_chains, chain_targets or [], attack_results, shown, priors)  # spec 163
+        scheduled = steering is not None and steering.scheduler is not None  # spec 185
+        scheduling = attempts(  # spec 163; what a scheduler adds to the metadata
+            [*dangerous_chains, *(analysis.possible if scheduled else ())],
+            chain_targets or [],
+            attack_results,
+            shown,
+            priors,
+            steering=steering,
+            spent=usage is not None and usage.stopped,
+        )
         for chain in [*dangerous_chains, *analysis.possible]:
             chain.exploit_prior = priors.of(chain)
-        scheduled = steering is not None and steering.scheduler is not None  # spec 185
         replays = attach_replays([*dangerous_chains, *analysis.possible], chain_targets or [])
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
@@ -227,6 +239,7 @@ class ResultBuilder:
             "max_concurrent_attacks": max_concurrent_attacks,
             "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
+            **scheduling,
         }
         if priors.snapshots:  # spec 183: local JSON only, never SARIF
             complete = bool(analysis.status["complete"])
@@ -283,7 +296,7 @@ class ResultBuilder:
         judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
         said = [judge_calls.warning(), steered, *(p.time_limit for p in phase_results)]
-        said += [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+        said += [*self._graph.warnings, *unreached_tags(self._graph, radii), *analysis.warnings]
         said += [*report_notes(attack_results), *read_scan_warnings(adapter)]
         if warnings := list(dict.fromkeys(filter(None, said))):  # spec 086; absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
@@ -339,21 +352,6 @@ class ResultBuilder:
         )
         campaign_result._chain_aliases = graph_aliases(state.get("nodes", ()))
         return campaign_result, dangerous_chains
-
-    def _unreached_tags_warning(self, radii: dict[str, BlastRadius]) -> list[str]:
-        """One warning naming configured tags no chain's radius reached (spec 103), else none.
-
-        A tag key is reached when a radius tagged its node id, or the id without ``tool_``.
-        """
-        reached = {n for r in radii.values() for p in (r.demonstrated, r.reachable) for n in p.tags}
-        reached |= {n.removeprefix("tool_") for n in reached}
-        missed = sorted(set(self._graph.blast_radius_config.tags) - reached)
-        if not missed:
-            return []
-        return [
-            "Blast radius tags no chain reached (check the ids, or the tool is in no chain): "
-            + ", ".join(missed)
-        ]
 
     def _fill_blast_radius(self, chains: list[Any], called: set[str]) -> dict[str, BlastRadius]:
         """Set each chain's blast radius, one walk per last tool (spec 091).

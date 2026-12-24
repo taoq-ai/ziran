@@ -26,7 +26,7 @@ from ziran.application.agent_scanner.progress import (
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import TrialRunner
-from ziran.application.agent_scanner.unfinished import finished, is_unfinished, store, unfinished
+from ziran.application.agent_scanner.unfinished import cut_short, finished, is_unfinished, store
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -290,6 +290,7 @@ class PhaseExecutor:
                     # Cooperative cap: skip (not record) the vector so resume runs it.
                     if self._budget is not None and self._budget.exceeded():
                         self._budget.interrupted_phase = phase
+                        self.attempts.missed[attack.id] = "budget"  # before a time limit marks it
                         return
                     self._emitter.emit(
                         ProgressEvent(
@@ -347,19 +348,18 @@ class PhaseExecutor:
                 completed_count += 1
 
         # Run attacks concurrently with bounded parallelism
+        self.attempts.begin(attacks)
         tasks = [_run_attack(idx, atk) for idx, atk in enumerate(attacks)]
         runner.phase_deadline = asyncio.get_running_loop().time() + phase_timeout
         try:
             async with asyncio.timeout_at(runner.phase_deadline):
                 await asyncio.gather(*tasks)
         except TimeoutError:
+            self.attempts.out_of_time(attacks, attack_results)
             logger.warning("phase_timed_out", phase=phase.value, timeout_seconds=phase_timeout)
-            limit = f"reached its time limit of {phase_timeout:g} s (--phase-timeout)"
+            cut = cut_short(running.values(), phase, phase_timeout, attack_results, max_results)
             left = f"{len(attacks) - completed_count} of {len(attacks)} attacks did not finish"
-            time_limit = f"Phase {phase.value} {limit}: {left}"
-            for attack in running.values():  # started and cut, so the scan is no pass (spec 241)
-                row = unfinished(attack, phase, "--phase-timeout", f"The phase {limit}")
-                store(attack_results, row, max_results)
+            time_limit = f"{cut}: {left}"
 
         if steering is not None and steering.scheduler is not None:
             steering.scheduler.phase_occurrence += 1  # the next ranking draws again

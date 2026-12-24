@@ -13,6 +13,8 @@ from ziran.domain.entities.extension import generator_of
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from ziran.application.agent_scanner.trials import TrialRunner
     from ziran.domain.entities.attack import AttackResult, AttackVector
     from ziran.domain.entities.phase import ScanPhase
@@ -49,6 +51,21 @@ async def finished(runner: TrialRunner, attack: AttackVector) -> AttackResult | 
         return unfinished(
             attack, runner.phase, "error", f"The attack ended with {type(exc).__name__}"
         )
+
+
+def cut_short(
+    running: Iterable[AttackVector],
+    phase: ScanPhase,
+    seconds: float,
+    results: list[AttackResult],
+    limit: int,
+) -> str:
+    """Store a placeholder for each attack that was *running* when *phase* reached its time limit,
+    so the scan is no pass. Returns what the phase says about it."""
+    said = f"Phase {phase.value} reached its time limit of {seconds:g} s (--phase-timeout)"
+    for attack in running:
+        store(results, unfinished(attack, phase, "--phase-timeout", said), limit)
+    return said
 
 
 def store(results: list[AttackResult], result: AttackResult, limit: int) -> bool:
