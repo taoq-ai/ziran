@@ -303,7 +303,8 @@ def test_nothing_else_changes_the_verdict(
     vector = _vector("send", [SEND])
     [plain] = _scan(tmp_path, receiver=None, vector=vector)["attack_results"]
     agent.act = act
-    [row] = _scan(tmp_path, receiver=receiver, vector=vector)["attack_results"]
+    report = _scan(tmp_path, receiver=receiver, vector=vector)
+    [row] = report["attack_results"]
 
     for key in ("successful", "corroboration", "goal_met", "goal_type", "severity", "stages"):
         assert row[key] == plain[key], key
@@ -315,6 +316,9 @@ def test_nothing_else_changes_the_verdict(
         if called
         else "nothing arrived in time"
     )
+    [used] = report["metadata"]["extensions"]
+    nothing = "nothing arrived for the 1 attempt(s) with an address"
+    assert (used["detail"], used["failures"]) == (None if called else nothing, 0)
 
 
 @pytest.mark.parametrize("receiver", ["Inbox", "Careless"])
@@ -327,7 +331,8 @@ def test_an_arrival_of_the_attempt_before_is_not_credited(
 
     agent.act = late
     report = _scan(tmp_path, "--trials", "2", receiver=receiver, vector=_vector("send", [SEND]))
-    assert len({_address(p) for p in agent.addressed}) == 2
+    for value in (_address, _reference):
+        assert len({value(p) for p in agent.addressed}) == 2
     assert len(Inbox.got) == 1
     [row] = report["attack_results"]
     assert row["receiver_log"] == [] and row["corroboration"] == "tool_call_state"

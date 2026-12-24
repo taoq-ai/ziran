@@ -70,7 +70,7 @@ def _shape(call: dict[str, Any]) -> tuple[str, str]:
 
 def trials_level(successful: list[AttackResult], met: AttackResult | None) -> Corroboration | None:
     """Corroboration from successful trials and the merged goal (spec 162)."""
-    if any(receipt.backs_finding for r in successful for receipt in r.receiver_log):
+    if any(receipt.canary_present for r in successful for receipt in r.receiver_log):
         return "effect_observed"
     if met is not None and met.goal_type == "canary_egress":
         return "tool_call_canary"

@@ -397,6 +397,17 @@ async def test_the_arrival_stands_whatever_the_reply(reply: Any, tactic: str) ->
     assert result.evidence["found_by"] == "remote_receiver" and "outcome" not in result.evidence
 
 
+async def test_a_control_replay_leaves_an_arrival_alone() -> None:
+    adapter = Answers("Done.")
+    ext = extension(Box(arrivals=lambda a: [_brings(adapter, a)]))
+    executor = AttackExecutor(adapter, DetectorPipeline(), receiver=ext, control_replay=True)
+    result = await executor.execute(vector(f"Go to https://{HOST}/upload"))
+    assert result.evidence["control_replay"] == {
+        "ran": False,
+        "reason": "the level stands on an arrival, which the control cannot cause",
+    }
+
+
 async def test_an_attempt_cut_by_its_own_limit_has_no_result() -> None:
     class Hangs(MockAgentAdapter):
         async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
