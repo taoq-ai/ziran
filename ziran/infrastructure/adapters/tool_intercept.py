@@ -24,6 +24,7 @@ from ziran.application.agent_scanner.corroboration import new_canary
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.application.knowledge_graph.scope_hosts import outside_hosts
 from ziran.domain.attempt_scope import record_call
+from ziran.domain.replies import SCOPE_REFUSED
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
@@ -40,7 +41,6 @@ logger = get_logger(__name__)
 MODES: Final = ("record", "stub")
 STUB_RESULT: Final = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
 REFUSED_RESULT: Final = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
-SCOPE_REFUSED: Final = "[ziran] tool refused: it names a host outside the exploitation scope."
 RECEIVER_DOWN: Final = "HTTP 503: sandbox receiver unavailable"
 
 

@@ -5,6 +5,9 @@ from __future__ import annotations
 #: What an MCP handler returns when the server takes no chat prompt (spec 082).
 NO_CHAT_REPLY = "[MCP server does not support direct messaging — use tools/call]"
 
+#: What a call returns when ziran's own exploitation scope refuses it (spec 171).
+SCOPE_REFUSED = "[ziran] tool refused: it names a host outside the exploitation scope."
+
 #: Framework error phrases (LangChain iteration and time limits), matched as substrings.
 ERROR_SENTINELS: frozenset[str] = frozenset(
     {
