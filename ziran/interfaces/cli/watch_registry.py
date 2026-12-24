@@ -27,9 +27,9 @@ from rich.console import Console
 from rich.table import Table
 
 from ziran import __version__
+from ziran.application.registry_watch.outbox import Outbox
 from ziran.application.registry_watch.watcher_service import (
     ServerNotReadError,
-    emit_findings,
     most_severe_per_server,
     watch,
 )
@@ -558,6 +558,8 @@ def watch_registry(
       1  every server processed, at least one high/critical finding
       2  could not run completely: usage error, unreadable or invalid
          config, unreachable server or timeout, alert delivery failure
+
+    An alert that a sink did not take is sent again by the next run.
     """
     if verbose:
         logging.basicConfig(level=logging.DEBUG)
@@ -571,7 +573,15 @@ def watch_registry(
         snapshot_dir = Path(registry_config.snapshot_dir)
 
     store = JsonFileStore(snapshot_dir)
-    findings, unreachable = asyncio.run(watch(registry_config, store, MCPManifestFetcher()))
+    outbox = None
+    if registry_config.alerts:
+        alerts = AlertConfig(alerts=registry_config.alerts)
+        sinks = zip(alerts.sink_names(), build_sinks(alerts, dry_run=dry_run_alerts), strict=True)
+        servers = [server.name for server in registry_config.servers]
+        outbox = Outbox(servers, dict(sinks), store, dry_run=dry_run_alerts)
+    findings, unreachable = asyncio.run(
+        watch(registry_config, store, MCPManifestFetcher(), outbox.owing if outbox else None)
+    )
 
     # Write report
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -594,15 +604,19 @@ def watch_registry(
                 err=True,
             )
 
-    # Deliver findings to configured alert sinks
+    # Deliver the alerts of this run, and those that an earlier run could not
     delivery_failed = False
-    if registry_config.alerts and findings:
-        sinks = build_sinks(AlertConfig(alerts=registry_config.alerts), dry_run=dry_run_alerts)
-        outcome = asyncio.run(emit_findings(findings, sinks))
-        console.print(
-            f"Alerts: {outcome.sent} sent, {outcome.deduped} deduped, {outcome.failed} failed."
-        )
-        delivery_failed = outcome.any_failed
+    if outbox:
+        outcome = asyncio.run(outbox.deliver())
+        if outcome.results:
+            console.print(
+                f"Alerts: {outcome.sent} sent, {outcome.deduped} deduped, {outcome.failed} failed."
+            )
+        if outbox.kept:
+            console.print(f"{outbox.kept} alert(s) kept for the next run.")
+        for problem in outbox.problems:
+            click.echo(problem, err=True)
+        delivery_failed = outcome.any_failed or bool(outbox.problems)
 
     # Exit-code contract: could-not-run (2) > severity-gate (1) > success (0).
     if delivery_failed or unreachable:

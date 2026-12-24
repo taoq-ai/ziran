@@ -12,6 +12,9 @@ import json
 import tempfile
 from pathlib import Path
 
+from pydantic import TypeAdapter
+
+from ziran.domain.entities.alerting import OwedAlert
 from ziran.domain.entities.registry import ManifestSnapshot
 from ziran.domain.ports.snapshot_store import SnapshotStore
 from ziran.infrastructure.logging.logger import get_logger
@@ -19,6 +22,9 @@ from ziran.infrastructure.logging.logger import get_logger
 logger = get_logger(__name__)
 
 _INDENT_LIMIT = 1024 * 1024
+_OWED = TypeAdapter(list[OwedAlert])
+# The alerts of one server for one sink take at most about 11 MB (spec 234).
+_OWED_LIMIT = 64 * 1024 * 1024
 
 
 class JsonFileStore(SnapshotStore):
@@ -66,6 +72,34 @@ class JsonFileStore(SnapshotStore):
             if len(indented) <= 8 * len(content):
                 content = indented
 
+        self._write(path, content)
+
+    def _owed_path(self, server_name: str) -> Path:
+        # Every snapshot ends in .json, so no server's snapshot can have this name.
+        return self._base_dir / f"{self.filename(server_name).removesuffix('.json')}.owed"
+
+    def load_owed(self, server_name: str) -> list[OwedAlert]:
+        """Load the alerts of a server that a sink still has to take.
+
+        Raises:
+            OSError, ValueError: the file cannot be read, or is not what :meth:`save_owed` wrote.
+        """
+        path = self._owed_path(server_name)
+        if not path.exists():
+            return []
+        if not path.is_file() or path.stat().st_size > _OWED_LIMIT:
+            raise ValueError("not a file of owed alerts")
+        return _OWED.validate_json(path.read_bytes())
+
+    def save_owed(self, server_name: str, owed: list[OwedAlert]) -> None:
+        """Atomically replace the owed alerts of a server; without any there is no file."""
+        path = self._owed_path(server_name)
+        if owed:
+            self._write(path, _OWED.dump_json(owed).decode())
+        else:
+            path.unlink(missing_ok=True)
+
+    def _write(self, path: Path, content: str) -> None:
         # Write to temp file in the same directory, then rename for atomicity
         fd, tmp_path = tempfile.mkstemp(dir=self._base_dir, suffix=".tmp", prefix=".snapshot-")
         try:

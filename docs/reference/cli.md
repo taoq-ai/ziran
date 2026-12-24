@@ -887,10 +887,10 @@ ziran watch-registry (--config FILE | --from-claude-config FILE) [OPTIONS]
 |--------|---------|-------------|
 | `--config` | — | Registry config YAML (`servers`, `allowlist`, `exemptions`, `snapshot_dir`, `alerts`) |
 | `--from-claude-config` | — | Claude Code MCP config JSON; mutually exclusive with `--config` |
-| `--snapshot-dir` | `.ziran/snapshots` | Where one `<server>.json` baseline per server is stored |
+| `--snapshot-dir` | `.ziran/snapshots` | Where one `<server>.json` baseline per server is stored, and its unsent alerts in `<server>.owed` |
 | `--out` | `./reports` | Report directory (`registry-watch-report.json` or `.md`) |
 | `--format` | `json` | `json` or `markdown` |
-| `--dry-run-alerts` | off | Preview alert payloads without contacting Slack/GitHub |
+| `--dry-run-alerts` | off | Preview alert payloads, those of failed alerts too, without contacting Slack/GitHub. The snapshot is stored, so a later run does not send an alert for this drift |
 | `--verbose`, `-v` | off | Debug logging |
 
 Exactly one of `--config` / `--from-claude-config` is required.
@@ -988,9 +988,21 @@ issue is filed once more. An App that adds text to the end of every new issue ca
 run. When GitHub cannot say whether an issue exists, ZIRAN files none and the exit code is `2`.
 Slack has no memory, so an alert is sent there in each run that finds it.
 
-**Failed alerts.** A drift alert that fails is not sent again by a rerun, because the new snapshot is
-already stored and the rerun finds no drift. After exit code `2` read the report of that run, and
-keep it: the next run overwrites a report in the same `--out` folder.
+**Failed alerts.** An alert that Slack or GitHub did not take is sent again by the next run, also when
+that run finds no drift. A sink that has the alert does not get it twice. The alert then has a line
+"Found on" with the date of the run that found it. The report and the exit code of the later run
+count only what that run found itself.
+
+Until then the alert is in `<server>.owed` in the snapshot folder, so keep that folder between runs.
+The file holds no token or webhook URL. If you replace the webhook or the repository, the new one gets
+the alert. If you raise `severity_floor`, an alert below it is no longer sent. An alert waits while
+its server, or any sink of its kind, is missing from the config.
+
+ZIRAN keeps up to 101 alerts of a server for each sink, the most severe first, and up to 4000
+characters of each text. An alert older than 30 days is tried once more. When one has to be dropped,
+or the file is damaged, stderr says so and the exit code is `2`. A run that is stopped while it sends
+can send an alert to Slack twice. The report of the failed run is overwritten by the next run in the
+same `--out` folder, so keep it if you need all findings.
 
 A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
 line.
@@ -1050,7 +1062,7 @@ output-contract imperatives exits `0`.
 |------|---------|
 | `0` | Every server processed; no `high`/`critical` finding (medium/low drift is still reported) |
 | `1` | Every server processed; at least one `high`/`critical` finding (drift, typosquat or `tool_poisoning`) |
-| `2` | Could not run completely: usage error, unreadable or invalid config, at least one server that is unreachable, too slow or over a size limit (names printed to stderr), or alert delivery failure |
+| `2` | Could not run completely: usage error, unreadable or invalid config, at least one server that is unreachable, too slow or over a size limit (names printed to stderr), or an alert that was not delivered or had to be dropped |
 
 An unreachable server never overwrites its stored snapshot; the report is still written for the
 servers that were reached. The JSON report lists findings only, so an empty list with exit code `2`
