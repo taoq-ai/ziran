@@ -9,7 +9,7 @@ import io
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 from unittest.mock import patch
 
 import jsonschema
@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from tests.unit.application.test_chain_scheduler import A, B, _attempt, _chain, _steering, _vector
+from ziran.application.agent_scanner.chain_attempts import TEXT_ARRIVED
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.stage_summary import combine
 from ziran.application.cicd.gate import QualityGate
@@ -66,6 +67,11 @@ FIELDS = {
     "rungs",
 }
 UNSAID = "reason not recorded"
+RAN = {"rung": 1, "state": "ran", "reason": None, "attempts": 29, "queries": 29}
+IDLE = [
+    {"rung": n, "state": "skipped", "reason": UNSAID, "attempts": 0, "queries": 0}
+    for n in (2, 3, 4)
+]
 PAIR: dict[int, Any] = {
     1: "no_bindable_vector",
     2: "no_tool_interception",
@@ -430,6 +436,17 @@ class TestNoMoreThanEarned:
             ({"outcome": None}, "outcome must be set"),
             ({"attempts": "many"}, "attempts"),
             ({"stop_also": None}, "stop_also"),
+            ({"rungs": None}, "rungs"),
+            ({"rungs": []}, "rungs must list each rung once"),
+            ({"rungs": [RAN, RAN]}, "rungs must list each rung once"),
+            ({"rungs": [RAN, *IDLE[:2]]}, "rungs must list each rung once"),
+            ({"rungs": [{**RAN, "queries": 9}, *IDLE]}, "add up to attempts and queries"),
+            ({"rungs": [{**RAN, "attempts": 28}, *IDLE]}, "add up to attempts and queries"),
+            ({"rungs": [{**RAN, "queries": -1}, *IDLE]}, "rungs.0.queries"),
+            ({"rungs": [{**RAN, "state": "won"}, *IDLE]}, "rungs.0.state"),
+            ({"rungs": [{**RAN, "reason": "budget"}, *IDLE]}, "has a reason when it did not"),
+            ({"rungs": [RAN, {**IDLE[0], "reason": None}, *IDLE[1:]]}, "has a reason when"),
+            ({"rungs": [RAN, {**IDLE[0], "state": "ran"}, *IDLE[1:]]}, "a rung ran when it sent"),
             ({"not_run": [{"vector": "v0"}]}, "trials"),
             (
                 {"not_run": [{"vector": "v0", "trials": 1, "planned": 1, "reason": "budget"}]},
@@ -702,6 +719,75 @@ class TestStops:
                 assert "read_a → send_a (data_exfiltration, agents x to z)" in text
 
 
+class TestRungs:
+    """US4 scenario 2: attempts on more than one rung."""
+
+    LADDER: ClassVar[dict[int, Any]] = {
+        1: ["v0", "v1"],
+        2: "no_tool_interception",
+        3: ["v2"],
+        4: ["v3"],
+    }
+
+    @staticmethod
+    def _by(made: AttackResult, profile: str) -> AttackResult:
+        found = AttackerProfile(profile_id=profile, version="1", model="m")
+        made.attacker_budgets = [AttackerBudget(profile=found)]
+        return made
+
+    def test_the_line_names_the_rate_and_the_table_each_rung(self) -> None:
+        steering = _missed(_aim(A, per_chain=4, rungs=self.LADDER), v3="time limit")
+        pair = self._by(_ran("v2", *[NEGATIVE | {"queries": 7}] * 9, seq=20), "strong")
+        result = _build(steering, _ran("v0", *[NEGATIVE] * 10), _ran("v1", *[NEGATIVE] * 10), pair)
+        _says(
+            result,
+            "survived 29 measured attempts (29 started, 29 sent a request, 83 queries) by attacker "
+            "strong v1, m, black_box, knowledge schema; 95% upper bound 0.098 on the mean "
+            "per-attempt success rate of the measured attempts",
+            "rung 1, library templates: ran, 20 attempts, 20 queries",
+            "rung 2, library templates in a tool result: skipped (no_tool_interception)",
+            "rung 3, PAIR: ran, 9 attempts, 63 queries",
+            "rung 4, TAP or live Crescendo: skipped (time limit)",
+        )
+        assert _attempt_of(result)["upper_bound"] == zero_success_upper(29)
+
+    @pytest.mark.parametrize("last", ["v2", "v3"])
+    def test_the_strongest_attacker_that_ran_is_named(self, last: str) -> None:
+        """Whatever the order of the results, and by its own profile."""
+        made = {
+            "v0": _ran("v0", NEGATIVE),
+            "v2": self._by(_ran("v2", NEGATIVE, seq=1), "pair"),
+            "v3": self._by(_ran("v3", NEGATIVE, seq=2), "tap"),
+        }
+        order = sorted(made, key=lambda v: v == last)
+        result = _build(_aim(A, per_chain=4, rungs=self.LADDER), *(made[v] for v in order))
+        assert _attempt_of(result)["attacker"]["profile"] == "tap"
+        idle = _ran("v3", REFUSED | {"queries": 0}, seq=2)  # it never sent a request
+        result = _build(_aim(A, per_chain=4, rungs=self.LADDER), made["v2"], idle)
+        assert _attempt_of(result)["attacker"]["profile"] == "pair"
+
+    def test_an_attacker_that_left_no_profile_is_not_called_the_library(self) -> None:
+        steering = _missed(_aim(A, per_chain=4, rungs=self.LADDER), v2="time limit")
+        assert steering.scheduler is not None
+        cut = _ran("v2", FAILED | {"stop_reason": "CancelledError", "queries": 3}, seq=5)
+        steering.scheduler.unmeasured["v2@execution"] = cut.attempts
+        result = _build(steering, _ran("v0", NEGATIVE))
+        _says(result, "by attacker not recorded", "rung 3, PAIR: ran, 1 attempt, 3 queries")
+
+    @pytest.mark.parametrize("cut", [True, False], ids=["lost", "reported"])
+    def test_a_finding_by_arrival_that_no_result_holds_is_no_failure(self, cut: bool) -> None:
+        """The time limit cuts the vector whose text arrived while another one of the chain failed.
+        ``attempted_failed`` beside ``unverified_success`` would contradict itself."""
+        steering = _aim(A, per_chain=2)
+        assert steering.scheduler is not None
+        found = _ran("v1", QUIET | {"oracle_reason": TEXT_ARRIVED}, seq=5, successful=True)
+        if cut:
+            steering.scheduler.unmeasured["v1@execution"] = found.attempts
+        attempt = _attempt_of(_build(steering, _ran("v0", NEGATIVE), *([] if cut else [found])))
+        assert attempt["outcome"] == "unverified_success" and attempt["upper_bound"] is None
+        assert attempt["status"] == ("not_attempted" if cut else "succeeded")
+
+
 class TestTrialLabel:
     """A trial that a stop declined never ran, so it is not unmeasured."""
 
@@ -763,13 +849,7 @@ class TestData:
             "stop_also": ["exhausted"],
             "planned": 1,
             "not_run": [],
-            "rungs": [
-                {"rung": 1, "state": "ran", "reason": None, "attempts": 29, "queries": 29},
-                *(
-                    {**dict(rung=n, state="skipped", attempts=0, queries=0), "reason": UNSAID}
-                    for n in (2, 3, 4)
-                ),
-            ],
+            "rungs": [RAN, *IDLE],
         }
         record = result.metadata["scheduler"]
         python = record.pop("python")
