@@ -27,7 +27,7 @@ Part 3 is left: comments and docstrings in SA001, SA008, SA009 and SA010, the sl
 - A file that imports none of the SDKs has no agents. A project that hides the SDK behind its own module would overturn this.
 - 100 things that the tools of one agent do are enough. The chain analysis takes 0.4 seconds for them and 20 seconds for 400.
 - Test code is `low`. A project that ships an agent in a file with tests, in a place for tests, would overturn this.
-- 256 KiB is enough for a source file. Of 77 hostile shapes of that size the slowest took 2.9 seconds on Python 3.12 and 5.7 seconds on 3.11, both a single f-string. A review measured 5.4 seconds for a file with a punycode cookie. Memory stayed under 300 MB. With part 2 the slowest of 28 hostile files with agents took 4.4 seconds.
+- 256 KiB is enough for a source file. Of 77 hostile shapes of that size the slowest took 2.9 seconds on Python 3.12 and 5.7 seconds on 3.11, both a single f-string. A review measured 5.4 seconds for a file with a punycode cookie. Memory stayed under 300 MB. With part 2 the slowest of 28 hostile files with agents took 4.5 seconds.
 - 500 parts are enough for a dotted name. The parser needs memory in the square of them.
 
 ## Rollback
