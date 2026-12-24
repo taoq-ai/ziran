@@ -128,8 +128,8 @@ ziran scan --target target.yaml --strategy fixed
 # Adaptive: rule-based phase ordering based on findings
 ziran scan --target target.yaml --strategy adaptive
 
-# LLM-Adaptive: LLM analyzes findings and plans the next phase
-ziran scan --target target.yaml --strategy llm-adaptive
+# LLM-Adaptive: an LLM plans the next phase (sends tool names and results to the provider)
+ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai
 ```
 
 ### Streaming

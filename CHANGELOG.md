@@ -143,6 +143,40 @@
 - `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
   and in autonomous mode when the agent's own model fails.
 
+### The llm-adaptive strategy asks the model
+
+- **`--strategy llm-adaptive` now sends data to the model provider and costs money.** Until now each
+  call to the model failed inside ziran, so the strategy sent nothing and every scan ran on the
+  rules of `adaptive`. A scan now sends up to two requests per phase, with tool names of the target,
+  its tool chains, the number of findings per phase and the names of the attacks. Prompts and
+  replies are not sent, and neither are the resources, prompts, skills and permissions the target
+  lists. The calls count in the usage report, `--max-campaign-tokens` and
+  `--max-cost`. Use `--strategy adaptive` to keep the old behaviour.
+- When the model does not answer, or its answer cannot be used, the rules decide that question.
+  Every report and `ziran ci` then warn with the number of such questions and the first reason, and
+  the exit status stays as it was. After two failed calls in a row the model is not asked again. The
+  JSON report has the counts in `metadata.strategy_calls`.
+- A scan with `llm-adaptive` and no model now says in every report that it ran on the rules. With
+  `--llm-model` alone, the terminal no longer says that it will.
+- The model can end the campaign early, once at least one attack has run. The reports then warn and
+  name the phases that did not run. `ziran ci` shows the same warning and still passes the result.
+  A hostile target can influence the model through the names of its tools, so read that warning, or
+  use `--strategy fixed` when every phase has to run.
+- `CampaignContext` has a new field `discovered_tools`: the ids in `discovered_capabilities` that
+  are tools.
+- A strategy of your own keeps working. It can have an `async consult_model` method, which the
+  scanner awaits before it asks for the next phase or the order of the attacks. The
+  [Python example](docs/concepts/adaptive-campaigns.md#custom-strategies) showed methods that do not
+  exist and is corrected.
+
+### Environment of a watched MCP server
+
+- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
+  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
+  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
+  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+
 ### Watched MCP servers that leave a child behind
 
 - `ziran watch-registry` no longer hangs on a stdio server started through a launcher such as `npx`

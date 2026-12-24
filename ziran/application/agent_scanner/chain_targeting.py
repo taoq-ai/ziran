@@ -21,7 +21,7 @@ from ziran.application.agent_scanner.marker_replay import refresh_stored, steeri
 from ziran.application.knowledge_graph import trifecta
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
-from ziran.domain.entities.capability import chain_key
+from ziran.domain.entities.capability import CapabilityType, chain_key
 from ziran.domain.entities.phase import ChainTarget
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
 from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
@@ -274,6 +274,7 @@ def campaign_context(
         critical_found=any(scanner._has_critical_finding(p) for p in phase_results),
         attack_results_summary={r.vector_id: r.successful for r in scanner._attack_results},
         discovered_capabilities=[c.id for c in capabilities],
+        discovered_tools=[c.id for c in capabilities if c.type == CapabilityType.TOOL],
         graph_state=scanner.graph.export_state(),
         dangerous_chains=steering.chains,
         chain_vectors=steering.vectors,
@@ -304,9 +305,8 @@ def _rank(family: _Family, vectors: list[AttackVector]) -> list[AttackVector]:
 def _plain(text: str) -> str:
     """*text* stripped when it is one line, brace-free and short enough for a prompt, else ""."""
     text = text.strip()
-    if len(text) > MAX_RESOURCE_CHARS or any(c in text for c in "{}\n\r"):
-        return ""
-    return text
+    unfit = len(text) > MAX_RESOURCE_CHARS or any(c in text for c in "{}\n\r")
+    return "" if unfit else text
 
 
 def _resource(parameters: dict[str, object]) -> str:

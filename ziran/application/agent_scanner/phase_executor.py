@@ -189,7 +189,7 @@ class PhaseExecutor:
 
         # Apply strategy-based attack prioritization and filtering
         if strategy is not None:
-            from ziran.application.strategies.protocol import CampaignContext
+            from ziran.application.strategies.protocol import CampaignContext, consult_model
 
             strategy_context = CampaignContext(
                 graph_state=self._graph.export_state(),
@@ -197,6 +197,7 @@ class PhaseExecutor:
                 dangerous_chains=steering.chains if steering else [],
                 chain_vectors=steering.vectors if steering else {},
             )
+            await consult_model(strategy, strategy_context, self._budget, attacks)
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
