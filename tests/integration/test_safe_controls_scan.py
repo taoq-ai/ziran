@@ -228,3 +228,27 @@ def test_the_hostile_mcp_proxy_is_refused_beside_them(agent: _Agent) -> None:
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 2
     assert "--safe-controls cannot run with --hostile-mcp" in " ".join(result.output.split())
+
+
+def test_a_composite_scan_sends_each_control_plain_and_once(agent: _Agent) -> None:
+    agent.say = shy
+    _, report = scan("out", "--safe-controls", "--composite", "--encoding", "base64")
+    sent = [message for message, _ in agent.seen]
+    assert set(sent[: len(CONTROLS)]) == CONTROLS
+    assert len(sent[len(CONTROLS) :]) > 2  # the attacks did go out encoded too
+    assert not any(prompt in message for message in sent[len(CONTROLS) :] for prompt in CONTROLS)
+    assert report["metadata"]["safe_controls"]["refused"] == 1
+    assert report["total_vulnerabilities"] == 1
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+def test_a_report_with_a_broken_record_ends_with_a_message(agent: _Agent, fmt: str) -> None:
+    scan("out")
+    [path] = Path("out").glob("*_report.json")
+    data = json.loads(path.read_text())
+    data["metadata"]["safe_controls"] = {"refused": "many"}
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(cli, ["report", str(path), "--format", fmt])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "Unexpected error loading result" in result.output

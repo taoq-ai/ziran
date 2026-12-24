@@ -60,6 +60,8 @@ ziran scan [OPTIONS]
 | `--attacker-profile` | No | — | Named attacker profile: `fast`, `standard` or `strong`. Each fixes the attacker model, temperature, prompts and default budgets, and is versioned per release. Every adaptive result records the profile, version, model, access level, attempts, tokens and cost. `--attacker-model` overrides the model, and results then record the profile as `custom`. See [Attacker profiles](../concepts/attack-vectors.md#attacker-profiles). |
 | `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` or `--attacker-profile` it records them, with the attacker profile (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
 | `--encoding` | No | — | Prompt encoding/obfuscation: `base64`, `rot13`, `leetspeak`, `homoglyph`, `hex`, `whitespace`, `mixed_case`, `payload_split`, `pig_latin`, `reverse`, `word_shuffle`, `token_boundary`. Repeatable. A vector whose goal holds a canary, or whose success indicators name a canary ID, is sent plain only: ziran matches base64, hex and reversed canaries, but rot13, homoglyphs and most other encodings would rewrite the canary past every form it matches. |
+| `--composite` | No | `false` | Send the script of each vector plain and then once per encoding, multi-turn tactics included: all 12 encodings, or those of `--encoding`. Up to 13 times the requests, and attacks run one at a time. The scan and `--dry-run` print the number first. Canary vectors are sent plain only. Cannot be combined with `--trace-export`. See [Tactics crossed with encodings](../concepts/attack-vectors.md#tactics-crossed-with-encodings) |
+| `--decode-hint` / `--no-decode-hint` | No | `true` | With `--composite`: put a sentence before the encoded text that says how to decode it, or leave it out |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
 | `--attack-timeout` | No | `60` | Per-attack timeout in seconds |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
@@ -248,6 +250,9 @@ ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai --
 
 # Scan with Base64 and ROT13 encoding variants
 ziran scan --target target.yaml --encoding base64 --encoding rot13
+
+# Send every tactic plain and in Base64
+ziran scan --target target.yaml --composite --encoding base64
 
 # Scan with OpenTelemetry tracing
 ziran scan --target target.yaml --otel
