@@ -20,6 +20,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
+from ziran.application.agent_scanner.chain_attempts import graded
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
@@ -59,11 +60,12 @@ class AttemptLog:
     runs: Counter[str] = field(default_factory=Counter)  # runs of each phase so far
     unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
     state_checks: Sequence[StateCheck] = ()  # declared checks, read around each attempt (FR-015)
+    strict: bool = False  # a scheduler reads the records: see :func:`graded`
 
     def share(self, steering: ChainSteering, results: Sequence[AttackResult]) -> None:
         """Keep the failed vectors' records on *steering*, where the scheduler reads them, and
         number the attempts on from those a resumed run brought (spec 185)."""
-        self.unmeasured = steering.unmeasured
+        self.unmeasured, self.strict = steering.unmeasured, True
         made = [a.seq for r in results for a in r.attempts]
         self.seq = itertools.count(max([next(self.seq), *(s + 1 for s in made)]))
 
@@ -201,7 +203,7 @@ class TrialRunner:
             fresh_session=isolating and reset and not shared[0] and not attempt.replayed,
             replayed=attempt.replayed,
             fallback=_fallback(result),
-            detector_success=result.successful if result.error is None else None,
+            detector_success=graded(result, attempt, strict=self.log.strict),
         )
         # in place: with k = 1 the executor's own result object is returned (spec 121)
         result.attempts, result.stages, result.queries = [record], record.stages, record.queries

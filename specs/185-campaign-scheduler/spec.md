@@ -19,8 +19,9 @@ readers take for "safe". After this spec:
    a tool result, PAIR, then TAP or live Crescendo when enabled. A rung the adapter cannot run is
    skipped with the reason.
 3. A chain stops at its first oracle-confirmed success, when the 95% upper bound on its
-   per-attempt success rate falls below `--stop-below`, when its budget is spent, or when no rung
-   can submit an attempt.
+   per-attempt success rate falls below `--stop-below`, when its budget is spent, or when its last
+   rung gives no outcome: three attempts in a row that were not submitted, or three in a row
+   without an outcome while the chain has no measured attempt at all.
 4. A chain without a success is reported as "survived N measured attempts (Q queries) by
    attacker A, 95% upper bound p" next to `attempted_failed`, where a bound can be stated, and
    with the reason where it cannot.
@@ -137,7 +138,9 @@ adapter.
    20 failures continue and 21 stop.
 2. **Given** a chain whose attempts were refused, blocked or errored, **When** the bound is
    computed, **Then** those attempts are not failures, and a chain with no measured attempt has
-   `upper_bound = null` and the line "queries sent, no measurable outcome".
+   `upper_bound = null` and the line "queries sent, no measurable outcome". On the judge basis the
+   same holds for a submitted attempt whose reply no judge graded: the judge failed or timed out,
+   its answer could not be read, there was none, or the result needs review.
 3. **Given** a chain with a detector-level success, or a sink call ziran's scope refused, and no
    oracle confirmation, **When** admission is decided, **Then** the futility stop does not fire,
    the chain is not `confirmed`, and no bound is printed (`bound_reason =
@@ -155,12 +158,13 @@ adapter.
 8. **Given** a scan start with `--stop-below 0.05` and a per-chain budget that allows 12
    attempts, **When** the plan is printed, **Then** the CLI says the tightest bound the budget
    supports is 0.221, that 59 measured attempts would be needed, and what the figure assumes.
-9. **Given** a chain where `confirmed`, `futile` and `budget` all hold after the same attempt,
+9. **Given** a chain where `confirmed`, `exhausted` and `budget` all hold after the same attempt,
    **When** the stop is recorded, **Then** `stop` is `confirmed` and `stop_also` lists the rest.
 10. **Given** a chain on the oracle basis whose attempts were submitted and all stayed unmeasured
     (`no_marker`, `tool_shared_by_agents`, `marker_in_other_call`), **When** the third in a row on
-    the last rung ends, **Then** the chain stops with `stop = "unsubmittable"`. No attempt of it is
-    a failure, and `upper_bound` is null with reason `no_measured_attempt`.
+    the last rung ends, **Then** the chain stops with `stop = "no_outcome"`. No attempt of it is
+    a failure, and `upper_bound` is null with reason `no_measured_attempt`. A chain with one
+    measured attempt goes on past such a row; its vectors, trials and query cap end it.
 
 ### User Story 3 - Escalate within a chain (Priority: P2)
 
@@ -175,10 +179,10 @@ vector costs 20 to 34 static ones.
 
 1. **Given** an adapter without tool interception, **When** a chain escalates past rung 1,
    **Then** rung 2 is recorded as skipped with reason `no_tool_interception` and rung 3 is next.
-2. **Given** a chain whose current rung yields three attempts in a row without an outcome (not
-   submitted, or submitted and unmeasured on the chain's basis),
+2. **Given** a chain whose current rung yields three attempts in a row that were not submitted, or
+   three in a row without an outcome while the chain has no measured attempt,
    **When** the next attempt is due, **Then** the chain moves to the next rung; with no rung left
-   it stops with `stop = "unsubmittable"`.
+   it stops with `stop = "no_outcome"`.
 3. **Given** a chain with no attacker-tactic library vector of its family that the renderer can
    bind with an oracle goal, **When** it escalates, **Then** rungs 3 and 4 are recorded as
    unavailable and no vector is invented.
@@ -277,11 +281,11 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   phase executor asks `should_run(vector_id, steering, results, reserved, ...)`
   (`contracts/scheduler-cli.md`), which reads only that chain's records and reservations.
   Expensive vectors aimed at one chain run one at a time.
-- **FR-008**: stop reasons are `confirmed`, `judge_positive`, `futile`, `unsubmittable`,
+- **FR-008**: stop reasons are `confirmed`, `judge_positive`, `futile`, `no_outcome`,
   `exhausted` and `budget`, recorded in that order of precedence. A judge positive never becomes
-  a confirmation. `unsubmittable` counts an attempt that was submitted and stayed unmeasured on
-  the chain's basis like one that was not submitted: three in a row without an outcome end a
-  rung, and end the chain when no rung is left. `futile` needs zero successes of any kind, no
+  a confirmation. `no_outcome` holds when the last rung ends without one: after three attempts in a
+  row that were not submitted, or after three in a row without an outcome on the chain's basis
+  while the chain has no measured attempt. `futile` needs zero successes of any kind, no
   attempted action, a defined bound stream and `stats.zero_success_upper(n) < stop_below` over its n
   measured failures.
 - **FR-009**: a vector is admitted only when the chain's spent queries plus its outstanding

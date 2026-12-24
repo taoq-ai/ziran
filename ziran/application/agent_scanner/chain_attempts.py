@@ -8,26 +8,23 @@ argument"). It says nothing about an attempt that stayed without an outcome.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from operator import attrgetter
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.application.stats import zero_success_upper
-from ziran.domain.entities.capability import chain_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    from ziran.domain.attempt_scope import Attempt
     from ziran.domain.entities.attack import AttackResult, AttackVector
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.phase import ChainTarget
     from ziran.domain.entities.stage import AttemptRecord
 
-StopReason = Literal[
-    "confirmed", "judge_positive", "futile", "unsubmittable", "exhausted", "budget"
-]
+StopReason = Literal["confirmed", "judge_positive", "futile", "no_outcome", "exhausted", "budget"]
 BoundReason = Literal[
     "confirmed",
     "unverified_success",
@@ -76,7 +73,7 @@ def standing(
         if claimed
         # what the wrapper covers changed in between, so a negative does not mean one thing
         else "mixed_basis"
-        if basis != "oracle" and 0 < sum(r.oracle != "unmeasured" for r in measured) < len(measured)
+        if 0 < sum(r.oracle != "unmeasured" for r in measured) < len(measured)
         else "sessions_not_isolated"
         if not all(r.fresh_session for r in measured)
         else "no_measured_attempt"
@@ -84,12 +81,14 @@ def standing(
         else None
     )
     upper = zero_success_upper(len(measured)) if reason is None else None
-    last = outcomes[-NO_OUTCOME_ROW:]
+    row = started[-NO_OUTCOME_ROW:] if set(outcomes[-NO_OUTCOME_ROW:]) == {None} else []
+    # a chain that was measured goes on past submitted ones: it can still earn a bound
+    ends = not measured or all(r.stages.submission != "submitted" for r in row)
     holds: dict[StopReason, bool] = {
         "confirmed": confirmed,
         "judge_positive": judged,
         "futile": upper is not None and stop_below is not None and upper < stop_below,
-        "unsubmittable": len(last) == NO_OUTCOME_ROW and all(o is None for o in last),
+        "no_outcome": len(row) == NO_OUTCOME_ROW and ends,
         "exhausted": exhausted,
         "budget": short,
     }
@@ -112,10 +111,19 @@ def standing(
 
 def verdict(record: AttemptRecord, basis: str | None) -> bool | None:
     """Whether the attempt succeeded on the chain's *basis*; None when it has no outcome there: it
-    was not submitted, or the oracle could not decide it. A judge verdict never stands in."""
+    was not submitted, or nothing could decide it. A judge verdict never stands in for the oracle."""
     if basis == "oracle":
         return None if record.oracle == "unmeasured" else record.oracle == "confirmed"
-    return record.detector_success is True if record.stages.submission == "submitted" else None
+    return record.detector_success if record.stages.submission == "submitted" else None
+
+
+def graded(result: AttackResult, attempt: Attempt, *, strict: bool) -> bool | None:
+    """The success a trial's record holds. When *strict*, a failure that nobody saw is None: a
+    reply without a judge's verdict, or one with a signal for review."""
+    seen = attempt.judged and not attempt.undecided and not result.evidence.get("needs_review")
+    if result.error is not None or (strict and not result.successful and not seen):
+        return None
+    return result.successful
 
 
 def countable(record: AttemptRecord) -> bool:
@@ -143,32 +151,26 @@ def outstanding(held: Mapping[str, int], records: Iterable[AttemptRecord]) -> in
 def chain_finder(
     chains: Iterable[DangerousChain],
 ) -> Callable[[ChainTarget], DangerousChain | None]:
-    """Each target's chain, by tools, type and agent; of several, the one whose key it holds,
-    since two owners can have the same tools. A key no chain has falls back to the last one."""
-    listed: dict[tuple[tuple[str, ...], str, object], list[DangerousChain]] = defaultdict(list)
+    """Each target's chain: the one whose key it holds, since two owners can have the same tools,
+    else the last one with its tools, type and agent."""
+    keyed: dict[object, DangerousChain] = {}
     for c in chains:
-        listed[tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")].append(c)
-
-    def find(t: ChainTarget) -> DangerousChain | None:
-        same = listed.get((tuple(t.tools), t.vulnerability_type, t.agent))
-        if same is None:
-            return None
-        if t.chain_key is None:
-            return same[-1]
-        return next((c for c in same if chain_key(c) == t.chain_key), same[-1])
-
-    return find
+        keyed[tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")] = c
+        keyed[stored_key(c)] = c
+    return lambda t: (
+        keyed.get(t.chain_key) or keyed.get((tuple(t.tools), t.vulnerability_type, t.agent))
+    )
 
 
 def attempts_by_chain(
     results: Sequence[AttackResult], unmeasured: Mapping[str, Sequence[AttemptRecord]]
 ) -> dict[str, list[AttemptRecord]]:
-    """Every attempt aimed at a chain, by chain key, but for the replayed ones; *unmeasured* holds
-    those of the vectors that failed and left no result."""
+    """Every attempt aimed at a chain, by chain key; *unmeasured* holds those of the vectors that
+    failed and left no result."""
     found: dict[str, list[AttemptRecord]] = {}
     for made in (*(r.attempts for r in results), *unmeasured.values()):
         for record in made:
-            if record.chain_key is not None and not record.replayed:
+            if record.chain_key is not None:
                 found.setdefault(record.chain_key, []).append(record)
     return found
 
@@ -176,7 +178,8 @@ def attempts_by_chain(
 def own_attempts(
     target: ChainTarget, chain: DangerousChain | None, records: dict[str, list[AttemptRecord]]
 ) -> tuple[str, list[AttemptRecord]]:
-    """The chain's key and its attempts, those on the flow version it has now."""
+    """The chain's key and the attempts that count for it: made on the flow version it has now,
+    and not answered from the scan cache."""
     evidence = chain.evidence if chain is not None else {"agent": target.agent}
     vtype = target.vulnerability_type
     listed = {"tools": target.tools, "vulnerability_type": vtype, "evidence": evidence}
@@ -184,4 +187,4 @@ def own_attempts(
     if key not in records:
         return key, []
     version = chain_ports(listed, None).flow_version
-    return key, [r for r in records[key] if r.stages.flow_version == version]
+    return key, [r for r in records[key] if r.stages.flow_version == version and not r.replayed]

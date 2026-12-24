@@ -131,7 +131,7 @@ def schedule(
         encodings=len(getattr(scanner, "_encoding", None) or ()),
         reservations={} if stored is None else _lost(stored, scanner._attack_results),
     )
-    logger.info("chain_scheduler", **record.model_dump(exclude={"basis"}))
+    logger.info("chain_scheduler", **record.model_dump(exclude={"basis", "reservations"}))
     return record
 
 
