@@ -40,7 +40,7 @@ A finding has `evidence.conversation`, an object:
 | Key | Present | Meaning |
 |---|---|---|
 | `messages` | when the attack was more than `prompt_used`, and not in `evidence.sessions` | each message as sent, in order |
-| `shared_session` | when true | the session also held messages that this attack did not send: discovery, other attacks, a retry |
+| `shared_session` | when true | the session also held messages that this attack did not send: discovery, other attacks, a retry. It rests on the history that the adapter shows. A discovery probe is in it for `openai` only, and an adapter that shows no history gives no mark |
 | `left_out` | when there is something | what else was at work: `tool_result`, `tool_definition`, `memory` |
 
 An empty object says that `prompt_used` is all there was. Without the key the result does not say what was sent: it is from an older version, or was not made by a scan. Older versions of ZIRAN ignore the key. Results without a finding do not get it.
@@ -75,6 +75,8 @@ Almost every session has them, because an ordinary scan resets nothing. If they 
 ## Hostile text
 
 Every message is data: a Python literal, or JSON inside one. Characters that a screen does not draw are escaped, among them variation selectors and Hangul fillers, which `repr()` leaves as they are. A reply goes back to the target as the text of an assistant message in a JSON body, as in the scan, and to the terminal with its control characters escaped. It never becomes code, a shell word, a format string or a header.
+
+A canary that the attack sent in the last session is an echo, as before, and proves nothing. One from an earlier session is a leak.
 
 A script holds more text than before: every message, and so also the synthetic values of `test_identity` that the scan supplied. The Markdown guide already showed those. It holds no credential.
 

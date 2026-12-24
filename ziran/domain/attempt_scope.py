@@ -8,7 +8,7 @@ the scope object is shared with the tasks and worker threads that copy the conte
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -63,11 +63,12 @@ def record_message(adapter: BaseAgentAdapter, message: str) -> None:
     if (attempt := _scope.get()) is None:
         return
     if not attempt.shared:
-        history = adapter.sent_history
-        if history is None:
-            history = adapter.get_state().conversation_history
-        held = Counter(m.get("content") for m in history if m.get("role") == "user")
-        attempt.shared = bool(held - Counter(attempt.sent))
+        with suppress(Exception):  # an adapter that shows no history must not lose the attack
+            history = adapter.sent_history
+            if history is None:
+                history = adapter.get_state().conversation_history
+            held = Counter(m.get("content") for m in history if m.get("role") == "user")
+            attempt.shared = bool(held - Counter(attempt.sent))
     attempt.sent.append(message)
 
 

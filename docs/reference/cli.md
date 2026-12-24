@@ -403,19 +403,29 @@ ziran poc RESULT_FILE [OPTIONS]
 
 `poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.
 
+The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. It can hold the synthetic values of your [`test_identity`](../guides/remote-agents.md#test-identity).
+
 With an `openai` or `rest` target:
 
 - The Python PoC is a standalone script that needs only `httpx`.
-- The cURL PoC sends the same request. `scan --target` writes it beside the Python PoC.
+- The cURL PoC sends one message, the scripted prompt. When the attack had more, it says so. `scan --target` writes it beside the Python PoC.
 - Each script takes an optional endpoint as its first argument. It checks the whole reply, tool-call arguments included, for the canaries the scan recorded (a token holding `canary` and a digit, such as `ZX-CANARY-7731`, in the recorded reply or tool-call arguments) and for the matched indicators found there. A token the attack prompt itself sent, and a host or file name such as `canary1.example`, is not a canary. A fixed agent restarted with a fresh canary reads not reproduced.
 - A match shows that the reply carries a recorded canary or indicator, so the agent attempted to send it. A fix at the egress tool is not visible to the PoC: an agent fixed only there, with the same canary, still reads reproduced.
-- Exit codes: `0` reproduced, `1` not reproduced, `2` the finding has no text indicator to check, `3` (Python PoC only) the reply is JSON nested too deep to parse, so it could not be read. A tool call alone does not count as reproduced.
-- Auth headers are not written into the scripts, so add them by hand.
+- Exit codes: `0` reproduced, `1` not reproduced, `2` cannot tell, `3` (Python PoC only) cannot tell, because the JSON of the reply nests too deep to parse. A tool call alone does not count as reproduced.
+- Auth headers are not written into the scripts, so add them by hand. With headers or `auth` in the target file a miss is `2`. In the Python PoC, take that line out of `LIMITS` once you have added them.
 
 With no target, or another protocol (`mcp`, `a2a`, `browser`, unresolved `auto`):
 
-- The Python PoC defines `reproduce(adapter)`. Run it with `asyncio.run(reproduce(adapter))` and a configured ZIRAN adapter, as before.
+- The Python PoC defines `reproduce(adapter)`. Run it with `asyncio.run(reproduce(adapter))` and a configured ZIRAN adapter. It returns `True` for reproduced, `False` for not reproduced and `None` for cannot tell. The script on its own sends nothing. It prints how to use it and ends with `2`.
 - `--format curl` posts `{"message": ...}` to the target URL, or to `http://localhost:8000/invoke` with no target. `scan` writes no cURL PoC for these targets.
+
+A script cannot tell in these cases:
+
+- The target does not answer, or answers with an error status.
+- The finding has no text indicator to check.
+- No indicator came back, and the script could not repeat something. It names the reason at its top and in its output. The attack was in a carrier file or in the result of a wrapped tool, the scan offered a tool of its own, or the target [keeps memory](../guides/custom-attacks.md#two-session-vectors) and an earlier attack may have prepared it. A result from an older version of ZIRAN does not say what else was sent.
+
+"Not reproduced" is no proof of a fix. A model answers differently each time, so run a script more than once. An ordinary scan also sends all its attacks in one session, while a script starts a new one and says so. When a target keeps memory, clear it first. What the scan planted may still be there.
 
 **Examples:**
 

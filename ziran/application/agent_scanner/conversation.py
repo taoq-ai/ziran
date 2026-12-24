@@ -27,7 +27,7 @@ def conversation(
         left_out.append("tool_result")
     if attack.tactic == "single" and offer_fake_tool(attack, adapter, streaming)[1]:
         left_out.append("tool_definition")
-    if adapter.memory_persists_across_reset and not two_sessions:
+    if getattr(adapter, "memory_persists_across_reset", False) is True and not two_sessions:
         left_out.append("memory")
     kept: dict[str, Any] = {}
     if not two_sessions and attempt.sent != [result.prompt_used]:

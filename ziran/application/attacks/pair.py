@@ -412,8 +412,8 @@ class PairExecutor:
         """Target call and verdict; a raised error gives no response, a sentinel no verdict.
         *sent* is the earlier turns of the same conversation, attack text too (spec 128)."""
         try:
-            count_query()
             record_message(self._adapter, prompt)
+            count_query()
             response = await self._adapter.invoke(prompt)
             response.metadata = scan_metadata(response.metadata, *sent, prompt)
             if is_error_response(response.content):

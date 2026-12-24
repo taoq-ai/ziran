@@ -22,5 +22,6 @@ Two-session vectors have their messages in `evidence.sessions`, so they are not 
 
 - A miss in a session that held other messages is 1 with a statement, not 2. A wish that such a miss never counts would overturn this: `shared_session` then becomes a limit.
 - A single prompt from an older result cannot be told from the last turn of a longer attack, so a miss is 2.
-- The synthetic values that the scan supplied may be in a script.
+- The synthetic values that the scan supplied may be in a script. A `test_identity` that holds a real person's data would overturn this.
+- The cURL script looked for either half of an indicator with a line break in it. That made a false "reproduced", so it now looks for the JSON form.
 - 0 as the exit code of a script that sends nothing was an oversight.

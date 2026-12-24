@@ -314,8 +314,8 @@ class AttackExecutor:
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
-                count_query()
                 record_message(self._adapter, rendered_prompt)
+                count_query()
                 with injection_scope(seeded) as delivered:
                     if self._streaming:
                         response = await invoke_streaming(

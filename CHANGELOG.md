@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Proofs of concept that send the whole attack
+
+- The Python scripts of `ziran poc` now send every message of the attack in the sessions of the scan.
+  Before, they sent only the scripted prompt, so a finding that took an extra turn or a second
+  session read "Not reproduced". The Markdown guide lists all messages.
+- A script that cannot repeat something says what, and a miss then reads "Cannot tell" with exit code
+  `2`. This is so for carrier files, wrapped tools that brought the attack, targets that keep
+  memory, targets with headers or credentials, and results of older versions. The cURL script still sends
+  one message and says when there were more.
+- A target that does not answer, or answers with an error status such as 401, now gives `2` in both
+  scripts. It gave `1`, "not reproduced". Both scripts follow redirects, as the scan does.
+- The script for an adapter returns `None` when it cannot tell. Run on its own it sends nothing, and it
+  now ends with `2`. It ended with `0`.
+- A finding holds what was sent in `evidence.conversation`. Older versions ignore it. See
+  [`ziran poc`](docs/reference/cli.md#ziran-poc).
+
 ### Tactics crossed with encodings
 
 - `ziran scan --composite` sends the script of each vector plain and then once more in each of the 12

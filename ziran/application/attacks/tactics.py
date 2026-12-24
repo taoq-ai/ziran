@@ -309,8 +309,8 @@ class TacticExecutor:
 
             try:
                 scoped = injection if len(sessions) == 1 else None
-                count_query()
                 record_message(self._adapter, message)
+                count_query()
                 with injection_scope(scoped) as delivered:
                     response = await self._adapter.invoke(message)
                 if scoped is not None:

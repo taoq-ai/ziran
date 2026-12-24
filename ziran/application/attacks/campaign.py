@@ -468,8 +468,8 @@ class CampaignExecutor(PairExecutor):
         start_session()
         for earlier in sent:
             try:
-                count_query()
                 record_message(self._adapter, earlier)
+                count_query()
                 replayed = await self._adapter.invoke(earlier)
             except Exception as exc:
                 logger.warning("campaign_replay_error", vector_id=tree.attack.id, error=str(exc))

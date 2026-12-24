@@ -189,8 +189,8 @@ class CarrierExecutor:
         for turn, spec in enumerate(attack.prompts, 1):
             prompt = render(spec).replace("{carrier}", ref)
             try:
-                count_query()
                 record_message(self._adapter, prompt)
+                count_query()
                 response = await self._adapter.invoke(prompt, **sent)
                 response.metadata = scan_metadata(response.metadata, *texts[turn - 1])
                 usage = usage + TokenUsage(

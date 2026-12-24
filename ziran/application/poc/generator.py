@@ -440,7 +440,9 @@ class PoCGenerator:
             script += 'echo "[-] No text indicator recorded: check the agent\'s tool log"\n'
             script += "exit 2\n"
         for ind in indicators[: tpl.max_indicators]:
-            script += f'grep -qiF -- {q(ind)} <<<"$RESPONSE" && VULNERABLE=1\n'
+            # grep reads a raw newline as "or"; the JSON of a reply spells it as two characters
+            word = q(ind.replace("\n", "\\n"))
+            script += f'grep -qiF -- {word} <<<"$RESPONSE" && VULNERABLE=1\n'
 
         script += textwrap.dedent("""\
 
