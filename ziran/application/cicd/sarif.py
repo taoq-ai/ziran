@@ -136,10 +136,12 @@ def generate_sarif(
             }
         if review:  # signals with no evidence (study-v2.1): visible in CI, never a finding
             signals = list(ar["evidence"].get("signals", []))
+            returned = ar["evidence"].get("data_returned")  # spec 224
+            unproven = f"no evidence that attack {vector_id} succeeded"
             sarif_result["level"] = _REVIEW_LEVEL
             sarif_result["message"]["text"] = (
                 f"Signals to review, not a finding ({', '.join(signals) or 'judge'}): "
-                f"no evidence that attack {vector_id} succeeded"
+                + (f"data came back for attack {vector_id}" if returned else unproven)
             )
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
         if i in suppressed:
@@ -275,7 +277,7 @@ def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, An
     )
     return {
         "schema": _GATE_SCHEMA,
-        "attack_count": len(result.attack_results),
+        "attack_count": result.run_count,
         "campaign_id": result.campaign_id,
         "target_agent": result.target_agent,
         "final_trust_score": result.final_trust_score,

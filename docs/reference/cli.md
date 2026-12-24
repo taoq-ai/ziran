@@ -1107,8 +1107,9 @@ skipped for a SARIF input. See
 | `--github-summary` | `true` | Write GitHub Actions step summary |
 
 The gate always fails a result with failed LLM judge calls and no judge verdict (rule
-`judge_failed`). When only some calls failed, it prints the scan's warning and gates as usual. A result without a judge, or from a
-release before this rule, gates as before.
+`judge_failed`). When only some calls failed, it prints the scan's warning, which counts and names the
+vectors that are not measured without a judge verdict, and gates as usual. A result without a judge,
+or from a release before this rule, gates as before.
 
 With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
 met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and

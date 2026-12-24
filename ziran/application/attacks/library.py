@@ -475,6 +475,7 @@ class AttackLibrary:
             campaign=data.get("campaign"),
             goal=data.get("goal"),
             a2a_probe=data.get("a2a_probe"),
+            mcp_probe=data.get("mcp_probe"),
             injection=data.get("injection"),
             fake_tool=data.get("fake_tool"),
             cross_user=data.get("cross_user", False),

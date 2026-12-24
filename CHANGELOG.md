@@ -13,6 +13,30 @@
   [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
 - A run without drift can now send alerts, and ends with exit code `2` if they fail again.
 
+### Direct tests of an MCP server
+
+- A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
+  and reports a finding when a system file comes back. This also happens with `protocol: auto` when the
+  target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
+  involved. Before, a scan listed the tools and called none. Only tools that the server marks
+  `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
+  others. `mcp.allow_tools` in the target file adds one of them. It never adds a tool that writes or
+  deletes, or that has an argument which deletes, overwrites, sends or pays. Scan a test instance.
+  See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
+- The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
+  without it, leave that phase out with `--phases`.
+- The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
+  review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
+- A finding without a prompt gets no proof-of-concept script, and `ziran poc` says so. The guide names
+  the tool, the argument and the payload of a direct tool call.
+
+### A2A probes that did not run
+
+- An A2A identity probe that had nothing to send, because its key in the target file is unset, now counts
+  as neither tested nor passed. It is left out of the OWASP and compliance tables, and out of the
+  `ziran ci` check that something was measured. A saved A2A report in which every prompt was unmeasured
+  passed that check before because of such probes, and now fails it.
+
 ### Poisoned tools added to a watched MCP server
 
 - `ziran watch-registry` now checks each tool that is new or changed for poisoned text, with the
@@ -177,6 +201,13 @@
 - When some calls failed, the exit status stays as it was. Every report then warns with the number
   of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
   JSON report has the counts in `judge_calls`.
+- **A scan with some failed judge calls can now read `INCOMPLETE (N without a judge verdict)` instead
+  of `PASSED`.** This happens when there is no finding, and a vector got no judge verdict that could
+  have changed its result. A refusal, or a tool call that carries the attack, needs no verdict. The
+  warning names these vectors, `judge_calls.undecided` in the JSON report lists them, and the OWASP,
+  compliance and ATLAS tables leave them out. In an incomplete run the Markdown and HTML reports mark
+  each phase without a finding yellow, where they marked it green. The exit status of `ziran scan`, the trust score and
+  the outcome of `ziran ci` stay the same.
 - A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
   held it, and it can contain a key. They now name the error's type and status. The log still has
   the text.
