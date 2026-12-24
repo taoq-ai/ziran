@@ -114,7 +114,7 @@ The file is untrusted, and each review found new ways around single checks. So t
 | `config=` of a CrewAI agent without `tools=`, in a class that has methods with `@tool` | Gap, since `agents.yaml` can name them |
 | A method or a function handed to a call that is known to run it: `key=` of `sorted`, `min`, `max`, `sort`, `nlargest`, `nsmallest` and `groupby`, the builtin `filter`, `map`, `functools.reduce`, `starmap`, `partial`, `submit`, `to_thread`, `run_sync`, `run_in_executor`, `call_soon`, `call_soon_threadsafe`, `call_later`, `call_at`, `add_done_callback`, `Timer`, and `target=` | As if it was called here. `query.filter(x)` is not the builtin and runs nothing. |
 
-These ends are **silent by choice**. The tree does not prove them harmless. A gap for each would name most honest agents, so a clean result does not promise anything about them:
+These ends are **silent by choice**. The tree does not prove them harmless. A gap for each would name honest agents too, so a clean result does not promise anything about them:
 
 | Code in a tool | What is silent |
 |---|---|
@@ -156,6 +156,8 @@ These ends are **silent by choice**. The tree does not prove them harmless. A ga
 ## A file that is not parsed
 
 A syntax error, Python 2, a null byte, nesting too deep for the parser (Python 3.11 gives up at chains of about 1,000 calls, later versions parse 3,000; more than 200 nested parentheses are a syntax error in every version, so such a file is named and fails no audit), more than 256 KiB, aliases that would fill the memory, or any other failure: each line of that file is searched as text, as before this change, and the message says so. This is noisy and never silent, and the other files are not affected. The limit is 256 KiB because Python 3.11 and 3.12 need quadratic time for a long f-string. Files without the suffix `.py` are searched as text as well.
+
+Part 2 loses no row of `SA001` to `SA010`. Over 5,269 files (this repository, the installed SDKs and 692 crafted ones) two kinds of rows differ from `develop`. A small file in punycode is now decoded and read as a tree, so its two `SA003` rows stand at the uses and not at the imports. The line of an import with some 500 parts or more is searched as text too, which gives a row more when a dangerous name stands in it.
 
 ## Own patterns
 

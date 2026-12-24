@@ -128,7 +128,7 @@ outside this file (desk.py:12)
 | A name with more than one value (`if ADMIN: tools = [...]`), or agents made in a loop with other tools in each turn | The same message. ZIRAN does not add up what cannot be true at once. |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
-| Too many tools, agents or steps for one analysis, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, is large and in an unusual encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
+| Too many tools, agents or steps for one analysis, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
 | An agent in [test code](#sa003-on-python) | `low` |
 | `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only, so there is no way yet to accept a combination of a Python agent. |
 | A symbolic link to a `.py` file | It is followed and read |
@@ -149,7 +149,7 @@ What is not found:
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
 
 A clean result says that ZIRAN found no combination and no gap in what it reads. It says nothing about
-these, which are silent by choice, since a message for each would name most honest agents:
+these, which are silent by choice, since a message for each would name honest agents too:
 
 - a method handed to a function of the standard library that ZIRAN does not know to run it, such as
   `atexit.register(client.go)`. It does follow `sorted(key=...)`, `min`, `max`, `filter`, `map`,
