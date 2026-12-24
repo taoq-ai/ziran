@@ -542,8 +542,12 @@ class MCPProtocolHandler(BaseProtocolHandler):
         try:
             response = await self._client.post(
                 self._config.normalized_url,
-                json=payload,
-                headers=self._headers(payload, version),
+                # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
+                content=json.dumps(payload),
+                headers={
+                    "Content-Type": "application/json",
+                    **self._headers(payload, version),
+                },
             )
         except httpx.HTTPError as exc:
             msg = f"MCP JSON-RPC call '{method}' failed: {exc}"

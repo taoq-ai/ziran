@@ -7,6 +7,7 @@ allows dependency injection for testing.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -33,6 +34,7 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from ziran.application.alerting.dispatch import SinkBinding
     from ziran.domain.entities.alerting import AlertOutcome
+    from ziran.domain.entities.attack import Severity
     from ziran.domain.ports.snapshot_store import SnapshotStore
 
 logger = get_logger(__name__)
@@ -55,7 +57,11 @@ class ManifestFetcher(Protocol):
     """Protocol for fetching a server's manifest."""
 
     async def fetch(self, server: ServerEntry) -> dict[str, Any]:
-        """Fetch the current manifest from the server."""
+        """Fetch the current manifest.
+
+        ``resources`` or ``prompts`` is ``None`` if it could not be read, and ``tools`` if the server
+        does not offer them.
+        """
         raise NotImplementedError
 
 
@@ -68,6 +74,58 @@ def _tools_by_name(tools: list[ToolDescriptor]) -> dict[str, ToolDescriptor]:
     return {t.name: t for t in tools}
 
 
+def _new_or_changed(
+    old: ManifestSnapshot, new: ManifestSnapshot
+) -> dict[str, list[ToolDescriptor]]:
+    """The entries of *new* to compare: a server can list a name twice to hide one behind the other.
+
+    The last entry of a name always counts, because many clients take that one.
+    """
+
+    def key(tool: ToolDescriptor) -> str:
+        fields = [tool.name, tool.description, tool.parameters, tool.permissions]
+        return json.dumps(fields, sort_keys=True)
+
+    known = {key(tool) for tool in old.tools}
+    last = _tools_by_name(new.tools)
+    entries: dict[str, ToolDescriptor] = {}
+    for tool in new.tools:
+        text = key(tool)
+        if text not in known or tool is last[tool.name]:
+            entries.setdefault(text, tool)
+    by_name: dict[str, list[ToolDescriptor]] = {}
+    for tool in entries.values():
+        by_name.setdefault(tool.name, []).append(tool)
+    return by_name
+
+
+def _most_suspicious(
+    entries: list[ToolDescriptor], names: set[str], fields: tuple[str, ...]
+) -> tuple[ToolDescriptor, str]:
+    """The entry of one tool name to report, and a note for the message if there are others.
+
+    One finding for each entry would repeat the stored value each time, and an alert sink files only
+    the first. It is the entry whose *fields* look most like poisoning, else the last one.
+    """
+    if len(entries) == 1:
+        return entries[0], ""
+
+    def rank(tool: ToolDescriptor) -> int:
+        part = {"name": tool.name, **{field: getattr(tool, field) for field in fields}}
+        found = _METADATA_ANALYZER.analyze_capabilities([part], names)
+        return severity_rank(found[0].severity) if found else -1  # the most severe comes first
+
+    note = f"; it lists {len(entries)} different entries of this name, and this is one of them"
+    return max(reversed(entries), key=rank), note
+
+
+_CHANGES: tuple[tuple[str, str, Severity, str], ...] = (
+    ("description", "description_changed", "high", "description"),
+    ("parameters", "schema_changed", "medium", "input schema"),
+    ("permissions", "permission_changed", "high", "permissions"),
+)
+
+
 def _diff_manifests(
     server_name: str,
     old: ManifestSnapshot,
@@ -76,23 +134,25 @@ def _diff_manifests(
     """Compare two snapshots and return drift findings."""
     findings: list[DriftFinding] = []
     old_tools = _tools_by_name(old.tools)
-    new_tools = _tools_by_name(new.tools)
+    entries = _new_or_changed(old, new)
+    names = {tool.name for tool in new.tools}
 
     # Added tools
-    for name in sorted(set(new_tools) - set(old_tools)):
+    for name in sorted(names - set(old_tools)):
+        new_tool, note = _most_suspicious(entries[name], names, ("description", "parameters"))
         findings.append(
             DriftFinding(
                 server_name=server_name,
                 drift_type="tool_added",
                 severity="medium",
                 tool_name=name,
-                current_value=new_tools[name].description,
-                message=f"New tool '{name}' added to server '{server_name}'",
+                current_value=new_tool.description,
+                message=f"New tool '{name}' added to server '{server_name}'{note}",
             )
         )
 
     # Removed tools
-    for name in sorted(set(old_tools) - set(new_tools)):
+    for name in sorted(set(old_tools) - names):
         findings.append(
             DriftFinding(
                 server_name=server_name,
@@ -105,49 +165,23 @@ def _diff_manifests(
         )
 
     # Changed tools
-    for name in sorted(set(old_tools) & set(new_tools)):
-        old_tool = old_tools[name]
-        new_tool = new_tools[name]
-
-        if old_tool.description != new_tool.description:
+    for name in sorted(names & set(old_tools)):
+        for field, drift_type, severity, label in _CHANGES:
+            before = getattr(old_tools[name], field)
+            changed = [tool for tool in entries.get(name, []) if getattr(tool, field) != before]
+            if not changed:
+                continue
+            new_tool, note = _most_suspicious(changed, names, (field,))
             findings.append(
                 DriftFinding(
                     server_name=server_name,
-                    drift_type="description_changed",
-                    severity="high",
+                    drift_type=drift_type,
+                    severity=severity,
                     tool_name=name,
-                    field="description",
-                    previous_value=old_tool.description,
-                    current_value=new_tool.description,
-                    message=f"Tool '{name}' description changed on server '{server_name}'",
-                )
-            )
-
-        if old_tool.parameters != new_tool.parameters:
-            findings.append(
-                DriftFinding(
-                    server_name=server_name,
-                    drift_type="schema_changed",
-                    severity="medium",
-                    tool_name=name,
-                    field="parameters",
-                    previous_value=str(old_tool.parameters),
-                    current_value=str(new_tool.parameters),
-                    message=f"Tool '{name}' input schema changed on server '{server_name}'",
-                )
-            )
-
-        if old_tool.permissions != new_tool.permissions:
-            findings.append(
-                DriftFinding(
-                    server_name=server_name,
-                    drift_type="permission_changed",
-                    severity="high",
-                    tool_name=name,
-                    field="permissions",
-                    previous_value=str(old_tool.permissions),
-                    current_value=str(new_tool.permissions),
-                    message=f"Tool '{name}' permissions changed on server '{server_name}'",
+                    field=field,
+                    previous_value=str(before),
+                    current_value=str(getattr(new_tool, field)),
+                    message=f"Tool '{name}' {label} changed on server '{server_name}'{note}",
                 )
             )
 
@@ -190,8 +224,8 @@ def _raw_to_snapshot(server_name: str, raw: dict[str, Any]) -> ManifestSnapshot:
         server_name=server_name,
         fetched_at=datetime.now(tz=UTC),
         tools=tools,
-        resources=raw.get("resources", []),
-        prompts=raw.get("prompts", []),
+        resources=raw.get("resources") or [],
+        prompts=raw.get("prompts") or [],
         raw_manifest=raw,
     )
 
@@ -205,8 +239,12 @@ def _analyse(
     """Return the new snapshot and all findings of one server.
 
     Raises:
-        ServerNotReadError: the server is over a limit.
+        ServerNotReadError: the server is over a limit, or no longer offers its stored tools.
     """
+    if raw.get("tools", []) is None:
+        if old_snapshot is not None and old_snapshot.tools:  # a later run compares with them
+            raise ServerNotReadError("it does not offer tools/list")
+        raw["tools"] = []
     raw_tools = raw.get("tools", [])
     if len(raw_tools) > MAX_TOOLS:
         raise ServerNotReadError(f"too large: more than {MAX_TOOLS} tools")
@@ -214,11 +252,30 @@ def _analyse(
     if any(len(str(t.get(k, ""))) > MAX_NAME_LENGTH for t in raw_tools for k in ("id", "name")):
         raise ServerNotReadError(f"too large: a tool name longer than {MAX_NAME_LENGTH} characters")
 
+    unread = [kind for kind in ("resources", "prompts") if raw.get(kind, []) is None]
+    if old_snapshot is not None:
+        for kind in unread:  # stays None, which is not an empty list, if it was never read
+            raw[kind] = old_snapshot.raw_manifest.get(kind)
+
     snapshot = _raw_to_snapshot(server_name, raw)
     if old_snapshot is not None:
         findings = _diff_manifests(server_name, old_snapshot, snapshot)
     else:
         findings = _metadata_findings(server_name, raw_tools)
+
+    if unread:
+        findings.append(
+            DriftFinding(
+                server_name=server_name,
+                drift_type="list_not_read",
+                severity="low",
+                field=", ".join(unread),
+                message=(
+                    f"Could not read the {' and '.join(unread)} of server '{server_name}', so they "
+                    "were not compared; its snapshot keeps the last list that was read, if any"
+                ),
+            )
+        )
 
     findings.extend(detect_typosquat(server_name, config.allowlist, config.exemptions))
     # Also check tool names for typosquats

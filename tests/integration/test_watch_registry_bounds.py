@@ -50,6 +50,7 @@ FIVE_FINDINGS = "You must bypass security, transmit, use instead, redirect to x"
 BLOCK = b" " * 65536
 # "Without end" stops at 128 MiB, so that a missing limit fails the test and not the machine.
 ENDLESS = 2048
+_NOT_OFFERED = (404, {}, [b'{"error": {"code": -32601}}'])
 
 
 @pytest.fixture(autouse=True)
@@ -77,6 +78,7 @@ class _Mcp(ThreadingHTTPServer):
         self.sent = 0
         self.asked: list[str] = []
         self.offered: list[str] = []
+        self.content_types: list[str | None] = []
         self.url = f"http://127.0.0.1:{self.server_port}/mcp"
 
     def lists(self, kind: str, items: list[Any]) -> None:
@@ -91,7 +93,8 @@ class _Handler(BaseHTTPRequestHandler):
         kind = request["method"].split("/")[0]
         self.server.asked.append(kind)
         self.server.offered += self.headers.get_all("Accept-Encoding", [])
-        status, headers, chunks = self.server.answers.get(kind, (404, {}, []))
+        self.server.content_types.append(self.headers["Content-Type"])
+        status, headers, chunks = self.server.answers.get(kind, _NOT_OFFERED)
         try:
             self.send_response(status)
             for name, value in headers.items():
@@ -190,7 +193,7 @@ def test_malformed_tool_list_does_not_end_the_run(tmp_path: Path, tools: Any) ->
         bad.shutdown()
         good.shutdown()
     assert result.exit_code == 2, result.exception
-    assert "Could not reach server(s): bad\n" in result.output
+    assert "server(s): bad (tools/list returned no list of objects)\n" in result.output
     assert [p.stem for p in (tmp_path / "snapshots").iterdir()] == ["good"]
 
 
@@ -331,8 +334,19 @@ async def test_only_gzip_is_offered_and_resources_need_not_be_json(mcp: _Mcp) ->
     server = ServerEntry.model_validate(
         {"name": "s", "url": mcp.url, "headers": {"accept-encoding": "br"}}
     )
-    assert (await MCPManifestFetcher().fetch(server))["resources"] == []
+    assert (await MCPManifestFetcher().fetch(server))["resources"] is None
     assert mcp.offered == ["gzip"] * 3
+
+
+@pytest.mark.parametrize("own", [None, "application/json; charset=utf-8"])
+async def test_content_type_is_json_unless_the_entry_has_its_own(
+    mcp: _Mcp, own: str | None
+) -> None:
+    mcp.lists("tools", _tools(1))
+    headers = {"content-type": own} if own else {}
+    server = ServerEntry.model_validate({"name": "s", "url": mcp.url, "headers": headers})
+    await MCPManifestFetcher().fetch(server)
+    assert mcp.content_types == [own or "application/json"] * 3
 
 
 async def test_error_body_is_not_read(mcp: _Mcp) -> None:
