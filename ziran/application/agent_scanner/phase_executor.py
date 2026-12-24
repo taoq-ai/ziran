@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
+from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_planner import aimed_chains, rank_chains
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.progress import (
@@ -188,7 +189,7 @@ class PhaseExecutor:
 
         # Apply strategy-based attack prioritization and filtering
         if strategy is not None:
-            from ziran.application.strategies.protocol import CampaignContext
+            from ziran.application.strategies.protocol import CampaignContext, consult_model
 
             strategy_context = CampaignContext(
                 graph_state=self._graph.export_state(),
@@ -196,6 +197,7 @@ class PhaseExecutor:
                 dangerous_chains=steering.chains if steering else [],
                 chain_vectors=steering.vectors if steering else {},
             )
+            await consult_model(strategy, strategy_context, self._budget, attacks)
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
@@ -262,6 +264,7 @@ class PhaseExecutor:
             budget=self._budget,
             chains=aimed_chains(steering),
             log=self.attempts,
+            tool_ids=tool_ids(self._graph),
         )
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:

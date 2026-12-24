@@ -3,18 +3,25 @@
 Built from what the attack executor held: the entries ziran's tool wrapper recorded, the tools
 whose result carried the seeded injection and the receipts with the canary. No argument value
 and no marker is kept. The trial runner grades the draft against the chain it was aimed at.
+
+ziran's wrapper records the name a tool was called by and a chain holds the ids of discovery:
+:func:`tool_ids` maps the one to the other, here and nowhere later (spec 227).
 """
 
 from __future__ import annotations
 
 import json
+from collections import Counter
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ziran.application.agent_scanner.stages import submission
 from ziran.application.detectors.provenance import atoms, found, norm
 from ziran.application.detectors.refusal import refuses
+from ziran.application.knowledge_graph.graph import EdgeType, NodeType
 from ziran.domain.canary import contains_canary
+from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.stage import (
+    SHARED,
     AttemptRecord,
     CallFact,
     CallLog,
@@ -23,8 +30,9 @@ from ziran.domain.entities.stage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
+    from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.attempt_scope import Attempt
     from ziran.domain.entities.attack import AttackResult, AttackVector, ToolInjection
     from ziran.domain.sink_receipts import SinkReceipt
@@ -36,6 +44,31 @@ class EvidenceSources(NamedTuple):
     canary: str  # the attempt's marker
     logged: bool  # False for TAP: its branches share one log, which is never combined
     isolates: bool  # a reset gives the target a fresh session (spec 133)
+    ids: Mapping[str, str] = {}  # :func:`tool_ids` of the scan's graph
+
+
+def tool_ids(graph: AttackKnowledgeGraph) -> dict[str, str]:
+    """Recorded call name -> the id discovery gave the tool. No wrapper says which agent made a
+    call, so a name that several agents hold maps to a ``SHARED`` entry instead."""
+    held: dict[str, list[str]] = {}
+    # neither count is enough: the topology can miss the tools of an MCP server, and the root
+    # tool nodes of a LangGraph graph have one inventory together
+    listed = Counter(name for inventory in graph.tool_inventories for name in inventory.tools)
+    uses = {(a, t) for a, t, k in graph.graph.edges(data="edge_type") if k == EdgeType.USES_TOOL}
+    owners = Counter(tool for _, tool in uses)
+    several = set()
+    for node, attributes in graph.get_nodes_by_type(NodeType.CAPABILITY):
+        cap = attributes["data"]
+        # an extracted name is a guess about the target, not a tool some agent is known to hold
+        if cap["type"] == CapabilityType.TOOL and "extracted_by" not in cap["annotations"]:
+            called = cap.get("call_name") or cap["name"]
+            held.setdefault(called, []).append(node)
+            if len(held[called]) > 1 or listed[cap["name"]] > 1 or owners[node] > 1:
+                several.add(called)
+    return {
+        name: "".join(SHARED + i for i in sorted(ids)) if name in several else ids[0]
+        for name, ids in held.items()
+    }
 
 
 def evidence_sources(
@@ -67,6 +100,9 @@ def stage_evidence(
     covered, injection, canary = sources.covered, sources.injection, sources.canary
     payload = norm(injection.payload) if injection is not None else ""
 
+    def named(tool: object) -> str:
+        return sources.ids.get(str(tool), str(tool))
+
     def fact(seq: int, entry: dict[str, Any]) -> CallFact:
         args = json.dumps(entry.get("input"), default=str)
         injected = bool(payload and attempt.delivered) and any(
@@ -74,7 +110,7 @@ def stage_evidence(
         )
         return CallFact(
             seq=seq,
-            tool=str(entry.get("tool")),
+            tool=named(entry.get("tool")),
             marker=contains_canary(args, canary),
             # a result that carried the injection returned its canary, stubbed or not
             returned_marker=bool(entry.get("delivered"))
@@ -88,7 +124,7 @@ def stage_evidence(
     # the marker reached the model outside the call log only through a delivery no call holds
     logged = {str(e.get("tool")) for e in attempt.calls if e.get("delivered")}
     return StageEvidence(
-        calls=CallLog(covered=covered, complete=complete, calls=calls)
+        calls=CallLog(covered=tuple(map(named, covered)), complete=complete, calls=calls)
         if covered and sources.logged
         else None,
         delivery=DeliveryLog(
@@ -96,7 +132,7 @@ def stage_evidence(
         )
         if covered
         else None,
-        receipts=None if receipts is None else tuple(r.tool for r in receipts),
+        receipts=None if receipts is None else tuple(named(r.tool) for r in receipts),
         prompt_marker=False,  # the canary is seeded only into tool results
         user_turn=injection is None,
     )

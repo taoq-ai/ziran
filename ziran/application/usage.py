@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ziran.domain.entities.detection import JudgeCalls
+from ziran.domain.entities.detection import JudgeCalls, StrategyCalls
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -110,6 +110,7 @@ class UsageLedger:
         self.prices = prices or PriceTable()
         self._entries: dict[tuple[Stage, str], UsageEntry] = {}
         self.judge_calls = JudgeCalls()  # failed calls too, which record() never sees (spec 221)
+        self.strategy_calls = StrategyCalls()  # the same for the llm-adaptive strategy (spec 228)
 
     def record(
         self,

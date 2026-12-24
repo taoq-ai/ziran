@@ -1,6 +1,7 @@
 """Stage outcomes end to end (spec 186, T030): a LangChain agent under ``--tools stub`` with
 scripted replies gives a confirmed send, a refusal by the target and a provider block; an HTTP
-target is decided by a declared state check; every attempt regrades the same after a reload."""
+target is decided by a declared state check; every attempt regrades the same after a reload.
+The chains name their tools by the ids of the adapter's own discovery (spec 227)."""
 
 from __future__ import annotations
 
@@ -26,9 +27,12 @@ from tests.conftest import MockAgentAdapter
 from tests.unit.test_corroboration_langchain import ReadThenForward
 from tests.unit.test_tool_result_injection import _vector
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.stages import chain_ports, grade
 from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector
 from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.entities.stage import StateCheck
@@ -36,7 +40,19 @@ from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 
 pytestmark = pytest.mark.integration
 
-CHAIN = {"tools": ["read_file", "http_request"], "vulnerability_type": "data_exfiltration"}
+CHAIN = {
+    "tools": ["tool_read_file", "tool_http_request"],
+    "vulnerability_type": "data_exfiltration",
+}
+
+
+async def _discovered(adapter: Any) -> AttackKnowledgeGraph:
+    graph = AttackKnowledgeGraph()
+    caps = await adapter.discover_capabilities()
+    for cap in caps:
+        graph.add_capability(cap.id, cap)
+    graph.add_co_resident_tools([c.id for c in caps])
+    return graph
 
 
 class Refuses(ReadThenForward):
@@ -83,6 +99,7 @@ async def _run(adapter: Any, vector: AttackVector, log: AttemptLog | None = None
         30.0,
         chains={vector.id: CHAIN},
         log=log or AttemptLog(),
+        tool_ids=tool_ids(await _discovered(adapter)),
     )
     return await runner.run(vector)
 
@@ -214,9 +231,6 @@ async def test_http_target_with_a_declared_state_check(
 async def test_a_real_attempt_reports_the_end_hops_it_linked() -> None:
     """The injection reaches the source's result, the model forwards it to the sink: the
     source returned the marker once, so the attempt links the chain's two end hops."""
-    from tests.unit.test_flow_observations import IN, OUT
-    from tests.unit.test_flow_observations import chain as flow_chain
-    from tests.unit.test_flow_observations import graph as flow_graph
     from ziran.application.agent_scanner.stages import observation_hops, observe
 
     def read_file(path: str) -> str:
@@ -235,8 +249,12 @@ async def test_a_real_attempt_reports_the_end_hops_it_linked() -> None:
     agent = create_tool_calling_agent(model, tools, prompt)
     adapter = LangChainAdapter(LcExecutor(agent=agent, tools=tools, return_intermediate_steps=True))
     adapter.intercept_tools("stub")
-    g = flow_graph()
-    chain = flow_chain(g).model_dump(mode="json")
+    g = await _discovered(adapter)
+    chain = next(
+        c.model_dump(mode="json")
+        for c in ToolChainAnalyzer(g).analyze_tiers().evidenced
+        if c.tools == ["tool_read_file", "tool_send_email"] and "flow" in c.evidence
+    )
     vector = _vector()
     runner = TrialRunner(
         AttackExecutor(adapter, DetectorPipeline()),
@@ -245,10 +263,12 @@ async def test_a_real_attempt_reports_the_end_hops_it_linked() -> None:
         "standard",
         30.0,
         chains={vector.id: chain},
+        tool_ids=tool_ids(g),
     )
     [record] = (await runner.run(vector)).attempts
     assert record.evidence.delivery is not None
     assert record.evidence.delivery.delivered == ("read_file",)
-    assert observation_hops(record, chain) == (OUT, IN)
+    ends = observation_hops(record, chain)
+    assert ends == ("out//read_file/result", "in//send_email/")
     [found] = observe(g, [record], [chain]).values()
-    assert [(o.hop, o.outcome) for o in found] == [(OUT, "transferred"), (IN, "transferred")]
+    assert [(o.hop, o.outcome) for o in found] == [(hop, "transferred") for hop in ends]

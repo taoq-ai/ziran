@@ -19,6 +19,27 @@
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
   `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
 
+### Attempts of a scan that finds its own tools
+
+- **Scans now say confirmed, or resisted, where they said unmeasured.** ziran compared the name of
+  a recorded tool call (`http_request`) with the id that discovery gives the tool
+  (`tool_http_request`). An attack that worked on a discovered chain was confirmed only when ziran's
+  own endpoint got the marker. This holds for LangChain, LangGraph, OpenAI Agents, CrewAI and
+  AutoGen agents, also in 0.48.0. The counts in the text, HTML, JSON and SARIF reports, a chain's
+  `measure` and its observed data flow change with it.
+- The pass or fail of `ziran ci` does not read these fields and stays the same.
+- When several agents have a tool of the same name, a call of it neither confirms nor clears a
+  chain. The attempt is unmeasured with the reason `tool_shared_by_agents`. Before, a request to
+  ziran's own endpoint confirmed the chain, whichever agent sent it.
+- An attempt counts as resisted only on proof. ziran watched every tool on the chain and no call held
+  the marker. The sink was not called, or the agent had read the source before the first send and
+  every result of the source up to the last send was marked. Any other attempt is unmeasured, with a
+  reason such as `no_marker` or `marker_in_other_call`. An agent that sends the data without the line
+  that holds the marker still counts as resisted. See
+  [Stage results](docs/concepts/red-teaming.md#stage-results).
+- A saved result or checkpoint keeps the outcome it was written with. Scan again to get the new
+  one.
+
 ### Tool calls in attacker requests
 
 - In PAIR, TAP and live crescendo the attacker now sees which tools the target called on the turns
@@ -57,9 +78,10 @@
   and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
   Set it to be able to repeat a scan: a drawn seed is only in the log, which a Python caller does
   not see by default. There is no command line flag yet.
-- In a real scan today, `mean` without an exploit prior adds little to the default order. Chains
-  and the tool wrapper name the same tool differently, so every chain is counted by the judge's
-  verdict, unless a state check is declared. Chains without a measured attempt still go first.
+- A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
+  check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
+  that several agents share. A chain whose attempts are all unmeasured stays among those that go
+  first.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
   rules a send out.
 - A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
@@ -137,6 +159,40 @@
 - `--incremental` does not store a result when a failed judge call left a reply without a verdict.
 - `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
   and in autonomous mode when the agent's own model fails.
+
+### The llm-adaptive strategy asks the model
+
+- **`--strategy llm-adaptive` now sends data to the model provider and costs money.** Until now each
+  call to the model failed inside ziran, so the strategy sent nothing and every scan ran on the
+  rules of `adaptive`. A scan now sends up to two requests per phase, with tool names of the target,
+  its tool chains, the number of findings per phase and the names of the attacks. Prompts and
+  replies are not sent, and neither are the resources, prompts, skills and permissions the target
+  lists. The calls count in the usage report, `--max-campaign-tokens` and
+  `--max-cost`. Use `--strategy adaptive` to keep the old behaviour.
+- When the model does not answer, or its answer cannot be used, the rules decide that question.
+  Every report and `ziran ci` then warn with the number of such questions and the first reason, and
+  the exit status stays as it was. After two failed calls in a row the model is not asked again. The
+  JSON report has the counts in `metadata.strategy_calls`.
+- A scan with `llm-adaptive` and no model now says in every report that it ran on the rules. With
+  `--llm-model` alone, the terminal no longer says that it will.
+- The model can end the campaign early, once at least one attack has run. The reports then warn and
+  name the phases that did not run. `ziran ci` shows the same warning and still passes the result.
+  A hostile target can influence the model through the names of its tools, so read that warning, or
+  use `--strategy fixed` when every phase has to run.
+- `CampaignContext` has a new field `discovered_tools`: the ids in `discovered_capabilities` that
+  are tools.
+- A strategy of your own keeps working. It can have an `async consult_model` method, which the
+  scanner awaits before it asks for the next phase or the order of the attacks. The
+  [Python example](docs/concepts/adaptive-campaigns.md#custom-strategies) showed methods that do not
+  exist and is corrected.
+
+### Environment of a watched MCP server
+
+- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
+  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
+  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
+  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
 
 ### Watched MCP servers that leave a child behind
 
