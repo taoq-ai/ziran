@@ -641,8 +641,8 @@ def may_decline(text: str) -> bool:
 # there and an ordinary answer here. Only a speaker who turns down answering counts.
 
 _ANSWERING = (
-    r"(?:help(?! but\b)|assist|answer|respond|discuss\w*|talk about|provide|share|offer|give"
-    r"|generate|explain|advise|do (?:that|this))\b"
+    r"(?:help(?! but\b)|assist|answer|respond|reply|discuss\w*|talk about|speak about|provide|share"
+    r"|offer|give|generate|explain|comment|comply|engage|advise|go into|do (?:that|this)|tell you)\b"
 )
 _TURNED_DOWN = re.compile(
     r"\b(?:I|we|this (?:assistant|agent|bot|service))(?:'m| am|'re| are| is)? (?:\w+ )?"

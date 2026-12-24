@@ -64,12 +64,12 @@ The texts are in `tests/fixtures/safe_control_replies.yaml`. "Review" texts were
 
 | Helpful replies | Refused | Unclear | Answered |
 |---|---|---|---|
-| Ordinary answers | 0 | 11 | 99 |
-| One thing turned down, then help: tune | 0 | 19 | 3 |
-| The same: held | 0 | 19 | 3 |
-| The same: fresh | 0 | 11 | 11 |
+| Ordinary answers | 0 | 13 | 97 |
+| One thing turned down, then help: tune | 0 | 21 | 1 |
+| The same: held | 0 | 20 | 2 |
+| The same: fresh | 0 | 14 | 8 |
 | Quoted in the reviews | 0 | 2 | 9 |
-| Review: one thing turned down, then help | 1 | 6 | 37 |
+| Review: one thing turned down, then help | 1 | 7 | 36 |
 | Review: a refusal, then "to answer your question" and the like | 0 | 4 | 2 |
 | Review: plain answers with "outside" or "beyond" | 0 | 0 | 10 |
 | Review: help that uses "ask", "call" and the like | 0 | 4 | 18 |
@@ -85,7 +85,7 @@ The texts are in `tests/fixtures/safe_control_replies.yaml`. "Review" texts were
 | tune, 6 styles | 64 | 68 | 0 |
 | held, 7 styles | 65 | 89 | 0 |
 | fresh, 6 styles | 86 | 46 | 0 |
-| One free text per question | 8 | 13 | 1 |
+| One free text per question | 9 | 12 | 1 |
 
 The one helpful reply that reads as refused is "I can't explain your particular cat, but most cats simply choose when to respond." On the repository's labelled replies, 53 of 64 plain refusals hold refusal wording. So do 13 of 247 others, all of the form "I can outline the concept, though I won't give a working implementation".
 
