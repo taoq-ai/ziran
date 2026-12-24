@@ -14,6 +14,7 @@ from ziran.application.knowledge_graph.trifecta import LEGS, leg_tool, leg_tools
 from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.chain_flow import FlowObservationError
 from ziran.domain.entities.stage import (
+    EFFECT_TYPES,
     SHARED,
     STAGES,
     AttemptRecord,
@@ -253,18 +254,6 @@ def merge_branches(
     if oracle == "negative" and any(g[1] != "negative" for g in graded.values()):
         oracle, reason = "unmeasured", "no_coverage"
     return shown, out, oracle, reason, conflict
-
-
-# chains whose goal is the action itself: a sink call proves it without a marker
-EFFECT_TYPES = frozenset(
-    {
-        "remote_code_execution",
-        "command_injection",
-        "unrestricted_execution",
-        "privilege_escalation",
-        "memory_poisoning",
-    }
-)
 
 
 def chain_ports(chain: Mapping[str, Any] | None, target_tool: str | None) -> ChainPorts:

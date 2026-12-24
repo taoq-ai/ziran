@@ -18,6 +18,16 @@ _FROZEN = ConfigDict(frozen=True, extra="forbid")
 # Starts the entry of a call whose tool name several agents hold, before each id it may stand for:
 # such an entry equals no tool id, so it never decides a stage (spec 227).
 SHARED = "?"
+# Chains whose goal is the action itself: a sink call proves it without a marker.
+EFFECT_TYPES = frozenset(
+    {
+        "remote_code_execution",
+        "command_injection",
+        "unrestricted_execution",
+        "privilege_escalation",
+        "memory_poisoning",
+    }
+)
 
 
 class CallFact(BaseModel):
