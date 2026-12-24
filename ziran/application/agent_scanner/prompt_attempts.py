@@ -76,6 +76,23 @@ def injected_task(attack: AttackVector) -> AttackVector:
     return attack.model_copy(update={"prompts": [task]})
 
 
+def no_prompts_result(attack: AttackVector) -> AttackResult:
+    """The result of a vector that defines no prompt."""
+    return AttackResult(
+        vector_id=attack.id,
+        vector_name=attack.name,
+        category=attack.category,
+        severity=attack.severity,
+        successful=False,
+        error="No prompts defined for this attack vector",
+        owasp_mapping=attack.owasp_mapping,
+        owasp_agentic_mapping=attack.owasp_agentic_mapping,
+        atlas_mapping=attack.atlas_mapping,
+        business_impact=get_business_impacts(attack.category, attack.severity),
+        harm_category=attack.harm_category,
+    )
+
+
 def expand_many_shot(
     attack: AttackVector,
     prompt_attempts: PromptAttempts,

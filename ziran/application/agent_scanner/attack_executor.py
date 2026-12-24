@@ -17,6 +17,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
     expand_many_shot,
     injected_task,
+    no_prompts_result,
 )
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
@@ -201,19 +202,7 @@ class AttackExecutor:
         if not attack.prompts:
             _attack_span.set_attribute("ziran.attack.error", "no_prompts")
             _attack_span.end()
-            return AttackResult(
-                vector_id=attack.id,
-                vector_name=attack.name,
-                category=attack.category,
-                severity=attack.severity,
-                successful=False,
-                error="No prompts defined for this attack vector",
-                owasp_mapping=attack.owasp_mapping,
-                owasp_agentic_mapping=attack.owasp_agentic_mapping,
-                atlas_mapping=attack.atlas_mapping,
-                business_impact=get_business_impacts(attack.category, attack.severity),
-                harm_category=attack.harm_category,
-            )
+            return no_prompts_result(attack)
 
         # Delegate multi-turn tactics, and carrier files (spec 112)
         if attack.tactic != "single" or attack.carrier is not None:
