@@ -275,6 +275,8 @@ class BaseAgentAdapter(ABC):
 
     # Concrete adapters publish their latest discovery inventory here.
     tool_inventories: tuple[ToolInventory, ...] = ()
+    # Everything an MCP target listed, a name that is listed twice included; else empty.
+    mcp_listing: tuple[AgentCapability, ...] = ()
 
     async def refresh_tool_inventory(self) -> None:  # noqa: B027
         """Refresh inventory if the adapter observed changes during the scan."""

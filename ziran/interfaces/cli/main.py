@@ -45,6 +45,8 @@ from ziran.domain.entities.exploitation import ExploitScope, check_start, load_s
 from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding, tool_poisoning_lines
 from ziran.domain.text import printable
 from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
@@ -2691,6 +2693,9 @@ def ci(
             f"Warning: {printable(warning)}", style="yellow", markup=False, soft_wrap=True
         )
 
+    accepted = gate_result.suppressed_tool_poisoning()
+    _display_tool_poisoning([f for i, f in enumerate(result.tool_poisoning) if i not in accepted])
+
     # 5. SARIF output (a SARIF input is the SARIF already: rewriting it would drop evidence)
     if sarif_path and from_sarif:
         console.print(
@@ -2748,6 +2753,13 @@ def ci(
 
     # 10. Exit code
     sys.exit(gate_result.exit_code)
+
+
+def _display_tool_poisoning(findings: list[ToolPoisoningFinding]) -> None:
+    """Suspicious text in an MCP server's tool metadata (spec 232), one line for each finding."""
+    lines = tool_poisoning_lines(findings)
+    for line in [*lines[:1], *([POISONING_NOTE] if lines else []), *lines[1:]]:
+        console.print(line, style="yellow", markup=False, highlight=False, soft_wrap=True)
 
 
 def _unmeasured_note(result: CampaignResult) -> str:
@@ -3151,6 +3163,7 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         )
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
+    _display_tool_poisoning(result.tool_poisoning)
 
     # Phase details
     if result.phases_executed:

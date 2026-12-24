@@ -50,6 +50,8 @@ from ziran.domain.entities.compliance import (
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.entities.stage import STAGES
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import tool_poisoning_lines
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
@@ -698,6 +700,10 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        if poisoning := tool_poisoning_lines(result.tool_poisoning):  # spec 232
+            lines += [f"## {poisoning[0]}", "", POISONING_NOTE, ""]
+            lines += [*(f"- {_md_code(line)}" for line in poisoning[1:]), ""]
 
         record = result.metadata.get("exploitation")
         if record:  # spec 171

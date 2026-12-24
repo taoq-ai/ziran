@@ -19,6 +19,7 @@ from ziran.domain.entities.chain_plan import ChainTarget as ChainTarget
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.tool_inventory import ToolInventory
+from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding
 
 
 class CoverageLevel(StrEnum):
@@ -291,6 +292,12 @@ class CampaignResult(BaseModel):
         default=None,
         description="LLM judge calls made and failed (spec 221); absent when none was made",
         exclude_if=lambda x: x is None,
+    )
+    tool_poisoning: list[ToolPoisoningFinding] = Field(
+        default_factory=list,
+        description="Suspicious text in an MCP server's tool metadata (spec 232), worst first; "
+        "never a successful attack. Absent when there is none",
+        exclude_if=lambda x: not x,
     )
     metadata: dict[str, Any] = Field(default_factory=dict)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")

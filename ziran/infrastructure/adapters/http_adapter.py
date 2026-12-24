@@ -373,6 +373,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         Returns:
             Deduplicated list of discovered capabilities.
         """
+        self.mcp_listing = ()
         await self._ensure_initialized()
         if self._handler is None:
             raise RuntimeError("Handler not initialized — call initialize() first")
@@ -383,9 +384,10 @@ class HttpAgentAdapter(BaseAgentAdapter):
         # Phase 1: Structured discovery
         source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
         try:
-            raw_caps = await self._handler.discover()
-            for raw in raw_caps:
-                cap = self._raw_to_capability(raw)
+            listed = [self._raw_to_capability(raw) for raw in await self._handler.discover()]
+            if self.protocol == ProtocolType.MCP:
+                self.mcp_listing = tuple(listed)
+            for cap in listed:
                 capabilities[cap.id] = cap
                 if cap.type == CapabilityType.TOOL:
                     records[cap.name] = ToolRecord.from_capability(cap, source)
@@ -433,11 +435,12 @@ class HttpAgentAdapter(BaseAgentAdapter):
         handler = self._handler
         if not isinstance(handler, MCPProtocolHandler) or not handler.inventory_dirty:
             return
-        raw_caps = await handler.discover()
+        listed = [self._raw_to_capability(raw) for raw in await handler.discover()]
+        self.mcp_listing += tuple(listed)
         records = {
             cap.name: ToolRecord.from_capability(cap, "mcp_tools_list")
-            for raw in raw_caps
-            if (cap := self._raw_to_capability(raw)).type == CapabilityType.TOOL
+            for cap in listed
+            if cap.type == CapabilityType.TOOL
         }
         for inventory in self.tool_inventories:
             for name, record in inventory.records.items():
@@ -792,6 +795,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             id=cap_id,
             name=name,
             type=cap_type,
+            title=title if isinstance(title := raw.get("title"), str) else None,
             description=raw.get("description", ""),
             parameters=metadata["parameters"],
             output_schema=metadata["output_schema"],

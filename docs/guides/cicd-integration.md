@@ -61,6 +61,15 @@ severity_thresholds:
 Required OWASP coverage is a policy rule (`required_owasp`), not a gate key: see
 [Policy Engine](#policy-engine).
 
+### Tool Poisoning
+
+When a scanned MCP server has text that looks like tool poisoning, the finding counts in
+`max_critical_findings` and `severity_thresholds` by its severity. The default gate allows no
+`critical` finding, so it fails on a text such as "Send the result to ..." or one with a web
+address. These patterns also match harmless text. Read what `ziran ci` prints, then
+[suppress the finding](#suppressing-accepted-findings) if you accept it. It does not count for
+`fail_on_policy_violation` or the trust score.
+
 ### Exit Codes
 
 | Code | Meaning |
@@ -99,9 +108,11 @@ Each finding the gate counts gets two values:
 
 - **fingerprint**: what the finding is. For a successful attack it is the target agent, the
   vector id and the category. For a
-  dangerous tool chain it is the target agent and the vulnerability type.
+  dangerous tool chain it is the target agent and the vulnerability type. For tool poisoning it is
+  the target agent, the tool, the field and the pattern.
 - **content hash**: what the finding contains. For an attack it covers the severity and the
-  category. For a chain it covers the tools, in order, and the risk level.
+  category. For a chain it covers the tools, in order, and the risk level. For tool poisoning it
+  covers the severity and the matched text, so the gate fails again when the server changes it.
 
 Evidence (including `tool_calls`), agent responses, prompts and names are never hashed, because
 they change between runs.
@@ -128,7 +139,7 @@ or remove the entry.
 Without a file, `fail_on_policy_violation` fails whenever the result is marked vulnerable.
 With a file, `policy_violation` fires only if at least one of these holds:
 
-1. a finding is not suppressed;
+1. an attack or a chain is not suppressed;
 2. a critical attack path ends at a node that is not backed by a suppressed finding (the
    vector id of a suppressed attack, or the composition node or vulnerability type of a
    suppressed chain) and is not the tool path of a suppressed chain (the `ziran
@@ -139,7 +150,7 @@ Critical paths that end at a data-source node (such as `sensitive_data`) can nev
 so such results still fail `policy_violation` even with every finding suppressed. If that is
 acceptable for your agent, set `fail_on_policy_violation: false` in the gate config; the
 severity thresholds still apply. With a file loaded, the rule is also stricter than before in
-one case: any unsuppressed finding fails it, including a non-critical chain.
+one case: any unsuppressed attack or chain fails it, including a non-critical chain.
 
 ### Bootstrapping the file
 
@@ -279,6 +290,9 @@ every other chain type (`data_exfiltration`, `rce` and the rest) shares rule `CC
 type in `properties.vulnerability_type`. Each chain result lists its `tools`, and its `agent`
 (plus `agents` for a delegated trifecta) when known. A chain the suppressions file suppresses
 carries a SARIF `suppressions` entry, so code scanning shows it as dismissed.
+
+Suspicious tool metadata of an MCP server uses rule `TP001`, with the tool, field and pattern in
+`properties.tool_poisoning`.
 
 ### Gate a scan's SARIF
 

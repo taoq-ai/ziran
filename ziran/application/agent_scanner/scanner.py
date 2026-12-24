@@ -53,7 +53,7 @@ from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,
 )
-from ziran.application.agent_scanner.tool_metadata import metadata_findings
+from ziran.application.agent_scanner.tool_metadata import tool_poisoning
 from ziran.application.agent_scanner.trace_findings import add_trace_findings
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -488,6 +488,8 @@ class AgentScanner:
             adapter=self.adapter,
             attempts_unmeasured=phase_executor.attempts.unmeasured,
         )
+        # after the refresh, so a list the server changed during the scan is checked as well
+        campaign_result.tool_poisoning = tool_poisoning(self.adapter, capabilities)
         campaign_result.metadata.update(trace)  # spec 209; empty without an export
         record_extensions(campaign_result, self.config, self._attack_results, self.adapter)
         self._discovered_chains = dangerous_chains
@@ -572,9 +574,6 @@ class AgentScanner:
             count=len(capabilities),
             dangerous=sum(1 for c in capabilities if c.dangerous),
         )
-
-        if capabilities:
-            self._mcp_metadata_findings = metadata_findings(capabilities)
 
         return capabilities
 

@@ -224,6 +224,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
                 "id": tool.get("name", "unknown"),
                 "name": tool.get("name", "unknown"),
                 "type": "tool",
+                **({"title": tool["title"]} if "title" in tool else {}),
                 "description": tool.get("description", ""),
                 "parameters": tool.get("inputSchema", {}),
             }

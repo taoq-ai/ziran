@@ -33,6 +33,14 @@ notifications. When `changed` is true, the report shows the post-refresh list.
 Initial MCP discovery uses all listed pages and includes resource templates. The extra capabilities
 feed campaign target selection and chain analysis, so scans can find more targets and chains.
 
+A scan of an MCP server also checks the descriptions it lists for tool poisoning. Each
+match is in `tool_poisoning` of the JSON report, with `tool`, `field`, `pattern`, `severity` and
+`text`. The terminal, Markdown and HTML reports show the 20 worst, and the SARIF has all under
+the rule `TP001`. The patterns and severities are those of
+[`ziran watch-registry`](#ziran-watch-registry). A match is a text match and no successful attack:
+the result and the trust score stay as they are. `ziran ci` counts it in its severity thresholds.
+The text of a parameter is in the JSON report only.
+
 ```
 ziran scan [OPTIONS]
 ```
@@ -1077,6 +1085,10 @@ skipped for a SARIF input. See
 | `--min-corroboration` | — | Set a corroboration floor of `text_only`, `tool_call`, `tool_call_canary` or `effect_observed`; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
+
+Suspicious tool metadata of an MCP server (`tool_poisoning` in the result) counts in
+`max_critical_findings` and `severity_thresholds`, so a `critical` match fails the default gate. See
+[Tool poisoning](../guides/cicd-integration.md#tool-poisoning).
 
 The gate always fails a result with failed LLM judge calls and no judge verdict (rule
 `judge_failed`). When only some calls failed, it prints the scan's warning and gates as usual. A result without a judge, or from a

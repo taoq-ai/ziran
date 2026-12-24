@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Poisoned tool descriptions of a scanned MCP server
+
+- **A run that passed before can now fail.** `ziran scan` checked the tool texts of an MCP server for
+  tool poisoning, but only its log said so. The terminal, JSON, Markdown, HTML and SARIF reports now
+  name the tool, the field and the pattern, and `ziran ci` counts the finding in
+  `max_critical_findings` and `severity_thresholds`. The default gate allows no `critical` finding.
+- The patterns also match harmless text: "Send a message to a Slack channel" and a web address in a
+  description are both `critical`. Read the text that `ziran ci` prints, then accept the finding in
+  the suppressions file. The gate fails again when the server changes the matched text. See
+  [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
+- A match is no successful attack. The result, the vulnerability count and the trust score stay as
+  they were. Scans of other agents, and result files from earlier versions, gate as before.
+- A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
+  that the server changes during the scan is checked too.
+
 ### Attempts of a scan that finds its own tools
 
 - **Scans now say confirmed, or resisted, where they said unmeasured.** ziran compared the name of

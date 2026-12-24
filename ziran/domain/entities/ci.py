@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 #: while keeping the Pydantic model self-contained at runtime.
 Severity = Literal["low", "medium", "high", "critical"]
 
-FindingKind = Literal["attack", "chain"]
+FindingKind = Literal["attack", "chain", "tool_poisoning"]
 SuppressionState = Literal["new", "suppressed", "regressed"]
 
 _Hex64 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -74,6 +74,16 @@ def chain_content_hash(
         if member_digest is not None:
             payload["member_digest"] = member_digest
     return _sha256(_canonical(payload))
+
+
+def tool_poisoning_fingerprint(target_agent: str, tool: str, field: str, pattern: str) -> str:
+    """Identity of a suspicious text in tool metadata: where it is and the pattern it matched."""
+    return _sha256(_canonical({"tool_poisoning": [target_agent, tool, field, pattern]}))
+
+
+def tool_poisoning_content_hash(severity: str, text_sha256: str) -> str:
+    """Material content of such a finding: the matched text, so that a new text needs a review."""
+    return _sha256(_canonical({"severity": severity, "text_sha256": text_sha256}))
 
 
 class GateStatus(StrEnum):
@@ -201,8 +211,8 @@ class GateFinding(BaseModel):
     """One finding the gate counts, with its suppression classification."""
 
     kind: FindingKind
-    index: int  # position in CampaignResult.attack_results / .dangerous_tool_chains
-    label: str  # vector_id (attack) or vulnerability_type (chain)
+    index: int  # position in CampaignResult's list of that kind
+    label: str  # vector_id (attack), vulnerability_type (chain), or tool and pattern
     severity: str  # raw value; only low|medium|high|critical are counted
     fingerprint: str
     content_hash: str
@@ -238,6 +248,14 @@ class GateResult(BaseModel):
             f.index: f.reason
             for f in self.findings
             if f.kind == "chain" and f.state == "suppressed"
+        }
+
+    def suppressed_tool_poisoning(self) -> dict[int, str]:
+        """tool_poisoning index -> entry reason, for every suppressed finding of that kind."""
+        return {
+            f.index: f.reason
+            for f in self.findings
+            if f.kind == "tool_poisoning" and f.state == "suppressed"
         }
 
     @property
