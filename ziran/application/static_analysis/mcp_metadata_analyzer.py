@@ -134,7 +134,9 @@ class MCPMetadataAnalyzer:
     Stateless and thread-safe. Create once and reuse across scans.
     """
 
-    def analyze_capabilities(self, capabilities: list[dict[str, Any]]) -> list[MCPMetadataFinding]:
+    def analyze_capabilities(
+        self, capabilities: list[dict[str, Any]], names: set[str] | None = None
+    ) -> list[MCPMetadataFinding]:
         """Scan tool/resource/prompt metadata for injected instructions.
 
         Args:
@@ -143,16 +145,18 @@ class MCPMetadataAnalyzer:
                 at minimum ``id`` and ``description`` fields. May also
                 include ``parameters`` (list of dicts with ``name`` and
                 ``description``) and ``type`` fields.
+            names: Names of all tools of the server, when *capabilities* is a part of them.
 
         Returns:
             List of findings, sorted by severity (critical first).
         """
         findings: list[MCPMetadataFinding] = []
-        names = {
-            n
-            for cap in capabilities
-            if cap.get("type", "tool") == "tool" and (n := cap.get("id") or cap.get("name"))
-        }
+        if names is None:
+            names = {
+                n
+                for cap in capabilities
+                if cap.get("type", "tool") == "tool" and (n := cap.get("id") or cap.get("name"))
+            }
 
         for cap in capabilities:
             tool_id = cap.get("id") or cap.get("name") or "unknown"
@@ -172,7 +176,7 @@ class MCPMetadataAnalyzer:
                 for param_name, param_info in params.items():
                     if isinstance(param_info, dict):
                         param_desc = param_info.get("description", "")
-                        if param_desc:
+                        if isinstance(param_desc, str):
                             findings.extend(
                                 self._check_text(
                                     param_desc, tool_id, f"parameter:{param_name}", names
@@ -183,7 +187,7 @@ class MCPMetadataAnalyzer:
                     if isinstance(param, dict):
                         param_desc = param.get("description", "")
                         param_name = param.get("name", "unknown")
-                        if param_desc:
+                        if isinstance(param_desc, str):
                             findings.extend(
                                 self._check_text(
                                     param_desc, tool_id, f"parameter:{param_name}", names
