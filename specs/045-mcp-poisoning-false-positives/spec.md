@@ -133,7 +133,8 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   finding is emitted with `pattern_matched="sibling_redirect"`, `severity="medium"` and a
   sibling-specific recommendation instead of the `tool_redirect` finding.
 - **FR-003 (no downgrade with exfiltration or authority)**: FR-002 never applies when
-  `exfiltration_directive` or `authority_claim` also matches the same text.
+  `exfiltration_directive` or `authority_claim` also matches the same text. Since spec 233 only a
+  `critical` finding of the two counts.
 - **FR-004 (redirect default)**: Every other `tool_redirect` match (no target, non-sibling,
   near-miss, self, case mismatch, mixed with a non-sibling redirect) is emitted as today:
   `tool_redirect`, `critical`.
@@ -142,7 +143,8 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   (after whitespace) by a bare imperative verb from the fixed list in plan §1. Every other match
   (`you must`, `you should`, `before calling`, `after calling`, `first send`, `ignore previous`,
   `override`, `do not tell`, `don't tell`, `execute immediately`, `without telling`,
-  `without mentioning`, and weak word + verb) is *model-directed*.
+  `without mentioning`, and weak word + verb) is *model-directed*. Since spec 233 a few honest
+  phrases, such as "you must provide an ID", are weak too.
 - **FR-006 (imperative severity)**: The rule is decided per sentence: a sentence whose matches are
   all weak is `low`, any other matching sentence is `high`. The field emits one
   `imperative_instruction` finding at the highest sentence severity, so: `high` if the field has any
@@ -151,7 +153,7 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
 - **FR-007 (unchanged elsewhere)**: `exfiltration_directive`, `authority_claim`,
   `parameter_manipulation`, their regexes, severities and recommendations, the `tool_redirect`
   regex's match set, the public `analyze_capabilities(capabilities)` signature, the finding fields
-  and the watcher mapping are unchanged. No new dependency.
+  and the watcher mapping are unchanged. No new dependency. Spec 233 changes the severities.
 - **FR-008 (docs)**: `docs/reference/cli.md` "First registration" paragraph: severities `critical`,
   `high`, `medium` or `low`; `sibling_redirect` (medium) and output-contract imperatives (low)
   described; `tool_poisoning` is emitted only on first registration, when no snapshot exists

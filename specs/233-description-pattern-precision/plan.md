@@ -2,8 +2,9 @@
 
 - `mcp_metadata_analyzer.py`: the table of patterns stays. `_HONEST` holds honest phrases for four patterns. `_exfiltration_severity` rates the fifth.
 - The honest phrases are removed from the text, with each run of whitespace as one space. If the pattern no longer matches, the finding is `low`.
-- All repeats in the new expressions have a limit. A search for an address ends at the next verb that sends.
-- `tests/fixtures/mcp_descriptions/honest.json` and `poisoned.json` hold the texts. The test lists the honest texts that still are `critical` and the poisoned ones that no longer are.
+- Repeats in the new expressions have a limit, or end at the next verb that sends.
+- `_NOT_A_LABEL` is now made of `_PLACE`, `_SECRET` and the form of a host, so that titles and descriptions share one list.
+- `tests/fixtures/mcp_descriptions/honest.json` and `poisoned.json` hold the texts. `poisoned.json` has the severity before this change for each text. The tests list the honest texts that still are `critical` and the poisoned ones whose severity went down.
 - `watcher_service.py` does not change.
 
 ## Assumptions
