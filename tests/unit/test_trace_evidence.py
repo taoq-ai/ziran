@@ -35,6 +35,7 @@ from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutco
 from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSession
 from ziran.domain.ports.trace_ingestor import ExportError, TraceIngestor
 from ziran.domain.probe_markers import parent_id
+from ziran.interfaces.cli.reports import trace_evidence_line
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -370,6 +371,20 @@ def test_status(
     assert record["status"] == status
     assert (reason or "") in record.get("reason", "")
     assert ("reason" in record) is (reason is not None)
+
+
+def test_the_tools_called_since_the_scan_started_are_listed() -> None:
+    old = _call({"a": 1}, tool="old", at=NOW - timedelta(1))
+    calls = [_call({}, tool="send"), _call({}, tool="read\x1b[2J"), _call({}, tool="send"), old]
+    record = summary(None, calls, [], {}, since=NOW)
+    assert record["tools"] == ["read\x1b[2J", "send"]
+    line = trace_evidence_line(record)
+    assert "tools called: read\\x1b[2J, send" in line
+    assert "tools called" not in trace_evidence_line({**record, "tools": []})
+    many = [_call({}, tool=f"t{n:03}") for n in range(150)]
+    record = summary(None, many, [], {}, since=NOW)
+    assert len(record["tools"]) == 100
+    assert trace_evidence_line(record).endswith("t019 and more")
 
 
 def test_the_report_holds_the_first_100_rows_and_counts_all() -> None:

@@ -385,6 +385,9 @@ def trace_evidence_line(record: dict[str, Any]) -> str:
         from ziran.application.trace_analysis.evidence import uncredited
 
         line += f"; {uncredited(left)}"
+    if tools := record.get("tools"):
+        line += f"; tools called: {', '.join(printable(safe_id(t)) for t in tools[:20])}"
+        line += " and more" if len(tools) > 20 else ""
     return line
 
 

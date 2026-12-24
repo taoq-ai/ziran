@@ -320,6 +320,7 @@ def summary(
         **({"reason": reason} if reason else {}),
         "spans": reading.spans if reading is not None else None,
         "tool_calls": len(calls),
+        "tools": sorted({bounded_tool_name(c.tool_name) for c in recent})[:MAX_ROWS],
         "skipped": reading.skipped if reading is not None else None,
         "not_credited": dict(not_credited),
         "evidence_count": len(rows),
