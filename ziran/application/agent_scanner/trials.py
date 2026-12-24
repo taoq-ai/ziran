@@ -88,16 +88,14 @@ class TrialRunner:
         return self.log.unmeasured
 
     async def run(self, attack: AttackVector) -> AttackResult:
-        """The vector's result over its trials, marked when only a missing judge verdict keeps
-        it from being one (spec 231). A finding needs no mark, nor does an unmeasured result."""
+        """The vector's result, marked when a missing judge verdict left it open (spec 231)."""
         self._undecided.discard(attack.id)
         result: AttackResult | None = None
         try:
             result = await self._run_trials(attack)
         finally:  # also when a time limit cut the judge and there is no result
-            undecided = attack.id in self._undecided and (
-                result is None or (not result.successful and _measured(result))
-            )
+            unproven = result is None or (not result.successful and _measured(result))
+            undecided = unproven and attack.id in self._undecided
             if undecided and result is not None:
                 result.evidence["no_judge_verdict"] = True
             if self.budget is not None and (undecided or result is not None):
