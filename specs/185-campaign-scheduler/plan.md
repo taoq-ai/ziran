@@ -74,13 +74,12 @@ the chain key of its change 12. The scheduler reads chains through `ChainTarget`
 `chain_key`, writes only `attempt` and `chain_ranking`, never writes `tier`, and assumes nothing
 about how specs 180 to 182 build or label a chain.
 
-Two things differ in the code as built:
+Chains name tools by graph id (`tool_http_request`) and the adapter's wrapper records plain names
+(`http_request`). `chain_scheduler.observed_tools` maps them with `tool_ids` of spec 227, so a real
+scan has the oracle basis and the nested shape where the wrapper covers every tool.
 
-- Chains name tools by graph id (`tool_http_request`) and the adapter's wrapper records plain
-  names (`http_request`). Until that is fixed (item ZIRAN-STAGE-TOOL-NAMES), the wrapper gives a
-  real scan neither the oracle basis nor the nested shape. Without a prior or a state check, `mean`
-  then counts the judge's verdicts as `legacy` does, and differs mainly in putting chains without a
-  measured attempt first. `chain_scheduler.observed_tools` needs the same translation.
+One thing differs in the code as built:
+
 - Chains with the same tools, type and agent but different owners share one lookup in the planner
   and in `aimed_chains`, so they use the last one's key until `ChainTarget` carries the key.
 

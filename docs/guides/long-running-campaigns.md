@@ -166,9 +166,6 @@ a [judge verdict](../concepts/detection-pipeline.md#a-judge-that-does-not-answer
 
 ### Limitations
 
-- The `strategy` stage records nothing for now: `LLMAdaptiveStrategy` calls
-  `asyncio.run` inside the running event loop, which fails before the client is
-  called.
 - Target tokens are what the adapter reports. Adapters that report none
   contribute 0, and no estimate is applied to the target.
 - Calls cancelled by a timeout or failing in the provider are not recorded.

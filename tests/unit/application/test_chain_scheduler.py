@@ -310,7 +310,9 @@ class TestSchedule:
         [
             (_scanner(chain_scheduler="mean"), "judge"),
             (_scanner(("read_a",), chain_scheduler="mean"), "judge"),
-            (_scanner(("send_a",), chain_scheduler="mean"), "oracle"),
+            # an attempt is resisted only when every tool on the chain was watched (spec 227)
+            (_scanner(("send_a",), chain_scheduler="mean"), "judge"),
+            (_scanner(A.tools, chain_scheduler="mean"), "oracle"),
             (_scanner(chain_scheduler="mean", state_checks=["check"]), "oracle"),
             # a receiver can confirm a send and never rule one out
             (_scanner(chain_scheduler="mean", extensions={"receiver": object()}), "judge"),
@@ -321,6 +323,13 @@ class TestSchedule:
     ) -> None:
         record = schedule(_steering(A), scanner, None)
         assert record is not None and record.basis == {chain_key(A): basis}
+
+    def test_a_trifecta_with_an_unwatched_egress_tool_is_counted_by_the_judge(self) -> None:
+        legs = {"private_data": ["read_a"], "egress": ["send_a", "post_a"]}
+        steering = _steering(chain := _chain("a", **legs))
+        for wrapped, basis in ((A.tools, "judge"), ((*A.tools, "post_a"), "oracle")):
+            record = schedule(steering, _scanner((*wrapped,), chain_scheduler="mean"), None)
+            assert record is not None and record.basis == {chain_key(chain): basis}
 
     def test_one_end_to_end_chain_makes_the_ranking_end_to_end(self) -> None:
         def shape(steering: ChainSteering, *wrapped: str) -> str:
@@ -414,3 +423,8 @@ class TestSchedule:
         monkeypatch.setattr(exploit_prior, "prior_for", prior)
         scan_priors(_steering(A), _scanner(wrapped, chain_scheduler=policy), [])
         assert asked == [expected]
+        # a trifecta is seen when its other egress tool is too
+        legs = {"private_data": ["read_a"], "egress": ["send_a", "post_a"]}
+        for seen, nested in ((wrapped, False), ((*wrapped, "post_a"), expected)):
+            scan_priors(_steering(_chain("a", **legs)), _scanner(seen, chain_scheduler=policy), [])
+            assert asked.pop() == nested
