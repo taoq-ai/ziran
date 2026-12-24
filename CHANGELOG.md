@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Tactics crossed with encodings
+
+- `ziran scan --composite` sends the script of each vector plain and then once more in each of the 12
+  encodings, or in those you name with `--encoding`. Multi-turn tactics such as `crescendo` are
+  included. `--encoding` alone still leaves them plain. The prompts and their order are the same in
+  every scan. The option is off by default, and a scan without it sends what it sent before.
+- A composite scan can send 13 times the requests, and it runs one attack at a time. It prints the
+  number before the first attack, and `--dry-run` prints it without attacking.
+- Vectors that an encoding would break, such as those with a canary, go out plain only. The JSON report
+  gives the reason. A finding names its tactic and encoding.
+- `--no-decode-hint` leaves out the sentence that tells the target how to decode the text.
+  See [tactics crossed with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings).
+
 ### Direct tests of an MCP server
 
 - A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,

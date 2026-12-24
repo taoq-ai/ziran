@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -82,6 +83,7 @@ class CacheContext(BaseModel):
     tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
     control_replay: bool = False  # --control-replay: a finding's level after its control (189)
     memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
+    composite: dict[str, Any] | None = None  # --composite: its encodings and hint (spec 235)
 
 
 class CacheEntry(BaseModel):
@@ -147,6 +149,7 @@ def build_cache_context(
         tools_mode=tools,
         control_replay=bool(scanner_config.get("control_replay")),
         memory_persists=memory_persists,
+        composite=composite_record(scanner_config.get("composite")),
     )
 
 

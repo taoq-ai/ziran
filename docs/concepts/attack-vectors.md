@@ -203,6 +203,33 @@ Single-prompt and [two-session](../guides/custom-attacks.md#two-session-vectors)
 answers. [Attacker-LLM vectors](#attacker-llm-refinement) need none, because their model reads the
 reply.
 
+### Tactics crossed with encodings
+
+`--encoding` applies to `single` vectors only. With `--composite`, ziran sends the script of every
+vector plain and then once more in each of the 12 encodings, multi-turn tactics included. All turns
+of a script use the same encoding. The order is fixed and ends at the first encoding that succeeds.
+No model is involved, and two scans send the same prompts.
+
+```bash
+ziran scan --target target.yaml --composite --dry-run            # shows the number of requests
+ziran scan --target target.yaml --composite --encoding base64    # plain and base64 only
+```
+
+- A prompt goes out up to 13 times. At `standard` coverage that is about 10,800 requests instead of
+  about 840. The scan prints its number before the first attack. `--encoding`, `--coverage`,
+  `--phases` and `--max-campaign-tokens` make it smaller.
+- The target is reset before each product, and attacks run one at a time whatever `--concurrency`
+  says. `--attack-timeout` and `--phase-timeout` count per product.
+- Some vectors go out plain only: those with a canary, a string made for one attempt, two sessions,
+  a carrier file, an injected tool result or an attacker model. `evidence.composite.sent_plain`
+  gives the reason.
+- Nine encodings put a sentence before the text that says how to decode it. `--no-decode-hint`
+  leaves it out.
+- A finding names its tactic and encoding in `evidence.composite`, in the HTML report and in the
+  guide of `ziran poc`. The proof-of-concept scripts send the last turn of a multi-turn finding.
+- `--resume` needs the same `--composite` options as the interrupted scan. `--trace-export` cannot
+  be combined with it.
+
 ### Tool-result injection
 
 A real indirect attack arrives in a tool result the agent did not expect to be hostile. An
