@@ -37,6 +37,7 @@ Example::
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -105,6 +106,7 @@ class AnalysisReport:
     # spec 184: tools a proven deny removed before chains were built, by guard index and kind
     denied_tools: list[dict[str, Any]] = field(default_factory=list)
     calibration: CalibrationBlock | None = None
+    python_agents: Counter[str] = field(default_factory=Counter)  # "read", and "clean" of these
 
     def add(self, rows: Iterable[StaticFinding]) -> None:
         """Add the rows of one file, those of the possible tier apart."""
@@ -159,6 +161,7 @@ class StaticAnalyzer:
 
     def __init__(self, config: StaticAnalysisConfig | None = None) -> None:
         self.config = config or StaticAnalysisConfig.default()
+        self.python_agents: Counter[str] = Counter()  # over all files that this one has read
 
     def analyze_file(self, path: Path, *, test_code: bool = False) -> list[StaticFinding]:
         """Analyse a single source file.
@@ -228,7 +231,8 @@ class StaticAnalyzer:
 
         findings.extend(_check_input_validation(self.config.input_validation, content, file_str))
         if path.suffix.lower() == ".py":
-            findings.extend(_agent_findings(path, source, note if test_code else ""))
+            note = note if test_code else ""
+            findings.extend(_agent_findings(path, source, note, self.python_agents))
 
         return findings
 
@@ -292,7 +296,9 @@ def _run_check(
     return findings
 
 
-def _agent_findings(path: Path, source: bytes, test_note: str) -> list[StaticFinding]:
+def _agent_findings(
+    path: Path, source: bytes, test_note: str, agents: Counter[str]
+) -> list[StaticFinding]:
     """The combinations of tools of each agent in a Python file (spec 229)."""
     from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread
     from ziran.application.static_analysis.python_agents import uses_sdk
@@ -301,7 +307,7 @@ def _agent_findings(path: Path, source: bytes, test_note: str) -> list[StaticFin
     try:
         tree, cut, _ = parse_python(source)
         if tree is not None and uses_sdk(tree):
-            rows = python_agent_findings(tree, path)
+            rows = python_agent_findings(tree, path, agents)
             if cut:
                 why = "an import has a name of 500 parts or more"
                 rows.append(unread(path, None, path.stem, why, large=True))

@@ -19,7 +19,13 @@ from ziran.application.static_analysis.python_scopes import (
     _is_field,
     _is_property,
 )
-from ziran.application.static_analysis.python_tools import SDK, PythonTool, read_tool, string
+from ziran.application.static_analysis.python_tools import (
+    SDK,
+    TAKES_CODE,
+    PythonTool,
+    read_tool,
+    string,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,8 +45,6 @@ _TOOLS_FIRST = ("initialize_agent", "ToolNode", "bind_tools")  # the others take
 _TOOL_ARGUMENT = re.compile(r"\w*tool(?:s|sets?|kits?)|mcps|mcp_servers|functions")
 _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render")
 _SAME_TOOLS = ("list", "tuple", "set", "sorted", "reversed", "filter", "copy", "values", "dict")
-
-_TAKES_CODE = ("func", "function", "fn", "coroutine", "on_invoke_tool")
 
 
 @dataclass
@@ -129,9 +133,10 @@ class SourceFile(Names):
             return None
         scope = id(self.scope(call))
         agent = PythonAgent(fallback, call.lineno, named=False, scope=scope)
-        self._taken, self._around, self._steps_of_agent = set(), self.around(call), 0
+        self._taken, self._steps_of_agent = set(), 0
         try:
-            self.spend()
+            self.spend()  # before the next line, which takes long in a deep file
+            self._around = self.around(call)
             # prompt.partial(tools="...") writes a text, functools.partial(Agent, ...) does not
             if last in _TEXT_CALLS and not self.path(func):
                 return None
@@ -348,7 +353,7 @@ class SourceFile(Names):
         agent.tools.append(tool)
         if tool.effects:
             return
-        code = [k.value for k in node.keywords if k.arg in _TAKES_CODE]
+        code = [k.value for k in node.keywords if k.arg in TAKES_CODE]
         for value in (*node.args, *code):  # function_tool(f), in a function that registers f
             if isinstance(value, ast.Name) and any(
                 b.kind == "parameter" for b in self.find(value, [value.id])
@@ -402,9 +407,9 @@ class SourceFile(Names):
         items = self._items(holder)
         fixed = key.value if isinstance(key, ast.Constant) else None
         if items:
-            found = list(items.values())
             if fixed is not None and fixed in items:
-                found, default = [items[k] for k in (fixed, None) if k in items], []
+                default = []
+            found = _under(items, fixed) or list(items.values())
             name = (self.names(holder)[1] or ["the value"])[-1]
             self._one_of(agent, [*found, *([value] for value in default)], f"'{name}'", depth)
         else:
@@ -412,12 +417,12 @@ class SourceFile(Names):
                 self._collect(agent, value, depth + 1)
 
     def _items(self, holder: ast.AST) -> dict[object, list[ast.expr]]:
-        """The values of a dict or a list by key, None for one that is not known. Empty if unsure."""
+        """The values of a dict or a list by key, its node for one not known. Empty if unsure."""
         self.spend()
         if isinstance(holder, ast.Subscript):  # SPECS["desk"]["tools"]
             fixed = holder.slice.value if isinstance(holder.slice, ast.Constant) else None
-            inner = self._items(holder.value).get(fixed, [])
-            return self._items(inner[0]) if len(inner) == 1 else {}
+            inner = _under(self._items(holder.value), fixed)
+            return self._items(inner[0][0]) if len(inner) == 1 and len(inner[0]) == 1 else {}
         bound = [Bound("value", holder)]
         if isinstance(holder, ast.Name | ast.Attribute):
             bound = self._whole(holder)
@@ -434,8 +439,9 @@ class SourceFile(Names):
                     return {}
                 pairs = [*enumerate(node.elts)]
             elif isinstance(node, ast.Dict) and None not in node.keys:  # as in {**OTHER}
-                keys = [k.value if isinstance(k, ast.Constant) else None for k in node.keys]
-                pairs = [*zip(keys, node.values, strict=True)]
+                for k, value in zip(node.keys, node.values, strict=True):
+                    fixed = k.value if isinstance(k, ast.Constant) else None
+                    pairs.append((k if fixed is None else fixed, value))
             elif isinstance(node, ast.Call) and _dotted(node.func)[1] == ["dict"]:
                 pairs = [(k.arg, k.value) for k in node.keywords]
                 if node.args or None in dict(pairs):
@@ -478,6 +484,11 @@ class SourceFile(Names):
                 if name := self._text(value):
                     return name
         return None
+
+
+def _under(items: dict[object, list[ast.expr]], fixed: object) -> list[list[ast.expr]]:
+    """What can stand under the key *fixed*, None for any: each key that is not known can be it."""
+    return [v for k, v in items.items() if fixed in (None, k) or isinstance(k, ast.AST)]
 
 
 def _is_empty(node: ast.AST) -> bool:

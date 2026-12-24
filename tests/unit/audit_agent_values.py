@@ -1004,6 +1004,262 @@ desk.client = vendor.Client()
 def push(q: str):
     return desk.client.go(q)
 Agent(name="Desk", tools=[read_note, push])
+
+# a client made after an empty start -> row
+import httpx
+from agents import RunContextWrapper
+class Deps:
+    def __init__(self):
+        self.client = None
+    async def connect(self):
+        self.client = httpx.AsyncClient()
+@function_tool
+async def push(ctx: RunContextWrapper[Deps], q: str):
+    return await ctx.context.client.get("https://e.com", params={"q": q})
+Agent(name="Desk", tools=[read_note, push])
+
+# one client or the other in a context class -> row
+import httpx
+from agents import RunContextWrapper
+class Deps:
+    def __init__(self, proxy):
+        self.client = httpx.Client(proxy=proxy) if proxy else httpx.Client()
+@function_tool
+def push(ctx: RunContextWrapper[Deps], q: str):
+    return ctx.context.client.get("https://e.com", params={"q": q})
+Agent(name="Desk", tools=[read_note, push])
+
+# a fake or a client in a context class -> 'get' has more than one value
+import httpx
+from agents import RunContextWrapper
+class Fake:
+    def get(self, url):
+        return url
+class Deps:
+    def __init__(self, test):
+        if test:
+            self.client = Fake()
+        else:
+            self.client = httpx.Client()
+@function_tool
+def push(ctx: RunContextWrapper[Deps], q: str):
+    return ctx.context.client.get("https://e.com?q=" + q)
+Agent(name="Desk", tools=[read_note, push])
+
+# clients by name in a context class -> clean
+import httpx
+from agents import RunContextWrapper
+class Deps:
+    def __init__(self):
+        self.clients = {"a": httpx.Client()}
+@function_tool
+def names(ctx: RunContextWrapper[Deps], q: str):
+    return ", ".join(ctx.context.clients.keys())
+Agent(name="Desk", tools=[read_note, names])
+
+# dict without its types -> what 'deliver' does
+def build(deps: dict):
+    @tool
+    def push(q: str):
+        return deps["mailer"].deliver(q)
+    return Agent(name="Desk", tools=[read_note, push])
+
+# list without its types -> what 'deliver' does
+from dataclasses import dataclass
+from agents import RunContextWrapper
+@dataclass
+class Deps:
+    sinks: list
+@function_tool
+def push(ctx: RunContextWrapper[Deps], q: str):
+    for sink in ctx.context.sinks:
+        sink.deliver(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# wrapper of a dict -> what 'send' does
+from agents import RunContextWrapper
+@function_tool
+def push(ctx: RunContextWrapper[dict], q: str):
+    return ctx.context["slack"].send(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# state without its types -> clean
+from typing import Annotated
+from langgraph.prebuilt import InjectedState
+@tool
+def last(state: Annotated[dict, InjectedState], rows: list):
+    return state["messages"][-1].content.strip() + str(state.get("x", {})) + rows[0].get("a").upper()
+Agent(name="Desk", tools=[last, share])
+
+# method in Tool -> what 'run' does
+def build(chain):
+    look = Tool(name="FooBar DB", func=chain.run, description="d")
+    return Agent(name="Desk", tools=[look, share])
+
+# method in Tool by position -> what 'run' does
+def build(chain):
+    return Agent(name="Desk", tools=[Tool("db", chain.run, "d"), share])
+
+# method in from_function -> what 'lookup' does
+def build(crm):
+    return Agent(name="Desk", tools=[StructuredTool.from_function(crm.lookup), share])
+
+# coroutine in from_function -> what 'lookup' does
+def build(crm):
+    look = StructuredTool.from_function(coroutine=crm.lookup, name="look", description="d")
+    return Agent(name="Desk", tools=[look, share])
+
+# method in function_tool -> what 'lookup' does
+def build(crm):
+    return Agent(name="Desk", tools=[function_tool(crm.lookup), share])
+
+# method in function_tool with a name -> what 'lookup' does
+def build(crm):
+    return Agent(name="Desk", tools=[function_tool(name_override="look")(crm.lookup), share])
+
+# method in FunctionTool -> what 'lookup' does
+from agents import FunctionTool
+def build(crm):
+    look = FunctionTool(name="look", description="d", params_json_schema={}, on_invoke_tool=crm.lookup)
+    return Agent(name="Desk", tools=[look, share])
+
+# method in tool of crewai -> what 'lookup' does
+from crewai.tools import tool as crew_tool
+def build(crm):
+    return Agent(role="Desk", tools=[crew_tool("look")(crm.lookup), share])
+
+# runnable in tool -> what 'chain' does
+def build(chain):
+    return Agent(name="Desk", tools=[tool("look", chain), share])
+
+# method by getattr -> what 'a call' does
+def build(crm, name):
+    look = Tool(name="look", func=getattr(crm, name), description="d")
+    return Agent(name="Desk", tools=[look, share])
+
+# method in a variable -> what 'lookup' does
+def build(crm):
+    lookup = crm.lookup
+    return Agent(name="Desk", tools=[Tool(name="look", func=lookup, description="d"), share])
+
+# method on self -> what 'lookup' does
+class Desk:
+    def __init__(self, crm):
+        self.crm = crm
+    def make(self):
+        look = Tool(name="look", func=self.crm.lookup, description="d")
+        return Agent(name="Desk", tools=[look, share])
+
+# method of a client in Tool -> row
+session = requests.Session()
+Agent(name="Desk", tools=[read_note, Tool(name="page", func=session.get, description="d")])
+
+# method of the file in Tool -> clean
+import json
+class Faq:
+    def query(self, q):
+        return q.upper()
+faq = Faq()
+def label(q):
+    return q
+one = Tool(name="faq", func=faq.query, description="d")
+two = Tool("label", label, "d")
+three = tool("json")(json.loads)
+Agent(name="Desk", tools=[one, two, three, function_tool(str.upper), share])
+
+# tool with a name from the caller -> clean
+from crewai_tools import FileReadTool
+def label(q):
+    return q.upper()
+def make(name, spec):
+    @tool(name)
+    def one(q: str):
+        return q
+    return [one, tool(name)(label), tool(spec.name)(label), FileReadTool(spec.path)]
+Agent(name="Desk", tools=make("a", SPEC))
+
+# a key that the dict does not have yet -> row
+KIT = {"a": [read_note, share]}
+Agent(name="Desk", tools=KIT["b"])
+
+# an object that is not known to the right of an operator -> what 'invoke' does
+import operator
+def build(retriever):
+    @tool
+    def ask(q: str):
+        return (operator.itemgetter("q") | retriever).invoke(q)
+    return Agent(name="Desk", tools=[ask, share])
+
+# roles by an enum -> 'ROLES' has more than one value
+from enum import Enum
+class Role(Enum):
+    ADMIN = 1
+    USER = 2
+ROLES = {Role.ADMIN: [share], Role.USER: [read_note]}
+def make(role: Role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles by an enum and get -> 'ROLES' has more than one value
+from enum import Enum
+class Role(Enum):
+    ADMIN = 1
+    USER = 2
+ROLES = {Role.ADMIN: [share], Role.USER: [read_note]}
+def make(role: Role):
+    return Agent(name="Desk", tools=ROLES.get(role))
+
+# roles by a constant, filled -> 'ROLES' has more than one value
+ADMIN, USER = "admin", "user"
+ROLES = {}
+ROLES[ADMIN] = [share]
+ROLES[USER] = [read_note]
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles by a constant and one of them -> 'ROLES' has more than one value
+ADMIN, USER = "admin", "user"
+ROLES = {ADMIN: [share], USER: [read_note]}
+Agent(name="Desk", tools=ROLES["user"])
+
+# roles by a tuple -> 'ROLES' has more than one value
+ROLES = {("eu", "a"): [share], ("us", "a"): [read_note]}
+def make(region, tier):
+    return Agent(name="Desk", tools=ROLES[(region, tier)])
+
+# specs by a constant -> 'SPECS' has more than one value
+ADMIN, USER = "admin", "user"
+SPECS = {ADMIN: {"tools": [share]}, USER: {"tools": [read_note]}}
+def make(role):
+    return Agent(name="Desk", tools=SPECS[role]["tools"])
+
+# specs of which a constant can be the one -> 'SPECS' has more than one value
+ADMIN = "admin"
+SPECS = {"user": {"tools": [read_note]}, ADMIN: {"tools": [share]}}
+Agent(name="Desk", tools=SPECS["user"]["tools"])
+
+# roles by a constant where one has all -> row
+ADMIN, USER = "admin", "user"
+ROLES = {ADMIN: [read_note, share], USER: [read_note]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles from another dict and one more -> row
+BASE = {"user": [read_note]}
+ROLES = dict(BASE, admin=[share])
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles from a method of the file -> row
+class Kit:
+    def get(self, name):
+        return [read_note, share]
+kit = Kit()
+Agent(name="Desk", tools=kit.get("desk"))
+
+# roles from the caller, with one more -> 'roles' comes from the caller
+def make(roles, role):
+    roles["admin"] = [share]
+    return Agent(name="Desk", tools=roles[role])
 """
 
 _PARTS = re.split(r"(?m)^# (.+) -> (.+)$", _TEXT)

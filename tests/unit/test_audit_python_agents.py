@@ -8,7 +8,8 @@ import sys
 import time
 import tracemalloc
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from click.testing import CliRunner
@@ -26,6 +27,9 @@ from ziran.application.static_analysis.analyzer import (
 )
 from ziran.application.static_analysis.python_names import decode_python, parse_python
 from ziran.interfaces.cli.main import cli
+
+if TYPE_CHECKING:
+    import ast
 
 pytestmark = pytest.mark.unit
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "audit_agents"
@@ -88,6 +92,37 @@ def test_an_unread_agent_is_named_and_does_not_fail_the_audit(
     assert result.stdout.count("Agent 'Desk' was not read in full") == 1
     assert "No issues found" not in result.stdout
     assert "incomplete_inventory" not in result.stdout  # the same row a second time
+
+
+@pytest.mark.parametrize("severity", [(), ("--severity", "critical")])
+def test_a_clean_result_says_that_reading_is_best_effort(
+    tmp_path: Path, severity: tuple[str, ...]
+) -> None:
+    """Agents of a file, of another one and of a skill; those with a row do not count as clean."""
+    folder = tmp_path / "skills" / "kit"
+    folder.mkdir(parents=True)
+
+    def text(name: str = "") -> str:
+        args = ["audit", str(tmp_path / name), *severity]
+        return CliRunner().invoke(cli, args, env={"COLUMNS": "400"}).stdout
+
+    (tmp_path / "none.py").write_text("print(1)\n")
+    assert "Python agent" not in text()
+    clean = 'from agents import Agent\nAgent(name="{}")\n'
+    (tmp_path / "a.py").write_text(clean.format("A") + 'Agent(name="B")\n')
+    note = (
+        "No combination and no gap found for {} of {} Python agents. Reading source is best effort"
+    )
+    for name in ("a.py", ""):
+        assert "No issues found" in text(name)
+        assert text(name).count(note.format(2, 2)) == 1
+    (folder / "SKILL.md").write_text("---\nname: kit\ndescription: d\n---\nRun c.py.\n")
+    (folder / "c.py").write_text(clean.format("C"))
+    (tmp_path / "desk.py").write_text(TOOLS + DESK)
+    (tmp_path / "unread.py").write_text(TOOLS + UNKNOWN)
+    assert text().count(note.format(3, 5)) == 1
+    for name in ("desk.py", "unread.py"):
+        assert "best effort" not in text(name)
 
 
 def test_the_severity_filter_counts_no_unread_agent(tmp_path: Path) -> None:
@@ -333,13 +368,24 @@ def test_ordinary_code_of_a_tool_is_not_named(tmp_path: Path, expression: str) -
 @pytest.mark.parametrize("kind", ["httpx.AsyncClient", "requests.Session", "slack_sdk.WebClient"])
 @pytest.mark.parametrize("method", ["get", "stream", "files_upload_v2"])
 @pytest.mark.parametrize("holder", ["ctx: RunContextWrapper[Deps]", "ctx: Deps", "ctx: 'Deps'"])
-def test_a_typed_client_in_a_class_sends(
-    tmp_path: Path, holder: str, method: str, kind: str
+@pytest.mark.parametrize(
+    "deps",
+    [
+        "class Deps(BaseModel):\n    client: {kind}\n",
+        (
+            "class Deps:\n    def __init__(self):\n        self.client = None\n"
+            "    async def start(self):\n        self.client = {kind}()\n"
+        ),
+    ],
+    ids=["typed", "made later"],
+)
+def test_a_client_in_a_class_sends(
+    tmp_path: Path, deps: str, holder: str, method: str, kind: str
 ) -> None:
     reach = "ctx.context.client" if "Wrapper" in holder else "ctx.client"
     source = (
         "import httpx, slack_sdk\nfrom pydantic import BaseModel\nfrom agents import RunContextWrapper\n"
-        f"class Deps(BaseModel):\n    client: {kind}\n@function_tool\n"
+        f"{deps.format(kind=kind)}@function_tool\n"
         f"async def push({holder}, q: str):\n    return await {reach}.{method}(q)\n"
         "Agent(name='Desk', tools=[read_note, push])\n"
     )
@@ -592,19 +638,35 @@ UNCOUNTED = {
 def test_a_file_gets_a_limited_time(
     tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Whatever a loop forgets to count, the time of the file ends it."""
-    monkeypatch.setattr(python_scopes, "_MAX_SECONDS", 1)
-    start = time.monotonic()
+    """Whatever a loop forgets to count, the time of the file ends it, and soon.
+
+    What comes after the limit is compared with the reading of the names before it. Both are
+    processor time of this file, so a slow machine changes nothing.
+    """
+    clock, marks = time.process_time, []
+    monkeypatch.setattr(python_scopes, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(python_scopes, "_MAX_SECONDS", 0.5)
+    build = python_scopes.Names.__init__
+
+    def timed(names: python_scopes.Names, tree: ast.Module) -> None:
+        build(names, tree)
+        marks.extend((clock(), names._end))
+
+    monkeypatch.setattr(python_scopes.Names, "__init__", timed)
+    start = clock()
     report = AnalysisReport()
     report.add(_rows(tmp_path, TOOLS + UNCOUNTED[name]))
-    assert time.monotonic() - start < 15
+    after = clock() - max(marks)
     assert not report.chain_analysis["complete"]
+    assert after < marks[0] - start
 
 
 @pytest.fixture(scope="module")
 def long_names(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """The answers of a process that may not use more than 3 GB."""
     pytest.importorskip("resource")
+    if not Path("/proc/self/status").exists():
+        pytest.skip("the peak of one process is read from /proc")
     command = [sys.executable, "-m", "tests.unit.audit_long_names"]
     done = subprocess.run(
         [*command, str(tmp_path_factory.mktemp("long"))],

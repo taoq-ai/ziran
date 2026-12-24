@@ -37,6 +37,7 @@ DATA_METHODS = {m for kind in (str, bytes, list, dict, set, tuple, int, float) f
 _PLAIN_TYPE = re.compile(
     "str|bytes|int|float|bool|list|dict|set|tuple|List|Dict|Literal|date|datetime"
 )
+_HOLDS_ANYTHING = ("list", "dict", "set", "tuple", "List", "Dict")  # without a type in brackets
 # What gives back what it gets, a part of it, or a thing that holds it.
 _HANDS_BACK = re.compile(
     r"""list|tuple|set|frozenset|dict|sorted|reversed|filter|iter|next|zip|enumerate|getattr|min|max|sum
@@ -537,6 +538,8 @@ class Names:
                 if _PLAIN_TYPE.fullmatch(name):
                     found.append(Bound("value", bound.node))
                     kinds += [(k, True) for k in several] if name != "Literal" else []
+                    if not several and name in _HOLDS_ANYTHING:
+                        found.append(Bound("parameter", bound.node, "part"))
                     continue
                 named = self.find(bound.node, parts, here=False) if parts else []
                 if name.endswith("Wrapper") and path[:1] == ("context",):  # RunContextWrapper[Desk]

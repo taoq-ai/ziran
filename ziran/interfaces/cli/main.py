@@ -77,6 +77,7 @@ from ziran.interfaces.cli.reports import (
 )
 
 if TYPE_CHECKING:
+    from collections import Counter
     from collections.abc import Callable
 
     from ziran.application.agent_scanner.exploit_prior import PriorArtifact
@@ -2100,6 +2101,7 @@ def audit(
 
     kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
     annotation = calibration_cli.read(calibration, target, kind, typed_chains)
+    report.python_agents = analyzer.python_agents
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
     operator = (
         load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
@@ -2123,6 +2125,7 @@ def audit(
             routes=extract_claude_code_routes(scan, user_settings=user_settings),
         )
         report.files_analyzed += cc.files_analyzed
+        report.python_agents += cc.python_agents
         report.findings.extend(cc.findings)
         report.possible_findings.extend(cc.possible_findings)
         report.warnings.extend(cc.warnings)
@@ -2352,6 +2355,15 @@ def _unread(finding: Any) -> bool:
     return bool(finding.evidence.get("completeness") == "partial")
 
 
+def _display_clean_agents(agents: Counter[str]) -> None:
+    """What a clean result is worth for the Python agents without a row (spec 229)."""
+    if clean := agents["clean"]:
+        console.print(
+            f"No combination and no gap found for {clean} of {agents['read']} Python agents. "
+            "Reading source is best effort, so this is no proof that they are safe."
+        )
+
+
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
@@ -2378,6 +2390,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             )
         )
         console.print(f"[dim]Files analysed: {report.files_analyzed}[/dim]")
+        _display_clean_agents(report.python_agents)
         return
 
     # Summary
@@ -2443,6 +2456,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
         tier=tier,
     ):
         console.print(term(line))
+    _display_clean_agents(report.python_agents)
 
     # Recommendations
     recs = {f.check_id: f.recommendation for f in report.findings if f.recommendation}

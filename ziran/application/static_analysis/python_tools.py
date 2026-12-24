@@ -123,6 +123,9 @@ _RUNS = {
     **{"submit": (0, "fn"), "add_done_callback": (0, "fn")},
     **{"run_in_executor": (1, "func"), "Timer": (1, "function"), "groupby": (1, "key")},
 }
+# What makes a tool from a function that it is given: Tool("x", crm.lookup, "...")
+_MAKES_TOOL = re.compile("(?:Structured|Function)?Tool|(?:function_)?tool")
+TAKES_CODE = ("func", "function", "fn", "coroutine", "on_invoke_tool")
 # What the library and the SDKs give that has methods of its own and only handles data, in full with
 # what is done with it. The result of any other call is not known: it can be an object that was put
 # in before, as in ``queue.get()``. A text, a number or a list needs no row, see DATA_METHODS.
@@ -201,6 +204,7 @@ class _Reading:
         self._stack: list[ast.AST] = []
         self._used: list[Function | ast.ClassDef] = []  # definitions of the file, one step away
         self._wrapped: set[int] = set()  # the parameters of decorators
+        self._wraps: set[int] = set()  # tool(name) in @tool(name) and tool(name)(find)
         self._decided: set[tuple[int, ...]] = set()
         self._found = False  # now reading how data came to where the tool finds it
         self._later: list[tuple[str, list[Bound]]] = []  # decided once all of its code is read
@@ -262,6 +266,7 @@ class _Reading:
         match node:
             case ast.Call():
                 self._name(node.func, node)
+                self._wraps.add(id(node.func))
                 given = [*node.args, *(k.value for k in node.keywords)]
                 self._stack += given
                 for one in self._run_by(node):
@@ -282,6 +287,7 @@ class _Reading:
                 self._read.add(id(node))  # its annotations are left out
                 made_by = getattr(node, "decorator_list", [])
                 self._stack += made_by
+                self._wraps.update(map(id, made_by))
                 for made in (o.node for d in made_by for o in self._file.origins(d)):
                     if isinstance(made, Function):  # what it wraps is this function
                         self._wrapped |= {id(a) for a in made.args.args[:1]}
@@ -398,12 +404,18 @@ class _Reading:
         elif method and (keyword := _match(_METHODS, method)):
             self._add(keyword, call or func)
         else:
+            # None, before the client is made, has no methods
+            real = [o for o in origins if not isinstance(o.node, ast.Constant)]
+            does = {_effect(_made_by(o.path)) for o in real}
+            # with a list or a dict among them the method can be that of the holder
+            held = any(o.kind == "value" for o in real)
             for one in origins:
                 made_by = _made_by(one.path)
-                # one of several values may never be there, which ``_name`` reports
-                sure = one.kind == "parameter" or len(origins) == 1
-                if sure and (keyword := _effect(made_by)):
+                keyword = _effect(made_by)
+                if keyword and (one.kind == "parameter" or len(does) == 1):
                     self._add(keyword, call or func)
+                elif keyword and not held:
+                    self._gap(f"'{method or _last(func)}' has more than one value")
                 elif one.kind == "import" and not (_is_library(made_by) or _effect(made_by)):
                     self._gap(f"'{made_by[:100]}' is outside this file")
                 elif not self._is_unknown(one, method):
@@ -416,6 +428,16 @@ class _Reading:
 
     def _run_by(self, call: ast.Call) -> list[ast.expr]:
         """What *call* is known to run of the things that it is given."""
+        maker = call.func.func if isinstance(call.func, ast.Call) else call.func
+        path = self._file.path(maker).removesuffix(".from_function")
+        if SDK.fullmatch(path.partition(".")[0]) and _MAKES_TOOL.fullmatch(path.rpartition(".")[2]):
+            # the name comes first in Tool("x", f, "...") and tool("x", chain)
+            second = _last(maker) in ("Tool", "tool") and len(call.args) > 1
+            code = call.args[second : second + 1]
+            code = [] if id(call) in self._wraps else code
+            code += [k.value for k in call.keywords if k.arg in TAKES_CODE]
+            # the code of any other call is read where it is made
+            return [c for c in code if not isinstance(c, ast.Call) or _last(c.func) == "getattr"]
         func, name = call.func, _last(call.func)
         at, keyword = _RUNS.get(name, (99, "target"))
         if name == "filter":  # query.filter(x) runs nothing

@@ -44,11 +44,17 @@ _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent.
 _Nodes = dict[str, tuple["PythonTool", str, int]]  # id -> the tool, what it does, where
 
 
-def python_agent_findings(tree: ast.Module, path: Path) -> list[StaticFinding]:
-    """The rows for the agents in *tree*; those of the possible tier are the unread agents."""
-    rows = []
+def python_agent_findings(
+    tree: ast.Module, path: Path, agents: Counter[str] | None = None
+) -> list[StaticFinding]:
+    """The rows for the agents in *tree*; those of the possible tier are the unread agents.
+
+    *agents* gets the number of agents that were read, and of those without a row.
+    """
+    rows: list[StaticFinding] = []
     cost = 0
     for agent in find_agents(tree, path.stem):
+        before = len(rows)
         nodes = _nodes(agent) if cost < _MAX_COST else {}
         cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
         if cost > _MAX_COST:
@@ -80,6 +86,8 @@ def python_agent_findings(tree: ast.Module, path: Path) -> list[StaticFinding]:
             shown = "; ".join(map(safe_id, gaps[:_SHOWN_GAPS]))
             more = f"; and {len(gaps) - _SHOWN_GAPS} more" if len(gaps) > _SHOWN_GAPS else ""
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
+        if agents is not None:
+            agents.update(read=1, clean=len(rows) == before)
     return rows
 
 

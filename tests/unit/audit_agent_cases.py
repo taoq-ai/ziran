@@ -445,8 +445,8 @@ OPEN = [
 ]  # fmt: skip
 
 # Ways for a tool to reach the object that does the work, for a rewrite of the bodies above. The
-# work is the method ``go`` of the class ``Worker``. "Nothing is dropped in silence" (spec 229):
-# whichever way it takes, the agent gets a row or is named as not read.
+# work is the method ``go`` of the class ``Worker``. The audit reads these ways (spec 229):
+# whichever it is, the agent gets a row or is named as not read.
 WAYS = {
     "typed parameter": """
 def build(worker: Worker):
@@ -634,6 +634,54 @@ import asyncio
 def build(worker):
     {tool}
         return await asyncio.to_thread(worker.go, context, x)
+    {agent}
+""",
+    "made later": """
+class Office:
+    def __init__(self):
+        self.worker = None
+    def open(self):
+        self.worker = Worker()
+def build(office: Office):
+    {tool}
+        return await office.worker.go(context, x)
+    {agent}
+""",
+    "a dict without its types": """
+def build(office: dict):
+    {tool}
+        return await office["worker"].go(context, x)
+    {agent}
+""",
+    "a list without its types": """
+class Office:
+    workers: list
+def build(office: Office):
+    {tool}
+        return [await worker.go(context, x) for worker in office.workers]
+    {agent}
+""",
+    "a method as a tool": """
+from langchain_core.tools import Tool
+def build(worker):
+    act = Tool(name="act", func=worker.go, description="d")
+    {agent}
+""",
+    "a method of a typed object as a tool": """
+def build(worker: Worker):
+    act = function_tool(worker.go)
+    {agent}
+""",
+    "a method by its name as a tool": """
+from langchain_core.tools import StructuredTool
+def build(worker, name):
+    act = StructuredTool.from_function(func=getattr(worker, name))
+    {agent}
+""",
+    "a method given to a decorator": """
+from crewai.tools import tool
+def build(worker):
+    act = tool("act")(worker.go)
     {agent}
 """,
 }

@@ -829,6 +829,7 @@ def audit_claude_code(
         chain_analysis=merge_status(statuses),
         chain_assumptions=sorted({a["id"]: a for a in assumptions}.values(), key=lambda a: a["id"]),
         denied_tools=denied,
+        python_agents=python.python_agents,
     )
     report.add(findings)
     report.calibration = annotation.audit(report) if annotation else None
