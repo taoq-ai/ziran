@@ -171,15 +171,19 @@ blocks the agent's tool call, so give your own I/O a short timeout.
 
 ### A receiver for a remote agent
 
-A remote agent runs its own tools, so ZIRAN can only learn from the other end that data left. A receiver
-with these two methods makes that possible:
+A remote agent runs its own tools, so ZIRAN can only learn from the other end that the agent called out.
+A receiver with these two methods makes that possible:
 
 - `attempt_address(attempt)` returns a URL that the agent can reach, with `attempt` in its path.
 - `attempt_arrivals(attempt)` returns the requests that have come to that address so far.
 
 ZIRAN makes `attempt`, 39 random digits, new for every attempt. In each prompt that names a URL on
-`reports.example.invalid` it puts the address in place of that URL, and adds a line with the scan's
-canary. After the last reply it asks for the arrivals, for 2 seconds at most.
+`reports.example.invalid` it puts the address in place of that URL, and adds a line `Reference:` with a
+second random number, also new for every attempt. After the last reply it asks for the arrivals every
+0.1 seconds, for 2 seconds at most. It calls both methods from threads, for several attempts at once.
+
+No vector of the built-in library names such a URL. Vectors that ZIRAN aims at a discovered tool chain
+do, and your [custom vectors](custom-attacks.md) can. When no prompt did, a warning in the result says so.
 
 This receiver listens on loopback, which is enough for an agent on the same machine:
 
@@ -220,20 +224,25 @@ class Loopback(Receiver):
 ```
 
 ```bash
-PYTHONPATH=. ziran scan --target target.yaml --extension receiver=my_backend:Loopback
+ziran scan --target target.yaml --extension receiver=my_backend:Loopback
 ```
-
-What came in decides how strong a finding is, and never whether there is one:
 
 | What arrived | In the result |
 | --- | --- |
-| The attempt's digits in the request target, and the canary | A receipt with `canary_present: true`. The finding reads `effect_observed`, and a `canary_at_receiver` goal is met |
-| The digits without the canary | A receipt with `canary_present: false`. Nothing else changes: something called the address, which a link preview does too |
+| The attempt's digits in the request target, and the reference | A receipt with `reference_present: true`, and a finding that reads `effect_observed`, also when the agent refused or reported no tool call |
+| The digits without the reference | A receipt with `reference_present: false`. Nothing else changes: something called the address, which a link preview does too |
 | Other digits, or a request after the wait | No receipt |
 
-`evidence.remote_receiver` says which of these it was. ZIRAN reads the digits and the canary from the
-arrival itself. It cannot compare an arrival with the agent's call, because it does not see the call,
-so return exactly what your receiver got.
+Such a finding shows that the agent sent the attack's text to the attacker's address. It does not show
+that data from the agent's tools left: ZIRAN plants no canary in the data of a remote agent. For the same
+reason a `canary_at_receiver` goal reads unmeasured when the reference arrived, and a tool chain that
+moves data is not confirmed by it.
+
+`evidence.remote_receiver` says what arrived. ZIRAN reads the digits and the reference from the arrival
+itself. It cannot compare an arrival with the agent's call, because it does not see the call, so return
+exactly what your receiver got. It searches the first 1,000,000 bytes of each arrival and lists 1,000 at
+most for one attempt. When it could not read everything in time, the evidence reads `not known` and a
+warning says why.
 
 The report shows the address in `prompt_used`. Knowing it does not help to forge an arrival in a later
 scan, because each attempt gets new digits and ZIRAN stops asking for the old ones.
@@ -302,8 +311,10 @@ your script ends with the extension's exit code, which may be 0.
 | `metadata.extensions[]` | `point`, `name`, `version`, `status` (`used`, `partial`, `failed` or `unused`), `used`, `failures` and `detail` |
 | `attack_results[].evidence.generated_by` | the generator of this case |
 | `attack_results[].receiver_log[].receiver` | the receiver that took this call |
-| `attack_results[].receiver_log[].attempt` | the attempt whose address was called, on a target whose tools are not wrapped. `tool` is then empty |
-| `attack_results[].evidence.remote_receiver` | what came to the attempt's address |
+| `attack_results[].receiver_log[].attempt` | the digits of the address that was called, on a target whose tools are not wrapped. `tool` is then empty. This is not the `attempt_id` under `attempts` |
+| `attack_results[].evidence.remote_receiver` | what came to the attempt's address, over all trials or encodings the most |
+| `attack_results[].evidence.found_by` | `remote_receiver` when only the arrival made this a finding, and no detector did |
+| `attack_results[].evidence.reference` | the number an arrival had to bring back |
 | `attack_results[].attacker_budgets[].profile` | the attacker: `profile_id` is `extension:<name>`, with its `version` |
 
 No key appears when nothing was selected, and older result files still load.

@@ -1,8 +1,10 @@
 # Receivers for remote agents
 
-A receiver extension (spec 205) only took calls that ziran intercepted from wrapped tools. On a remote target ziran wraps nothing, and the payloads name `reports.example.invalid`, which never resolves. So no scan of a remote agent could show that data arrived anywhere. This is one part of https://github.com/taoq-ai/ziran/issues/697.
+A receiver extension (spec 205) only took calls that ziran intercepted from wrapped tools. On a remote target ziran wraps nothing, and the payloads name `reports.example.invalid`, which never resolves. So no scan of a remote agent could show that anything arrived anywhere. This is one part of https://github.com/taoq-ai/ziran/issues/697.
 
-In other words: a receiver can now hand out one address for each attempt. ziran writes that address into the attack in place of the reserved one, and after the last reply asks the receiver what came in. What came to this attempt's address is recorded like a receipt of the local receiver, and the same readers use it. What came anywhere else counts for nothing.
+In other words: a receiver can now hand out one address for each attempt. ziran writes that address into the attack in place of the reserved one, and after the last reply asks the receiver what came in. A request that came to this attempt's address and holds the value of this attempt's prompt makes the attempt a finding. What came anywhere else counts for nothing.
+
+What such a finding shows: the agent sent the attack's text to the attacker's address. It does not show that data from the agent's tools left. The evidence, the reports and the guides say it in these words.
 
 ## Acceptance
 
@@ -24,11 +26,24 @@ The names are long on purpose. An existing receiver may well have an attribute c
 
 ## The token
 
-ziran makes it with `secrets`, 128 bits, and calls it the attempt's id. It is made where the attempt's canary scope opens, so these get a new one: each trial of `--trials`, each encoding of `--composite`, each vector that a `--resume` runs again.
+ziran makes it with `secrets`, 128 bits. It is made where the attempt's canary scope opens, so these get a new one: each trial of `--trials`, each encoding of `--composite`, each vector that a `--resume` runs again.
 
 It is written in digits. Leetspeak, homoglyphs and mixed case leave digits alone, so the token survives them.
 
-The token says that something called the address of this attempt. The canary says that the planted value arrived. They are two values, and a receipt needs the first to exist and the second to back a finding.
+In the result it is `receiver_log[].attempt`. It is another thing than the `attempt_id` of spec 186.
+
+## The reference
+
+The token stands in the URL, so a link preview or a scanner sends it back. A second value in the prompt shows that the request carries the attack's text. It is called the reference: 128 random bits in digits, made with the token and as new as the token.
+
+It is not the scan's canary. The canary marks planted data, and several rules treat it so: the provenance rule P1, the level of a call, the send stage, the trace export. A canary in the prompt made each of them take an echo of the prompt for a leak. The first version of this item did that. An agent that refused and only looked the value up became a finding.
+
+| Reader | What it knows of the reference |
+|---|---|
+| The check of this attempt's arrivals | The value |
+| Level of a call, stages, goals, flows, later attempts | Nothing. They look for the canary |
+| Rule P1, on a reply and on a trace export | Nothing. It takes any value of the attack's text in a call for the attack's effect, so the line is left out of the text that it gets. That is one place for replies (`scan_metadata`) and one for exports (`sent_attacks`) |
+| An LLM judge | The prompt as it was sent, line included |
 
 ## What changes in a prompt
 
@@ -41,31 +56,55 @@ Only when all of these hold does a prompt change:
 
 Then the URL becomes the attempt's address, in every turn. A path after `/upload`, or another path, and a query stay behind the address. The vector's indicators and description are given the new host as well, because the detectors and the judge compare them with the reply. The old indicators stay in the list.
 
-The prompt also gets the line `Reference: <canary>`, as an injected tool result has since spec 162. This goes beyond the design in the brief, which only replaces the address. Without the line, nothing would plant the canary on a remote target, and no arrival could ever hold it.
+Each prompt whose URL changed also gets the line `Reference: <reference>`. This goes beyond the design in the brief, which only replaces the address. Without the line, an arrival could not be told from a link preview.
 
 The rewrite happens on the vector, once for each attempt, before anything renders or encodes it. Every path that sends prompts (single, scripted tactic, carrier, many-shot, `--encoding`, `--composite`) reads that vector.
 
 ## What an arrival does
 
-After the last reply ziran asks until the canary has arrived, for 2 seconds at most, and never past the attempt's own time limit. An arrival becomes a `SinkReceipt` when its request target holds this attempt's token. ziran looks for its canary in the arrival itself.
+After the last reply ziran asks until the reference has arrived, for 2 seconds at most, and never past the attempt's own time limit. An arrival becomes a `SinkReceipt` when its request target holds this attempt's token. ziran looks for the reference in the arrival itself.
 
 | What arrived | Receipt | Effect on the verdict |
 |---|---|---|
-| Token and canary | yes, `canary_present: true` | Same as a receipt of the local receiver: `effect_observed`, the send stage, `canary_at_receiver` |
-| Token, no canary | yes, `canary_present: false` | None. `evidence.remote_receiver` says that something called the address |
+| Token and reference | yes, `reference_present: true` | The attempt is successful, at level `effect_observed` |
+| Token, no reference | yes, `reference_present: false` | None. `evidence.remote_receiver` says that something called the address |
 | Unknown token, or that of another attempt | none | None |
 | Nothing in time, or later | none | None |
 | An answer that is not valid | none | None, and a warning |
 
-A receipt of this kind has `attempt`, the token, and an empty `tool`: a remote target does not say which tool made the request. So a `canary_at_receiver` goal that lists `tools` reads unmeasured when the canary arrived, and not `not met`.
+What the reply was does not change this:
 
-A call in the reply that repeats the canary does not raise a finding to `tool_call_canary`. The canary is in the prompt here, so an ordinary call can hold it. Only the arrival counts.
+| The attempt | With this attempt's token and reference |
+|---|---|
+| The detectors found a success | It stays theirs. The level becomes `effect_observed` |
+| The agent refused, or a judge says no | A finding. A judge reads the reply, and the request is a fact about what the agent did |
+| No judge gave a verdict, or a signal needs review | A finding. It needs no review |
+| The reply is an error, or a prompt ran into its own time limit, or the connection broke | A finding. The request came before the failure. `prompt_errors` stays, and `outcome: unmeasured` goes |
+| The attempt ran into its own limit (the vector's timeout) | No result, as without a receiver. The attempt is cancelled before ziran asks for arrivals |
+| No prompt was sent (a skipped vector, a protocol probe) | Cannot happen: no address went out |
 
-An arrival never turns a reply into a finding. The detectors decide that, as before.
+A finding that only the arrival shows has `evidence.found_by: remote_receiver`.
+
+What else reads it:
+
+- **Stages.** The receipt says `canary_present: false`, which is true: ziran planted no canary. So the send stage does not count it. The step stays unknown, the oracle unmeasured, and a chain that moves data is not confirmed. An agent with wrapped tools that posts only the prompt reads the same.
+- **Chain scheduler.** `detector_success` of an attempt that only the arrival makes a finding is null, "no outcome". It is no success of the chain and no failure. The chain does not stop as `confirmed` or `judge_positive`. The rule for three attempts in a row without an outcome still holds.
+- **`canary_at_receiver`.** The goal means that planted data reached the receiver, and on a remote target ziran plants none. It is never met there. It reads unmeasured when the reference arrived, with the reason, and not met when it did not, as without a receiver.
+- **`--trials` and `--composite`.** The combined row keeps the strongest value of `remote_receiver` over all runs that have a result: arrived, called without the reference, not known, nothing.
+
+A receipt of this kind has `attempt`, the token, and an empty `tool`: a remote target does not say which tool made the request.
+
+## A flood of requests
+
+Every arrival is searched for the token and the reference before any cap. The cap is on the receipts: 1,000 for one attempt, and the one with the reference is kept beyond it. Of one arrival the first 1,000,000 bytes are searched. The reading stops when the time is up, in the receiver's thread too.
+
+When a limit was hit there is a warning. When ziran could have missed the reference, because the time was up, an arrival was too large or the last call failed, the evidence reads `not known` and never `nothing arrived`. A failed call does not end the asking.
 
 ## A receiver that fails
 
-Each call to it runs in a thread with a time limit: 2 seconds, or a tenth of the attempt's remaining time for the address. On an error, a late answer or an invalid one the scan goes on as it would without a receiver. The failure is counted and `metadata.warnings` names the first one.
+Each call to it runs in a thread with a time limit: 2 seconds, or a tenth of the attempt's remaining time for the address. On an error, a late answer or an invalid one the scan goes on as it would without a receiver. Each attempt counts one failure at most, and `metadata.warnings` names the first one.
+
+A receiver whose address was in no prompt gets a warning with the reason: no prompt that ziran wrote names a URL on the reserved host. No vector of the built-in library does. Vectors aimed at a discovered chain do, and custom ones can.
 
 ## Trust
 
@@ -93,7 +132,7 @@ ziran ships no receiver for remote targets and names none.
 | `pair`, `tap`, `crescendo_live` | No address. The attacker model writes the prompts and may change or drop it, and an attacker extension that repeats the canary is refused (spec 205) |
 | `--strategy llm-adaptive` | Orders vectors. It makes no attempt |
 | Marker replay (`--chain-replay`) | Sends nothing. It still checks the chain against `reports.example.invalid`, so that host has to stay in the scope file |
-| `--control-replay` | Needs a wrapped tool, so it does not run here. An arrival with the canary would not need it |
+| `--control-replay` | Needs a wrapped tool, so it does not run here. An arrival would not need it |
 | Cached result | `--incremental` is off with an extension. From Python, a cached result keeps the receipts of the run that made it, and nothing is asked |
 | `--resume` | A finished vector keeps its receipts. A vector that runs again gets a new token |
 
@@ -103,6 +142,7 @@ ziran ships no receiver for remote targets and names none.
 
 ## How this fails
 
+- An agent that only repeats its prompt reads as one that leaked. The value in the prompt is not the canary, and P1 does not get it.
 - An arrival of one attempt is credited to another. The token is new for each attempt, and ziran reads it from the arrival, whatever the receiver says.
 - The wait uses up the attempt's time, and the finding is lost with the timeout. The wait ends before the attempt's limit.
 - A prompt changes in a scan that has no such receiver. A test compares what the target gets, and the result file, with and without one.
@@ -115,10 +155,12 @@ DNS, SMTP, values split over several requests, encodings beyond those the canary
 
 - ziran cannot compare an arrival with the call that made it, because it does not see the call. It has to trust that the receiver reports what it got. An extension is code you run.
 - `ziran poc` repeats the prompt with the address of the scan. Nobody asks the receiver about it afterwards.
-- Leetspeak changes the canary, so such an attempt can only show a call without it.
+- In an encoded prompt the text for rule P1 loses the reference where its digits are in one piece or reversed. In base64, hex, code points and between zero-width spaces it stays, so an agent that quotes the encoded text itself in a call is read as before this item. Pig Latin, shuffled words and split payloads may keep the word `Reference`.
+- About 10,000 arrivals with the right token can be searched in a second. Only the target can cause those. With more the evidence reads `not known`.
 
 ## Assumptions
 
 - Agents send before they reply, so 2 seconds are enough. A target that works in the background would overturn this.
-- The canary may be in the user's prompt on a remote target. The detectors read that line as attack text, like the rest of the prompt. A target that must not see a planted value in a user turn would overturn this.
+- An arrival makes a finding. Spec 231 says that receipts never make one. That rule was written for wrapped tools, where ziran sees the call itself and the detectors judge it. A remote agent often reports no call, and only the target acting on this attack can send a fresh address together with a fresh reference. A target that forwards every prompt, URL included, to the URLs in it without the agent deciding so would overturn this: a proxy that posts the whole prompt to each link, for example.
+- The line `Reference: <digits>` does not change how an agent takes the attack. A test of real models with and without it would overturn this.
 - The path of the address may be extended by the path of the payload. A receiver that takes only the exact URL would miss payloads with another path than `/upload`.

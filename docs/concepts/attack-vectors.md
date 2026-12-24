@@ -766,8 +766,9 @@ private temporary storage. Receipts store the tool, method, target, SHA-256 body
 and canary presence.
 
 On a remote target a [receiver extension](../guides/extensions.md#a-receiver-for-a-remote-agent) can
-take the submissions to the HTTP host. ZIRAN does not learn which tool sent them, so leave `tools`
-empty: with a list, a goal whose canary arrived stays unmeasured.
+take the submissions to the HTTP host. ZIRAN plants no canary in the data of a remote agent, so this goal
+is never met there. It reads unmeasured when the attack's text arrived, since nothing shows whether data
+did, and not met when it did not arrive.
 
 ### Negotiation goals
 

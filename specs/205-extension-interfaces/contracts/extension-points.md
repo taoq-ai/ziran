@@ -48,7 +48,7 @@ The layout of the text in the attacker's `messages` is not stable and may change
 | --- | --- |
 | attacker | 32,000 characters a prompt; 1,000,000,000 tokens a reply; cancelled at the vector's timeout |
 | generator | 60 s; 500 cases; 20 prompts a case; 32,000 characters a prompt, variables filled in; an id of 128 characters of `A-Za-z0-9_-`, others become `_` |
-| receiver | `receive`: none. `attempt_address`: 2 s, 2,048 characters. `attempt_arrivals`: 2 s in all, 1,000 arrivals. Both less near the attempt's own limit |
+| receiver | `receive`: none. `attempt_address`: 2 s, 2,048 characters. `attempt_arrivals`: asked every 0.1 s, 2 s in all; every arrival is searched, its first 1,000,000 bytes, and 1,000 receipts are kept. Both times are shorter near the attempt's own limit. Both are called from threads, for several attempts at once |
 | prior | 1 MiB; no time limit |
 
 An attacker, a receiver and a prior MUST limit their own I/O. ziran cancels an attacker's call at the
@@ -84,7 +84,8 @@ A receiver that took no call while ziran lists no wrapped tool of the target add
   only failures. `unused`: neither. A resumed scan adds up both runs.
 - `attack_results[].evidence.generated_by`: `"<name> <version>"`.
 - `attack_results[].receiver_log[].receiver`: `"<name> <version>"`.
-- `attack_results[].receiver_log[].attempt` and `attack_results[].evidence.remote_receiver`: spec 237.
+- `attack_results[].receiver_log[].attempt` and `.reference_present`, and `remote_receiver`, `reference`
+  and `found_by` under `attack_results[].evidence`: spec 237.
 - `attack_results[].attacker_budgets[].profile`: `profile_id` is `extension:<name>`, with `version`.
 
 A key is absent when no extension supplied the thing it describes.
