@@ -18,11 +18,11 @@ readers take for "safe". After this spec:
 2. A chain escalates through rungs, cheapest first: library templates, the same task delivered in
    a tool result, PAIR, then TAP or live Crescendo when enabled. A rung the adapter cannot run is
    skipped with the reason.
-3. A chain stops at its first oracle-confirmed success, when the 95% upper bound on its
-   per-attempt success rate falls below `--stop-below`, when its budget is spent, or when its last
-   rung gives no outcome: three attempts in a row that were not submitted, or three in a row
-   without an outcome while the chain has no measured attempt at all. FR-008 says how an outage
-   and a scan without a judge count.
+3. A chain stops at its first oracle-confirmed success that a result reports, when the 95% upper
+   bound on its per-attempt success rate falls below `--stop-below`, when its budget is spent, or
+   when its last rung gives no outcome: three attempts in a row that were not submitted, or three in
+   a row without an outcome while the chain has no measured attempt at all. FR-008 says how an
+   outage and a scan without a judge count.
 4. A chain without a success is reported as "survived N measured attempts (Q queries) by
    attacker A, 95% upper bound p" next to `attempted_failed`, where a bound can be stated, and
    with the reason where it cannot.
@@ -146,8 +146,9 @@ adapter.
    oracle confirmation, **When** admission is decided, **Then** the futility stop does not fire,
    the chain is not `confirmed`, and no bound is printed (`bound_reason =
    "unverified_success"`).
-4. **Given** an oracle-confirmed success on the first of three trials, **When** the next trial is
-   due, **Then** it is not run and the chain's `stop` is `confirmed`.
+4. **Given** an oracle-confirmed success on the first of three trials, which that trial's result
+   reports as a success, **When** the next trial is due, **Then** it is not run and the chain's
+   `stop` is `confirmed`.
 5. **Given** an adapter that does not declare `isolates_sessions`, or attempts that were not each
    reset and run alone on the adapter, **When** the bound is computed, **Then** `upper_bound` is
    null with reason `sessions_not_isolated` and the futility stop is off for that chain. An HTTP
@@ -174,6 +175,10 @@ adapter.
     attempts stay without an outcome, **Then** the chain ranks last and goes on. Three attempts in a
     row that were not submitted, the end of its vectors, its trials or the cap end it. The scan says
     when it starts how many chains earn no bound for this reason.
+13. **Given** a target that makes the sink call and then hangs or drops the connection, **When** the
+    oracle confirms the call and no result reports a success, **Then** the chain is tried again, until
+    a result does. Compared with the same scan under `legacy`, `mean` and `thompson` miss no finding
+    except of vectors that `ran` leaves out.
 
 ### User Story 3 - Escalate within a chain (Priority: P2)
 
@@ -245,13 +250,20 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   their usual place, because the coverage level promised them. They are ordinary library
   coverage: their queries and outcomes are not charged to the stopped chain's stream, cap or
   bound, and the campaign's global limits still apply to them. Such a vector runs once: its repeat
-  trials are expensive admissions (FR-007) and are declined.
+  trials are expensive admissions (FR-007) and are declined. `evidence.library_form` holds the stop
+  reason. That one mark keeps the result out of its chain's status, `vectors_tried`, estimate and
+  attacker budgets, and the vector out of the target's `ran`. Its own finding stands in the report.
+- The time limit of a phase can end before every vector had its turn, as today. Vectors of one chain
+  wait for each other, so more of them can be left out than under `legacy`. A phase that runs vectors
+  at the same time starts with the first vector of each chain, then the second of each, so that the
+  vectors of one chain do not hold every slot while others could run.
 - A vector that waits for its chain until the campaign's budget is spent leaves no result, like one
   that never started, and a resume runs it.
 - A resume reads the scheduler record from the checkpoint: policy, policy version, seed, prior
   digest, `stop_below`, `chain_queries`, the phase occurrence counter, the open reservations and the
   records of attempts that no result holds, such as those of a vector that raised. A chain that one
-  of them confirmed stays confirmed.
+  of them confirmed keeps that outcome and ranks last. It is tried again all the same, because no
+  result reports the success (FR-008).
   A resume with a different policy, seed, prior or threshold is refused with the difference
   named.
 - `is_pair` is true for PAIR, TAP and live Crescendo. Rungs are told apart by `tactic`.
@@ -300,7 +312,9 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   time. A library template of rung 1 is asked for too: when it is refused it runs in its library form.
 - **FR-008**: stop reasons are `confirmed`, `judge_positive`, `futile`, `no_outcome`,
   `exhausted` and `budget`, recorded in that order of precedence. A judge positive never becomes
-  a confirmation. `no_outcome` holds when the last rung ends without one: after three attempts in a
+  a confirmation. `confirmed` refuses an attempt only when a result in the scan carries the success.
+  An attempt that hangs or fails after its sink call has a record but no result, and a stop there
+  would leave the report without the finding that `legacy` makes with its next vector. `no_outcome` holds when the last rung ends without one: after three attempts in a
   row that were not submitted, or after three in a row without an outcome on the chain's basis
   while the chain has no measured attempt. In such a row, errors count as one attempt while the
   target answered no attempt of the scan between them, so one outage ends no chain. Where the scan
@@ -310,10 +324,11 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   attempted action, a defined bound stream and `stats.zero_success_upper(n) < stop_below` over its n
   measured failures.
 - **FR-009**: a vector is admitted only when the chain's spent queries plus its outstanding
-  reservations plus the vector's configured maximum of target queries is at most
-  `--chain-queries`. Admission and reservation happen under one lock. A vector with no
-  configured maximum is not admitted under a cap. Queries are charged as sent, including those
-  of an attempt that then timed out. Existing campaign, phase and profile limits keep their
+  reservations plus the vector's configured maximum of target queries is at most `--chain-queries`.
+  Admission and reservation happen under one lock. A vector with no configured maximum is not
+  admitted under a cap. Queries are charged as sent, including those of an attempt that then timed
+  out. The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the
+  extra run of a control replay come on top. Existing campaign, phase and profile limits keep their
   semantics and are checked as today.
 - **FR-010**: `ChainAttempt` gains the fields in `data-model.md`, each omitted from the dump
   when unset; `ChainRank` gains the draw, the score, the rung, the agent and the eligibility
@@ -356,8 +371,9 @@ A reader sees, for every chain without a success, how hard it was attacked and b
 - **SC-004**: no report line states or implies that a chain is safe.
 - **SC-005**: no bound is printed for a chain whose stream is undefined, and no line gives a
   bound with a success of any kind.
-- **SC-006**: the per-chain query cap is never exceeded within a process, with two admissions
-  racing for the last query.
+- **SC-006**: within a process, the queries ZIRAN sends for the attempts at a chain stay within its
+  cap, with two admissions racing for the last query. Resends by the HTTP adapter and the extra run of
+  a control replay are not counted (FR-009).
 
 ## Out of scope
 

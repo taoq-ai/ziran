@@ -6,8 +6,8 @@
 |---|---|---|---|
 | `--chain-scheduler` | `legacy`, `mean`, `thompson` | `legacy` | `legacy` is today's `replan`. The other two use per-attempt counts, posteriors, rungs and stop reasons |
 | `--scheduler-seed` | int | drawn and recorded | fixes every draw for given results; never seeds a canary; ignored under `legacy` and `mean` except for recording |
-| `--stop-below` | float in (0, 1) | unset | futility stop; needs a non-legacy scheduler; serialises bound-eligible attempts on the adapter |
-| `--chain-queries` | positive int | unset | cap on target queries per chain; needs a non-legacy scheduler |
+| `--stop-below` | float in (0, 1) | unset | futility stop; needs a non-legacy scheduler; serialises bound-eligible attempts on the adapter; stops no chain on an adapter that does not isolate sessions, such as the HTTP one, and the scan warns once when it starts |
+| `--chain-queries` | positive int | unset | cap on target queries per chain; needs a non-legacy scheduler. The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run of a control replay come on top |
 
 Rejected before the adapter loads: `--stop-below` or `--chain-queries` with `legacy`;
 `--stop-below` outside (0, 1); a non-positive `--chain-queries`; a resume whose scheduler record
@@ -40,7 +40,8 @@ results)` passes the record's policy, seed and phase count. `should_run` reads
 and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`
 (chain key to the queries of its unfinished attempts). The records of attempts that no result holds
 are in `steering.scheduler.unmeasured`. `spent` says that the campaign's budget is gone. The reason is
-a stop reason or `budget_unknown_max`. FR-007 and this signature are the same thing. The caller is
+a stop reason or `budget_unknown_max`. It is `confirmed` only when a result carries the success
+(FR-008). FR-007 and this signature are the same thing. The caller is
 `Admission` (`chain_admission.py`), one per campaign: `async with admission.attempt(vector_id,
 attempt_id, alone=...) as refused` holds the chain's lock and the adapter for the attempt and writes
 the reservation, unless it is refused.

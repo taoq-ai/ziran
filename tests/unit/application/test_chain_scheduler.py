@@ -991,6 +991,17 @@ class TestAdmission:
         assert _runs(steering, "v0", chain_queries=6) == (True, None)
         assert _runs(steering, "v0", chain_queries=5) == (False, "budget")
 
+    def test_a_canary_vector_needs_one_query_for_each_prompt(self) -> None:
+        """No encoding is applied to it, so a cap that covers its prompts covers it."""
+        steering = _steering(A)
+        assert steering.scheduler is not None
+        steering.scheduler.encodings = 12
+        plain = _vector("v0", prompts=2)
+        plain.prompts[0].success_indicators.append("ZX-CANARY-7731")
+        steering.vectors["v0"] = plain
+        assert _runs(steering, "v0", chain_queries=2) == (True, None)
+        assert _runs(steering, "v0", chain_queries=1) == (False, "budget")
+
     @pytest.mark.parametrize("vector", [_vector("v0", tactic="crescendo"), _vector("v0", 0), None])
     def test_without_a_known_maximum_a_cap_refuses(self, vector: AttackVector | None) -> None:
         steering = _steering(A)

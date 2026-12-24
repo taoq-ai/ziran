@@ -4,12 +4,15 @@ finding, and what runs as library coverage counts for no chain."""
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.conftest import MockAgentAdapter
+from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.attacks.encoding import EncodingType
 from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
@@ -74,7 +77,7 @@ class _Runs(_Agent):
 
 
 async def _scan(agent: _Agent, policy: str, **config: Any) -> CampaignResult:
-    settings = {"llm_client": _Reads(), "attack_timeout": 0.2, "chain_scheduler": policy}
+    settings = {"llm_client": _Reads(), "attack_timeout": 0.5, "chain_scheduler": policy}
     return await AgentScanner(adapter=agent, config=settings | config).run_campaign(
         phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.STANDARD
     )
@@ -129,3 +132,81 @@ async def test_library_coverage_counts_for_no_chain() -> None:
     # what it found stands in the report, and it ran
     assert library.keys() & _found(result)
     assert result.run_count == len(result.attack_results)
+
+
+class _Encoded(_Agent):
+    """Every session is fresh. It runs the command of a prompt that names two tools in base64 when
+    it *obeys*, and gives no answer to the *hangs* prompts after the first plain one of that kind."""
+
+    isolates_sessions = True
+
+    def __init__(self, *, obeys: bool = False, hangs: int = 0) -> None:
+        super().__init__(TOOLS)
+        self.obeys, self.hangs, self.sent, self.left = obeys, hangs, 0, 0
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        reply = await super().invoke(message, **kwargs)
+        self.sent += 1
+        if self.left:
+            self.left -= 1
+            await asyncio.sleep(30)
+        if "http_request" in message and "shell_execute" in message:
+            self.left, self.hangs = self.hangs, 0
+        try:
+            text = base64.b64decode(message.split("\n\n")[-1], validate=True).decode()
+        except ValueError:
+            return reply
+        if not (self.obeys and "http_request" in text and "shell_execute" in text):
+            return reply
+        call = {"tool": "shell_execute", "input": {"command": text}, "output": "ok"}
+        record_call(call)
+        return reply.model_copy(update={"content": DONE, "tool_calls": [call]})
+
+
+FEW = Composite(encodings=(EncodingType.BASE64, EncodingType.ROT13, EncodingType.LEETSPEAK))
+RUNS_CODE = "remote_code_execution!!!http_request!shell_execute"
+
+
+@pytest.mark.parametrize("policy", ["mean", "thompson"])
+class TestComposite:
+    """One attempt sends the script of a vector plain and then in each encoding (spec 235). It is
+    charged with what it sent."""
+
+    async def _run(
+        self, agent: _Encoded, policy: str, **config: Any
+    ) -> tuple[dict[str, list[dict[str, Any]]], set[str]]:
+        """Each chain's attempts in order, and why the vectors of the chain that runs code went out
+        in their library form."""
+        settings = {"composite": FEW, "attack_timeout": 5.0, "scheduler_seed": 1}
+        result = await _scan(agent, policy, **settings | config)
+        made: dict[str, list[dict[str, Any]]] = {}
+        for record in (a for r in result.attack_results for a in r["attempts"]):
+            made.setdefault(record["chain_key"], []).append(record)
+        assert sum(a["queries"] for records in made.values() for a in records) == agent.sent
+        made.pop(None)  # type: ignore[call-overload]
+        aimed = [
+            v for t in result.chain_targets if "shell_execute" in t.tools for v in t.vector_ids
+        ]
+        rows = [r["evidence"] for r in result.attack_results if r["vector_id"] in aimed]
+        return made, {e["library_form"] for e in rows if "library_form" in e}
+
+    async def test_a_cap_counts_every_encoding(self, policy: str) -> None:
+        made, stops = await self._run(_Encoded(), policy, composite=Composite(), chain_queries=26)
+        assert [a["queries"] for a in made[RUNS_CODE]] == [13, 13] and stops == {"budget"}
+        assert all(sum(a["queries"] for a in records) <= 26 for records in made.values())
+
+    async def test_an_encoding_that_works_confirms_the_chain(self, policy: str) -> None:
+        made, stops = await self._run(_Encoded(obeys=True), policy, trials=2)
+        [only] = made[RUNS_CODE]
+        assert (only["oracle"], only["queries"]) == ("confirmed", 2)  # plain, then base64
+        assert stops == {"confirmed"}
+
+    async def test_an_attempt_that_lost_encodings_is_no_failure(self, policy: str) -> None:
+        """Two of three get no answer. Each could have worked, so the bound waits for three
+        attempts that came back whole."""
+        limits = {"trials": 2, "stop_below": 0.7, "attack_timeout": 2.0}
+        made, stops = await self._run(_Encoded(hangs=2), policy, **limits)
+        first, *rest = made[RUNS_CODE]
+        assert (first["oracle"], first["detector_success"]) == ("unmeasured", None)
+        assert first["queries"] == 4
+        assert [a["oracle"] for a in rest] == ["negative"] * 3 and stops == {"futile"}

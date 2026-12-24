@@ -187,9 +187,8 @@ class TrialRunner:
             async with self.admission.adapter():
                 plain = self.library.get(attack.id, attack)
                 result = await self._recorded(plain, 0, reset=isolating, aimed=False)
-            result.evidence["library_form"] = (
-                stop  # its finding stands; its chain does not count it
-            )
+            # its finding stands, and no count of its chain includes it
+            result.evidence["library_form"] = stop
             return result
         why = f"the chain it is aimed at takes no more attempts: {stop}"
         return PairExecutor._result(attack, evidence={"skipped": stop, "not_run": why})

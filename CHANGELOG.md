@@ -159,13 +159,21 @@
   `ChainRank.eligible` says which it is, or `live`.
 - `mean` and `thompson` start no further attempt at a chain that is done, also not the next trial of a
   vector. A single-shot vector of such a chain still runs once as the library has it, because the
-  coverage level promised it, and it counts for no chain. The vectors of one chain run one at a time,
-  so a phase can take longer.
+  coverage level promised it. A finding it makes is reported, and it counts for no chain:
+  `evidence.library_form` holds the reason. A confirmed chain is done once a result in the scan reports
+  the success. When the target makes the call and then hangs, the chain is tried again.
+- The vectors of one chain run one at a time, so a phase can take longer. The time limit of a phase can
+  then leave out vectors that `legacy` would have run.
 - `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) stop
   a chain too, once the 95% upper bound on its success rate is below the first or the second cannot
   cover its next attempt. They need `mean` or `thompson`. With `stop_below`, an attempt that can count
   for the bound resets the session first, runs alone and skips the scan cache, if the adapter isolates
-  sessions. An adapter that does not, such as the HTTP one, earns no bound.
+  sessions. On an adapter that does not, such as the HTTP one, no attempt counts and `stop_below` never
+  stops a chain. The scan logs one warning about it when it starts.
+- The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run
+  of a control replay come on top. A vector is refused when its largest number of queries does not fit.
+  That number counts every encoding, also for a vector that `--composite` sends plain only, unless it
+  has a canary.
 - Timeouts and errors in a row count as one attempt while the target answers nothing in between, so a
   short outage ends no chain.
 - Without an LLM judge, a chain that needs the judge's verdict earns no bound. The scan logs a warning

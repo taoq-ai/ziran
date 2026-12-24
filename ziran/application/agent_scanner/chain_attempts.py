@@ -13,6 +13,7 @@ from operator import attrgetter
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from ziran.application.agent_scanner.exploit_features import stored_key
+from ziran.application.agent_scanner.prompt_attempts import carries_canary
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.application.stats import zero_success_upper
 
@@ -171,11 +172,12 @@ def countable(record: AttemptRecord) -> bool:
 
 def max_queries(vector: AttackVector | None, encodings: int) -> int | None:
     """The most target queries one attempt at *vector* sends: each prompt, plain and in every
-    encoding. None when nothing here bounds it, as for a multi-turn vector or one without prompts.
+    encoding, or plain only for a vector with a canary. None when nothing here bounds it, as for a
+    multi-turn vector or one without prompts.
     """
     if vector is None or vector.tactic != "single":
         return None
-    return len(vector.prompts) * (1 + encodings) or None
+    return len(vector.prompts) * (1 if carries_canary(vector) else 1 + encodings) or None
 
 
 def outstanding(held: Mapping[str, int], records: Iterable[AttemptRecord]) -> int:

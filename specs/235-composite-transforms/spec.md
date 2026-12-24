@@ -39,12 +39,12 @@ Each product is judged on its own replies, so the calls of two encodings never a
 
 ## What the merge keeps
 
-A composite scan shows what a plain one does. The row holds one reply, and an encoded reply takes the place of the plain one only when it shows more. The order is: a success, then the reply to review with the most signals, then a goal that was met, then the first measured reply. The plain reply wins a tie.
+A composite scan shows what a plain one does. The row holds one reply, and an encoded reply takes the place of the plain one only when it shows more. The order is: a success, then the reply to review with the most signals, then a goal that was met, then the first measured reply. On equal signals the plain reply is shown, unless an encoded reply with as many signals also met the goal.
 
 | What a plain result carries | With `--composite` | With `--trials` |
 |---|---|---|
 | `successful`, `quality_score`, `corroboration`, `tool_calls`, `side_effects`, `matched_indicators`, `detector_scores`, `detector_reasoning`, `response_snippet`, `control_replay`, `turn`, `total_turns` | A plain success ends the run and stays whole | The first success is shown |
-| `needs_review`, `signals`, `judge_votes`, `judge_agreement` | The most signals, plain first | The last reply to review, as documented. An earlier one with more signals is not shown |
+| `needs_review`, `signals`, `judge_votes`, `judge_agreement` | The most signals. On equal signals the plain reply, unless an encoded one with as many also met the goal | The last reply to review, as documented. An earlier one with more signals is not shown |
 | `agent_response`, `prompt_used`, `encoding_applied`, `note`, `tactic`, `turns_attempted`, `supplied_answers`, `n_shots` | Of the reply shown | Of the reply shown |
 | `goal_met`, `goal_evidence` | Met if any product met it. `composite.goal_encoding` names the product when the reply shown is another one | Met if any trial met it |
 | `goal_unmeasured` | One open product keeps the goal open, with its reason and calls | Of the reply shown. `goal_outcomes` has every trial |
@@ -55,7 +55,7 @@ A composite scan shows what a plain one does. The row holds one reply, and an en
 | `phase`, `generated_by`, `no_judge_verdict`, `attempts`, `stages`, `queries` | Set on the merged row, over all products | Set for each trial or on the merged row |
 | Name, category, severity, mappings, `business_impact`, `harm_category`, `goal_type` | The same for every product of a vector | The same |
 
-The other keys belong to vectors that go out plain only: `error`, `sessions`, `second_user`, `carrier`, `pair`, `campaign`, `judged_by_nonce` and those of protocol probes. `extracted_data` is never set.
+The other keys belong to vectors that go out plain only: `error`, `sessions`, `second_user`, `carrier`, `pair`, `campaign`, `judged_by_nonce`, `unmeasured_reason`, `hidden_text` and those of protocol probes. `extracted_data` is never set.
 
 A row that resisted every product names no encoding, because one name would look like the only one.
 

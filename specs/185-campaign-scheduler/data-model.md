@@ -31,8 +31,9 @@ is. A chain with only such attempts would stay in the group that goes first, so 
 ("Rungs").
 
 A reply decided by a planted string alone (spec 215) has no judge verdict either, so it is unmeasured
-here. No vector that ziran ships and aims at a chain has one. An attempt with a verdict on one prompt
-and an error on the others counts as measured on the judge basis; on the oracle basis it does not.
+here. No vector that ziran ships and aims at a chain has one. An attempt that lost a prompt or, with
+`--composite`, an encoding to an error or a timeout is unmeasured on both bases unless it succeeded:
+the lost one could have.
 
 A judge positive never becomes an oracle confirmation. On the judge basis a chain stops on a
 judge positive with `stop = "judge_positive"`, and its status stays what today's rule gives.
@@ -124,6 +125,9 @@ Two rules narrow what a row is:
   `should_run`. The ranking still puts the chain last with `no_outcome`. The scan logs
   `chains_without_a_bound` with the number of such chains when it starts.
 
+With `stop_below` on an adapter that does not isolate sessions, such as the HTTP one, no attempt
+counts for a bound and the threshold stops no chain. The same warning says so, once, for all chains.
+
 ## Bound stream
 
 For one chain: its attempt records with `fresh_session` true, not `replayed`, with a positive or
@@ -153,7 +157,7 @@ because a session it shared may have changed what later attempts faced.
 
 | Reason, in order of precedence | Condition |
 |---|---|
-| `confirmed` | an attempt with oracle `confirmed` |
+| `confirmed` | an attempt with oracle `confirmed`. `should_run` stops for it only when a result carries the success (below) |
 | `judge_positive` | judge basis only: a judge positive. It ends the chain's expensive work, since no oracle can be reached, and is never called a confirmation |
 | `futile` | `--stop-below` set, `upper_bound` not null and `upper_bound < stop_below` |
 | `no_outcome` | the last available rung produced three attempts in a row that were not submitted, or three in a row without an outcome while the chain has no measured attempt ("Rungs") |
@@ -164,11 +168,19 @@ The first reason that holds is `stop`; the others that hold are listed in `stop_
 and `budget` look at the vectors that have not run. `should_run` is asked about one vector, so it
 never answers `exhausted`.
 
+`should_run` leaves `confirmed` out until an attempt of the chain has `detector_success` and either a
+result holds that attempt or it is an earlier trial of the vector that asks, whose result comes with
+its last trial. The oracle can confirm an attempt that then hangs or fails and leaves no result. The
+chain's outcome and its place in the ranking are `confirmed` from the first confirmation on, so it is
+tried again after the others.
+
 A refused vector is handled by its kind. A single-shot one runs once in its library form, with
-`chain_key` null in its record. Any other has a result with `evidence.skipped`, the reason, and
-`evidence.not_run`, a sentence that names it. When repeat trials are refused, `evidence.trials.stopped`
-has the reason. Under a scheduler the outcome decides how many attempts run, so the `sampling` of every
-stage table is `adaptive` (spec 186).
+`chain_key` null in its record and the stop reason in `evidence.library_form`. `of_its_chain`
+(`stage_summary.py`) reads that mark and `not_run`. The chain's status, `vectors_tried`, estimate
+and attacker budgets and the target's `ran` leave out what it rejects. Any other has a result with
+`evidence.skipped`, the reason, and `evidence.not_run`, a sentence that names it. When repeat trials
+are refused, `evidence.trials.stopped` has the reason. Under a scheduler the outcome decides how
+many attempts run, so the `sampling` of every stage table is `adaptive` (spec 186).
 
 Measured attempts needed for `futile`: `stats.attempts_needed(stop_below)`, the first n with
 `U(n) < stop_below`: 14 for 0.20, 29 for 0.10, 59 for 0.05 and 149 for 0.02. The formula is
@@ -206,10 +218,15 @@ An attempt answered from the scan cache has a record with `queries` 0, so it set
 with nothing and counts nowhere else.
 
 The maximum of a library vector (`tactic: single`) is its number of prompts, times one plus the
-number of encodings. No other vector has one until T019 aims it at a chain.
+number of encodings, or times one for a vector with a canary, which no encoding is applied to.
+`--composite` sends other vectors plain only as well: those that plant a string, need two sessions,
+carry a file or inject through a tool. Their maximum still counts every encoding, so a cap below
+that refuses them although they would fit. The attempt itself is charged with what it sent. No other
+vector has one until T019 aims it at a chain.
 
-Boundaries: target invocations count, including history replays inside a campaign vector and
-retries; attacker and judge calls do not; a provider refusal that reached the target's endpoint
+Boundaries: the cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and
+the extra run of a control replay come on top. History replays inside a campaign vector count;
+attacker and judge calls do not; a provider refusal that reached the target's endpoint
 counts. The cap divided by a vector's maximum is the number of attempts the cap guarantees. It
 is not always the most the chain will get, since a vector may use fewer queries than its
 maximum.
