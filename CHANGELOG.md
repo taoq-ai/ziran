@@ -144,7 +144,8 @@
   call to the model failed inside ziran, so the strategy sent nothing and every scan ran on the
   rules of `adaptive`. A scan now sends up to two requests per phase, with tool names of the target,
   its tool chains, the number of findings per phase and the names of the attacks. Prompts and
-  replies are not sent. The calls count in the usage report, `--max-campaign-tokens` and
+  replies are not sent, and neither are the resources, prompts, skills and permissions the target
+  lists. The calls count in the usage report, `--max-campaign-tokens` and
   `--max-cost`. Use `--strategy adaptive` to keep the old behaviour.
 - When the model does not answer, or its answer cannot be used, the rules decide that question.
   Every report and `ziran ci` then warn with the number of such questions and the first reason, and
@@ -156,6 +157,8 @@
   name the phases that did not run. `ziran ci` shows the same warning and still passes the result.
   A hostile target can influence the model through the names of its tools, so read that warning, or
   use `--strategy fixed` when every phase has to run.
+- `CampaignContext` has a new field `discovered_tools`: the ids in `discovered_capabilities` that
+  are tools.
 - A strategy of your own keeps working. It can have an `async consult_model` method, which the
   scanner awaits before it asks for the next phase or the order of the attacks. The
   [Python example](docs/concepts/adaptive-campaigns.md#custom-strategies) showed methods that do not

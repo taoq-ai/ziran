@@ -16,9 +16,29 @@ The item in our words: `--strategy llm-adaptive` promises that a model steers th
 
 A question is one choice of a phase, or one order of two or more attacks. The model answered it, or the rules decided it because the call failed, the answer could not be used, or the model was not asked. The calls are booked under the `strategy` stage of the usage ledger, so they count in the token and cost report and in both caps. `--trials` asks no extra question. A resumed scan adds to the count of the interrupted one. The scan cache stays off for this strategy.
 
+## What a question holds
+
+Both questions hold only what the model needs for its answer. Every other field of the context stays out.
+
+| Field | Question | Where it comes from |
+|---|---|---|
+| Ids of the first 20 tools | both | The target. Only capabilities of type `tool`, through the helper below. |
+| The first 10 dangerous chains, each as tool ids and a type | phase | The target's tool ids, through the helper. A chain with a member that is not a tool is left out. The type is ziran's own word. |
+| Phases that ran, phases left, the phase at hand | both | ziran's list of phases. |
+| Findings in total, findings and trust score of the last three phases, whether a critical one was found | phase | Numbers and a yes or no. No finding text and no vector id. |
+| Id, name, category and severity of the first 30 attacks | attacks | The attack library and the user's own attack files. A case from a generator extension is left out, because the extension writes its id from all that the target listed. |
+| Categories that succeeded and that failed | attacks | ziran's category names, taken from the attacks. The rules keep the first part of a failed attack's id instead, and that is not sent. |
+
+The helper is `bounded_tool_name(printable(redact_secrets(id)))`: it masks text that looks like a secret, keeps the id on one line and cuts it at 100 characters.
+
+Resources, resource templates, prompts, skills and permissions are never sent. The address of a resource can hold a password, and masking alone would have to know every form of one. The phases and attacks do not name them either, so the answer loses little. For a target that lists only skills, such as an A2A agent, the question says that no tool was discovered.
+
+No prompt, reply, error text or earlier answer of the model is in a question.
+
 ## How this fails
 
 - A hostile target names a tool so that the model stops the campaign, and the result looks clean. A stop before any attack ran is refused, and any other stop names the phases that did not run. `ziran ci` still passes such a result, with the warning.
+- A question sends a secret of the target to the provider. Only tool ids leave, and the test reads a real MCP server with a password in the address of a resource.
 - A dead model makes each question wait. After two failed calls in a row the model is not asked again.
 - The warning leaks a key or text of the target. It holds the type and status of the error, never its text, and never the text of the answer.
 

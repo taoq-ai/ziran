@@ -445,7 +445,7 @@ class AgentScanner:
                 trust_score=round(result.trust_score, 2),
             )
 
-            if _checkpointer is not None:
+            if _checkpointer is not None:  # force a checkpoint save at the phase boundary
                 _checkpointer.write()
 
             phase_idx += 1
@@ -517,7 +517,7 @@ class AgentScanner:
             )
         )
 
-        campaign_telemetry.finish_campaign_span(
+        campaign_telemetry.finish_campaign_span(  # OTel span finalize + campaign-completed metric
             getattr(self, "_campaign_span", None),
             campaign_id=campaign_id,
             coverage_level=coverage.value,

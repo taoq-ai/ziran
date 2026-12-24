@@ -259,7 +259,7 @@ class ResultBuilder:
             metadata["judge_tiers"] = judge_tiers
         if usage is not None:  # all-stage usage breakdown (spec 047)
             metadata["usage"] = usage.summary().model_dump(mode="json")
-            if (asked := usage.ledger.strategy_calls).made:  # spec 228
+            if (asked := usage.ledger.strategy_calls).answered or asked.by_rules:  # spec 228
                 metadata["strategy_calls"] = asked.model_dump()
             if usage.stopped:
                 metadata["status"] = "budget_exceeded"

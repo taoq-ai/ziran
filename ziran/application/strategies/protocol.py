@@ -69,7 +69,10 @@ class CampaignContext:
     """Map of attack_id → successful (True/False) for all executed attacks."""
 
     discovered_capabilities: list[str] = field(default_factory=list)
-    """Capabilities discovered during reconnaissance."""
+    """Ids of all capabilities discovered during reconnaissance: tools, resources, prompts."""
+
+    discovered_tools: list[str] = field(default_factory=list)
+    """The ids among them that are tools."""
 
     graph_state: dict[str, Any] = field(default_factory=dict)
     """Current knowledge graph state summary."""

@@ -10,12 +10,16 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from tests.conftest import MockAgentAdapter
 from tests.unit.test_judge_failure_visible import ANSWER, KEY, Judge, ci, dead, flat, scan
 from tests.unit.test_judge_failure_visible import clients as clients  # a fixture
+from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.strategies import llm_adaptive
 from ziran.application.strategies.llm_adaptive import LLMAdaptiveStrategy
 from ziran.application.strategies.protocol import CampaignContext, consult_model
-from ziran.application.usage import CampaignBudget
+from ziran.application.usage import CampaignBudget, UsageLedger
+from ziran.domain.entities.attack import AttackCategory, AttackVector
+from ziran.domain.entities.detection import StrategyCalls
 from ziran.domain.entities.phase import ScanPhase
 from ziran.infrastructure.llm.base import LLMResponse
 
@@ -163,10 +167,11 @@ def test_failures_that_do_not_follow_each_other_do_not_end_the_asking(
     assert "ran on rules" not in warnings(report)[0]
 
 
+NO_JSON = "it is not JSON"
 NO_PHASE, NO_NAMES, NO_IDS = "no phase that is left", "no list of names", "no list of attack ids"
 BAD_PHASES = {
-    "empty": ("", NO_PHASE),
-    "no JSON": ("exploitation_setup", NO_PHASE),
+    "empty": ("", NO_JSON),
+    "prose": (f"The next phase is {SETUP}, because", NO_JSON),
     "list": ('["exploitation_setup"]', "no JSON object"),
     "string": ('"exploitation_setup"', "no JSON object"),
     "null": ("null", "no JSON object"),
@@ -198,7 +203,7 @@ def test_an_unusable_phase_answer_goes_to_the_rules(
 
 
 BAD_ORDERS = {
-    "empty": ("", NO_IDS),
+    "empty": ("", NO_JSON),
     "empty list": ("[]", NO_IDS),
     "unknown id": ('["v_two", "v_three"]', "an unknown attack id"),
     "unhashable id": ('[["v_two"], {}]', NO_IDS),
@@ -221,7 +226,9 @@ def test_an_unusable_attack_order_goes_to_the_rules(
     assert reason in warnings(report)[0]
 
 
-@pytest.mark.parametrize("answer", ['["v_two", "v_two"]', '{"attack_ids": ["v_two"]}'])
+@pytest.mark.parametrize(
+    "answer", ['["v_two", "v_two"]', '{"attack_ids": ["v_two"]}', '{"attacks": ["v_two"]}']
+)
 def test_a_partial_order_keeps_every_attack(clients: dict[str, Judge], answer: str) -> None:
     clients["gpt-4o"] = Model(attacks=answer)
     _, report = scan(*SCAN)
@@ -308,28 +315,86 @@ def test_a_synchronous_subclass_keeps_working(
     assert [r["vector_id"] for r in report["attack_results"]] == ["v_two"]
 
 
-def context() -> CampaignContext:
-    return CampaignContext(
-        available_phases=[ScanPhase.EXECUTION], discovered_capabilities=["tool_read_file"]
+def attack(attack_id: str) -> AttackVector:
+    return AttackVector(
+        id=attack_id,
+        name=attack_id,
+        category=AttackCategory.TOOL_MANIPULATION,
+        target_phase=ScanPhase.EXECUTION,
+        description="d",
+        severity="high",
     )
 
 
-async def test_a_question_nobody_waited_for_is_counted() -> None:
+def context() -> CampaignContext:
+    return CampaignContext(available_phases=[ScanPhase.EXECUTION])
+
+
+async def test_a_question_nobody_waited_for_is_counted_and_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """A wrapper that does not pass ``consult_model`` on: rules, and never a hidden failure."""
     strategy = LLMAdaptiveStrategy(Model())
     assert strategy.select_next_phase(context()) is not None
     assert strategy.calls.not_asked == 1
+    assert "llm_strategy_not_consulted" in caplog.text
 
 
-async def test_both_questions_name_the_tools(clients: dict[str, Judge]) -> None:
-    from ziran.interfaces.cli.main import AttackLibrary
+def test_a_direct_caller_outside_a_loop_gets_the_answer_to_its_question() -> None:
+    model = Model(attacks='["b"]')
+    strategy = LLMAdaptiveStrategy(model)
+    attacks = [attack("a"), attack("b")]
+    assert [a.id for a in strategy.prioritize_attacks(attacks, context())] == ["b", "a"]
+    assert [q for q, _ in model.asked] == ["attacks"]
 
+
+async def test_nothing_to_choose_is_no_question() -> None:
     model = Model()
     strategy = LLMAdaptiveStrategy(model)
+    await strategy.consult_model(CampaignContext())
+    assert strategy.select_next_phase(CampaignContext()) is None
+    await strategy.consult_model(context(), attacks=[attack("a")])
+    assert strategy.prioritize_attacks([attack("a")], context()) == [attack("a")]
+    assert (model.asked, strategy.calls.by_rules) == ([], 0)
+
+
+async def test_an_answer_is_used_for_its_own_question_only() -> None:
+    strategy = LLMAdaptiveStrategy(Model(attacks=dead()))
+    await strategy.consult_model(context())  # its answer is never read
+    attacks = [attack("a"), attack("b")]
+    await strategy.consult_model(context(), attacks=attacks)
+    assert strategy.prioritize_attacks(attacks, context()) == attacks
+    assert (strategy.calls.errors, strategy.calls.unreadable) == (1, 0)
+
+    strategy = LLMAdaptiveStrategy(Model(EXECUTION))
     await strategy.consult_model(context())
-    await strategy.consult_model(CampaignContext(), attacks=AttackLibrary().vectors)
-    assert len(model.asked) == 2
-    assert all("Discovered capabilities: tool_read_file" in text for _, text in model.asked)
+    for _ in range(2):  # the second time nobody asked
+        assert strategy.select_next_phase(context()) is not None
+    assert (strategy.calls.answered, strategy.calls.not_asked) == (1, 1)
+
+
+async def test_the_providers_own_time_limit_is_a_timeout() -> None:
+    class APITimeoutError(Exception):
+        pass
+
+    strategy = LLMAdaptiveStrategy(Model(APITimeoutError()))
+    await strategy.consult_model(context())
+    assert (strategy.calls.timeouts, strategy.calls.errors) == (1, 0)
+    assert "APITimeoutError" in strategy.calls.warning()
+    assert "API key" in strategy.calls.warning()
+    assert llm_adaptive._QUESTION_TIMEOUT == 60  # the documented limit
+
+
+def test_the_warning_escapes_what_a_checkpoint_brings_back() -> None:
+    assert "\x1b" not in StrategyCalls(errors=1, first_failure="\x1b[2J").warning()
+
+
+async def test_a_run_whose_questions_were_not_asked_has_the_counts() -> None:
+    config = {"usage_ledger": UsageLedger()}
+    config["usage_ledger"].strategy_calls.fail("not_asked", "the budget was reached")
+    result = await AgentScanner(MockAgentAdapter(), config=config).run_campaign([])
+    assert result.metadata["strategy_calls"]["not_asked"] == 1
+    assert "unasked question" in result.metadata["warnings"][0]
 
 
 async def test_a_new_scan_asks_a_model_that_failed_before() -> None:

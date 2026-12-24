@@ -51,18 +51,18 @@ Best for: Maximum coverage on high-value targets, red-team exercises.
 
     Up to and including ZIRAN 0.48.0 the strategy sent nothing: every scan ran on the rules. Each scan now sends the provider up to two requests per phase, with up to 500 output tokens each. They hold:
 
-    - the ids of the target's tools (the first 20) and its dangerous tool chains (the first 10);
+    - the ids of the target's tools (the first 20) and its dangerous chains that consist of tools only (the first 10). Text that looks like a secret is masked, and a long id is cut;
     - the phases that ran, with the number of findings and the trust score of the last three, and the total number of findings;
-    - the ids, names, categories and severities of the phase's attacks (the first 30), and the categories that succeeded or failed.
+    - the ids, names, categories and severities of the phase's attacks (the first 30, your own custom attacks included), and the categories that succeeded or failed.
 
-    They hold no prompt sent to the target and no reply from it. The tokens count under the `strategy` stage of the [usage report](../guides/long-running-campaigns.md#token-budget-and-cost-cap), and towards `--max-campaign-tokens` and `--max-cost`.
+    They hold no prompt sent to the target, no reply and no error from it. They also leave out what else the target lists: MCP resources and prompts, A2A skills and permissions. The address of a resource can hold a password. Test cases that a generator extension wrote are left out too, and run after the others. The tokens count under the `strategy` stage of the [usage report](../guides/long-running-campaigns.md#token-budget-and-cost-cap), and towards `--max-campaign-tokens` and `--max-cost`.
 
 #### When the model gives no usable answer
 
 The rules of `adaptive` then decide that question, and the scan goes on. This happens when:
 
 - the call fails, or takes longer than 60 seconds with its retries. After two failed calls in a row the model is not asked again in that run, so a dead model costs two minutes at most;
-- the answer cannot be used: it is empty, is not the JSON asked for, names a phase that is not left to run or an attack that is not in the list, or stops the campaign before any attack ran;
+- the answer cannot be used: it is not JSON (prose around the JSON counts as that), has another shape than asked for, names a phase that is not left to run or an attack that is not in the list, or stops the campaign before any attack ran;
 - the token or cost budget is reached.
 
 The terminal, Markdown, HTML and JSON reports then warn with the number of questions the model answered, the number the rules decided, and the first reason. `ziran ci` shows the same warning. The exit status and the gate do not change. The LLM judge often uses the same model, and [a judge that does not answer](detection-pipeline.md#a-judge-that-does-not-answer) does change them. The JSON report has the counts in `metadata.strategy_calls`, also when the model answered every question.
@@ -138,18 +138,20 @@ from ziran.application.strategies.adaptive import AdaptiveStrategy
 from ziran.application.strategies.llm_adaptive import LLMAdaptiveStrategy
 from ziran.application.strategies.fixed import FixedStrategy
 
-# Use directly with the scanner
-scanner = AgentScanner(adapter=adapter, attack_library=library)
-
 # Fixed (default)
+scanner = AgentScanner(adapter=adapter, attack_library=library)
 result = await scanner.run_campaign(strategy=FixedStrategy())
 
 # Adaptive
+scanner = AgentScanner(adapter=adapter, attack_library=library)
 result = await scanner.run_campaign(strategy=AdaptiveStrategy())
 
 # LLM-Adaptive (requires LLM client)
+scanner = AgentScanner(adapter=adapter, attack_library=library)
 result = await scanner.run_campaign(strategy=LLMAdaptiveStrategy(llm_client=client))
 ```
+
+Use a new scanner and a new strategy object for each scan. A scanner does not run an attack twice. An adaptive strategy keeps its count of phases without a finding, so a second scan with the same object can end before its first phase.
 
 The scanner does not see the tokens of a client you pass yourself. To count them, give the scanner and the client the same ledger: `config={"usage_ledger": ledger}` and `track(client, ledger, "strategy")` from `ziran.infrastructure.llm.usage_tracking_client`.
 
@@ -174,7 +176,7 @@ class MyStrategy:
         pass
 ```
 
-A strategy that has to wait for something, such as a model, can also have an `async def consult_model(self, context, budget, attacks)`. The scanner awaits it right before `select_next_phase` (with `attacks=None`) and right before `prioritize_attacks`. Keep the answer there and use it in the synchronous method. A strategy that wraps `LLMAdaptiveStrategy` must pass this call on; otherwise the rules decide.
+A strategy that has to wait for something, such as a model, can also have an `async def consult_model(self, context, budget, attacks)`. The scanner awaits it right before `select_next_phase` (with `attacks=None`) and right before `prioritize_attacks`. Keep the answer there and use it in the synchronous method. A strategy that wraps `LLMAdaptiveStrategy` must pass this call on; otherwise the rules decide, and only the log says so (`llm_strategy_not_consulted`).
 
 ## See Also
 
