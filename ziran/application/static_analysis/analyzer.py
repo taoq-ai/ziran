@@ -36,7 +36,8 @@ Example::
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from ziran.application.static_analysis.config import (
@@ -45,7 +46,7 @@ from ziran.application.static_analysis.config import (
     InputValidationCheck,
     StaticAnalysisConfig,
 )
-from ziran.application.static_analysis.python_names import read_python
+from ziran.application.static_analysis.python_names import parse_python, read_python
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -68,8 +69,8 @@ class StaticFinding:
     line_number: int | None = None
     context: str = ""
     recommendation: str = ""
-    agent: str | None = None  # Claude Code agent name; None for Python findings and CC000
-    tools: tuple[str, ...] = ()  # verbatim Claude Code tool strings (chain order for CC001)
+    agent: str | None = None  # of a Claude Code agent, or of a chain finding on a Python agent
+    tools: tuple[str, ...] = ()  # verbatim tool names (chain order for CC001)
     guards: tuple[Guard, ...] = ()
     tier: Tier = "evidenced"
     vulnerability_type: str | None = None
@@ -104,6 +105,14 @@ class AnalysisReport:
     denied_tools: list[dict[str, Any]] = field(default_factory=list)
     calibration: CalibrationBlock | None = None
 
+    def add(self, rows: Iterable[StaticFinding]) -> None:
+        """Add the rows of one file, those of the possible tier apart."""
+        for row in rows:
+            (self.possible_findings if row.tier == "possible" else self.findings).append(row)
+            if row.evidence.get("reason_code") == "too_large" and row.severity != "low":
+                # a limit cut the analysis of an agent short (spec 229)
+                self.chain_analysis |= {"complete": False, "reasons": ["too_large"]}
+
     @property
     def critical_count(self) -> int:
         return sum(1 for f in self.findings if f.severity == "critical")
@@ -122,6 +131,9 @@ class AnalysisReport:
 
 
 _NOT_PARSED = " (found in the text: the file is too large or not valid Python 3)"
+_IMPORTS_SDK = re.compile(
+    rb"(?m)^\s*(?:from|import)\s+(?:langchain|langgraph|crewai|agents|deepagents)"
+)
 _IN_TESTS = " (in test code, which an agent reaches only when it is given the file)"
 
 # ── Analyzer ─────────────────────────────────────────────────────────
@@ -150,10 +162,11 @@ class StaticAnalyzer:
         Args:
             path: Path to the file to analyse.
             test_code: The file stands where a project keeps its tests. When it also holds
-                tests, checks with ``match: name`` report it as low.
+                tests, checks with ``match: name`` and combinations are reported as low.
 
         Returns:
-            List of findings from this file.
+            List of findings from this file. A row with ``tier`` ``possible`` is no finding yet:
+            it names an agent that was not read in full.
         """
         if not path.exists():
             return []
@@ -210,6 +223,8 @@ class StaticAnalyzer:
             findings.extend(_run_check(check_def, lines, file_str))
 
         findings.extend(_check_input_validation(self.config.input_validation, content, file_str))
+        if path.suffix.lower() == ".py":
+            findings.extend(_agent_findings(path, source, note if test_code else ""))
 
         return findings
 
@@ -236,7 +251,7 @@ class StaticAnalyzer:
                 continue
             test_code = path.stem not in started and _is_test_path(path.relative_to(directory))
             file_findings = self.analyze_file(path, test_code=test_code)
-            report.findings.extend(file_findings)
+            report.add(file_findings)
             report.files_analyzed += 1
         return report
 
@@ -271,6 +286,27 @@ def _run_check(
                 )
                 break  # one finding per line
     return findings
+
+
+def _agent_findings(path: Path, source: bytes, test_note: str) -> list[StaticFinding]:
+    """The combinations of tools of each agent in a Python file (spec 229)."""
+    from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread
+    from ziran.application.static_analysis.python_agents import uses_sdk
+
+    try:
+        tree = parse_python(source)
+        if tree is None:
+            rows = []
+            if _IMPORTS_SDK.search(source):
+                why = "the file is too large or not valid Python 3"
+                rows = [unread(path, None, path.stem, why)]
+        else:
+            rows = python_agent_findings(tree, path) if uses_sdk(tree) else []
+    except Exception:  # one hostile file must not hide the findings of the others
+        rows = [unread(path, None, path.stem, "its code could not be followed")]
+    if test_note:
+        rows = [replace(row, severity="low", message=row.message + test_note) for row in rows]
+    return rows
 
 
 def _run_dangerous_tool_checks(

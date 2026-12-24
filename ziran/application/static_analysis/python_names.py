@@ -9,6 +9,7 @@ never imported or run.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import warnings
 from collections import defaultdict
@@ -43,6 +44,23 @@ class _Place(NamedTuple):
 _Below = list[tuple[ast.AST, _Place]]
 
 
+# the parser of Python joins a dotted import part by part: 256 KiB of them take gigabytes
+_LONG_NAME = re.compile(rb"(?:\.[\s\\]*+[\w\x80-\xff]++[\s\\]*+){500}")
+
+
+@functools.lru_cache(maxsize=1)  # two passes read the tree of a file, and neither changes it
+def parse_python(source: bytes) -> ast.Module | None:
+    """The tree of a file, or None when it is too large or cannot be read as Python 3."""
+    if len(source) > MAX_SOURCE or _LONG_NAME.search(source):
+        return None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return ast.parse(source)
+    except Exception:  # whatever a hostile file provokes, it must not end the audit
+        return None
+
+
 def read_python(source: bytes) -> tuple[dict[int, list[str]], bool] | None:
     """The texts a name check searches, by line, and whether the file holds tests.
 
@@ -50,12 +68,10 @@ def read_python(source: bytes) -> tuple[dict[int, list[str]], bool] | None:
     ``from subprocess import run`` gives ``subprocess.run(`` too. None when the file is too large
     or cannot be read as Python 3.
     """
-    if len(source) > MAX_SOURCE:
+    tree = parse_python(source)
+    if tree is None:
         return None
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            tree = ast.parse(source)
         reader = _Reader(tree, len(source.splitlines()))
         reader.read(tree)
     except Exception:  # whatever a hostile file provokes, it must not end the audit

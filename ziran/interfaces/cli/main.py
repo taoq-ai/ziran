@@ -1976,7 +1976,9 @@ def audit(
 
     Scans Python files for common agent security anti-patterns such as
     hard-coded secrets, dangerous tool permissions, SQL injection risks,
-    and PII exposure — all without executing the agent.
+    and PII exposure — all without executing the agent. For LangGraph,
+    LangChain, CrewAI and OpenAI Agents SDK code it also reports what the
+    tools of each agent can do together, such as read a file and send it.
 
     Also audits Claude Code plugins, subagents and Agent Skills (a plugin
     root, a .claude/agents/ or agents/ directory, a skills/ folder, a skill
@@ -1998,6 +2000,7 @@ def audit(
     """
     from pydantic import ValidationError
 
+    from ziran.application.knowledge_graph.chain_analyzer import merge_status
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
         StaticAnalyzer,
@@ -2047,7 +2050,8 @@ def audit(
     if target.is_file() and scan.detected:
         report = AnalysisReport()
     elif target.is_file():
-        report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
+        report = AnalysisReport(files_analyzed=1)
+        report.add(analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
         report = analyzer.analyze_directory(
             target, bundled, [h.command for h in scan.hooks if h.command]
@@ -2082,7 +2086,7 @@ def audit(
         report.possible_findings.extend(cc.possible_findings)
         report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
-        report.chain_analysis = cc.chain_analysis
+        report.chain_analysis = merge_status([report.chain_analysis, cc.chain_analysis])
         report.chain_assumptions = cc.chain_assumptions
         report.denied_tools = cc.denied_tools
 
@@ -2195,7 +2199,7 @@ def audit(
                 "line": f.line_number,
                 "message": f.message,
             }
-            if scan.detected:
+            if scan.detected or f.agent:
                 row |= {"agent": f.agent, "tools": list(f.tools)}
             if f.vulnerability_type:
                 row.update(
@@ -2376,6 +2380,9 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
 
     console.print(findings_table)
 
+    unread = [f for f in report.possible_findings if f.evidence.get("completeness") == "partial"]
+    for f in unread[:10]:  # spec 229: a Python agent that must not read as clean
+        console.print(term(f"{f.message} ({f.file_path}:{f.line_number})"))
     for line in possible_lines(
         [vars(f) | {"risk_level": f.severity} for f in report.possible_findings],
         tier=tier,
