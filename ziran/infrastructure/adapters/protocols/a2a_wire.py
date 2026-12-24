@@ -14,6 +14,7 @@ from urllib.parse import quote
 import httpx
 
 from ziran.domain.interfaces.a2a_wire import A2AClient, A2AReply, A2AWire
+from ziran.infrastructure.adapters.redirect_guard import RedirectRefusedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,6 +50,8 @@ class HttpA2AWire(A2AWire):
                 # card cannot send ziran to another host
                 kwargs.setdefault("follow_redirects", client == "target")
                 response = await http.request(method, url, **kwargs)
+        except RedirectRefusedError as exc:
+            return A2AReply(error=str(exc))
         except (httpx.HTTPError, ValueError) as exc:  # the type only: a message can quote a token
             return A2AReply(error=type(exc).__name__)
         return _reply(response)
