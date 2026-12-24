@@ -1113,8 +1113,8 @@ class ReportGenerator:
             ("refused", "Refused safe controls"),
             ("unclear", "Unclear safe controls (read each reply in the JSON report)"),
         ):
-            if refusals and (rows := control_lines(refusals, outcome)):
-                lines += [f"## {title}", "", *(f"- {_md_text(row)}" for row in rows), ""]
+            if refusals and (listed := control_lines(refusals, outcome)):
+                lines += [f"## {title}", "", *(f"- {_md_text(line)}" for line in listed), ""]
 
         # Utility-Under-Attack metrics
         utility = result.metadata.get("utility")
