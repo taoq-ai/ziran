@@ -29,7 +29,8 @@ receiver_host: inbox.example.com  # optional: the public host of your own receiv
 ```
 
 `receiver_host` is for a [receiver](../guides/extensions.md#a-receiver-for-a-remote-agent) that a hosted
-agent can reach. It is no sink: a tool call to that host is refused like one to any other outside host.
+agent can reach. It is no sink: under `--tools stub` a tool call to that host is refused like one to any
+other outside host. A remote agent runs its own tools, and ZIRAN cannot refuse those calls.
 
 Before any adapter loads, the scan stops with the reason when:
 

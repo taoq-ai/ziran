@@ -21,7 +21,8 @@ Owner answer 2026-12-24: yes, a scope file may name one public host as the user'
 
 - The key is `receiver_host`. It holds one DNS name as the user writes it, with a port if it is not 443. No
   wildcard, list or IP address, and no subdomain matches.
-- It is apart from `sinks` and opens nothing else. A tool call to that host stays refused, and ZIRAN sends no
+- It is apart from `sinks` and opens nothing else. Under `--tools stub` a tool call to that host stays
+  refused. A remote agent runs its own tools, and ZIRAN cannot refuse those calls. ZIRAN itself sends no
   request there.
 - The scan's receiver has to be at that host, over https. One anywhere else is refused before anything is
   sent.
