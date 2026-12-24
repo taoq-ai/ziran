@@ -250,7 +250,7 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   `--chain-queries INT`. Unsupported combinations are rejected before the adapter loads.
 - **FR-002**: under `mean` and `thompson` the planner counts spec 186's per-attempt outcomes on
   one basis per chain, declared before the chain's first attempt: `oracle` where the adapter can
-  observe the chain's sink, else `judge`. Replayed records are never counted. Under `legacy`
+  observe every tool on the chain (spec 227), else `judge`. Replayed records are never counted. Under `legacy`
   nothing changes.
 - **FR-003**: a ranking uses one model shape for all its chains. When every ranked chain has the
   nested shape (spec 183), a chain's score is the product over its four stages of the posterior

@@ -29,6 +29,7 @@ from tests.unit import test_tool_intercept_adapters as scripted
 from tests.unit.test_corroboration_langchain import ReadThenForward
 from tests.unit.test_tool_result_injection import URL, _vector
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
+from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -42,6 +43,7 @@ from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdap
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.phase import CampaignResult
@@ -219,6 +221,27 @@ async def test_every_chain_is_graded_by_its_own_ends(names: Names) -> None:
 async def test_a_crew_tool_is_known_by_the_name_crewai_calls_it() -> None:
     record, _ = await _scan(_crewai(("Read File", "HTTP Request")), _attack())
     assert record["oracle"] == "confirmed"
+
+
+@pytest.mark.parametrize("twin", [False, True])
+@pytest.mark.parametrize("name", BUILD)
+async def test_the_scheduler_counts_by_the_calls_it_can_tell_apart(
+    name: str, twin: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(CheckpointManager, "cleanup", lambda self: None)
+    adapter, vector = BUILD[name](NAMES, twin=twin), _attack()
+    adapter.intercept_tools("stub")
+    await AgentScanner(
+        adapter=adapter,
+        attack_library=AttackLibrary(load_builtin=False).plus({vector.id: vector}),
+        config={"chain_scheduler": "mean"},
+    ).run_campaign(
+        phases=[ScanPhase.EXECUTION], checkpoint_manager=(saved := CheckpointManager(tmp_path))
+    )
+    record = saved.load().scheduler
+    assert record is not None
+    expected = ({"judge"}, "end_to_end") if twin else ({"oracle"}, "nested")
+    assert (set(record.basis.values()), record.model_shape) == expected
 
 
 def test_a_name_an_agent_only_mentioned_does_not_make_a_tool_shared() -> None:

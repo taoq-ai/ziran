@@ -14,7 +14,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
-from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_planner import rank_chains
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
@@ -115,6 +116,7 @@ class ChainSteering:
     vectors: dict[str, AttackVector]  # rendered copies by id, in run order
     targets: list[ChainTarget]
     priors: ScanPriors = field(default_factory=ScanPriors)  # spec 183, by chain key
+    scheduler: SchedulerRecord | None = None  # spec 185; None ranks as before it
 
 
 def plan_steering(
@@ -152,13 +154,14 @@ def campaign_steering(
     remaining: Sequence[ScanPhase],
     coverage: CoverageLevel,
     stored: list[ChainTarget] | None,
+    record: SchedulerRecord | None = None,
 ) -> ChainSteering:
-    """The campaign's chain plan (spec 087), over every phase *asked*.
+    """The campaign's chain plan (spec 087), over every phase *asked*, and its scheduler.
 
-    On a resume, *stored* is the plan the run checkpointed (spec 163). Discovery can differ
-    between the run and the resume, so the vectors already tested stay with their stored chains
-    and only the untested vectors of the *remaining* phases are planned against the new
-    discovery. An older checkpoint without a stored plan re-plans over every phase asked.
+    On a resume, *stored* is the plan the run checkpointed (spec 163) and *record* its scheduler
+    (spec 185). Discovery can differ between the two, so the vectors already tested stay with
+    their stored chains and only the untested vectors of the *remaining* phases are planned against
+    the new one. An older checkpoint without a stored plan re-plans over every phase asked.
     """
     library, exclude = scanner.attack_library, scanner._exclude_vectors
     config = getattr(scanner, "config", None)
@@ -172,10 +175,10 @@ def campaign_steering(
             t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
             for t in stored
         ]
-        steering = replace(
-            steering, targets=refresh_stored(kept, steering.targets) + steering.targets
-        )
-    return replace(steering, priors=scan_priors(steering, scanner, capabilities))
+        targets = refresh_stored(kept, steering.targets) + steering.targets
+        steering = replace(steering, targets=targets)
+    steering = replace(steering, priors=scan_priors(steering, scanner, capabilities))
+    return replace(steering, scheduler=schedule(steering, scanner, record))
 
 
 def plan(
@@ -261,12 +264,9 @@ def campaign_context(
     capabilities: Sequence[AgentCapability],
     steering: ChainSteering,
 ) -> CampaignContext:
-    """The context the scanner passes to every strategy call, the chain plan brought up to date.
-
-    The scanner builds it before and after each phase, so the last phase's results also reach
-    the graph's estimates (spec 145).
-    """
-    replan(steering, scanner.graph, scanner._attack_results, steering.priors)
+    """The context of every strategy call, before and after each phase, on an updated chain plan:
+    the last phase's results also reach the graph's estimates (spec 145)."""
+    rank_chains(steering, scanner.graph, scanner._attack_results)
     return CampaignContext(
         completed_phases=list(phase_results),
         available_phases=list(remaining),

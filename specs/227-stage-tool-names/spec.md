@@ -36,6 +36,7 @@ A `lethal_trifecta` chain lists its tools in the agent's order. Its source and s
 | Observed data flow (`evidence.observed`, `measure.observations`) | The hops of discovered chains are now filled. Tier and strength do not change (spec 186). |
 | SARIF, JSON, text and HTML reports | They show the new counts and reasons. Their code is the same. |
 | `ziran ci` | Nothing. The gate reads neither stages nor `measure`. |
+| Campaign scheduler (spec 185) under `mean` and `thompson` | `observed_tools` gives ids. A chain is counted by the recorded calls when every tool on it is watched, else by the judge. |
 | Exploit prior | The features are fixed before the scan and stay the same. Saved training rows now hold outcomes. |
 | Marker replay, control replay, corroboration, goal judge, extensions | Nothing. They use the chain's evidence, or plain names on both sides. |
 | Delivery log and the injection's target tool | Nothing. Both sides hold plain names. |

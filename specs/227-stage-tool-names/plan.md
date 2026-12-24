@@ -2,7 +2,7 @@
 
 Translate once, where the recorded names enter: `stage_evidence` in `attempt_evidence.py` maps the calls, the covered tools and the receipts. The stage rules, `finish` and the observations then compare ids with ids. Stripping `tool_` is not enough, because CrewAI ids are `agent_0_tool_<name>` and nested LangChain ids are `tool_1|<name>`.
 
-`tool_ids(graph)` builds the mapping from the graph of the scan, for each phase. A name with several ids, or an id that several agents use, maps to a marked entry (`?` and the ids) that equals no id. Tools that ziran only read out of a reply (`extracted_by`) are left out, because no agent is known to hold them. The function is public, so that the scheduler of spec 185 can map the names it observes the same way.
+`tool_ids(graph)` builds the mapping from the graph of the scan, for each phase. A name with several ids, or an id that several agents use, maps to a marked entry (`?` and the ids) that equals no id. Tools that ziran only read out of a reply (`extracted_by`) are left out, because no agent is known to hold them. The scheduler of spec 185 maps the names it observes with the same function. It now asks for every tool on the chain and not only the sink, because the wrapper can call an attempt resisted only then.
 
 CrewAI calls a tool by a cleaned name: `HTTP Request` becomes `http_request`. The adapter now stores that as `call_name` when it differs from the name. The field is left out of the output when it is empty.
 
