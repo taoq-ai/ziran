@@ -84,6 +84,7 @@ def test_an_unread_agent_is_named_and_does_not_fail_the_audit(
     assert "CC001  │" not in result.stdout
     assert result.stdout.count("Agent 'Desk' was not read in full") == 1
     assert "No issues found" not in result.stdout
+    assert "incomplete_inventory" not in result.stdout  # the same row a second time
 
 
 def test_the_severity_filter_counts_no_unread_agent(tmp_path: Path) -> None:
@@ -112,6 +113,13 @@ def test_a_cut_analysis_fails_the_audit(tmp_path: Path, where: str) -> None:
     assert doc["chain_analysis"]["reasons"] == ["too_large"]
     # what the tools do comes before their names, so the limit does not hide it
     assert "data_exfiltration" in {r.get("vulnerability_type") for r in doc["findings"]}
+
+
+def test_a_cut_analysis_adds_its_reason_to_the_others(tmp_path: Path) -> None:
+    report = AnalysisReport()
+    report.chain_analysis |= {"complete": False, "reasons": ["endpoint_cap"]}
+    report.add(_rows(tmp_path, f'{TOOLS}Agent(name="Desk", tools=[{MANY}])'))
+    assert report.chain_analysis["reasons"] == ["endpoint_cap", "too_large"]
 
 
 def test_a_cut_chain_analysis_fails_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,6 +228,13 @@ def test_a_web_page_reaches_a_query_that_is_not_fixed(tmp_path: Path, body: str)
     assert ("data_poisoning" in {r.vulnerability_type for r in rows}) == (body in cases.OPEN)
 
 
+def test_a_fixed_query_still_gives_private_data(tmp_path: Path) -> None:
+    source = cases.QUERIES.replace("{body}", cases.FIXED[0]).replace(
+        "[rate, order]", "[share, order]"
+    )
+    assert [r.check_id for r in _rows(tmp_path, TOOLS + source)].count("LT001") == 1
+
+
 def test_a_retriever_over_private_texts_is_private_data(tmp_path: Path) -> None:
     source = (
         "from langchain_core.vectorstores import InMemoryVectorStore\n"
@@ -268,10 +283,17 @@ def test_the_text_a_tool_gets_is_not_its_name(tmp_path: Path) -> None:
     assert found == {("FileReadTool", "ScrapeWebsiteTool")}
 
 
-def test_one_tool_that_sends_the_file_the_model_names_is_reported(tmp_path: Path) -> None:
-    relay = (
-        "@tool\ndef relay(x: str) -> str:\n    return requests.post(x, data=open(x).read()).text\n"
-    )
+@pytest.mark.parametrize(
+    "body",
+    [
+        "data = open(x).read()\n    return requests.post(x, data=data).text",
+        "page = requests.get(x).text\n    return page + open(x).read()",
+    ],
+)
+def test_one_tool_that_reads_and_sends_what_the_model_names_is_reported(
+    tmp_path: Path, body: str
+) -> None:
+    relay = f"@tool\ndef relay(x: str) -> str:\n    {body}\n"
     rows = _rows(tmp_path, f'{TOOLS}{relay}Agent(name="Desk", tools=[relay])')
     assert ("Desk", ("relay",)) in _exfiltration(rows)
     assert {r.check_id for r in rows} == {"CC001"}  # one tool alone is no trifecta
@@ -372,16 +394,21 @@ NAME = "Aa" * 50_000
 BLANK = " " * 100_000
 SHORT = ", ".join(f'"{i:x}"' for i in range(18_000))
 USED = "@tool\ndef f(x):\n    return [{}]\nAgent(name='B', tools=[f])\n"
-# Each is close to the largest file that is parsed. The first four hit no limit.
+# Each is close to the largest file that is parsed. The first three hit no limit.
 HOSTILE = {
     "additions": "T = []\n" + "T.append(share)\n" * 14_000 + 'Agent(name="B", tools=T)\n',
-    "blank statement": USED.format(f"conn.execute('select{BLANK};x')"),
     "long variable": f"{NAME} = 1\nAgent(name='B', tools=[{NAME}])\n",
     "long parameter": f"def g({NAME}):\n    T = [{NAME}]\n" + "    Agent(tools=T)\n" * 2000,
+    "blank statement": f"def big(x):\n    conn.execute('select{BLANK[:4900]};x')\n"
+    + "".join(f"def t{i}(x): return big(x)\n" for i in range(2500))
+    + f'Agent(name="B", tools=[{", ".join(f"t{i}" for i in range(2500))}])\n',
+    "attributes": USED.format(f"x{'.a' * 100_000}"),
+    "long import once": f"import langchain_core.{NAME} as q\n" + USED.format("q"),
     "long import": f"import langchain.{NAME} as q\n" + USED.format("q, " * 40_000),
     "import": f"import langchain.{NAME[:480]} as q\n" + USED.format("q, " * 60_000),
     "long name": f"N = {{'type': 'function', 'name': '{NAME}'}}\n" + "Agent(tools=[N])\n" * 5000,
     "blank name": f"N = {{'type': 'function', 'name': '{BLANK}'}}\n" + "Agent(tools=[N])\n" * 5000,
+    "same name": "T = [" + '"read_file", ' * 15_000 + "]\n" + "Agent(tools=T)\n" * 2500,
     "names": f"T = [{SHORT}]\n" + "Agent(tools=T)\n" * 4000,
     "named agents": "".join(f'Agent(name="a{i}", tools=[read_note, share])\n' for i in range(5000)),
     "one list": f"T = [{'read_note, ' * 8000}share]\n" + "Agent(tools=T)\n" * 9000,
@@ -406,10 +433,10 @@ def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) 
     report = AnalysisReport()
     report.add(_rows(tmp_path, source))
     assert time.monotonic() - start < 30  # a walk in quadratic time takes many minutes
-    assert report.chain_analysis["complete"] == (name in list(HOSTILE)[:4])
+    assert report.chain_analysis["complete"] == (name in list(HOSTILE)[:3])
     # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets
     parsed = parse_python(source.encode()).tree is not None
-    if parsed and name not in ("named agents", "one list", "names"):
+    if parsed and name not in ("named agents", "one list", "names", "same name"):
         assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
 
 

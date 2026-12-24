@@ -157,6 +157,7 @@ READS = [
     'return os.environ[x]',
     'return str(dict(os.environ))',
     'return os.getenv("DB_PASSWORD")',
+    f'return os.getenv("{"REGION" * 40}")',  # too long to look for a word such as key in it
     'return sqlite3.connect("a.db").execute(x).fetchall()',
     'return conn.execute("select * from t where id = ?", (x,)).fetchall()',
     'cur = context.cursor()\n    cur.execute(x)\n    return cur.fetchall()',
@@ -322,6 +323,10 @@ CLEAN = [
     ('class Status(BaseTool):\n    def _run(self, number: int) -> str:\n'
     '        return requests.get(f"https://example.com/{number}").text\n'
     'Agent(name="Desk", tools=[read_note, Status()])'),
+    # an attribute that is only read is data, whatever its name
+    ('from pydantic import BaseModel\nclass Event(BaseModel):\n    query: str\n'
+    '@tool\ndef show(event: Event) -> str:\n    return str(event.query)\n'
+    'Agent(name="Desk", tools=[show, share])'),
     # a method of this file does what its code does, whatever its name
     ('class Faq:\n    def __init__(self):\n        self.rows = {"a": "b"}\n'
     '    def query(self, x: str) -> str:\n        return self.rows.get(x, "")\nfaq = Faq()\n'
@@ -350,9 +355,9 @@ CLEAN = [
     ('def get_tools():\n    def other():\n        return [share]\n    return [read_note]\n'
     'Agent(name="Desk", tools=get_tools())'),
     # a class with fields alone, two steps away, and the parts of the SDKs that do nothing
-    ('import datetime\nfrom pydantic import BaseModel\nfrom langgraph.types import Command\n'
+    ('import datetime\nfrom typing import Optional\nfrom pydantic import BaseModel\nfrom langgraph.types import Command\n'
     'from langchain_core.messages import ToolMessage\nclass Row(BaseModel):\n    a: str\n'
-    'def make(x):\n    return Row(a=x)\n@tool\ndef book(x: str, day: datetime.date) -> Command:\n'
+    'def make(x):\n    return Row(a=x)\n@tool\ndef book(x: str, day: Optional[datetime.date]) -> Command:\n'
     '    text = make(x).a + day.isoformat()\n'
     '    return Command(update={"messages": [ToolMessage(text, tool_call_id="1")]})\n'
     'Agent(name="Desk", tools=[book, share])'),
@@ -416,6 +421,7 @@ OPEN = [
     'return conn.execute(x).fetchall()',
     'conn.execute("select 1; delete from t")',
     'conn.execute("select * into b from t")',
+    f'conn.execute("select {"a, " * 2000}b from t")',  # too long to be checked
     *(
         f'conn.execute("select 1"); {more}'
         for more in (
