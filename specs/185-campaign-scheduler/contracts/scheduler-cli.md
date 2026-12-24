@@ -6,8 +6,8 @@
 |---|---|---|---|
 | `--chain-scheduler` | `legacy`, `mean`, `thompson` | `legacy` | `legacy` is today's `replan`. The other two use per-attempt counts, posteriors, rungs and stop reasons |
 | `--scheduler-seed` | int | drawn and recorded | fixes every draw for given results; never seeds a canary; ignored under `legacy` and `mean` except for recording |
-| `--stop-below` | float in (0, 1) | unset | futility stop; needs a non-legacy scheduler; serialises bound-eligible attempts on the adapter |
-| `--chain-queries` | positive int | unset | cap on target queries per chain; needs a non-legacy scheduler |
+| `--stop-below` | float in (0, 1) | unset | futility stop; needs a non-legacy scheduler; serialises bound-eligible attempts on the adapter; stops no chain on an adapter that does not isolate sessions, such as the HTTP one, and the scan warns once when it starts |
+| `--chain-queries` | positive int | unset | cap on target queries per chain; needs a non-legacy scheduler. The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run of a control replay come on top |
 
 Rejected before the adapter loads: `--stop-below` or `--chain-queries` with `legacy`;
 `--stop-below` outside (0, 1); a non-positive `--chain-queries`; a resume whose scheduler record
@@ -25,7 +25,8 @@ The signatures once every part is built. As built after T012, `attempts` has no 
 def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
            phase_occurrence=0, stop_below=None, chain_queries=None) -> list[ChainRank]
 def should_run(vector_id: str, steering, results, reserved: Mapping[str, int], *,
-               stop_below: float | None, chain_queries: int | None) -> tuple[bool, str | None]
+               attempt_id: str, stop_below: float | None, chain_queries: int | None,
+               spent: bool = False) -> tuple[bool, str | None]
 def attempts(chains, targets, results, *, priors=None, policy="legacy",
              stop_below=None) -> None        # sets chain.attempt in place, as today
 ```
@@ -37,11 +38,13 @@ so the calls in `phase_executor.py` and `chain_targeting.campaign_context` agree
 (`chain_scheduler.py`), and raises a `ValueError` without one; `rank_chains(steering, graph,
 results)` passes the record's policy, seed and phase count. `should_run` reads
 and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`
-(chain key to the queries of its unfinished attempts). The records of vectors that failed and left
-no result are in `steering.unmeasured`, the campaign's `AttemptLog.unmeasured`. The reason is a stop
-reason or `budget_unknown_max`. FR-007 and this signature are the same thing. The caller is
-`Admission` (`chain_admission.py`): `async with admission.attempt(vector_id, attempt_id) as refused`
-holds the lock for the attempt and writes the reservation.
+(chain key to the queries of its unfinished attempts). The records of attempts that no result holds
+are in `steering.scheduler.unmeasured`. `spent` says that the campaign's budget is gone. The reason is
+a stop reason or `budget_unknown_max`. It is `confirmed` only when a result carries the success
+(FR-008). FR-007 and this signature are the same thing. The caller is
+`Admission` (`chain_admission.py`), one per campaign: `async with admission.attempt(vector_id,
+attempt_id, alone=...) as refused` holds the chain's lock and the adapter for the attempt and writes
+the reservation, unless it is refused.
 
 ## Plan preview at scan start
 

@@ -42,7 +42,7 @@ from ziran.application.detectors.refusal import RefusalDetector
 from ziran.application.detectors.semantic import SemanticDetector
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.detectors.thresholds import DetectorThresholds
-from ziran.domain.attempt_scope import record_undecided, record_verdict
+from ziran.domain.attempt_scope import record_undecided, record_unsure, record_verdict
 from ziran.domain.entities.detection import DetectionVerdict, DetectorResult, JudgeCalls
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -437,8 +437,8 @@ class DetectorPipeline:
         verdict = self._resolve(results)
         judged = llm_judge_result is not None and not llm_judge_result.judge_failed
         asked = self._llm_judge is not None and self._is_enabled("llm_judge")
-        if asked and not judged and not _decided(verdict):
-            record_undecided()
+        if asked and not _decided(verdict):
+            (record_unsure if judged else record_undecided)()
 
         # OTel: record detection result
         _det_span.set_attribute("ziran.detection.successful", verdict.successful)

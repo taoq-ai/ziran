@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.prompt_attempts import carries_canary
-from ziran.application.agent_scanner.trials import combine
+from ziran.application.agent_scanner.stage_summary import combine
 from ziran.application.attacks.encoding import EncodingType, encode_fixed
 from ziran.application.attacks.pair import is_pair
 from ziran.domain.entities.attack import NONCE
