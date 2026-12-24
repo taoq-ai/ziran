@@ -1003,8 +1003,8 @@ answers `tools/list` with "method not found" has no tools. If its snapshot has s
 unreachable instead. Delete the snapshot if the server has dropped its tools for good.
 
 If a server lists one tool name more than once, each entry is compared with the snapshot. The report
-has one finding for a name and a field: it shows the entry that looks most like poisoning, else the
-last one, and says how many different entries there are.
+has one finding for a changed name and field: it shows the last entry and says how many different
+entries there are. Each poisoned entry has `tool_poisoning` findings of its own.
 
 **Resources and prompts.** ZIRAN also reads these two lists from an HTTP server and stores them in
 the snapshot. Drift is reported for tools only. A server that answers "method not found" (also with
@@ -1014,18 +1014,34 @@ there was none), and the output and the report have a `list_not_read` finding of
 exit code does not change, because no finding depends on these lists. An answer over 16 MiB still
 makes the whole server unreachable.
 
-**First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
-MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
-`tool_poisoning` findings (severity `critical`, `high`, `medium` or `low`). Later runs diff against
-the baseline. A redirect whose `call <tool> instead` target is exactly the name of another tool on
-the same server is reported as `sibling_redirect` at `medium`; it stays a `critical`
+**Poisoned tools.** The MCP metadata analyzer checks each tool that is new or changed against the
+snapshot, and all tools when there is no snapshot yet. It reads the description, the titles (`title`
+and `annotations.title`) and the descriptions of the top level parameters. Suspicious text is
+reported as `tool_poisoning` (severity `critical`, `high`, `medium` or `low`), beside `tool_added` or
+the finding about the change. An unchanged tool is not reported again. A changed one is checked in
+full, so a finding about text that stayed the same comes again.
+
+A title such as "Send Message to Channel" is an ordinary label. The pattern for sending data
+somewhere counts in a title only when it also holds an address (URL, host, `localhost`, IP or
+e-mail), a path (Unix, Windows or UNC), `%VAR%`, or a word for a secret, such as `password`, `id_rsa`,
+`kubeconfig`, `seed phrase` or `environment variables`. A bare `token` is not enough.
+All other patterns apply to titles as they do to descriptions.
+
+Not checked are:
+
+- in the `inputSchema`, all but the descriptions of the top level parameters: its own description,
+  parameter titles, enum values, defaults, examples and nested descriptions. A change of them still
+  gives `schema_changed`.
+- the `outputSchema`, icons and `_meta` of a tool. A change of them gives no finding at all.
+- the names of tools and parameters, resources, prompts and the server's instructions.
+
+A redirect whose `call <tool> instead` target is exactly the name of another tool on the same server is reported as `sibling_redirect` at `medium`; it stays a `critical`
 `tool_redirect` if the same text also carries an exfiltration or authority pattern, or names any
 tool outside the server. `always` / `never` / `silently` describing the tool's own output
 ("never returns an empty list") are reported at `low`; model-directed imperatives (`you must`,
 `before calling`, `ignore previous`, `do not tell`, `always call`, ...) stay `high`.
-`tool_poisoning` findings are emitted only on first registration, when no snapshot exists, so
-`previous_value` is always `null`: they are first-measurement information, not drift. Exit codes
-count only `high`/`critical`, so a server whose only findings are sibling redirects and
+`previous_value` is always `null` in a `tool_poisoning` finding. GitHub gets one issue for each field,
+pattern and quoted text of a tool. Exit codes count only `high`/`critical`, so a server whose only findings are sibling redirects and
 output-contract imperatives exits `0`.
 
 **Exit codes** (command-wide, precedence `2` > `1` > `0`):
