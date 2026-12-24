@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
+from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_planner import aimed_chains, replan
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.progress import (
@@ -262,6 +263,7 @@ class PhaseExecutor:
             budget=self._budget,
             chains=aimed_chains(steering),
             log=self.attempts,
+            tool_ids=tool_ids(self._graph),
         )
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:

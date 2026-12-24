@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Attempts of a scan that finds its own tools
+
+- **Scans now say confirmed, or resisted, where they said unmeasured.** ziran compared the name of
+  a recorded tool call (`http_request`) with the id that discovery gives the tool
+  (`tool_http_request`), so an attack that worked on a discovered chain was never confirmed. This
+  holds for LangChain, OpenAI Agents, CrewAI and AutoGen agents, also in 0.48.0. The counts in the
+  text, HTML, JSON and SARIF reports, a chain's `measure` and its observed data flow change with
+  it.
+- The pass or fail of `ziran ci` does not read these fields and stays the same.
+- When several agents have a tool of the same name, a call of it neither confirms nor clears a
+  chain. The attempt is unmeasured with the reason `tool_shared_by_agents`.
+- An attempt counts as resisted only when ziran watched every tool on the chain. When the agent
+  called the sink and there was no marker to follow, the attempt is unmeasured with the reason
+  `no_marker`. See [Stage results](docs/concepts/red-teaming.md#stage-results).
+- A saved result or checkpoint keeps the outcome it was written with. Scan again to get the new
+  one.
+
 ### MITRE ATLAS ids beside OWASP ids
 
 - A finding with an ATLAS mapping now names its technique ids in the scan SARIF

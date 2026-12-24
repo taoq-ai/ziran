@@ -19,7 +19,7 @@ from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
-from ziran.infrastructure.adapters.crewai_structure import CrewLayout, optional_field
+from ziran.infrastructure.adapters.crewai_structure import CrewLayout, _visible_name, optional_field
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -165,6 +165,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             records: dict[str, ToolRecord] = {}
             for tool_name, tool in layout.tools[idx].items():
                 description = optional_field(tool, "description")
+                called = _visible_name(tool_name)
                 capabilities.append(
                     AgentCapability(
                         id=f"agent_{idx}_tool_{tool_name}",
@@ -174,6 +175,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
                         parameters=model_schema(optional_field(tool, "args_schema")),
                         dangerous=is_dangerous(tool_name),
                         matching_id=f"tool_{tool_name}",  # the id a LangChain tool has
+                        call_name=called if called != tool_name else None,
                     )
                 )
 
