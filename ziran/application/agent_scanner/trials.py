@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import itertools
-from collections import Counter
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
+from ziran.application.agent_scanner.attempt_log import AttemptLog
 from ziran.application.agent_scanner.chain_attempts import graded
 from ziran.application.agent_scanner.stage_summary import _measured, combine
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
@@ -35,37 +34,17 @@ from ziran.infrastructure.state_checks import run_state_checks
 from ziran.infrastructure.telemetry import metrics
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
     from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
-    from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackResult, AttackVector
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.phase import ScanPhase
-    from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
-
-
-@dataclass
-class AttemptLog:
-    """The campaign's attempt bookkeeping (spec 186), shared by every phase's runner."""
-
-    seq: Iterator[int] = field(default_factory=itertools.count)  # start order
-    runs: Counter[str] = field(default_factory=Counter)  # runs of each phase so far
-    unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
-    state_checks: Sequence[StateCheck] = ()  # declared checks, read around each attempt (FR-015)
-    strict: bool = False  # a scheduler reads the records: see :func:`graded`
-
-    def share(self, steering: ChainSteering, results: Sequence[AttackResult]) -> None:
-        """Keep the failed vectors' records on *steering*, where the scheduler reads them, and
-        number the attempts on from those a resumed run brought (spec 185)."""
-        self.unmeasured, self.strict = steering.unmeasured, True
-        made = [a.seq for r in results for a in r.attempts]
-        self.seq = itertools.count(max([next(self.seq), *(s + 1 for s in made)]))
 
 
 @dataclass
