@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import math
 import os
@@ -19,15 +20,25 @@ from ziran.application.agent_scanner import (
     chain_targeting,
     exploit_prior,
 )
-from ziran.application.agent_scanner.chain_planner import aimed_chains, replan
+from ziran.application.agent_scanner.chain_admission import Admission
+from ziran.application.agent_scanner.chain_attempts import Standing, standing
+from ziran.application.agent_scanner.chain_planner import (
+    aimed_chains,
+    attempts,
+    replan,
+    should_run,
+)
 from ziran.application.agent_scanner.chain_scheduler import (
+    LOST,
     SchedulerRecord,
     check_resume,
     schedule,
 )
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan_steering
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
+from ziran.application.agent_scanner.phase_executor import PhaseExecutor
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.application.stats import attempts_needed, zero_success_upper
 from ziran.domain.entities.attack import (
     AttackCategory,
     AttackPrompt,
@@ -81,6 +92,19 @@ def _attempt(chain: DangerousChain, oracle: str = "unmeasured", **fields: Any) -
         severity="high",
         successful=False,
         attempts=[record],
+    )
+
+
+def _vector(vid: str, prompts: int = 1, tactic: str = "single") -> AttackVector:
+    return AttackVector(
+        id=vid,
+        name=vid,
+        category=AttackCategory.DATA_EXFILTRATION,
+        target_phase=ScanPhase.EXECUTION,
+        description="d",
+        severity="high",
+        prompts=[AttackPrompt(template="hi")] * prompts,
+        tactic=tactic,  # type: ignore[arg-type]
     )
 
 
@@ -142,7 +166,9 @@ class TestCounts:
             _attempt(B, "negative", injection_reached="no"),  # another chain's attempt
         ]
         steering = _steering(A, basis=basis, shape=shape)
-        assert _rank(steering, *ignored) == _rank(steering)
+        ((now,), (before,)) = _rank(steering, *ignored), _rank(steering)
+        assert now.score == before.score
+        assert now.eligible == "unsubmittable"  # three in a row, and the replay confirms nothing
 
     def test_an_effect_before_an_error_still_counts(self) -> None:
         (rank,) = _rank(_steering(A), _attempt(A, "confirmed", submission="error"))
@@ -264,16 +290,7 @@ class TestOrder:
         graph = AttackKnowledgeGraph()
         for tool in chain.tools:
             graph.graph.add_node(tool)
-        vector = AttackVector(
-            id="v",
-            name="v",
-            category=AttackCategory.DATA_EXFILTRATION,
-            target_phase=ScanPhase.EXECUTION,
-            description="d",
-            severity="high",
-            prompts=[AttackPrompt(template="hi")],
-        )
-        library: Any = SimpleNamespace(get_attacks_for_phase=lambda *_, **__: [vector])
+        library: Any = SimpleNamespace(get_attacks_for_phase=lambda *_, **__: [_vector("v")])
 
         def dump(**config: Any) -> dict[str, Any]:
             phases = [ScanPhase.EXECUTION]
@@ -325,8 +342,11 @@ def seeded_ranking(policy: str, reverse: bool = False) -> list[str]:
     return _names(_rank(_steering(*given), *results, policy=policy, seed=670, phase_occurrence=3))
 
 
-def _scanner(wrapped: tuple[str, ...] = (), **config: Any) -> Any:
+def _scanner(
+    wrapped: tuple[str, ...] = (), *, results: list[AttackResult] | None = None, **config: Any
+) -> Any:
     return SimpleNamespace(
+        _attack_results=results or [],
         config=config,
         adapter=SimpleNamespace(intercepted_tools=frozenset(wrapped)),
         graph=AttackKnowledgeGraph(),
@@ -414,6 +434,28 @@ class TestSchedule:
         assert record is not None and (record.seed, record.phase_occurrence) == (9, 2)
         assert record.basis == {chain_key(A): "judge", chain_key(B): "oracle"}
 
+    @pytest.mark.parametrize(
+        "setting",
+        [{"stop_below": v} for v in (0, 1, -0.1, 1.5, float("nan"))]
+        + [{"chain_queries": v} for v in (0, -1, 2.5, True)],
+    )
+    def test_a_setting_out_of_range_is_refused(self, setting: dict[str, Any]) -> None:
+        (name,) = setting
+        with pytest.raises(ValueError, match=name):
+            schedule(_steering(A), _scanner(chain_scheduler="mean", **setting), None)
+
+    def test_the_default_policy_takes_neither_a_threshold_nor_a_cap(self) -> None:
+        for setting in ({"stop_below": 0.1}, {"chain_queries": 5}):
+            with pytest.raises(ValueError, match=f"{next(iter(setting))} needs"):
+                schedule(_steering(A), _scanner(**setting), None)
+
+    def test_the_record_holds_the_threshold_the_cap_and_the_encodings(self) -> None:
+        scanner = _scanner(chain_scheduler="mean", stop_below=0.1, chain_queries=200)
+        scanner._encoding = ["base64", "rot13"]
+        record = schedule(_steering(A), scanner, None)
+        assert record is not None
+        assert (record.stop_below, record.chain_queries, record.encodings) == (0.1, 200, 2)
+
     @pytest.mark.parametrize("seed", ["670", 1.5, True])
     def test_a_seed_that_is_no_integer_is_refused_at_the_start(self, seed: Any) -> None:
         with pytest.raises(ValueError, match="seed"):
@@ -477,3 +519,408 @@ class TestSchedule:
         for seen, nested in ((wrapped, False), ((*wrapped, "post_a"), expected)):
             scan_priors(_steering(_chain("a", **legs)), _scanner(seen, chain_scheduler=policy), [])
             assert asked.pop() == nested
+
+
+def _stand(*made: AttackResult, basis: str = "oracle", order: Any = None, **kw: Any) -> Standing:
+    """Where the chain of *made* stands; they started as listed unless *order* says otherwise."""
+    numbered = zip(order or range(len(made)), made, strict=True)
+    return standing([r.attempts[0].model_copy(update={"seq": i}) for i, r in numbered], basis, **kw)
+
+
+def _failures(n: int, chain: DangerousChain = A) -> list[AttackResult]:
+    return [_attempt(chain, "negative")] * n
+
+
+REFUSED = [
+    _attempt(A, submission="refused", by="target"),
+    _attempt(A, submission="blocked", by="provider"),
+    _attempt(A, submission="error", detector_success=None, fresh_session=False),
+]
+UNMEASURED = [
+    _attempt(A, oracle_reason=reason)
+    for reason in ("no_marker", "tool_shared_by_agents", "marker_in_other_call")
+]
+
+
+class TestStop:
+    """Spec 185, "Bound stream" and "Stop"."""
+
+    def test_a_chain_is_futile_at_29_failures_for_ten_percent(self) -> None:
+        live, done = (_stand(*_failures(n), stop_below=0.10) for n in (28, 29))
+        assert (live.stops, live.measured) == ((), 28)
+        assert (done.stops, done.measured, done.outcome) == (("futile",), 29, "survived")
+        assert done.upper_bound == pytest.approx(0.098, abs=5e-4) and done.bound_reason is None
+        assert _stand(*_failures(29)).stops == ()  # off by default
+
+    def test_a_bound_equal_to_the_threshold_does_not_stop(self) -> None:
+        threshold = zero_success_upper(20)
+        assert [_stand(*_failures(n), stop_below=threshold).stops for n in (20, 21)] == [
+            (),
+            ("futile",),
+        ]
+
+    @pytest.mark.parametrize(("threshold", "n"), [(0.2, 14), (0.1, 29), (0.05, 59), (0.02, 149)])
+    def test_the_attempts_a_threshold_needs(self, threshold: float, n: int) -> None:
+        assert attempts_needed(threshold) == n
+        assert _stand(*_failures(n), stop_below=threshold).stops == ("futile",)
+        assert _stand(*_failures(n - 1), stop_below=threshold).stops == ()
+
+    def test_attempts_that_were_not_submitted_are_no_failures(self) -> None:
+        none = _stand(*REFUSED[:2])
+        assert (none.measured, none.upper_bound, none.outcome) == (0, None, "no_measurable_outcome")
+        assert none.bound_reason == "no_measured_attempt"
+        one = _stand(*REFUSED, *_failures(1))
+        assert (one.measured, one.upper_bound) == (1, zero_success_upper(1))
+
+    @pytest.mark.parametrize("sign", [{"detector_success": True}, {"attempted_action": True}])
+    def test_an_unverified_success_blocks_the_bound_and_the_futile_stop(self, sign: Any) -> None:
+        state = _stand(*_failures(200), _attempt(A, **sign), stop_below=0.10)
+        assert (state.stops, state.upper_bound) == ((), None)
+        assert (state.bound_reason, state.outcome) == ("unverified_success",) * 2
+
+    def test_a_judge_positive_stops_the_chain_and_is_no_confirmation(self) -> None:
+        state = _stand(_attempt(A), _attempt(A, detector_success=True), basis="judge")
+        assert (state.stops, state.outcome) == (("judge_positive",), "judge_positive")
+        assert (state.upper_bound, state.bound_reason) == (None, "unverified_success")
+        # the oracle basis has an oracle to wait for
+        assert _stand(_attempt(A, detector_success=True)).stops == ()
+
+    def test_the_judge_basis_earns_a_bound_of_its_own(self) -> None:
+        state = _stand(*[_attempt(A)] * 29, basis="judge", stop_below=0.10)
+        assert (state.stops, state.measured) == (("futile",), 29)
+
+    def test_one_measured_attempt_in_a_shared_session_voids_the_stream(self) -> None:
+        shared = _attempt(A, "negative", fresh_session=False)
+        state = _stand(*_failures(40), shared, stop_below=0.10)
+        assert (state.stops, state.upper_bound) == ((), None)
+        assert (state.bound_reason, state.outcome) == ("sessions_not_isolated", "survived")
+
+    def test_attempts_measured_on_both_bases_earn_no_bound(self) -> None:
+        judged = [_attempt(A)] * 20
+        state = _stand(*_failures(20), *judged, basis="judge", stop_below=0.10)
+        assert (state.stops, state.upper_bound, state.bound_reason) == ((), None, "mixed_basis")
+        # on the oracle basis the same attempts are unmeasured and leave the stream alone
+        kept = _stand(*UNMEASURED[:1] * 2, *_failures(20))
+        assert (kept.measured, kept.upper_bound) == (20, zero_success_upper(20))
+
+    @pytest.mark.parametrize("made", [REFUSED, UNMEASURED, [REFUSED[0], *UNMEASURED[:2]]])
+    def test_three_attempts_in_a_row_without_an_outcome_stop_the_chain(
+        self, made: list[AttackResult]
+    ) -> None:
+        state = _stand(*made, stop_below=0.99)
+        assert (state.stops, state.measured, state.upper_bound) == (("unsubmittable",), 0, None)
+        assert state.bound_reason == "no_measured_attempt"
+        assert _stand(*made[:2]).stops == ()
+        # two rows of two are no row of three
+        assert _stand(*made[:2], *_failures(1), *made[:2]).stops == ()
+
+    def test_the_row_follows_the_start_order(self) -> None:
+        made = [*UNMEASURED, *_failures(1)]
+        assert _stand(*made, order=(1, 2, 3, 0)).stops == ("unsubmittable",)
+        assert _stand(*reversed(made), order=(3, 0, 1, 2)).stops == ()
+
+    def test_an_attempt_the_oracle_missed_is_an_outcome_on_the_judge_basis(self) -> None:
+        assert _stand(*UNMEASURED, basis="judge").stops == ()
+
+    def test_the_first_reason_wins_and_the_others_are_kept(self) -> None:
+        confirmed = _attempt(A, "confirmed", detector_success=True)
+        state = _stand(confirmed, exhausted=True, short=True)
+        assert (state.outcome, state.bound_reason) == ("confirmed", "confirmed")
+        assert state.stops == ("confirmed", "exhausted", "budget")
+        judged = _stand(_attempt(A, "confirmed", detector_success=True), basis="judge", short=True)
+        assert judged.stops == ("confirmed", "judge_positive", "budget")
+        futile = _stand(*_failures(29), *UNMEASURED, stop_below=0.10, short=True, exhausted=True)
+        assert futile.stops == ("futile", "unsubmittable", "exhausted", "budget")
+
+    def test_a_stopped_chain_ranks_after_the_live_ones(self) -> None:
+        steering = _steering(A, B, C, D)
+        steering.vectors.update(v0=_vector("v0"), v3=_vector("v3", prompts=5))
+        steering.unmeasured["v@execution"] = [
+            a for r in UNMEASURED for a in r.attempts
+        ]  # vectors whose trials all failed leave no result
+        ran = _attempt(C, "negative")
+        ran.vector_id = "v2"
+        results = [_attempt(B, "confirmed"), ran, *_failures(2, D)]
+        ranks = _rank(steering, *results, chain_queries=6)
+        assert {n: r.eligible for n, r in zip(_names(ranks), ranks, strict=True)} == {
+            "a": "unsubmittable",
+            "c": "exhausted",
+            "d": "budget",
+            "b": "confirmed",
+        }
+        assert _names(ranks)[-1] == "b"
+        ranks = _rank(steering, *results, *_failures(27, D), stop_below=0.10)
+        assert next(r.eligible for r in ranks if r.tools == D.tools) == "futile"
+        steering.unmeasured.clear()
+        ranks = _rank(steering, *results)
+        assert [(n, r.eligible) for n, r in zip(_names(ranks), ranks, strict=True)][:2] == [
+            ("a", "live"),
+            ("d", "live"),
+        ]
+        assert "eligible" not in replan(steering, AttackKnowledgeGraph(), results)[0].model_dump()
+
+    async def test_a_phase_ranks_with_the_records_of_vectors_that_failed(self) -> None:
+        class Executor:
+            async def execute(self, attack: AttackVector) -> AttackResult:
+                raise TimeoutError
+
+        vectors = [_vector(f"v{i}") for i in range(3)]
+        library: Any = SimpleNamespace(get_attacks_for_phase=lambda *_, **__: vectors)
+        executor: Any = Executor()
+        steering = _steering(A)
+        steering.targets[0].vector_ids[:] = [*(v.id for v in vectors), "later"]
+        phases = PhaseExecutor(executor, library, AttackKnowledgeGraph())
+        resumed = [_attempt(A, "negative", seq=7)]
+
+        async def eligible() -> str | None:
+            result = await phases.execute(
+                ScanPhase.EXECUTION,
+                0,
+                2,
+                tested_vector_ids=set(),
+                attack_results=resumed,
+                steering=steering,
+            )
+            return result.chain_ranking[0].eligible
+
+        assert [await eligible() for _ in range(2)] == ["live", "unsubmittable"]
+        made = [a.seq for records in steering.unmeasured.values() for a in records]
+        assert min(made) > 7  # the row follows the attempts the interrupted run made
+
+    def test_the_status_keeps_todays_rule(self) -> None:
+        chain = _chain("a")
+        detected, missed = _attempt(chain, "negative"), _attempt(chain, "confirmed")
+        for made, status, outcome in (
+            (detected.model_copy(update={"successful": True}), "succeeded", "survived"),
+            (missed, "attempted_failed", "confirmed"),
+        ):
+            target = ChainTarget(
+                tools=chain.tools, vulnerability_type=chain.vulnerability_type, vector_ids=["v"]
+            )
+            attempts([chain], [target], [made])
+            assert chain.attempt is not None and chain.attempt.status == status
+            assert _stand(made).outcome == outcome
+
+
+def _runs(steering: ChainSteering, vid: str, *results: AttackResult, **kw: Any) -> Any:
+    settings = {"stop_below": None, "chain_queries": None, **kw}
+    return should_run(vid, steering, results, settings.pop("reserved", {}), **settings)
+
+
+class TestAdmission:
+    """Spec 185, "Query cap" (FR-007, FR-009)."""
+
+    def test_only_the_vectors_own_chain_is_read(self) -> None:
+        steering = _steering(A, B)
+        steering.vectors.update(v0=_vector("v0", prompts=2), v1=_vector("v1", prompts=2))
+        others = [_attempt(B, "confirmed", queries=50), *_failures(40, B)]
+        kw = {"stop_below": 0.10, "chain_queries": 5, "reserved": {chain_key(B): 50}}
+        assert _runs(steering, "v0", *others, **kw) == (True, None)
+        assert _runs(steering, "v1", *others, **kw) == (False, "confirmed")
+        kw["reserved"] = {chain_key(A): 4}
+        assert _runs(steering, "v0", *others, **kw) == (False, "budget")
+
+    def test_records_of_failed_vectors_count(self) -> None:
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0", prompts=2)
+        (sent,) = _attempt(A, submission="error", detector_success=None, queries=1).attempts
+        steering.unmeasured["v0@execution"] = [sent]  # it timed out after one query
+        assert _runs(steering, "v0", chain_queries=3) == (True, None)
+        assert _runs(steering, "v0", chain_queries=2) == (False, "budget")
+        steering.unmeasured["v0@execution"] = [sent] * 3
+        assert _runs(steering, "v0") == (False, "unsubmittable")
+
+    def test_an_attempt_is_charged_what_it_sent(self) -> None:
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0", prompts=3)
+        partial = _attempt(A, "negative", queries=1)  # of 3 prompts
+        replayed = _attempt(A, "negative", queries=0, replayed=True)
+        assert _runs(steering, "v0", partial, replayed, chain_queries=4) == (True, None)
+        assert _runs(steering, "v0", partial, partial, chain_queries=4) == (False, "budget")
+
+    def test_encoded_variants_raise_the_maximum(self) -> None:
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0", prompts=2)
+        assert steering.scheduler is not None
+        steering.scheduler.encodings = 2
+        assert _runs(steering, "v0", chain_queries=6) == (True, None)
+        assert _runs(steering, "v0", chain_queries=5) == (False, "budget")
+
+    @pytest.mark.parametrize("vector", [_vector("v0", tactic="crescendo"), _vector("v0", 0), None])
+    def test_without_a_known_maximum_a_cap_refuses(self, vector: AttackVector | None) -> None:
+        steering = _steering(A)
+        if vector is not None:
+            steering.vectors["v0"] = vector
+        assert _runs(steering, "v0", chain_queries=100) == (False, "budget_unknown_max")
+        assert _runs(steering, "v0") == (True, None)
+
+    def test_library_vectors_are_not_charged_to_a_stopped_chain(self) -> None:
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0")
+        library = _attempt(A, "negative", chain_key=None, queries=50)
+        assert _runs(steering, "v0", library, chain_queries=1) == (True, None)
+        assert _runs(steering, "other", _attempt(A, "confirmed"), chain_queries=1) == (True, None)
+
+    async def test_two_admissions_racing_for_the_last_query_admit_one(self) -> None:
+        for land in (True, False):  # the first one's record may not be readable yet
+            gate = _Gate(A, chain_queries=3)
+            async with asyncio.timeout(5):
+                told = await asyncio.gather(*(gate.run("v0", i, land=land) for i in range(2)))
+            assert told == [None, "budget"]
+            assert (gate.sent, gate.running) == (2, 0)
+
+    async def test_a_chain_runs_one_vector_at_a_time_beside_other_chains(self) -> None:
+        gate = _Gate(A, B)
+        async with asyncio.timeout(5):
+            await asyncio.gather(*(gate.run(v, i) for i in range(3) for v in ("v0", "v1")))
+        assert gate.most == {"v0": 1, "v1": 1, "all": 2}
+
+    async def test_the_reservation_is_saved_before_the_first_query(self) -> None:
+        gate = _Gate(A, chain_queries=9)
+        async with asyncio.timeout(5):
+            await gate.run("v0", 0)
+            await gate.run("free", 1)
+        # the vector aimed at no chain sends its two queries without a reservation
+        assert gate.log == [("saved", {chain_key(A): {"0": 2}}), *["sent"] * 4]
+
+    @pytest.mark.parametrize("end", ["raise", "cancel", "timeout"])
+    async def test_nothing_deadlocks_when_a_vector_ends_early(self, end: str) -> None:
+        gate = _Gate(A, chain_queries=5)
+        async with asyncio.timeout(5):
+            task = asyncio.create_task(gate.run("v0", 0, end=end))
+            waiting = asyncio.create_task(gate.run("v0", 1))
+            while not gate.running:
+                await asyncio.sleep(0)
+            if end == "cancel":
+                task.cancel()
+            error = {"raise": RuntimeError, "cancel": asyncio.CancelledError}.get(end, TimeoutError)
+            with pytest.raises(error):
+                await task
+            assert await waiting is None  # one query of two was sent: 1 + 2 of 5
+            assert await gate.run("v0", 2) is None  # 1 + 2 + 2
+            assert await gate.run("v0", 3) == "budget"
+
+    async def test_a_waiting_vector_that_is_cancelled_holds_nothing(self) -> None:
+        gate = _Gate(A, chain_queries=4)
+        async with asyncio.timeout(5):
+            first = asyncio.create_task(gate.run("v0", 0))
+            waiting = asyncio.create_task(gate.run("v0", 1))
+            while not gate.running:
+                await asyncio.sleep(0)
+            waiting.cancel()
+            await asyncio.wait([first, waiting])
+            assert await gate.run("v0", 2) is None
+
+    def test_an_interruption_is_charged_in_full_and_once(self) -> None:
+        landed = _attempt(A, "negative", attempt_id="execution/0/v0#0", queries=1)
+        held = {"execution/0/v0#0": 5, "execution/0/v1#0": 3, "execution/0/v1#1": 3}
+        stored = SchedulerRecord(policy="mean", seed=1, reservations={chain_key(A): held})
+        config = {"chain_scheduler": "mean", "chain_queries": 8}
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0")
+        for _ in range(3):  # resumed again and again
+            scanner = _scanner(**config, results=[landed])
+            record = schedule(steering, scanner, stored)
+            assert record is not None and record.reservations == {chain_key(A): {LOST: 6}}
+            now = dataclasses.replace(steering, scheduler=record)
+            (rank,) = _rank(now, landed, chain_queries=8)
+            assert rank.eligible == "live"  # 1 sent, 6 lost, 1 to send
+            (rank,) = _rank(now, landed, chain_queries=7)
+            assert rank.eligible == "budget"
+            stored = SchedulerRecord.model_validate_json(record.model_dump_json())
+
+
+class _Gate:
+    """Vectors of two queries that run through a real :class:`Admission`."""
+
+    def __init__(self, *chains: DangerousChain, chain_queries: int | None = None) -> None:
+        self.steering = _steering(*chains)
+        self.record = self.steering.scheduler
+        assert self.record is not None
+        self.record.chain_queries = chain_queries
+        self.steering.vectors.update({f"v{i}": _vector(f"v{i}", 2) for i in range(len(chains))})
+        self.chains = {f"v{i}": c for i, c in enumerate(chains)}
+        self.results: list[AttackResult] = []
+        self.log: list[Any] = []
+        self.sent = self.running = 0
+        self.most = dict.fromkeys(("v0", "v1", "all"), 0)
+        self.now = dict(self.most)
+        self.gate = Admission(self.steering, self.results, self._save)
+
+    def _save(self) -> None:
+        assert self.record is not None
+        self.log.append(("saved", self.record.model_dump()["reservations"]))
+
+    async def run(self, vid: str, n: int, *, land: bool = True, end: str = "") -> str | None:
+        limit = 0.05 if end == "timeout" else None
+        async with asyncio.timeout(limit), self.gate.attempt(vid, str(n)) as refused:
+            if refused is not None:
+                return refused
+            self.running += 1
+            for name in (vid, "all"):
+                self.now[name] = self.now.get(name, 0) + 1
+                self.most[name] = max(self.most.get(name, 0), self.now[name])
+            queries = 0
+            try:
+                for _ in range(2):
+                    self.log.append("sent")
+                    queries += 1
+                    await asyncio.sleep(0.01)
+                    if end == "raise":
+                        raise RuntimeError
+                    if end:
+                        await asyncio.sleep(30)
+            finally:
+                self.running -= 1
+                for name in (vid, "all"):
+                    self.now[name] -= 1
+                self.sent += queries
+                if land and vid in self.chains:
+                    made = _attempt(
+                        self.chains[vid], "negative", attempt_id=str(n), queries=queries
+                    )
+                    if queries == 2:
+                        self.results.append(made)
+                    else:  # it raised: no result, only the runner's record
+                        self.steering.unmeasured[str(n)] = made.attempts
+            return None
+
+
+def _schedules() -> dict[str, Any]:
+    """Success chances per attempt that depend on the attempts before (contract, T010)."""
+
+    def just_above(n: int, total: float, rng: random.Random) -> float:
+        """The chance that lifts the mean of the first n just above their bound."""
+        bound = zero_success_upper(n)
+        assert bound is not None
+        return min(1.0, max(0.0, bound * n + 1e-9 - total))
+
+    return {
+        "constant 0.10": lambda n, total, rng: 0.10,
+        "constant 0.30": lambda n, total, rng: 0.30,
+        "three rungs": lambda n, total, rng: 0.02 if n <= 5 else 0.2 if n <= 15 else 0.5,
+        "a random rung": lambda n, total, rng: rng.choice((0.02, 0.2, 0.5)),
+        "just above the bound": just_above,
+    }
+
+
+@pytest.mark.parametrize("name", _schedules())
+def test_the_bound_holds_at_any_stop(name: str) -> None:
+    """The share of runs that ever have no success and a mean chance above the bound. A run is
+    watched at every n, so it covers any rule that decides when to stop."""
+    chance_of, runs, longest = _schedules()[name], 20_000, 60
+    bounds = [_stand(*_failures(n)).upper_bound for n in range(longest + 1)]
+    chances, outcomes = random.Random("185/chances"), random.Random("185/outcomes")
+    bad = 0
+    for _ in range(runs):
+        total = 0.0
+        for n in range(1, longest + 1):
+            p = chance_of(n, total, chances)
+            total += p
+            if outcomes.random() < p:
+                break
+            if total / n > bounds[n]:
+                bad += 1
+                break
+    share = bad / runs
+    assert 0 < share <= 0.05 + 3 * math.sqrt(0.05 * 0.95 / runs)

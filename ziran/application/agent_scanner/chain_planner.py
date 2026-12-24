@@ -7,7 +7,8 @@ first on a tie, and their vectors are put in that order. The estimate is recompu
 results each time, so a resumed or replayed phase never counts a result twice.
 
 Under the ``mean`` and ``thompson`` policies (spec 185) a chain is ranked by the Beta posterior of
-its own attempt records instead, by its mean or by a seeded draw. The rest stays as it is.
+its own attempt records instead, by its mean or by a seeded draw, and one that is done comes last.
+``should_run`` decides whether an attempt may start. The rest stays as it is.
 """
 
 from __future__ import annotations
@@ -19,10 +20,14 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.chain_attempts import (
-    _attempts_by_chain,
-    _outcomes,
-    _own_attempts,
+    attempts_by_chain,
     chain_finder,
+    countable,
+    max_queries,
+    outstanding,
+    own_attempts,
+    standing,
+    verdict,
 )
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
@@ -34,8 +39,9 @@ from ziran.domain.entities.phase import ChainRank
 from ziran.domain.entities.stage import STAGES
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    from ziran.application.agent_scanner.chain_attempts import Standing
     from ziran.application.agent_scanner.chain_scheduler import Policy, SchedulerRecord
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.knowledge_graph.flows import Demonstration
@@ -58,6 +64,8 @@ def replan(
     policy: Policy = "legacy",
     seed: int | None = None,
     phase_occurrence: int = 0,
+    stop_below: float | None = None,
+    chain_queries: int | None = None,
 ) -> list[ChainRank]:
     """Rank *steering*'s chains, write the estimates to the graph, reorder ``steering.vectors``.
 
@@ -65,9 +73,9 @@ def replan(
     (spec 183, *priors*) enters its estimate only; edges keep Beta(1 + s, 1 + f).
 
     Under another *policy* than ``legacy`` the order is: chains with no measured attempt, the
-    others by score, chains with a success no oracle confirmed, confirmed chains; ties by
-    betweenness, then by chain key. ``steering.scheduler`` holds each chain's basis and the
-    model shape.
+    others by score, stopped chains, confirmed chains; ties by betweenness, then by chain key.
+    ``steering.scheduler`` holds each chain's basis, the model shape and the open reservations.
+    *stop_below* and *chain_queries* are the threshold and the query cap a chain stops at.
 
     Raises:
         ValueError: *policy* is not ``legacy`` and the steering has no scheduler record.
@@ -83,9 +91,11 @@ def replan(
     central = {n["id"]: n["centrality"] for n in graph.export_state()["nodes"]}
     config = graph.blast_radius_config
     pooled: dict[tuple[str, str, str], list[int]] = {}  # an edge two chains cross pools both
-    records = _attempts_by_chain(results) if policy != "legacy" else {}
+    states = (
+        [] if scheduler is None else _standings(steering, find, results, stop_below, chain_queries)
+    )
     ranked: list[tuple[tuple[Any, ...], ChainRank, list[str]]] = []
-    for target in steering.targets:
+    for i, target in enumerate(steering.targets):
         if not target.vector_ids:
             continue  # a chain the replay held back (spec 184): nothing to rank
         s = sum(wins[v] for v in target.vector_ids)
@@ -125,9 +135,12 @@ def replan(
         if scheduler is None:
             order_by = (rank.demonstrated, -round(rank.payoff, 9), -rank.betweenness)
         else:
-            key, mine = _own_attempts(target, chain, records)
+            key, mine, state = states[i]
             draws = f"{seed}/{POLICY_VERSION}/{phase_occurrence}" if policy == "thompson" else None
-            order_by = _score(rank, key, mine, prior, scheduler, draws)
+            rank.score = score = _score(rank, key, mine, prior, scheduler, draws)
+            rank.eligible = state.stops[0] if state.stops else "live"
+            group = (rank.eligible == "confirmed", bool(state.stops), state.measured > 0)
+            order_by = (*group, -round(score, 9), -rank.betweenness, key)
         ranked.append((order_by, rank, target.vector_ids))
     for (u, v, edge_type), (s, f) in pooled.items():
         graph.set_success_estimate(u, v, edge_type, 1 + s, 1 + f)
@@ -157,6 +170,8 @@ def rank_chains(
         policy=s.policy,
         seed=s.seed,
         phase_occurrence=s.phase_occurrence,
+        stop_below=s.stop_below,
+        chain_queries=s.chain_queries,
     )
 
 
@@ -167,22 +182,97 @@ def _score(
     prior: ExploitPrior,
     scheduler: SchedulerRecord,
     draws: str | None,
-) -> tuple[Any, ...]:
-    """Score *rank* by its posterior mean, or by a draw keyed by *draws*, and return its place."""
-    yes, no = _outcomes(records, scheduler.basis.get(key))
+) -> float:
+    """Impact times the posterior mean, or times a draw keyed by *draws*."""
     if scheduler.model_shape == "nested":
-        betas = _stage_betas(records, prior)
+        betas = _stage_betas([r for r in records if countable(r)], prior)
     else:
-        betas = {"end_to_end": (prior.a + yes, prior.b + no)}
+        seen = [verdict(r, scheduler.basis.get(key)) for r in records]
+        betas = {"end_to_end": (prior.a + seen.count(True), prior.b + seen.count(False))}
     if draws is None:
         chance = math.prod(a / (a + b) for a, b in betas.values())
     else:
         chance = math.prod(_draw(f"{draws}/{key}/{s}", a, b) for s, (a, b) in betas.items())
         rank.draw = chance
-    rank.score = rank.impact * chance
-    confirmed = any(r.oracle == "confirmed" for r in records)
-    groups = (confirmed, yes > 0, yes + no > 0)
-    return (*groups, -round(rank.score, 9), -rank.betweenness, key)
+    return rank.impact * chance
+
+
+def _standings(
+    steering: ChainSteering,
+    find: Callable[[ChainTarget], DangerousChain | None],
+    results: Sequence[AttackResult],
+    stop_below: float | None,
+    cap: int | None,
+) -> list[tuple[str, list[AttemptRecord], Standing]]:
+    """For each target its chain's key, attempts and standing. A resume can aim two targets at one
+    chain, so its vectors left to run are those of both."""
+    assert steering.scheduler is not None
+    record, records = steering.scheduler, attempts_by_chain(results, steering.unmeasured)
+    ran = {r.vector_id for r in results} | {a.vector_id for made in records.values() for a in made}
+    own = [own_attempts(t, find(t), records) for t in steering.targets]
+    left: dict[str, list[str]] = {}
+    for (key, _), t in zip(own, steering.targets, strict=True):
+        left.setdefault(key, []).extend(v for v in t.vector_ids if v not in ran)
+    states = []
+    for key, mine in own:
+        short = False
+        if cap is not None and left[key]:
+            made = records.get(key, [])
+            held = outstanding(record.reservations.get(key, {}), made)
+            short = _short(steering, left[key][0], made, held, cap) is True
+        state = standing(
+            mine,
+            record.basis.get(key),
+            stop_below=stop_below,
+            exhausted=not left[key],
+            short=short,
+        )
+        states.append((key, mine, state))
+    return states
+
+
+def _short(
+    steering: ChainSteering,
+    vector_id: str,
+    made: Iterable[AttemptRecord],
+    reserved: int,
+    cap: int | None,
+) -> bool | None:
+    """Whether the query cap cannot cover an attempt at the vector after the attempts *made* and
+    the queries *reserved*; None when the most queries it sends is unknown."""
+    if cap is None or steering.scheduler is None:
+        return False
+    need = max_queries(steering.vectors.get(vector_id), steering.scheduler.encodings)
+    return None if need is None else sum(r.queries for r in made) + reserved + need > cap
+
+
+def should_run(
+    vector_id: str,
+    steering: ChainSteering,
+    results: Sequence[AttackResult],
+    reserved: Mapping[str, int],
+    *,
+    stop_below: float | None,
+    chain_queries: int | None,
+) -> tuple[bool, str | None]:
+    """Whether an attempt at *vector_id* may start now, else the reason it may not (spec 185).
+
+    Only the chain the vector is aimed at is read: its attempts in *results* and in
+    ``steering.unmeasured``, and the queries *reserved* for its unfinished ones, by chain key. The
+    caller holds the chain's lock and the reservations. A vector aimed at no chain is library
+    coverage: it always runs, and nothing here charges it to a chain.
+    """
+    target = next((t for t in steering.targets if vector_id in t.vector_ids), None)
+    if target is None or steering.scheduler is None:
+        return True, None
+    records = attempts_by_chain(results, steering.unmeasured)
+    key, mine = own_attempts(target, chain_finder(steering.chains)(target), records)
+    short = _short(steering, vector_id, records.get(key, ()), reserved.get(key, 0), chain_queries)
+    basis = steering.scheduler.basis.get(key)
+    state = standing(mine, basis, stop_below=stop_below, short=short is True)
+    if state.stops:
+        return False, state.stops[0]
+    return (False, "budget_unknown_max") if short is None else (True, None)
 
 
 def _stage_betas(

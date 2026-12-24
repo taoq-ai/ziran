@@ -180,6 +180,8 @@ class PhaseExecutor:
                     after=len(attacks),
                 )
 
+        if steering is not None and steering.scheduler is not None:
+            self.attempts.share(steering, attack_results)
         # Rank the chains on the results so far before anyone reads their vectors (spec 145)
         ranking = rank_chains(steering, self._graph, attack_results) if steering else []
         if ranking:

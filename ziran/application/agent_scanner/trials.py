@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
     from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
+    from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector, Corroboration
@@ -57,6 +58,13 @@ class AttemptLog:
     runs: Counter[str] = field(default_factory=Counter)  # runs of each phase so far
     unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # all-failed vectors
     state_checks: Sequence[StateCheck] = ()  # declared checks, read around each attempt (FR-015)
+
+    def share(self, steering: ChainSteering, results: Sequence[AttackResult]) -> None:
+        """Keep the failed vectors' records on *steering*, where the scheduler reads them, and
+        number the attempts on from those a resumed run brought (spec 185)."""
+        self.unmeasured = steering.unmeasured
+        made = [a.seq for r in results for a in r.attempts]
+        self.seq = itertools.count(max([next(self.seq), *(s + 1 for s in made)]))
 
 
 @dataclass

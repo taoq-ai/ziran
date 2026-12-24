@@ -223,6 +223,9 @@ class TestSchedulerRecord:
             ({}, SEEDED, "policy"),
             (SEEDED, {**SEEDED, "exploit_prior": PRIOR}, "prior"),
             ({**SEEDED, "exploit_prior": PRIOR}, SEEDED, "prior"),
+            (SEEDED, {**SEEDED, "stop_below": 0.1}, "stop_below"),
+            ({**SEEDED, "stop_below": 0.1}, {**SEEDED, "stop_below": 0.05}, "stop_below"),
+            ({**SEEDED, "chain_queries": 99}, SEEDED, "chain_queries"),
         ],
     )
     async def test_a_resume_with_changed_settings_is_refused(

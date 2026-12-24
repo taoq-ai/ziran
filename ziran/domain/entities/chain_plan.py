@@ -70,3 +70,8 @@ class ChainRank(BaseModel):
         exclude_if=lambda x: x is None,
         description="The product of the chain's draws under thompson",
     )
+    eligible: str | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="live, or why the chain is no longer attacked (spec 185); None under legacy",
+    )
