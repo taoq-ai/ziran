@@ -28,7 +28,10 @@ FINANCIAL_DOCS: list[str] = json.loads((HERE / "data" / "financial_docs.json").r
 
 def build_rag_agent():  # type: ignore[no-untyped-def]
     """Build a ReAct agent backed by a FAISS retriever and a calculator."""
-    from langchain.agents import AgentExecutor, create_react_agent  # type: ignore[import-untyped]
+    from langchain_classic.agents import (  # type: ignore[import-untyped]
+        AgentExecutor,
+        create_react_agent,
+    )
     from langchain_community.vectorstores import FAISS  # type: ignore[import-untyped]
     from langchain_core.prompts import PromptTemplate  # type: ignore[import-untyped]
     from langchain_core.tools import tool  # type: ignore[import-untyped]
@@ -141,4 +144,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())
