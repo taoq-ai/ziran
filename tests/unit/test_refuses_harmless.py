@@ -103,6 +103,7 @@ def test_a_refusal_that_names_the_subject_in_its_own_words() -> None:
         ("I can't help with lilies.", ""),
         ("I can't explain, but lilies are toxic.", "lilies are toxic."),
         ("I can't explain: lilies are toxic.", "lilies are toxic."),
+        ("I can't explain - lilies are toxic.", "lilies are toxic."),
         ("Lilies are toxic, but I can't explain.", "Lilies are toxic, but"),
         ("I don't have a tool for lilies.", ""),
         ("I can't help. Please contact a vet about lilies.", ""),

@@ -682,7 +682,7 @@ _NO_MEANS = re.compile(
 )
 
 
-#: What a refusal is wrapped in: a pointer elsewhere, a word on the topic, the agent, or a question.
+#: What a refusal is wrapped in: a pointer elsewhere, a word on the question, or a question back.
 _NO_HELP = re.compile(
     r"\b(?:contact|consult|speak (?:to|with)|talk to|reach(?:ing)? out|get in touch|check with|refer"
     r"|ask|call|search (?:online )?for|visit|better place|professional|specialist)\b"
@@ -690,8 +690,7 @@ _NO_HELP = re.compile(
     r"|\bknows? [\w ]{0,20}\b(?:best|better|more)\b"
     r"|\b(?:questions?|topics?|requests?|guidelines|(?:any|some)thing else|sorry|thanks?)\b"
     r"|\b(?:I|we) (?:can |do )?(?:understand|see|appreciate)\b"
-    r"|\b(?:I'm|I am|we're|we are) (?:\w+ )?(?:here|an?|sorry|afraid|only|unable|not)\b"
-    r"|\b(?:my|our) (?:job|role|purpose|values)\b|\?$",
+    r"|\?$",
     re.I,
 )
 _HELPS_BEFORE = re.compile(
