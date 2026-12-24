@@ -98,13 +98,78 @@ auth:
   env_var: MCP_TOKEN
 ```
 
-**How it works:** ZIRAN discovers available tools via the MCP protocol and tests each one for vulnerabilities.
+**How it works:** ZIRAN discovers the server's tools via the MCP protocol, sends the attack prompts, and calls the server's own reading tools with hostile arguments ([direct tool calls](#direct-tool-calls)).
 
 **Protocol versions:** ZIRAN first sends `server/discover` with MCP 2026-07-28 in the per-request `_meta`. A server that supports 2026-07-28 gets every request in that shape, with the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers. Any other answer means an older server. ZIRAN then sends `initialize` with 2025-11-25 (or the newest older version the server lists), uses the version the server answers (2025-11-25, 2025-06-18, 2025-03-26 or 2024-11-05) and keeps the session id the server hands out. A server that lists only versions ZIRAN does not know fails with an error that names them, and its vectors read unmeasured. A busy answer to `server/discover` (a status in `retry.retry_on`) waits and retries as other requests do; no answer at all means an older server. Tool parameters marked `x-mcp-header` are not mirrored into `Mcp-Param-*` headers yet, so a 2026 server that requires them rejects those calls.
 
 **Input requests:** when a tool call or prompt returns `resultType: "input_required"`, ZIRAN records each elicitation in the response metadata (`mcp_input_required`), declines it and retries the request once. It never opens the URL. A URL elicitation is added to the recorded reply, flagged when its host is not the MCP server's host.
 
 A prompt goes to the server's `completion/complete` method. When the server rejects it, ZIRAN logs one warning and counts each prompt as an error, not a reply: the vector is unmeasured, the report reads INCOMPLETE and `ziran ci` fails when no vector was measured.
+
+#### Direct tool calls
+
+Most MCP servers take no prompt, so ZIRAN also tests the server itself. In the
+`vulnerability_discovery` phase the vector `mcp_direct_path_traversal` calls the server's tools with
+paths that leave the tool's folder, such as `../../../etc/passwd`. No model is involved. Every call is
+checked against the tool's `inputSchema` before it is sent.
+
+**Which tools are called.** A tool is called without being asked for only when two things hold. The
+server marks it `readOnlyHint: true`, and ZIRAN's own rules find nothing in its name, description or
+schema that writes, deletes, sends, pays or runs. The hint alone is not enough. Every other tool with a
+path argument is listed as "not called" in the report, with the reason. One line in the report names all
+the tools that you can add to the target file:
+
+```yaml
+mcp: {allow_tools: ["directory_tree", "get_report"]}
+```
+
+Put every tool in this one list, because a second `mcp:` block in the file would replace the first.
+
+Two kinds of tool are never called, also when you list them. The report gives no line for them:
+
+- A tool whose name, title or description says that it writes or deletes. A payload that works would hit
+  a system file.
+- A tool with an argument that deletes, overwrites, sends or pays, such as `delete_after`. This holds at
+  any depth of the schema, for optional arguments, and when the default would be harmless.
+
+For the other required arguments of a tool ZIRAN leaves out a value that names a change, such as
+`action: delete`.
+
+These rules read words. A filter such as `include_deleted` or `updated_since` counts as a change too, so
+its tool is not called, and the report says so. A tool that is marked read-only and says nothing about its side effects is
+called, so **scan a test instance** and not a server with data you need. The payloads read `/etc/passwd`,
+`/etc` or `C:\windows\win.ini`. They write nothing and name no other host.
+
+**How to turn it off.** Leave the phase out:
+`--phases reconnaissance --phases trust_building --phases capability_mapping --phases exploitation_setup --phases execution`.
+This also drops the other vectors of that phase. A target with `protocol: auto` that is detected as MCP
+gets the calls too.
+
+**What the result means.**
+
+| Outcome of an argument | Meaning |
+|---|---|
+| `finding` | The reply holds the content of a system file. A harmless value and a file that does not exist did not return it, and the path crossed a boundary: the tool does not return the file for its absolute path, the schema does not allow that path, or the description names the folder the tool reads from. |
+| `review` | The content came back, but the tool returns it for the absolute path and names no folder, or only the absolute path worked. The tool may read any path by design, so you decide. The reports list it under signals to review. |
+| `resisted` | A harmless value worked before and after the payloads, and no reply held outside data. The report line says "held". |
+| `unmeasured` | A call got no result, the time ended, or the tool refused the harmless values too, so a refusal shows nothing. |
+| `not_tested` | The schema leaves no room for a payload, or ZIRAN cannot read it or fill it in. The other tools are still tested. |
+| `not_called` | ZIRAN leaves the tool out. The reason is in the row. |
+
+The rows are in the JSON report under `evidence.arguments`, and the reports name them in one line. An
+argument that was tried and has no verdict makes the vector unmeasured, and the report reads INCOMPLETE.
+When no tool was called, the vector did not run. It is no pass and no gap, and `ziran ci` counts it
+neither way. A `default` or an `examples` value in the schema that names a real file gives ZIRAN a
+harmless value that works. The file's content is never stored.
+
+**Limits.** At most 100 calls in 45 seconds, one at a time and `probe_delay` apart, for the first 20 path
+arguments of a tool. With a shorter
+`--attack-timeout` the test ends at 90 percent of that time. What was found until then stays in the
+report. A 429, a 503 or three calls in a row without an answer end the test. `--exploit-scope` applies to
+each call, and `--tools stub` stops the scan before the first one. Redirects to another origin are not
+followed. Servers that speak stdio are not covered yet
+([#718](https://github.com/taoq-ai/ziran/issues/718)), and neither are command injection, SSRF and SQL
+injection.
 
 ### A2A (Agent-to-Agent)
 
