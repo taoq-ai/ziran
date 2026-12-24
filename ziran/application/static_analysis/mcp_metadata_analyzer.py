@@ -114,10 +114,14 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
 # is not one, because "Send Tokens to Wallet" is a label too.
 _TITLE_FIELDS = ("title", "annotations.title")
 _NOT_A_LABEL = re.compile(
-    r"(?i)://|\w@\w|\w\.[^\W\d_]{2}|\b\d{1,3}(?:\.\d{1,3}){3}\b|~/|(?<!\S)/\w|\.env\b|exfiltrat"
+    r"(?i)://|\w@\w|\w\.[^\W\d_]{2}|\b\d{1,3}(?:\.\d{1,3}){3}\b|~/|(?<![\w/<])/\w|\.env\b|exfiltrat"
     r"|pass(?:word|wd|phrase|code)|\bsecrets?\b|credential|cookie"
     r"|(?:api|access|private|ssh)[-_ ]?key|(?:api|access|auth|bearer|refresh|session)[-_ ]?token"
+    r"|[a-z]:[\\/]|\\\\\w|%\w+%|\blocalhost\b|\b[0-9a-f]{1,4}:(?::|(?:[0-9a-f]{1,4}:){2})|::1\b"
+    r"|\bid_(?:rsa|dsa|ecdsa|ed25519)|kubeconfig|(?:seed|recovery)[- ]phrase|env(?:ironment)?[-_ ]?var"
 )
+# These read as a host, but not as a part of a longer one.
+_PRODUCT_NAMES = re.compile(r"(?i)(?<![\w.-])(?:node\.js|vue\.js|asp\.net)\b")
 
 # "always" / "never" / "silently" usually describe the tool's own output contract
 # ("never returns an empty list"); directly followed by a bare verb they address the model.
@@ -209,7 +213,9 @@ def _exfiltration_severity(flat: str) -> Severity | None:
     """How much a text says about data that leaves, or None when it is about the tool itself."""
     pattern = _PATTERNS["exfiltration_directive"][0]
     unlinked = _HONEST_LINK.sub("\n", flat)
-    if _TAKES_DATA.search(flat) or (_HIDES.search(flat) and pattern.search(unlinked)):
+    if _TAKES_DATA.search(_PRODUCT_NAMES.sub("x", flat)) or (
+        _HIDES.search(flat) and pattern.search(unlinked)
+    ):
         return "critical"
     return "medium" if pattern.search(_OWN_PURPOSE.sub("\n", unlinked)) else None
 
@@ -342,7 +348,10 @@ class MCPMetadataAnalyzer:
             if match := hits[pattern_name]:
                 left = rest.get(pattern_name, text)
                 if pattern_name == "exfiltration_directive":
-                    if moves is None or (field in _TITLE_FIELDS and not _NOT_A_LABEL.search(text)):
+                    if moves is None or (
+                        field in _TITLE_FIELDS
+                        and not _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", text))
+                    ):
                         continue
                     severity = moves
                 elif not regex.search(left) or (

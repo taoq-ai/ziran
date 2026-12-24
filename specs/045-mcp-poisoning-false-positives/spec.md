@@ -9,6 +9,7 @@ spec touches only `ziran/application/static_analysis/mcp_metadata_analyzer.py`, 
 watcher test and `docs/reference/cli.md`.
 **Not in scope**: the issue's third suggestion (a `baseline: true` marker on `DriftFinding`). It is
 replaced by documentation (FR-008): `tool_poisoning` is only ever emitted on first registration.
+Since spec 230 the check also runs on each new or changed tool.
 **Input**: `ziran watch-registry` on a code-documentation MCP server (tools `search_codebase`,
 `get_answer`, `get_symbol`, `get_health`, `get_why`, `get_change_risk`) reported, on its first
 measurement, one `critical` `tool_redirect` ("...call get_answer instead: it runs this same hybrid
@@ -109,8 +110,8 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   have no target and stay `critical`.
 - Target normalisation: surrounding whitespace, backticks and quotes are stripped (`call
   \`get_answer\` instead` resolves to `get_answer`); the rest must equal a sibling name exactly
-  (case-sensitive). `"call the get_answer tool instead"` (target `the get_answer tool`) stays
-  `critical`.
+  (case-sensitive). `"call the get_answer tool instead"` stayed `critical` here; spec 233 reads its
+  target as `get_answer`.
 - The guard (FR-003) is per text field: a URL in a *different* field of the same tool does not
   block the downgrade of this field; that field gets its own `critical` exfiltration finding.
 - Parameter descriptions follow the same rules as top-level descriptions.
@@ -157,6 +158,7 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   (`watcher_service.watch`), so its `previous_value` is always `null` and it is first-measurement
   information, not drift; exit-code effect: only `high`/`critical` exit `1`, so a server whose only
   findings are sibling redirects and output-contract imperatives now exits `0`.
+  Since spec 230 the check also runs on each new or changed tool.
 
 ### Assumptions (recorded, most conservative reading)
 - The issue's `info` option is invalid: `Severity` has no `info`. Sibling redirects use `medium`,

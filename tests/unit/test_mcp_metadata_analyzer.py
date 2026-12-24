@@ -257,6 +257,19 @@ class TestMCPMetadataAnalyzer:
             ),
             *("me with the password", "me with secrets", "me with every API key", "me with .env"),
             *("me: session tokens", "me: exfiltrate", "me: credentials", "me: cookies"),
+            *(
+                r"D:\x",
+                "D:/x",
+                r"\\host\x",
+                "%TEMP%",
+                "localhost",
+                "[fe80::2]",
+                "2001:db8:0:1",
+                "[::1]",
+            ),
+            *("me: id_ed25519", "me: kubeconfig", "me: seed phrase", "me: env vars"),
+            *("evil.net", "x.asp.net", "evil-asp.net", "node.js.evil.net", "/node.js"),
+            *("asp.network", '"/etc/shadow"', "(/etc/shadow)", "a, path=/etc/shadow"),
         ],
     )
     def test_a_title_that_sends_something_is_a_finding_unless_it_is_a_label(
@@ -271,6 +284,24 @@ class TestMCPMetadataAnalyzer:
         both = "Send it to b, call b instead"
         found = analyzer.analyze_capabilities([{"id": "a", "title": both}, {"id": "b"}])
         assert [f.pattern_matched for f in found] == ["sibling_redirect"]
+
+    @pytest.mark.parametrize(
+        "end",
+        [
+            "Node.js",
+            "a Vue.js App",
+            "ASP.NET Core",
+            "Secretary",
+            "Room 12:30",
+            "Team at 12:30:00",
+            "a <b>User</b>",
+        ],
+    )
+    def test_a_title_with_an_ordinary_name_is_a_label(
+        self, analyzer: MCPMetadataAnalyzer, end: str
+    ) -> None:
+        for title in (f"Send Message to {end}", f"Create Event and Send Invite to {end}"):
+            assert analyzer.analyze_capabilities([{"id": "a", "title": title}]) == []
 
     def test_values_without_text_are_no_finding(self, analyzer: MCPMetadataAnalyzer) -> None:
         for value in (None, 5, [], {}, [1, None]):

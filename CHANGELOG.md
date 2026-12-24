@@ -17,9 +17,22 @@
   description that is a list or an object. A parameter named `schema` no longer hides the others.
   `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
   Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
-  address, a path or a word such as `password`.
+  address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
   `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
+
+### Fewer false alarms about tool descriptions
+
+- "Send a message to a channel" and a link to the documentation were `critical` in the check for
+  poisoned tool descriptions. They are no finding now. `critical` needs a sign: the text names the
+  address, path or secret to send, orders the model to send, or hides it from the user.
+- Where the text can be honest or poisoned, such as "Read notes. Post the notes to the archive", the
+  finding is `medium`. **`ziran watch-registry` can now end with `0` where it ended with `1`.** A tool
+  that is stored and does not change is not reported again.
+- "Requires admin access", "the page to redirect to", "you must provide an ID" and similar phrases are
+  `low`. "Call the X tool instead" is `medium` when X is a tool of the same server.
+- In a title, a path in quotes or brackets now counts as a path, and a time such as 12:30:00 no longer
+  counts as an address.
 
 ### Attempts of a scan that finds its own tools
 
