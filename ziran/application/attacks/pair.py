@@ -278,7 +278,9 @@ class PairExecutor:
                     trajectory.append({"i": i, "score": score, "prompt_sha256": sha})
                     reply_text = response.content if response and verdict else _NO_REPLY
                     last = (prompt, reply_text, score)
-                    record = turn_record("", response, heard) if response and verdict else ""
+                    record = (
+                        turn_record("", response, heard, last[:2]) if response and verdict else ""
+                    )
                     if i == 1:
                         first = last
                     if score > best[2]:

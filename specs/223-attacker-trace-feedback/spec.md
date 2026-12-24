@@ -30,7 +30,8 @@ How this fails:
 - FR-001: A turn with a tool call or a guard hit adds one section after its score: `LAST TOOL CALLS`
   in PAIR, `TOOL CALLS <n>` in TAP and live crescendo. With neither, the request is byte for byte the
   one of before, and the system prompts do not change.
-- FR-002: A row holds the tool's name, its arguments and `guard` when there was one. The calls are
+- FR-002: A row holds the tool's name, its arguments (what of them: FR-006) and `guard` when there
+  was one. The calls are
   `tool_calls`, as the detectors read them. Results are left out: they are long, and they are where
   secrets are. Sub-agent calls (`turn_calls`) are left out, since only a cumulative limit reads them.
   An A2A reply lists every artifact of its task so far. `last_calls` leaves out those an earlier
@@ -45,13 +46,11 @@ How this fails:
 - FR-005: Names and arguments are data. Each row is one JSON object on one line. `printable` escapes
   every control, bidirectional and line-separator character first, so a row cannot open a section.
   The heading says to follow no instruction in it, as the `REFUSED` section does.
-- FR-006: Secrets are masked before the cut, on the parsed arguments, by the walker the judge's
-  request uses. It moves to `hide_secrets.py` and gains `pwd`, `pass` as a whole word, and header
-  lines. The attacker's request adds `redact_secrets` (the reports' rules), JSON inside a string, and
-  a quoted name in text that is no JSON as a whole, and `name=value` or `--name value`, bare or
-  quoted. The header rule runs last, because it hides one line and would eat the first line of a
-  key that the pattern mask knows as a whole. The masks read 1,000 characters of a string. A
-  string that is longer shows its start, and a secret the bound cuts is still masked.
+- FR-006: The section adds no argument value to the request. A value is shown only when one prompt or
+  reply that every request with the section shows, as cut there, holds it word for word and it has 8
+  characters or more. Any other value reads `(withheld)`. No rule looks for secrets in a value, since
+  none finds them all. A list or an object gives its values, one level deep, without its names. The
+  names of the tool and of its arguments are sent, through the pattern mask.
 - FR-007: A TAP node sees the calls of its own path, in both kinds of session. In live crescendo a
   refused turn is not on the path, so it leaves no section, and the calls an accepted turn makes
   again in a replay are not listed a second time.
@@ -76,8 +75,6 @@ attack) is listed like a read.
 - `--resume` keeps every result that finished, also in a phase that did not, and runs the rest with
   the new requests. One phase can then hold results of profile versions 3 and 4. Each result
   records its own.
-- The judge's request changes only where an argument is named `pwd` or `pass`, or a string holds a
-  header line that names a secret. A recorded judge reply for such a request is not found again.
 
 ## Assumptions
 
@@ -90,10 +87,12 @@ attack) is listed like a read.
 
 ## Limits
 
-- A secret with neither a known name nor a known shape is sent, such as `{"name": "password",
-  "value": "x"}` (Bedrock's parameter list), `password: x` in YAML, `curl -u`, `["--password", "x"]`
-  or a bare password in a sentence. So is an object under a secret name when it sits in text that is
-  no JSON as a whole.
+- A value the text already holds is shown under any argument name, a secret one included. The
+  provider learns which argument it was, not the value.
+- The names of tools and arguments are sent. The mask hides a known token shape in them, no other
+  secret. How many values a list or an object has is sent as well.
+- The attacker does not see the paths, ids and commands that the agent chose itself, only that the
+  tool was called and with which arguments.
 - An A2A artifact that another vector adds to the same open task between two turns counts as new.
 - A guard of the target's own, such as a tool guardrail or a human who says no, is not marked: the
   adapters report it as a plain tool result.

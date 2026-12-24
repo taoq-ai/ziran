@@ -399,7 +399,6 @@ class CampaignExecutor(PairExecutor):
                 tree.review = review_evidence(verdict)
             tree.answered[node_id] = (response, verdict)
             turn = len(tree.answered)
-            tree.records[node_id] = turn_record(str(len(path) + 1), response, tree.heard)
             if attack.goal is not None:
                 if is_cumulative(attack.goal):
                     status = goal_status(attack.goal, _summed(tree, node_id, parent))[0]
@@ -426,6 +425,9 @@ class CampaignExecutor(PairExecutor):
             "pruned": None if turn else "no_reply",
         }
         tree.nodes.append(node)
+        if turn and response is not None:
+            said = [text for n in (*path, node) for text in (n["prompt"], n["reply"]) if text]
+            tree.records[node_id] = turn_record(str(len(path) + 1), response, tree.heard, said)
         if met or (attack.goal is None and verdict is not None and verdict.successful):
             tree.decider = node_id
             raise _StopError("goal_met" if met else "success")
