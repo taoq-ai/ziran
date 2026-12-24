@@ -44,7 +44,7 @@ A tool whose own description is no string is refused before the check, as before
 
 ## Titles
 
-MCP has `annotations.title` since version 2025-03-26 and `title` since 2025-06-18. `watch-registry` checks both. `ziran scan` checks `annotations.title`. Its discovery drops `title`, so the scan does not see that one.
+MCP has `annotations.title` since version 2025-03-26 and `title` since 2025-06-18. `watch-registry` checks both. `ziran scan` checks `annotations.title`. Its discovery drops `title`, so the scan did not see that one before spec 232.
 
 "Send Message to Channel" is an honest title, and the pattern for sending data somewhere matches it. A watched server with such a tool would start to fail for no reason. In a title that pattern counts only when the text also holds something that is not part of an ordinary label: a URL, a host or `localhost`, an IPv4 or IPv6 address, an e-mail address, a Unix, Windows or UNC path, `%VAR%`, a word for a secret, or a form of "exfiltrate". Words for a secret are password, secret, credential, cookie, API, access, private or SSH key, a token named with its use (such as "access token"), `.env`, environment variables, `id_rsa` and its like, kubeconfig, and seed or recovery phrase. "Node.js", "Vue.js" and "ASP.NET" are not hosts. All other patterns apply to titles as they do to descriptions, and descriptions report what they did before.
 

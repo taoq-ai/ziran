@@ -286,6 +286,7 @@ Complete campaign result with all findings.
 | `critical_chain_count` | `int` | Number of critical chains |
 | `phases_executed` | `list[PhaseResult]` | Per-phase results |
 | `final_trust_score` | `float` | Overall trust score (0.0–1.0) |
+| `tool_poisoning` | `list[ToolPoisoningFinding]` | Suspicious text in an MCP server's tool metadata, worst first; absent from the JSON when empty |
 | `tool_inventories` | `list[ToolInventory]` | Known tools per agent, with sources, completeness and its reason |
 
 `CampaignResult.tool_inventories` entries expose `records` keyed by tool name. Each record
