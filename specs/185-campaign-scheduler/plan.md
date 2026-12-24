@@ -42,6 +42,8 @@ No violations.
 | `ziran/domain/entities/phase.py` | `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
 | `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; the bound in `attempts`; `status` computed as today |
 | `ziran/application/agent_scanner/chain_attempts.py` | new: which attempts of a chain count, its outcome, the bound stream, the bound and the stop reasons; the most queries a vector sends. Split from `chain_planner.py` for its size |
+| `ziran/application/agent_scanner/chain_status.py` | new, moved out of `chain_planner.py` for its size: `attempts`, and under a scheduler what the attempts earned and why the chain stopped |
+| `ziran/application/agent_scanner/attempt_view.py`, `ziran/interfaces/cli/attempt_report.py` | new: the one wording of a chain's attempts for every report and SARIF, and its layout in the console, Markdown and HTML |
 | `ziran/application/agent_scanner/chain_admission.py` | new: one lock per chain, the reservation, the question to `should_run`, and the adapter, shared or held alone |
 | `ziran/application/agent_scanner/attempt_log.py` | new, moved out of `trials.py`: the campaign's attempt numbers and, under a scheduler, the records that no result holds yet |
 | `ziran/application/agent_scanner/stage_summary.py`, `campaign_telemetry.py` | take code from `trials.py`, `result_builder.py` and `phase_executor.py` for their size; the stage tables read `adaptive` under a scheduler |

@@ -244,7 +244,7 @@ unset, as `attacker_budgets` is today.
 | `queries` | `int` | target invocations actually sent |
 | `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the strongest rung that ran; `profile = "library"` with no model for library-only chains |
 | `upper_bound` | `float \| None` | as "Bound stream" defines |
-| `confidence` | `float` | 0.95 |
+| `confidence` | `float` | 0.95, also beside a null `upper_bound` |
 | `bound_basis` | `"oracle" \| "judge" \| None` | the event a failure is the absence of |
 | `bound_reason` | `str \| None` | why `upper_bound` is null |
 | `outcome` | `"confirmed" \| "judge_positive" \| "unverified_success" \| "survived" \| "no_measurable_outcome"` | the oracle-basis reading, beside `status` |

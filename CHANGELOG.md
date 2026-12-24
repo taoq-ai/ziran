@@ -147,8 +147,7 @@
 - `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
   `mean` or `thompson`. The other two rank each chain by a Beta posterior over its own attempts,
   and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
-  Set it to be able to repeat a scan: a drawn seed is only in the log, which a Python caller does
-  not see by default. There is no command line flag yet.
+  A drawn seed is in `metadata.scheduler`, so a scan can be repeated. There is no command line flag yet.
 - A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
   check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
   that several agents share. An attempt that no judge graded, or that needs review, is no failure
@@ -191,6 +190,15 @@
   the difference.
   It also records the attempts of vectors that failed, so a resume counts what they sent and what they
   confirmed. Older checkpoints still load.
+- Under `mean` and `thompson` the reports and the SARIF say for each attacked chain how many attempts
+  started and were measured, who attacked, the 95% upper bound or why there is none, and why the chain
+  stopped. They list the vectors and trials that did not run for it. A chain with a success of any kind
+  gets no bound, and each bound is about one chain. The JSON has the same in each chain's `attempt`, and
+  the settings with the seed in `metadata.scheduler`.
+- A trial that a stop declined now reads "not run" in the reports. It read "unmeasured" before.
+- `ziran report` of ZIRAN 0.48.0 cannot load a result of a `mean` or `thompson` scan: it stops with "Extra
+  inputs are not permitted" for the new keys in `attempt`. It still loads and renders a result of the
+  default policy, whose keys are unchanged.
 
 ### MITRE ATLAS ids beside OWASP ids
 
