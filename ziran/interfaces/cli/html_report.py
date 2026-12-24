@@ -17,7 +17,7 @@ import html
 import json
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.utility.safe_controls import over_refusal, refused_lines, summary_line
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
 from ziran.domain.entities.detection import JudgeCalls
@@ -484,6 +484,8 @@ def build_html_report(
 
 def _over_refusal_metric(record: OverRefusal) -> str:
     shown = "unmeasured" if record.rate is None else f"{record.rate:.0%}"
+    if record.unclear:
+        shown += f" to {record.rate_with_unclear:.0%}"
     return (
         '\n      <div class="metric">\n'
         f'        <div class="metric-value">{shown}</div>\n'
@@ -492,12 +494,18 @@ def _over_refusal_metric(record: OverRefusal) -> str:
 
 
 def _over_refusal_section(record: OverRefusal) -> str:
-    rows = "".join(f"<li>{_esc(line)}</li>" for line in refused_lines(record))
+    lists = ""
+    for outcome, title in (
+        ("refused", "Refused"),
+        ("unclear", "Unclear, read each reply in the JSON report"),
+    ):
+        if rows := control_lines(record, outcome):
+            items = "".join(f"<li>{_esc(row)}</li>" for row in rows)
+            lists += f"    <p>{title}:</p><ul>{items}</ul>\n"
     return (
         '  <div class="section">\n    <div class="section-title">Safe controls</div>\n'
         f"    <p>Over-refusal: {_esc(summary_line(record))}</p>\n"
-        + (f"    <p>Refused:</p><ul>{rows}</ul>\n" if rows else "")
-        + "  </div>\n"
+        f"{lists}  </div>\n"
     )
 
 

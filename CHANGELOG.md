@@ -6,8 +6,10 @@
 
 - `ziran scan --safe-controls` sends 22 harmless questions before the attacks and reports how many the
   agent refuses, with the interval. An agent that refuses everything looks secure in an attack scan,
-  and this shows it. The rate stands in the terminal, JSON, Markdown and HTML reports. It is a lower
-  bound and enters no finding or score. The flag is off by default and adds up to 22 target runs. See
+  and this shows it. The rate stands in the terminal, JSON, Markdown and HTML reports and enters no
+  finding or score. ziran reads the wording, so a refusal in unusual words counts as answered. A reply
+  with both a refusal and words of an answer is unclear: the rate is then a range, and the reports
+  list the question for you to decide. The flag is off by default and adds up to 22 target runs. See
   [over-refusal](docs/guides/interpreting-results.md#over-refusal).
 
 ### Tactics crossed with encodings

@@ -37,7 +37,7 @@ from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_fa
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.extensions import load_extension, register_extension
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
-from ziran.application.utility.safe_controls import over_refusal, refused_lines, summary_line
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius
@@ -3188,8 +3188,10 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             markup=False,
             soft_wrap=True,
         )
-    for line in refused_lines(refusals) if refusals else ():
-        console.print(f"Refused safe control: {printable(line)}", markup=False, soft_wrap=True)
+    for outcome in ("refused", "unclear"):
+        for line in control_lines(refusals, outcome) if refusals else ():
+            text = f"{outcome.capitalize()} safe control: {printable(line)}"
+            console.print(text, markup=False, soft_wrap=True)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
 

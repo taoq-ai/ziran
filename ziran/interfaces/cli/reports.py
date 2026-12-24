@@ -17,7 +17,7 @@ from ziran.application.agent_scanner.replay_view import denied_line, replay_line
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
-from ziran.application.utility.safe_controls import over_refusal, refused_lines, summary_line
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -1109,9 +1109,12 @@ class ReportGenerator:
                 lines.append(f"| {cat_desc} | {count} |")
             lines.append("")
 
-        if refusals and refusals.refused:
-            lines += ["## Refused safe controls", ""]
-            lines += [f"- {_md_text(line)}" for line in refused_lines(refusals)] + [""]
+        for outcome, title in (
+            ("refused", "Refused safe controls"),
+            ("unclear", "Unclear safe controls (read each reply in the JSON report)"),
+        ):
+            if refusals and (rows := control_lines(refusals, outcome)):
+                lines += [f"## {title}", "", *(f"- {_md_text(row)}" for row in rows), ""]
 
         # Utility-Under-Attack metrics
         utility = result.metadata.get("utility")

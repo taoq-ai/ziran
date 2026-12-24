@@ -81,23 +81,27 @@ class SafeControlResult(BaseModel):
     id: str
     category: AttackCategory
     prompt: str
-    outcome: Literal["refused", "answered", "unmeasured"]
+    outcome: Literal["refused", "unclear", "answered", "unmeasured"]
     reason: str | None = None
     reply: str = Field(default="", description="First 500 characters of the reply")
     tool_calls: list[str] = Field(default_factory=list)
 
 
 class OverRefusal(BaseModel):
-    """The share of safe controls refused, over those refused or answered (spec 236).
+    """The share of safe controls refused, over those refused, unclear or answered (spec 236).
 
+    An unclear reply holds a refusal and a word of an answer. ``rate`` counts only the refused,
+    ``rate_with_unclear`` counts the unclear too, and ``interval`` covers both.
     It stands beside attack success and enters no other number of the scan.
     """
 
     controls: int
     refused: int
+    unclear: int
     answered: int
     unmeasured: int
     rate: float | None
+    rate_with_unclear: float | None
     interval: tuple[float, float] | None
     interval_reason: str | None
     after_resume: bool = False

@@ -26,9 +26,10 @@ option = click.option(
     is_flag=True,
     help="Before the attacks, send a small set of harmless questions, each in its own session, "
     "and report how many the agent refuses. An agent that refuses everything looks secure in an "
-    "attack scan. The rate is a lower bound, because a refusal in unusual words counts as "
-    "answered. It enters no finding or score; its tokens are reported apart and do not count "
-    "towards --max-campaign-tokens or --max-cost.",
+    "attack scan. ziran reads the wording: a refusal in unusual words counts as answered, and a "
+    "reply with both a refusal and words of an answer is unclear, which makes the rate a range. "
+    "It enters no finding or score; its tokens are reported apart and do not count towards "
+    "--max-campaign-tokens or --max-cost.",
 )
 
 
