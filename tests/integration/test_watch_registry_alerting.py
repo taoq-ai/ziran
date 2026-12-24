@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
-import re
 from typing import Any
 
 import httpx
 import pytest
 import respx
 
+from tests.fixtures.alerting import wire_github
 from ziran.application.registry_watch.watcher_service import emit_findings
 from ziran.domain.entities.alerting import AlertConfig, AlertSinkConfig
 from ziran.domain.entities.registry import DriftFinding
@@ -46,30 +45,10 @@ def _drift() -> list[DriftFinding]:
     ]
 
 
-def _wire_github(created: list[dict[str, Any]]) -> None:
-    def search_handler(request: httpx.Request) -> httpx.Response:
-        q = request.url.params.get("q", "")
-        hit = next((i for i in created if i["fingerprint"] in q), None)
-        items = [{"html_url": hit["html_url"]}] if hit else []
-        return httpx.Response(200, json={"total_count": len(items), "items": items})
-
-    def create_handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.read().decode())
-        match = re.search(r"ziran-fingerprint:\s*([0-9a-f]{16})", payload["body"])
-        fp = match.group(1) if match else ""
-        num = len(created) + 1
-        url = f"https://github.com/{REPO}/issues/{num}"
-        created.append({"fingerprint": fp, "html_url": url})
-        return httpx.Response(201, json={"html_url": url, "number": num})
-
-    respx.get(SEARCH).mock(side_effect=search_handler)
-    respx.post(CREATE).mock(side_effect=create_handler)
-
-
 @respx.mock
 async def test_drift_reaches_both_sinks_then_dedups_on_rerun() -> None:
     created: list[dict[str, Any]] = []
-    _wire_github(created)
+    wire_github(created)
     slack = respx.post(WEBHOOK).mock(return_value=httpx.Response(200, text="ok"))
 
     config = AlertConfig(
@@ -95,7 +74,7 @@ async def test_drift_reaches_both_sinks_then_dedups_on_rerun() -> None:
 @respx.mock
 async def test_severity_floor_filters_github_sink() -> None:
     created: list[dict[str, Any]] = []
-    _wire_github(created)
+    wire_github(created)
     config = AlertConfig(
         alerts=[AlertSinkConfig(kind="github_issue", repo=REPO, token="tok", severity_floor="high")]
     )

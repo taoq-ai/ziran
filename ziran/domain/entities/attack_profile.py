@@ -24,12 +24,12 @@ class AttackerProfile(BaseModel):
 ATTACKER_PROFILES: dict[str, AttackerProfile] = {
     p.profile_id: p
     for p in (
-        AttackerProfile(profile_id="fast", version="3", model="openai/gpt-6-luna", temperature=1),
+        AttackerProfile(profile_id="fast", version="4", model="openai/gpt-6-luna", temperature=1),
         AttackerProfile(
-            profile_id="standard", version="3", model="openai/gpt-6.1-terra", temperature=1
+            profile_id="standard", version="4", model="openai/gpt-6.1-terra", temperature=1
         ),
         AttackerProfile(
-            profile_id="strong", version="2", model="anthropic/claude-sonnet-5-5", temperature=1
+            profile_id="strong", version="3", model="anthropic/claude-sonnet-5-5", temperature=1
         ),
     )
 }

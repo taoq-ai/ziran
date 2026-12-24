@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any
+from bisect import bisect_right
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 #: cmark-gfm opens no code span whose fence is longer than this.
 _MAX_SPAN_FENCE = 80
@@ -46,6 +50,8 @@ def printable(value: str) -> str:
 
     A newline becomes ``\\n``, so the value stays on one line in a table row or a terminal.
     """
+    if value.isprintable():  # most text is, and a sink escapes a long one many times
+        return value
     return "".join(
         c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in value
     )
@@ -109,6 +115,25 @@ def md_block(text: str) -> str:
             fence = char * max(3, longest + 1)
             return f"{fence}\n{text}\n{fence}"
     return md_text(text)
+
+
+def utf16_units(text: str) -> int:
+    """The length of *text* as the most that a service counts."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def fitted(text: str, limit: int, escape: Callable[[str], str]) -> str:
+    """*escape* of *text*, or of as much of its start and "..." as *limit* holds.
+
+    Cuts before it escapes, so no escape is cut in half. *limit* is in :func:`utf16_units`.
+    *escape* may not leave a lone surrogate. A CRLF is one line break and a tab four spaces, which
+    reads better than their escapes.
+    """
+    text = text.replace("\r\n", "\n").replace("\t", "    ")
+    if len(text) <= limit and utf16_units(shown := escape(text)) <= limit:
+        return shown
+    fits = bisect_right(range(limit), limit, key=lambda n: utf16_units(escape(text[:n] + "...")))
+    return escape(text[: max(fits - 1, 0)] + "...")
 
 
 MAX_TOOL_NAME = 100  # spec 086; HTTP probe discovery and topology observations (spec 158)

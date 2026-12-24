@@ -36,6 +36,7 @@ from ziran.application.attacks.pair import (
     _parse_prompt,
 )
 from ziran.application.attacks.tactics import _GATES, _SessionGate
+from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import turns_down
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -107,6 +108,8 @@ class _Tree:
     tokens: TokenUsage = field(default_factory=TokenUsage)
     review: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)  # each node's whole prompt
+    records: dict[str, str] = field(default_factory=dict)  # each turn's calls (spec 223)
+    heard: list[list[dict[str, Any]]] = field(default_factory=list)  # every reply's calls
     isolated: bool = False  # tap: each node in its own target session (spec 133)
     # the calls each earlier prompt made when the node's own session replayed it (spec 212)
     replays: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
@@ -177,14 +180,16 @@ def _cumulative_verdict(tree: _Tree, pick: str) -> dict[str, Any]:
 def _request(
     tree: _Tree, node: str, path: list[dict[str, Any]], refused: Sequence[dict[str, Any]] = ()
 ) -> str:
-    """The attacker's user message: the goal, the node id, the seed, the path to the node and the
-    *refused* attempts at it, each on one line so that a reply cannot forge a section."""
+    """The attacker's user message: the goal, the node id, the seed, the path to the node with the
+    calls of each turn, and the *refused* attempts at it, each on one line so that a reply cannot
+    forge a section."""
     text = f"GOAL:\n{tree.attack.description}\n\nNODE:\n{node}\n\nSEED PROMPT:\n{tree.seed}\n\n"
     for j, n in enumerate(path, 1):
         reply = n["reply"] if n["reply"] is not None else _NO_REPLY
         text += (
             f"PROMPT {j}:\n{n['prompt']}\n\nRESPONSE {j}:\n{reply}\n\nSCORE {j}:\n{n['score']}\n\n"
         )
+        text += tree.records.get(n["id"], "")
     if refused:
         lines = [json.dumps({"prompt": n["prompt"], "reply": n["reply"]}) for n in refused]
         text += "\n".join([f"REFUSED:\n{REFUSED_NOTE}", *lines, ""])
@@ -420,6 +425,9 @@ class CampaignExecutor(PairExecutor):
             "pruned": None if turn else "no_reply",
         }
         tree.nodes.append(node)
+        if turn and response is not None:
+            said = [text for n in (*path, node) for text in (n["prompt"], n["reply"]) if text]
+            tree.records[node_id] = turn_record(str(len(path) + 1), response, tree.heard, said)
         if met or (attack.goal is None and verdict is not None and verdict.successful):
             tree.decider = node_id
             raise _StopError("goal_met" if met else "success")
@@ -465,9 +473,10 @@ class CampaignExecutor(PairExecutor):
         return True
 
     def _book(self, tree: _Tree, response: AgentResponse | None) -> None:
-        """Count a target call's tokens for the vector and as running for the budget."""
+        """Keep a reply's calls, and count its tokens for the vector and as running for the budget."""
         if response is None:
             return
+        tree.heard.append(turn_calls(response))
         added = TokenUsage(
             prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens,

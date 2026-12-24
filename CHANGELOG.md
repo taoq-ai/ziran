@@ -20,6 +20,37 @@
 - A finding without a prompt gets no proof-of-concept script. The guide names the tool, the argument and
   the payload of a direct tool call.
 
+### Tool calls in attacker requests
+
+- In PAIR, TAP and live crescendo the attacker now sees which tools the target called on the turns
+  it is shown, and whether the exploitation scope refused a call or the provider's content filter
+  blocked the turn. A target that reports neither gets the same requests as before. See
+  [What the attacker sees of tool calls](docs/concepts/attack-vectors.md#what-the-attacker-sees-of-tool-calls).
+- The names of the tools and of their arguments now go to the attacker's model provider. The value
+  of an argument is shown only when a prompt or reply in the same request already holds it. Any
+  other value reads `(withheld)`.
+- Attacker cassettes recorded with earlier versions still replay.
+- The attacker profiles `fast` and `standard` are now version 4 and `strong` is version 3, because
+  the attacker's requests changed. Do not compare their results with earlier versions. Recording
+  into a cassette made with an earlier version of a profile is refused: use a new file.
+
+### Text from a watched server or a trace in alerts
+
+- Slack and GitHub alerts of `ziran watch-registry` and `ziran analyze-traces` show tool names,
+  descriptions, session ids and other text from a server or a trace as plain text (in GitHub as
+  code). Before, a mention, a link or formatting in that text worked, and a very long text could
+  make the service refuse the alert. The trace address in an alert is now text too, not a link.
+- Text in one GitHub issue can no longer stop the alert about another finding. An issue counts as
+  already filed only when ziran's marker is its last line and a GitHub App, the token's own account,
+  or an owner, member or collaborator of the repository filed it.
+- Two servers that list the same tool name close to an allowed name now get an issue each. These
+  alerts name the server. **They are filed once more on GitHub after this update**, as is the
+  "more finding(s)" alert when it counts such a finding. Other issues are not filed again, unless
+  someone removed the marker or wrote below it, or their author has no such role any more.
+- An incomplete answer of GitHub's search without a match, or a malformed one, now counts as a
+  failed alert (exit code `2`), as a failed search did. Before, ziran could file the same issue
+  again.
+
 ### Chain scheduler policies in the Python API
 
 - `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
