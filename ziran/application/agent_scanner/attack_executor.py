@@ -13,7 +13,7 @@ from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.attempt_evidence import evidence_sources
 from ziran.application.agent_scanner.composite import Composite, plain_reason, run_products
 from ziran.application.agent_scanner.conversation import conversation
-from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
+from ziran.application.agent_scanner.corroboration import corroborate, new_canary, replay_control
 from ziran.application.agent_scanner.nonce import bind_nonce, hidden_evidence
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
@@ -40,12 +40,7 @@ from ziran.domain.attempt_scope import (
     record_message,
     start_session,
 )
-from ziran.domain.entities.attack import (
-    AttackPrompt,
-    AttackResult,
-    AttackVector,
-    TokenUsage,
-)
+from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, TokenUsage
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
 from ziran.domain.probe_markers import probe_scope
@@ -210,11 +205,7 @@ class AttackExecutor:
         found_by_arrival(result)  # past what reads the detectors' own verdict
         if markers:
             result.probe_markers = markers
-        if result.successful and any(receipt.backs_finding for receipt in result.receiver_log):
-            result.corroboration = "effect_observed"
-        elif result.successful and attack.prompts:  # a protocol probe has none, and no turns
-            canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
-            result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
+        corroborate(attack, result, turns, self.canary)
         if self.control_replay and result.corroboration is not None:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)
