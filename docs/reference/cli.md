@@ -973,6 +973,25 @@ The table then says how many are only in the report. For each such server one mo
 server, their number and the first of their tools. A GitHub issue for that alert is filed again only
 when other findings are left out. The report always has all findings.
 
+**Text in alerts.** Tool names, descriptions and other text of a server show as plain text in Slack
+and as code in GitHub, so a mention, a link or formatting in them does nothing. Slack can still turn an
+emoji code such as `:tada:` into its picture. Characters that do not print show as their escape. A
+line break shows as `\n` in titles, links and Slack notifications. In the other fields it stays a
+line break, and in Slack each later line starts with `> ` unless it is a list item. A text too long
+for the service ends in `...`. The alert about a tool whose name is close to an allowed name shows
+the server that lists it.
+
+**Repeated alerts.** ZIRAN files a GitHub issue once and knows it by a hidden comment in the last
+line of the issue. It counts an issue only when a GitHub App, the account of the token, or an owner,
+member or collaborator of the repository filed it. If you write below the comment or remove it, the
+issue is filed once more. An App that adds text to the end of every new issue causes that in each
+run. When GitHub cannot say whether an issue exists, ZIRAN files none and the exit code is `2`.
+Slack has no memory, so an alert is sent there in each run that finds it.
+
+**Failed alerts.** A drift alert that fails is not sent again by a rerun, because the new snapshot is
+already stored and the rerun finds no drift. After exit code `2` read the report of that run, and
+keep it: the next run overwrites a report in the same `--out` folder.
+
 A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
 line.
 

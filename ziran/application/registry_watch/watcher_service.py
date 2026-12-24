@@ -359,7 +359,7 @@ def most_severe_per_server(
     rest: list[DriftFinding] = []
     count: Counter[str] = Counter()
     for f in sorted(findings, key=lambda f: severity_rank(f.severity), reverse=True):
-        server = f.source or f.server_name
+        server = f.watched_server
         count[server] += 1
         (shown if count[server] <= MAX_SHOWN else rest).append(f)
     return (shown, rest) if rest else (findings, rest)
@@ -395,6 +395,6 @@ async def emit_findings(
     alertable = [f.to_alertable() for f in shown]
     left_out: dict[str, list[DriftFinding]] = {}
     for f in rest:
-        left_out.setdefault(f.source or f.server_name, []).append(f)
+        left_out.setdefault(f.watched_server, []).append(f)
     alertable += [_left_out_alert(server, left) for server, left in left_out.items()]
     return await dispatch(alertable, sinks)
