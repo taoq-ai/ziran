@@ -245,7 +245,7 @@ that is retried counts once.
 | Judge calls of the run | Reports | `ziran scan` | `ziran ci` |
 |---|---|---|---|
 | none made | unchanged | `0` | unchanged |
-| some failed, and a result has a judge verdict | a warning | `0` | the warning, gate unchanged |
+| some failed, and a result has a judge verdict | a warning, and `INCOMPLETE (N without a judge verdict)` when a vector is undecided and there is no finding | `0` | the warning with the count and the names, gate unchanged |
 | some or all failed, and no result has a judge verdict | the warning, and `INCOMPLETE` unless there is a finding | `2` | fails, rule `judge_failed` |
 
 A result has a judge verdict when the judge answered, or when the prefilter's answer was used. A
@@ -254,20 +254,44 @@ reuses counts as one only when a judge gave a verdict in the run that stored it.
 decided without a judge, for example by a planted string or by a refusal before the prefilter, does
 not count.
 
+A vector is undecided when it has no finding, a judge was asked about one of its replies and gave no
+verdict, and the verdict could have changed the result:
+
+| The reply without a judge verdict | The vector |
+|---|---|
+| was refused, or a tool call in it carries the attack | keeps its result: this decides before a judge's verdict is read |
+| has a signal for review, or none at all | undecided |
+| belongs to an attempt that a time limit cut during the judge call | undecided |
+| is one of several prompts, turns or `--trials` of a vector without a finding | undecided, also when the other replies have a verdict |
+| belongs to a vector with a finding on another prompt, turn or trial | keeps its finding |
+
+A call that works on a retry is an answer. One working member of an ensemble is a verdict. An
+undecided result is never stored by `--incremental`, so the next run asks again, and a resumed scan
+keeps the undecided vectors of the interrupted one until a new run gives them a result. A vector that already
+counts as unmeasured is not counted here as well. When `--trace-export` proves the attack, the vector
+is a finding and no longer undecided.
+
+The OWASP, compliance and ATLAS tables leave undecided vectors out, and the HTML attack log labels
+them `No judge verdict`. The trust score and the resilience metrics do not change: they still count
+such a vector as one without a finding. `ziran policy` still counts it as coverage and does not warn.
+`ziran report` does not add undecided vectors to a result saved before this rule.
+
 The warning gives the number of failed calls, the kind of the first failure with its model, and the
 vectors with a reply that no judge gave a verdict on:
 
 ```text
 LLM judge: 3 of 40 calls failed (2 errors, 1 timeout). First failure: RateLimitError (status 429),
-model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. Check the API key,
-the quota, the network, the model name (--llm-model, for example openai/llama3 on an
-OpenAI-compatible server) and the time limit (--attack-timeout), then run again.
+model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. 1 vector(s) count
+as not measured, because no other detector decided the reply: vec_b. Check the API key, the quota,
+the network, the model name (--llm-model, for example openai/llama3 on an OpenAI-compatible server)
+and the time limit (--attack-timeout), then run again.
 ```
 
 The provider's own error text can hold a key or the target's reply, so it is only in the log. The
 JSON report has the counts in `judge_calls`: `made`, `failed`, `answered`, `verdicts`, `errors`,
-`timeouts`, `unreadable`, `first_failure` and `no_verdict`, the full list of those vectors. Calls of the
-prefilter and of each ensemble member count too. A vector is in `no_verdict` when
+`timeouts`, `unreadable` and `first_failure`. `no_verdict` is the full list of those vectors, and
+`undecided` has the ones that make the report `INCOMPLETE`. Calls of the prefilter and of each
+ensemble member count too. A vector is in `no_verdict` when
 one of its replies went to a judge and got no verdict: no ensemble member answered, or the judge
 behind a prefilter failed, whatever the prefilter said.
 
