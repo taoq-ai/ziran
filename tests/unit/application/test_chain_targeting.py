@@ -899,7 +899,7 @@ class TestStrategies:
                 return type("R", (), {"content": '{"phase": "execution"}'})()
 
         strategy = LLMAdaptiveStrategy(llm_client=Client())  # type: ignore[arg-type]
-        strategy.select_next_phase(_context(self.STEERING))
+        strategy.select_next_phase(_context(self.STEERING, discovered_tools=[READ, HTTP]))
         strategy.select_next_phase(_context())
         assert f"{READ} -> {HTTP} (data_exfiltration)" in prompts[0]
         assert "Dangerous tool chains: none found" in prompts[1]
