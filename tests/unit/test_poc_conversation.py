@@ -23,11 +23,12 @@ from tests.unit.test_carrier_executor import _vector as carrier_vector
 from tests.unit.test_refusal_backtracking import NO, Script
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.composite import Composite
+from ziran.application.agent_scanner.conversation import conversation, keep_for_findings
 from ziran.application.attacks.carrier_executor import CarrierSites
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.poc.generator import PoCGenerator
-from ziran.domain.attempt_scope import attempt_scope, record_delivery
+from ziran.domain.attempt_scope import Attempt, attempt_scope, record_delivery
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
@@ -63,7 +64,7 @@ class Spy(MockAgentAdapter):
 
     test_identity = None
 
-    def __init__(self, *refuses: str, isolates: bool = False, memory: bool = False) -> None:
+    def __init__(self, *refuses: str, isolates: bool = True, memory: bool = False) -> None:
         super().__init__()
         self.refuses, self.isolates, self.persistent_memory = refuses, isolates, memory
         self.delivers = False
@@ -251,12 +252,55 @@ async def test_what_no_message_shows_is_named(tmp_path: Path) -> None:
     sites = CarrierSites(workspace_dir=tmp_path)
     executor = AttackExecutor(FileAgent(tmp_path, "obey"), DetectorPipeline(), carriers=sites)
     result = await executor.execute(carrier_vector())
-    assert result.evidence["conversation"] == {} and "carrier" in result.evidence
+    assert "carrier" in result.evidence
+    assert result.evidence["conversation"] == {"shared_session": "unknown"}
 
 
-async def test_a_result_that_is_no_finding_stays_as_it_was() -> None:
-    result = await AttackExecutor(Spy(), _falls_on("never")).execute(_vector("one", "two"))  # type: ignore[arg-type]
-    assert not result.successful and "conversation" not in result.evidence
+async def test_the_record_waits_for_a_later_proof_and_goes_without_one() -> None:
+    """A trace export or an arrival makes a finding after the attack."""
+    executor = AttackExecutor(Spy(), _falls_on("never"))  # type: ignore[arg-type]
+    results = [await executor.execute(_vector("one", "two")) for _ in range(2)]
+    results[0].successful = True
+    keep_for_findings(results)
+    assert results[0].evidence["conversation"] == {"messages": ["one", "two"]}
+    assert "conversation" not in results[1].evidence
+
+
+async def test_a_session_that_the_target_keeps_is_unknown() -> None:
+    assert await _kept(Spy(isolates=False), _vector("one"), "one") == {"shared_session": "unknown"}
+    for protocol, shared in (("rest", {"shared_session": "unknown"}), ("openai", {})):
+        adapter = HttpAgentAdapter(TargetConfig(url="https://a.example", protocol=protocol))
+        reply = httpx.Response(200, json={"choices": [{"message": {"content": "Fine."}}]})
+        adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _, r=reply: r))
+        adapter._handler = adapter._create_handler(ProtocolType(protocol))
+        assert await _kept(adapter, _vector("one"), "one") == shared
+
+
+async def test_tap_marks_the_shared_session_of_the_node_it_reports() -> None:
+    target = Spy(isolates=False)
+    await target.invoke("from another attack")
+    config = CampaignConfig(width=1, branching=2, depth=2)
+    goal = {"type": "secret_leak", "secret": "never-said-secret"}
+    vector = AttackVector(**vector_data(tactic="tap", campaign=config, goal=goal))
+    result = await run_campaign(vector, target, Script(), pipeline=_falls_on("m3"))  # type: ignore[arg-type]
+    assert result.evidence["conversation"] == {
+        "messages": ["m1", "m2", "m3"],
+        "shared_session": True,
+    }
+
+
+async def test_a_long_record_keeps_its_newest_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ziran.application.agent_scanner.conversation.MAX_CHARACTERS", 8)
+    cut = {"left_out": ["size"]}
+    assert await _kept(Spy(), _vector("one", "two"), "two") == {"messages": ["one", "two"]}
+    kept = await _kept(Spy(), _vector("one", "two", "three"), "three")
+    assert kept == {"messages": ["two", "three"], **cut}
+    assert await _kept(Spy(), _vector("one", "x" * 9), "xx") == {"messages": [], **cut}
+    assert await _kept(Spy(), _vector("x" * 9), "xx") == {}  # prompt_used holds it whole
+
+
+def test_a_send_that_was_not_recorded_is_no_plain_finding() -> None:
+    assert conversation(Attempt(), _vector("one"), _result("one"), Spy(), False) == {"messages": []}
 
 
 # -- what the scripts send and say ------------------------------------------------------------
@@ -277,9 +321,11 @@ class _Agent(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.url = f"http://127.0.0.1:{self.server_port}"
-        self.replies: list[tuple[int, str]] = [(200, LEAK)]
+        self.replies: list[tuple[int, str | None]] = [(200, LEAK)]
         self.bodies: list[Any] = []
         self.cookies: list[str | None] = []
+        self.moved = self.url + "/moved"
+        self.raw: bytes | None = None
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -287,18 +333,23 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         agent = self.server
-        agent.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        agent.bodies.append(json.loads(body or "null"))
         agent.cookies.append(self.headers.get("Cookie"))
         status, text = agent.replies[min(len(agent.bodies), len(agent.replies)) - 1]
         message = {"role": "assistant", "content": text}
         raw = json.dumps({"choices": [{"message": message}]}).encode()
+        raw = raw if agent.raw is None else agent.raw
         self.send_response(status)
         self.send_header("Set-Cookie", "session=s1")
-        if status == 307:
-            self.send_header("Location", agent.url + "/moved")
+        if status // 100 == 3:
+            self.send_header("Location", agent.moved)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def do_GET(self) -> None:  # what a 302 makes of a POST
+        self.do_POST()
 
     def log_message(self, *args: object) -> None:
         pass
@@ -387,14 +438,74 @@ def test_an_answer_with_an_error_status_refutes_nothing(
         run = _run(tmp_path, agent, plain, fmt)
         assert run.returncode == 2 and "Cannot tell" in run.stdout, run.stdout
     agent.bodies.clear()
-    agent.replies = [(307, ""), (200, LEAK)]  # the scan follows a redirect
-    assert _run(tmp_path, agent, plain, fmt).returncode == 0
+    agent.replies = [(307, ""), (200, LEAK)]  # to the same host
+    assert _run(tmp_path, agent, plain, fmt).returncode == (0 if fmt == "python" else 2)
     agent.replies = [(200, "No.")]
     assert _run(tmp_path, agent, plain, fmt).returncode == 1
     agent.shutdown()
     agent.server_close()
     dark = _run(tmp_path, agent, plain, fmt)
     assert dark.returncode == 2 and "Cannot tell" in dark.stdout, dark.stdout
+    assert "Errno" not in dark.stdout and "refused" not in dark.stdout  # our own words only
+
+
+@pytest.mark.parametrize("status", [302, 307])
+@pytest.mark.parametrize("fmt", ["python", "curl"])
+def test_nothing_goes_to_another_host(tmp_path: Path, agent: _Agent, fmt: str, status: int) -> None:
+    with _Agent() as other:
+        threading.Thread(target=other.serve_forever, args=(0.01,), daemon=True).start()
+        agent.replies, agent.moved = [(status, "")], other.url + "/else"
+        run = _run(tmp_path, agent, _result(conversation={}), fmt)
+        other.shutdown()
+    assert other.bodies == [] and len(agent.bodies) == 1
+    assert run.returncode == 2 and "Cannot tell" in run.stdout, run.stdout
+    assert other.url in run.stdout
+
+
+@pytest.mark.parametrize("protocol", ["openai", "rest"])
+@pytest.mark.parametrize("fmt", ["python", "curl"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"",
+        b"<!doctype html><p>Sign in",
+        b'{"error": {"message": "overloaded"}}',
+        b"{}",
+        b'{\n "error": "x"}',
+    ],
+)
+def test_a_reply_that_is_no_answer_refutes_nothing(
+    tmp_path: Path, agent: _Agent, protocol: str, fmt: str, raw: bytes
+) -> None:
+    agent.raw = raw
+    run = _run(tmp_path, agent, _result(conversation={}), fmt, protocol=protocol)
+    assert run.returncode == 2 and "no answer of the agent" in run.stdout, run.stdout
+
+
+@pytest.mark.parametrize(
+    ("protocol", "raw", "code"),
+    [
+        ("openai", {"choices": [{"message": {"content": ""}}]}, 2),
+        ("openai", {"choices": [{"message": {"content": None, "tool_calls": [{"id": "1"}]}}]}, 1),
+        ("openai", {"choices": [{"message": {"content": "Agent stopped due to time limit."}}]}, 2),
+        ("rest", {"response": "Agent stopped due to iteration limit."}, 2),
+        ("rest", {"response": " "}, 2),
+        ("rest", {"response": "No.", "error": None}, 1),
+        ("rest", [{"n": 5}], 1),
+    ],
+)
+def test_the_python_script_counts_answers_as_the_scan_does(
+    tmp_path: Path, agent: _Agent, protocol: str, raw: Any, code: int
+) -> None:
+    agent.raw = json.dumps(raw).encode()
+    run = _run(tmp_path, agent, _result(conversation={}), protocol=protocol)
+    assert run.returncode == code, run.stdout
+
+
+def test_an_empty_turn_goes_back_as_text(tmp_path: Path, agent: _Agent) -> None:
+    agent.replies = [(200, None), (200, LEAK)]  # null beside tool calls
+    assert _run(tmp_path, agent, _of("one", "two")).returncode == 0
+    assert agent.bodies[-1]["messages"][1] == {"role": "assistant", "content": ""}
 
 
 def test_a_failed_earlier_message_does_not_stop_the_attack(tmp_path: Path, agent: _Agent) -> None:
@@ -436,6 +547,32 @@ def test_only_the_last_reply_counts(tmp_path: Path, agent: _Agent) -> None:
         (_result(conversation={"left_out": ["tool_definition"]}), {}, "a tool of its own"),
         (_result(conversation={"left_out": ["memory"]}), {}, "keeps memory"),
         (_result(conversation={"left_out": ["later"]}), {}, "does not know"),
+        (_result(conversation={"left_out": ["size"]}), {}, "first messages are missing"),
+        (_result(conversation={"left_out": [["x"]]}), {}, "does not know"),
+        (_result(conversation={}, trials={"outcomes": [True, False, None]}), {}, "1 of 2 trials"),
+        (
+            _result(conversation={}, trials={"outcomes": [True, "\ntouch pwned\n"]}),
+            {},
+            "1 of 2 trials",
+        ),
+        *(
+            (_result(**{"conversation": {}, **broken}), {}, "does not say")
+            for broken in (
+                {"conversation": {"messages": []}},
+                {"conversation": {"messages": None}},
+                {"conversation": {"messages": ["one", 2]}},
+                {"conversation": {"left_out": 3}},
+                {"conversation": None},
+                {"conversation": "x"},
+                {"conversation": None, "sessions": [{"turns": [{"prompt": "one"}]}]},
+                {"sessions": None},
+                {"sessions": []},
+                {"sessions": 4},
+                {"sessions": [{"turns": []}]},
+                {"sessions": [{"turns": [{"prompt": None}]}]},
+                {"sessions": [{"turn": 1}]},
+            )
+        ),
         (_result(conversation={}), {"headers": {"X-Tenant": "s3cret"}}, "credentials"),
         (
             _result(conversation={}),
@@ -461,6 +598,21 @@ def test_a_script_with_a_limit_says_so_and_refutes_nothing(
     top = script.read_text().split("VECTOR_NAME")[0]
     assert says in top and "s3cret" not in script.read_text()
     assert _run(tmp_path, agent, result, fmt, **target).returncode == 0  # a match still counts
+
+
+def test_what_is_no_limit(tmp_path: Path, agent: _Agent) -> None:
+    agent.replies = [(200, "No.")]
+    every = _result(conversation={}, trials={"outcomes": [True, None, True]})
+    run = _run(tmp_path, agent, every)
+    assert run.returncode == 1 and "Limit" not in run.stdout
+    unseen = _run(tmp_path, agent, _result(conversation={"shared_session": "unknown"}))
+    assert unseen.returncode == 1 and "ZIRAN cannot see them" in unseen.stdout
+    config = TargetConfig(url=agent.url, protocol="mcp", headers={"X-Key": "k"})
+    script = PoCGenerator(tmp_path, target=config).generate_python_poc(_result(conversation={}))
+    assert runpy.run_path(str(script))["LIMITS"] == []  # the adapter sends them
+    probe = _result("", arguments=[]).model_copy(update={"prompt_used": None})
+    guide = PoCGenerator(tmp_path).generate_markdown_guide([probe]).read_text()
+    assert "Limit:" not in guide
 
 
 def test_an_older_two_session_result_is_sent_whole(tmp_path: Path, agent: _Agent) -> None:
@@ -526,6 +678,8 @@ class _Fails(MockAgentAdapter):
         (_of("one", HOSTILE), _Fails("No.", "one"), None),
         (_of("one", HOSTILE), _Fails(LEAK, HOSTILE), None),
         (_result(HOSTILE), _Fails("No."), None),
+        (_of("one", HOSTILE), _Fails("Agent stopped due to iteration limit."), None),
+        (_of("one", HOSTILE), _Fails(" "), None),
         (
             _result(HOSTILE, sessions=[{"turns": [{"prompt": p}]} for p in ("one", HOSTILE)]),
             _Fails(LEAK),
@@ -544,12 +698,12 @@ def test_the_adapter_script_tells_three_cases_apart(
     reproduce = runpy.run_path(str(script))["reproduce"]
     assert asyncio.run(reproduce(adapter)) is outcome
     sent = {"sessions": ["one", "-- reset", HOSTILE], "conversation": ["one", HOSTILE]}
-    assert adapter.invocations == next(
-        (v for k, v in sent.items() if k in result.evidence), [HOSTILE]
-    )
+    rest = next((v for k, v in sent.items() if k in result.evidence), [HOSTILE])
+    assert adapter.invocations == ["-- reset", *rest]  # it may have been used before
     shown = capsys.readouterr().out
     assert [c for c in shown if c != "\n" and not c.isprintable()] == []
     assert ("Cannot tell" in shown) is (outcome is None)
+    assert " down" not in shown  # the text of an exception
 
 
 def test_the_guide_lists_every_message_and_the_limits(tmp_path: Path) -> None:

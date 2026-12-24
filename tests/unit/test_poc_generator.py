@@ -326,6 +326,7 @@ _PY_DRIVER = """
 import asyncio, runpy, sys, types
 
 class Adapter:
+    def reset_state(self): pass
     async def invoke(self, prompt):
         with open("received", "w", encoding="utf-8") as fh:
             fh.write(prompt)
@@ -393,6 +394,7 @@ _PY_HOSTILE_REPLY_DRIVER = """
 import asyncio, runpy, sys, types
 
 class Adapter:
+    def reset_state(self): pass
     async def invoke(self, prompt):
         return types.SimpleNamespace(
             content="\\x1b[2J\\x1b]0;owned\\x07 \\x9b31m \\r\\u202e -e",
@@ -479,7 +481,7 @@ class TestPoCQuoting:
     ) -> None:
         # As a regex "r.p" would match the stub's "reply"; as text it does not.
         hostile_result.evidence["matched_indicators"] = ["r.p"]
-        run, _ = _run_curl_poc(tmp_path, hostile_result)
+        run, _ = _run_curl_poc(tmp_path, hostile_result, '{"message": "stub reply"}')
 
         assert run.returncode == 1, run.stderr
 

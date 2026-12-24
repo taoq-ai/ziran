@@ -539,6 +539,7 @@ def test_without_an_http_target_the_python_poc_drives_an_adapter(
     driver = (
         "import asyncio, runpy, sys, types\n"
         "class Adapter:\n"
+        "    def reset_state(self): pass\n"
         "    async def invoke(self, prompt):\n"
         "        return types.SimpleNamespace(content=sys.argv[2], tool_calls=[])\n"
         "module = runpy.run_path(sys.argv[1])\n"

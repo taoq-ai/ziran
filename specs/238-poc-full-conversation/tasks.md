@@ -10,3 +10,6 @@
 - [x] Reverse each guard once and see a test fail.
 - [x] Update the CLI reference, the attack vector page and the changelog.
 - [x] Run the tests and the repository checks.
+- [x] Record the attack of findings that are made after it, and test them with `--trace-export`.
+- [x] Send nothing to the address of a redirect to another host.
+- [x] Read a reply that is no answer, and a record that is empty or malformed, as "Cannot tell".

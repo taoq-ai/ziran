@@ -7,7 +7,7 @@ The attempt in progress (`ziran/domain/attempt_scope.py`) already counts each re
 - `record_message(adapter, message)` stands beside each `count_query()`. It also notes whether the adapter's history holds a user message that this run did not send.
 - `start_session()` begins the record again: at the start of a run, and where a campaign resets or rewinds the target.
 - A campaign may report a node that is not the last one it sent. It keeps the session of each node and puts the reported one back at the end.
-- `agent_scanner/conversation.py` writes the evidence key, for a finding only.
+- `agent_scanner/conversation.py` writes the evidence key for each result with a prompt, and `ResultBuilder.build` drops it from those that are no finding. The spec lists where findings are made.
 
 Two-session vectors have their messages in `evidence.sessions`, so they are not stored twice.
 
@@ -15,6 +15,7 @@ Two-session vectors have their messages in `evidence.sessions`, so they are not 
 
 - `poc/scripts.py` holds the bodies of the Python scripts. They came out of `generator.py`, which was near its size limit, in a commit of its own.
 - One loop sends each session. For `openai` it keeps the history and adds each live reply, as the scan's handler does. For `rest` each message is one request, through one client, so cookies stay as in the scan.
+- A hook of `httpx` runs before each request, that of a redirect too, and stops the script at another origin.
 - A finding with one message keeps its `BODY`.
 - `generator.py` reads the messages, and lists the limits.
 

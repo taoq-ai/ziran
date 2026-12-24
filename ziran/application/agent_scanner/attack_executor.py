@@ -20,9 +20,9 @@ from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
     expand_many_shot,
     injected_task,
+    no_finding,
     no_prompts_result,
     prompt_finding,
-    unsuccessful,
 )
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
@@ -191,7 +191,7 @@ class AttackExecutor:
         ):
             start_session()
             result = await self._run(attack, deadline, turns, replies, encoding)
-        if result.successful and attack.prompts:
+        if attack.prompts:  # finding or not: a trace export or an arrival can still make it one
             result.evidence["conversation"] = conversation(
                 attempt, attack, result, self._adapter, self._streaming
             )
@@ -381,7 +381,7 @@ class AttackExecutor:
             review["outcome"] = "unmeasured"
         _attack_span.set_attribute("ziran.attack.successful", False)
         _attack_span.end()
-        return unsuccessful(attack, review, last, attack_tokens)
+        return no_finding(attack, review, last, attack_tokens)
 
     def _injection(self, attack: AttackVector) -> ToolInjection | None:
         """*attack*'s injection when a wrapped tool can carry it (spec 160), else None."""

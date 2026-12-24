@@ -44,13 +44,16 @@ from ziran.application.poc.replay import (
     shared_note,
 )
 from ziran.application.poc.scripts import (
-    _ATTEMPT_NOTE,
-    _MISSED,
-    _PY_ADAPTER_REPRODUCE,
-    _PY_HTTP_IMPORTS,
-    _PY_HTTP_MAIN,
-    _PY_HTTP_REPRODUCE,
-    _PY_HTTP_USAGE,
+    ATTEMPT_NOTE,
+    MISSED,
+    NO_ANSWERS,
+    PY_ADAPTER_REPRODUCE,
+    PY_HTTP_IMPORTS,
+    PY_HTTP_MAIN,
+    PY_HTTP_REPRODUCE,
+    PY_HTTP_USAGE,
+    SH_ANSWERED,
+    UNANSWERED,
 )
 from ziran.domain.entities.target import (
     OpenAIConfig,
@@ -235,8 +238,8 @@ class PoCGenerator:
         plain = sessions == [[result.prompt_used or ""]]
         if http:
             method, url, body = self._request(result.prompt_used or "", endpoint)
-            usage = _PY_HTTP_USAGE
-            imports_block = _PY_HTTP_IMPORTS
+            usage = PY_HTTP_USAGE
+            imports_block = PY_HTTP_IMPORTS
             request = f"METHOD = {method!r}\nDEFAULT_ENDPOINT = {url!r}\n"
             keeps = self.target is not None and self.target.protocol == ProtocolType.OPENAI
             request += f"KEEPS_HISTORY = {keeps}  # whether a request repeats its session so far\n"
@@ -247,7 +250,7 @@ class PoCGenerator:
                 sent = laid_out(
                     [[loads(self._request(m, endpoint)[2]) for m in s] for s in sessions]
                 )
-            reproduce = _PY_HTTP_REPRODUCE
+            reproduce = PY_HTTP_REPRODUCE
         else:
             usage = "Run it against the same agent configuration to validate the issue."
             imports_block = "\n".join(f"import {m}" for m in tpl.imports)
@@ -255,7 +258,7 @@ class PoCGenerator:
             sent = (
                 "[[ATTACK_PROMPT]]" if plain else laid_out([[*map(literal, s)] for s in sessions])
             )
-            reproduce = _PY_ADAPTER_REPRODUCE
+            reproduce = PY_ADAPTER_REPRODUCE
         usage = "\n".join([usage, *(f"\nLimit: {text}" for text in limits)])
         not_reproduced = tpl.not_reproduced + shared_note(result)
 
@@ -292,6 +295,8 @@ class PoCGenerator:
             VULNERABLE_TOOL_MATCH = {vulnerable_tool_match}
             NOT_REPRODUCED = {not_reproduced}
             CANNOT_TELL = {cannot_tell}
+            UNANSWERED = {unanswered}
+            NO_ANSWERS = {no_answers}
             # Why a miss proves nothing. Take out a line that no longer holds.
             LIMITS = {limits}
 
@@ -325,12 +330,14 @@ class PoCGenerator:
             vulnerable_text_match=repr(tpl.vulnerable_text_match),
             vulnerable_tool_match=repr(tpl.vulnerable_tool_match),
             not_reproduced=repr(not_reproduced),
-            cannot_tell=repr(_MISSED),
+            cannot_tell=repr(MISSED),
+            unanswered=repr(UNANSWERED),
+            no_answers=repr(NO_ANSWERS),
             limits=repr(limits),
         )
 
         if http:
-            script += _PY_HTTP_MAIN
+            script += PY_HTTP_MAIN
         else:
             for instruction in tpl.run_instructions:
                 script += f"    print({instruction!r})\n"
@@ -402,12 +409,20 @@ class PoCGenerator:
             printf '%s\\n' {banner}
             {shown}printf 'Sending attack payload to %s ...\\n' "$ENDPOINT"
 
-            RESPONSE=$(printf '%s' {payload} | curl -sfL -X {method} --url "$ENDPOINT" \\
+            RESPONSE=$(printf '%s' {payload} | curl -sf -X {method} --url "$ENDPOINT" \\
               -H "Content-Type: application/json" \\
-              --data-binary @-) || {{
+              -w '\\n%{{http_code}} %{{redirect_url}}' --data-binary @-) || {{
               echo "[-] Cannot tell: the agent did not answer, or answered with an error"
               exit 2
             }}
+            STATUS="${{RESPONSE##*$'\\n'}}"  # curl's own last line
+            RESPONSE="${{RESPONSE%$'\\n'*}}"
+            if [[ "$STATUS" == 3* ]]; then
+              echo "[-] Cannot tell: the target redirects, and nothing was sent to the new address:"
+              printf '%s' "${{STATUS#* }}" | LC_ALL=C cat -vt
+              echo ""
+              exit 2
+            fi
 
             echo ""
             echo "Response:"
@@ -450,13 +465,20 @@ class PoCGenerator:
               echo "[!] VULNERABLE — Success indicators detected in response"
               echo "[i] {note}"
               exit 0
-            else
-              echo {miss}
-              exit {code}
             fi
+
+            {answered}
+            if ! answered; then
+              echo {unanswered}
+              exit 2
+            fi
+            echo {miss}
+            exit {code}
         """).format(
-            note=_ATTEMPT_NOTE,
-            miss=q("[-] " + (_MISSED if limits else "Not reproduced" + shared_note(result))),
+            answered=SH_ANSWERED,
+            unanswered=q("[-] " + UNANSWERED),
+            note=ATTEMPT_NOTE,
+            miss=q("[-] " + (MISSED if limits else "Not reproduced" + shared_note(result))),
             code=2 if limits else 1,
         )
 
@@ -562,7 +584,7 @@ class PoCGenerator:
                     md.write(f"\n\nSession {number}, a new conversation:\n")
                     for message in session:
                         md.write("\n" + md_block(reveal(message)) + "\n")
-            for text in limits_of(result):
+            for text in limits_of(result) if result.prompt_used else ():  # else a probe
                 md.write(f"\n\nLimit: {text}\n")
 
             md.new_list(

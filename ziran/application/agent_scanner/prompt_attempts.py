@@ -139,7 +139,7 @@ def prompt_finding(
     )
 
 
-def unsuccessful(
+def no_finding(
     attack: AttackVector,
     review: dict[str, Any],
     last: tuple[str | None, str | None],

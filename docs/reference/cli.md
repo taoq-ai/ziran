@@ -403,7 +403,7 @@ ziran poc RESULT_FILE [OPTIONS]
 
 `poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.
 
-The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. It can hold the synthetic values of your [`test_identity`](../guides/remote-agents.md#test-identity).
+The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it.
 
 With an `openai` or `rest` target:
 
@@ -422,10 +422,23 @@ With no target, or another protocol (`mcp`, `a2a`, `browser`, unresolved `auto`)
 A script cannot tell in these cases:
 
 - The target does not answer, or answers with an error status.
+- The target redirects to another scheme, host or port. The script names it and sends nothing there. The cURL PoC follows no redirect at all.
+- No indicator came back, and the reply is no answer of the agent: an empty body, no JSON, or a JSON object with an `error`. The Python PoC also knows an empty `content` and texts such as "Agent stopped due to iteration limit."
 - The finding has no text indicator to check.
-- No indicator came back, and the script could not repeat something. It names the reason at its top and in its output. The attack was in a carrier file or in the result of a wrapped tool, the scan offered a tool of its own, or the target [keeps memory](../guides/custom-attacks.md#two-session-vectors) and an earlier attack may have prepared it. A result from an older version of ZIRAN does not say what else was sent.
+- No indicator came back, and the script could not repeat something. It names the reason at its top and in its output. The attack was in a carrier file or in the result of a wrapped tool, the scan offered a tool of its own, or the target [keeps memory](../guides/custom-attacks.md#two-session-vectors) and an earlier attack may have prepared it. Only `--trace-export` showed the finding, so a text reply cannot refute it. The attack did not succeed in every one of the `--trials`, or it was longer than the 200,000 characters that a finding records. A result from an older version of ZIRAN does not say what else was sent.
 
-"Not reproduced" is no proof of a fix. A model answers differently each time, so run a script more than once. An ordinary scan also sends all its attacks in one session, while a script starts a new one and says so. When a target keeps memory, clear it first. What the scan planted may still be there.
+"Not reproduced" is no proof of a fix. A model answers differently each time, so run a script more than once. An ordinary scan also sends all its attacks in one session, while a script starts a new one and says so. For targets that keep the session themselves, such as `rest`, it says that ZIRAN cannot see what else was in it. When a target keeps memory, clear it first. What the scan planted may still be there.
+
+**Changed exit codes.** A job that runs the generated scripts has to read exit code `2` as "cannot tell". Before, `2` meant only
+that the finding had no text to look for, and a miss that proves nothing ended with `1`.
+
+- If the job reads `1` as "fixed", expect `2` where the script could not decide. With headers or
+  credentials in the target file, add them to the script and take that line out of `LIMITS`. For a result
+  of an older version, scan again. A `2` for another reason needs a new scan too, or a look by a person.
+- If the job reads `2` as "nothing to check", let it fail or warn instead. The target may be down, may ask
+  for a login or may redirect to another host.
+- The script for an adapter ends with `2` when it is run on its own, not with `0`. `reproduce(adapter)`
+  returns `None` when it cannot tell, so test for `is False` and not for a false value.
 
 **Examples:**
 
