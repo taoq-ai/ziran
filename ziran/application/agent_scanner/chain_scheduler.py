@@ -180,8 +180,8 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
     """Refuse a resume that would rank otherwise than the interrupted run did.
 
     Raises:
-        ValueError: the policy, its version, the seed, the prior, the threshold or the query cap
-            differs, by name.
+        ValueError: the policy, its version, the seed, the prior, the threshold, the query cap
+            or the number of trials differs, by name.
     """
     artifact = config.get("exploit_prior")
     now = {"policy": config.get("chain_scheduler", "legacy")}
@@ -194,6 +194,7 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
             "prior": stored.prior_sha256,
             "stop_below": stored.stop_below,
             "chain_queries": stored.chain_queries,
+            "trials": stored.trials,
         }
         now |= {
             "policy version": POLICY_VERSION,
@@ -201,6 +202,7 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
             "prior": None if artifact is None else artifact.sha256,
             "stop_below": config.get("stop_below"),
             "chain_queries": config.get("chain_queries"),
+            "trials": int(config.get("trials", 1)),
         }
         if stored.python != platform.python_version():
             logger.warning("chain_scheduler_python_changed", stored=stored.python)  # may draw anew

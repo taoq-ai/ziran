@@ -183,7 +183,8 @@ def _earned(
         )
     told = reported(mine, results)  # a confirmation no result reports stops nothing (FR-008)
     stops: set[str] = {s for s in state.stops if s != "confirmed" or told}
-    stops |= {"budget" if n.reason == "budget_unknown_max" else n.reason for n in not_run}
+    if any(n.reason in ("budget", "budget_unknown_max") for n in not_run):
+        stops.add("budget")  # another reason for a missing run says nothing about the whole chain
     first, *others = [s for s in get_args(StopReason) if s in stops] or [None]
     # shortcut: every attacker vector of a scan has one profile, so the last one is the strongest;
     # choose by rung once a chain has rungs (T019)

@@ -544,8 +544,9 @@ class TestStops:
             made.model_copy(update={"chain_key": None})
         ]
         result = _build(steering, _ran("v0", NEGATIVE))
-        assert (_attempt_of(result)["stop"], _attempt_of(result)["stop_also"]) == ("futile", [])
-        _says(result, "1 of 1 trials of v1 did not run: futile")
+        # one failure and no threshold: the note of v1 alone does not make the chain futile
+        assert (_attempt_of(result)["stop"], _attempt_of(result)["stop_also"]) == (None, [])
+        _says(result, "not exhausted: 1 of 2", "1 of 1 trials of v1 did not run: futile")
         assert ("it ran once as the library has it" in "".join(_lines(result))) == bool(queries)
 
     def test_a_refusal_by_the_query_cap_stops_for_the_budget(self) -> None:

@@ -277,7 +277,7 @@ class ChainAttempt(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        """No writer and no file may say more than the attempts earned."""
+        """Fields that contradict each other are refused. The records themselves are not counted again."""
         absent = [name for name in _TOGETHER if getattr(self, name) is None]
         if 0 < len(absent) < len(_TOGETHER):
             raise ValueError(f"{', '.join(absent)} must be set beside the other scheduler fields")
