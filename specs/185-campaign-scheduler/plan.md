@@ -40,7 +40,9 @@ No violations.
 | `ziran/domain/entities/capability.py` | `ChainAttempt` additions, omitted from the dump when unset |
 | `ziran/domain/entities/chain_plan.py` | `ChainRank` and `ChainTarget`, moved out of `phase.py`, which still exports them; `ChainRank` additions; `ChainTarget.rungs` (vector ids per rung) |
 | `ziran/domain/entities/phase.py` | `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
-| `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; stop reasons; the bound stream and the bound in `attempts`; `status` computed as today |
+| `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; the bound in `attempts`; `status` computed as today |
+| `ziran/application/agent_scanner/chain_attempts.py` | new: which attempts of a chain count, its outcome, the bound stream, the bound and the stop reasons; the most queries a vector sends. Split from `chain_planner.py` for its size |
+| `ziran/application/agent_scanner/chain_admission.py` | new: one lock per chain, the reservation and the question to `should_run` |
 | `ziran/application/agent_scanner/chain_scheduler.py` | new: `SchedulerRecord`, the choice of basis and model shape, the check on a resume. Its own module because `checkpoint.py` and `exploit_prior.py` need it and `chain_planner.py` imports the second |
 | `ziran/application/agent_scanner/chain_targeting.py` | `plan` binds attacker-tactic library vectors of the chain's family through `_render` and attaches a `CanaryEgressGoal` on the sink itself; records unavailable rungs; reads `evidence.trigger.exposures` and `coverage` |
 | `ziran/application/agent_scanner/phase_executor.py` | passes policy, seed and phase occurrence to `replan`; holds the chain lock, asks `should_run`, writes the reservation before rungs 2 to 4; one expensive vector per chain at a time; under `--stop-below`, an adapter lock, a reset and no cache for bound-eligible attempts; records declined vectors as `skipped` |

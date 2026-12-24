@@ -63,8 +63,12 @@
   not see by default. There is no command line flag yet.
 - A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
   check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
-  that several agents share. A chain whose attempts are all unmeasured stays among those that go
-  first.
+  that several agents share.
+- A chain that is done goes last: one that was confirmed or that the judge saw succeed, one whose
+  vectors all ran, and one whose last three attempts gave no outcome, because they were refused,
+  failed or stayed unmeasured. `ChainRank.eligible` says which it is, or `live`.
+- Two chains with the same tools and different owners each have their own attempts under `mean` and
+  `thompson`.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
   rules a send out.
 - A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A

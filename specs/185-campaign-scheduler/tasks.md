@@ -47,7 +47,8 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 ## Phase 3: stopping, the bound and the cap (US2, US4)
 
-Before T008:
+Before T008 (the first point is settled in `spec.md`, US2 scenario 10; the last two are done with
+T012; the split holds for each later part):
 
 - The tool-name fix this part waited for is in (spec 227): real scans have the oracle basis through
   the wrapper. An attempt there can stay unmeasured (`no_marker`), so the stop part has to say what
@@ -58,7 +59,7 @@ Before T008:
   owners are told apart.
 - `should_run` cannot see the records in `AttemptLog.unmeasured`, so T012 has to pass them to it.
 
-- [ ] T008 [US2] In `tests/unit/application/test_chain_scheduler.py`, stop part: each stop
+- [x] T008 [US2] In `tests/unit/application/test_chain_scheduler.py`, stop part: each stop
   reason and the precedence with `stop_also`; 28 against 29 failures at 0.10; at
   `stop_below = U(20)`, 20 continue and 21 stop; `attempts_needed` at the four thresholds;
   refused, blocked and errored attempts are not failures; a detector-level success and an
@@ -67,12 +68,12 @@ Before T008:
   one measured attempt lacks `fresh_session`; `mixed_basis`; a replayed record in no count;
   `status` equal to today's rule under every policy with `outcome` beside it; `should_run`
   reads only its own chain's records and reservations.
-- [ ] T009 [US2] Same file, cap part: two admissions racing for the last query admit one; a
+- [x] T009 [US2] Same file, cap part: two admissions racing for the last query admit one; a
   vector with no configured maximum is refused under a cap; a timeout after one sent query
   charges one; a partial run charges what it sent; an interruption before the record is written
   charges the reservation in full on resume; a second resume charges nothing twice; library
   vectors of a stopped chain are not charged to it.
-- [ ] T010 [US2] Same file, anytime-validity part: a seeded simulation with history-dependent
+- [x] T010 [US2] Same file, anytime-validity part: a seeded simulation with history-dependent
   success chances and a stop at an arbitrary n, in which the share of runs that reach "zero
   successes and mean chance above the bound" is at most 0.05 plus three standard errors; one
   stream for the chances and another for the outcomes.
@@ -84,13 +85,14 @@ Before T008:
   and are counted as library coverage; under `--stop-below` each bound-eligible attempt is
   reset first, runs alone on the adapter and skips the cache; the gate's exit code is equal
   with and without the new fields.
-- [ ] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
-  cap in `chain_planner.py`. Add `ChainRank.eligible`, the `policy` and `stop_below` arguments of
-  `attempts`, the `stop_below` and `chain_queries` arguments of `replan`, and the comparison of
-  `stop_below` with the checkpoint on a resume, with its test in
+- [x] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
+  cap in `chain_planner.py` and `chain_attempts.py`, and the chain's lock with its reservations in
+  `chain_admission.py`. Add `ChainRank.eligible`, the `stop_below` and `chain_queries` arguments of
+  `replan`, and the comparison of both with the checkpoint on a resume, with its test in
   `test_scanner_incremental_checkpoint.py`.
-- [ ] T013 [US2] Wire admission, the locks and the reservations into `phase_executor.py` and
-  `trials.py`.
+- [ ] T013 [US2] Wire `Admission` into `phase_executor.py` and `trials.py`. Until then a stop only
+  ranks a chain last. The records of finished trials have to be readable before the next trial of
+  the same vector is asked for, and `budget` also has to hold when the campaign's budget is spent.
 - [ ] T014 [US4] Report tests for console, Markdown, HTML, JSON and SARIF
   (`tests/unit/test_chain_sarif.py`): each line of `contracts/scheduler-cli.md`; tier, observed
   hops and attempt outcome as three facts and no single level; the mixed-rung wording; the
@@ -99,7 +101,8 @@ Before T008:
   without the contract's fields renders as today.
 - [ ] T015 [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
   `metadata["scheduler"]`. Add the `ChainAttempt` fields of `data-model.md`, except `rungs`,
-  omitted from the dump when unset.
+  omitted from the dump when unset, and the `policy` and `stop_below` arguments of `attempts` that
+  fill them. Two chains of different owners are told apart by `ChainTarget.chain_key` there too.
 
 ## Phase 4: rungs (US3)
 
@@ -110,7 +113,8 @@ Before T008:
   4 as unavailable; rungs are told apart by `tactic`; a confirmation of the bound vector has
   spec 186's event on the chain's sink.
 - [ ] T017 [US3] In `tests/unit/application/test_chain_scheduler.py`, rung part: rung 2 skipped
-  without tool interception; three unsubmitted attempts advance the rung; `unsubmittable` and
+  without tool interception; three attempts in a row without an outcome advance the rung;
+  `unsubmittable` and
   `exhausted`; with `evidence.trigger` present, empty `exposures` and complete coverage skip
   rung 2, unknown coverage skips nothing, and no value skips a user-turn rung; an exposure's
   tool is read from the entry's `node` and `owner`, and an entry without `node` falls back to
@@ -120,7 +124,8 @@ Before T008:
   carries the goal and is skipped once its chain is confirmed;
   `tests/unit/test_attacker_profiles.py` runs unchanged.
 - [ ] T019 [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
-  `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`.
+  `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`, and the
+  most queries of a PAIR, TAP and live Crescendo vector to `max_queries`.
 
 ## Phase 5: CLI, benchmark, docs and gates
 

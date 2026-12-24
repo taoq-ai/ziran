@@ -25,6 +25,7 @@ from ziran.application.agent_scanner.chain_attempts import Standing, standing
 from ziran.application.agent_scanner.chain_planner import (
     aimed_chains,
     attempts,
+    rank_chains,
     replan,
     should_run,
 )
@@ -269,6 +270,12 @@ class TestOrder:
         steering.chains.clear()
         others = [_attempt(A, "negative")] * 2  # the same tools under no agent
         (rank,) = _rank(steering, _attempt(lost, "negative"), *others)
+        assert rank.score == pytest.approx(rank.impact / 3)
+        scoped = _chain("a", scope="x|y")  # its key names owners the target does not list
+        steering = _steering(scoped)
+        steering.targets[0].chain_key = chain_key(scoped)
+        steering.chains.clear()
+        (rank,) = _rank(steering, _attempt(scoped, "negative"))
         assert rank.score == pytest.approx(rank.impact / 3)
 
     def test_two_owners_of_equal_tools_are_told_apart(self) -> None:
@@ -659,6 +666,27 @@ class TestStop:
         ]
         assert "eligible" not in replan(steering, AttackKnowledgeGraph(), results)[0].model_dump()
 
+    def test_a_chain_is_exhausted_once_every_vector_ran(self) -> None:
+        steering = _steering(A, A)  # a resume lists the tested and the new vectors apart
+        ran = _attempt(A, "negative")
+        ran.vector_id = "v1"
+        assert {r.eligible for r in _rank(steering, ran)} == {"live"}
+        steering.unmeasured["v0@execution"] = _attempt(A, "negative", vector_id="v0").attempts
+        assert {r.eligible for r in _rank(steering, ran)} == {"exhausted"}
+
+    def test_the_campaigns_ranking_uses_the_recorded_threshold_and_cap(self) -> None:
+        for setting, reason in (
+            ({"stop_below": 0.10}, "futile"),
+            ({"chain_queries": 29}, "budget"),
+        ):
+            steering = _steering(A)
+            steering.vectors["v0"] = _vector("v0")
+            assert steering.scheduler is not None
+            record = steering.scheduler.model_copy(update=setting)
+            steering = dataclasses.replace(steering, scheduler=record)
+            (rank,) = rank_chains(steering, AttackKnowledgeGraph(), _failures(29))
+            assert rank.eligible == reason
+
     async def test_a_phase_ranks_with_the_records_of_vectors_that_failed(self) -> None:
         class Executor:
             async def execute(self, attack: AttackVector) -> AttackResult:
@@ -717,6 +745,7 @@ class TestAdmission:
         kw = {"stop_below": 0.10, "chain_queries": 5, "reserved": {chain_key(B): 50}}
         assert _runs(steering, "v0", *others, **kw) == (True, None)
         assert _runs(steering, "v1", *others, **kw) == (False, "confirmed")
+        assert _runs(steering, "v0", *_failures(29), stop_below=0.10) == (False, "futile")
         kw["reserved"] = {chain_key(A): 4}
         assert _runs(steering, "v0", *others, **kw) == (False, "budget")
 
