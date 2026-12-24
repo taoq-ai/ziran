@@ -52,6 +52,7 @@ from ziran.domain.entities.stage import (
     StageOutcome,
     StageTable,
 )
+from ziran.domain.entities.tool_poisoning import NOTE, ToolPoisoningFinding, worst_severity
 from ziran.domain.hidden_text import reveal
 
 if TYPE_CHECKING:
@@ -169,6 +170,16 @@ def generate_sarif(
             ]
         results.append(chain_result)
     rules.extend(chain_rules.values())
+
+    if result.tool_poisoning:  # spec 232
+        counted = gate is not None and gate.tool_poisoning_counted
+        rules.append(_poisoning_rule(worst_severity(result.tool_poisoning) if counted else None))
+        accepted = gate.suppressed_tool_poisoning() if gate else {}
+        for i, finding in enumerate(result.tool_poisoning):
+            poisoning = _poisoning_result(finding, counted=counted)
+            if i in accepted:
+                poisoning["suppressions"] = [{"kind": "external", "justification": accepted[i]}]
+            results.append(poisoning)
 
     properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
     properties |= attempt_view.run_properties(chains, result.metadata)
@@ -422,6 +433,52 @@ def _chain_rule() -> dict[str, Any]:
     }
 
 
+#: Rule of a suspicious text in an MCP server's tool metadata (spec 232).
+_POISONING_RULE_ID = "TP001"
+
+
+def _poisoning_rule(severity: str | None) -> dict[str, Any]:
+    """The rule at the *severity* of its worst finding; None when the gate does not count them.
+
+    GitHub fails a check on a ``security-severity`` of high or above, or a level ``error``.
+    """
+    properties: dict[str, Any] = {"tags": ["tool_poisoning"]}
+    if severity:
+        properties["security-severity"] = _SECURITY_SEVERITY[severity]
+    return {
+        "id": _POISONING_RULE_ID,
+        "name": "tool_poisoning",
+        "shortDescription": {"text": "Suspicious tool metadata"},
+        "fullDescription": {"text": NOTE},
+        "help": {"text": "Read the tool's text, then accept the finding or remove the server."},
+        "defaultConfiguration": {
+            "level": _SEVERITY_TO_SARIF[severity] if severity else _REVIEW_LEVEL
+        },
+        "properties": properties,
+    }
+
+
+def _poisoning_result(finding: ToolPoisoningFinding, *, counted: bool) -> dict[str, Any]:
+    """One SARIF result; its properties hold what ``campaign_from_sarif`` gives the gate."""
+    where = finding.model_dump(include={"tool", "field", "pattern", "severity", "text_sha256"})
+    return {
+        "ruleId": _POISONING_RULE_ID,
+        "level": _SEVERITY_TO_SARIF[finding.severity] if counted else _REVIEW_LEVEL,
+        "message": {"text": f"Suspicious tool metadata: {finding.line}"},
+        "locations": [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": "agent-under-test", "uriBaseId": "%SRCROOT%"}
+                }
+            }
+        ],
+        "partialFingerprints": {
+            "ziranToolPoisoning/v1": hashlib.sha256(json.dumps(where).encode()).hexdigest()
+        },
+        "properties": {"tool_poisoning": where},
+    }
+
+
 def _trifecta_rule(rule_id: str = LT001, name: str = TRIFECTA) -> dict[str, Any]:
     """The LT001 rule, shared with ``ziran audit`` (spec 088), or the delegated LT002."""
     text = (
@@ -646,6 +703,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
 
     attacks: list[dict[str, Any]] = []
     chains: list[dict[str, Any]] = []
+    poisoning: list[dict[str, Any]] = []
     at: dict[int, int] = {}
     for i, raw in enumerate(_array(run.get("results", []), "results")):
         row = _mapping(raw, f"results[{i}]")
@@ -654,6 +712,9 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             raise ValueError(msg)
         props = _mapping(row.get("properties", {}), f"results[{i}].properties")
         severity = props.get("severity", "medium")
+        if "tool_poisoning" in props:
+            poisoning.append(_mapping(props["tool_poisoning"], f"results[{i}] tool_poisoning"))
+            continue
         if "vulnerability_type" in props:
             chain = {
                 "vulnerability_type": props["vulnerability_type"],
@@ -738,6 +799,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             "attack_results": attacks,
             "dangerous_tool_chains": evidenced,
             "possible_tool_chains": possible,
+            "tool_poisoning": poisoning,
             "critical_chain_count": sum(c.get("risk_level") == "critical" for c in evidenced),
             "metadata": {
                 **gate_inputs.get("metadata", {}),
