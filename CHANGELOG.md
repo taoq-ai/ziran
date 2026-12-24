@@ -61,7 +61,8 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   that names the limit. The scan reads `INCOMPLETE`, and `ziran ci` fails if no attack was measured.
   A resumed scan tries such an attack again.
 - Utility tasks and the probes of a multi-agent scan now have a time limit of `--attack-timeout` for a
-  CrewAI crew and an AutoGen agent.
+  CrewAI crew and an AutoGen agent. A crew that never returns no longer keeps a scan from writing its
+  reports.
 - A custom adapter whose agent takes one run at a time can set `run_lock`.
 - The Anthropic adapter no longer sends the prompt of an attack that is still running along with
   another one, and a request that failed leaves no prompt in the conversation.

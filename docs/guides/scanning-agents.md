@@ -126,6 +126,9 @@ An attack that reaches `--attack-timeout`, or that `--phase-timeout` cuts while 
 unmeasured on every target, and its result names the limit. The scan then reads `INCOMPLETE`, and
 `ziran ci` fails when no attack was measured. A resumed scan tries such an attack again.
 
+If a call of a crew never returns, the scan still ends at its limits and writes its reports. The
+process can then wait for CrewAI's own thread. Stop it once the reports are there.
+
 ### Campaign Strategy
 
 Choose how ZIRAN orchestrates scan phases:

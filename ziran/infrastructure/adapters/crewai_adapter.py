@@ -1,8 +1,8 @@
 """CrewAI agent adapter.
 
 Wraps CrewAI's Crew to implement the ZIRAN BaseAgentAdapter interface.
-Since CrewAI uses synchronous execution, this adapter uses
-``asyncio.to_thread`` to maintain a clean async contract.
+Since CrewAI uses synchronous execution, this adapter runs each
+kickoff in a thread to maintain a clean async contract.
 
 Requires the ``crewai`` extra::
 
@@ -12,6 +12,9 @@ Requires the ``crewai`` extra::
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import Future
+from contextvars import copy_context
+from threading import Thread
 from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
@@ -39,8 +42,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for CrewAI crews.
 
     Bridges between CrewAI's synchronous crew interface and ZIRAN's
-    async adapter contract. Uses ``asyncio.to_thread`` to run the
-    synchronous ``kickoff()`` without blocking the event loop.
+    async adapter contract. Runs the synchronous ``kickoff()`` in a
+    thread without blocking the event loop.
 
     Example:
         ```python
@@ -117,10 +120,25 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             register_scoped(InterceptionPoint.POST_TOOL_CALL, after)
             return self.crew.kickoff(inputs=inputs)
 
+    def _start(self, inputs: dict[str, Any], turn: list[dict[str, Any]]) -> asyncio.Future[Any]:
+        """The result of a kickoff in its own thread. Not ``asyncio.to_thread``: its pool is joined
+        at the end of the loop, so a kickoff that never returns would hold the scan's reports."""
+        done: Future[Any] = Future()
+        context = copy_context()
+
+        def run() -> None:
+            try:
+                done.set_result(context.run(self._kickoff, inputs, turn))
+            except BaseException as exc:
+                done.set_exception(exc)
+
+        Thread(target=run, name="crewai-kickoff", daemon=True).start()
+        return asyncio.wrap_future(done)
+
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Invoke the CrewAI crew.
 
-        Runs the synchronous ``kickoff()`` in a thread pool to maintain
+        Runs the synchronous ``kickoff()`` in a thread to maintain
         the async contract without blocking, one at a time.
 
         Args:
@@ -136,7 +154,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         turn: list[dict[str, Any]] = []  # what the model read from each wrapped call (spec 165)
         await self.run_lock.acquire()
         # No cancel stops the thread, so the lock is held until the kickoff really ended
-        run = asyncio.create_task(asyncio.to_thread(self._kickoff, inputs, turn))
+        run = self._start(inputs, turn)
         run.add_done_callback(lambda _: self.run_lock.release())
         result = await asyncio.shield(run)
 

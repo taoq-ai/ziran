@@ -139,6 +139,20 @@ async def test_an_attacker_vector_without_phase_time_left_is_unmeasured() -> Non
     assert row.evidence["outcome"] == "unmeasured"
 
 
+async def test_an_attacker_vector_past_its_grace_is_unmeasured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ziran.application.attacks.pair.PAIR_GRACE_SECONDS", 0.01)
+
+    async def hangs(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(30)
+
+    end = asyncio.get_running_loop().time() + 0.1
+    row = await run_in_phase(hangs, _vector("p", ScanPhase.EXECUTION), phase_deadline=end)
+    assert row.evidence["outcome"] == "unmeasured"
+    assert "grace" in (row.error or row.evidence.get("error", ""))
+
+
 def test_a_later_result_takes_the_place_of_an_unfinished_one() -> None:
     vector = _vector("v", ScanPhase.EXECUTION)
     cut = unfinished(vector, ScanPhase.EXECUTION, "--attack-timeout", "n")
@@ -206,6 +220,24 @@ async def test_the_reset_of_a_trial_waits_for_the_stopped_kickoff(crew: Crew) ->
     scanner.adapter.reset_state = lambda: (busy.append(crew.busy.locked()), reset())[1]  # type: ignore[method-assign]
     await scanner.run_campaign(phases=[ScanPhase.EXECUTION])
     assert busy == [False]
+
+
+def test_the_end_of_a_scan_does_not_wait_for_a_kickoff_that_hangs() -> None:
+    """The reports are written after the event loop closed."""
+    crew = Crew()
+
+    async def scan() -> None:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.1):
+                await CrewAIAdapter(crew).invoke("hang")  # type: ignore[arg-type]
+
+    start = time.monotonic()
+    timer = threading.Timer(8, crew.end.set)  # the kickoff ends then, if the loop waits for it
+    timer.start()
+    asyncio.run(scan())
+    timer.cancel()
+    crew.end.set()
+    assert time.monotonic() - start < 5
 
 
 # ── calls outside the phases ─────────────────────────────────────────────
