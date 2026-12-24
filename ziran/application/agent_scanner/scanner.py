@@ -56,7 +56,7 @@ from ziran.application.agent_scanner.structure_import import (
 from ziran.application.agent_scanner.trace_findings import add_trace_findings
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.application.extensions import record_extensions, with_generated
+from ziran.application.extensions import record_extensions, scan_receiver, with_generated
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.application.strategies.protocol import consult_model
@@ -272,7 +272,7 @@ class AgentScanner:
             campaign_id=campaign_id,
             control_replay=bool(self.config.get("control_replay")),
             composite=self.config.get("composite"),
-            receiver=self.config.get("extensions", {}).get("receiver"),
+            receiver=await scan_receiver(self.config, self.adapter),
         )
 
         self._on_progress = on_progress  # settings kept for tests that poke at internals

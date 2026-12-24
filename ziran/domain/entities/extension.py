@@ -44,9 +44,12 @@ class Extension:
     name: str
     version: str | None = None
     implementation: Any = None  # None: one an interrupted run used and this one did not select
-    supplied: list[str] = field(default_factory=list)  # accepted case ids, or the prior's SHA-256
+    # accepted case ids, the prior's SHA-256, or the attempts that got a receiver's address
+    supplied: list[str] = field(default_factory=list)
     failures: int = 0
     detail: str | None = None  # the first failure, in ziran's words
+    # the scope file's sinks, the hosts a receiver's address may name; None: loopback only (spec 237)
+    sinks: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         for value in (self.name, *([] if self.version is None else [self.version])):

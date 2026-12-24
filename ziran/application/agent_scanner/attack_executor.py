@@ -23,6 +23,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     no_prompts_result,
     prompt_finding,
 )
+from ziran.application.agent_scanner.remote_receiver import aim, arrived
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
@@ -80,7 +81,7 @@ class AttackExecutor:
         carriers: Folders where carrier vectors plant files (spec 112).
         campaign_id: Seeds each attack's probe-marker trace id (spec 117).
         control_replay: Rerun a tool-call finding's benign task without the payload (spec 189).
-        receiver: The scan's receiver extension; None uses the local receiver (spec 205).
+        receiver: The scan's receiver extension; None uses the local receiver (specs 205, 237).
         composite: Send each tactic plain and once per encoding, instead of *encoding* (spec 235).
 
     ``canary`` is this scan's honeytoken (spec 162): an injected tool result carries it, and a
@@ -136,8 +137,8 @@ class AttackExecutor:
 
     @property
     def takes_deadline(self) -> bool:
-        """Whether each attack must know when its time ends (specs 189, 235)."""
-        return self.control_replay or self.composite is not None
+        """Whether each attack must know when its time ends (specs 189, 235, 237)."""
+        return self.control_replay or self.composite is not None or self._receiver is not None
 
     async def execute(
         self,
@@ -181,7 +182,10 @@ class AttackExecutor:
             probe_scope(self._campaign_id, scope_id) as markers,
             receiver_scope(self.canary, self._receiver) as receipts,
         ):
+            attack, address = await aim(attack, self._adapter, self._render_prompt, deadline)
             result = await self._run(attack, deadline, turns, replies, encoding)
+            if address is not None:
+                receipts += await arrived(address, result, deadline)
         result.receiver_log = list(receipts)
         result.evidence |= hidden_evidence(attack)
         result = judge_goal(attack, result, turns, replies, tools)

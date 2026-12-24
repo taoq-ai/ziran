@@ -1225,6 +1225,8 @@ def scan(
                     defence_profile=_load_defence_profile(defence_profile),
                 )
             )
+    except ExtensionError as exc:  # a receiver's address the scan may not use (spec 237)
+        raise click.ClickException(str(exc)) from None
     except SystemExit:  # asyncio lets an exit in any task end the loop, whatever its code
         raise click.ClickException(
             "The scan stopped before it finished: the agent or an extension called sys.exit(). "
