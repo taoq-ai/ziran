@@ -225,7 +225,8 @@ ziran scan --target target.yaml --composite --encoding base64    # plain and bas
   says. A target that keeps its session elsewhere, for example in a cookie, is not reset: there, an
   encoded script follows the plain one, and a finding can name the wrong encoding.
 - `--attack-timeout` and `--phase-timeout` count per product. One that runs out of time costs the
-  others nothing. The vector is not cached then, and its goal does not read as resisted.
+  others nothing. The vector is not cached then, and its goal does not read as resisted. A vector
+  that goes out plain only has the time of one product.
 - Some vectors go out plain only: those with a canary, a string made for one attempt, two sessions,
   a carrier file, an injected tool result or an attacker model. A protocol probe has no prompt and
   runs once. `evidence.composite.sent_plain` gives the reason.
@@ -234,6 +235,8 @@ ziran scan --target target.yaml --composite --encoding base64    # plain and bas
 - A finding names its tactic and encoding in `evidence.composite`, in the HTML report and in the
   guide of `ziran poc`. The proof-of-concept scripts send the last turn of a multi-turn finding.
   A vector that resisted every encoding names none.
+- Without a success, the row holds the reply with the most signals to review, and the plain one on a
+  tie. When another encoding met the goal, `evidence.composite.goal_encoding` names it.
 - With `probe_markers`, each encoding has a trace id of its own, and its probe id names the encoding.
 - `--resume` needs the same `--composite` options as the interrupted scan. `--trace-export` cannot
   be combined with it.

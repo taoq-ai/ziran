@@ -912,7 +912,7 @@ def scan(
         for p in (phases or CORE_PHASES)
         for v in attack_library.get_attacks_for_phase(ScanPhase(p), CoverageLevel(coverage.lower()))
     )
-    composite_cli.show(crossed, selected, trials, attacker=has_attacker)
+    composite_cli.show(crossed, selected, trials, attacker=has_attacker, adapter=adapter)
 
     # ── Dry-run: show plan and exit without executing ───────────────
     if dry_run:

@@ -90,7 +90,7 @@ def test_an_a2a_probe_makes_the_calls_of_a_plain_scan(
             out = tmp_path / f"out{len(options)}"
             output, rows = _scan(target, phases, out, "--coverage", "comprehensive", *options)
             assert any(r["successful"] for r in rows.values())
-            assert not options or "6 protocol probe" in output
+            assert not options or "2 protocol probe" in output  # four have no input
             return [r["path"] for r in server.requests]
 
     assert requests("--composite") == requests()

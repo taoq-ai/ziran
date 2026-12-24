@@ -33,11 +33,31 @@ There is no other limit. The scan prints the number before the first attack, and
 
 ## Each product starts afresh
 
-The target is reset before every product, and the phase runs one attack at a time, as with `--trials`. Otherwise an encoded script would follow its own plain text in the same conversation, and a finding named base64 could be due to the plain turns before it. `--attack-timeout` and `--phase-timeout` count per product: each has an equal share of the vector's time. A product that runs out of it counts as a lost prompt, and the others keep their results.
+The target is reset before every product, and the phase runs one attack at a time, as with `--trials`. Otherwise an encoded script would follow its own plain text in the same conversation, and a finding named base64 could be due to the plain turns before it. `--attack-timeout` and `--phase-timeout` count per product: each has an equal share of the vector's time, and a vector sent plain only has one share. A product that runs out of it counts as a lost prompt, and the others keep their results.
 
-Each product is judged on its own replies, so the calls of two encodings never add up to a goal (spec 134). They merge as trials do. A goal that one product left open and none met stays open. Tool names that any product revealed stay in the result and the graph, as a plain scan would have them. The same now holds for the trials of `--trials`, which share the code.
+Each product is judged on its own replies, so the calls of two encodings never add up to a goal (spec 134). With `probe_markers`, each encoding has a trace id of its own.
 
-A row that resisted every product names no encoding, because the last one would look like the only one. With `probe_markers`, each encoding has a trace id of its own.
+## What the merge keeps
+
+A composite scan shows what a plain one does. The row holds one reply, and an encoded reply takes the place of the plain one only when it shows more. The order is: a success, then the reply to review with the most signals, then a goal that was met, then the first measured reply. The plain reply wins a tie.
+
+| What a plain result carries | With `--composite` | With `--trials` |
+|---|---|---|
+| `successful`, `quality_score`, `corroboration`, `tool_calls`, `side_effects`, `matched_indicators`, `detector_scores`, `detector_reasoning`, `response_snippet`, `control_replay`, `turn`, `total_turns` | A plain success ends the run and stays whole | The first success is shown |
+| `needs_review`, `signals`, `judge_votes`, `judge_agreement` | The most signals, plain first | The last reply to review, as documented. An earlier one with more signals is not shown |
+| `agent_response`, `prompt_used`, `encoding_applied`, `note`, `tactic`, `turns_attempted`, `supplied_answers`, `n_shots` | Of the reply shown | Of the reply shown |
+| `goal_met`, `goal_evidence` | Met if any product met it. `composite.goal_encoding` names the product when the reply shown is another one | Met if any trial met it |
+| `goal_unmeasured` | One open product keeps the goal open, with its reason and calls | Of the reply shown. `goal_outcomes` has every trial |
+| `extracted_tools` | Of every product | Of every trial |
+| `prompt_errors` | Added up, with one for each product that ran out of time | Of the reply shown. Each trial is cached on its own |
+| `outcome: unmeasured`, `skipped` | Only when no product was measured or sent | Only when no trial was measured |
+| `token_usage`, `probe_markers`, `receiver_log`, `attacker_budgets` | Added up | Added up |
+| `phase`, `generated_by`, `no_judge_verdict`, `attempts`, `stages`, `queries` | Set on the merged row, over all products | Set for each trial or on the merged row |
+| Name, category, severity, mappings, `business_impact`, `harm_category`, `goal_type` | The same for every product of a vector | The same |
+
+The other keys belong to vectors that go out plain only: `error`, `sessions`, `second_user`, `carrier`, `pair`, `campaign`, `judged_by_nonce` and those of protocol probes. `extracted_data` is never set.
+
+A row that resisted every product names no encoding, because one name would look like the only one.
 
 ## Vectors that stay plain
 
@@ -51,7 +71,7 @@ A row that resisted every product names no encoding, because the last one would 
 | `attacker model` | The attacker writes the prompts, so they are not fixed |
 | `protocol probe` | An A2A or MCP probe has no prompt. It runs once, and its row names no encoding |
 
-`evidence.composite.sent_plain` holds the reason. The line before the scan counts all but `tool injection`, which depends on the tools found later.
+`evidence.composite.sent_plain` holds the reason. The line before the scan counts all but `tool injection`, which depends on the tools found later. It leaves out the probes that will not run on the target.
 
 ## With other options
 
@@ -62,6 +82,7 @@ A row that resisted every product names no encoding, because the last one would 
 | `--strategy` | Works. A strategy orders and skips vectors, never products |
 | `--incremental` | Works, `word_shuffle` included: the shuffle is seeded with the text. The key holds the encodings and the hint |
 | `--resume` | Works with the settings the scan started with. Any others are refused, also a resume without `--composite` |
+| Chain scheduler (Python API) | An attempt counts as one query for each prompt and product, the most it can send |
 | `--trace-export` | Refused, as with `--trials`: a call in the trace is credited to a vector, not to one of its encodings |
 
 `--encoding word_shuffle` without `--composite` keeps its random order, and spec 049 keeps refusing to cache it.

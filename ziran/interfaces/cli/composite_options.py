@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
+from ziran.application.a2a_probe import runnable
 from ziran.application.agent_scanner.composite import (
     Composite,
     check_resume_composite,
@@ -14,6 +15,7 @@ from ziran.application.agent_scanner.composite import (
 )
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.pair import is_pair
+from ziran.application.mcp_direct import mcp_wire
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -56,15 +58,21 @@ def read(
 
 
 def show(
-    composite: Composite | None, vectors: Iterable[AttackVector], trials: int, *, attacker: bool
+    composite: Composite | None,
+    vectors: Iterable[AttackVector],
+    trials: int,
+    *,
+    attacker: bool,
+    adapter: object = None,
 ) -> None:
     """Say how many requests the scan may send, and which vectors stay plain, before it starts."""
     if composite is None:
         return
     before = most = 0
     plain: Counter[str] = Counter()
-    for vector in vectors:
-        if is_pair(vector) and not attacker:  # does not run
+    mcp = mcp_wire(adapter)
+    for vector in runnable(list(vectors), getattr(adapter, "a2a_wire", None), []):
+        if (is_pair(vector) and not attacker) or (vector.mcp_probe and mcp is None):  # not run
             continue
         reason = plain_reason(vector)
         if reason is not None:
