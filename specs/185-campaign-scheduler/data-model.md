@@ -300,8 +300,8 @@ unset, as `attacker_budgets` is today.
 | `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | escalation record |
 
 `status` keeps its values and today's computation, so no existing reader or gate input changes
-meaning. One case differs under a scheduler: a chain with measured attempts and no result (a time
-limit drops the vector's) reads `attempted_failed`, since `not_attempted` beside them is false. The oracle-basis reading is `outcome`. Where the two
+meaning. One case differs under a scheduler: a chain with measured failures, no success and no result (a
+time limit drops the vector's) reads `attempted_failed`, since `not_attempted` beside them is false. The oracle-basis reading is `outcome`. Where the two
 differ the report prints both, for example "demonstrated (detector-level) · not
 oracle-confirmed".
 

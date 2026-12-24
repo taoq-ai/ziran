@@ -343,7 +343,7 @@ class TestNoMoreThanEarned:
         hung = _ran("v0", {**CONFIRMED, **FAILED}).attempts
         steering.scheduler.unmeasured["v0@execution"] = hung
         result = _build(steering)
-        _says(result, "attempted_failed · a sign of success and no finding; oracle-confirmed; 1 m")
+        _says(result, "not_attempted · a sign of success and no finding; oracle-confirmed; 1 m")
         # no result reports it, so it stopped nothing (FR-008)
         assert (_attempt_of(result)["outcome"], _attempt_of(result)["stop"]) == (
             "confirmed",

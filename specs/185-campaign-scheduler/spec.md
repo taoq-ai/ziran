@@ -341,7 +341,7 @@ A reader sees, for every chain without a success, how hard it was attacked and b
 - **FR-010**: `ChainAttempt` gains the fields in `data-model.md`, each omitted from the dump
   when unset; `ChainRank` gains the draw, the score, the rung, the agent and the eligibility
   reason. `ChainAttempt.status` keeps today's meaning under every policy, except that a chain with
-  measured attempts never reads `not_attempted` under a scheduler.
+  measured failures and no success never reads `not_attempted` under a scheduler.
 - **FR-011**: `metadata["scheduler"]` records policy, policy version, seed, `stop_below`,
   `chain_queries`, the trials, the model shape, the counting basis per chain, the prior's digest and the
   Python version. The checkpoint holds the same record plus the phase occurrence counter, the open
