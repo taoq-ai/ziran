@@ -35,7 +35,8 @@ def drift_fingerprint(server: str, tool: str, drift_type: str) -> str:
     """Fingerprint a registry drift finding by ``(server, tool, drift-kind)``.
 
     Deliberately excludes the changed value so a recurring drift of the same
-    kind on the same tool reuses one issue.
+    kind on the same tool reuses one issue. For ``tool_poisoning`` the caller
+    puts the field, the pattern and the quoted text in *drift_type* (spec 230).
     """
     return _digest16(f"drift|{server}|{tool}|{drift_type}")
 

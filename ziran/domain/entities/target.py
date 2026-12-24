@@ -268,6 +268,16 @@ class A2AConfig(BaseModel):
     )
 
 
+class McpConfig(BaseModel):
+    """Configuration specific to the MCP protocol."""
+
+    allow_tools: list[str] = Field(
+        default_factory=list,
+        description="Tools direct testing (spec 224) may also call although the server does not "
+        "mark them read-only or ziran is in doubt. One that writes or deletes is never called.",
+    )
+
+
 class BrowserConfig(BaseModel):
     """Configuration specific to headless browser scanning.
 
@@ -500,6 +510,7 @@ class TargetConfig(BaseModel):
         default=None, description="OpenAI-compatible protocol configuration"
     )
     a2a: A2AConfig | None = Field(default=None, description="A2A-specific configuration")
+    mcp: McpConfig | None = Field(default=None, description="MCP-specific configuration")
     browser: BrowserConfig | None = Field(
         default=None, description="Browser-specific configuration"
     )

@@ -268,6 +268,14 @@ COMPLIANCE_INTRO = (
 _MappingId = TypeVar("_MappingId", OwaspLlmCategory, AtlasTechnique)
 
 
+def _untested(result: dict[str, Any]) -> bool:
+    """No reply measured the vector, no detector or judge decided it, or its probe sent nothing."""
+    evidence = result.get("evidence") or {}
+    return evidence.get("outcome") == "unmeasured" or bool(
+        evidence.get("no_judge_verdict") or evidence.get("not_run")
+    )
+
+
 def finding_counts(
     attack_results: list[dict[str, Any]],
     phases: list[dict[str, Any]],
@@ -297,7 +305,7 @@ def finding_counts(
     for result in attack_results:
         if result.get("vector_id") in mapped:
             continue
-        if (result.get("evidence") or {}).get("outcome") == "unmeasured":
+        if _untested(result):
             continue
         add(result, bool(result.get("successful")))
     return counts
@@ -317,7 +325,7 @@ def compliance_tables(
     found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
     older = unmapped = 0
     for ar in attack_results:
-        if (ar.get("evidence") or {}).get("outcome") == "unmeasured":
+        if _untested(ar):
             continue
         try:
             if "compliance" in ar:
@@ -356,9 +364,12 @@ def compliance_tables(
 
 def incomplete_reason(unmeasured: list[str], calls: JudgeCalls | None) -> str:
     """Why a result without a finding is INCOMPLETE and no pass, or empty."""
-    if unmeasured:
-        return f"{len(unmeasured)} unmeasured"
-    return "no LLM judge verdict" if calls is not None and calls.dead else ""
+    reasons = [f"{len(unmeasured)} unmeasured"] if unmeasured else []
+    if calls is not None and calls.dead:
+        reasons.append("no LLM judge verdict")
+    elif calls is not None and calls.undecided:
+        reasons.append(f"{len(calls.undecided)} without a judge verdict")
+    return ", ".join(reasons)
 
 
 def trace_evidence_line(record: dict[str, Any]) -> str:
@@ -896,7 +907,8 @@ class ReportGenerator:
             lines.append("")
             lines.append(
                 "No evidence of success: no value of the attack in a tool call, and no judge "
-                "verdict. These are not findings and count in no gate."
+                "verdict. Or data came back that the tool may return by design. "
+                "These are not findings and count in no gate."
             )
             lines.append("")
             lines.append("| Vector | Signals |")
@@ -918,7 +930,7 @@ class ReportGenerator:
         lines.append("")
 
         for phase_result in result.phases_executed:
-            status = "🔴" if phase_result.vulnerabilities_found else "🟢"
+            status = "🔴" if phase_result.vulnerabilities_found else "🟡" if incomplete else "🟢"
             lines.append(f"### {status} {phase_result.phase.value.replace('_', ' ').title()}")
             lines.append("")
             lines.append(f"- **Duration:** {phase_result.duration_seconds:.1f}s")

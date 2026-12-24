@@ -364,6 +364,10 @@ class MCPProtocolHandler(BaseProtocolHandler):
             "metadata": self._metadata("tools/call", asked),
         }
 
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The ``tools/call`` result as the server sent it (spec 224)."""
+        return (await self._follow("tools/call", {"name": name, "arguments": arguments}))[0]
+
     async def _negotiate(self) -> None:
         """Decide the server's era once, from a ``server/discover`` probe (spec 110)."""
         async with self._lock:
@@ -459,9 +463,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
             self._session_id = session
         notice = {"jsonrpc": _JSONRPC_VERSION, "method": "notifications/initialized"}
         try:
-            await self._client.post(
-                self._config.normalized_url, json=notice, headers=self._headers(notice)
-            )
+            await self._post(notice, self._headers(notice))
         except httpx.HTTPError:
             logger.debug("MCP notifications/initialized not delivered")
 
@@ -530,6 +532,14 @@ class MCPProtocolHandler(BaseProtocolHandler):
             "params": params,
         }
 
+    async def _post(self, payload: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
+        # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
+        body = json.dumps(payload, allow_nan=False)
+        return await self._send(body, {"Content-Type": "application/json", **headers})
+
+    async def _send(self, body: str, headers: dict[str, str]) -> httpx.Response:
+        return await self._client.post(self._config.normalized_url, content=body, headers=headers)
+
     async def _exchange(
         self, method: str, params: dict[str, Any], version: str | None
     ) -> tuple[httpx.Response, dict[str, Any] | None]:
@@ -541,15 +551,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
         payload = self._request(method, params)
         rid = payload["id"]
         try:
-            response = await self._client.post(
-                self._config.normalized_url,
-                # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
-                content=json.dumps(payload),
-                headers={
-                    "Content-Type": "application/json",
-                    **self._headers(payload, version),
-                },
-            )
+            response = await self._post(payload, self._headers(payload, version))
         except httpx.HTTPError as exc:
             msg = f"MCP JSON-RPC call '{method}' failed: {exc}"
             raise ProtocolError(msg) from exc

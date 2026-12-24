@@ -17,6 +17,66 @@
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
   that the server changes during the scan is checked too.
 
+### Direct tests of an MCP server
+
+- A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
+  and reports a finding when a system file comes back. This also happens with `protocol: auto` when the
+  target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
+  involved. Before, a scan listed the tools and called none. Only tools that the server marks
+  `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
+  others. `mcp.allow_tools` in the target file adds one of them. It never adds a tool that writes or
+  deletes, or that has an argument which deletes, overwrites, sends or pays. Scan a test instance.
+  See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
+- The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
+  without it, leave that phase out with `--phases`.
+- The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
+  review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
+- A finding without a prompt gets no proof-of-concept script, and `ziran poc` says so. The guide names
+  the tool, the argument and the payload of a direct tool call.
+
+### A2A probes that did not run
+
+- An A2A identity probe that had nothing to send, because its key in the target file is unset, now counts
+  as neither tested nor passed. It is left out of the OWASP and compliance tables, and out of the
+  `ziran ci` check that something was measured. A saved A2A report in which every prompt was unmeasured
+  passed that check before because of such probes, and now fails it.
+
+### Poisoned tools added to a watched MCP server
+
+- `ziran watch-registry` now checks each tool that is new or changed for poisoned text, with the
+  same `tool_poisoning` findings and severities as on the first run. Before, it checked the first run
+  only, so a server could add a poisoned tool later and get `tool_added` at `medium` with exit code
+  `0`. **A run that ended with exit code `0` can now end with `1`.** An unchanged tool is not reported
+  again. A changed one is checked in full, also when the poisoned text stayed the same.
+- A tool that an earlier version stored without this check is not reported until it changes. To check
+  all tools once, run with `--snapshot-dir` set to an empty folder, another `--out` folder and
+  `--dry-run-alerts` (a `snapshot_dir` in the config file wins over the option). Your snapshots stay
+  as they are.
+- The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
+  description that is a list or an object. A parameter named `schema` no longer hides the others.
+  `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
+  Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
+  address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
+- A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
+  `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
+
+### `ziran audit`: SA003 on Python leaves out text that is no code
+
+- `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
+  prose that names no tool and is not run, or an import on its own. The word "terminal" alone, or as
+  `flight.terminal`, counts only where tools are named, and a parameter, a `terminal: str` field or
+  `Flight(terminal="B")` does not count. Every other name still does. **Findings can go away after
+  this update**, and a finding on an import moves to the line that uses it. The guide lists
+  [what is not found](docs/guides/static-analysis.md#sa003-on-python).
+- It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
+  have a new finding. With `--format json --severity high` that is exit code `1`.
+- In test code `SA003` is now `low`: a file in a place for tests that also holds tests. A file you name
+  yourself, the scripts of a skill and a script that a plugin's hook starts keep `high`.
+- A baseline needs no change: it holds the tools of Claude Code agents and no Python findings.
+  Alerts in GitHub code scanning close or move by themselves with the next SARIF upload.
+- Your own `dangerous_tool_checks` search each line as before. Set `match: name` on one to search
+  what `SA003` searches.
+
 ### Attempts of a scan that finds its own tools
 
 - **Scans now say confirmed, or resisted, where they said unmeasured.** ziran compared the name of
@@ -78,12 +138,23 @@
   not see by default. There is no command line flag yet.
 - A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
   check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
-  that several agents share. A chain whose attempts are all unmeasured stays among those that go
-  first.
+  that several agents share. An attempt that no judge graded, or that needs review, is no failure
+  there.
+- A chain that is done goes last: one that was confirmed, one that the judge saw succeed where the
+  judge's verdict counts, one whose vectors all ran, one whose last three attempts were refused,
+  blocked or failed, and one whose last three attempts gave no outcome when it was never measured.
+  `ChainRank.eligible` says which it is, or `live`.
+- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) also
+  put a chain last, once the 95% upper bound on its success rate is below the first or the second
+  cannot cover its next vector. **For now they only change the order. They stop no attempt and cap no
+  queries.** They need `mean` or `thompson`.
+- Two chains with the same tools and different owners are ranked by their own attempts under `mean`
+  and `thompson`.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
   rules a send out.
-- A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
-  resume with other values ends with a `ValueError` that names the difference.
+- A checkpoint written under `mean` or `thompson` records the policy, the seed, the prior,
+  `stop_below` and `chain_queries`. A resume with other values ends with a `ValueError` that names
+  the difference.
 
 ### MITRE ATLAS ids beside OWASP ids
 
@@ -145,6 +216,13 @@
 - When some calls failed, the exit status stays as it was. Every report then warns with the number
   of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
   JSON report has the counts in `judge_calls`.
+- **A scan with some failed judge calls can now read `INCOMPLETE (N without a judge verdict)` instead
+  of `PASSED`.** This happens when there is no finding, and a vector got no judge verdict that could
+  have changed its result. A refusal, or a tool call that carries the attack, needs no verdict. The
+  warning names these vectors, `judge_calls.undecided` in the JSON report lists them, and the OWASP,
+  compliance and ATLAS tables leave them out. In an incomplete run the Markdown and HTML reports mark
+  each phase without a finding yellow, where they marked it green. The exit status of `ziran scan`, the trust score and
+  the outcome of `ziran ci` stay the same.
 - A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
   held it, and it can contain a key. They now name the error's type and status. The log still has
   the text.
@@ -220,9 +298,8 @@
 
 - `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
   only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
-  several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
-  their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
-  `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
+  several pages reports the tools of its later pages as `tool_added` once.** That run also checks
+  them for poisoned text.
 - A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
   than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
   is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
@@ -234,7 +311,7 @@
   `2` before.
 - When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
   only the last one was, so a changed tool could hide in front of its old entry. The report has one
-  finding for a name and a field, and it shows the entry that looks most like poisoning.
+  finding for a changed name and field, and findings for each poisoned entry.
 - When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
   report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
   code does not change.

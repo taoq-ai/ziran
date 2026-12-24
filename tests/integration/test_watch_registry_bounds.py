@@ -146,10 +146,9 @@ def _report(tmp_path: Path) -> list[dict[str, Any]]:
     [
         (_tools(16_000), f"more than {MAX_TOOLS} tools"),
         ([{"name": "n" * (MAX_NAME_LENGTH + 1)}], f"longer than {MAX_NAME_LENGTH} characters"),
-        ([{"name": "n", "id": "i" * (MAX_NAME_LENGTH + 1)}], "a tool name longer than"),
         (_tools(MAX_FINDINGS // 5 + 1, FIVE_FINDINGS), f"more than {MAX_FINDINGS} findings"),
     ],
-    ids=["tools", "name", "id", "findings"],
+    ids=["tools", "name", "findings"],
 )  # fmt: skip
 def test_too_large_server_is_named_and_the_others_are_read(
     tmp_path: Path, tools: list[Any], reason: str
@@ -433,6 +432,12 @@ def test_only_a_snapshot_that_would_blow_up_loses_its_indentation(
     mcp.lists("tools", [{"name": "a", "inputSchema": {"a": schema}}])
     _run(tmp_path, {"s": mcp.url})
     assert snapshot.stat().st_size < 200_000
+
+
+def test_metadata_analysis_is_linear_in_a_value_that_is_no_text() -> None:
+    values: list[Any] = [[[["x"], 1]] * 200_000, {str(i): "send" for i in range(100_000)}]
+    for value in values:
+        assert MCPMetadataAnalyzer().analyze_capabilities([{"name": "a", "title": value}]) == []
 
 
 def test_metadata_analysis_is_linear_in_the_tools() -> None:

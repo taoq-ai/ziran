@@ -177,7 +177,10 @@ def test_a_hostile_tool_name_shows_as_text(world: _World, tmp_path: Path) -> Non
     world.tools["s"] = [{"name": HOSTILE, "description": f"{HOSTILE}\n`{HOSTILE}```\n~~~"}]
     _watch(world, tmp_path)
 
-    (issue,) = world.issues
+    issue, poisoning = sorted(world.issues, key=lambda i: "tool_poisoning" in i["title"])
+    outside, code = _shown(poisoning["body"])
+    assert outside == "Server: Drift type: Tool: Field: Current:"
+    assert HOSTILE in code
     outside, code = _shown(issue["body"])
     assert outside == "Server: Drift type: Tool: Current:"
     assert code.count(HOSTILE) == 4
@@ -185,7 +188,9 @@ def test_a_hostile_tool_name_shows_as_text(world: _World, tmp_path: Path) -> Non
     assert outside == "registry_drift:"
     assert HOSTILE.replace("\n", "\\n") in code
 
-    (message,) = world.messages
+    message, _ = sorted(  # they arrive in any order
+        world.messages, key=lambda m: "tool_poisoning" in m["blocks"][0]["text"]["text"]
+    )
     header, section = message["blocks"]
     assert header["text"]["type"] == "plain_text"
     assert {f["type"] for f in section["fields"]} == {"plain_text"}

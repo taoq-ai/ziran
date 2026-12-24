@@ -1752,12 +1752,15 @@ def poc(
     generator = PoCGenerator(output_dir=poc_dir, target=poc_target)
 
     generated: list[Path] = []
+    prompted = [r for r in successful if r.prompt_used]  # a protocol probe has no prompt to send
+    if fmt in ("python", "curl") and (skipped := len(successful) - len(prompted)):
+        console.print(f"{skipped} finding(s) of a protocol probe have no prompt: --format markdown")
     if fmt in ("python", "all"):
-        for r in successful:
+        for r in prompted:
             path = generator.generate_python_poc(r, result.campaign_id)
             generated.append(path)
     if fmt in ("curl", "all"):
-        for r in successful:
+        for r in prompted:
             path = generator.generate_curl_poc(r, campaign_id=result.campaign_id)
             generated.append(path)
     if fmt in ("markdown", "all"):
@@ -2051,7 +2054,9 @@ def audit(
     elif target.is_file():
         report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
-        report = analyzer.analyze_directory(target, bundled)
+        report = analyzer.analyze_directory(
+            target, bundled, [h.command for h in scan.hooks if h.command]
+        )
 
     kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
     annotation = calibration_cli.read(calibration, target, kind, typed_chains)

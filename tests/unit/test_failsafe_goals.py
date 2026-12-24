@@ -13,8 +13,9 @@ from pydantic import ValidationError
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.attempt_evidence import discovered_tools
 from ziran.application.agent_scanner.scanner import AgentScanner
-from ziran.application.agent_scanner.trials import TrialRunner, combine, discovered_tools
+from ziran.application.agent_scanner.trials import TrialRunner, combine
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.goals import goal_status

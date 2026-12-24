@@ -159,7 +159,7 @@ class QualityGate:
 
         # 0. Nothing measured (spec 071): a run no reply measured proves nothing, so never pass.
         unmeasured = result.unmeasured_vectors
-        if unmeasured and len(unmeasured) >= len(result.attack_results):
+        if unmeasured and len(unmeasured) >= result.run_count:
             violations.append(
                 GateViolation(
                     rule="nothing_measured",

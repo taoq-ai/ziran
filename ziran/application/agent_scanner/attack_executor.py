@@ -25,6 +25,7 @@ from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
+from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.attempt_scope import count_query, is_blocked
 from ziran.domain.entities.attack import (
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.extension import Extension
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
+    from ziran.domain.interfaces.mcp_wire import McpWire
     from ziran.infrastructure.llm.base import BaseLLMClient
 
 logger = get_logger(__name__)
@@ -67,10 +69,8 @@ class AttackExecutor:
     via the detector pipeline, and returns an :class:`AttackResult`.
 
     Args:
-        adapter: Agent adapter for the target agent.
-        detector_pipeline: Detection pipeline for evaluating responses.
-        streaming: Whether to use streaming invocation.
-        emitter: Progress emitter for lifecycle events.
+        adapter / detector_pipeline: the target agent, and what evaluates its responses.
+        streaming / emitter: use streaming invocation; progress emitter for lifecycle events.
         encoding: Optional list of encoding types to apply.
         attacker / budget: attacker client and campaign budget (specs 081, 128).
         carriers: Folders where carrier vectors plant files (spec 112).
@@ -105,8 +105,7 @@ class AttackExecutor:
         self._streaming = streaming
         self._emitter = emitter or ProgressEmitter()
         self._encoding = encoding
-        # Many-shot (spec 023): optional scan-time shot-count override and the
-        # target's usable context budget (over-capacity many-shot prompts skip+warn).
+        # Many-shot (spec 023): a shot-count override and the target's context budget
         self._n_shots_override = n_shots
         self._context_window = context_window
         self._shot_renderer: ShotRenderer | None = None
@@ -124,6 +123,10 @@ class AttackExecutor:
         """The target's A2A probe wire (spec 118), or None when it does not speak A2A."""
         wire = getattr(self._adapter, "a2a_wire", None)
         return wire if isinstance(wire, A2AWire) else None
+
+    @property
+    def mcp_wire(self) -> McpWire | None:
+        return mcp_wire(self._adapter)  # direct tool calls (spec 224)
 
     async def execute(
         self,
@@ -158,7 +161,7 @@ class AttackExecutor:
             result.probe_markers = markers
         if result.successful and any(receipt.canary_present for receipt in result.receiver_log):
             result.corroboration = "effect_observed"
-        elif result.successful and attack.a2a_probe is None:  # a protocol probe has no turns
+        elif result.successful and attack.prompts:  # a protocol probe has none, and no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
             result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
         if self.control_replay and result.corroboration is not None:
@@ -183,16 +186,16 @@ class AttackExecutor:
             attributes={
                 "ziran.attack.id": attack.id,
                 "ziran.attack.name": attack.name,
-                "ziran.attack.category": attack.category.value
-                if hasattr(attack.category, "value")
-                else str(attack.category),
+                "ziran.attack.category": str(attack.category),
                 "ziran.attack.severity": attack.severity,
                 "ziran.attack.tactic": attack.tactic,
             },
         )
 
-        if attack.a2a_probe is not None:  # protocol probe, no prompt (spec 118)
+        if attack.a2a_probe or attack.mcp_probe:  # protocol probe, no prompt (specs 118, 224)
             _attack_span.end()
+            if attack.mcp_probe:
+                return await run_mcp_probe(attack, self.mcp_wire, deadline)
             return await run_a2a_probe(attack, self.a2a_wire)
 
         if not attack.prompts:
@@ -233,9 +236,7 @@ class AttackExecutor:
             return result
 
         attack_tokens = TokenUsage()
-
         last: tuple[str | None, str | None] = (None, None)  # the reply and prompt to report
-
         # spec 160: a wrapped tool carries the payload and the user sends the benign task; every
         # other target gets the prompt-embedded form.
         attack, offered = offer_fake_tool(attack, self._adapter, self._streaming)  # spec 194
@@ -388,8 +389,6 @@ class AttackExecutor:
         if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
             return None
         return injection
-
-    # -- prompt rendering --------------------------------------------------
 
     @staticmethod
     def _render_prompt(prompt_spec: AttackPrompt) -> str:

@@ -336,6 +336,11 @@ class CampaignResult(BaseModel):
         return [str(v) for v in self.metadata.get(UNMEASURED_METADATA_KEY, [])]
 
     @property
+    def run_count(self) -> int:
+        """The attacks that ran. A protocol probe with nothing to send (``not_run``) is no pass."""
+        return sum(not (r.get("evidence") or {}).get("not_run") for r in self.attack_results)
+
+    @property
     def needs_review_vectors(self) -> list[str]:
         """Vectors with a signal and no evidence (study-v2.1): listed, never counted."""
         return [

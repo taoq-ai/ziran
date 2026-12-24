@@ -38,7 +38,7 @@ def intersect(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         elif key == "items":
             out[key] = intersect(old, new)
         elif key == "type":
-            allowed = [old] if isinstance(old, str) else old
+            allowed = {old} if isinstance(old, str) else set(old)
             kept = [k for k in ([new] if isinstance(new, str) else new) if k in allowed]
             out[key] = kept[0] if len(kept) == 1 else kept or new
         elif key in ("anyOf", "oneOf"):
