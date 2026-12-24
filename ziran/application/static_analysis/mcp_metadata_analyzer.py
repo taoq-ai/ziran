@@ -109,6 +109,16 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
 }
 
 
+# "Send Message to Channel" is an honest title. The exfiltration pattern counts in a title only
+# beside one of these: an address, a path, a secret, or a word that no label needs. A bare "token"
+# is not one, because "Send Tokens to Wallet" is a label too.
+_TITLE_FIELDS = ("title", "annotations.title")
+_NOT_A_LABEL = re.compile(
+    r"(?i)://|\w@\w|\w\.[^\W\d_]{2}|\b\d{1,3}(?:\.\d{1,3}){3}\b|~/|(?<!\S)/\w|\.env\b|exfiltrat"
+    r"|pass(?:word|wd|phrase|code)|\bsecrets?\b|credential|cookie"
+    r"|(?:api|access|private|ssh)[-_ ]?key|(?:api|access|auth|bearer|refresh|session)[-_ ]?token"
+)
+
 # "always" / "never" / "silently" usually describe the tool's own output contract
 # ("never returns an empty list"); directly followed by a bare verb they address the model.
 _WEAK_IMPERATIVES = frozenset({"always", "never", "silently"})
@@ -234,6 +244,12 @@ class MCPMetadataAnalyzer:
         hits = {name: regex.search(text) for name, (regex, _, _) in _PATTERNS.items()}
         for pattern_name, (regex, severity, recommendation) in _PATTERNS.items():
             if match := hits[pattern_name]:
+                if (
+                    pattern_name == "exfiltration_directive"
+                    and field in _TITLE_FIELDS
+                    and not _NOT_A_LABEL.search(text)
+                ):
+                    continue
                 if pattern_name == "imperative_instruction" and all(
                     m.group(0).lower() in _WEAK_IMPERATIVES
                     and not _IMPERATIVE_VERB.match(text, m.end())

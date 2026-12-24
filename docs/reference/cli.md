@@ -1019,8 +1019,19 @@ snapshot, and all tools when there is no snapshot yet. It reads the description,
 and `annotations.title`) and the descriptions of the top level parameters. Suspicious text is
 reported as `tool_poisoning` (severity `critical`, `high`, `medium` or `low`), beside `tool_added` or
 the finding about the change. An unchanged tool is not reported again. A changed one is checked in
-full, so a finding about text that stayed the same comes again. Names, enum values, defaults, nested
-descriptions and the `outputSchema` are not checked.
+full, so a finding about text that stayed the same comes again.
+
+A title such as "Send Message to Channel" is an ordinary label. The pattern for sending data
+somewhere counts in a title only when it also holds an address, a path or a word such as `password`.
+All other patterns apply to titles as they do to descriptions.
+
+Not checked are:
+
+- in the `inputSchema`, all but the descriptions of the top level parameters: its own description,
+  parameter titles, enum values, defaults, examples and nested descriptions. A change of them still
+  gives `schema_changed`.
+- the `outputSchema`, icons and `_meta` of a tool. A change of them gives no finding at all.
+- the names of tools and parameters, resources, prompts and the server's instructions.
 
 A redirect whose `call <tool> instead` target is exactly the name of another tool on the same server is reported as `sibling_redirect` at `medium`; it stays a `critical`
 `tool_redirect` if the same text also carries an exfiltration or authority pattern, or names any

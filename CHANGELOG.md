@@ -15,7 +15,9 @@
   as they are.
 - The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
   description that is a list or an object. A parameter named `schema` no longer hides the others.
-  `ziran scan` gets the same, except for `title`, which it does not read yet.
+  `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
+  Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
+  address, a path or a word such as `password`.
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
   `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
 

@@ -184,13 +184,11 @@ def _metadata_findings(
     Only the fields of an MCP tool count: the analyzer also takes other keys, such as ``id`` and
     ``parameters``, with which a server could turn it away from what a client reads.
     """
-
-    def fields(tool: dict[str, Any]) -> dict[str, Any]:
-        keys = ("name", "title", "description", "inputSchema", "annotations")
-        return {key: tool.get(key) for key in keys}
-
-    known = {json.dumps(fields(tool), sort_keys=True) for tool in stored}
-    new = [f for f in map(fields, tools) if json.dumps(f, sort_keys=True) not in known]
+    keys = ("name", "title", "description", "inputSchema", "annotations")
+    known = {json.dumps([t.get(key) for key in keys], sort_keys=True) for t in stored}
+    entries = [{key: t.get(key) for key in keys} for t in tools]
+    new = [e for e in entries if json.dumps(list(e.values()), sort_keys=True) not in known]
+    names = {t["name"] for t in tools if t.get("name")}  # "" would match any redirect
     return [
         DriftFinding(
             server_name=server_name,
@@ -205,7 +203,7 @@ def _metadata_findings(
                 f"'{server_name}': {f.recommendation}"
             ),
         )
-        for f in _METADATA_ANALYZER.analyze_capabilities(new, {str(t.get("name")) for t in tools})
+        for f in _METADATA_ANALYZER.analyze_capabilities(new, names)
     ]
 
 
@@ -326,6 +324,8 @@ async def watch(
         try:
             # one server's lone surrogate must not end the run at a snapshot, report or alert
             raw = well_formed_tree(await fetcher.fetch(server))
+            # NaN and Infinity as the snapshot stores them, else the tool changes in every run
+            raw = json.loads(json.dumps(raw), parse_constant=lambda _: None)
             new_snapshot, findings = _analyse(server.name, raw, old_snapshot, config)
         except ServerNotReadError as exc:
             logger.warning("server_not_read", server=server.name, reason=str(exc))

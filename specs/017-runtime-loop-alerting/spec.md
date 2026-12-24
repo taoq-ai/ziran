@@ -101,7 +101,7 @@ A platform team wires a reusable automation into their repository so that export
 
 #### Registry drift alerting (`watch-registry`)
 
-- **FR-009**: The registry watcher MUST emit every detected drift finding (added tool, changed description, permission escalation, suspected typosquat) to each configured notification destination. A drift finding's dedup fingerprint MUST be composed of `(server, tool, drift-kind)`, so a recurring drift of the same kind on the same tool reuses one issue regardless of the specific changed value.
+- **FR-009**: The registry watcher MUST emit every detected drift finding (added tool, changed description, permission escalation, suspected typosquat) to each configured notification destination. A drift finding's dedup fingerprint MUST be composed of `(server, tool, drift-kind)`, so a recurring drift of the same kind on the same tool reuses one issue regardless of the specific changed value. Since spec 230 the fingerprint of a `tool_poisoning` finding also holds the field, the pattern and the quoted text, so each poisoned text gets its own issue.
 - **FR-010**: Slack drift messages MUST include the drift kind, affected server, the relevant before/after detail, and severity.
 - **FR-011**: GitHub drift issues MUST include configured labels, pre-filled context, and a representation of the registry snapshot diff: a resolvable URL when one is available (e.g. a CI-published snapshot artifact), otherwise an inline diff summary (the changed before/after values) embedded directly in the issue body. A bare local filesystem path MUST NOT be used as the link, since it is not resolvable by a remote reader.
 - **FR-012**: Notification configuration for the watcher MUST be expressible in YAML alongside the existing registry configuration.

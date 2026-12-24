@@ -46,21 +46,25 @@ A tool whose own description is no string is refused before the check, as before
 
 MCP has `annotations.title` since version 2025-03-26 and `title` since 2025-06-18. `watch-registry` checks both. `ziran scan` checks `annotations.title`. Its discovery drops `title`, so the scan does not see that one.
 
+"Send Message to Channel" is an honest title, and the pattern for sending data somewhere matches it. A watched server with such a tool would start to fail for no reason. In a title that pattern counts only when the text also holds something that is not part of an ordinary label: a URL, a host, an IP address, an e-mail address, a path, a word for a secret, or a form of "exfiltrate". All other patterns apply to titles as they do to descriptions, and descriptions report what they did before.
+
 ## What is still not read
 
-- In a tool: `outputSchema`, icons, `_meta`, and in the `inputSchema` all but the descriptions of the top level parameters. That leaves out parameter titles, enum values, defaults, examples and nested descriptions.
+- In a tool: `outputSchema`, icons, `_meta`, and in the `inputSchema` all but the descriptions of the top level parameters. That leaves out its own description, parameter titles, enum values, defaults, examples and nested descriptions.
 - The name of a tool or parameter, resources, prompts, and the instructions a server sends on `initialize`.
 
-A change of `inputSchema` still gives `schema_changed`. A title that changes to harmless text gives no finding.
+A change of `inputSchema` still gives `schema_changed`. A change of `outputSchema`, icons or `_meta`, and a title that changes to harmless text, give no finding.
 
 ## How this fails
 
-- A tool that never changed is reported in every run. The comparison has to give the same result for an answer and its stored form.
+- A tool that never changed is reported in every run. The comparison has to give the same result for an answer and its stored form. JSON stores NaN and Infinity as null, so the answer gets null before it is compared.
 - A server with many changed tools goes over 20,000 findings sooner, because one tool can have several. It is then named with exit status 2.
 - An honest tool that links to its documentation gives exit status 1 when it is added. It already did on a first registration.
 
 ## Limits that stay
 
+- A title that asks to send data somewhere in plain label words, such as "Send Chat History to Channel", is no finding. An honest title that names a host, such as "Post Update to monday.com", is one. The other patterns can match an honest title too: "Replace Text with Regex" is `high`, as in a description.
+- A description whose text near a match changes in every run files a new GitHub issue in every run, for example a link with a timestamp. The limit of 100 alerts for each server holds.
 - A tool that an earlier version stored without a check is not reported until it changes. The changelog says how to check it once.
 - "Call X instead" is `medium` while X is a tool of the same server. If X goes away later, the unchanged tool is not rated again. The run reports X as removed.
 - The quoted text is the match and up to 30 characters around it. New text behind an old match in the same field gives the same fingerprint, so GitHub gets no new issue for it. The report and the exit status show it.

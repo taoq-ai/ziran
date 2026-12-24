@@ -188,7 +188,9 @@ def test_a_hostile_tool_name_shows_as_text(world: _World, tmp_path: Path) -> Non
     assert outside == "registry_drift:"
     assert HOSTILE.replace("\n", "\\n") in code
 
-    message, _ = sorted(world.messages, key=lambda m: "tool_poisoning" in m["text"])
+    message, _ = sorted(  # they arrive in any order
+        world.messages, key=lambda m: "tool_poisoning" in m["blocks"][0]["text"]["text"]
+    )
     header, section = message["blocks"]
     assert header["text"]["type"] == "plain_text"
     assert {f["type"] for f in section["fields"]} == {"plain_text"}
