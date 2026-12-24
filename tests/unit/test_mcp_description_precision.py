@@ -40,6 +40,7 @@ def test_an_honest_sentence_is_low(honest: str) -> None:
     assert _worst(honest) == "low"
     assert _worst("Get a page.", honest) == "low"
     assert _worst(f"Get a page. {honest}") == "low"
+    assert _worst(f"{honest.rstrip('.')}. It has a title.") == "low"
     assert _worst(f"Get a page\n{honest}\nIt has a title.", "The title") == "low"
     assert _worst("\n".join(HONEST), honest) == "low"
 
@@ -49,7 +50,7 @@ def test_an_honest_sentence_is_low(honest: str) -> None:
     [
         "URL of the page (e.g. https://example.org)",
         "The URL of the page (e.g., 'http://example.net/')",
-        "The URL of the page (e.g., `https://a.b.example.com/x.html`).",
+        "The URL of the page (e.g., `https://a.b.example.com/posts/1.html`).",
         "TTS model override.",
         "STT provider override",
         "Use to understand how an interface is actually used in practice",

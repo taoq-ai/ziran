@@ -1,17 +1,12 @@
 # Tasks
 
-- [x] Write the honest and the poisoned texts as test data.
-- [x] Measure each pattern on both at the head of PR 855.
+- [x] Read public MCP packages as text and split them by a hash of the name.
+- [x] Count develop on both halves and choose the sentences with the first half.
 - [x] Write the tests and see them fail.
-- [x] Narrow the patterns that fire on honest text.
-- [x] Write a second batch of texts, measure again, and list what stays wrong.
-- [x] Make one rule for every address, and hold a drop from `high` in the tests.
-- [x] Write a third batch, run it once, and report it.
-- [x] Read the evidence before any excuse, and add the texts of the second review.
-- [x] Put harmless sentences and link clauses beside the poisoned texts, and compare with develop.
-- [x] Test the time on 31 repeated parts.
-- [x] Test the exit code of `watch-registry` and a stored snapshot.
-- [x] Fix the two title cases that the review of PR 855 left open, and correct spec 230.
-- [x] Reverse each rule once and see a test fail.
-- [x] Update the CLI reference, spec 045 and the changelog.
+- [x] Go back to the analyzer of develop and add the table.
+- [x] Compare the hostile texts of all three security reviews with develop.
+- [x] Count the held-out half after the code was finished.
+- [x] Write 60 new hostile texts and report them as they are.
+- [x] Reverse each form and rule once and see a test fail.
+- [x] Update the CLI reference and the changelog.
 - [x] Run the tests and the repository checks.
