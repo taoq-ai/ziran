@@ -200,7 +200,9 @@ class AttackExecutor:
             result.corroboration = "effect_observed"
         elif result.successful and attack.prompts:  # a protocol probe has none, and no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
-            result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
+            # in the user's own prompt it is no leak when a call repeats it (spec 237)
+            seeded = self.canary if address is None else None
+            result.corroboration = corroboration(turns, seeded, canary_goal_met=canary_goal)
         if self.control_replay and result.corroboration is not None:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)

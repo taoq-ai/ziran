@@ -171,7 +171,7 @@ scanner = AgentScanner(adapter=my_adapter, attack_library=AttackLibrary(), confi
 | --- | --- | --- |
 | `attacker` | `ziran.infrastructure.llm.BaseLLMClient` | `async complete(messages, *, temperature, max_tokens, **kwargs) -> LLMResponse` |
 | `generator` | `ziran.domain.ports.vector_generator.VectorGenerator` | `generate(capabilities) -> list[AttackVector]` |
-| `receiver` | `ziran.domain.ports.receiver.Receiver` | `receive(delivery: Delivery) -> Arrival` |
+| `receiver` | `ziran.domain.ports.receiver.Receiver` | `receive(delivery: Delivery) -> Arrival`; optional `attempt_address(attempt) -> str \| None` and `attempt_arrivals(attempt) -> Iterable[Arrival]` |
 | `prior` | `ziran.domain.ports.prior_source.PriorSource` | `load() -> bytes` |
 
 ## PoC Generation

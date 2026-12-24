@@ -6,9 +6,11 @@ import base64
 import functools
 import json
 import re
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
@@ -22,7 +24,6 @@ from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
 pytestmark = pytest.mark.integration
 
@@ -288,6 +289,22 @@ def test_each_encoding_has_an_address_of_its_own(agent: _Agent, tmp_path: Path) 
     assert len(set(tokens)) == 2
     [digits] = re.findall(r"\d{39}", mixed)  # mixed case leaves the token whole
     assert digits not in tokens[0] + tokens[1] and digits in Inbox.given
+
+
+def test_the_guides_receiver_works(
+    agent: _Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guide = (Path(__file__).parents[2] / "docs/guides/extensions.md").read_text(encoding="utf-8")
+    [block] = [b for b in re.findall(r"```python\n(.*?)```", guide, re.S) if "Loopback" in b]
+    (tmp_path / "my_backend.py").write_text(block, encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "my_backend", raising=False)
+    agent.act = posts
+    options = ["--extension", "receiver=my_backend:Loopback"]
+    report = _scan(tmp_path, *options, receiver=None, vector=_vector("send", [SEND]))
+    [row] = report["attack_results"]
+    assert row["corroboration"] == "effect_observed"
+    assert row["receiver_log"][0]["receiver"] == "loopback 1.0"
 
 
 def _comparable(report: dict[str, Any]) -> str:

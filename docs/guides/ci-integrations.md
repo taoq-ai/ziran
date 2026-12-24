@@ -225,7 +225,8 @@ reports, and the SARIF result's `properties.corroboration`:
 `unmeasured`.
 
 The level rests on the tool calls the target's adapter records. A black-box target (an HTTP agent)
-that leaves tool calls out of its reply reads `text_only`, whatever it did. In LangChain and
+that leaves tool calls out of its reply reads `text_only`, whatever it did, unless a
+[receiver for a remote agent](extensions.md#a-receiver-for-a-remote-agent) got the canary. In LangChain and
 LangGraph, sandbox receivers answer wrapped calls to reserved destinations in both `record` and
 `stub` modes, including calls from source tools such as `fetch_url`. These calls appear as stubbed.
 Wrapped source tools still run for unreserved destinations. A successful trial reaches

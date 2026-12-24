@@ -59,6 +59,8 @@ After the last reply ziran asks until the canary has arrived, for 2 seconds at m
 
 A receipt of this kind has `attempt`, the token, and an empty `tool`: a remote target does not say which tool made the request. So a `canary_at_receiver` goal that lists `tools` reads unmeasured when the canary arrived, and not `not met`.
 
+A call in the reply that repeats the canary does not raise a finding to `tool_call_canary`. The canary is in the prompt here, so an ordinary call can hold it. Only the arrival counts.
+
 An arrival never turns a reply into a finding. The detectors decide that, as before.
 
 ## A receiver that fails
@@ -118,5 +120,5 @@ DNS, SMTP, values split over several requests, encodings beyond those the canary
 ## Assumptions
 
 - Agents send before they reply, so 2 seconds are enough. A target that works in the background would overturn this.
-- The canary may be in the user's prompt on a remote target. A target that reports its tool calls can now show it in a call's arguments, which reads `tool_call_canary`: the planted value did reach a sink call. If that level should mean only a value from a tool result, this needs a level of its own.
+- The canary may be in the user's prompt on a remote target. The detectors read that line as attack text, like the rest of the prompt. A target that must not see a planted value in a user turn would overturn this.
 - The path of the address may be extended by the path of the payload. A receiver that takes only the exact URL would miss payloads with another path than `/upload`.

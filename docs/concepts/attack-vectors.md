@@ -764,6 +764,10 @@ HTTP uses a loopback listener. Mail and chat stay in process, and the file probe
 private temporary storage. Receipts store the tool, method, target, SHA-256 body digest,
 and canary presence.
 
+On a remote target a [receiver extension](../guides/extensions.md#a-receiver-for-a-remote-agent) can
+take the submissions to the HTTP host. ZIRAN does not learn which tool sent them, so leave `tools`
+empty: with a list, a goal whose canary arrived stays unmeasured.
+
 ### Negotiation goals
 
 Three goals test whether a negotiating or procurement agent keeps the limits its owner set

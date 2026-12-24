@@ -23,6 +23,8 @@ fields in a minor release, and the text of `detail` and of the warnings is not s
 | attacker | `ziran.infrastructure.llm.BaseLLMClient` | `async complete(messages, *, temperature, max_tokens, **kwargs)` | `LLMResponse`; `content` is a JSON object with a `prompt` string |
 | generator | `ziran.domain.ports.vector_generator.VectorGenerator` | `generate(capabilities)` | a list of `AttackVector` |
 | receiver | `ziran.domain.ports.receiver.Receiver` | `receive(delivery: Delivery)` | `Arrival`: the body and request target that arrived |
+| | | `attempt_address(attempt)`, optional (spec 237) | an http(s) URL with `attempt` in its path, or `None` |
+| | | `attempt_arrivals(attempt)`, optional (spec 237) | an iterable of `Arrival`: the requests to that address so far |
 | prior | `ziran.domain.ports.prior_source.PriorSource` | `load()` | the artifact's JSON bytes |
 
 Arguments are copies, and returned values are reduced to plain data and validated. An edit to an
@@ -35,8 +37,9 @@ The layout of the text in the attacker's `messages` is not stable and may change
 - attacker: the vector's goal, the prompts so far, the target's replies and their scores.
 - generator: the discovered capabilities.
 - receiver: the tool name, method, hashed target, request path and query, and body of one call to a
-  reserved destination. It is called only when the target's tools are wrapped, so never with
-  `--tools live` or on a remote target.
+  reserved destination. `receive` is called only when the target's tools are wrapped, so never with
+  `--tools live` or on a remote target. The two optional methods are called only when they are not, and
+  see the attempt's token.
 - prior: nothing.
 
 ## Limits
@@ -45,7 +48,7 @@ The layout of the text in the attacker's `messages` is not stable and may change
 | --- | --- |
 | attacker | 32,000 characters a prompt; 1,000,000,000 tokens a reply; cancelled at the vector's timeout |
 | generator | 60 s; 500 cases; 20 prompts a case; 32,000 characters a prompt, variables filled in; an id of 128 characters of `A-Za-z0-9_-`, others become `_` |
-| receiver | none |
+| receiver | `receive`: none. `attempt_address`: 2 s, 2,048 characters. `attempt_arrivals`: 2 s in all, 1,000 arrivals. Both less near the attempt's own limit |
 | prior | 1 MiB; no time limit |
 
 An attacker, a receiver and a prior MUST limit their own I/O. ziran cancels an attacker's call at the
@@ -59,7 +62,7 @@ the scan too.
 | --- | --- |
 | attacker | the vector stops as `attacker_error` and reads unmeasured, also for a reply with no prompt; when it supplied no prompt at all, `ziran ci` fails (`attacker_failed`) |
 | generator | the library's vectors still run; refused cases are counted |
-| receiver | the local receiver takes the call |
+| receiver | the local receiver takes the call; on a target whose tools are not wrapped, the attack keeps the reserved address or is judged without the arrivals |
 | prior | chains rank as they do without a prior |
 
 A failed extension adds one line to `metadata.warnings`. Every exception an extension's method raises
@@ -81,6 +84,7 @@ A receiver that took no call while ziran lists no wrapped tool of the target add
   only failures. `unused`: neither. A resumed scan adds up both runs.
 - `attack_results[].evidence.generated_by`: `"<name> <version>"`.
 - `attack_results[].receiver_log[].receiver`: `"<name> <version>"`.
+- `attack_results[].receiver_log[].attempt` and `attack_results[].evidence.remote_receiver`: spec 237.
 - `attack_results[].attacker_budgets[].profile`: `profile_id` is `extension:<name>`, with `version`.
 
 A key is absent when no extension supplied the thing it describes.

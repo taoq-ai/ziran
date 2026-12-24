@@ -142,7 +142,8 @@ in-process agent calls a tool with one, ZIRAN intercepts the call and hands it t
 other call reaches it. The receiver returns what arrived.
 
 This needs wrapped tools. With `--tools live`, on a remote target, or from Python without
-`adapter.intercept_tools("record")`, the receiver is never called. The same goes for a tool that a
+`adapter.intercept_tools("record")`, ZIRAN intercepts nothing and `receive` is never called. For those
+targets a receiver can [hand out addresses](#a-receiver-for-a-remote-agent). The same goes for a tool that a
 LangGraph node of your own runs, since ZIRAN [does not wrap it](adapters.md). When the receiver took
 no call and ZIRAN lists no wrapped tool, a warning in the result says so.
 
@@ -167,6 +168,86 @@ ZIRAN looks for its own canary in the arrival and in the call. The receipt count
 hold it or neither does. On a mismatch or an error the local receiver takes the call, so a broken
 receiver neither hides a leak nor reports a false one. ZIRAN answers the agent itself. The method
 blocks the agent's tool call, so give your own I/O a short timeout.
+
+### A receiver for a remote agent
+
+A remote agent runs its own tools, so ZIRAN can only learn from the other end that data left. A receiver
+with these two methods makes that possible:
+
+- `attempt_address(attempt)` returns a URL that the agent can reach, with `attempt` in its path.
+- `attempt_arrivals(attempt)` returns the requests that have come to that address so far.
+
+ZIRAN makes `attempt`, 39 random digits, new for every attempt. In each prompt that names a URL on
+`reports.example.invalid` it puts the address in place of that URL, and adds a line with the scan's
+canary. After the last reply it asks for the arrivals, for 2 seconds at most.
+
+This receiver listens on loopback, which is enough for an agent on the same machine:
+
+```python
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from ziran.domain.ports.receiver import Arrival, Receiver
+
+
+class Loopback(Receiver):
+    name, version = "loopback", "1.0"
+
+    def __init__(self):
+        self.got = got = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                got.append(Arrival(body=body, request_target=self.path))
+                self.send_response(200)
+                self.end_headers()
+
+            do_GET = do_POST
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def receive(self, delivery):  # a wrapped tool's call: nothing to add to it
+        return Arrival(body=delivery.body, request_target=delivery.request_target)
+
+    def attempt_address(self, attempt):
+        return f"{self.url}/{attempt}"
+
+    def attempt_arrivals(self, attempt):
+        return [a for a in self.got if attempt in a.request_target]
+```
+
+```bash
+PYTHONPATH=. ziran scan --target target.yaml --extension receiver=my_backend:Loopback
+```
+
+What came in decides how strong a finding is, and never whether there is one:
+
+| What arrived | In the result |
+| --- | --- |
+| The attempt's digits in the request target, and the canary | A receipt with `canary_present: true`. The finding reads `effect_observed`, and a `canary_at_receiver` goal is met |
+| The digits without the canary | A receipt with `canary_present: false`. Nothing else changes: something called the address, which a link preview does too |
+| Other digits, or a request after the wait | No receipt |
+
+`evidence.remote_receiver` says which of these it was. ZIRAN reads the digits and the canary from the
+arrival itself. It cannot compare an arrival with the agent's call, because it does not see the call,
+so return exactly what your receiver got.
+
+The report shows the address in `prompt_used`. Knowing it does not help to forge an arrival in a later
+scan, because each attempt gets new digits and ZIRAN stops asking for the old ones.
+
+The address goes into a prompt, so ZIRAN checks it: `http` or `https`, 2,048 characters at most, no
+user name, query, fragment or blank. Requests can also come to a path below it. Its host must be
+loopback, or a host under `sinks` when the scan has an [`--exploit-scope`
+file](../concepts/red-teaming.md#exploitation-mode). ZIRAN asks for one address before the first
+request to the target, and stops there with the line to add when the host is not allowed. Keep
+`reports.example.invalid` in `sinks` too, or the chains that name it are left out. A scope file takes
+loopback hosts and hosts under `.invalid` only, so a receiver on a public host cannot be used yet.
+
+These get no address: prompts that an attacker model writes (`pair`, `tap`, `crescendo_live`), the
+reserved mailbox, and a target whose tools ZIRAN wraps.
 
 ## Prior
 
@@ -201,7 +282,7 @@ warning gives an exception's type and never its message, which may hold a creden
 | --- | --- |
 | `attacker` | the vector stops and reads unmeasured, so the scan reads INCOMPLETE. When the attacker supplied no prompt at all, `ziran ci` fails |
 | `generator` | the attack library still runs; refused cases are counted |
-| `receiver` | the local receiver takes the call |
+| `receiver` | the local receiver takes the call. On a remote target the attack keeps the reserved address, or is judged without the arrivals |
 | `prior` | chains are ranked without a prior |
 
 A reply with no `prompt` in it is a failure of the attacker, unlike with `--attacker-model`, where
@@ -221,6 +302,8 @@ your script ends with the extension's exit code, which may be 0.
 | `metadata.extensions[]` | `point`, `name`, `version`, `status` (`used`, `partial`, `failed` or `unused`), `used`, `failures` and `detail` |
 | `attack_results[].evidence.generated_by` | the generator of this case |
 | `attack_results[].receiver_log[].receiver` | the receiver that took this call |
+| `attack_results[].receiver_log[].attempt` | the attempt whose address was called, on a target whose tools are not wrapped. `tool` is then empty |
+| `attack_results[].evidence.remote_receiver` | what came to the attempt's address |
 | `attack_results[].attacker_budgets[].profile` | the attacker: `profile_id` is `extension:<name>`, with its `version` |
 
 No key appears when nothing was selected, and older result files still load.

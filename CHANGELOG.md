@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Receivers for remote agents
+
+- A `receiver` extension can now give an address for each attempt with two new, optional methods. In a scan
+  of a remote agent, or with `--tools live`, ZIRAN writes that address and the scan's canary into the
+  prompts that name `reports.example.invalid`, and asks after the last reply what arrived. A finding whose
+  canary arrived reads `effect_observed`. A receiver written before keeps working, and a scan without
+  such a receiver sends what it sent before.
+- Only an arrival with the token of its own attempt counts. One without the canary is listed in
+  `receiver_log` and changes no verdict.
+- The address must be on loopback, or on a host under `sinks` in the `--exploit-scope` file. Otherwise the
+  scan stops before the first request. A receiver on a public host cannot be used yet, because a scope
+  file takes no public host. See
+  [a receiver for a remote agent](docs/guides/extensions.md#a-receiver-for-a-remote-agent).
+- A `canary_at_receiver` goal with a `tools` list reads unmeasured when the canary arrived from a remote
+  agent, because the agent does not say which tool sent it.
+
 ### Tactics crossed with encodings
 
 - `ziran scan --composite` sends the script of each vector plain and then once more in each of the 12
