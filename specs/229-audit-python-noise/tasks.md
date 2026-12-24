@@ -30,6 +30,9 @@
 - [x] Rewrite the shapes by machine, and test a long name in each place against a short one.
 - [x] List what stays silent by choice in the spec and in the guide.
 - [x] Compare the rows of `SA001` to `SA010` with `develop`.
+- [x] Turn the last branch of the follower around: what no table calls harmless is a gap.
+- [x] Never add up the lists of a ternary, of several returns or of a dict with roles.
+- [x] Limit the time for one file.
 - [x] Run the new tests on Python 3.11, 3.12, 3.13 and 3.14.
 
 ## Out of this PR: part 3, the other checks

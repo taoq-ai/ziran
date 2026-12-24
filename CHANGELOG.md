@@ -120,8 +120,9 @@
 - An agent that cannot be read in full, for example because its tools come from another file, is named
   in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
   not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
-- A name that can have more than one value gives such a row too. Values that cannot be true at once are
-  never added up to a combination.
+- A name that can have more than one value gives such a row too, and so do two lists in a ternary, in
+  several `return`s or in a dict of roles. Values that cannot be true at once are never added up to a
+  combination. When one list has all the tools of the others, it counts.
 - The guide lists [what is not found and what a clean result does not
   promise](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
 

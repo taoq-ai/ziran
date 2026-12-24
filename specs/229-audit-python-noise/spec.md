@@ -187,7 +187,7 @@ A user's pattern may look for an argument, such as `shell=True`, which no name h
 - A dangerous tool that the line search found is now silent. The tests hold a table of such lines, from the reviews of this change among others.
 - A hostile file makes the parser slow or fills the memory. The size limits hold that, and a file beyond them is searched as text.
 - A user's own pattern goes silent. It does not, because its default is the old meaning.
-- A combination is missed and the agent reads as clean. So all that is not understood is a gap or stands in the list of what is silent by choice. The tests hold each shape that was tried, and reach each reading and sending body in 18 other ways.
+- A combination is missed and the agent reads as clean. So all that is not understood is a gap or stands in the list of what is silent by choice. The tests hold each shape that was tried, and reach each reading and sending body in 22 other ways.
 - An honest agent fails a build. The fixtures hold three agents for each SDK as its documentation writes them, five of them clean.
 - A very long name makes a pattern slow or a message huge. Names and texts are cut or refused at the two doors. One test puts a long name in each place and compares the time with a short one, in a process with a limit on its memory.
 - A hostile agent uses up the time so that another one is not read. Each agent has its own limit, one of the file is above it, and a cut analysis fails the audit.

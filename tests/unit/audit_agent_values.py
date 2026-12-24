@@ -1042,6 +1042,8 @@ HANDED_BACK = [
     "asyncio.run(asyncio.wait_for(client.make(), 5))",
     "asyncio.new_event_loop().run_in_executor(None, lambda: client)",
     "concurrent.futures.ThreadPoolExecutor().submit(lambda: client).result()",
+    "asyncio.Queue().get()",
+    "asyncio.new_event_loop().create_future().result()",
     "RunnablePassthrough.assign(a=client)",
     "RunnableLambda(client.go)",
     "StateGraph(dict).add_node('a', client.go).compile()",

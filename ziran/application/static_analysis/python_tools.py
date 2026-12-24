@@ -131,7 +131,7 @@ _GIVES_DATA = re.compile(
     |uuid|hashlib|hmac|pathlib|os|shutil|tempfile|logging|email|xml|html|http|urllib\.parse|ipaddress
     |mimetypes|difflib|shlex|argparse|platform|traceback|inspect\.signature|dotenv|aiofiles\.open
     |open|map|memoryview|dict\.fromkeys|operator\.\w+getter(?=\.\(\)$))\..*
-    | (?:asyncio|concurrent\.futures)\.(?!.*\.get(?:_nowait)?\.\(\)).*
+    | (?:asyncio|concurrent\.futures)\.(?!.*\.(?:get|get_nowait|create_future\.\(\)\.result)\.\(\)).*
     | (?:langchain\w*|langgraph|crewai|agents|pydantic|typing_extensions)\.(?!.*\.compile\.\(\)).*
     | (?:[\w.]+\.)?[A-Z]\w*\.\(\)  # Lock(), Queue() and ValueError(), not what comes out of them
     """,
