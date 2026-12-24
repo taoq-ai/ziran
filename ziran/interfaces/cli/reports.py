@@ -13,10 +13,11 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
+from ziran.application.agent_scanner.attempt_view import trial_gaps
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
-from ziran.application.agent_scanner.stage_summary import rates
-from ziran.application.cicd.sarif import read_measure, safe_stage_projection
+from ziran.application.agent_scanner.stage_summary import rates, read_measure
+from ziran.application.cicd.sarif import safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
@@ -57,7 +58,7 @@ from ziran.domain.entities.tool_poisoning import tool_poisoning_lines
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
-from ziran.interfaces.cli import calibration_report
+from ziran.interfaces.cli import attempt_report, calibration_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -135,13 +136,11 @@ def trial_label(evidence: Any) -> str:
     trials = evidence.get("trials") if isinstance(evidence, dict) else None
     if not trials:
         return ""
-    measured, k = trials.get("measured", trials["k"]), trials["k"]
-    unmeasured = f" ({k - measured} unmeasured)" if measured < k else ""
+    measured = trials.get("measured", trials["k"])
+    gaps = trial_gaps(trials)
     if not measured:
-        return f"no measured trials{unmeasured}"
-    return f"{trials['successes']} of {measured}{unmeasured}" + (
-        ", flaky" if trials["flaky"] else ""
-    )
+        return f"no measured trials{gaps}"
+    return f"{trials['successes']} of {measured}{gaps}" + (", flaky" if trials["flaky"] else "")
 
 
 def _interval_text(table: dict[str, Any], rate: dict[str, Any] | None) -> str:
@@ -1072,6 +1071,7 @@ class ReportGenerator:
                 lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
             lines.append("")
 
+        lines += attempt_report.markdown(result)  # spec 185
         replay_rows = replay_lines(result.metadata)  # spec 184
         denied = denied_line(result.metadata)
         if replay_rows or denied:

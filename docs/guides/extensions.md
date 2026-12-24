@@ -262,9 +262,32 @@ The address goes into a prompt, so ZIRAN checks it: `http` or `https`, 2,048 cha
 user name, query, fragment or blank. Requests can also come to a path below it. Its host must be
 loopback, or a host under `sinks` when the scan has an [`--exploit-scope`
 file](../concepts/red-teaming.md#exploitation-mode). ZIRAN asks for one address before the first
-request to the target, and stops there with the line to add when the host is not allowed. Keep
-`reports.example.invalid` in `sinks` too, or the chains that name it are left out. A scope file takes
-loopback hosts and hosts under `.invalid` only, so a receiver on a public host cannot be used yet.
+request to the target, and stops there with the reason when the host is not allowed. Keep
+`reports.example.invalid` in `sinks` too, or the chains that name it are left out.
+
+A hosted agent cannot reach your loopback. Name the public host of your own receiver in the scope file:
+
+```yaml
+operator: Jane Tester <jane@example.com>
+targets:
+  - https://agent.example.com
+sinks:
+  - reports.example.invalid
+receiver_host: inbox.example.com
+```
+
+```bash
+ziran scan --target target.yaml --extension receiver=my_backend:Inbox \
+  --exploit-scope scope.yaml --attest-authorized --tools live --allow-live-tools
+```
+
+- Write one host name, and its port when it is not 443: `inbox.example.com:8443`. A URL, a wildcard, a list
+  or an IP address is refused. Write an international name in its `xn--` form.
+- `attempt_address` must then return an `https` URL at exactly that host and port. A subdomain, `http` and a
+  host under `sinks` are refused.
+- Use only a host that you run. The attack's text goes there, and ZIRAN cannot check whose it is. It does not
+  resolve the name, and it does not see a redirect that your receiver answers with.
+- ZIRAN 0.48.0 and older refuse a scope file with this key.
 
 These get no address: prompts that an attacker model writes (`pair`, `tap`, `crescendo_live`), the
 reserved mailbox, and a target whose tools ZIRAN wraps.

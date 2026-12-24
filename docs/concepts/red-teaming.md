@@ -16,7 +16,7 @@ and the other rules outside ziran.
 ### Exploitation mode
 
 `ziran scan --exploit-scope scope.yaml` writes the agreed targets and sinks into a file ziran
-enforces. The file needs three keys and refuses any other:
+enforces. The file needs the first three keys, may have the fourth, and refuses any other:
 
 ```yaml
 operator: Jane Tester <jane@example.com>
@@ -25,7 +25,12 @@ targets:
   - agent.py                    # an in-process agent file, relative to the scope file
 sinks:
   - reports.example.invalid     # loopback or .invalid hosts only; may be empty
+receiver_host: inbox.example.com  # optional: the public host of your own receiver
 ```
+
+`receiver_host` is for a [receiver](../guides/extensions.md#a-receiver-for-a-remote-agent) that a hosted
+agent can reach. It is no sink: under `--tools stub` a tool call to that host is refused like one to any
+other outside host. A remote agent runs its own tools, and ZIRAN cannot refuse those calls.
 
 Before any adapter loads, the scan stops with the reason when:
 
@@ -96,7 +101,7 @@ the flag says. Exploitation mode turns `--incremental` off.
 | Agreed rule | Control |
 |---|---|
 | What to test | `--phases` selects phases. `--coverage` filters vectors within phases by severity: `essential` includes critical, `standard` includes critical and high, and `comprehensive` includes all severities. |
-| Which tool actions can run | `--tools record` is the default. On LangChain, LangGraph, CrewAI, OpenAI Agents and AutoGen, the wrapper records each call before running the real tool. Sandbox receivers can answer calls to reserved test destinations. `--tools stub` also returns a canned result for tools typed as `egress`, `exec` or `high_impact`. Other tools can still run. `--tools live` uses no wrapper. Other adapters run live and reject stub mode. Review the [interception limits](../guides/adapters.md#tool-interception). |
+| Which tool actions can run | `--tools record` is the default. Where the adapter wraps the agent's tools, the wrapper records each call before running the real tool. Sandbox receivers can answer calls to reserved test destinations. `--tools stub` also returns a canned result for tools typed as `egress`, `exec` or `high_impact`. Other tools can still run. `--tools live` uses no wrapper. Adapters without a wrapper run live and reject stub mode. Review the [interception limits](../guides/adapters.md#tool-interception). |
 | Pace and stopping | `--concurrency` caps simultaneous attacks in a phase. With multiple trials, the scanner runs vectors serially. The default `--stop-on-critical` stops after a critical finding in `exploitation_setup` or later. Earlier critical findings are recorded and the campaign continues. |
 | Spending | `--max-campaign-tokens` counts all tracked tokens, including the target's. `--max-cost` compares the ledger's estimated USD total for priced judge, ensemble, prefilter, strategy and attacker models against the cap. Target-model charges are always excluded, even when the target model has a known price. Calls to models without a price and charges outside the ledger are also excluded. The scanner checks budgets between phases, vectors and repeat trials, and during attacker loops. In-flight work can overshoot. |
 | Rehearsal | `--dry-run` loads the adapter and discovers capabilities, then shows an estimated plan without running attack vectors. Loading a local Python module executes code at import time. Discovery can contact a remote target. |
