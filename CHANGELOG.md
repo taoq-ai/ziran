@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Text from a watched server or a trace in alerts
+
+- Slack and GitHub alerts of `ziran watch-registry` and `ziran analyze-traces` show tool names,
+  descriptions, session ids and other text from a server or a trace as plain text (in GitHub as
+  code). Before, a mention, a link or formatting in that text worked, and a very long text could
+  make the service refuse the alert. The trace address in an alert is now text too, not a link.
+- Text in one GitHub issue can no longer stop the alert about another finding. An issue counts as
+  already filed only when ziran's marker is its last line and a GitHub App, the token's own account,
+  or an owner, member or collaborator of the repository filed it.
+- Two servers that list the same tool name close to an allowed name now get an issue each. These
+  alerts name the server. **They are filed once more on GitHub after this update**, as is the
+  "more finding(s)" alert when it counts such a finding. Other issues are not filed again, unless
+  someone removed the marker or wrote below it, or their author has no such role any more.
+- An incomplete answer of GitHub's search without a match, or a malformed one, now counts as a
+  failed alert (exit code `2`), as a failed search did. Before, ziran could file the same issue
+  again.
+
+### Chain scheduler policies in the Python API
+
+- `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
+  `mean` or `thompson`. The other two rank each chain by a Beta posterior over its own attempts,
+  and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
+  Set it to be able to repeat a scan: a drawn seed is only in the log, which a Python caller does
+  not see by default. There is no command line flag yet.
+- In a real scan today, `mean` without an exploit prior adds little to the default order. Chains
+  and the tool wrapper name the same tool differently, so every chain is counted by the judge's
+  verdict, unless a state check is declared. Chains without a measured attempt still go first.
+- A chain that only a receiver can observe is counted by the judge as well, since a receiver never
+  rules a send out.
+- A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
+  resume with other values ends with a `ValueError` that names the difference.
+
 ### MITRE ATLAS ids beside OWASP ids
 
 - A finding with an ATLAS mapping now names its technique ids in the scan SARIF

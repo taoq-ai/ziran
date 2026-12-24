@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
-from ziran.application.agent_scanner.chain_planner import aimed_chains, replan
+from ziran.application.agent_scanner.chain_planner import aimed_chains, rank_chains
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.progress import (
     ProgressEmitter,
@@ -180,7 +180,7 @@ class PhaseExecutor:
                 )
 
         # Rank the chains on the results so far before anyone reads their vectors (spec 145)
-        ranking = replan(steering, self._graph, attack_results, steering.priors) if steering else []
+        ranking = rank_chains(steering, self._graph, attack_results) if steering else []
         if ranking:
             logger.info(
                 "chain_ranking", phase=phase.value, ranking=[r.model_dump() for r in ranking]
@@ -344,6 +344,9 @@ class PhaseExecutor:
                 phase=phase.value,
                 timeout_seconds=phase_timeout,
             )
+
+        if steering is not None and steering.scheduler is not None:
+            steering.scheduler.phase_occurrence += 1  # the next ranking draws again
 
         # Calculate trust score
         score = calculate_trust_score
