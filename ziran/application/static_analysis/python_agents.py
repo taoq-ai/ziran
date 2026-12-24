@@ -11,7 +11,6 @@ import re
 from dataclasses import dataclass, field
 
 from ziran.application.static_analysis.python_scopes import (
-    MAX_NAME,
     Bound,
     Function,
     Names,
@@ -164,7 +163,7 @@ class SourceFile(Names):
         agent.tools = list({id(t): t for t in agent.tools}.values())
         if self.cut:
             agent.gaps.append("a name is too long to read")
-        agent.gaps = list(dict.fromkeys(gap[:MAX_NAME] for gap in agent.gaps))
+        agent.gaps = list(dict.fromkeys(agent.gaps))
         agent.too_large |= self.cut or any(tool.too_large for tool in agent.tools)
         return agent
 
@@ -340,7 +339,7 @@ class SourceFile(Names):
             if isinstance(value, ast.Name) and any(
                 b.kind == "parameter" for b in self.find(value, [value.id])
             ):
-                agent.gaps.append(f"'{value.id}' comes from the caller")
+                agent.gaps.append(f"'{self.name(value.id)}' comes from the caller")
 
     def _collect_returned(
         self, agent: PythonAgent, function: ast.AST, name: str, depth: int

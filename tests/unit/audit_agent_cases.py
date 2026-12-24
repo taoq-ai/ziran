@@ -301,6 +301,8 @@ UNREAD = [
     ('from langgraph.config import get_store\n@tool\ndef f(x: str):\n'
      '    return get_store().search(("a",), query=x)\nAgent(name="Desk", tools=[f])', "get_store"),
     ('@tool\ndef f(x):\n    return globals()[x]()\nAgent(name="Desk", tools=[f])', "'globals'"),
+    ('@tool\ndef f(x):\n    return __builtins__[x](x)\nAgent(name="Desk", tools=[f])',
+     "'__builtins__'"),
 ]  # fmt: skip
 
 # No row at all.

@@ -203,7 +203,7 @@ class _Reading:
         ]
         for one in far + self._steps(fields, 1):  # a class with fields alone is no step
             if id(one) not in self._read:
-                self._gap(f"'{one.name}' is called through another function")
+                self._gap(f"'{self._file.name(one.name)}' is called through another function")
 
     def _steps(self, nodes: Sequence[ast.AST], steps: int) -> list[Function | ast.ClassDef]:
         """Read *nodes* and the definitions they use; give the ones that are too far away."""
@@ -394,7 +394,7 @@ class _Reading:
         else:  # nor does numpy.add.reduce(x)
             known = name != "reduce" or self._file.path(func) == "functools.reduce"
         run = call.args[at : at + 1] if known else []
-        return run + [k.value for k in call.keywords if known and k.arg in (keyword, "target")]
+        return run + [k.value for k in call.keywords if known and k.arg == keyword]
 
     def _reads_all(self, origins: list[Bound], method: str) -> bool:
         """Whether *method* is code of this file for each of *origins*. That code is then read."""
@@ -466,7 +466,6 @@ class _Reading:
         return False
 
     def _gap(self, reason: str) -> None:
-        reason = reason[:MAX_NAME]
         if reason not in self.tool.gaps and len(self.tool.gaps) < _MAX_GAPS:
             self.tool.gaps.append(reason)
 

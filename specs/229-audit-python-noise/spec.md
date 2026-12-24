@@ -95,7 +95,7 @@ The file is untrusted, and each review found new ways around single checks. So t
 | A statement for a database over 5,000 characters | It is not taken for a fixed `SELECT`. |
 | The name or the role of an agent | It is cut, and nothing else, because a role can be a long text and hides no tool. |
 | The text of a decorator without "tool" in its name, as `@deprecated("...")` | It is not read, so a long one fails no audit. |
-| A reason in a message | It is cut at 200 characters. |
+| A reason in a message | It holds no name that did not pass the second door. |
 
 **Rule 2: nothing is dropped in silence.** `Names.origins` follows a value to all of its ends. Whoever calls a value harmless looks at each end. An end that the file does not explain is a gap.
 

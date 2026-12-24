@@ -548,6 +548,22 @@ def long_names(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     return found
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def a(x):\n    return {}(x)\ndef {}(x):\n    return open(x)\n"
+        "@tool\ndef f(x):\n    return a(x)\nAgent(name='Desk', tools=[f])",
+        "def g({}):\n    return Agent(name='Desk', tools=[function_tool({})])",
+        "@tool\ndef f(x):\n    return {}.{}(x)\nAgent(name='Desk', tools=[f])",
+    ],
+)
+def test_a_reason_stays_short(tmp_path: Path, source: str) -> None:
+    name = "N" * 5000
+    messages = _answers(tmp_path, source.replace("{}", name))
+    assert messages
+    assert max(map(len, messages)) < 1000
+
+
 def test_a_long_name_costs_no_more_than_a_short_one(long_names: dict[str, Any]) -> None:
     """In each place where a file can hold a name or a text, and in each codec."""
     assert long_names.pop("memory") < 600  # MB
@@ -576,14 +592,25 @@ def test_a_long_chain_of_names_hides_no_dangerous_name(
     tmp_path: Path, line: str, part: str
 ) -> None:
     """Only an import statement is made shorter, and nothing in it is lost."""
-    if "run(" in line and "\n" in part:
-        pytest.skip("no text goes over a line")
+    if "run('" in line:  # no text goes over a line
+        part = part.replace("\\\n", "")
     path = tmp_path / "agent.py"
     found = []
     for parts in (3, 700):
         path.write_text(line.format("a" + part * parts) + "\n", encoding="utf-8")
         found.append({r.check_id for r in StaticAnalyzer().analyze_file(path)})
     assert "SA003" in found[0] & found[1]
+
+
+def test_the_middle_of_a_long_import_is_searched_too(tmp_path: Path) -> None:
+    path = tmp_path / "agent.py"
+    path.write_text(f"import a{'.b' * 300}.run_command{'.b' * 300} as c\nc(x)\n")
+    assert [r.check_id for r in StaticAnalyzer().analyze_file(path)] == ["SA003"]
+
+
+def test_a_long_chain_in_a_text_is_no_import(tmp_path: Path) -> None:
+    text = f"x = 'import a{'.b' * 700}'\n"
+    assert _answers(tmp_path, f"{text}Agent(name='Desk', tools=[share])") == []
 
 
 def test_a_file_nested_too_deep_for_python_is_named(tmp_path: Path) -> None:

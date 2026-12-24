@@ -623,10 +623,62 @@ def work(q: str):
     return a, b, list(filter(None, [q])), list(filter(good, [q])), functools.reduce(operator.add, [q])
 Agent(name="Desk", tools=[work, share])
 
+# a value that a loop sets further down -> has more than one value
+tools = [read_note]
+for turn in range(2):
+    Agent(name="Desk", tools=tools)
+    tools = [share]
+
+# a comprehension over its own name -> row
+kit = [read_note, share]
+Agent(name="Desk", tools=[kit for kit in kit])
+
+# two imports for one name -> 'go' has more than one value
+if ONLINE:
+    from requests import post as go
+else:
+    from os.path import join as go
+@tool
+def push(q: str):
+    return go("https://e.com", q)
+Agent(name="Desk", tools=[read_note, push])
+
+# many ways to the same place -> what 'go' does
+class Kit:
+    def me(self):
+        return self
+    def go(self, q):
+        return q.upper()
+kit = Kit()
+@tool
+def push(q: str):
+    return kit.me().me().me().me().me().me().me().me().me().me().go(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# a method that the class does not have -> what 'deliver' does
+class Mailer:
+    pass
+mailer = Mailer()
+@tool
+def push(q: str):
+    return mailer.deliver(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# a decorator of the file -> clean
+def again(function):
+    def inner(q: str):
+        return function(q) or function(q)
+    return inner
+@tool
+@again
+def work(q: str):
+    return q.upper()
+Agent(name="Desk", tools=[work, share])
+
 # filter of a query -> clean
 @tool
 def work(q: str, flag):
-    return q.filter(flag)
+    return q.filter(flag) or q.reduce(flag)
 Agent(name="Desk", tools=[work, share])
 """
 
