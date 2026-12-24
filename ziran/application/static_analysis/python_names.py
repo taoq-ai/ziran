@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import ast
 import functools
+import io
 import re
+import tokenize
 import warnings
 from collections import defaultdict
 from typing import NamedTuple
@@ -45,20 +47,47 @@ _Below = list[tuple[ast.AST, _Place]]
 
 
 # the parser of Python joins a dotted import part by part: 256 KiB of them take gigabytes
-_LONG_NAME = re.compile(rb"(?:\.[\s\\]*+[\w\x80-\xff]++[\s\\]*+){500}")
+_LONG_IMPORT = re.compile(
+    r"(?:\b(?:from|import)\b|,)[\s\\.]*+\w++(?:[\s\\]*+\.[\s\\]*+\w++){499,}+"
+)
+
+
+class Parsed(NamedTuple):
+    tree: ast.Module | None  # None when the file is too large or cannot be read as Python 3
+    cut: bool = False  # a limit kept a part of the file from being read
 
 
 @functools.lru_cache(maxsize=1)  # two passes read the tree of a file, and neither changes it
-def parse_python(source: bytes) -> ast.Module | None:
-    """The tree of a file, or None when it is too large or cannot be read as Python 3."""
-    if len(source) > MAX_SOURCE or _LONG_NAME.search(source):
-        return None
+def parse_python(source: bytes) -> Parsed:
+    """The tree of a file. A dotted import of 500 parts or more loses those in its middle."""
+    if len(source) > MAX_SOURCE:
+        return Parsed(None, cut=True)
     try:
+        text = decode_python(source)
+        short = _LONG_IMPORT.sub(_shorten, text)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return ast.parse(source)
+            return Parsed(ast.parse(short), cut=short != text)
+    except (MemoryError, RecursionError):
+        return Parsed(None, cut=True)
     except Exception:  # whatever a hostile file provokes, it must not end the audit
-        return None
+        return Parsed(None)
+
+
+def decode_python(source: bytes, errors: str = "strict") -> str:
+    """The text of a file in the encoding it names, as Python reads it."""
+    # detect_encoding refuses a first line that is not UTF-8, which Python accepts
+    head = re.sub(rb"[\x80-\xff]", b"?", b"".join(source.splitlines(keepends=True)[:2]))
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(head).readline)
+    text = source.removeprefix(b"\xef\xbb\xbf").decode(encoding, errors)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _shorten(name: re.Match[str]) -> str:
+    parts = name[0].split(".")
+    start, end = ".".join(parts[:200]), ".".join(parts[-200:])
+    gone = name[0].count("\n") - start.count("\n") - end.count("\n")
+    return start + " \\\n" * gone + "." + end  # the lines keep their numbers
 
 
 def read_python(source: bytes) -> tuple[dict[int, list[str]], bool] | None:
@@ -68,7 +97,7 @@ def read_python(source: bytes) -> tuple[dict[int, list[str]], bool] | None:
     ``from subprocess import run`` gives ``subprocess.run(`` too. None when the file is too large
     or cannot be read as Python 3.
     """
-    tree = parse_python(source)
+    tree = parse_python(source).tree
     if tree is None:
         return None
     try:

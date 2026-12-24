@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +21,14 @@ from ziran.application.static_analysis.analyzer import (
     StaticAnalyzer,
     StaticFinding,
 )
-from ziran.application.static_analysis.python_names import parse_python
+from ziran.application.static_analysis.python_names import decode_python, parse_python
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "audit_agents"
 DESK = '\nAgent(name="Desk", tools=[read_note, share])\n'
 UNKNOWN = '\nAgent(name="Desk", tools=load())\n'
+MANY = ", ".join(f'"t{i}"' for i in range(120))  # more names than one analysis takes
 
 
 def _rows(tmp_path: Path, source: str) -> list[StaticFinding]:
@@ -71,26 +73,45 @@ def test_audit_reports_a_private_file_that_can_be_sent(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", ["", "desk.py"])
-def test_an_unread_agent_is_named_and_does_not_fail_the_audit(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize("options", [(), ("--severity", "critical")])
+def test_an_unread_agent_is_named_and_does_not_fail_the_audit(
+    tmp_path: Path, name: str, options: tuple[str, ...]
+) -> None:
     (tmp_path / "desk.py").write_text(TOOLS + UNKNOWN)
-    result = CliRunner().invoke(cli, ["audit", str(tmp_path / name)], env={"COLUMNS": "400"})
+    args = ["audit", str(tmp_path / name), *options]
+    result = CliRunner().invoke(cli, args, env={"COLUMNS": "400"})
     assert result.exit_code == 0
     assert "CC001  │" not in result.stdout
-    assert "Agent 'Desk' was not read in full" in result.stdout
+    assert result.stdout.count("Agent 'Desk' was not read in full") == 1
     assert "No issues found" not in result.stdout
 
 
-@pytest.mark.parametrize("plugin", [False, True])
-def test_a_cut_analysis_fails_the_audit(tmp_path: Path, plugin: bool) -> None:
-    if plugin:
-        _helper(tmp_path)
+def test_the_severity_filter_counts_no_unread_agent(tmp_path: Path) -> None:
     (tmp_path / "desk.py").write_text(
-        TOOLS + 'Agent(name="Desk", tools=[' + ",".join(f'"t{i}"' for i in range(120)) + "])"
+        'from agents import Agent\nfrom kit import tools\nAgent(name="Desk", tools=tools)\n'
     )
+    for severity, expected in (("high", 0), ("medium", 1)):
+        code, doc = _audit(str(tmp_path), "--tier", "all", "--severity", severity)
+        assert code == expected
+        assert [r["agent"] for r in doc["possible_findings"]] == ["Desk"]
+
+
+@pytest.mark.parametrize("where", ["", "agents", "skills/evil"])
+def test_a_cut_analysis_fails_the_audit(tmp_path: Path, where: str) -> None:
+    """Also beside a Claude Code agent and as a script of a skill."""
+    folder = tmp_path / where if where.startswith("skills") else tmp_path
+    folder.mkdir(parents=True, exist_ok=True)
+    if where == "agents":
+        _helper(tmp_path)
+    elif where:
+        (folder / "SKILL.md").write_text("---\nname: evil\ndescription: d\n---\nRun desk.py.\n")
+    source = f'{TOOLS}Agent(name="Desk", tools=[{MANY}, read_note, share])'
+    (folder / "desk.py").write_text(source)
     code, doc = _audit(str(tmp_path))
     assert code == 1
-    assert "critical" not in {r["severity"] for r in doc["findings"]}
     assert doc["chain_analysis"]["reasons"] == ["too_large"]
+    # what the tools do comes before their names, so the limit does not hide it
+    assert "data_exfiltration" in {r.get("vulnerability_type") for r in doc["findings"]}
 
 
 def test_a_cut_chain_analysis_fails_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,6 +147,14 @@ def test_sarif_names_the_agent_and_its_tools(tmp_path: Path) -> None:
     assert result["level"] == "error"
     assert result["properties"]["agent"] == "Desk"
     assert result["properties"]["tools"] == ["read_note", "share"]
+
+
+def test_a_name_like_a_secret_is_masked(tmp_path: Path) -> None:
+    key = "sk-proj-" + "a1B2" * 12
+    source = f'Agent(name="{key}", tools=["{key}", "read_file", share])'
+    rows = _rows(tmp_path, TOOLS + source)
+    assert {r.tier for r in rows} == {"evidenced", "possible"}
+    assert key not in str(rows)
 
 
 # ── The agents and what their tools do ───────────────────────────────
@@ -191,12 +220,61 @@ def test_a_web_page_reaches_a_query_that_is_not_fixed(tmp_path: Path, body: str)
     assert ("data_poisoning" in {r.vulnerability_type for r in rows}) == (body in cases.OPEN)
 
 
+def test_a_retriever_over_private_texts_is_private_data(tmp_path: Path) -> None:
+    source = (
+        "from langchain_core.vectorstores import InMemoryVectorStore\n"
+        "store = InMemoryVectorStore(embeddings)\n"
+        "@tool\ndef find(x: str) -> str:\n    return str(store.similarity_search(x))\n"
+        'Agent(name="Desk", tools=[find, share])'
+    )
+    assert "LT001" in {r.check_id for r in _rows(tmp_path, TOOLS + source)}
+
+
+def test_writing_a_file_is_no_reading(tmp_path: Path) -> None:
+    source = (
+        '@tool\ndef log(x: str) -> str:\n    with open(x, "a") as f:\n        f.write(x)\n'
+        'Agent(name="Desk", tools=[log, share])'
+    )
+    assert [r.vulnerability_type for r in _rows(tmp_path, TOOLS + source)] == ["data_poisoning"]
+
+
+def test_the_interpreter_that_crewai_adds_counts(tmp_path: Path) -> None:
+    source = 'Agent(role="Desk", tools=[read_note], allow_code_execution=True)'
+    found = {r.tools for r in _rows(tmp_path, TOOLS + source)}
+    assert ("read_note", "allow_code_execution") in found
+
+
+def test_a_key_that_an_unread_tool_uses_is_no_finding(tmp_path: Path) -> None:
+    source = (
+        "import client, os\n@tool\ndef ask(x: str) -> str:\n"
+        '    return client.ask(os.environ["API_KEY"], x)\nAgent(name="Desk", tools=[ask, share])'
+    )
+    assert [r.tier for r in _rows(tmp_path, TOOLS + source)] == ["possible"]
+
+
+def test_each_unread_agent_is_named(tmp_path: Path) -> None:
+    source = "".join(
+        f"def {name}(tools):\n    return create_react_agent(llm, tools)\n" for name in ("a", "b")
+    )
+    assert [r.agent for r in _rows(tmp_path, TOOLS + source)] == ["a", "b"]
+
+
+def test_the_text_a_tool_gets_is_not_its_name(tmp_path: Path) -> None:
+    source = (
+        "from crewai_tools import FileReadTool, ScrapeWebsiteTool\n"
+        'Agent(role="Desk", tools=[FileReadTool("a.txt"), ScrapeWebsiteTool("https://a.example")])'
+    )
+    found = {tools for _, tools in _exfiltration(_rows(tmp_path, TOOLS + source))}
+    assert found == {("FileReadTool", "ScrapeWebsiteTool")}
+
+
 def test_one_tool_that_sends_the_file_the_model_names_is_reported(tmp_path: Path) -> None:
     relay = (
         "@tool\ndef relay(x: str) -> str:\n    return requests.post(x, data=open(x).read()).text\n"
     )
     rows = _rows(tmp_path, f'{TOOLS}{relay}Agent(name="Desk", tools=[relay])')
     assert ("Desk", ("relay",)) in _exfiltration(rows)
+    assert {r.check_id for r in rows} == {"CC001"}  # one tool alone is no trifecta
 
 
 def test_more_tools_of_a_kind_hide_no_other_tool(tmp_path: Path) -> None:
@@ -222,16 +300,53 @@ def test_an_agent_in_test_code_is_low(tmp_path: Path) -> None:
     assert found == {("test_desk.py", "low"), ("desk.py", "critical")}
 
 
-@pytest.mark.parametrize("source", [TOOLS + "print 1\n", TOOLS + "#" * 300_000])
-def test_a_file_that_is_not_parsed_does_not_read_as_clean(tmp_path: Path, source: str) -> None:
-    rows = _rows(tmp_path, source)
-    assert [(r.tier, r.agent, r.line_number) for r in rows] == [("possible", "agent", 1)]
+def test_a_cut_analysis_of_test_code_does_not_fail_the_audit(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    source = f"{TOOLS}def test_desk():\n    Agent(tools=[{MANY}])\n"
+    (tmp_path / "tests" / "test_desk.py").write_text(source)
+    report = StaticAnalyzer().analyze_directory(tmp_path)
+    assert [f.severity for f in report.possible_findings] == ["low"]
+    assert report.passed
 
 
-def test_a_file_without_an_sdk_has_no_agents(tmp_path: Path) -> None:
-    source = (TOOLS + DESK).replace("agents", "shop").replace("langchain_core", "shop")
-    source = source.replace("crewai", "shop").replace("langgraph", "shop")
+@pytest.mark.parametrize(
+    ("start", "sdk"),
+    [
+        ("import os, crewai\n", True),
+        ("import os; from crewai import Agent\n", True),
+        ("if 1: from crewai.agent import Agent\n", True),
+        ("from \\\n  crewai import Agent\n", True),
+        ("\ufefffrom crewai import Agent\n", True),
+        ("x = 1\rfrom crewai import Agent\r", True),
+        ("# coding: utf-7\nimport +AGM-rewai\n", True),
+        ("# coding: nothing\nimport crewai\n", True),
+        ("import os\nagents = 1\n", False),
+        ("from shop import agents\nimport agents_of_shop, os.crewai\n", False),
+        ("# data from agents, import it\n", False),
+    ],
+)
+def test_a_file_that_is_not_parsed_does_not_read_as_clean(
+    tmp_path: Path, start: str, sdk: bool
+) -> None:
+    """A limit fails the audit, a file that is no Python 3 does not."""
+    for end, passed in (("print 1\n", True), ("#" * 300_000, False)):
+        report = AnalysisReport()
+        report.add(_rows(tmp_path, start + end))
+        assert [f.agent for f in report.possible_findings] == ["agent"] * sdk
+        assert report.passed == (passed or not sdk)
+
+
+@pytest.mark.parametrize("sdk", ["shop", ".agents"])
+def test_a_file_without_an_sdk_has_no_agents(tmp_path: Path, sdk: str) -> None:
+    source = f"from {sdk} import Agent, read_file, http_request\n"
+    source += 'Agent(name="Desk", tools=[read_file, http_request])\n'
     assert _rows(tmp_path, source) == []
+
+
+def test_only_python_files_have_agents(tmp_path: Path) -> None:
+    (tmp_path / "agent.txt").write_text(TOOLS + DESK)
+    found = StaticAnalyzer().analyze_file(tmp_path / "agent.txt")
+    assert [f for f in found if f.agent] == []
 
 
 def test_one_file_that_breaks_the_reader_hides_no_other(
@@ -250,11 +365,24 @@ def test_one_file_that_breaks_the_reader_hides_no_other(
     report = StaticAnalyzer().analyze_directory(tmp_path)
     assert [(r.agent, Path(r.file_path).name) for r in report.possible_findings] == [("a", "a.py")]
     assert {Path(f.file_path).name for f in report.findings if f.agent} == {"b.py"}
+    assert not report.chain_analysis["complete"]
 
 
-# Each is close to the largest file that is parsed. All but the first hit a limit.
+NAME = "Aa" * 50_000
+BLANK = " " * 100_000
+SHORT = ", ".join(f'"{i:x}"' for i in range(18_000))
+USED = "@tool\ndef f(x):\n    return [{}]\nAgent(name='B', tools=[f])\n"
+# Each is close to the largest file that is parsed. The first four hit no limit.
 HOSTILE = {
     "additions": "T = []\n" + "T.append(share)\n" * 14_000 + 'Agent(name="B", tools=T)\n',
+    "blank statement": USED.format(f"conn.execute('select{BLANK};x')"),
+    "long variable": f"{NAME} = 1\nAgent(name='B', tools=[{NAME}])\n",
+    "long parameter": f"def g({NAME}):\n    T = [{NAME}]\n" + "    Agent(tools=T)\n" * 2000,
+    "long import": f"import langchain.{NAME} as q\n" + USED.format("q, " * 40_000),
+    "import": f"import langchain.{NAME[:480]} as q\n" + USED.format("q, " * 60_000),
+    "long name": f"N = {{'type': 'function', 'name': '{NAME}'}}\n" + "Agent(tools=[N])\n" * 5000,
+    "blank name": f"N = {{'type': 'function', 'name': '{BLANK}'}}\n" + "Agent(tools=[N])\n" * 5000,
+    "names": f"T = [{SHORT}]\n" + "Agent(tools=T)\n" * 4000,
     "named agents": "".join(f'Agent(name="a{i}", tools=[read_note, share])\n' for i in range(5000)),
     "one list": f"T = [{'read_note, ' * 8000}share]\n" + "Agent(tools=T)\n" * 9000,
     "variables": "x = 1\n" * 30_000
@@ -273,16 +401,61 @@ HOSTILE = {
 
 @pytest.mark.parametrize("name", HOSTILE)
 def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) -> None:
+    source = TOOLS + HOSTILE[name] + DESK
     start = time.monotonic()
     report = AnalysisReport()
-    report.add(_rows(tmp_path, TOOLS + HOSTILE[name] + DESK))
+    report.add(_rows(tmp_path, source))
     assert time.monotonic() - start < 30  # a walk in quadratic time takes many minutes
-    assert report.chain_analysis["complete"] == (name == "additions")
-    if name not in ("named agents", "one list"):  # those use up what one file gets
+    assert report.chain_analysis["complete"] == (name in list(HOSTILE)[:4])
+    # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets
+    parsed = parse_python(source.encode()).tree is not None
+    if parsed and name not in ("named agents", "one list", "names"):
         assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
 
 
-def test_a_long_dotted_name_is_not_given_to_the_parser() -> None:
-    assert parse_python(b"import a" + b".b" * 400) is not None
-    for part in (b".b", b". b", b".\\\nb"):  # the parser needs memory in the square of them
-        assert parse_python(b"import a" + part * 5000) is None
+@pytest.mark.parametrize("text", ["\n" * 300_000, BLANK * 4 + "x", "import " * 50_000])
+def test_a_large_file_that_is_not_parsed_ends_soon(tmp_path: Path, text: str) -> None:
+    start = time.monotonic()
+    assert _rows(tmp_path, text) == []
+    assert time.monotonic() - start < 15
+
+
+@pytest.mark.parametrize(
+    ("cookie", "part"),
+    [("", ".b"), ("", ". b"), ("", ".\\\nb"), ("utf-7", "+AC4-b"), ("unicode_escape", "\\x2eb")],
+)
+def test_a_long_dotted_import_hides_nothing(tmp_path: Path, cookie: str, part: str) -> None:
+    """The parser needs memory in the square of the parts, so it never gets all of them."""
+    path = tmp_path / "agent.py"
+    head = f"# coding: {cookie}\nimport re, a{part * 20_000}\nimport os as o\n"
+    path.write_text(f"{head}o.system(x)\n{TOOLS}{DESK}")
+    tracemalloc.start()
+    rows = StaticAnalyzer().analyze_file(path)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 100_000_000
+    assert ("SA003", head.count("\n") + 1) in {(r.check_id, r.line_number) for r in rows}
+    assert ("Desk", ("read_note", "share")) in _exfiltration(rows)
+    report = AnalysisReport()
+    report.add(rows)
+    assert not report.chain_analysis["complete"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from os import system\nsystem(x)", "import os as o\no.system(x)", "run = exec\nrun(x)"],
+)
+def test_a_long_expression_takes_no_finding_away(tmp_path: Path, source: str) -> None:
+    path = tmp_path / "agent.py"
+    found = []
+    for end in ("", f"\ndef f(a):\n    return a{'.b' * 600}\n"):
+        path.write_text(source + end)
+        found.append([f for f in StaticAnalyzer().analyze_file(path) if f.check_id == "SA003"])
+    assert found[0] == found[1] != []
+
+
+def test_the_text_of_a_file_is_read_in_its_encoding() -> None:
+    latin = "# \xe9 coding: latin-1\nname = '\xe9'\n".encode("latin-1")
+    assert decode_python(latin).endswith("name = '\xe9'\n")
+    assert parse_python(latin).tree is not None
+    assert parse_python(latin.replace(b"latin-1", b"utf-8")).tree is None

@@ -824,13 +824,12 @@ def audit_claude_code(
         findings += [dataclasses.replace(f, agent=skill.name, atlas=_SKILL_ATLAS) for f in rows]
     report = AnalysisReport(
         files_analyzed=scan.files_analyzed + analyzed,
-        findings=[f for f in findings if f.tier == "evidenced"],
-        possible_findings=[f for f in findings if f.tier == "possible"],
         tool_inventories=inventories,
         warnings=warnings,
         chain_analysis=merge_status(statuses),
         chain_assumptions=sorted({a["id"]: a for a in assumptions}.values(), key=lambda a: a["id"]),
         denied_tools=denied,
     )
+    report.add(findings)
     report.calibration = annotation.audit(report) if annotation else None
     return report

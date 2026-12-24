@@ -62,7 +62,8 @@ _SHIPPED = _table(
         "database_query": "sql|pg_search|mongo",
         "http_request": "scrap|website|web_base|requests|browser|url",
         "write_file": "(?:write|delete|move|copy)_file|file_writer|apply_patch",
-        "read_file": "file|directory|loader|(?:pdf|csv|json|docx|txt|mdx|xml|rag)_.*search",
+        # the first of the words decides, or a long name would be searched again for each
+        "read_file": "file|directory|loader|^(?>.*?(?:pdf|csv|json|docx|txt|mdx|xml|rag)_).*search",
         "vector_store_read": "vector_?store|retriever",
         "browse_url": "search|serp|wikipedia|arxiv",
     }
@@ -71,8 +72,9 @@ _SHIPPED = _table(
 _NO_EFFECT = re.compile(r".*\.(?:exceptions|(?:[A-Z]\w*)?(?:Error|Exception|Timeout|Warning))$")
 # Parts of the SDKs that describe a tool, carry its result or ask the provider of a model.
 _PLAIN_SDK = re.compile(
-    r"""langchain_core\b | (?:langchain|crewai)\.(?:tools|messages|agents\.middleware)\b
-    | langchain_\w+\.(?:Chat\w+|\w*Embeddings)$ | langgraph\.(?:types|config|graph|checkpoint)\b
+    r"""langchain_core\b(?!\.(?:vectorstores|document_loaders|retrievers|stores)\b)
+    | (?:langchain|crewai)\.(?:tools|messages|agents\.middleware)\b
+    | langchain_\w+\.(?:Chat\w+|\w*Embeddings)$ | langgraph\.(?:types|config(?!\.get_store)|graph|checkpoint)\b
     | langgraph\.prebuilt\.(?:Injected\w*|ToolRuntime)$ | (?:pydantic|typing_extensions)\b
     | crewai\.project\b
     | agents\.(?:function_tool|FunctionTool|\w*Context\w*|\w*Output\w*|trace|\w+_span)$""",
@@ -91,9 +93,11 @@ _METHODS = _table(
 )
 _DATA_METHODS = {m for kind in (str, bytes, list, dict, set, tuple, int, float) for m in dir(kind)}
 _PLAIN_TYPE = re.compile(
-    "str|bytes|int|float|bool|list|dict|set|tuple|List|Dict|Literal|Optional|date|datetime"
+    "str|bytes|int|float|bool|list|dict|set|tuple|List|Dict|Literal|date|datetime"
 )
-_SELECT = re.compile(r"(?is)\s*select\b(?!.*\binto\b)[^;]*;?\s*")
+# Methods that are ordinary words, so that the attribute alone may be data: message.query
+_WORDS = ("query", "post", "patch", "request", "cursor", "open")
+_SELECT = re.compile(r"(?is)\s*select\b(?!.*\binto\b)[^;]*+;?\s*")
 # Methods that put nothing into a database. str.replace is left out: some ORMs have one that does.
 _READS_ONLY = {
     *(m for m in dir(str) if m != "replace"),
@@ -103,6 +107,10 @@ _READS_ONLY = {
 _SECRET = re.compile(r"(?i)key|token|secret|pass|pwd|cred|auth|dsn")
 _USES_SETTINGS = {"http_request", "send_email", "database_query", "shell_execute"}
 _MAX_GAPS = 5  # reasons kept for one tool
+# What a pattern gets is never longer than these, so its time does not follow the text of a file.
+MAX_NAME = 200  # characters; the providers of models allow 64 for a tool
+MAX_PATH = 500  # of an imported name in full
+_MAX_TEXT = 5_000  # of a statement
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -119,6 +127,12 @@ class PythonTool:
     #: each statement it gives a database is a fixed SELECT, so nothing can be put into one
     selects: bool = False
     too_large: bool = False
+
+    def __post_init__(self) -> None:
+        if len(self.name) > MAX_NAME:
+            self.name = self.name[:MAX_NAME]
+            self.gaps.append("its name is too long to read")
+            self.too_large = True
 
 
 def read_tool(tool: PythonTool, node: ast.AST, file: SourceFile) -> None:
@@ -182,7 +196,11 @@ class _Reading:
         match node:
             case ast.Call():
                 self._name(node.func, node)
-                self._stack += [*node.args, *(k.value for k in node.keywords)]
+                given = [*node.args, *(k.value for k in node.keywords)]
+                self._stack += given
+                for one in given:  # asyncio.to_thread(path.read_text)
+                    if isinstance(one, ast.Attribute) and one.attr not in _WORDS:
+                        self._handed_on(one)
             case ast.Name(ctx=ast.Load()) | ast.Attribute(ctx=ast.Load()):
                 self._name(node, None)
             case ast.Subscript(slice=key) if self._file.path(node.value) == "os.environ":
@@ -210,7 +228,7 @@ class _Reading:
         base, parts = _dotted(node)
         whole = call or node
         bound = self._file.find(node, parts) if base is None else []
-        paths = [".".join([b.path, *parts[1:]]) for b in bound if b.kind == "import"]
+        paths = [self._file.full(b, parts) for b in bound if b.kind == "import"]
         if not paths or "database_query" in map(_effect, paths):
             self._statement(parts if base else parts[1:], call)
         if base is not None:
@@ -219,25 +237,34 @@ class _Reading:
             self._unbound(whole, parts[0], call)
         for one in bound:
             if one.kind == "import":
-                self._import(whole, ".".join([one.path, *parts[1:]]), call)
+                self._import(whole, self._file.full(one, parts), call)
             elif one.kind == "parameter":  # def find(db: sqlite3.Connection)
                 typed = getattr(one.node, "annotation", None)
-                if typed and (keyword := _effect(self._file.path(typed))):
-                    self._add(keyword, whole)
+                for part in self._file.nodes(typed) if typed else ():  # Client | None
+                    if isinstance(part, ast.Name | ast.Attribute) and (
+                        keyword := _effect(self._file.path(part))
+                    ):
+                        self._add(keyword, whole)
+            elif one.kind == "added" and self._fills(one.node):
+                continue
             elif id(one.node) not in self._seen:
                 self._seen.add(id(one.node))
                 if isinstance(one.node, Function | ast.ClassDef):
                     self._used.append(one.node)
                 else:
                     self._stack.append(one.node)
-            if one.kind == "value" and not isinstance(one.node, ast.Constant):
+            if one.kind in ("value", "added") and not isinstance(one.node, ast.Constant):
                 self.keeps_state |= not self._inside(one.node)
         if call and (base or len(parts) > 1) and parts and all(b.kind != "import" for b in bound):
             self._method(parts[-1], call)
 
     def _statement(self, attributes: list[str], call: ast.Call | None) -> None:
-        text = _text(call.args[0]) if call and call.args else None
-        fixed = attributes[-1:] == ["execute"] and _SELECT.fullmatch(text or "") is not None
+        text = (string(call.args[0]) if call and call.args else None) or ""
+        fixed = (
+            attributes[-1:] == ["execute"]
+            and len(text) <= _MAX_TEXT
+            and _SELECT.fullmatch(text) is not None
+        )
         self.selects += fixed
         self.other |= ("execute" in attributes and not fixed) or not _READS_ONLY.issuperset(
             attributes
@@ -267,6 +294,8 @@ class _Reading:
             self._gap("'os' is handed on as a whole")
         elif keyword := _effect(path):
             self._add(keyword, node)
+        elif call and path.startswith("pathlib.") and path.count(".") > 1:
+            self._method(path.rpartition(".")[2], call)  # Path.read_text(path)
         elif not (
             path.partition(".")[0] in {*sys.stdlib_module_names, "dotenv"}
             or _PLAIN_SDK.match(path)
@@ -277,13 +306,34 @@ class _Reading:
     def _method(self, method: str, call: ast.Call) -> None:
         if method == "open":
             self._open(call, call.args[:1], call)
+        elif self._file.defines(call.func):
+            return  # its code is read, so its name says nothing
         elif keyword := _match(_METHODS, method):
             self._add(keyword, call)
         elif isinstance(call.func, ast.Attribute) and self._foreign(call.func.value):
             # context.http.get(url) may send, data.get("key") does not
-            deep = method == "get" and isinstance(call.func.value, ast.Attribute)
+            on = call.func.value
+            held = self._file.find(on, [on.id]) if isinstance(on, ast.Name) else []
+            deep = method == "get" and (
+                isinstance(on, ast.Attribute)
+                or any(
+                    b.kind == "parameter" or isinstance(b.node, ast.Attribute | ast.Subscript)
+                    for b in held
+                )
+            )
             if deep or method not in _DATA_METHODS:
                 self._gap(f"what '{method}' does at line {call.lineno} is not known")
+
+    def _handed_on(self, node: ast.Attribute) -> None:
+        keyword = _match(_METHODS, node.attr)
+        if keyword and not self._file.defines(node):
+            self._add(keyword, node)
+
+    def _fills(self, added: ast.AST) -> bool:
+        """Whether a function puts a result there, as in ``CACHE[key] = requests.get(url)``."""
+        return isinstance(self._file.scope(added), Function | ast.Lambda) and any(
+            isinstance(n, ast.Call) for n in self._file.nodes(added)
+        )
 
     def _foreign(self, node: ast.AST) -> bool:
         """Whether *node* is, or comes from, a parameter whose type does not say what it is."""
@@ -311,14 +361,27 @@ class _Reading:
         return False
 
     def _plain(self, parameter: ast.AST) -> bool:
-        kind = getattr(parameter, "annotation", None)
-        while isinstance(kind, ast.BinOp | ast.Subscript):  # str | None, list[str]
-            kind = kind.left if isinstance(kind, ast.BinOp) else kind.value
-        parts = _dotted(kind)[1] if kind else []
-        return bool(parts) and (
-            _PLAIN_TYPE.fullmatch(parts[-1]) is not None
-            or any(b.kind == "definition" for b in self._file.find(parameter, parts))
-        )
+        kinds = [getattr(parameter, "annotation", None)]
+        while kinds:
+            kind = kinds.pop()
+            if kind is None:
+                return False
+            if isinstance(kind, ast.Constant) and kind.value is None:
+                continue
+            if isinstance(kind, ast.BinOp):  # str | None
+                kinds += [kind.left, kind.right]
+                continue
+            inner = kind.slice if isinstance(kind, ast.Subscript) else None
+            parts = _dotted(kind.value if isinstance(kind, ast.Subscript) else kind)[1]
+            if inner and parts[-1:] in (["Optional"], ["Union"], ["Annotated"]):
+                several = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+                kinds += several[:1] if parts[-1] == "Annotated" else several
+            elif not parts or not (
+                _PLAIN_TYPE.fullmatch(parts[-1])
+                or any(b.kind == "definition" for b in self._file.find(parameter, parts))
+            ):
+                return False
+        return True
 
     def _open(self, node: ast.AST, mode: list[ast.expr], call: ast.Call | None) -> None:
         mode += [k.value for k in call.keywords if k.arg == "mode"] if call else []
@@ -332,7 +395,7 @@ class _Reading:
     def _environment(self, node: ast.AST, key: ast.AST | None) -> None:
         if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
             self._add("read_env", node)
-        elif _SECRET.search(key.value):
+        elif len(key.value) > MAX_NAME or _SECRET.search(key.value):
             self.fixed.setdefault("read_env", getattr(node, "lineno", 0))
 
     def _add(self, keyword: str, node: ast.AST) -> None:
@@ -359,7 +422,7 @@ class _Reading:
             self.tool.gaps.append(reason)
 
 
-def _text(node: ast.AST | None) -> str | None:
+def string(node: ast.AST | None) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
@@ -368,6 +431,7 @@ def _match(table: list[tuple[str, re.Pattern[str]]], text: str) -> str | None:
 
 
 def _effect(path: str) -> str | None:
+    """The keyword of an imported name; ``SourceFile.full`` limits how long it is."""
     root, _, rest = path.partition(".")
     if _NO_EFFECT.match(path):
         return None

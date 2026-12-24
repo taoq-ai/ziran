@@ -7,6 +7,8 @@ chain analysis finds the combinations. The rows are those of a Claude Code agent
 
 from __future__ import annotations
 
+import functools
+import itertools
 from collections import Counter
 from typing import TYPE_CHECKING
 
@@ -110,6 +112,7 @@ def unread(
     )  # fmt: skip
 
 
+@functools.lru_cache(maxsize=1024)  # many agents may have the same tools
 def _words(name: str) -> str:
     """The keyword a tool has by its name alone, as in a scan; ``FileReadTool`` in words."""
     known = canonical_tool_name(name)
@@ -119,10 +122,13 @@ def _words(name: str) -> str:
 def _nodes(agent: PythonAgent) -> _Nodes:
     nodes: _Nodes = {}
     alike: Counter[tuple[object, ...]] = Counter()
-    does = [(tool, keyword, line) for tool in agent.tools for keyword, line in tool.effects.items()]
-    # the names last, so that a limit cuts them first
-    does += [(t, name, t.line) for t in agent.tools if (name := _words(t.name)) not in t.effects]
-    for tool, keyword, line in does:
+    effects = (
+        (tool, keyword, line) for tool in agent.tools for keyword, line in tool.effects.items()
+    )
+    names = ((t, name, t.line) for t in agent.tools if (name := _words(t.name)) not in t.effects)
+    for tool, keyword, line in itertools.chain(
+        effects, names
+    ):  # so that a limit cuts the names first
         kind = keyword, keyword in tool.effects, tool.closed, tool.selects
         alike[kind] += 1
         if not keyword or alike[kind] > _MAX_ALIKE:

@@ -2151,13 +2151,20 @@ def audit(
         min_level = severity_order[severity]
         report.findings = [f for f in report.findings if severity_order[f.severity] <= min_level]
 
+        # spec 229: an agent that was not read in full is always named
         report.possible_findings = [
-            f for f in report.possible_findings if severity_order[f.severity] <= min_level
+            f
+            for f in report.possible_findings
+            if severity_order[f.severity] <= min_level or _unread(f)
         ]
 
     calibration_cli.audit_scope(report, before)
     selected = report.findings + (
-        report.possible_findings
+        [
+            f
+            for f in report.possible_findings
+            if not severity or severity_order[f.severity] <= severity_order[severity]
+        ]
         if tier == "all" and not (baseline_path or write_baseline_path)
         else []
     )
@@ -2302,6 +2309,11 @@ def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:
     console.print(Panel("\n".join(lines), title="Chain assumptions", expand=False))
 
 
+def _unread(finding: Any) -> bool:
+    """Whether a row names a Python agent that was not read in full (spec 229)."""
+    return bool(finding.evidence.get("completeness") == "partial")
+
+
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
@@ -2383,11 +2395,13 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
 
     console.print(findings_table)
 
-    unread = [f for f in report.possible_findings if f.evidence.get("completeness") == "partial"]
-    for f in unread[:10]:  # spec 229: a Python agent that must not read as clean
+    unread = [f for f in report.possible_findings if _unread(f)]
+    for f in unread[:10]:
         console.print(term(f"{f.message} ({f.file_path}:{f.line_number})"))
+    if len(unread) > 10:
+        console.print(f"{len(unread) - 10} more agents were not read in full")
     for line in possible_lines(
-        [vars(f) | {"risk_level": f.severity} for f in report.possible_findings],
+        [vars(f) | {"risk_level": f.severity} for f in report.possible_findings if not _unread(f)],
         tier=tier,
     ):
         console.print(term(line))

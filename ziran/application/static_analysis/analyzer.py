@@ -46,7 +46,8 @@ from ziran.application.static_analysis.config import (
     InputValidationCheck,
     StaticAnalysisConfig,
 )
-from ziran.application.static_analysis.python_names import parse_python, read_python
+from ziran.application.static_analysis.python_names import decode_python, parse_python, read_python
+from ziran.application.static_analysis.python_tools import SDK
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -111,7 +112,8 @@ class AnalysisReport:
             (self.possible_findings if row.tier == "possible" else self.findings).append(row)
             if row.evidence.get("reason_code") == "too_large" and row.severity != "low":
                 # a limit cut the analysis of an agent short (spec 229)
-                self.chain_analysis |= {"complete": False, "reasons": ["too_large"]}
+                reasons = sorted({*self.chain_analysis["reasons"], "too_large"})
+                self.chain_analysis |= {"complete": False, "reasons": reasons}
 
     @property
     def critical_count(self) -> int:
@@ -131,9 +133,11 @@ class AnalysisReport:
 
 
 _NOT_PARSED = " (found in the text: the file is too large or not valid Python 3)"
-_IMPORTS_SDK = re.compile(
-    rb"(?m)^\s*(?:from|import)\s+(?:langchain|langgraph|crewai|agents|deepagents)"
-)
+# An import in the text of a file that is not parsed: first the statement, then its modules.
+_IMPORT = re.compile(r"\b(?:from|import)\b(?:[\w \t\f.,]|\\\s)*+")
+_SDK_MODULE = rf"[\s\\]*+(?:{SDK.pattern})(?!\w)"
+_FROM_SDK = re.compile(rf"from{_SDK_MODULE}[\w.\s\\]*\bimport\b")
+_IMPORTS_SDK = re.compile(rf"(?:import|,){_SDK_MODULE}")
 _IN_TESTS = " (in test code, which an agent reaches only when it is given the file)"
 
 # ── Analyzer ─────────────────────────────────────────────────────────
@@ -293,20 +297,35 @@ def _agent_findings(path: Path, source: bytes, test_note: str) -> list[StaticFin
     from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread
     from ziran.application.static_analysis.python_agents import uses_sdk
 
+    rows = []
     try:
-        tree = parse_python(source)
-        if tree is None:
-            rows = []
-            if _IMPORTS_SDK.search(source):
-                why = "the file is too large or not valid Python 3"
-                rows = [unread(path, None, path.stem, why)]
-        else:
-            rows = python_agent_findings(tree, path) if uses_sdk(tree) else []
+        tree, cut = parse_python(source)
+        if tree is not None and uses_sdk(tree):
+            rows = python_agent_findings(tree, path)
+            if cut:
+                why = "an import has a name of 500 parts or more"
+                rows.append(unread(path, None, path.stem, why, large=True))
+        elif tree is None and _names_sdk(source):
+            why = "the file is too large or not valid Python 3"
+            rows = [unread(path, None, path.stem, why, large=cut)]
     except Exception:  # one hostile file must not hide the findings of the others
-        rows = [unread(path, None, path.stem, "its code could not be followed")]
+        why = "its code could not be followed"
+        rows = [unread(path, None, path.stem, why, large=True)]
     if test_note:
         rows = [replace(row, severity="low", message=row.message + test_note) for row in rows]
     return rows
+
+
+def _names_sdk(source: bytes) -> bool:
+    """Whether the text of a file that is not parsed imports one of the SDKs."""
+    try:
+        text = decode_python(source, "replace")
+    except (LookupError, SyntaxError):  # an encoding that does not exist
+        text = source.decode("latin-1")
+    return any(
+        (_FROM_SDK.match if one[0].startswith("from") else _IMPORTS_SDK.search)(one[0])
+        for one in _IMPORT.finditer(text)
+    )
 
 
 def _run_dangerous_tool_checks(
