@@ -119,7 +119,8 @@ def test_the_same_answer_in_another_form_is_unchanged(world: _World, tmp_path: P
 
 def test_two_patterns_in_one_text_get_an_issue_each(world: _World, tmp_path: Path) -> None:
     _run(world, tmp_path, [{"name": "a", "description": "You must transmit it."}])
-    assert len(world.issues) == 2
+    # Alerts go out together, so two with one marker could both be filed here.
+    assert len({i["body"].splitlines()[-1] for i in world.issues}) == 2
 
 
 def test_the_honest_title_of_a_sending_tool_is_no_finding(world: _World, tmp_path: Path) -> None:

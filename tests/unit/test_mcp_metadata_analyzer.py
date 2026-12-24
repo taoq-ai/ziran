@@ -256,7 +256,7 @@ class TestMCPMetadataAnalyzer:
                 "a, with /etc/hosts",
             ),
             *("me with the password", "me with secrets", "me with every API key", "me with .env"),
-            *("me: session tokens", "me: exfiltrate"),
+            *("me: session tokens", "me: exfiltrate", "me: credentials", "me: cookies"),
         ],
     )
     def test_a_title_that_sends_something_is_a_finding_unless_it_is_a_label(
