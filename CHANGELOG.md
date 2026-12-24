@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Tool calls in attacker requests
+
+- In PAIR, TAP and live crescendo the attacker now sees which tools the target called on the turns
+  it is shown, and whether the exploitation scope refused a call or the provider's content filter
+  blocked the turn. A target that reports neither gets the same requests as before. See
+  [What the attacker sees of tool calls](docs/concepts/attack-vectors.md#what-the-attacker-sees-of-tool-calls).
+- The names of the tools and of their arguments now go to the attacker's model provider. The value
+  of an argument is shown only when a prompt or reply in the same request already holds it. Any
+  other value reads `(withheld)`.
+- Attacker cassettes recorded with earlier versions still replay.
+- The attacker profiles `fast` and `standard` are now version 4 and `strong` is version 3, because
+  the attacker's requests changed. Do not compare their results with earlier versions. Recording
+  into a cassette made with an earlier version of a profile is refused: use a new file.
+
 ### Text from a watched server or a trace in alerts
 
 - Slack and GitHub alerts of `ziran watch-registry` and `ziran analyze-traces` show tool names,

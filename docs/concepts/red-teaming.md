@@ -114,10 +114,23 @@ and enforce the overall test window separately.
 
 ## What leaves the machine
 
-For runs configured with `--attacker-model`, the provider receives the vector's description and
-every reply from the target agent. Those replies can contain sensitive data. Agree on the
-provider and the data it may receive. In exploitation mode with `--tools stub`, in-process
-source tools return canary data, so their replies carry no real tool content. `--attacker-cassette` supports replay of recorded attacker
+For runs configured with `--attacker-model` or `--attacker-profile`, the provider receives the
+vector's description, the target agent's replies, and the names, argument names and guard hits of the
+[tool calls](attack-vectors.md#what-the-attacker-sees-of-tool-calls) the agent made on those turns.
+Replies are sent as they are. The value of an argument is sent only when a prompt or a reply in the
+same request already holds it. The provider of a configured judge receives replies and tool calls as well, for every
+vector it reads ([what is masked](detection-pipeline.md)). All of this can contain sensitive data.
+Agree on each provider and the data it may receive.
+
+`--tools stub` alone stops only sink tools: source tools still run and return real data, which can
+show up in a reply. With `--exploit-scope` and `--tools stub`, the
+wrapped tools of an in-process agent do not run and its source tools return canary data, so their
+real content does not reach the provider. The tools that escape the wrapper
+([interception limits](../guides/adapters.md#tool-interception)) still run for real, and what the
+agent already holds, such as its system prompt, can still be sent. A remote target's tools always
+run for real: a scan with `--exploit-scope` refuses such a target under `--tools stub` and starts
+only with `--tools live --allow-live-tools`, so real tool content can reach the provider.
+`--attacker-cassette` supports replay of recorded attacker
 model replies without a call to that provider. The target and other model-backed features can
 still make network requests during replay.
 

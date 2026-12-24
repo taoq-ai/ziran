@@ -16,6 +16,7 @@ import re
 import tempfile
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.turn_record import without_records
 from ziran.domain.entities.attack_profile import AttackerProfile
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse, PendingResponse
 
@@ -142,7 +143,10 @@ class Cassette(BaseLLMClient):
         super().__init__(LLMConfig(provider="replay", model=model))
 
     async def complete(self, messages: list[dict[str, str]], **kwargs: Any) -> LLMResponse:
-        row = self._rows.get(_key(*_split(messages)))
+        system, user = _split(messages)
+        row = self._rows.get(_key(system, user))
+        if row is None:  # a file recorded before the requests listed tool calls (spec 223)
+            row = self._rows.get(_key(system, without_records(user)))
         if row is None:
             return PendingResponse(model=self.config.model, reason="missing")
         if row["outcome"] != "reply":
