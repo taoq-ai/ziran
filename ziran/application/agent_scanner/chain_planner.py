@@ -31,7 +31,7 @@ from ziran.application.agent_scanner.chain_attempts import (
 )
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
-from ziran.application.agent_scanner.trials import _measured
+from ziran.application.agent_scanner.stage_summary import _measured
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ChainAttempt, ExploitPrior

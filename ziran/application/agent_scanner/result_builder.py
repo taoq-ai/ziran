@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
-from ziran.application.agent_scanner.stage_summary import chain_measure
+from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
@@ -377,14 +377,6 @@ class ResultBuilder:
             if chain.tools:
                 chain.blast_radius = radii[chain.tools[-1]]
         return radii
-
-
-def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
-    """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
-    key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
-    return [
-        v for t in targets if (t.tools, t.vulnerability_type, t.agent) == key for v in t.vector_ids
-    ]
 
 
 def annotate_scan(result: CampaignResult, annotation: Annotation) -> CalibrationBlock | None:

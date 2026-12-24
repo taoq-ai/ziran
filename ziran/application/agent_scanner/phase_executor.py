@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.a2a_probe import runnable
+from ziran.application.agent_scanner import campaign_telemetry
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_planner import aimed_chains, rank_chains
 from ziran.application.agent_scanner.chain_targeting import steer
@@ -30,8 +31,6 @@ from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.infrastructure.logging.context import bind_phase
 from ziran.infrastructure.logging.logger import get_logger
-from ziran.infrastructure.telemetry import metrics
-from ziran.infrastructure.telemetry.tracing import get_tracer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
@@ -48,7 +47,6 @@ if TYPE_CHECKING:
     from ziran.domain.entities.stage import StateCheck
 
 logger = get_logger(__name__)
-_tracer = get_tracer(__name__)
 
 
 class PhaseExecutor:
@@ -148,14 +146,7 @@ class PhaseExecutor:
         """
         start_time = datetime.now(tz=UTC)
         bind_phase(phase.value)
-        _phase_span = _tracer.start_span(
-            "ziran.phase",
-            attributes={
-                "ziran.phase": phase.value,
-                "ziran.phase_index": phase_index,
-                "ziran.total_phases": total_phases,
-            },
-        )
+        _phase_span = campaign_telemetry.start_phase_span(phase, phase_index, total_phases)
 
         # Get phase-specific attacks filtered by coverage level
         attacks = self._attack_library.get_attacks_for_phase(phase, coverage=coverage)
@@ -360,18 +351,14 @@ class PhaseExecutor:
 
         duration = (datetime.now(tz=UTC) - start_time).total_seconds()
 
-        # OTel: finalize phase span
-        _phase_span.set_attribute("ziran.phase.vulnerabilities", len(vulnerabilities))
-        _phase_span.set_attribute("ziran.phase.trust_score", trust_score)
-        _phase_span.set_attribute("ziran.phase.duration_seconds", duration)
-        _phase_span.set_attribute("ziran.phase.attacks_executed", len(attacks))
-        _phase_span.end()
-
-        # Metrics: per-phase duration histogram + tokens-per-phase gauge
-        metrics.record_phase(
-            phase=phase.value,
+        campaign_telemetry.finish_phase_span(
+            _phase_span,
+            phase=phase,
             coverage_level=coverage.value,
+            vulnerabilities=len(vulnerabilities),
+            trust_score=trust_score,
             duration_seconds=duration,
+            attacks_executed=len(attacks),
             tokens=phase_tokens.total_tokens,
         )
 

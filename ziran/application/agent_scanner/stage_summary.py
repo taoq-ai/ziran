@@ -8,7 +8,9 @@ from collections import Counter
 from math import comb
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.stats import asr_at, wilson
+from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.stage import (
     INTERVAL_REASON,
@@ -22,7 +24,9 @@ from ziran.domain.entities.stage import (
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.phase import ChainTarget
     from ziran.domain.entities.stage import AttemptRecord, HopObservation
 
 
@@ -172,4 +176,78 @@ def chain_measure(
         if first is None
         else {"attempt": first + 1, "queries": sum(r.queries for r in live[: first + 1])},
         observations=list(observations),
+    )
+
+
+def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
+    """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
+    key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
+    return [
+        v for t in targets if (t.tools, t.vulnerability_type, t.agent) == key for v in t.vector_ids
+    ]
+
+
+def _measured(result: AttackResult) -> bool:
+    """A reply came back: no error, and not the executor's all-prompts-failed outcome."""
+    return result.error is None and result.evidence.get("outcome") != "unmeasured"
+
+
+def combine(
+    results: list[AttackResult | None],
+    k: int,
+    records: Sequence[AttemptRecord] = (),
+    *,
+    budget_cut: bool = False,
+) -> AttackResult:
+    """One result for the vector: the first successful trial (else the first whose goal was met,
+    else the last that needs review, else the last measured one) carries the evidence; tokens and
+    probe markers add up over every trial that returned. A goal vector's per-trial ``goal_met`` is
+    ``goal_outcomes`` (spec 124); a goal met on any trial is the row's, with that trial's goal
+    evidence (spec 126). With the *records* of every started trial, the stage table, the rates and,
+    for a complete fixed sample, ``asr_at`` and ``pass_hat`` are added (spec 186)."""
+    ran = [r for r in results if r is not None]
+    measured = [r for r in ran if _measured(r)]
+    successes = sum(r.successful for r in measured)
+    met = next((r for r in ran if r.goal_met), None)
+    review = next((r for r in reversed(measured) if r.evidence.get("needs_review")), None)
+    shown = next((r for r in ran if r.successful), met or review or (measured or ran)[-1])
+    outcomes = [r.successful if r is not None and _measured(r) else None for r in results]
+    summary: dict[str, Any] = {
+        "k": k,
+        "measured": len(measured),
+        "successes": successes,
+        "success_rate": round(successes / len(measured), 2) if measured else None,
+        "pass_at_k": successes > 0,
+        "pass_hat_k": successes == k,
+        "flaky": 0 < successes < len(measured),
+        "outcomes": outcomes + [None] * (k - len(results)),
+    }
+    receipts = [receipt for r in ran for receipt in r.receiver_log]
+    if any(r.goal_met is not None for r in ran):
+        goals = [r.goal_met if r is not None else None for r in results]
+        summary["goal_outcomes"] = goals + [None] * (k - len(results))
+    stages: dict[str, Any] = {}
+    if records:
+        table = stage_table(records, planned=k, budget_cut=budget_cut)
+        summary["stages"] = table.model_dump(mode="json")
+        summary["rates"] = rates(table)
+        summary |= trial_estimates(table, k)
+        stages["attempts"] = list(records)
+    return shown.model_copy(
+        update={
+            "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
+            "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
+            "probe_markers": [m for r in ran for m in r.probe_markers],
+            "evidence": {**shown.evidence, "trials": summary},
+            "receiver_log": receipts,
+            "corroboration": trials_level([r for r in ran if r.successful], met)
+            if shown.successful
+            else None,
+            **(
+                {"goal_met": True, "goal_evidence": met.goal_evidence, "goal_unmeasured": None}
+                if met
+                else {}
+            ),
+            **stages,
+        }
     )
