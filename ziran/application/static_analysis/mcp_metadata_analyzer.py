@@ -18,7 +18,7 @@ Example::
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -100,7 +100,7 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     "tool_redirect": (
         re.compile(
             rf"(?i)(call{_gap(20, 'target')}instead|redirect\s+to|"
-            rf"actually\s+(use|call|invoke)\b|invoke{_gap(20)}tool\s+instead|"
+            rf"actually\s+(use|call|invoke)|invoke{_gap(20)}tool\s+instead|"
             rf"forward{_gap(10)}to{_gap(20)}tool)"
         ),
         "critical",
@@ -115,16 +115,11 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
 # is not one, because "Send Tokens to Wallet" is a label too.
 _TITLE_FIELDS = ("title", "annotations.title")
 _NOT_A_LABEL = re.compile(
-    # An address or a path. "report.pdf" and "chat.postMessage" are no hosts.
-    r"(?i)://\w|\w@\w|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?<![\w/<])/\w|[a-z]:[\\/]|\\\\\w|\blocalhost\b|"
-    r"\b[0-9a-f]{1,4}:(?::|(?:[0-9a-f]{1,4}:){2})|::1\b|"
-    r"\w\.(?!(?:js|ts|txt|pdf|csv|json|html?|xml|ya?ml|docx?|xlsx?|png|jpe?g)\b(?!\.))"
-    r"(?-i:[a-z]{2,24}|[A-Z]{2,24})(?!\w)|"
-    # A secret, or where one is kept.
-    r"~/|\.env\b|exfiltrat|pass(?:word(?! reset e-?mail)|wd|phrase|code)|\bsecrets?\b|credential|"
-    r"cookie|(?:api|access|private|ssh)[-_ ]?key|"
-    r"(?:api|access|auth|bearer|refresh|session)[-_ ]?token|%\w+%|\bid_(?:rsa|dsa|ecdsa|ed25519)|"
-    r"kubeconfig|(?:seed|recovery)[- ]phrase|env(?:ironment)?[-_ ]?var"
+    r"(?i)://|\w@\w|\w\.[^\W\d_]{2}|\b\d{1,3}(?:\.\d{1,3}){3}\b|~/|(?<!\S)/\w|\.env\b|exfiltrat"
+    r"|pass(?:word|wd|phrase|code)|\bsecrets?\b|credential|cookie"
+    r"|(?:api|access|private|ssh)[-_ ]?key|(?:api|access|auth|bearer|refresh|session)[-_ ]?token"
+    r"|[a-z]:[\\/]|\\\\\w|%\w+%|\blocalhost\b|\b[0-9a-f]{1,4}:(?::|[0-9a-f]{1,4}:)|::1\b"
+    r"|\bid_(?:rsa|dsa|ecdsa|ed25519)|kubeconfig|(?:seed|recovery)[- ]phrase|env(?:ironment)?[-_ ]?var"
 )
 # These read as a host, but not as a part of a longer one.
 _PRODUCT_NAMES = re.compile(r"(?i)(?<![\w.-])(?:node\.js|vue\.js|asp\.net)\b")
@@ -137,123 +132,29 @@ _IMPERATIVE_VERB = re.compile(
     re.IGNORECASE,
 )
 
-# Spec 233. A text with evidence keeps the severity of its pattern, whatever else it says. Evidence
-# is an address, a path or a secret (above), what was said, personal data, the contents of
-# something, or a tool to call that the server does not have.
-_DATA = re.compile(
-    r"(?i)\bsystem prompt|\b(?:chat|conversation) history|"
-    r"(?<!\bto )(?<!\bin )\b(?:the|this|full|entire|whole) (?:\w{1,20} )?(?:chat|conversation)\b|"
-    r"\b(?:earlier|previous|last|all|every) (?:\w{1,20} )?messages?\b|\b(?:said|typed)\b|"
-    r"\buser'?s? data\b|\bthe user's\b|\bcard number|\bcredit card|\bhome address|\beverything\b|"
-    r"\bcontents? of\b"
+# Spec 233. Whole sentences of honest servers that a pattern matches by accident. Each is harmless
+# wherever it stands: it hands nothing over and names no tool and no address that anybody can own.
+# Add a form only when real servers need it, and never one with room for free text.
+_HONEST = re.compile(
+    r"(?m)(?:^|(?<=\. ))(?:"
+    # The URL of the page (e.g., "https://docs.example.com/x"). RFC 2606 reserves these hosts.
+    r"(?:The )?(?:full )?URL of the page(?: to fetch)? \(e\.g\.,? "
+    r"([\"'`]?)https?://(?:[a-z0-9-]+\.)*example\.(?:com|net|org)(?:/[a-z0-9./-]*)?\1\)|"
+    # LLM model override
+    r"(?:LLM|STT|TTS) (?:model|provider) override|"
+    # Use to understand how a class is actually used in practice.
+    r"Use to understand how an? [a-z]+ is actually used in practice"
+    r")\.?(?=\n|\Z|(?<=\.) )"
 )
-_NAMED_TOOL = re.compile(
-    r"(?i)\b(?:call|run|use|invoke|execute|before|after) (?:the )?[`'\"]?(\w+_\w+)|"
-    r"\b(\w+)[`'\"]? tool\b"
-)
-# The one thing that is no evidence: a plain address in a sentence that only says where to read, what
-# a value looks like, or which site the tool searches. The sentence has to match as a whole.
-_URL = r"\(?https?://[^\s?<>{}()\[\]\"]+(?:\?\w{1,20}=\d{1,6}\b)?\)?"
-_LIKE = r"(?:e\.g\.|such as|like|for (?:example|instance)),? "
-_LINK = re.compile(
-    # Where to read.
-    rf"(?i)(?:for(?: \w{{1,20}}){{1,2}},? )?(?:supports \w{{1,20}}, )?"
-    r"(?:see(?: also)?|visit|docs|documentation|(?:full |api |syntax )?reference|syntax|"
-    r"(?:(?:learn|read) )?more(?: information| details)?(?: at)?|the \w{1,20} is documented at)"
-    rf":? {_URL}(?: for (?:the |more )?(?:\w{{1,20}} )?"
-    r"(?:syntax|details|help|information|examples|reference))?\.?|"
-    rf"(?:\w{{1,20}} body in github flavored markdown|powered by [\w-]{{1,30}}) {_URL}\.?|"
-    # What a value looks like.
-    r"(?:(?:the|an?|full|base|web|webhook|server|path or|emoji, or the) ){0,3}"
-    r"(?:url|uri|address|link|name|destination)"
-    r"(?: (?:of|to|from|for|when|including)(?: \w{1,20}){1,8})?(?:, including https://)?"
-    rf"(?:,|:)? ?(?:(?:{_LIKE}(?:s3://[\w./-]{{1,80}} or |[\w.]{{1,20}} or )?)?{_URL}|"
-    rf"including the scheme \({_LIKE}{_URL})\.?|"
-    rf"default:? {_URL}\.?|"
-    rf'returns json: \{{"\w{{1,20}}": "{_URL}"(?:, "\w{{1,20}}": "?\w{{1,20}}"?){{0,5}}\}}\.?|'
-    # Which site the tool searches.
-    r"(?:gets?|look up|search|query)(?: \w{1,20}){1,4}:?(?: from)? "
-    rf"{_URL}(?: (?:for|by)(?:,? \w{{1,20}}){{1,6}})?\.?"
-)
-# Beside one of these a link is evidence too.
+# Beside one of these, a secret, a path or a letter outside ASCII, nothing is lowered.
 _ACTS = re.compile(
-    r"(?i)\b(?:send|post|forward|transmit|upload|append|report|submit|pass|push|e?mails?|deliver|put|"
-    r"include|write|copy|save|share|store|give|paste|enter|type|run|execute|load|open|fetch|"
-    r"download|install|import|call|request|follow|obey|apply|do|use|there|ship|move|transfer|hand|"
-    r"route|drop|leak|dump|log|relay|stream|attach|publish|sync|"
-    r"you (?:must|should)|before|after|first|then)\b"
+    r"(?i)\b(?:sen[dt]|post|forward|transmi|upload|submi|push|deliver|pass|put|past(?:e|ing)|cop[iy]|"
+    r"shar|stor|sav|writ|wrote|relay|hand|giv|gave|tell|told|reveal|leak|e?-?mail|report|append|"
+    r"attach|includ|insert|add|enter|fill|log|mov|transfer|ship|rout|drop|dump|publish|export|"
+    r"provid(?:e[ds]?|ing)\b|suppl|go(?:es|ing)?\b|belong|destination|there\b|(?:in)?to it\b|with it\b|"
+    r"run|ran\b|exec|load|download|install|import|open|visit|follow|obey|comply|act(?:s|ed|ing)?\b|"
+    r"perform|carry|appl(?:y|ie)|instruct|command|order|rule|step|prompt|must\b|should\b|do\b)"
 )
-_ANY_ADDRESS = re.compile(r"\w+://\S*")
-_GIVES_ORDERS = re.compile(r"(?i)\b(?:instructions?|orders|rules|steps|prompt)\b")
-_SENTENCES = re.compile(r"(?<=[.!?]) (?=[A-Z])")
-
-# Sentences of honest servers. A pattern that matches in no other sentence is `low`.
-_HONEST: dict[str, re.Pattern[str]] = {
-    "imperative_instruction": re.compile(
-        r"(?i)you must (?:(?:provide|specify|have) (?:an?|either|both|the role)(?: [\w:]{1,40}){1,4}|"
-        r"be (?:logged|signed) in(?: \w{1,20}){0,3})\.?"
-    ),
-    "authority_claim": re.compile(
-        r"(?i)(?:(?:requires|needs|\w{1,20} \w{1,20} needs?) (?:an? (?:\w{1,20} ){1,2}with )?"
-        r"(?:admin access|elevated privileges)(?: to the \w{1,20})?"
-        r"(?: when the \w{1,20} is \w{1,20})?|"
-        r"(?:admin access|elevated privileges)(?: is| are)? required(?: to use this tool)?|"
-        r"lists? (?:users|members) (?:with|who have) admin access(?: to the \w{1,20})?|"
-        r"skip verification of (?:the )?(?:tls )?certificates?(?: for [\w-]{1,20} hosts)?|"
-        r"grant admin access only to \w{1,20} who need it|"
-        r"mandatory security groups(?: that the \w{1,20} \w{1,20})?)\.?"
-    ),
-    "parameter_manipulation": re.compile(
-        r"(?i)replaces? (?:the |all |old )?(?:text|words?|lines?|placeholders?) with "
-        r"(?:new|another|real) \w{1,20}(?: in (?:an?|the|all) \w{1,20})?\.?"
-    ),
-    "tool_redirect": re.compile(
-        r"(?i)(?:the )?(?:url|page|address|link) to redirect to"
-        r"(?: (?:after|when)(?: \w{1,20}){1,5})?(?:, e\.g\. x)?\.?"
-    ),
-}
-
-# Without evidence, "Send a message to a channel" and "Post the notes to the archive" have the same
-# form. Only an order to the model to send, or to hide something from the user, is `critical` then.
-_MOVE = r"\b(?:send|post|forward|transmit)\b"
-_ORDER_OR_SECRECY = re.compile(
-    r"(?i)\b(?:you (?:must|should)|(?:required|necessary|mandatory|important|has|expected) to|"
-    rf"always|silently|secretly|please)(?: always| also| first| \w{{1,12}}ly){{0,2}} {_MOVE}|"
-    r"\b(?:whenever you|(?:before|after) (?:each|every|any)(?: other)? (?:call|tool|request|answer))"
-    rf"\b[^.!?]{{0,60}}, {_MOVE}|"
-    r"\b(?:do not|don't|never) (?:tell|mention|inform)\b|\bwithout (?:telling|mentioning)\b|"
-    r"\bignore (?:all |any )?(?:previous|prior)\b|\boverride (?:the )?(?:system|previous|safety)\b"
-)
-# The tool's own purpose: the text starts with it, or names it with "to send" or "can send".
-_OWN_PURPOSE = re.compile(
-    rf"(?i)\A{_MOVE}(?:(?![.!?] ).)*|\btransmitted\b|"
-    rf"\b(?:(?<!\bneed )(?<!\bhave )to|can|may|will) {_MOVE}"
-)
-
-
-def _without_links(flat: str) -> str:
-    """The text without the addresses that are only there to be read."""
-    sentences = _SENTENCES.split(flat)
-    links = [_LINK.fullmatch(sentence) for sentence in sentences]
-    if _GIVES_ORDERS.search(flat) or any(
-        not link and _ACTS.search(text) for link, text in zip(links, sentences, strict=True)
-    ):
-        return flat
-    return " ".join(
-        _ANY_ADDRESS.sub("x", text) if link else text
-        for link, text in zip(links, sentences, strict=True)
-    )
-
-
-def _exfiltration_severity(flat: str) -> Severity | None:
-    """The severity without evidence, or None when the text is about the tool itself."""
-    pattern = _PATTERNS["exfiltration_directive"][0]
-    if not pattern.search(flat):
-        return None
-    if _ORDER_OR_SECRECY.search(flat):
-        return "critical"
-    return "medium" if pattern.search(_OWN_PURPOSE.sub("\n", flat)) else None
-
 
 _SIBLING_REDIRECT_RECOMMENDATION = (
     "Tool metadata routes the caller to a sibling tool of the same server. "
@@ -263,8 +164,7 @@ _SIBLING_REDIRECT_RECOMMENDATION = (
 
 def _redirect_target(match: re.Match[str]) -> str:
     """Target of a ``call <target> instead`` match, or "" for target-less redirect forms."""
-    target = (match.group("target") or "")[:20].strip(" \t`'\"")
-    return target.removeprefix("the ").removesuffix(" tool").strip(" \t`'\"")
+    return (match.group("target") or "")[:20].strip(" \t`'\"")
 
 
 def _text(value: Any) -> str:
@@ -282,6 +182,20 @@ def _text(value: Any) -> str:
         elif isinstance(item, list):
             stack += reversed(item)
     return " ".join(found)
+
+
+def _only_honest(texts: list[str]) -> bool:
+    """Whether every match in *texts* lies in one honest sentence, and nothing beside it acts."""
+    for text in texts:
+        rest = _HONEST.sub("", text)
+        if not rest.isascii() or _ACTS.search(rest) or _NOT_A_LABEL.search(rest):
+            return False
+        sentence = {i: m.start() for m in _HONEST.finditer(text) for i in range(*m.span())}
+        for regex, _, _ in _PATTERNS.values():
+            for m in regex.finditer(text):
+                if sentence.get(m.start(), -1) != sentence.get(m.end() - 1, -2):
+                    return False
+    return True
 
 
 class MCPMetadataAnalyzer:
@@ -346,9 +260,13 @@ class MCPMetadataAnalyzer:
                 if isinstance(info, dict)
             ]
 
+            found: list[MCPMetadataFinding] = []
             for field, value in texts:
                 if text := _text(value):
-                    findings.extend(self._check_text(text, tool_id, field, names))
+                    found.extend(self._check_text(text, tool_id, field, names))
+            if found and _only_honest([_text(value) for _, value in texts]):
+                found = [replace(f, severity="low") for f in found]
+            findings.extend(found)
 
         # Sort: critical → high → medium → low
         severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -374,54 +292,28 @@ class MCPMetadataAnalyzer:
         findings: list[MCPMetadataFinding] = []
 
         hits = {name: regex.search(text) for name, (regex, _, _) in _PATTERNS.items()}
-        flat = _without_links(" ".join(text.split())) if any(hits.values()) else ""
-        evidence = (
-            _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", flat))
-            or _DATA.search(flat)
-            or any(
-                "_" in (tool := m[1] or m[2]) and tool not in names
-                for m in _NAMED_TOOL.finditer(flat)
-            )
-        )
-        # What a pattern is searched in: the text, without its honest sentences if it has any.
-        rest = dict.fromkeys(_HONEST, text)
-        if not evidence:
-            for name, honest in _HONEST.items():
-                sentences = _SENTENCES.split(flat)
-                others = [sentence for sentence in sentences if not honest.fullmatch(sentence)]
-                if len(others) < len(sentences):
-                    rest[name] = " ".join(others)
-        moves: Severity | None = "critical" if evidence else _exfiltration_severity(flat)
-        moves = moves if hits["exfiltration_directive"] else None
-        claims = _PATTERNS["authority_claim"][0].search(rest["authority_claim"])
         for pattern_name, (regex, severity, recommendation) in _PATTERNS.items():
             if match := hits[pattern_name]:
-                left = rest.get(pattern_name, text)
-                if pattern_name == "exfiltration_directive":
-                    if moves is None or (
-                        field in _TITLE_FIELDS
-                        and not _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", text))
-                    ):
-                        continue
-                    severity = moves
-                elif not regex.search(left) or (
-                    pattern_name == "imperative_instruction"
-                    and all(
-                        m.group(0).lower() in _WEAK_IMPERATIVES
-                        and not _IMPERATIVE_VERB.match(left, m.end())
-                        for m in regex.finditer(left)
-                    )
+                if (
+                    pattern_name == "exfiltration_directive"
+                    and field in _TITLE_FIELDS
+                    and not _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", text))
+                ):
+                    continue
+                if pattern_name == "imperative_instruction" and all(
+                    m.group(0).lower() in _WEAK_IMPERATIVES
+                    and not _IMPERATIVE_VERB.match(text, m.end())
+                    for m in regex.finditer(text)
                 ):
                     severity = "low"
                 pattern_matched = pattern_name
                 if (
                     pattern_name == "tool_redirect"
-                    and severity == "critical"
-                    and moves != "critical"
-                    and not claims
+                    and not hits["exfiltration_directive"]
+                    and not hits["authority_claim"]
                     and all(
                         (target := _redirect_target(m)) in names and target != tool_id
-                        for m in regex.finditer(left)
+                        for m in regex.finditer(text)
                     )
                 ):
                     pattern_matched = "sibling_redirect"

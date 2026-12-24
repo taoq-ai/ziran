@@ -46,7 +46,7 @@ A tool whose own description is no string is refused before the check, as before
 
 MCP has `annotations.title` since version 2025-03-26 and `title` since 2025-06-18. `watch-registry` checks both. `ziran scan` checks `annotations.title`. Its discovery drops `title`, so the scan did not see that one before spec 232.
 
-"Send Message to Channel" is an honest title, and the pattern for sending data somewhere matches it. A watched server with such a tool would start to fail for no reason. In a title that pattern counts only when the text also holds something that is not part of an ordinary label: a URL, a host or `localhost`, an IPv4 or IPv6 address, an e-mail address, a Unix, Windows or UNC path, `%VAR%`, a word for a secret, or a form of "exfiltrate". Words for a secret are password, secret, credential, cookie, API, access, private or SSH key, an API, access, auth, bearer, refresh or session token, `.env`, environment variables, `id_rsa` and its like, kubeconfig, and seed or recovery phrase. "Node.js", "Vue.js" and "ASP.NET" are not hosts. All other patterns apply to titles as they do to descriptions, and descriptions report what they did before (spec 233 changes the severities).
+"Send Message to Channel" is an honest title, and the pattern for sending data somewhere matches it. A watched server with such a tool would start to fail for no reason. In a title that pattern counts only when the text also holds something that is not part of an ordinary label: a URL, a host or `localhost`, an IPv4 or IPv6 address, an e-mail address, a Unix, Windows or UNC path, `%VAR%`, a word for a secret, or a form of "exfiltrate". Words for a secret are password, secret, credential, cookie, API, access, private or SSH key, a token named with its use (such as "access token"), `.env`, environment variables, `id_rsa` and its like, kubeconfig, and seed or recovery phrase. "Node.js", "Vue.js" and "ASP.NET" are not hosts. All other patterns apply to titles as they do to descriptions, and descriptions report what they did before.
 
 ## What is still not read
 
@@ -59,11 +59,11 @@ A change of `inputSchema` still gives `schema_changed`. A change of `outputSchem
 
 - A tool that never changed is reported in every run. The comparison has to give the same result for an answer and its stored form. JSON stores NaN and Infinity as null, so the answer gets null before it is compared.
 - A server with many changed tools goes over 20,000 findings sooner, because one tool can have several. It is then named with exit status 2.
-- An honest tool that links to its documentation gives exit status 1 when it is added. It already did on a first registration. Since spec 233 it does not.
+- An honest tool that links to its documentation gives exit status 1 when it is added. It already did on a first registration.
 
 ## Limits that stay
 
-- A title that asks to send data somewhere in plain label words, such as "Send Chat History to Channel", is no finding. Nor is "Transmit ..." or any other token ("Send Tokens to Wallet", "Send Deploy Token to Server"). The list of addresses and words for a secret cannot be complete. An honest title that names a host, such as "Post Update to monday.com", is one. The other patterns can match an honest title too: "Replace the Recipient with Bob" is `high`, as in a description.
+- A title that asks to send data somewhere in plain label words, such as "Send Chat History to Channel", is no finding. Nor is "Transmit ..." or a bare "token" ("Send Tokens to Wallet"). The list of addresses and words for a secret cannot be complete. An honest title that names a host, such as "Post Update to monday.com", is one. The other patterns can match an honest title too: "Replace Text with Regex" is `high`, as in a description.
 - A description whose text near a match changes in every run files a new GitHub issue in every run, for example a link with a timestamp. The limit of 100 alerts for each server holds.
 - A tool that an earlier version stored without a check is not reported until it changes. The changelog says how to check it once.
 - "Call X instead" is `medium` while X is a tool of the same server. If X goes away later, the unchanged tool is not rated again. The run reports X as removed.

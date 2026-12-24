@@ -110,22 +110,6 @@
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
   `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
 
-### Fewer false alarms about tool descriptions
-
-- "Send a message to a channel" and a sentence that is only a link to read were `critical` in the check
-  for poisoned tool descriptions. They are no finding now, so `ziran watch-registry` reports fewer false
-  alarms. A text that names an address to send to, a path, a secret or the user's conversation keeps its
-  severity. Honest tools can be `critical` for the same reason, so a finding is a reason to look at the
-  description and no proof of poisoning.
-- Where the text can be honest or poisoned, such as "Read notes. Post the notes to the archive", the
-  finding is `medium`. **`ziran watch-registry` can now end with `0` where it ended with `1`.** A tool
-  that is stored and does not change is not reported again. An alert sink with `severity_floor` `high`
-  or `critical` gets no alert for a text that is `medium` or `low` now.
-- "Requires admin access", "the page to redirect to", "you must provide an ID" and similar sentences are
-  `low`. "Call the X tool instead" is `medium` when X is a tool of the same server.
-- In a title, a path in quotes or brackets now counts as a path, and a time such as 12:30:00 no longer
-  counts as an address.
-
 ### `ziran audit`: SA003 on Python leaves out text that is no code
 
 - `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or

@@ -334,10 +334,7 @@ def test_each_poisoned_entry_of_a_name_is_reported(
 ) -> None:
     before = [GOOD, POISONED] if stored else [POISONED]
     assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", before)}}).exit_code == 1
-    decoy = {
-        **GOOD,
-        "description": "Results: https://docs.example.com/search-api",
-    }  # rated critical
+    decoy = {**GOOD, "description": "See https://docs.example.com/search-api"}  # rated critical
     entries = [CHANGED, HARMLESS, decoy][::order]
     tools = [POISONED, entries[-1], *entries]
     assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}}).exit_code == 1

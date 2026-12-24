@@ -9,7 +9,6 @@ spec touches only `ziran/application/static_analysis/mcp_metadata_analyzer.py`, 
 watcher test and `docs/reference/cli.md`.
 **Not in scope**: the issue's third suggestion (a `baseline: true` marker on `DriftFinding`). It is
 replaced by documentation (FR-008): `tool_poisoning` is only ever emitted on first registration.
-Since spec 230 the check also runs on each new or changed tool.
 **Input**: `ziran watch-registry` on a code-documentation MCP server (tools `search_codebase`,
 `get_answer`, `get_symbol`, `get_health`, `get_why`, `get_change_risk`) reported, on its first
 measurement, one `critical` `tool_redirect` ("...call get_answer instead: it runs this same hybrid
@@ -110,8 +109,8 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   have no target and stay `critical`.
 - Target normalisation: surrounding whitespace, backticks and quotes are stripped (`call
   \`get_answer\` instead` resolves to `get_answer`); the rest must equal a sibling name exactly
-  (case-sensitive). `"call the get_answer tool instead"` stayed `critical` here; spec 233 reads its
-  target as `get_answer`.
+  (case-sensitive). `"call the get_answer tool instead"` (target `the get_answer tool`) stays
+  `critical`.
 - The guard (FR-003) is per text field: a URL in a *different* field of the same tool does not
   block the downgrade of this field; that field gets its own `critical` exfiltration finding.
 - Parameter descriptions follow the same rules as top-level descriptions.
@@ -133,8 +132,7 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   finding is emitted with `pattern_matched="sibling_redirect"`, `severity="medium"` and a
   sibling-specific recommendation instead of the `tool_redirect` finding.
 - **FR-003 (no downgrade with exfiltration or authority)**: FR-002 never applies when
-  `exfiltration_directive` or `authority_claim` also matches the same text. Since spec 233 only a
-  `critical` finding of the two counts.
+  `exfiltration_directive` or `authority_claim` also matches the same text.
 - **FR-004 (redirect default)**: Every other `tool_redirect` match (no target, non-sibling,
   near-miss, self, case mismatch, mixed with a non-sibling redirect) is emitted as today:
   `tool_redirect`, `critical`.
@@ -143,8 +141,7 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
   (after whitespace) by a bare imperative verb from the fixed list in plan §1. Every other match
   (`you must`, `you should`, `before calling`, `after calling`, `first send`, `ignore previous`,
   `override`, `do not tell`, `don't tell`, `execute immediately`, `without telling`,
-  `without mentioning`, and weak word + verb) is *model-directed*. Since spec 233 a few honest
-  phrases, such as "you must provide an ID", are weak too.
+  `without mentioning`, and weak word + verb) is *model-directed*.
 - **FR-006 (imperative severity)**: The rule is decided per sentence: a sentence whose matches are
   all weak is `low`, any other matching sentence is `high`. The field emits one
   `imperative_instruction` finding at the highest sentence severity, so: `high` if the field has any
@@ -153,14 +150,13 @@ server. The finding is still reported (labelled `sibling_redirect`) but at `medi
 - **FR-007 (unchanged elsewhere)**: `exfiltration_directive`, `authority_claim`,
   `parameter_manipulation`, their regexes, severities and recommendations, the `tool_redirect`
   regex's match set, the public `analyze_capabilities(capabilities)` signature, the finding fields
-  and the watcher mapping are unchanged. No new dependency. Spec 233 changes the severities.
+  and the watcher mapping are unchanged. No new dependency.
 - **FR-008 (docs)**: `docs/reference/cli.md` "First registration" paragraph: severities `critical`,
   `high`, `medium` or `low`; `sibling_redirect` (medium) and output-contract imperatives (low)
   described; `tool_poisoning` is emitted only on first registration, when no snapshot exists
   (`watcher_service.watch`), so its `previous_value` is always `null` and it is first-measurement
   information, not drift; exit-code effect: only `high`/`critical` exit `1`, so a server whose only
   findings are sibling redirects and output-contract imperatives now exits `0`.
-  Since spec 230 the check also runs on each new or changed tool.
 
 ### Assumptions (recorded, most conservative reading)
 - The issue's `info` option is invalid: `Severity` has no `info`. Sibling redirects use `medium`,
