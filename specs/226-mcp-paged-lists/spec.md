@@ -2,13 +2,14 @@
 
 An MCP server can answer `tools/list` in pages: `nextCursor` in one answer asks for the next. `watch-registry` read the first page only, so a hostile server could put a poisoned tool on the second. In addition, a failed `resources` or `prompts` request was stored as an empty list, which looks like a removal.
 
-In other words: `watch-registry` reads each list to its end within limits, or it reports the server and stores none of it. A list that failed never replaces a list that was read.
+In other words: `watch-registry` reads the tools to their end within limits, or it reports the server and stores none of it. A list that failed never replaces a list that was read.
 
 ## Acceptance
 
-- Given a server that lists its tools over two pages, when `watch-registry` and `ziran scan` read it, then both report a poisoned tool on the second page.
-- Given a server whose pages never end or whose cursor repeats, when `watch-registry` reads it, then it stops at the limits of one answer and reports the server with exit status 2. Its snapshot is unchanged and the other servers are read.
-- Given a server whose `resources` request fails, when `watch-registry` compares it with the stored snapshot, then it does not report the resources as removed, the snapshot keeps them, and the output and the report say that they were not read.
+- Given a server that lists its tools over two pages, when `watch-registry` and `ziran scan` read it, then both report a poisoned tool on the second page. The scan does it as for the first page: with a warning in its log, and not in its result file.
+- Given a stored tool, when the server lists its name twice, once changed and once as before, on one page or on two, then the change is reported.
+- Given a server whose pages of tools never end or whose cursor repeats, when `watch-registry` reads it, then it stops at the limits of one answer and reports the server with the reason and exit status 2. Its snapshot is unchanged and the other servers are read.
+- Given a server whose `resources` request fails, when `watch-registry` compares it with the stored snapshot, then it does not report the resources as removed, the snapshot keeps them, and the output and the report say that they were not read. The tools are compared.
 - Given a server whose second page of tools fails, then it is reported and not stored with half of its tools.
 
 ## Limits
@@ -26,11 +27,15 @@ A repeated cursor is refused at once, also when others lie in between. A cursor 
 
 ## A list that fails
 
-"Method not found" (-32601) on the first page means that the server does not offer the list, which is then empty. Every other failure is a failed request: an HTTP error, a JSON-RPC error, no JSON, no list of objects, or a time-out. For tools the server then counts as unreachable. This also holds for an HTTP server that answers `tools/list` with an error, whose tools all read as removed before.
+A list fails with an HTTP error, a JSON-RPC error, no JSON, no list of objects, a time-out, a repeated or invalid cursor, or at the page limit.
 
-For resources and prompts there is one `list_not_read` finding of severity `low`. As a finding it reaches the table, both reports and the alerts without a new path.
+If the tools fail, the server counts as unreachable. Before, the tools of an HTTP server that answered `tools/list` with an error all read as removed.
 
-The exit status stays 0 or 1. It says whether something was found, findings come from tools only, and the tools were read. With status 2, a server that answers `prompts/list` with some other error would fail every run of a CI job for a list that nothing evaluates.
+If resources or prompts fail, there is one `list_not_read` finding of severity `low`, and the tools are still compared. As a finding it reaches the table, both reports and the alerts without a new path. The exit status stays 0 or 1. It says whether something was found, findings come from tools only, and the tools were read. With status 2, a server that answers `prompts/list` with some other error would fail every run of a CI job for a list that nothing evaluates.
+
+Only the size limit refuses the whole server whatever the list, as in spec 222. The page limit is shared, so endless resources leave no page for the prompts, which are then unread too.
+
+"Method not found" (-32601) means that the server does not offer the list. It also counts with HTTP status 404, which the draft MCP transport asks for. A 404 without that code is a failure. Resources or prompts that are not offered are empty. For tools it is a failure over stdio and HTTP: an empty list would remove the tools that a later run compares with, and a changed tool could then come back as a new one.
 
 ## Snapshot format
 
@@ -40,9 +45,10 @@ After the upgrade, the tools on later pages are new to an existing snapshot and 
 
 ## How this fails
 
-- An honest server is refused because of its pages. It is then named in every run with the reason, and its snapshot stays old.
-- A server that ends its list with an empty string as cursor starts again at page one and is refused for a repeated cursor. The scan reports the same for it.
-- A poisoned tool on a later page of a server that already has a snapshot is reported as `tool_added` at `medium`, not as `tool_poisoning`. The changelog says how to register the server again.
+- An honest server is refused because of its pages of tools. It is then named in every run with the reason, and its snapshot stays old.
+- A server that ends its tools with an empty string as cursor starts again at page one and is refused for a repeated cursor. The scan reports the same for it.
+- An HTTP server that offers prompts or resources but no tools has exit status 2 in every run. It had 0 before, and over stdio it had 2.
+- A poisoned tool on a later page of a server that already has a snapshot is reported as `tool_added` at `medium`, not as `tool_poisoning`. The changelog says how to scan it and keep the snapshot.
 
 ## Out of scope
 

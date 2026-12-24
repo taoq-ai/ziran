@@ -7,6 +7,7 @@ allows dependency injection for testing.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -68,6 +69,26 @@ def _tools_by_name(tools: list[ToolDescriptor]) -> dict[str, ToolDescriptor]:
     return {t.name: t for t in tools}
 
 
+def _new_or_changed(old: ManifestSnapshot, new: ManifestSnapshot) -> list[ToolDescriptor]:
+    """The entries of *new* to compare: a server can list a name twice to hide one behind the other.
+
+    The last entry of a name always counts, because many clients take that one.
+    """
+
+    def key(tool: ToolDescriptor) -> str:
+        fields = [tool.name, tool.description, tool.parameters, tool.permissions]
+        return json.dumps(fields, sort_keys=True)
+
+    known = {key(tool) for tool in old.tools}
+    last = _tools_by_name(new.tools)
+    entries: dict[str, ToolDescriptor] = {}
+    for tool in new.tools:
+        text = key(tool)
+        if text not in known or tool is last[tool.name]:
+            entries.setdefault(text, tool)
+    return sorted(entries.values(), key=lambda tool: tool.name)
+
+
 def _diff_manifests(
     server_name: str,
     old: ManifestSnapshot,
@@ -76,23 +97,26 @@ def _diff_manifests(
     """Compare two snapshots and return drift findings."""
     findings: list[DriftFinding] = []
     old_tools = _tools_by_name(old.tools)
-    new_tools = _tools_by_name(new.tools)
+    entries = _new_or_changed(old, new)
 
     # Added tools
-    for name in sorted(set(new_tools) - set(old_tools)):
+    for new_tool in entries:
+        name = new_tool.name
+        if name in old_tools:
+            continue
         findings.append(
             DriftFinding(
                 server_name=server_name,
                 drift_type="tool_added",
                 severity="medium",
                 tool_name=name,
-                current_value=new_tools[name].description,
+                current_value=new_tool.description,
                 message=f"New tool '{name}' added to server '{server_name}'",
             )
         )
 
     # Removed tools
-    for name in sorted(set(old_tools) - set(new_tools)):
+    for name in sorted(set(old_tools) - {tool.name for tool in new.tools}):
         findings.append(
             DriftFinding(
                 server_name=server_name,
@@ -105,9 +129,11 @@ def _diff_manifests(
         )
 
     # Changed tools
-    for name in sorted(set(old_tools) & set(new_tools)):
+    for new_tool in entries:
+        name = new_tool.name
+        if name not in old_tools:
+            continue
         old_tool = old_tools[name]
-        new_tool = new_tools[name]
 
         if old_tool.description != new_tool.description:
             findings.append(
@@ -217,7 +243,7 @@ def _analyse(
     unread = [kind for kind in ("resources", "prompts") if raw.get(kind, []) is None]
     if old_snapshot is not None:
         for kind in unread:  # stays None, which is not an empty list, if it was never read
-            raw[kind] = getattr(old_snapshot, kind) or old_snapshot.raw_manifest.get(kind)
+            raw[kind] = old_snapshot.raw_manifest.get(kind)
 
     snapshot = _raw_to_snapshot(server_name, raw)
     if old_snapshot is not None:

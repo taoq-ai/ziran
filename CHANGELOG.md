@@ -129,12 +129,17 @@
 - `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
   only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
   several pages reports the tools of its later pages as `tool_added` once.** That run does not scan
-  their descriptions. Delete the server's snapshot before the run to register it again with the scan.
-- A server is named on stderr with exit code `2`, and keeps its snapshot, when its lists have more
-  than 1000 pages, when a page cursor repeats or is not valid, or when a page of its tools fails. The
-  limit of 16 MiB now holds for all pages together, also over stdio.
-- An HTTP server that answers `tools/list` with an error (other than "method not found") or without
-  a list of tools now counts as unreachable. Before, all its tools were reported as removed.
+  their descriptions. To scan them, run once more with `--snapshot-dir` set to an empty folder (a
+  `snapshot_dir` in the config file wins over the option). Your snapshots stay as they are.
+- A server is named on stderr with the reason and exit code `2`, and keeps its snapshot, when its
+  tools have more than 1000 pages, when their page cursor repeats or is not valid, or when a page
+  fails. The limit of 16 MiB now holds for all pages of all lists together, also over stdio.
+- A server that answers `tools/list` with an error, with "method not found" or without a list of
+  tools counts as unreachable, over stdio and HTTP. Before, an HTTP server, and a stdio server that
+  left the list out, had all its tools reported as removed. An HTTP server that offers only prompts
+  or resources therefore gives exit code `2` now, as a stdio server did before.
+- When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
+  only the last one was, so a changed tool could hide in front of its old entry.
 - When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
   report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
   code does not change.

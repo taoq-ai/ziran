@@ -955,7 +955,7 @@ started, not that process's children. A container ends them all.
 | Limit for one server | Value |
 |----------------------|-------|
 | All pages of its lists together, after decompression, and a single line of a stdio server | 16 MiB |
-| Pages of its lists together | 1000 |
+| Pages of its lists together (see "Lists in pages") | 1000 |
 | Tools | 10,000 |
 | Length of a tool name | 1024 characters |
 | Findings in one run | 20,000 |
@@ -976,16 +976,20 @@ when other findings are left out. The report always has all findings.
 A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
 line.
 
-**Lists in pages.** ZIRAN follows `nextCursor` to the last page of a list. A server counts as
-unreachable, and none of its tools are stored, when a page of its tools fails, when a cursor comes
-back a second time, or when a cursor is not a string of at most 8192 characters. An empty string is
-a cursor like any other.
+**Lists in pages.** ZIRAN follows `nextCursor` to the last page of a list. A list cannot be read when
+a page fails, when a cursor comes back a second time, when a cursor is not a string of at most 8192
+characters, or when the pages run out. An empty string is a cursor like any other. If the tools
+cannot be read, or the server answers `tools/list` with "method not found", it counts as unreachable
+and its snapshot stays as it was. If a server lists one tool name more than once, each entry is
+compared with the snapshot.
 
 **Resources and prompts.** ZIRAN also reads these two lists from an HTTP server and stores them in
-the snapshot. Drift is reported for tools only. A server that answers "method not found" has an empty
-list. When the request fails in any other way, the snapshot keeps the last list that was read (or
-`null` in `raw_manifest`, if there was none), and the output and the report have a `list_not_read`
-finding of severity `low`. The exit code does not change, because no finding depends on these lists.
+the snapshot. Drift is reported for tools only. A server that answers "method not found" (also with
+HTTP status 404) has an empty list. When the list cannot be read for any other reason, the tools are
+still compared. The snapshot then keeps the last list that was read (or `null` in `raw_manifest`, if
+there was none), and the output and the report have a `list_not_read` finding of severity `low`. The
+exit code does not change, because no finding depends on these lists. An answer over 16 MiB still
+makes the whole server unreachable.
 
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as

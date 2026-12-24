@@ -2,7 +2,9 @@
 
 `_read_list` in `watch_registry.py` reads one list. It takes a function that sends one request, so stdio and HTTP share the loop, and each of the two functions counts its bytes. The request ids are one counter for all lists of a server, which is also the count of pages. `_result` takes the result out of an answer for both transports.
 
-A failed `resources` or `prompts` list is `None` in the manifest. `_analyse` puts the stored list in its place and adds the finding.
+A list that cannot be read raises `_ListNotReadError`. For tools it reaches `watch()`, which names the server and the reason. A `resources` or `prompts` list is `None` in the manifest instead. `_analyse` puts the stored list in its place and adds the finding.
+
+`_new_or_changed` picks the tools to compare: every entry that is not in the snapshot, and always the last one of a name, which was the only one before. It looks the entries up in a set, so it stays linear in the tools.
 
 The loop of the scan (`MCPProtocolHandler._list_pages`) stays separate. It returns the pages it got and marks the inventory as partial, while a watched server is read in full or not at all. It also has no limit on bytes. A shared loop would need a switch for each of these.
 

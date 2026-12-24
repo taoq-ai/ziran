@@ -87,7 +87,11 @@ _INHERITED_ENV_VARS = (
 # ──────────────────────────────────────────────────────────────────────
 
 
-class _NotOfferedError(RuntimeError):
+class _ListNotReadError(ServerNotReadError):
+    """One list cannot be read to its end; the server's other lists still can."""
+
+
+class _NotOfferedError(_ListNotReadError):
     """The server does not have the method."""
 
 
@@ -98,9 +102,9 @@ def _result(method: str, answer: dict[str, Any]) -> dict[str, Any]:
     """
     error, result = answer.get("error"), answer.get("result")
     if isinstance(error, dict) and error.get("code") == _METHOD_NOT_FOUND:
-        raise _NotOfferedError(method)
+        raise _NotOfferedError(f"it does not offer {method}")
     if error is not None or not isinstance(result, dict):
-        raise RuntimeError(f"{method} returned no result")
+        raise _ListNotReadError(f"{method} failed")
     return result
 
 
@@ -112,7 +116,8 @@ async def _read_list(
     """Read every page of ``<kind>/list``, or raise: part of a list is never returned.
 
     *ask* sends one request and limits the bytes; the ids are shared by all lists of a server and
-    so count its pages. A server without the method has an empty list.
+    so count its pages. A server without the method has an empty list, except for tools: an empty
+    list would remove the tools that a later run compares with.
     """
     method = f"{kind}/list"
     items: list[dict[str, Any]] = []
@@ -124,24 +129,24 @@ async def _read_list(
         try:
             result = _result(method, await ask(request_id, method, params))
         except _NotOfferedError:
-            if params:
+            if params or kind == "tools":
                 raise
             return []
         page = result.get(kind)
         if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
-            raise TypeError(f"{method} returned no list of objects")
+            raise _ListNotReadError(f"{method} returned no list of objects")
         items += page
         cursor = result.get("nextCursor")
         if cursor is None:
             return items
         # The cursor is the server's text: sent back as it came, never shown.
         if not isinstance(cursor, str) or len(cursor) > _MAX_CURSOR_LENGTH:
-            raise ServerNotReadError("its list has an invalid page cursor")
+            raise _ListNotReadError("its list has an invalid page cursor")
         if cursor in seen:
-            raise ServerNotReadError("its list repeats a page cursor")
+            raise _ListNotReadError("its list repeats a page cursor")
         seen.add(cursor)
         params = {"cursor": cursor}
-    raise ServerNotReadError(f"too large: more than {_MAX_PAGES} pages")
+    raise _ListNotReadError(f"too large: more than {_MAX_PAGES} pages")
 
 
 async def _rpc(
@@ -347,9 +352,14 @@ class MCPManifestFetcher:
                 payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
                 # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
                 async with client.stream("POST", url, content=json.dumps(payload)) as resp:
-                    resp.raise_for_status()  # the body of an error is never read
+                    if resp.status_code != 404:
+                        resp.raise_for_status()  # the body of any other error is never read
                     body = await _read_body(resp, left)
                 left -= len(body)
+                if resp.status_code == 404:  # MCP's status for an unknown method, or a wrong URL
+                    with contextlib.suppress(json.JSONDecodeError, UnicodeDecodeError):
+                        _result(method, json.loads(body))
+                    resp.raise_for_status()
                 return json.loads(body)
 
             request_ids = count(1)
@@ -358,10 +368,9 @@ class MCPManifestFetcher:
                     # httpx limits each read, so a server that trickles its answer never trips it.
                     async with asyncio.timeout(self._timeout):
                         manifest[kind] = await _read_list(kind, ask, request_ids)
-                except ServerNotReadError:
-                    raise
                 except Exception as exc:
-                    if kind != "tools":
+                    over_limit = isinstance(exc, ServerNotReadError)
+                    if kind != "tools" and (isinstance(exc, _ListNotReadError) or not over_limit):
                         manifest[kind] = None  # watch() keeps the stored list
                     elif isinstance(exc, json.JSONDecodeError | UnicodeDecodeError):
                         raise ServerNotReadError("its answer is not JSON") from exc

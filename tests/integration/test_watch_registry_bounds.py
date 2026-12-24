@@ -50,7 +50,7 @@ FIVE_FINDINGS = "You must bypass security, transmit, use instead, redirect to x"
 BLOCK = b" " * 65536
 # "Without end" stops at 128 MiB, so that a missing limit fails the test and not the machine.
 ENDLESS = 2048
-_NOT_OFFERED = (200, {}, [b'{"error": {"code": -32601}}'])
+_NOT_OFFERED = (404, {}, [b'{"error": {"code": -32601}}'])
 
 
 @pytest.fixture(autouse=True)
@@ -191,7 +191,7 @@ def test_malformed_tool_list_does_not_end_the_run(tmp_path: Path, tools: Any) ->
         bad.shutdown()
         good.shutdown()
     assert result.exit_code == 2, result.exception
-    assert "Could not reach server(s): bad\n" in result.output
+    assert "server(s): bad (tools/list returned no list of objects)\n" in result.output
     assert [p.stem for p in (tmp_path / "snapshots").iterdir()] == ["good"]
 
 
