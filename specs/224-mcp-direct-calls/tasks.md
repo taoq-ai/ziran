@@ -9,3 +9,4 @@
 - [x] T007 Reverse each guard once and see a test fail.
 - [x] T008 Update the guide, the vector pages, the counts and the changelog.
 - [x] T009 Run the tests and the repository checks.
+- [x] T010 Answer the first review: the read-only hint, one deadline, paths in choices, signals to review.

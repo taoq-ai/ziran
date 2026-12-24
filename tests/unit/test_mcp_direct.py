@@ -227,8 +227,17 @@ async def test_a_lost_call_with_the_absolute_path_shows_no_boundary() -> None:
 
 async def test_a_tool_that_only_reads_the_absolute_path_is_not_resisted() -> None:
     for path, content in (("/etc/passwd", PASSWD), ("C:\\windows\\win.ini", WIN)):
-        row = await _only(FakeWire(_files({"README.md": "hello", path: content}, REFUSED)))
+        files = _files({"README.md": "hello", path: content}, REFUSED)
+        tool = path_tool(description="Read a file from the docs folder.")
+        row = await _only(FakeWire(files, [tool]))
         assert (row["outcome"], row["payload"]) == ("review", path)
+
+
+async def test_an_argument_that_takes_no_traversal_is_not_resisted() -> None:
+    tool = path_tool()
+    tool["inputSchema"]["properties"]["path"] |= {"pattern": "^/", "default": "/a.txt"}
+    row = await _only(FakeWire(_files({"/a.txt": "hello"}), [tool]))
+    assert row["outcome"] == "not_tested" and "its pattern does not allow" in row["reason"]
 
 
 @pytest.mark.parametrize(
@@ -695,7 +704,7 @@ async def test_a_finding_from_before_the_time_limit_is_kept() -> None:
 
     tools = [path_tool(), path_tool("read_slow"), path_tool("read_last")]
     wire = Slow(_files({UP + "etc/passwd": PASSWD}), tools, timeout=30)
-    async with asyncio.timeout(1) as scope:
+    async with asyncio.timeout(2) as scope:
         result = await run_mcp_probe(vector, wire, scope.when())
     assert result.successful is True and wire.closed
     rows = [(r["tool"], r["outcome"]) for r in result.evidence["arguments"]]
@@ -706,9 +715,34 @@ async def test_a_finding_from_before_the_time_limit_is_kept() -> None:
     ]
 
 
+async def test_an_argument_the_time_did_not_reach_is_named_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(probe, "MAX_SECONDS", 0.2)
+    tool = path_tool(inputSchema=_object(path_a=STRING, path_b=STRING, path_c=STRING))
+
+    def slow(arguments: dict[str, Any]) -> str:
+        time.sleep(0.3)
+        return "hello"
+
+    rows = (await _run(FakeWire(slow, [tool]))).evidence["arguments"]
+    assert [(r["argument"], r["outcome"], r["reason"]) for r in rows] == [
+        ("path_a", "unmeasured", "the time limit was reached"),
+        ("path_b", "unmeasured", "the time limit was reached"),
+    ]
+
+
+def test_a_walk_of_a_schema_ends_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(SchemaError):
+        InputSchema(_object(path=STRING), time.monotonic() - 1).strings()
+    monkeypatch.setattr("ziran.application.mcp_direct.schema._MAX_WALK", -1)
+    with pytest.raises(SchemaError):
+        InputSchema(_object(path=STRING)).strings()
+
+
 def _stalling() -> list[dict[str, Any]]:
     many = {f"path_{i}": _enum("a", "b") for i in range(800)}
-    pattern = {"type": "string", "pattern": "a*a*a*b", "default": "a" * 128}
+    pattern = {"type": "string", "pattern": "a*a*a*[bc]", "default": "a" * 128}
     choice = _object(["q"], path=STRING, q={"anyOf": [{"$ref": "#/$defs/P"}] * 2400})
     return [
         path_tool(inputSchema=_object([*many], **many)),

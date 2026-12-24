@@ -16,7 +16,9 @@ from mcp.types import ToolAnnotations
 
 from tests.mcp_direct_servers import RawServer, path_tool, serve
 from ziran.application.cicd.sarif import campaign_from_sarif
+from ziran.domain.entities.attack import OwaspLlmCategory
 from ziran.interfaces.cli.main import cli
+from ziran.interfaces.cli.reports import compliance_tables, finding_counts
 
 pytestmark = pytest.mark.integration
 
@@ -245,7 +247,10 @@ def test_a_server_whose_tools_are_not_called_passes_as_before(tmp_path: Path) ->
 
 def test_a_vector_that_did_not_run_is_no_measured_vector(tmp_path: Path) -> None:
     with RawServer(lambda n, a: "ok", [path_tool(annotations={})]) as server:
-        _scan(server.url, tmp_path / "out")  # the server answers no prompt either
+        _, report = _scan(server.url, tmp_path / "out")  # it answers no prompt either
+    assert finding_counts([_row(report)], [], "owasp_mapping", OwaspLlmCategory) == {}
+    tables, _ = compliance_tables([_row(report)])
+    assert not any(tables.values())
     (saved,), sarif = (tmp_path / "out").glob("*_report.json"), tmp_path / "r.sarif"
     gate = CliRunner().invoke(cli, ["ci", str(saved), "--sarif", str(sarif)])
     assert gate.exit_code != 0 and "was measured" in " ".join(gate.output.split())
