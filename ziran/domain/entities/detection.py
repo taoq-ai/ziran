@@ -95,6 +95,11 @@ class ModelCalls(BaseModel):
         return ", ".join(f"{n} {name}{'s' if n > 1 else ''}" for n, name in counts if n)
 
 
+def _named(vector_ids: list[str]) -> str:
+    more = len(vector_ids) - _MAX_NAMED
+    return ", ".join(vector_ids[:_MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+
+
 class JudgeCalls(ModelCalls):
     """The LLM judge calls of one run (spec 221): prefilter, judge and ensemble members.
 
@@ -109,6 +114,11 @@ class JudgeCalls(ModelCalls):
     no_verdict: list[str] = Field(
         default_factory=list, description="Vectors with a reply no judge gave a verdict on"
     )
+    undecided: list[str] = Field(
+        default_factory=list,
+        description="Vectors without a finding, for which a missing verdict could have changed "
+        "the result (spec 231); absent in an older result",
+    )
 
     @property
     def dead(self) -> bool:
@@ -118,9 +128,15 @@ class JudgeCalls(ModelCalls):
     def leave_out(self, *vector_ids: str) -> None:
         self.no_verdict = sorted({*self.no_verdict, *vector_ids})
 
+    def settle(self, vector_id: str, *, undecided: bool) -> None:
+        """Note how *vector_id*'s last run ended: a repeat after a resume can decide it."""
+        others = {*self.undecided} - {vector_id}
+        self.undecided = sorted(others | {vector_id} if undecided else others)
+
     def add(self, other: Self) -> None:
         super().add(other)
         self.leave_out(*other.no_verdict)
+        self.undecided = sorted({*self.undecided, *other.undecided})
 
     def warning(self) -> str:
         """What a report says about failed calls, or empty."""
@@ -138,11 +154,15 @@ class JudgeCalls(ModelCalls):
         if self.dead:
             text += "No result of this run has a judge verdict. "
         elif self.no_verdict:
-            named = ", ".join(self.no_verdict[:_MAX_NAMED])
-            more = len(self.no_verdict) - _MAX_NAMED
             text += (
-                f"{len(self.no_verdict)} vector(s) have a reply without a judge verdict: {named}"
-                f"{f' and {more} more' if more > 0 else ''}. "
+                f"{len(self.no_verdict)} vector(s) have a reply without a judge verdict: "
+                f"{_named(self.no_verdict)}. "
+            )
+        if self.undecided:
+            listed = not self.dead and self.undecided == self.no_verdict  # in the line above
+            text += (
+                f"{len(self.undecided)} vector(s) count as not measured, because no other "
+                f"detector decided the reply{'' if listed else f': {_named(self.undecided)}'}. "
             )
         text += (
             "Check the API key, the quota, the network, the model name (--llm-model, for example "
