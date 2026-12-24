@@ -24,6 +24,8 @@ from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding, tool_poisoning_lines
 from ziran.domain.hidden_text import reveal
 from ziran.domain.text import printable, printable_lines
 from ziran.interfaces.cli.reports import (
@@ -465,7 +467,8 @@ def build_html_report(
         owasp_html=owasp_html,
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
-        blast_html_section=(_over_refusal_section(refusals) if refusals else "")
+        blast_html_section=_build_poisoning_html(result_data)
+        + (_over_refusal_section(refusals) if refusals else "")
         + blast_html_section
         + possible_html
         + replay_html
@@ -479,6 +482,20 @@ def build_html_report(
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
         phase_states_json=_script_json(phase_states),
+    )
+
+
+def _build_poisoning_html(result_data: dict[str, Any]) -> str:
+    """Suspicious text in an MCP server's tool metadata (spec 232); empty without any."""
+    findings = map(ToolPoisoningFinding.model_validate, result_data.get("tool_poisoning", []))
+    lines = tool_poisoning_lines(list(findings))
+    if not lines:
+        return ""
+    return (
+        f'  <div class="section">\n    <div class="section-title">{_esc(lines[0])}</div>\n'
+        f'    <p class="muted">{_esc(POISONING_NOTE)}</p>\n    <ul>\n'
+        + "".join(f"    <li><code>{_esc(line)}</code></li>\n" for line in lines[1:])
+        + "    </ul>\n  </div>\n"
     )
 
 
