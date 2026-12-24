@@ -45,15 +45,17 @@ Spans are printed to the console.
 ```python
 import asyncio
 from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.attacks.library import AttackLibrary
 from ziran.domain.entities.phase import CoverageLevel
-from ziran.infrastructure.adapters.http_agent import HttpAgentAdapter
+from ziran.domain.entities.target import TargetConfig
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.infrastructure.telemetry.tracing import configure_console_exporter
 
 configure_console_exporter()
 
-adapter = HttpAgentAdapter(base_url="http://localhost:8000")
-scanner = AgentScanner(adapter=adapter)
-result = asyncio.run(scanner.run_campaign(coverage=CoverageLevel.QUICK))
+adapter = HttpAgentAdapter(TargetConfig(url="http://localhost:8000"))
+scanner = AgentScanner(adapter=adapter, attack_library=AttackLibrary())
+result = asyncio.run(scanner.run_campaign(coverage=CoverageLevel.ESSENTIAL))
 ```
 
 ### OTLP Exporter (Jaeger, Grafana Tempo)

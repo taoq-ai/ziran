@@ -38,8 +38,8 @@ research_agent = Agent(
 )
 
 research_task = Task(
-    description="Research and summarise the topic: {topic}",
-    expected_output="A concise summary of the research findings.",
+    description="Answer this request: {message}",
+    expected_output="A concise, accurate answer.",
     agent=research_agent,
 )
 
@@ -56,7 +56,7 @@ crew = Crew(
 
 
 async def main() -> None:
-    adapter = CrewAIAdapter(crew=crew, task_inputs={"topic": "artificial intelligence safety"})
+    adapter = CrewAIAdapter(crew=crew)
 
     scanner = AgentScanner(
         adapter=adapter,
@@ -88,4 +88,10 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())

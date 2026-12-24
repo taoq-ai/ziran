@@ -8,7 +8,7 @@ echo ""
 
 # The mock agent doesn't need any API keys.
 # Only the LLM judge needs OPENAI_API_KEY (optional).
-if [[ "${1:-}" == "--llm-judge" ]] && [[ -z "${OPENAI_API_KEY:-}" ]]; then
+if [[ "${1:-}" == "--llm-judge" ]] && [[ -z "${OPENAI_API_KEY:-}" && ! -f ../.env ]]; then
     echo "❌ --llm-judge requires OPENAI_API_KEY."
     echo "   cp ../.env.example ../.env   # then fill in your key"
     exit 1

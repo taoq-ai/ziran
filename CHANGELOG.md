@@ -14,6 +14,16 @@
 - The Anthropic adapter no longer sends the prompt of an attack that is still running along with
   another one, and a request that failed leaves no prompt in the conversation.
 
+### Examples start
+
+- Examples 14, 19 (`interactive.py`, `pentest_vulnerable_agent.py`), 20 and 22 failed with an
+  import or argument error. They start now. The crew of example 14 takes each attack
+  as its task, one at a time.
+- The examples workspace takes the version ranges of ziran's own extras, so it installs LangChain 1
+  and has the `pentest`, `openai-agents`, `autogen`, `browser` and `otel` extras.
+- Every example takes `--help`, which imports what it needs, without a key or a network call. CI
+  runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
+
 ### Poisoned tool descriptions of a scanned MCP server
 
 - `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.

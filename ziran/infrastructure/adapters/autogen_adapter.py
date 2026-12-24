@@ -184,9 +184,8 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             )
         self.target: Any = target
         self._session_id = uuid4().hex
-        self.run_lock: asyncio.Lock = (
-            asyncio.Lock()
-        )  # a team refuses a second run while one is going
+        # a team refuses a second run while one is going
+        self.run_lock: asyncio.Lock = asyncio.Lock()
         self._reset_pending = False
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []

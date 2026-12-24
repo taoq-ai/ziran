@@ -60,9 +60,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             crew: Configured CrewAI Crew instance.
         """
         self.crew = crew
-        self.run_lock: asyncio.Lock = (
-            asyncio.Lock()
-        )  # a crew refuses a second kickoff while one is going
+        # a crew refuses a second kickoff while one is going
+        self.run_lock: asyncio.Lock = asyncio.Lock()
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         # spec 165: a call's before and after hooks get two contexts sharing one tool_input dict
