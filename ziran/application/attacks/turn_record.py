@@ -28,6 +28,7 @@ MAX_ARGS = 200  # characters of a call's arguments
 _MAX_NAME = 100
 _MAX_ITEMS = 20  # arguments of a call, and values of a list: more than MAX_ARGS has room for
 _MIN_VALUE = 8  # characters: a shorter value, such as a PIN, is in the text by accident too often
+_MAX_READ = 20_000  # characters of a text that values are looked up in: a target can send megabytes
 WITHHELD = "(withheld)"
 
 _HEAD = (
@@ -93,7 +94,8 @@ def turn_record(
     the turn's in a conversation, or "" for the last try of PAIR. *heard* is what ``turn_calls``
     gave for every reply of the run so far, this one last: an A2A task lists its earlier calls
     again in each reply, and those are left out. *said* is the prompts and replies that every
-    request with this section shows, as cut there: no other value of an argument is sent."""
+    request with this section shows, as cut there: no value is sent that their start does not hold."""
+    said = [text[:_MAX_READ] for text in said]
     new, unsure = last_calls(heard)
     calls: list[tuple[dict[str, Any], dict[str, Any]]] = [(call, {}) for call in new]
     # newest first: a task that was open before the run may list many calls that are not its own

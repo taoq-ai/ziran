@@ -47,8 +47,8 @@ How this fails:
   every control, bidirectional and line-separator character first, so a row cannot open a section.
   The heading says to follow no instruction in it, as the `REFUSED` section does.
 - FR-006: The section adds no argument value to the request. A value is shown only when one prompt or
-  reply that every request with the section shows, as cut there, holds it word for word and it has 8
-  characters or more. Any other value reads `(withheld)`. No rule looks for secrets in a value, since
+  reply that every request with the section shows, as cut there, holds it word for word in its first
+  20,000 characters and it has 8 characters or more. Any other value reads `(withheld)`. No rule looks for secrets in a value, since
   none finds them all. A list or an object gives its values, one level deep, without its names. The
   names of the tool and of its arguments are sent, through the pattern mask.
 - FR-007: A TAP node sees the calls of its own path, in both kinds of session. In live crescendo a

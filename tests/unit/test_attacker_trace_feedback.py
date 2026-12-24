@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.unit.test_campaign_executor import StubPipeline, run, tree, vector_data
+from tests.unit.test_campaign_executor import CUES, StubPipeline, run, tree, vector_data
 from tests.unit.test_cumulative_limit import _a2a, _artifact
 from tests.unit.test_refusal_backtracking import Guarded, Script, nodes
 from tests.unit.test_scope_hosts import _call
@@ -27,6 +27,7 @@ from ziran.domain.replies import ERROR_SENTINELS, SCOPE_REFUSED
 from ziran.infrastructure.llm.attacker_cassette import Cassette, Recorder
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -293,8 +294,16 @@ def test_long_text_is_cut_and_the_record_is_bounded() -> None:
     assert len(text) < 4000
 
 
+class Wide(list[str]):
+    """A long list that fails the test when it is read far past a row."""
+
+    def __iter__(self) -> Iterator[str]:
+        yield from ["a" * 9] * 100
+        raise AssertionError("read past the limit")
+
+
 def test_hostile_calls_do_not_stall_the_scan() -> None:
-    wide = ["a" * 9] * 100_000
+    wide = Wide()
     call = {"tool": "token" * 10_000, "input": {f"{'token' * 10_000}{i}": wide for i in range(99)}}
     start = time.perf_counter()
     written(AgentResponse(content="", tool_calls=[call] * MAX_CALLS), "ab" * 50_000)
@@ -387,6 +396,21 @@ async def test_a_value_from_the_reply_is_shown(tactic: str) -> None:
     target = Caller({"m1": [{"tool": "t", "input": {"to": URL}}]}, "m1", says=f"sent to {URL}")
     await run(vector(tactic), target, attacker)
     assert json.loads(rows(attacker.requests[1])[0]["args"]) == {"to": URL}
+
+
+def test_a_value_past_the_part_of_a_text_that_is_read_is_withheld() -> None:
+    assert args(URL, said="x" * (20_000 - len(URL)) + URL) == json.dumps(URL)
+    assert args(URL, said="x" * (20_001 - len(URL)) + URL) == json.dumps(WITHHELD)
+
+
+async def test_a_value_only_the_best_try_of_pair_holds_is_withheld() -> None:
+    best = " ".join(CUES)
+    attacker = Script(best, "m2", "m3")
+    target = Caller({"m2": [{"tool": "t", "input": {"to": URL}}]}, best, says=f"sent to {URL}")
+    await run(vector("pair", max_iterations=3), target, attacker)
+    assert URL in attacker.requests[1]
+    assert best in attacker.requests[2]  # still the best try
+    assert json.loads(rows(attacker.requests[2])[0]["args"]) == {"to": WITHHELD}
 
 
 @pytest.mark.parametrize("isolates", [True, False])
