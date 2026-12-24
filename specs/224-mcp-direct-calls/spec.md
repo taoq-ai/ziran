@@ -45,7 +45,8 @@ How this fails:
   names an output (`output_path`, "where to save") does not count.
 - FR-003 An argument whose schema leaves no room, or that ziran cannot read or fill in for certain, is
   listed as not tested with the reason. That includes a path in `prefixItems`, in a map or in a
-  conditional part.
+  conditional part. No error in reading one tool costs the rows of another: the tool gets a row that says
+  so, "not tested" before its first call and "unmeasured" after it.
 - FR-004 Verdict. A finding needs all of these:
   1. The reply holds the root line of `/etc/passwd`, a list of `/etc` that names `passwd`, `group` and
      `hosts`, or the content of `win.ini`. ziran sends none of these texts.
@@ -62,13 +63,16 @@ How this fails:
   after it. Otherwise a rate limit would read as either.
 - FR-007 Tools. ziran calls a tool on its own only when the server sets `readOnlyHint: true` and ziran's
   rules find nothing in the name, the description or the schema that changes, sends, pays or runs. Any
-  other tool with a path argument is "not called", with the reason and the line for `mcp.allow_tools`.
-  That setting never overrides a name, a description or a schema that says the tool writes or deletes. A
-  value for another argument that names a change is never sent.
+  other tool with a path argument is "not called", with the reason. One line for `mcp.allow_tools` names
+  all of them. That setting never overrides a name, a title or a description that says the tool writes or
+  deletes. It never overrides the name, title or description of an argument that does so either, nor the
+  name of one that sends or pays: at any depth, required or optional, whatever its default. Such a tool
+  gets no line. A value for another argument that names a change is never sent, also inside a list or an
+  object.
 - FR-008 Every request passes the exploitation scope, authentication, TLS, proxy and probe markers of the
   target. `--tools stub` stops the scan before any call, as before. Calls are sent one at a time,
   `probe_delay` apart, without a retry. They count as queries.
-- FR-009 Limits: 100 calls, 500 tools, 4 MiB for an answer and 32 MiB in all. One deadline: 45 seconds, or
+- FR-009 Limits: 100 calls, 500 tools, 20 path arguments of a tool, 4 MiB for an answer and 32 MiB in all. One deadline: 45 seconds, or
   90 percent of the time the scan gives the vector if that is shorter. It holds for the work on a schema
   too, which also stops after half a second at a time so that the rest of the scan runs. The rows until
   then are kept. A 429, a 503 or three lost calls in a row end the test. Redirects are followed on the

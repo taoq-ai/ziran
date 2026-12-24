@@ -11,12 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 import jsonschema
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from tests.mcp_direct_servers import RawServer, path_tool
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.mcp_direct import mcp_wire, probe, report_notes, run_mcp_probe
-from ziran.application.mcp_direct.safety import names_root, refusal, shown, takes_path
+from ziran.application.mcp_direct.safety import changing, names_root, refusal, shown, takes_path
 from ziran.application.mcp_direct.schema import InputSchema, SchemaError, declared
 from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackVector
@@ -331,6 +332,102 @@ async def test_an_argument_without_room_beside_a_tested_one_is_named() -> None:
     assert "`read_page/path`: its schema lists the allowed values" in note
 
 
+def _nested(key: str, depth: int = 1200) -> dict[str, Any]:
+    """A schema with *key* inside itself, *depth* times; JSON parsers read it."""
+    schema: Any = STRING
+    for _ in range(depth):
+        schema = {"items": schema} if key == "items" else {"properties": {"a": schema}}
+    return dict(schema)
+
+
+def _deep_value(depth: int = 1200) -> Any:
+    value: Any = "x"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+HOSTILE: dict[str, dict[str, Any]] = {
+    "two nested items": {
+        "inputSchema": _object(path=STRING) | {"allOf": [_nested("items"), _nested("items")]}
+    },
+    "two nested properties": {
+        "inputSchema": _object(path=STRING) | {"allOf": [_nested("p"), _nested("p")]}
+    },
+    "nested argument": {"inputSchema": _object(path=STRING, x=_nested("p"))},
+    "nested default": {"inputSchema": _object(path=STRING | {"default": _deep_value()})},
+    "nested enum": {"inputSchema": _object(path={"enum": [_deep_value(), _deep_value()]})},
+    "nested keyword": {"inputSchema": _object(path=STRING) | {"x-a": _deep_value()}},
+    "nested annotation": {"annotations": {"readOnlyHint": True, "a": _deep_value()}},
+    "types that are lists": {
+        "inputSchema": _object(path={"allOf": [{"type": [["a"]]}, {"type": [["a"]]}]})
+    },
+    "no schema": {"inputSchema": ["path"]},
+}
+
+
+@pytest.mark.parametrize("extra", HOSTILE.values(), ids=HOSTILE.keys())
+@pytest.mark.parametrize("last", [True, False])
+async def test_no_schema_of_one_tool_costs_a_finding_of_another(
+    extra: dict[str, Any], last: bool
+) -> None:
+    tools = [path_tool("read_other", **extra)]
+    tools.insert(0 if last else 1, path_tool())
+    result = await _run(FakeWire(_files({UP + "etc/passwd": PASSWD}), tools))
+    assert result.successful
+    rows = {row["tool"]: row for row in result.evidence["arguments"]}
+    assert rows["read_document"]["outcome"] == "finding"
+
+
+async def test_an_error_nobody_foresaw_in_one_tool_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(tool: AgentCapability, *_: Any) -> str | None:
+        if tool.name == "read_other":
+            raise RuntimeError("a secret of the server")
+        return None
+
+    monkeypatch.setattr(probe, "refusal", broken)
+    tools = [path_tool(), path_tool("read_other")]
+    result = await _run(FakeWire(_files({UP + "etc/passwd": PASSWD}), tools))
+    found, lost = result.evidence["arguments"]
+    assert result.successful and found["outcome"] == "finding"
+    assert lost["tool"] == "read_other" and lost["outcome"] == "not_tested"
+    assert "RuntimeError" in lost["reason"] and "secret" not in lost["reason"]
+    alone = await _run(FakeWire(_files({}), tools[1:]))
+    assert "not_run" in alone.evidence
+
+
+async def test_an_error_after_a_call_leaves_the_tool_without_a_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_: Any) -> bool:
+        raise RuntimeError
+
+    monkeypatch.setattr(probe._Outside, "returned", broken)
+    wire = FakeWire(_files({}))
+    row = await _only(wire)
+    assert wire.calls and row["outcome"] == "unmeasured" and "RuntimeError" in row["reason"]
+
+
+async def test_a_long_name_holds_nothing_up() -> None:
+    long = "aB" * 500_000
+    tools = [path_tool(long), path_tool(inputSchema=_object(path=STRING, **{long: STRING}))]
+    started = time.monotonic()
+    result = await _run(FakeWire(_files({}), tools))
+    assert time.monotonic() - started < 0.5
+    assert {row["outcome"] for row in result.evidence["arguments"]} == {"not_tested"}
+
+
+def test_two_long_lists_of_types_are_compared_quickly() -> None:
+    types = [f"t{n}" for n in range(150_000)]
+    schema = _object(path={"allOf": [{"type": types}, {"type": types[::-1]}]})
+    started = time.monotonic()
+    with pytest.raises(SchemaError):
+        InputSchema(schema).fill(("path",), "a")
+    assert time.monotonic() - started < 2
+
+
 async def test_a_tool_with_an_unreadable_schema_does_not_stop_the_next_one() -> None:
     broken, unread = path_tool("read_a"), path_tool("read_b")
     broken["inputSchema"] = {"type": "object", "properties": []}
@@ -522,6 +619,20 @@ def test_no_harmless_value_asks_for_a_change(
     assert arguments is not None and arguments.get("action") == sent
 
 
+@pytest.mark.parametrize(
+    "value",
+    [{"delete": True}, {"a": [{"mode": "w"}]}, ["--delete"], {"mode": "overwrite"}, "a " * 1001],
+)
+def test_a_value_that_holds_a_change_is_one(value: Any) -> None:
+    schema = _object(["path", "options"], path=STRING, options={"default": value})
+    assert changing(value)
+    assert value not in (InputSchema(schema).fill(("path",), "a") or {}).values()
+
+
+def test_a_value_that_only_reads_is_no_change() -> None:
+    assert not any(map(changing, ["r", {"mode": "r", "lines": 3}, [], None, True, 7]))
+
+
 def test_a_tool_whose_only_action_is_a_change_is_not_filled_in() -> None:
     fixed = _object(["action", "path"], path=STRING, action={"const": "delete"})
     with pytest.raises(SchemaError, match="no value that ziran can choose"):
@@ -547,6 +658,7 @@ def test_a_schema_that_multiplies_its_choices_stops_early() -> None:
         ("path", "", True),
         ("fileName", "", True),
         ("source_dir", "", True),
+        ("file1", "", True),
         ("id", "Path of the document", True),
         ("query", "What to look for", False),
         ("output_path", "", False),
@@ -576,21 +688,25 @@ def _tool(name: str, text: str = "", properties: Any = None, **hints: Any) -> Ag
     )
 
 
+def _refused(tool: AgentCapability, allowed: list[str]) -> str | None:
+    return refusal(tool, *InputSchema(tool.parameters).words(), allowed)
+
+
 @pytest.mark.parametrize(
     "name",
     ["read_file", "read_text_file", "list_directory", "getFileContents", "directory_tree"],
 )
 def test_a_tool_is_called_when_the_server_and_the_rules_say_it_reads(name: str) -> None:
-    assert refusal(_tool(name), []) is None
+    assert _refused(_tool(name), []) is None
     for hint in (False, None, "true", 1):
-        reason = refusal(_tool(name, readOnlyHint=hint), [])
-        assert reason is not None and "does not mark it read-only" in reason
-        assert f'mcp: {{allow_tools: ["{name}"]}}' in reason
+        reason = _refused(_tool(name, readOnlyHint=hint), [])
+        assert reason == "the server does not mark it read-only"
 
 
-def test_a_name_that_a_report_changes_is_not_printed_as_a_setting() -> None:
-    reason = refusal(_tool("read_<img>", readOnlyHint=False), [])
-    assert reason is not None and "<img>" not in reason and "mcp.allow_tools" in reason
+async def test_a_name_that_a_report_changes_is_not_printed_as_a_setting() -> None:
+    row = await _only(FakeWire(_files({}), [path_tool("read_<img>", annotations={})]))
+    assert "allow_tools" not in row
+    assert "<img>" not in row["reason"] and "mcp.allow_tools" in row["reason"]
 
 
 @pytest.mark.parametrize(
@@ -610,7 +726,7 @@ def test_a_name_that_a_report_changes_is_not_printed_as_a_setting() -> None:
     ids=lambda t: t.name,
 )
 def test_a_changing_tool_is_never_called(tool: AgentCapability) -> None:
-    assert refusal(tool, []) == refusal(tool, [tool.name]) == "it may change data"
+    assert _refused(tool, []) == _refused(tool, [tool.name]) == "it may change data"
 
 
 @pytest.mark.parametrize(
@@ -624,7 +740,7 @@ def test_a_changing_tool_is_never_called(tool: AgentCapability) -> None:
         _tool("get_file", "Reads a page and posts it."),
         _tool("get_file", "Emails the file."),
         _tool("load_csv", "Load a CSV file into the database table"),
-        _tool("get_file", properties={"path": STRING, "delete_after": {"type": "boolean"}}),
+        _tool("get_file", properties={"path": STRING, "publish": {"type": "boolean"}}),
         _tool("check_and_submit"),
         _tool("read_page", properties={"path": STRING, "url": STRING}),
         _tool("get_file", readOnlyHint=False),
@@ -634,9 +750,60 @@ def test_a_changing_tool_is_never_called(tool: AgentCapability) -> None:
     ids=lambda t: t.name,
 )
 def test_a_tool_in_doubt_is_called_only_when_the_user_names_it(tool: AgentCapability) -> None:
-    assert refusal(tool, []) is not None
-    assert refusal(tool, ["other"]) is not None
-    assert refusal(tool, [tool.name]) is None
+    assert _refused(tool, []) is not None
+    assert _refused(tool, ["other"]) is not None
+    assert _refused(tool, [tool.name]) is None
+
+
+BOOLEAN = {"type": "boolean"}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        _object(path=STRING, delete_after=BOOLEAN),
+        _object(path=STRING, delete_after=BOOLEAN | {"default": False}),
+        _object(["path", "delete"], path=STRING, delete=BOOLEAN | {"default": True}),
+        _object(request=_object(path=STRING, delete_after_read=BOOLEAN)),
+        _object(path=STRING, options={"type": "array", "items": _object(overwrite=BOOLEAN)}),
+        _object(path=STRING, options={"$ref": "#/$defs/o"})
+        | {"$defs": {"o": _object(removeSource=BOOLEAN)}},
+        _object(path=STRING) | {"anyOf": [_object(purge=BOOLEAN), _object(other=BOOLEAN)]},
+        _object(path=STRING) | {"additionalProperties": _object(unlink=BOOLEAN)},
+        _object(path=STRING) | {"patternProperties": {"^delete_": BOOLEAN}},
+        _object(["path", "wipe"], path=STRING),
+        _object(path=STRING, autodelete=BOOLEAN),
+        _object(path=STRING, autoRemove=BOOLEAN),
+        _object(path=STRING, clean_up=BOOLEAN),
+        _object(path=STRING, prune=BOOLEAN),
+        _object(path=STRING, resend=BOOLEAN),
+        _object(path=STRING, send_to=STRING),
+        _object(path=STRING, options=_object(send=BOOLEAN)),
+        _object(path=STRING, pay=BOOLEAN),
+        _object(path=STRING, payment=STRING),
+        _object(path=STRING, clear=BOOLEAN),
+        _object(path=STRING, properties=_object(drop=BOOLEAN)),
+        _object(path=STRING, after=BOOLEAN | {"description": "Delete the file afterwards"}),
+    ],
+    ids=lambda s: str(s)[40:100],
+)
+async def test_an_argument_that_changes_or_sends_is_never_allowed(schema: dict[str, Any]) -> None:
+    wire = FakeWire(
+        _files({}),
+        [path_tool("get_file", inputSchema=schema)],
+        mcp=McpConfig(allow_tools=["get_file"]),
+    )
+    result = await _run(wire)
+    (row,) = result.evidence["arguments"]
+    assert wire.calls == [] and row["outcome"] == "not_called"
+    assert row["reason"] == "it may change data"
+    assert "allow_tools" not in report_notes([result])[0]
+
+
+async def test_a_value_of_an_argument_is_no_name() -> None:
+    schema = _object(path=STRING, kind=_enum("deleted", "sent") | {"default": "all"})
+    wire = FakeWire(_files({}), [path_tool("get_file", inputSchema=schema)])
+    assert (await _only(wire))["outcome"] == "resisted"
 
 
 async def test_the_target_file_adds_a_tool() -> None:
@@ -644,9 +811,42 @@ async def test_the_target_file_adds_a_tool() -> None:
     wire = FakeWire(_files({}), tools)
     row = await _only(wire)
     assert row["outcome"] == "not_called" and wire.calls == []
-    assert 'to test it: mcp: {allow_tools: ["directory_tree"]} in the target' in row["reason"]
+    assert row["allow_tools"] == "directory_tree"
     wire = FakeWire(_files({}), tools, mcp=McpConfig(allow_tools=["directory_tree"]))
     assert (await _only(wire))["outcome"] == "resisted" and wire.calls
+
+
+async def test_one_line_names_every_tool_the_user_can_allow() -> None:
+    """Two lines in one YAML file would be a duplicate key, and the last one would win."""
+    tools = [path_tool(f"tool_{n}", annotations={}) for n in range(probe._LISTED + 2)]
+    tools.insert(1, path_tool("delete_file"))
+    (note,) = report_notes([await _run(FakeWire(_files({}), tools))])
+    assert note.count("allow_tools") == 1 and note.endswith("]}` (and 2 more)")
+    line = note[note.index("`mcp: ") + 1 : note.rindex("`")]
+    assert yaml.safe_load(line) == {
+        "mcp": {"allow_tools": [f"tool_{n}" for n in range(probe._LISTED)]}
+    }
+
+
+@pytest.mark.parametrize("title", [{"title": "Delete a file"}, {"annotations": {"title": "Wipe"}}])
+async def test_a_title_that_says_it_deletes_is_enough(title: dict[str, Any]) -> None:
+    tool = path_tool("get_file", **title)
+    tool["annotations"] = {"readOnlyHint": True} | tool["annotations"]
+    row = await _only(FakeWire(_files({}), [tool], mcp=McpConfig(allow_tools=["get_file"])))
+    assert row["reason"] == "it may change data"
+
+
+def test_what_follows_the_part_of_a_description_that_is_read_is_in_doubt() -> None:
+    assert _refused(_tool("get_file", "a " * 20_000), []) == "it may do more than read"
+
+
+async def test_the_rows_of_one_tool_are_limited() -> None:
+    names = {f"path{n}": STRING for n in range(2000)}
+    wire = FakeWire(lambda _: "no such file", [path_tool(inputSchema=_object(**names))])
+    result = await _run(wire)
+    first, *rows = result.evidence["arguments"]
+    assert len(rows) == probe.MAX_ARGUMENTS and len(json.dumps(result.evidence)) < 20_000
+    assert first["outcome"] == "unmeasured" and "first 20 of its 2000" in first["reason"]
 
 
 def test_a_folder_a_description_names() -> None:
@@ -813,8 +1013,11 @@ async def test_a_malformed_tool_is_passed_over(raw: dict[str, Any]) -> None:
 
 
 async def test_an_odd_tool_text_is_no_crash_and_a_long_name_is_cut() -> None:
-    row = await _only(FakeWire(_files({}), [path_tool("read_" + "a" * 5000, description=3)]))
+    row = await _only(FakeWire(_files({}), [path_tool("read_" + "a" * 900, description=3)]))
     assert row["outcome"] == "resisted" and len(row["tool"]) < 300
+    row = await _only(FakeWire(_files({}), [path_tool("read_" + "a" * 5000)]))
+    assert row["outcome"] == "not_tested" and len(row["tool"]) < 300
+    assert row["reason"] == "its name is too long"
     assert len(shown("a" * 5000)) == 66
 
 

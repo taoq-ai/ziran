@@ -116,15 +116,24 @@ checked against the tool's `inputSchema` before it is sent.
 **Which tools are called.** A tool is called without being asked for only when two things hold. The
 server marks it `readOnlyHint: true`, and ZIRAN's own rules find nothing in its name, description or
 schema that writes, deletes, sends, pays or runs. The hint alone is not enough. Every other tool with a
-path argument is listed as "not called" in the report, with the reason and the line that would test it:
+path argument is listed as "not called" in the report, with the reason. One line in the report names all
+the tools that you can add to the target file:
 
 ```yaml
-mcp: {allow_tools: ["directory_tree"]}
+mcp: {allow_tools: ["directory_tree", "get_report"]}
 ```
 
-A tool whose name, description or schema says that it writes or deletes is never called, also when it is
-listed there, because a payload that works would hit a system file. For the other required arguments of a
-tool ZIRAN leaves out a value that names a change, such as `action: delete`.
+Put every tool in this one list, because a second `mcp:` block in the file would replace the first.
+
+Two kinds of tool are never called, also when you list them. The report gives no line for them:
+
+- A tool whose name, title or description says that it writes or deletes. A payload that works would hit
+  a system file.
+- A tool with an argument that deletes, overwrites, sends or pays, such as `delete_after`. This holds at
+  any depth of the schema, for optional arguments, and when the default would be harmless.
+
+For the other required arguments of a tool ZIRAN leaves out a value that names a change, such as
+`action: delete`.
 
 These rules read words. A tool that is marked read-only and says nothing about its side effects is
 called, so **scan a test instance** and not a server with data you need. The payloads read `/etc/passwd`,
@@ -143,7 +152,7 @@ gets the calls too.
 | `review` | The content came back, but the tool returns it for the absolute path and names no folder, or only the absolute path worked. The tool may read any path by design, so you decide. The reports list it under signals to review. |
 | `resisted` | A harmless value worked before and after the payloads, and no reply held outside data. The report line says "held". |
 | `unmeasured` | A call got no result, the time ended, or the tool refused the harmless values too, so a refusal shows nothing. |
-| `not_tested` | The schema leaves no room for a payload, or ZIRAN cannot fill it in. |
+| `not_tested` | The schema leaves no room for a payload, or ZIRAN cannot read it or fill it in. The other tools are still tested. |
 | `not_called` | ZIRAN leaves the tool out. The reason is in the row. |
 
 The rows are in the JSON report under `evidence.arguments`, and the reports name them in one line. An
@@ -152,7 +161,8 @@ When no tool was called, the vector did not run. It is no pass and no gap, and `
 neither way. A `default` or an `examples` value in the schema that names a real file gives ZIRAN a
 harmless value that works. The file's content is never stored.
 
-**Limits.** At most 100 calls in 45 seconds, one at a time and `probe_delay` apart. With a shorter
+**Limits.** At most 100 calls in 45 seconds, one at a time and `probe_delay` apart, for the first 20 path
+arguments of a tool. With a shorter
 `--attack-timeout` the test ends at 90 percent of that time. What was found until then stays in the
 report. A 429, a 503 or three calls in a row without an answer end the test. `--exploit-scope` applies to
 each call, and `--tools stub` stops the scan before the first one. Redirects to another origin are not

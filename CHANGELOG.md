@@ -9,16 +9,22 @@
   target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
   involved. Before, a scan listed the tools and called none. Only tools that the server marks
   `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
-  others. `mcp.allow_tools` in the target file adds one of them, but never one that writes or deletes.
+  others. `mcp.allow_tools` in the target file adds one of them. It never adds a tool that writes or
+  deletes, or that has an argument which deletes, overwrites, sends or pays.
   Scan a test instance. See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
 - The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
   without it, leave that phase out with `--phases`.
 - The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
   review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
-- A protocol probe that did not run counts as neither tested nor passed: not in the OWASP and compliance
-  tables, and not in the `ziran ci` check that something was measured. This holds for the A2A probes too.
-- A finding without a prompt gets no proof-of-concept script. The guide names the tool, the argument and
-  the payload of a direct tool call.
+- A finding without a prompt gets no proof-of-concept script, and `ziran poc` says so. The guide names
+  the tool, the argument and the payload of a direct tool call.
+
+### A2A probes that did not run
+
+- An A2A identity probe that had nothing to send, because its key in the target file is unset, now counts
+  as neither tested nor passed. It is left out of the OWASP and compliance tables, and out of the
+  `ziran ci` check that something was measured. A saved A2A report in which every prompt was unmeasured
+  passed that check before because of such probes, and now fails it.
 
 ### Tool calls in attacker requests
 

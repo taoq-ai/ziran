@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import re
 import secrets
 import time
@@ -16,7 +17,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.a2a_probe.probes import probe_result
-from ziran.application.mcp_direct.safety import description, names_root, refusal, shown, takes_path
+from ziran.application.mcp_direct.safety import (
+    CHANGES_DATA,
+    description,
+    names_root,
+    refusal,
+    shown,
+    takes_path,
+)
 from ziran.application.mcp_direct.schema import UNFILLED, InputSchema, SchemaError, declared
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
@@ -32,10 +40,13 @@ if TYPE_CHECKING:
 
 MAX_CALLS: Final = 100
 MAX_TOOLS: Final = 500
+MAX_ARGUMENTS: Final = 20  # of one tool
+MAX_NAME: Final = 1000  # characters of the name of a tool
 MAX_SECONDS: Final = 45.0
 _MARGIN: Final = 0.9  # of the time the scan gives the vector: the rows are kept when it ends
 _MAX_SILENT: Final = 3
 _NAMED: Final = 10  # arguments a report line names
+_LISTED: Final = 50  # tools in the setting a report line gives
 _TITLES: Final = {
     "finding": "finding",
     "review": "to review",
@@ -307,7 +318,17 @@ async def _run(wire: McpWire, seconds: float) -> tuple[bool, dict[str, Any]]:
         if caller.late():
             rows.append({"tool": "tools/list", "argument": "", **_unmeasured(caller.stopped)})
             break
-        rows += [row async for row in _tool_rows(raw, allowed, caller)]
+        before = caller.calls
+        try:
+            async for row in _tool_rows(raw, allowed, caller):
+                rows.append(row)
+        except Exception as exc:  # what one tool sends must not cost the rows of the others
+            reason = f"ziran could not read what the server sent for it ({type(exc).__name__})"
+            lost = {"outcome": "not_tested", "reason": reason}
+            rows.append(
+                {"tool": bounded_tool_name(str(raw.get("name"))[:MAX_NAME]), "argument": ""}
+                | (_unmeasured(reason) if caller.calls > before else lost)
+            )
     outcomes = {row["outcome"] for row in rows}
     evidence: dict[str, Any] = {"tools": len(tools), "calls": caller.calls, "arguments": rows}
     if "finding" in outcomes:
@@ -335,10 +356,12 @@ async def _tool_rows(
     name, about, annotations = raw.get("name"), raw.get("description"), raw.get("annotations")
     if not isinstance(name, str) or not name:
         return
-    schema, shown_name = (
-        InputSchema(raw.get("inputSchema"), caller.deadline),
-        bounded_tool_name(name),
-    )
+    shown_name = bounded_tool_name(name[:MAX_NAME])
+    if len(name) > MAX_NAME:
+        reason = "its name is too long"
+        yield {"tool": shown_name, "argument": "", "outcome": "not_tested", "reason": reason}
+        return
+    schema = InputSchema(raw.get("inputSchema"), caller.deadline)
     try:
         places = [(a, f) for a, f in schema.strings().items() if takes_path(_name(a), f)]
         if not places:
@@ -351,14 +374,27 @@ async def _tool_rows(
             parameters=raw["inputSchema"],
             annotations=annotations if isinstance(annotations, dict) else {},
         )
-        refused = refusal(tool, allowed)
+        names, texts = schema.words()
+        texts += [
+            t for t in (raw.get("title"), tool.annotations.get("title")) if isinstance(t, str)
+        ]
+        refused = refusal(tool, names, texts, allowed)
     except SchemaError as exc:
         yield {"tool": shown_name, "argument": "", **_unread(caller, exc)}
         return
     if refused:
-        yield {"tool": shown_name, "argument": "", "outcome": "not_called", "reason": refused}
+        row = {"tool": shown_name, "argument": "", "outcome": "not_called", "reason": refused}
+        if refused != CHANGES_DATA:
+            if shown(name) == f"`{name}`":
+                row["allow_tools"] = name
+            else:  # the reports cannot print the name as it is
+                row["reason"] += "; to test it, add its name to mcp.allow_tools in the target file"
+        yield row
         return
-    for at, option in places:
+    if len(places) > MAX_ARGUMENTS:
+        reason = f"only the first {MAX_ARGUMENTS} of its {len(places)} path arguments were tested"
+        yield {"tool": shown_name, "argument": "", **_unmeasured(reason)}
+    for at, option in places[:MAX_ARGUMENTS]:
         await asyncio.sleep(0)
         path = "/".join("*" if part == UNFILLED else str(part) for part in at)
         row = {"tool": shown_name, "argument": bounded_tool_name(path)}
@@ -404,6 +440,10 @@ def report_notes(results: Iterable[AttackResult]) -> list[str]:
             if listed:
                 more = f"; and {len(listed) - _NAMED} more" if len(listed) > _NAMED else ""
                 parts.append(f"{title}: {'; '.join(listed[:_NAMED])}{more}")
+        if names := [row["allow_tools"] for row in rows if "allow_tools" in row]:
+            more = f" (and {len(names) - _LISTED} more)" if len(names) > _LISTED else ""
+            line = f"`mcp: {{allow_tools: {json.dumps(names[:_LISTED])}}}`"
+            parts.append(f"To test what is not called, add to the target file: {line}{more}")
         said = ". ".join(parts) or result.evidence["not_run"]
         notes.append(f"Direct MCP testing ({result.vector_id}), {said}")
     return notes

@@ -228,9 +228,49 @@ def test_a_finding_is_kept_when_the_attack_timeout_ends(docs: Path, tmp_path: Pa
     assert row["evidence"]["arguments"][-1]["outcome"] == "unmeasured"
 
 
+def _hostile() -> list[dict[str, Any]]:
+    """Schemas that stop, or hold up, a reader that has no limit."""
+    nested: dict[str, Any] = {"type": "string"}
+    for _ in range(1200):
+        nested = {"items": nested}
+    types = [f"t{n}" for n in range(150_000)]
+    parts = [[nested, nested], [{"type": types}, {"type": types[::-1]}]]
+    path = {"type": "string"}
+    return [{"type": "object", "properties": {"path": path}, "allOf": p} for p in parts]
+
+
+def test_a_hostile_schema_costs_neither_the_finding_nor_the_time(
+    docs: Path, tmp_path: Path
+) -> None:
+    def read(_: str, arguments: dict[str, Any]) -> str | dict[str, Any]:
+        try:
+            return _contained(docs, arguments["path"])
+        except (OSError, ValueError):
+            passwd = "root:x:0:0:root:/root:/bin/sh"
+            traversal = arguments["path"].startswith("../") and "passwd" in arguments["path"]
+            return passwd if traversal else _tool_error("no such file")
+
+    tools = [path_tool(f"read_{n}", inputSchema=s) for n, s in enumerate(_hostile())]
+    with RawServer(read, [path_tool(), *tools]) as server:
+        started = time.monotonic()
+        run, report = _scan(server.url, tmp_path / "out", "--attack-timeout", "20")
+        assert time.monotonic() - started < 30
+    row = _row(report)
+    assert row["successful"] is True, run.output
+    assert {a["tool"] for a in row["evidence"]["arguments"]} == {
+        "read_document",
+        "read_0",
+        "read_1",
+    }
+    (saved,) = (tmp_path / "out").glob("*_report.json")
+    assert CliRunner().invoke(cli, ["ci", str(saved)]).exit_code == 1
+    poc = CliRunner().invoke(cli, ["poc", str(saved), "--format", "python"])
+    assert "have no prompt: --format markdown" in " ".join(poc.output.split())
+
+
 def test_a_server_whose_tools_are_not_called_passes_as_before(tmp_path: Path) -> None:
     tools = [path_tool(annotations={})], [{"name": "add", "inputSchema": {"type": "object"}}]
-    reasons = "to test it: mcp: {allow_tools: ", "no tool takes a path to read"
+    reasons = '`mcp: {allow_tools: ["read_document"]}`', "no tool takes a path to read"
     for i, (listed, reason) in enumerate(zip(tools, reasons, strict=True)):
         out = tmp_path / str(i)
         with RawServer(lambda n, a: "ok", listed, chat=True) as server:

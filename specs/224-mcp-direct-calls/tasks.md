@@ -10,3 +10,5 @@
 - [x] T008 Update the guide, the vector pages, the counts and the changelog.
 - [x] T009 Run the tests and the repository checks.
 - [x] T010 Answer the first review: the read-only hint, one deadline, paths in choices, signals to review.
+- [x] T011 Answer the second review: no schema costs a finding or holds up the scan, and no argument that
+  deletes, overwrites, sends or pays is lifted by `mcp.allow_tools`.

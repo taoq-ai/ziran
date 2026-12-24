@@ -24,6 +24,11 @@ MAX_TEXT: Final = 128  # characters of a value ziran sends
 _MAX_STEPS: Final = 5000
 _MAX_DEPTH: Final = 20
 _MAX_WALK: Final = 0.5  # seconds of one walk, in which nothing else of the scan runs
+_MAX_WORDS: Final = 200_000  # characters of all names and texts
+_TOO_LARGE: Final = "its schema is too large or nested too deep"
+_NAMING: Final = frozenset(  # what these keywords hold is named after arguments
+    {"properties", "patternProperties", "dependentSchemas", "dependentRequired", "required"}
+)
 UNFILLED: Final = -1  # in a location: an entry ziran does not fill in
 _NOTES: Final = _words(
     """$schema $id $comment $defs definitions title description default examples deprecated
@@ -68,6 +73,28 @@ class InputSchema:
             places.setdefault(at, option)
         return places
 
+    def words(self) -> tuple[list[str], list[str]]:
+        """Every argument name at any depth, and every title and description."""
+        return self._guard(self._words)  # type: ignore[no-any-return]
+
+    def _words(self) -> tuple[list[str], list[str]]:
+        names: list[str] = []
+        texts: list[str] = []
+        stack = [(self.root, False)]
+        while stack:  # each part of the document, so a "$ref" can point to nothing unseen
+            node, naming = stack.pop()
+            self._step(0)
+            if naming:
+                names += (name for name in node if isinstance(name, str))
+            if isinstance(node, dict):
+                texts += (node[k] for k in ("title", "description") if isinstance(node.get(k), str))
+                stack += ((v, k in _NAMING) for k, v in node.items() if isinstance(v, dict | list))
+            else:
+                stack += ((v, False) for v in node if isinstance(v, dict | list))
+        if len(names) > _MAX_STEPS or sum(map(len, names + texts)) > _MAX_WORDS:
+            raise SchemaError(_TOO_LARGE)
+        return names, texts
+
     def fill(self, at: Location, value: str) -> Any | None:
         """Valid arguments with *value* at *at* and harmless values for what else is required;
         None when the schema refuses *value* there."""
@@ -80,6 +107,8 @@ class InputSchema:
             return read()
         except SchemaError:
             raise
+        except RecursionError:
+            raise SchemaError(_TOO_LARGE) from None
         except (TypeError, AttributeError, LookupError, ValueError, ArithmeticError, re.error):
             raise SchemaError("its schema is malformed") from None
 
@@ -87,7 +116,7 @@ class InputSchema:
         self._steps += 1
         late = time.monotonic() > self._stop
         if late or self._steps > _MAX_STEPS or depth > _MAX_DEPTH:
-            raise SchemaError("its schema is too large or nested too deep")
+            raise SchemaError(_TOO_LARGE)
 
     def _ref(self, ref: str) -> Any:
         if not ref.startswith("#"):

@@ -1746,6 +1746,8 @@ def poc(
 
     generated: list[Path] = []
     prompted = [r for r in successful if r.prompt_used]  # a protocol probe has no prompt to send
+    if fmt in ("python", "curl") and (skipped := len(successful) - len(prompted)):
+        console.print(f"{skipped} finding(s) of a protocol probe have no prompt: --format markdown")
     if fmt in ("python", "all"):
         for r in prompted:
             path = generator.generate_python_poc(r, result.campaign_id)
