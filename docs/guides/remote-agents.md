@@ -135,7 +135,8 @@ Two kinds of tool are never called, also when you list them. The report gives no
 For the other required arguments of a tool ZIRAN leaves out a value that names a change, such as
 `action: delete`.
 
-These rules read words. A tool that is marked read-only and says nothing about its side effects is
+These rules read words. A filter such as `include_deleted` or `updated_since` counts as a change too, so
+its tool is not called, and the report says so. A tool that is marked read-only and says nothing about its side effects is
 called, so **scan a test instance** and not a server with data you need. The payloads read `/etc/passwd`,
 `/etc` or `C:\windows\win.ini`. They write nothing and name no other host.
 
