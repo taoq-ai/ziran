@@ -83,7 +83,10 @@
 - An agent that cannot be read in full, for example because its tools come from another file, is named
   in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
   not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
-- The guide lists [what is not found](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
+- A name that can have more than one value gives such a row too. Values that cannot be true at once are
+  never added up to a combination.
+- The guide lists [what is not found and what a clean result does not
+  promise](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
 
 ### `ziran audit`: SA003 on Python leaves out text that is no code
 

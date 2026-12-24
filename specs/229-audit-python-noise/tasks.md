@@ -26,6 +26,10 @@
 - [x] Reverse each guard once and see a test fail.
 - [x] Update the guide, the command reference and the changelog.
 - [x] Bound each name and text where it enters the reader, and name what a limit cut.
+- [x] Build the three rules of the spec, each in one place, and take the single checks out.
+- [x] Rewrite the shapes by machine, and test a long name in each place against a short one.
+- [x] List what stays silent by choice in the spec and in the guide.
+- [x] Compare the rows of `SA001` to `SA010` with `develop`.
 - [x] Run the new tests on Python 3.11, 3.12, 3.13 and 3.14.
 
 ## Out of this PR: part 3, the other checks

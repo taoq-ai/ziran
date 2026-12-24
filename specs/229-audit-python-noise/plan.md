@@ -10,13 +10,14 @@
 
 ## Part 2
 
-- `python_agents.py` finds the agents of a tree and their tools (`find_agents`). `SourceFile` knows what each name stands for in its scope.
+- `python_scopes.py` says what each name stands for where it is used (`Names.find`, rule 3 of the spec), follows a value to its ends (`Names.origins`, rule 2), and hands out names of a limited length (`Names.name`, rule 1). The three rules live here so that the two modules below hold no checks of their own for them.
+- `python_agents.py` finds the agents of a tree and their tools (`find_agents`).
 - `python_tools.py` says what a tool does (`read_tool`) and holds the tables.
 - `python_agent_audit.py` gives each thing a tool does as a node to `ToolChainAnalyzer` and turns its chains into rows with the function that the Claude Code audit uses. There is no new pattern and no new rule id.
 - `StaticAnalyzer.analyze_file` adds these rows for a `.py` file, with one handler for the file. `parse_python` keeps the last tree, so a file is parsed once.
 - `parse_python` decodes the file as Python does, so a pattern sees the text and not its bytes, and says when a limit cut it.
 - `AnalysisReport.add` puts the rows of the possible tier apart and marks a cut analysis as incomplete, which already fails the audit.
-- `tests/fixtures/audit_agents/` holds three agents for each SDK, with what to expect in comments. `tests/unit/audit_agent_cases.py` is the one table of shapes.
+- `tests/fixtures/audit_agents/` holds three agents for each SDK, with what to expect in comments. `tests/unit/audit_agent_cases.py` is the table of shapes and of the 18 ways to rewrite them. `tests/unit/audit_agent_values.py` holds the values that the reviews found dropped, each with its answer. `tests/unit/audit_long_names.py` puts a long name in each place.
 
 Part 3 is left: comments and docstrings in SA001, SA008, SA009 and SA010, the slow `.format()` pattern of SA009, and the small leftovers of the reviews of part 1.
 
@@ -29,6 +30,8 @@ Part 3 is left: comments and docstrings in SA001, SA008, SA009 and SA010, the sl
 - 100 things that the tools of one agent do are enough. The chain analysis takes 0.4 seconds for them and 20 seconds for 400.
 - Test code is `low`. A project that ships an agent in a file with tests, in a place for tests, would overturn this.
 - 256 KiB is enough for a source file. Of 77 hostile shapes of that size the slowest took 2.9 seconds on Python 3.12 and 5.7 seconds on 3.11, both a single f-string. A review measured 5.4 seconds for a file with a punycode cookie. Memory stayed under 300 MB. With part 2 the slowest of 55 hostile files with agents took 6.4 seconds on Python 3.12, and 8.1 seconds on the slowest other version (3.14). The highest memory was 214 MB.
+- A name with several values that do not do the same is a gap and no combination. Users who prefer a false critical row to a gap would overturn this.
+- A text of a decorator that does not name a tool is not read, and a file with more than 200 nested parentheses fails no audit, because no Python runs it.
 - 500 parts are enough for a dotted name. The parser needs memory in the square of them, so a longer import is shortened before the file is parsed, and the audit then says so and fails.
 
 ## Rollback

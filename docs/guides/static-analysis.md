@@ -125,7 +125,10 @@ outside this file (desk.py:12)
 | Case | What you see |
 |------|--------------|
 | A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
-| Too many tools, agents or steps for one analysis, a name that is too long, or a file that imports an SDK and is over 256 KiB or nested too deep for Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
+| A name with more than one value (`if ADMIN: tools = [...]`), or agents made in a loop with other tools in each turn | The same message. ZIRAN does not add up what cannot be true at once. |
+| A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
+| More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
+| Too many tools, agents or steps for one analysis, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, is large and in an unusual encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
 | An agent in [test code](#sa003-on-python) | `low` |
 | `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only, so there is no way yet to accept a combination of a Python agent. |
 | A symbolic link to a `.py` file | It is followed and read |
@@ -139,10 +142,24 @@ What is not found:
 - an agent as a class with its tools in the class body (`class Desk(Agent): tools = [...]`),
 - agents in a file that imports none of the SDKs,
 - tools that reach an agent another way than `tools=`: through a middleware, `knowledge_sources`,
-  `llm.bind(functions=[...])`, or a function of the file that appends to the list it is given,
+  `llm.bind(functions=[...])`, or a function, of the file or imported, that appends to a list that
+  already holds tools,
 - a web search tool, or `curl` started as a program, beside a tool that reads a file,
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
+
+A clean result says that ZIRAN found no combination and no gap in what it reads. It says nothing about
+these, which are silent by choice, since a message for each would name most honest agents:
+
+- a method handed to a function of the standard library that ZIRAN does not know to run it, such as
+  `atexit.register(client.go)`. It does follow `sorted(key=...)`, `min`, `max`, `filter`, `map`,
+  `functools.reduce`, `call_soon`, `add_done_callback`, `threading.Timer`, threads and executors,
+- `client.pop(x)`, `client.update(x)` and other methods that a dict, a list or a text has too, on an object
+  that ZIRAN does not know, and `ctx["client"].get(x)` when `ctx` is a `dict[str, Any]`,
+- what an object does in an operator, a loop or an assignment, such as `client << x` or `client[x] = y`,
+- type annotations in a tool, methods of a caught exception, `os.environ["K"] = x`, and a variable with a
+  fixed name that does not say it is a secret, such as `os.environ["REGION"]`,
+- a request in another function that only fills a cache the tool reads from.
 
 Each file has its own limits for size and steps. There is no time limit for all files together.
 

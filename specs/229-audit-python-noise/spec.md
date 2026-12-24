@@ -78,6 +78,68 @@ An analysis that a limit cut short names the agent or the file and fails the aud
 
 A combination in test code is `low`. A baseline holds no Python agent, so `--baseline` never accepts one.
 
+### Three rules for reading a file
+
+The file is untrusted, and each review found new ways around single checks. So three rules hold for all of the code, each in one place. The tests take the shapes of the reviews as tables, and rewrite them by machine.
+
+**Rule 1: text has two doors.** No pattern, decoder or message gets text of the file that did not pass one of them. They are `decode_python` in `python_names.py`, from bytes to text, and `Names.name` in `python_scopes.py`, for a name out of the tree. A text goes through `string`, which knows no text over the limit.
+
+| What comes in | What happens |
+|---|---|
+| A file over 256 KiB in UTF-8, ASCII, ISO 8859 or a Windows code page | Its lines are searched as text. When it imports an SDK it is named, and the audit fails. |
+| Such a file in any other encoding, as punycode or UTF-7 | It is not decoded for the agents. It is named, and the audit fails. `SA001` to `SA010` read its lines as before. |
+| An import of 500 parts or more, in an import statement | The middle is left out for the parser. The line is also searched as text, so `SA003` loses nothing. The file is named, and the audit fails. |
+| A name over 200 characters: of a module, an alias, a function, a class, an attribute, a parameter, a type or an argument | It is cut. Its tool or agent is named, and the audit fails. |
+| The full name of an import over 500 characters | The same |
+| A text over 200 characters where a short one is expected: a mode, a key, the name of a tool | It is not known, and what is not known counts: such a mode writes, such a key is private, such a name marks the agent. |
+| A statement for a database over 5,000 characters | It is not taken for a fixed `SELECT`. |
+| The name or the role of an agent | It is cut, and nothing else, because a role can be a long text and hides no tool. |
+| The text of a decorator without "tool" in its name, as `@deprecated("...")` | It is not read, so a long one fails no audit. |
+| A reason in a message | It is cut at 200 characters. |
+
+**Rule 2: nothing is dropped in silence.** `Names.origins` follows a value to all of its ends. Whoever calls a value harmless looks at each end. An end that the file does not explain is a gap.
+
+| Where a value ends | Answer |
+|---|---|
+| A class, an object, a function or a lambda of this file | Its code is read, with the classes it is made from. More than one step away it is a gap. |
+| A method that the class does not have, or that has no code: a stub, a `Protocol` | Gap |
+| An attribute that is set from outside, as `api.post = real.post` | Gap, or what the name of the method says |
+| An import that a table knows | What the table says |
+| Any other import, or `os`, `builtins`, `shutil` or `importlib` as a whole | Gap |
+| A parameter or a field with a class of this file as its type | The code of that class |
+| Any other parameter or field, a value that a `match` takes out | Gap when a method of it is called or when it is called itself, except the methods in the list below |
+| A text, a number, a list or a dict of this file | Data. What is put into it later, by `append`, `extend`, `+=`, `setdefault` or a key, is followed too. |
+| `getattr` with an object that is not known, `globals`, `locals`, `vars`, `__builtins__`, a name that nothing defines | Gap |
+| More than 8 ways to the same place | Gap |
+| `config=` of a CrewAI agent without `tools=`, in a class that has methods with `@tool` | Gap, since `agents.yaml` can name them |
+| A method or a function handed to a call that is known to run it: `key=` of `sorted`, `min`, `max`, `sort`, `nlargest`, `nsmallest` and `groupby`, the builtin `filter`, `map`, `functools.reduce`, `starmap`, `partial`, `submit`, `to_thread`, `run_sync`, `run_in_executor`, `call_soon`, `call_soon_threadsafe`, `call_later`, `call_at`, `add_done_callback`, `Timer`, and `target=` | As if it was called here. `query.filter(x)` is not the builtin and runs nothing. |
+
+These ends are **silent by choice**. The tree does not prove them harmless. A gap for each would name most honest agents, so a clean result does not promise anything about them:
+
+| Code in a tool | What is silent |
+|---|---|
+| `atexit.register(client.go)`, `re.sub("a", client.go, x)`, `json.loads(x, object_hook=client.go)` | A method handed to a function of the standard library that is not in the list above. Nothing says that it is run. |
+| `client.pop(x)`, `client.update(x)` | Methods that a dict, a list or a text has as well, on an object that is not known. `client.get(x)` is a gap. |
+| `ctx["client"].get(x)` with `ctx: dict[str, Any]` | `get` on a part of a dict. `post` there counts as a request, and other methods are gaps. |
+| `client << x`, `client == x`, `for x in client`, `client[x] = y`, `client.outbox = x`, `f"{client}"` | What an object does when an operator, a loop or an assignment uses it |
+| `y: Annotated[str, requests.post] = x` | Annotations in a tool |
+| `os.environ["K"] = x`, `os.environ["REGION"]` | Setting a variable, and reading one with a fixed name that does not say it is a secret |
+| `CACHE[u] = requests.post(u).text` in another function, and `return CACHE[x]` in the tool | A request that only fills the cache. The tool gets data. What was read from a file does count. |
+| `except Error as e: e.go(x)` | Methods of an exception |
+| `more(TOOLS)` with a list that holds tools already | What a function, of this file or not, adds to it. A list that starts empty is a gap. |
+| A call that has no name of an agent and no `tools=`, or `tools=[]` | It is no agent, or one without tools. |
+
+**Rule 3: a name is what it is bound to where it is used.** `Names.find` knows the scope, the block and the place of each binding.
+
+| Bindings of a name at one place | Answer |
+|---|---|
+| One, or a later one in the same block or around it | The last one. `{tool.name: tool for tool in tools}` does not change what `@tool` is, because a comprehension has names of its own, and neither does a loop after it. |
+| A value that a loop sets further down | It counts, because the next turn sees it. |
+| Values in branches, or set by another function, that do not do the same | Gap: "has more than one value". Never all effects together, because a false critical row fails the build of an honest user. |
+| Values that do the same, as two HTTP clients | What they do |
+| The variable of a loop or a comprehension around the call that makes the agent | Gap: "is another one in each turn of a loop" |
+| What is added to a list or a dict | All of it, up to where the name gets a new value |
+
 ### Combinations that are not found
 
 | Code | Why |
@@ -93,7 +155,7 @@ A combination in test code is `low`. A baseline holds no Python agent, so `--bas
 
 ## A file that is not parsed
 
-A syntax error, Python 2, a null byte, nesting too deep for the parser (Python 3.11 gives up at chains of about 1,000 calls, later versions parse 3,000), more than 256 KiB, aliases that would fill the memory, or any other failure: each line of that file is searched as text, as before this change, and the message says so. This is noisy and never silent, and the other files are not affected. The limit is 256 KiB because Python 3.11 and 3.12 need quadratic time for a long f-string. Files without the suffix `.py` are searched as text as well.
+A syntax error, Python 2, a null byte, nesting too deep for the parser (Python 3.11 gives up at chains of about 1,000 calls, later versions parse 3,000; more than 200 nested parentheses are a syntax error in every version, so such a file is named and fails no audit), more than 256 KiB, aliases that would fill the memory, or any other failure: each line of that file is searched as text, as before this change, and the message says so. This is noisy and never silent, and the other files are not affected. The limit is 256 KiB because Python 3.11 and 3.12 need quadratic time for a long f-string. Files without the suffix `.py` are searched as text as well.
 
 ## Own patterns
 
@@ -116,9 +178,9 @@ A user's pattern may look for an argument, such as `shell=True`, which no name h
 - A dangerous tool that the line search found is now silent. The tests hold a table of such lines, from the reviews of this change among others.
 - A hostile file makes the parser slow or fills the memory. The size limits hold that, and a file beyond them is searched as text.
 - A user's own pattern goes silent. It does not, because its default is the old meaning.
-- A combination is missed and the agent reads as clean. So all that is not understood is a gap, and the tests hold each shape that was tried.
+- A combination is missed and the agent reads as clean. So all that is not understood is a gap or stands in the list of what is silent by choice. The tests hold each shape that was tried, and reach each reading and sending body in 18 other ways.
 - An honest agent fails a build. The fixtures hold three agents for each SDK as its documentation writes them, five of them clean.
-- A very long name makes a pattern slow or a message huge. Names and texts are cut or refused where they enter the reader, and the tests hold a long name and a long blank run for each kind.
+- A very long name makes a pattern slow or a message huge. Names and texts are cut or refused at the two doors. One test puts a long name in each place and compares the time with a short one, in a process with a limit on its memory.
 - A hostile agent uses up the time so that another one is not read. Each agent has its own limit, one of the file is above it, and a cut analysis fails the audit.
 
 ## Dangerous lines that are silent now
