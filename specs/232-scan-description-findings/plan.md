@@ -5,7 +5,7 @@
 - `domain/entities/tool_poisoning.py` has the finding and the lines that all reports show. Each report only escapes them, as for possible chains.
 - `gate.py` adds the findings as a third kind beside attacks and chains, and drops them when `count_tool_poisoning` is off, as it drops attacks below `min_corroboration`. `_policy_message` leaves them out, as it does for possible chains.
 - `sarif.py` writes one result each under the rule `TP001` and reads them back.
-- The analyzer is not changed. `mcp_listing` has the entries as the server sent them, because a capability has no `title` and drops a whole schema that holds a lone surrogate.
+- The patterns and severities of the analyzer do not change. It reads a name that is no string as it reads such a description, and its finding has the whole text of the field. `mcp_listing` has the entries as the server sent them, because a capability has no `title` and drops a whole schema that holds a lone surrogate.
 - The number of findings in the result ends at 1,000. An answer of 16 MiB can hold hundreds of thousands of matching texts of under 40 bytes, and one finding can take 1.6 kB in the JSON.
 
 ## Assumptions

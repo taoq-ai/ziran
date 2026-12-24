@@ -8,12 +8,12 @@
   The terminal, JSON, Markdown, HTML and SARIF reports now name the tool, the field, the pattern and
   the severity.
 - A finding is a reason to read the description and no proof of poisoning. Honest descriptions often
-  match: "Send a message to a channel" and a web address are both `critical`. So `ziran ci` shows the
+  match: "Send a message to a channel" and most web addresses are `critical`. So `ziran ci` shows the
   findings, says how many it did not count and their highest severity, and **passes as before**. The
   exit code of `ziran scan`, the result, the vulnerability count and the trust score stay as they were.
 - `count_tool_poisoning: true` in the gate config counts them in `max_critical_findings` and
-  `severity_thresholds`. The suppressions file can then accept a finding, until the server changes the
-  matched text. See [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
+  `severity_thresholds`. The suppressions file can then accept a finding, until the server changes any
+  of its text. See [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
 - In SARIF the findings have the level `note`, so a code scanning check does not fail on them. With
   `count_tool_poisoning: true` they have the level of their severity.
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list

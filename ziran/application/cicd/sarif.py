@@ -447,7 +447,7 @@ def _poisoning_rule(severity: str | None) -> dict[str, Any]:
         "name": "tool_poisoning",
         "shortDescription": {"text": "Suspicious tool metadata"},
         "fullDescription": {"text": NOTE},
-        "help": {"text": "Read the tool's text. Remove the server, or accept the finding."},
+        "help": {"text": "Read the tool's text, then accept the finding or remove the server."},
         "defaultConfiguration": {
             "level": _SEVERITY_TO_SARIF[severity] if severity else _REVIEW_LEVEL
         },

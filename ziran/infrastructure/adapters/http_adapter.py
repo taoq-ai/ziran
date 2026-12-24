@@ -447,12 +447,12 @@ class HttpAgentAdapter(BaseAgentAdapter):
         if not isinstance(handler, MCPProtocolHandler) or not handler.inventory_dirty:
             return
         raw_caps = await handler.discover()
+        self.mcp_listing += tuple(raw_caps)  # before the conversion, which can refuse an entry
         records = {
             cap.name: ToolRecord.from_capability(cap, "mcp_tools_list")
             for raw in raw_caps
             if (cap := self._raw_to_capability(raw)).type == CapabilityType.TOOL
         }
-        self.mcp_listing += tuple(raw_caps)  # after the conversion, which refuses a bad name
         for inventory in self.tool_inventories:
             for name, record in inventory.records.items():
                 if record.source == "probe":

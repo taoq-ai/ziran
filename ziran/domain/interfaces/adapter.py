@@ -282,8 +282,9 @@ class BaseAgentAdapter(ABC):
 
     # Concrete adapters publish their latest discovery inventory here.
     tool_inventories: tuple[ToolInventory, ...] = ()
-    # Everything an MCP target listed, as it sent it: a capability drops a second entry of one
-    # name, the title and a schema it cannot read. Empty for other targets.
+    # Every entry an MCP target listed, before the conversion to capabilities. That one drops a
+    # second entry of one name, the title of a tool and a schema it cannot read. Empty for other
+    # targets.
     mcp_listing: tuple[dict[str, Any], ...] = ()
 
     async def refresh_tool_inventory(self) -> None:  # noqa: B027

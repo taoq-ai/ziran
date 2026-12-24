@@ -33,7 +33,7 @@ class ToolPoisoningFinding(BaseModel):
     pattern: str
     severity: _Severity
     text: str = ""  # the match and a little text around it; absent in a result read from SARIF
-    text_sha256: str
+    text_sha256: str  # of the whole text of the field: a suppression ends when any of it changes
 
     @property
     def line(self) -> str:

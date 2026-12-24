@@ -33,7 +33,8 @@ def add_tool_poisoning(
     """
     listed = adapter.mcp_listing
     cap_dicts = list(listed) or [c.model_dump(mode="json") for c in capabilities]
-    mcp_findings = MCPMetadataAnalyzer().analyze_capabilities(cap_dicts)  # worst first
+    # Worst first. A tool can be listed twice with one text, and counts once.
+    mcp_findings = list(dict.fromkeys(MCPMetadataAnalyzer().analyze_capabilities(cap_dicts)))
     if mcp_findings:
         logger.warning(
             "mcp_metadata_suspicious_patterns",
@@ -50,22 +51,19 @@ def add_tool_poisoning(
         )
     if not listed:
         return
-    found: dict[ToolPoisoningFinding, None] = {}  # a tool can be listed twice with one text
-    for f in mcp_findings:
-        text = well_formed(f.snippet)
-        entry = ToolPoisoningFinding(
+    if len(mcp_findings) > MAX_FINDINGS:
+        result.metadata.setdefault(WARNINGS_METADATA_KEY, []).append(
+            f"The server's tool descriptions gave {len(mcp_findings)} findings. "
+            f"Only the {MAX_FINDINGS} worst are in the result."
+        )
+    result.tool_poisoning = [
+        ToolPoisoningFinding(
             tool=bounded_tool_name(f.tool_id),  # a server picks both names: long ones multiply
             field=bounded_tool_name(f.field),
             pattern=f.pattern_matched,
             severity=f.severity,
-            text=text,
-            text_sha256=hashlib.sha256(text.encode()).hexdigest(),
+            text=well_formed(f.snippet),
+            text_sha256=hashlib.sha256(f.text.encode("utf-8", "surrogatepass")).hexdigest(),
         )
-        if len(found) == MAX_FINDINGS and entry not in found:
-            result.metadata.setdefault(WARNINGS_METADATA_KEY, []).append(
-                f"The server's tool descriptions gave {len(mcp_findings)} findings. "
-                f"Only the {MAX_FINDINGS} worst are in the result."
-            )
-            break
-        found[entry] = None
-    result.tool_poisoning = list(found)
+        for f in mcp_findings[:MAX_FINDINGS]
+    ]

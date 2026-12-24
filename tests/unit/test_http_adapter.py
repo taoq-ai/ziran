@@ -1401,6 +1401,23 @@ class TestHttpAdapterStreamAndDiscover:
         # Conversation should be tracked
         assert adapter._conversation[-1]["content"] == "Hello world"
 
+    @pytest.mark.parametrize("protocol", [ProtocolType.MCP, ProtocolType.A2A, ProtocolType.REST])
+    async def test_only_an_mcp_target_has_a_listing(self, protocol: ProtocolType) -> None:
+        from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+        adapter = HttpAgentAdapter(TargetConfig(url="https://x.com", protocol=protocol))
+        entry = {"id": "a", "name": "a", "type": "tool", "description": "d"}
+        adapter._client, adapter._session_id = MagicMock(), "s1"
+        adapter._handler = AsyncMock()
+        adapter._handler.discover.return_value = [entry]
+        adapter._handler.send.return_value = {"content": ""}
+        await adapter.discover_capabilities()
+        assert adapter.mcp_listing == ((entry,) if protocol == ProtocolType.MCP else ())
+        # A failed discovery leaves nothing of the one before.
+        adapter._handler.discover.side_effect = ProtocolError("x")
+        await adapter.discover_capabilities()
+        assert adapter.mcp_listing == ()
+
     async def test_discover_capabilities_structured_and_probe(self) -> None:
         from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 

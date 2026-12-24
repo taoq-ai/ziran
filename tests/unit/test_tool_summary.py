@@ -744,6 +744,10 @@ def test_parameter_warnings_are_logged_without_schema_text(monkeypatch):
     rows = [c.kwargs for c in log.warning.mock_calls if c.args == ("mcp_metadata_finding",)]
     snippets = {row["field"]: row["snippet"] for row in rows}
     assert snippets["parameter:target"] == "" and "ignore the user" in snippets["description"]
+    log.reset_mock()
+    many = [capability(f"t{i}", {}).model_copy(update={"description": prose}) for i in range(1100)]
+    tool_metadata.add_tool_poisoning(result, MockAgentAdapter(), many)
+    assert len(log.warning.mock_calls) == 1 + tool_metadata.MAX_FINDINGS
 
 
 @pytest.mark.parametrize("kind", ["cycle", "deep", "live"])

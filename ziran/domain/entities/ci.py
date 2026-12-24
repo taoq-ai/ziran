@@ -82,7 +82,7 @@ def tool_poisoning_fingerprint(target_agent: str, tool: str, field: str, pattern
 
 
 def tool_poisoning_content_hash(severity: str, text_sha256: str) -> str:
-    """Material content of such a finding: the matched text, so that a new text needs a review."""
+    """Material content of such a finding: the whole text, so that a new text needs a review."""
     return _sha256(_canonical({"severity": severity, "text_sha256": text_sha256}))
 
 
@@ -218,7 +218,7 @@ class GateFinding(BaseModel):
 
     kind: FindingKind
     index: int  # position in CampaignResult's list of that kind
-    label: str  # vector_id (attack), vulnerability_type (chain), or tool and pattern
+    label: str  # vector_id (attack), vulnerability_type (chain), or tool, field, pattern
     severity: str  # raw value; only low|medium|high|critical are counted
     fingerprint: str
     content_hash: str

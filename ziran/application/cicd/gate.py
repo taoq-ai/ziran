@@ -469,7 +469,7 @@ class QualityGate:
             GateFinding(
                 kind="tool_poisoning",
                 index=i,
-                label=f"{p.tool} {p.pattern}",
+                label=f"{p.tool} {p.field} {p.pattern}",
                 severity=p.severity,
                 fingerprint=tool_poisoning_fingerprint(
                     result.target_agent, p.tool, p.field, p.pattern

@@ -66,7 +66,8 @@ Required OWASP coverage is a policy rule (`required_owasp`), not a gate key: see
 
 `ziran scan` reports text of an MCP server that looks like tool poisoning. A finding is a reason to
 read the description and no proof of poisoning. Honest descriptions often match: "Send a message to a
-channel" is `critical`, and so is any web address.
+channel" is `critical`, and so is almost any web address. The titles of
+prompts and resources and the descriptions of a prompt's arguments are not checked.
 
 `ziran ci` therefore does not fail on these findings by default. It shows the 20 worst, and says how
 many it did not count and their highest severity:
@@ -83,7 +84,8 @@ count_tool_poisoning: true
 
 The other limits stay as they are, so a `critical` finding then fails the default gate and a `high` one
 needs a limit for `high`. Read what `ziran ci` prints, and
-[suppress a finding](#suppressing-accepted-findings) if you accept it. These findings never count for
+[suppress a finding](#suppressing-accepted-findings) if you accept it. The output quotes only the
+first match of a pattern, so read the whole description before you accept it. These findings never count for
 `fail_on_policy_violation` or the trust score.
 
 ### Exit Codes
@@ -128,7 +130,8 @@ Each finding the gate counts gets two values:
   the target agent, the tool, the field and the pattern.
 - **content hash**: what the finding contains. For an attack it covers the severity and the
   category. For a chain it covers the tools, in order, and the risk level. For tool poisoning it
-  covers the severity and the matched text, so the gate fails again when the server changes it.
+  covers the severity and the whole text of the field, so the gate fails again when the server
+  changes any of it.
   Suppressions apply to tool poisoning only with `count_tool_poisoning: true`.
 
 Evidence (including `tool_calls`), agent responses, prompts and names are never hashed, because
@@ -313,7 +316,9 @@ in `properties.tool_poisoning`. Its level is `note` and it has no `security-seve
 fails a check on alerts of level `error` or of a high security severity by default. When the gate
 config of the `ziran ci` run that writes the SARIF has `count_tool_poisoning: true`, the level and the
 `security-severity` follow the severity, and such a check can fail. A check that is set to fail on any
-alert fails on a `note` too.
+alert fails on a `note` too. The `security-severity` belongs to the rule and is that of the worst
+finding, also when that one is suppressed. A ziran release without `TP001` takes such a result for a
+`medium` attack, or refuses the SARIF, so gate it with the release that wrote it.
 
 ### Gate a scan's SARIF
 

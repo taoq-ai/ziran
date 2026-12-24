@@ -7,6 +7,7 @@ The item in our words: someone who scans an MCP server learns from the reports t
 - Given an MCP server with a poisoned tool description, when `ziran scan` runs, then the terminal, JSON, Markdown, HTML and SARIF reports name the tool and the pattern.
 - Given that result file, when `ziran ci` reads it, then its answer follows the severity rules that the docs state for such a finding. The rule is: shown, and counted only when the gate config says so. The SARIF of the result gates the same.
 - Given a server with a clean entry, or a prompt, of the same name as the poisoned tool, then the poisoned one is still reported.
+- Given an entry whose name or address is no string, then the scan ends with its reports, and a poisoned text of that entry is in them.
 - Given a resumed scan, then the reports have the finding too.
 - Given 300 poisoned tools, then the terminal, Markdown and HTML reports show the 20 worst findings and the number left out. JSON and SARIF have all.
 - Given a server with more than 1,000 findings, then the result has the 1,000 worst and a warning with the full number.
@@ -18,7 +19,7 @@ The item in our words: someone who scans an MCP server learns from the reports t
 
 `CampaignResult.tool_poisoning` is a typed list, absent when it is empty, as `judge_calls` is. A malformed entry or an unknown severity is refused when the file is read, so it cannot slip past the gate. `metadata.warnings` reaches all reports too, but it is plain text without a severity. A row in `attack_results` would count as an attack.
 
-Each entry has the tool, the field, the pattern, the severity, the matched text with a little around it (at most about 200 characters) and the hash of that text. Tool and field names are cut to 100 characters as in the rest of the scan, because a server that repeats a long name in each finding could fill the disk.
+Each entry has the tool, the field, the pattern, the severity, the matched text with a little around it (at most about 200 characters) and the hash of the whole text of the field. Tool and field names are cut to 100 characters as in the rest of the scan, because a server that repeats a long name in each finding could fill the disk.
 
 ## Severity and gate
 
@@ -28,7 +29,7 @@ A finding is a reason to read the description and no proof of poisoning. Honest 
 - Without it `ziran ci` prints how many findings it did not count and their highest severity, beside the 20 worst. The step summary has the same line. A pass never looks like "no findings".
 - The exit code of `ziran scan` does not depend on findings at all, and that stays.
 - The verdict, the vulnerability count, the trust score and `policy_violation` do not change, because a match is no successful attack.
-- A suppression accepts one finding when they are counted: tool, field and pattern make its fingerprint, severity and matched text its content hash. When the server changes the text, the gate fails again.
+- A suppression accepts one finding when they are counted: tool, field and pattern make its fingerprint, severity and the whole text of the field its content hash. When the server changes any of the text, the gate fails again. The quoted part would not do, because a server could add an order behind it.
 
 In SARIF a finding that is not counted has the level `note` and no `security-severity`. GitHub fails a code scanning check on the level `error` or a high security severity by default, so a `critical` level would fail the pipeline that the gate let pass. The true severity is in the message and in `properties.tool_poisoning`. With `count_tool_poisoning: true` the level follows the severity.
 
@@ -52,7 +53,7 @@ ADR 0005 keeps schema text out of everything but the JSON. For a parameter the o
 ## Out of scope
 
 - The patterns themselves, and their false matches.
-- The descriptions of a prompt's arguments. `ziran watch-registry` does not read them either.
+- The descriptions of a prompt's arguments and the titles of prompts and resources. `ziran watch-registry` does not read them either.
 - `ziran multi-agent-scan` and `ziran pentest`. Their reports do not hold single findings of discovery.
 - `ziran policy`, which applies only the rules of its file.
 - GitHub annotations and the step summary. The summary counts the finding, and the output of `ziran ci` names it.
