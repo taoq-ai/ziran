@@ -39,7 +39,7 @@ ziran audit ./src/ --severity high
 The static analyzer uses pattern matching and AST analysis:
 
 1. **Pattern rules** — Regex patterns that match dangerous code constructs
-2. **Dangerous tool checks** — Identifies tools with risky capabilities
+2. **Dangerous tool checks** — Identifies tools with risky capabilities, from the names Python code uses ([SA003](#sa003-on-python))
 3. **Input validation checks** — Traces data flow from user input to tool calls
 4. **Credential detection** — Scans for hardcoded secrets and API keys
 
@@ -58,6 +58,28 @@ graph LR
     style Source fill:#4051B5,color:#fff
     style Findings fill:#E53935,color:#fff
 ```
+
+## SA003 on Python
+
+`SA003` reads the syntax tree of a `.py` file. The file is parsed, never imported or run. It reports a
+line when the code there does one of these:
+
+- calls a dangerous function (`subprocess.run(...)`), or hands it on (`Tool(func=os.system)`),
+- defines one (`def run_command(...)`, `class BashTool`),
+- names a tool so (`Tool(name="bash")`, `@function_tool(name_override="bash")`, `tools=["terminal"]`),
+- starts one from text (`os.execv("/bin/bash", ...)`).
+
+Imports are followed under their new names: `from subprocess import run` and then `run(...)` is
+reported at the call. The word "terminal" in other text, a comment, a docstring, a type or an import
+alone is not.
+
+| Case | What you see |
+|------|--------------|
+| Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py`, `conftest.py` | `low`, and the message says that it is test code. A file you name yourself and the scripts of a skill keep the full severity. |
+| A function no agent seems to use | Full severity. ZIRAN cannot yet tell which functions an agent reaches. |
+| A file over 1 MiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
+
+A dangerous call is still missed when the code hides its name, as `getattr(os, "sys" + "tem")` does.
 
 ## Example Output
 
@@ -101,12 +123,17 @@ patterns:
     severity: critical
     message: "Potential hardcoded secret"
 
-dangerous_tools:
-  - name: shell_execute
-    risk: critical
-  - name: file_delete
-    risk: high
+dangerous_tool_checks:
+  - pattern: 'shell\s*=\s*True'    # searched in each line, text included (the default)
+    description: "Shell started from Python"
+  - pattern: '(?i)drop_table\('     # searched in the names the code uses
+    description: "Deletes a table"
+    severity: critical
+    match: name
 ```
+
+With `match: name` a call and a definition read as `name(`, with imports written in full:
+`subprocess.run(`. The arguments are not part of it. The built-in `SA003` patterns use it.
 
 ## Python API
 

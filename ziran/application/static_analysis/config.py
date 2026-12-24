@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -85,6 +85,13 @@ class DangerousToolCheck(BaseModel):
         "Restrict tool permissions and add guardrails. Consider sandboxing or an approval workflow."
     )
     skip_comments: bool = True
+
+    match: Literal["line", "name"] = "line"
+    """What the pattern is searched in: each line of the file, or only the names Python code uses.
+
+    With ``name`` a call and a definition read as ``name(``, with imports written in full, and
+    text in strings and comments does not count. A file that cannot be parsed is read by line.
+    """
 
     compiled_pattern: re.Pattern[str] = Field(default=None, exclude=True)  # type: ignore[arg-type]
     """Pre-compiled regex pattern (excluded from serialization)."""

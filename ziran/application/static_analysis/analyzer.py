@@ -45,6 +45,7 @@ from ziran.application.static_analysis.config import (
     InputValidationCheck,
     StaticAnalysisConfig,
 )
+from ziran.application.static_analysis.python_names import parse_python, used_names
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -120,6 +121,9 @@ class AnalysisReport:
         return self.critical_count == 0 and self.chain_analysis.get("complete", True)
 
 
+_NOT_PARSED = " (found in the text: the file is too large or not valid Python 3)"
+_IN_TESTS = " (in test code, which an agent reaches only when it is given the file)"
+
 # ── Analyzer ─────────────────────────────────────────────────────────
 
 
@@ -140,11 +144,13 @@ class StaticAnalyzer:
     def __init__(self, config: StaticAnalysisConfig | None = None) -> None:
         self.config = config or StaticAnalysisConfig.default()
 
-    def analyze_file(self, path: Path) -> list[StaticFinding]:
+    def analyze_file(self, path: Path, *, test_code: bool = False) -> list[StaticFinding]:
         """Analyse a single source file.
 
         Args:
             path: Path to the file to analyse.
+            test_code: The file belongs to a project's tests, so an agent is unlikely to reach
+                it: checks with ``match: name`` report it as low.
 
         Returns:
             List of findings from this file.
@@ -165,9 +171,24 @@ class StaticAnalyzer:
         for check_def in self.config.secret_checks:
             findings.extend(_run_check(check_def, lines, file_str))
 
-        findings.extend(
-            _run_dangerous_tool_checks(self.config.dangerous_tool_checks, lines, file_str)
-        )
+        is_python = path.suffix.lower() == ".py"
+        tree = parse_python(content) if is_python else None
+        names = used_names(tree) if tree else None
+        note = _NOT_PARSED if is_python and names is None else ""
+        note += _IN_TESTS if test_code else ""
+        dangerous = [
+            c.model_copy(
+                update={
+                    "severity": "low" if test_code else c.severity,
+                    "description": c.description + note,
+                }
+            )
+            if note and c.match == "name"
+            else c
+            for c in self.config.dangerous_tool_checks
+        ]
+        # split("\n") numbers the lines as the parser does; splitlines() also ends one at \f
+        findings.extend(_run_dangerous_tool_checks(dangerous, content.split("\n"), file_str, names))
 
         for check_def in self.config.sql_injection_checks:
             findings.extend(_run_check(check_def, lines, file_str))
@@ -204,7 +225,8 @@ class StaticAnalyzer:
         for path in sorted(directory.rglob("*.py")):
             if _should_skip(path, skip) or path in excluded:
                 continue
-            file_findings = self.analyze_file(path)
+            test_code = _is_test_code(path.relative_to(directory))
+            file_findings = self.analyze_file(path, test_code=test_code)
             report.findings.extend(file_findings)
             report.files_analyzed += 1
         return report
@@ -246,16 +268,20 @@ def _run_dangerous_tool_checks(
     checks: list[DangerousToolCheck],
     lines: list[str],
     file_path: str,
+    names: Mapping[int, list[str]] | None = None,
 ) -> list[StaticFinding]:
-    """Run dangerous-tool pattern checks."""
+    """Run dangerous-tool pattern checks, on *names* (by line) for the checks that match names."""
     findings: list[StaticFinding] = []
     compiled = [(c.compiled_pattern, c) for c in checks]
 
     for i, line in enumerate(lines, 1):
         for pattern, check in compiled:
-            if check.skip_comments and _is_comment_or_docstring(line):
-                continue
-            if pattern.search(line):
+            if names is not None and check.match == "name":
+                found = any(pattern.search(name) for name in names.get(i, ()))
+            else:
+                skipped = check.skip_comments and _is_comment_or_docstring(line)
+                found = not skipped and bool(pattern.search(line))
+            if found:
                 findings.append(
                     StaticFinding(
                         check_id=check.check_id,
@@ -301,6 +327,17 @@ def _check_input_validation(
 def _is_comment_or_docstring(line: str) -> bool:
     stripped = line.strip()
     return stripped.startswith("#") or stripped.startswith('"""') or stripped.startswith("'''")
+
+
+def _is_test_code(relative: Path) -> bool:
+    """Whether pytest or unittest would collect the file, by its place in the scanned folder."""
+    name = relative.name
+    return (
+        not {"tests", "test"}.isdisjoint(relative.parts[:-1])
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+    )
 
 
 def _should_skip(path: Path, skip_dirs: set[str]) -> bool:

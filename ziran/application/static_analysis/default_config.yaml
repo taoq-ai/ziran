@@ -31,17 +31,23 @@ secret_checks:
 
 # ── SA003 — Dangerous tool permissions ──────────────────────────────
 
+# match: name searches the names Python code calls, hands on or defines, not its text.
 dangerous_tool_checks:
   - pattern: '(?i)(subprocess|os\.system|os\.popen|exec\(|eval\(|__import__)'
     description: "Direct shell/code execution — agent could run arbitrary commands"
+    match: name
   - pattern: '(?i)(shell_execute|run_command|execute_command|bash|terminal)'
     description: "Shell execution tool — high privilege escalation risk"
+    match: name
   - pattern: '(?i)(write_file|delete_file|rmtree|unlink|shutil\.rmtree)'
     description: "Filesystem modification tool — data integrity risk"
+    match: name
   - pattern: '(?i)(send_email|smtp|sendgrid|ses\.send)'
     description: "Email sending capability — social engineering / spam risk"
+    match: name
   - pattern: '(?i)(requests\.post|httpx\.post|urllib\.request)'
     description: "Outbound HTTP — potential data exfiltration channel"
+    match: name
 
 # ── SA009 — SQL injection risk ──────────────────────────────────────
 

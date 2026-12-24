@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### `ziran audit`: SA003 on Python reads names, not text
+
+- `SA003` no longer reports a word such as "terminal" or "bash" in a string, a comment, a docstring
+  or a type, or an import on its own. It reports the line that calls, hands on, defines or names a
+  dangerous tool. **Findings can go away after this update**, and a finding on an import moves to the
+  line that uses it. See [SA003 on Python](docs/guides/static-analysis.md#sa003-on-python).
+- It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
+  have a new finding. With `--format json --severity high` that is exit code `1`.
+- In test code (`tests/`, `test_*.py`, `conftest.py`) `SA003` is now `low`. A file you name yourself
+  and the scripts of a skill keep `high`.
+- A baseline needs no change: it holds the tools of Claude Code agents and no Python findings.
+  Alerts in GitHub code scanning close or move by themselves with the next SARIF upload.
+- Your own `dangerous_tool_checks` search each line as before. Set `match: name` on one to search
+  only the names the code uses.
+
 ### Tool calls in attacker requests
 
 - In PAIR, TAP and live crescendo the attacker now sees which tools the target called on the turns
