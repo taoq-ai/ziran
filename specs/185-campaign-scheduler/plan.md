@@ -42,11 +42,13 @@ No violations.
 | `ziran/domain/entities/phase.py` | `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
 | `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; the bound in `attempts`; `status` computed as today |
 | `ziran/application/agent_scanner/chain_attempts.py` | new: which attempts of a chain count, its outcome, the bound stream, the bound and the stop reasons; the most queries a vector sends. Split from `chain_planner.py` for its size |
-| `ziran/application/agent_scanner/chain_admission.py` | new: one lock per chain, the reservation and the question to `should_run` |
+| `ziran/application/agent_scanner/chain_admission.py` | new: one lock per chain, the reservation, the question to `should_run`, and the adapter, shared or held alone |
+| `ziran/application/agent_scanner/attempt_log.py` | new, moved out of `trials.py`: the campaign's attempt numbers and, under a scheduler, the records that no result holds yet |
+| `ziran/application/agent_scanner/stage_summary.py`, `campaign_telemetry.py` | take code from `trials.py`, `result_builder.py` and `phase_executor.py` for their size; the stage tables read `adaptive` under a scheduler |
 | `ziran/application/agent_scanner/chain_scheduler.py` | new: `SchedulerRecord`, the choice of basis and model shape, the check on a resume. Its own module because `checkpoint.py` and `exploit_prior.py` need it and `chain_planner.py` imports the second |
 | `ziran/application/agent_scanner/chain_targeting.py` | `plan` binds attacker-tactic library vectors of the chain's family through `_render` and attaches a `CanaryEgressGoal` on the sink itself; records unavailable rungs; reads `evidence.trigger.exposures` and `coverage` |
-| `ziran/application/agent_scanner/phase_executor.py` | passes policy, seed and phase occurrence to `replan`; holds the chain lock, asks `should_run`, writes the reservation before rungs 2 to 4; one expensive vector per chain at a time; under `--stop-below`, an adapter lock, a reset and no cache for bound-eligible attempts; records declined vectors as `skipped` |
-| `ziran/application/agent_scanner/trials.py` | under a non-legacy policy, trials of a chain-aimed vector run in sequence with `should_run` between them, each after a reset (today the first trial is not reset, `trials.py:66`), with the cache lookup off |
+| `ziran/application/agent_scanner/phase_executor.py` | passes policy, seed and phase occurrence to `replan`; makes the campaign's `Admission` and gives it to the runner with the vectors as the library has them; when vectors run at the same time, queues them in turns, one of each chain |
+| `ziran/application/agent_scanner/trials.py` | under a non-legacy policy every trial of a chain-aimed vector is admitted first, one vector per chain at a time; under `--stop-below` a bound-eligible attempt is reset first, alone on the adapter and without the cache; a refused vector runs in its library form or is `skipped` |
 | `ziran/application/agent_scanner/checkpoint.py` | `CampaignCheckpoint.scheduler`; `load_resume_state` returns it and refuses a mismatch through `chain_scheduler.check_resume` |
 | `ziran/application/agent_scanner/scanner.py`, `result_builder.py` | carry the scheduler settings; write `metadata["scheduler"]`; keep targets of both tiers |
 | `ziran/application/cicd/sarif.py` | chain properties and run property `scheduler`, through spec 186's projection |
@@ -109,7 +111,10 @@ on retained attempt records, with the legacy planner as the comparison throughou
   printed; the prior never enters it; per-chain wording.
 - A cap exceeded by a race or a crash. Controls: admission and reservation under one lock; the
   reservation written before the attempt starts; an unresolved reservation charged in full on a
-  resume.
+  resume. The cap does not see what the HTTP adapter resends or a control replay runs again, and its
+  description says so.
+- A stop that hides a finding. An attempt can be confirmed and leave no result. Control: a chain stops
+  as `confirmed` only when a result carries the success, tested by comparing whole scans with `legacy`.
 - Python changes `betavariate`. The Python version is recorded with the seed; a rerun on another
   version may order differently and says so.
 

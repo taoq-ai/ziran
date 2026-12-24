@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.capability import AgentCapability, DangerousChain, ReplayOutcome
     from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
-    from ziran.domain.entities.stage import AttemptRecord
 
 MAX_VECTORS_PER_CHAIN = 5
 DEFAULT_RESOURCE = "notes.txt"  # neutral; a poisoned file at this path is the supported setup
@@ -118,7 +117,6 @@ class ChainSteering:
     targets: list[ChainTarget]
     priors: ScanPriors = field(default_factory=ScanPriors)  # spec 183, by chain key
     scheduler: SchedulerRecord | None = None  # spec 185; None ranks as before it
-    unmeasured: dict[str, list[AttemptRecord]] = field(default_factory=dict)  # AttemptLog's
 
 
 def plan_steering(

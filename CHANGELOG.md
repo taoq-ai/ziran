@@ -157,10 +157,31 @@
   judge's verdict counts, one whose vectors all ran, one whose last three attempts were refused,
   blocked or failed, and one whose last three attempts gave no outcome when it was never measured.
   `ChainRank.eligible` says which it is, or `live`.
-- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) also
-  put a chain last, once the 95% upper bound on its success rate is below the first or the second
-  cannot cover its next vector. **For now they only change the order. They stop no attempt and cap no
-  queries.** They need `mean` or `thompson`.
+- `mean` and `thompson` start no further attempt at a chain that is done, also not the next trial of a
+  vector. A single-shot vector of such a chain still runs once as the library has it, because the
+  coverage level promised it. A finding it makes is reported, and it counts for no chain:
+  `evidence.library_form` holds the reason. A confirmed chain is done once a result in the scan reports
+  the success. When the target makes the call and then hangs, the chain is tried again.
+  A stop has a price: a target that refuses three times in a row and then complies can be a finding under
+  `legacy` and none under the other two. `evidence.trials.stopped` names the reason when trials were
+  left out.
+- The vectors of one chain run one at a time, so a phase can take longer. The time limit of a phase can
+  then leave out vectors that `legacy` would have run.
+- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) stop
+  a chain too, once the 95% upper bound on its success rate is below the first or the second cannot
+  cover its next attempt. They need `mean` or `thompson`. With `stop_below`, an attempt that can count
+  for the bound resets the session first, runs alone and skips the scan cache, if the adapter isolates
+  sessions. On an adapter that does not, such as the HTTP one, no attempt counts and `stop_below` never
+  stops a chain. The scan logs one warning about it when it starts.
+- The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run
+  of a control replay come on top. A vector is refused when its largest number of queries does not fit.
+  That number counts every encoding, also for a vector that `--composite` sends plain only, unless it
+  has a canary.
+- Timeouts and errors in a row count as one attempt while the target answers nothing in between, so a
+  short outage ends no chain.
+- Without an LLM judge, a chain that needs the judge's verdict earns no bound. The scan logs a warning
+  with the number of such chains when it starts. They go last after three attempts without an outcome,
+  and go on until their vectors, their trials or `chain_queries` end them.
 - Two chains with the same tools and different owners are ranked by their own attempts under `mean`
   and `thompson`.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
@@ -168,6 +189,8 @@
 - A checkpoint written under `mean` or `thompson` records the policy, the seed, the prior,
   `stop_below` and `chain_queries`. A resume with other values ends with a `ValueError` that names
   the difference.
+  It also records the attempts of vectors that failed, so a resume counts what they sent and what they
+  confirmed. Older checkpoints still load.
 
 ### MITRE ATLAS ids beside OWASP ids
 
