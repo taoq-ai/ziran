@@ -18,8 +18,8 @@ labelled as one; with `mean` or `thompson` the prior and the counts describe the
 
 ## Planner signatures
 
-The signatures once every part is built. As built after T007, `replan` has no `stop_below` or
-`chain_queries` and `attempts` has no `policy` or `stop_below`; T012 adds them.
+The signatures once every part is built. As built after T012, `attempts` has no `policy` or
+`stop_below`; T015 adds them with the fields they fill.
 
 ```python
 def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
@@ -36,8 +36,12 @@ so the calls in `phase_executor.py` and `chain_targeting.campaign_context` agree
 `thompson` it reads the basis and the model shape from `steering.scheduler`, a `SchedulerRecord`
 (`chain_scheduler.py`), and raises a `ValueError` without one; `rank_chains(steering, graph,
 results)` passes the record's policy, seed and phase count. `should_run` reads
-and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`.
-FR-007 and this signature are the same thing.
+and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`
+(chain key to the queries of its unfinished attempts). The records of vectors that failed and left
+no result are in `steering.unmeasured`, the campaign's `AttemptLog.unmeasured`. The reason is a stop
+reason or `budget_unknown_max`. FR-007 and this signature are the same thing. The caller is
+`Admission` (`chain_admission.py`): `async with admission.attempt(vector_id, attempt_id) as refused`
+holds the lock for the attempt and writes the reservation.
 
 ## Plan preview at scan start
 

@@ -508,6 +508,7 @@ class TestScanTimeReplan:
         from ziran.application.agent_scanner.chain_targeting import campaign_context
 
         steering, graph = self._steering()
+        steering.targets[0].vector_ids.append("later")  # without it the chain is exhausted
         scanner = SimpleNamespace(
             graph=graph,
             _attack_results=[_result("de1", False)],  # legacy counts it; it left no attempt record
