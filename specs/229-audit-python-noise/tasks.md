@@ -13,12 +13,22 @@
 - [x] Update the guide and the changelog.
 - [x] Run the tests and the repository checks.
 
-## Out of this PR: part 2, combinations per agent
+## Part 2: combinations per agent
 
-- [ ] Find the agents of the three SDKs in the tree, with their names and tools. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
-- [ ] Tell from the body of a tool what it reads and sends. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
-- [ ] Report the combinations with the existing chain analysis and the agent's name. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
-- [ ] Decide what a dangerous function that no agent reaches is reported as. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
-- [ ] Take comments and docstrings out of SA001, SA008, SA009 and SA010. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
-- [ ] Replace the SA009 pattern for `.format()`, which takes cubic time on a long line. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
-- [ ] Add the combinations to the fixtures, the guide and the changelog. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
+- [x] Find the agents of the three SDKs in the tree, with their names and tools.
+- [x] Tell from the body of a tool what it reads and sends.
+- [x] Report the combinations with the existing chain analysis and the agent's name.
+- [x] Say so when an agent was not read in full or an analysis was cut short.
+- [x] Decide what a dangerous function that no agent reaches is reported as.
+- [x] Write three agents for each SDK, honest ones among them, and one table of shapes.
+- [x] Test the acceptance line, and see it fail on `develop`.
+- [x] Measure hostile files, and run the reader over the source of the SDKs.
+- [x] Reverse each guard once and see a test fail.
+- [x] Update the guide and the changelog.
+
+## Out of this PR: part 3, the other checks
+
+- [ ] Take comments and docstrings out of SA001, SA008, SA009 and SA010. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)
+- [ ] Replace the SA009 pattern for `.format()`, which takes cubic time on a long line. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)
+- [ ] Count text given to `create_process`, `call`, `process.start` and `entrypoint=`, and the target of a loop in `[c for c in [...]]`. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)
+- [ ] Count the body of `get_toolset()` as a place that names tools, and test the body of a `match` case. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)

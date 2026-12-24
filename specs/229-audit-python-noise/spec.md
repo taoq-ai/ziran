@@ -11,10 +11,17 @@ In our words: someone runs `ziran audit` on the source of a LangGraph, CrewAI or
 - Given a file Python cannot parse, when `ziran audit` runs, then its text is searched as before and the finding says so.
 - Given a baseline recorded before this change, when `ziran audit --baseline` runs, then no row is about the change.
 
-## Story 2 (part 2, open): combinations per agent, and the other checks
+## Story 2 (part 2): combinations per agent
+
+In our words: the audit names each agent of a Python file and says which of its tools together can do harm, such as one that reads a file and one that sends a request. It says so from the source alone. When it cannot read an agent in full it says that too.
 
 - Given a Python agent whose tools read a private file and send an HTTP request, when `ziran audit` runs on its source without importing it, then the read-to-send combination is reported with the agent's name.
-- SA001, SA008, SA009 and SA010 still report comments and docstrings. The item promises that words there are not flagged, so this belongs to part 2.
+- Given an agent whose list of tools comes from another file, when `ziran audit` runs, then the report names the agent and what was not read, and the exit code does not change.
+- Given an agent with one tool, or with tools that cannot pass anything on to each other, when `ziran audit` runs, then no combination is reported.
+
+## Story 3 (part 3, open): the other checks
+
+- SA001, SA008, SA009 and SA010 still report comments and docstrings. The item promises that words there are not flagged, so this stays to be done.
 
 ## What SA003 means on Python
 
@@ -48,7 +55,38 @@ The audit cannot yet tell which functions an agent reaches, so it does not drop 
 - An import that nothing uses is not a finding.
 - Test code is `low` and the message says why. It needs both a place and content of tests: the file is under `tests/` or `test/` of the scanned folder or is named as pytest collects it, and it imports pytest or unittest or defines `test_*` or `Test*`. A name alone could hide an agent called `test_agent.py`. Test code is not skipped: `skip_directories` would hide secrets in tests too, and it also decides which scripts of a skill are read.
 
-A file the user names, the scripts of a skill and a file that a hook of the plugin starts keep the full severity. Any other unused function keeps it too, until part 2 knows the agents.
+A file the user names, the scripts of a skill and a file that a hook of the plugin starts keep the full severity. Any other unused function keeps it too, also now that the agents of a file are known. Another file can import the function and hand it to an agent, so the tree of one file never proves that no agent reaches it. `SA003` stays `high`, and a combination that an agent really has is a row of its own.
+
+## Combinations per agent
+
+**An agent** is a call that makes one (`Agent`, `create_react_agent`, `create_agent`, `AgentExecutor`, `initialize_agent` and names of that form), any other call with `tools=`, and `ToolNode` or `bind_tools`. The file must import one of the SDKs. The agent has the name in the code (`name`, `role`, or the key of a CrewAI `config`), else that of its variable, of the function around it, or of the file.
+
+**Its tools** are followed through variables, lists, dicts, sums, loops that copy, `append` and `extend`, classes, functions of the file that return them, and wrappers. **What a tool does** comes from its code and one step into the functions of the same file, by three tables: what a library does (`requests` sends), what a method does when its object is not known (`cursor.execute` queries), and what a tool of an SDK does by the words of its name. The name of the tool counts as well, as it does in every other part of ZIRAN.
+
+The audit starts from the whole. A name, a method or a list that no table and no definition explains is a gap, and an agent with a gap is reported as not read in full. These are left out because the tree proves them harmless:
+
+| Left out | Why |
+|---|---|
+| A tool that only sends requests, takes nothing but numbers and uses nothing that another tool can change, as the target of a combination | The agent cannot hand it what another tool has read |
+| A tool that queries a database with fixed `SELECT` statements only, as the target of content from the web | Nothing can be put into the statement |
+| A key from the environment or a file with a fixed name, in a tool that sends or queries | It is the tool's own setting. In any other tool it counts as read. |
+| Two things that one tool does by itself | Its code decides that, not the model. A path or a variable that the model names, and that the same tool sends, does count. |
+
+**Rule, severity and exit code** are those of the chains that the audit reports for a Claude Code agent, so a gate or a baseline needs no new rule: `CC001`, and `LT001` for the lethal trifecta, with the severity of the chain. A critical one gives exit code `1`. The place is the line that makes the agent, and the message has each tool with its line. An agent that was not read in full is a `CC001` row of the possible tier, `medium`, of the type `incomplete_inventory`. Such a row does not change the exit code, as for Claude Code agents: an agent with tools from another file is ordinary code, and its owner could not make the audit pass. The text output names it.
+
+An analysis that a limit cut short fails the audit, as it does for a Claude Code agent: more than 100 things that the tools of one agent do, more agents than one analysis takes, or code that takes too many steps. At most ten tools that do the same are analysed for one agent. More of them make no new kind of combination.
+
+A combination in test code is `low`. A baseline holds no Python agent, so `--baseline` never accepts one.
+
+### Combinations that are not found
+
+| Code | Why |
+|---|---|
+| `Agent(tools=[share], handoffs=[reader])`, a `Crew` of two agents, and other agents that work together | Each agent is read on its own. |
+| One tool that sends a file with a fixed name or a row of a database | Its code decides that, not the model. |
+| `class Desk(Agent): tools = [...]` | No call makes the agent with its tools. |
+| An agent in a file that imports no SDK, or tools that a middleware adds | Nothing in the file says that it is an agent, or has more tools. |
+| A shell tool that only its description gives away | Descriptions are not read. The library it uses does count. |
 
 ## A file that is not parsed
 
@@ -75,6 +113,9 @@ A user's pattern may look for an argument, such as `shell=True`, which no name h
 - A dangerous tool that the line search found is now silent. The tests hold a table of such lines, from the reviews of this change among others.
 - A hostile file makes the parser slow or fills the memory. The size limits hold that, and a file beyond them is searched as text.
 - A user's own pattern goes silent. It does not, because its default is the old meaning.
+- A combination is missed and the agent reads as clean. So all that is not understood is a gap, and the tests hold each shape that was tried.
+- An honest agent fails a build. The fixtures hold three agents for each SDK as its documentation writes them, five of them clean.
+- A hostile agent uses up the time so that another one is not read. Each agent has its own limit, one of the file is above it, and a cut analysis fails the audit.
 
 ## Dangerous lines that are silent now
 
@@ -102,4 +143,6 @@ Each of these was reported by the line search. They are in the test table too, a
 
 ## Out of scope
 
-SA009 (SQL in `execute`), SA007 (`load_tools`), SA006 (`traceback`) and SA002 (one `if not` anywhere counts as validation for all tools) could read calls from the same tree. Their comments and docstrings are part 2, see above.
+`ziran audit` follows no import into another file of the project.
+
+SA009 (SQL in `execute`), SA007 (`load_tools`), SA006 (`traceback`) and SA002 (one `if not` anywhere counts as validation for all tools) could read calls from the same tree. Their comments and docstrings are part 3, see above.

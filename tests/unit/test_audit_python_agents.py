@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from tests.unit import audit_agent_cases as cases
 from tests.unit.audit_agent_cases import TOOLS
 from ziran.application.cicd.sarif import generate_audit_sarif
+from ziran.application.knowledge_graph import chain_analyzer
 from ziran.application.static_analysis import python_agent_audit
 from ziran.application.static_analysis.analyzer import (
     AnalysisReport,
@@ -69,15 +70,20 @@ def test_audit_reports_a_private_file_that_can_be_sent(tmp_path: Path) -> None:
     )
 
 
-def test_an_unread_agent_is_named_and_does_not_fail_the_audit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["", "desk.py"])
+def test_an_unread_agent_is_named_and_does_not_fail_the_audit(tmp_path: Path, name: str) -> None:
     (tmp_path / "desk.py").write_text(TOOLS + UNKNOWN)
-    result = CliRunner().invoke(cli, ["audit", str(tmp_path)], env={"COLUMNS": "400"})
+    result = CliRunner().invoke(cli, ["audit", str(tmp_path / name)], env={"COLUMNS": "400"})
     assert result.exit_code == 0
+    assert "CC001  │" not in result.stdout
     assert "Agent 'Desk' was not read in full" in result.stdout
     assert "No issues found" not in result.stdout
 
 
-def test_a_cut_analysis_fails_the_audit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("plugin", [False, True])
+def test_a_cut_analysis_fails_the_audit(tmp_path: Path, plugin: bool) -> None:
+    if plugin:
+        _helper(tmp_path)
     (tmp_path / "desk.py").write_text(
         TOOLS + 'Agent(name="Desk", tools=[' + ",".join(f'"t{i}"' for i in range(120)) + "])"
     )
@@ -87,11 +93,22 @@ def test_a_cut_analysis_fails_the_audit(tmp_path: Path) -> None:
     assert doc["chain_analysis"]["reasons"] == ["too_large"]
 
 
-def test_a_baseline_never_accepts_or_hides_a_python_agent(tmp_path: Path) -> None:
-    (tmp_path / "agents").mkdir()
-    (tmp_path / "agents" / "helper.md").write_text(
+def test_a_cut_chain_analysis_fails_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chain_analyzer, "MAX_CANDIDATE_PAIRS", 0)
+    report = AnalysisReport()
+    report.add(_rows(tmp_path, TOOLS + DESK))
+    assert not report.chain_analysis["complete"]
+
+
+def _helper(folder: Path) -> None:
+    (folder / "agents").mkdir()
+    (folder / "agents" / "helper.md").write_text(
         "---\nname: helper\ndescription: d\ntools: Read\n---\nHelp.\n"
     )
+
+
+def test_a_baseline_never_accepts_or_hides_a_python_agent(tmp_path: Path) -> None:
+    _helper(tmp_path)
     (tmp_path / "desk.py").write_text(TOOLS + DESK)
     baseline = tmp_path / "baseline.json"
     _audit(str(tmp_path), "--write-baseline", str(baseline))
@@ -139,8 +156,10 @@ def test_fixtures_report_what_they_expect_only(path: Path) -> None:
 
 @pytest.mark.parametrize("source", cases.COMBINED)
 def test_an_agent_with_both_tools_is_reported(tmp_path: Path, source: str) -> None:
-    found = _exfiltration(_rows(tmp_path, TOOLS + source))
+    rows = _rows(tmp_path, TOOLS + source)
+    found = _exfiltration(rows)
     assert any(agent.lower() == "desk" and len(tools) == 2 for agent, tools in found)
+    assert not any("too deep" in row.message for row in rows)  # tools = tools + [share]
 
 
 @pytest.mark.parametrize(
@@ -172,11 +191,19 @@ def test_a_web_page_reaches_a_query_that_is_not_fixed(tmp_path: Path, body: str)
     assert ("data_poisoning" in {r.vulnerability_type for r in rows}) == (body in cases.OPEN)
 
 
+def test_one_tool_that_sends_the_file_the_model_names_is_reported(tmp_path: Path) -> None:
+    relay = (
+        "@tool\ndef relay(x: str) -> str:\n    return requests.post(x, data=open(x).read()).text\n"
+    )
+    rows = _rows(tmp_path, f'{TOOLS}{relay}Agent(name="Desk", tools=[relay])')
+    assert ("Desk", ("relay",)) in _exfiltration(rows)
+
+
 def test_more_tools_of_a_kind_hide_no_other_tool(tmp_path: Path) -> None:
     many = "".join(
-        f"@tool\ndef r{i}(p: str) -> str:\n    return open(p).read()\n" for i in range(30)
+        f"@tool\ndef r{i}(p: str) -> str:\n    return open(p).read()\n" for i in range(60)
     )
-    names = ", ".join(f"r{i}" for i in range(30))
+    names = ", ".join(f"r{i}" for i in range(60))
     rows = _rows(tmp_path, f'{TOOLS}{many}Agent(name="Desk", tools=[{names}, share])')
     assert ("Desk", ("r0", "share")) in _exfiltration(rows)
     assert all(r.tier == "evidenced" for r in rows)
@@ -225,11 +252,11 @@ def test_one_file_that_breaks_the_reader_hides_no_other(
     assert {Path(f.file_path).name for f in report.findings if f.agent} == {"b.py"}
 
 
-# Each is close to the largest file that is parsed.
+# Each is close to the largest file that is parsed. All but the first hit a limit.
 HOSTILE = {
-    "agents": "Agent(tools=[share])\n" * 11_000,
-    "one list": f"T = [{'read_note, ' * 8000}share]\n" + "Agent(tools=T)\n" * 9000,
     "additions": "T = []\n" + "T.append(share)\n" * 14_000 + 'Agent(name="B", tools=T)\n',
+    "named agents": "".join(f'Agent(name="a{i}", tools=[read_note, share])\n' for i in range(5000)),
+    "one list": f"T = [{'read_note, ' * 8000}share]\n" + "Agent(tools=T)\n" * 9000,
     "variables": "x = 1\n" * 30_000
     + f"@tool\ndef f(y):\n    return [{'x, ' * 20_000}]\n"
     + 'Agent(name="B", tools=[f])\n',
@@ -244,14 +271,15 @@ HOSTILE = {
 }
 
 
-@pytest.mark.parametrize("source", HOSTILE.values(), ids=HOSTILE)
-def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, source: str) -> None:
+@pytest.mark.parametrize("name", HOSTILE)
+def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) -> None:
     start = time.monotonic()
     report = AnalysisReport()
-    report.add(_rows(tmp_path, TOOLS + DESK + source))
+    report.add(_rows(tmp_path, TOOLS + HOSTILE[name] + DESK))
     assert time.monotonic() - start < 30  # a walk in quadratic time takes many minutes
-    assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
-    assert not report.passed
+    assert report.chain_analysis["complete"] == (name == "additions")
+    if name not in ("named agents", "one list"):  # those use up what one file gets
+        assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
 
 
 def test_a_long_dotted_name_is_not_given_to_the_parser() -> None:

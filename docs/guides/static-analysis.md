@@ -21,6 +21,8 @@ ziran audit ./src/ --severity high
 
 ## The 10 Checks
 
+For Python agents there are also [combinations of tools](#combinations-of-an-agents-tools).
+
 | ID | Check | Severity | Description |
 |----|-------|----------|-------------|
 | SA001 | Secrets in system prompt | Critical | API keys, tokens, or passwords in system instructions |
@@ -80,7 +82,7 @@ Only these are left out:
 | Case | What you see |
 |------|--------------|
 | Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py` or `conftest.py`, that imports pytest or unittest or defines tests | `low`, and the message says that it is test code. A file you name yourself, the scripts of a skill and a script that a plugin's hook starts keep the full severity. |
-| A function no agent seems to use | Full severity. ZIRAN cannot yet tell which functions an agent reaches. |
+| A function no agent seems to use | Full severity. Another file can hand it to an agent. |
 | A variable called `terminal` that is used, as in `terminal.run(...)` or `return terminal` | Still reported, also when it holds the terminal of an airport. |
 | A file over 256 KiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
 
@@ -94,6 +96,47 @@ What is not found:
   (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text,
 - a command that is dangerous only for the word "terminal", such as
   `sandbox.run("x-terminal-emulator -e ./x.sh")`.
+
+## Combinations of an agent's tools
+
+For a Python file that uses LangChain, LangGraph, CrewAI or the OpenAI Agents SDK, `ziran audit` also
+reports what the tools of each agent can do together. One tool that reads a file and one that sends a
+request are harmless apart. In one agent, a text in the file can tell the model to send it away.
+
+```
+CC001  critical  Agent 'Report Agent': data_exfiltration via read_report (read_file, line 27)
+                 -> post_update (http_request, line 16)
+                 reports.py:37
+```
+
+The rows are the same as for a [Claude Code agent](claude-code.md): `CC001` for a chain and
+`LT001` for the lethal trifecta, with the severity of the chain. A critical one gives exit code `1`.
+With `--format json` each row has the `agent` and its `tools`. The file is parsed, never imported or run.
+
+ZIRAN reads the code of each tool and one step into the functions of the same file. It knows what the
+usual libraries do, the tools that the SDKs ship, and tool names such as `send_email`. What it cannot
+read, it says:
+
+```
+Agent 'Assistant' was not read in full, so a combination can be missing: search: 'kit.search' is
+outside this file (desk.py:12)
+```
+
+| Case | What you see |
+|------|--------------|
+| A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know | The message above, as a possible `CC001` row in JSON and SARIF. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
+| Too many tools, agents or steps for one analysis | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1` |
+| An agent in [test code](#sa003-on-python) | `low` |
+| `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only. |
+
+What is not found:
+
+- combinations across agents that work together, by a handoff or in a crew,
+- one tool that sends a file with a fixed name or a row of a database, since its code decides that and
+  not the model (a tool that sends the file the model names is reported),
+- an agent as a class with its tools in the class body (`class Desk(Agent): tools = [...]`),
+- agents in a file that imports none of the SDKs, and tools that a middleware adds,
+- a shell tool that only its description gives away.
 
 ## Example Output
 

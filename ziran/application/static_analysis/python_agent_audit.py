@@ -49,7 +49,7 @@ def python_agent_findings(tree: ast.Module, path: Path) -> list[StaticFinding]:
     cost = 0
     for agent in find_agents(tree, path.stem):
         nodes = _nodes(agent) if cost < _MAX_COST else {}
-        cost += 50 + len(nodes) ** 2
+        cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
         if cost > _MAX_COST:
             agent.gaps.append("the file has more agents than one analysis takes")
             agent.too_large = True

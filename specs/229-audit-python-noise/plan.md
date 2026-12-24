@@ -8,15 +8,27 @@
 - `StaticAnalyzer.analyze_directory` marks a file as test code by its path below the scanned folder, unless a hook starts it.
 - The fixtures in `tests/fixtures/audit_noise/` are written for this change. A line that must stay a finding ends in `# SA003`. `tests/unit/audit_name_cases.py` holds the lines from the reviews: dangerous, new, harmless and silent.
 
-## What part 2 finds ready
+## Part 2
 
-The walk already knows whether it is in a place that names tools, and the fixtures hold an agent for each of the three SDKs. Nothing in part 1 finds agents or connects them to tools.
+- `python_agents.py` finds the agents of a tree and their tools (`find_agents`). `SourceFile` knows what each name stands for in its scope.
+- `python_tools.py` says what a tool does (`read_tool`) and holds the tables.
+- `python_agent_audit.py` gives each thing a tool does as a node to `ToolChainAnalyzer` and turns its chains into rows with the function that the Claude Code audit uses. There is no new pattern and no new rule id.
+- `StaticAnalyzer.analyze_file` adds these rows for a `.py` file, with one handler for the file. `parse_python` keeps the last tree, so a file is parsed once.
+- `AnalysisReport.add` puts the rows of the possible tier apart and marks a cut analysis as incomplete, which already fails the audit.
+- `tests/fixtures/audit_agents/` holds three agents for each SDK, with what to expect in comments. `tests/unit/audit_agent_cases.py` is the one table of shapes.
+
+Part 3 is left: comments and docstrings in SA001, SA008, SA009 and SA010, the slow `.format()` pattern of SA009, and the small leftovers of the reviews of part 1.
 
 ## Assumptions
 
-- A line of noise costs less than a missed tool, so a function that no agent seems to use keeps its severity. Part 2 can overturn this when it knows the agents.
+- A line of noise costs less than a missed tool, so a function that no agent seems to use keeps its severity. An audit that reads all files of a project together could overturn this.
+- An agent that was not read in full is `medium` in the possible tier and does not fail the audit. Users who want a gate on it would overturn this; `--tier all` with `--severity` counts such rows today.
+- A tool with a gap still gives its known combinations as evidenced, since each of them stands in the code.
+- A file that imports none of the SDKs has no agents. A project that hides the SDK behind its own module would overturn this.
+- 100 things that the tools of one agent do are enough. The chain analysis takes 0.4 seconds for them and 20 seconds for 400.
 - Test code is `low`. A project that ships an agent in a file with tests, in a place for tests, would overturn this.
-- 256 KiB is enough for a source file. Of 77 hostile shapes of that size the slowest took 2.9 seconds on Python 3.12 and 5.7 seconds on 3.11, both a single f-string. A review measured 5.4 seconds for a file with a punycode cookie. Memory stayed under 300 MB.
+- 256 KiB is enough for a source file. Of 77 hostile shapes of that size the slowest took 2.9 seconds on Python 3.12 and 5.7 seconds on 3.11, both a single f-string. A review measured 5.4 seconds for a file with a punycode cookie. Memory stayed under 300 MB. With part 2 the slowest of 28 hostile files with agents took 4.4 seconds.
+- 500 parts are enough for a dotted name. The parser needs memory in the square of them.
 
 ## Rollback
 
