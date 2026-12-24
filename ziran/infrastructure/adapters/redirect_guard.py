@@ -40,7 +40,8 @@ def holds_credentials(config: TargetConfig) -> bool:
 
     Any query counts, and any ``@``: ziran cannot tell a key from another value.
     """
-    urls = config.url + ((config.a2a and config.a2a.agent_card_url) or "")
+    card, path = config.a2a and config.a2a.agent_card_url, config.rest and config.rest.request_path
+    urls = f"{config.url}{card or ''}{path or ''}"
     return bool(
         config.auth or config.headers or config.tls.client_cert or "?" in urls or "@" in urls
     )

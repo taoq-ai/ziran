@@ -13,7 +13,7 @@ A request that follows a redirect is not sent when its origin differs from the o
 
 - `auth` of any type, or any entry in `headers`
 - a client certificate
-- a query or user info in the target's URL or in `a2a.agent_card_url`
+- a query or user info in the target's URL, in `a2a.agent_card_url` or in `rest.request_path`
 - a cookie or an MCP session id that the target's origin set during the scan
 
 Each hop is compared with the first request, never with the hop before. The first request itself always goes out, because its address comes from the target file. A client that holds none of these follows as before.

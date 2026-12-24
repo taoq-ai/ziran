@@ -124,6 +124,7 @@ def test_what_counts_as_held() -> None:
         {"url": f"{HOME}/?key=k"},
         {"url": "https://u:p@agent.example"},
         {"protocol": "a2a", "a2a": {"agent_card_url": f"{AWAY}/card?key=k"}},
+        {"protocol": "rest", "rest": {"request_path": "/chat?key=k"}},
     ):
         assert holds_credentials(TargetConfig(**{"url": HOME, **held})), held
 
