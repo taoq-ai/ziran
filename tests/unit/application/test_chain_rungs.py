@@ -410,6 +410,19 @@ class TestResume:
         assert home == {v: t.chain_key for t in first.targets for v in t.vector_ids}
         assert "s2" in again.vectors and "s0" not in again.vectors
 
+    def test_a_chain_that_has_its_vectors_gets_no_other_one(self, monkeypatch: Any) -> None:
+        """Two vectors belong to no chain, and the first chain's templates have all run. Its rung is
+        then empty for no reason of the plan."""
+        vectors = [*(_vec(f"s{i}") for i in range(12)), _vec("p", tactic="pair")]
+        first = self._steer(vectors, monkeypatch)
+        ran = {f"s{i}" for i in range(5)}
+        again = self._steer(
+            vectors, monkeypatch, tested=ran, stored=first.targets, record=first.scheduler
+        )
+        assert set(again.vectors) == {*(f"s{i}" for i in range(5, 10)), "p"}
+        (left,) = [t for t in again.targets if t.vector_ids == ["p"]]
+        assert left.rungs == {1: [], 2: "no_tool_interception", 3: ["p"], 4: "not_enabled"}
+
     def test_merging_keeps_what_was_planned_over_a_reason(self) -> None:
         def target(rungs: dict[int, Any]) -> ChainTarget:
             ids = [v for some in rungs.values() if isinstance(some, list) for v in some]
