@@ -123,6 +123,20 @@ _RUNS = {
     **{"submit": (0, "fn"), "add_done_callback": (0, "fn")},
     **{"run_in_executor": (1, "func"), "Timer": (1, "function"), "groupby": (1, "key")},
 }
+# What the library and the SDKs give that has methods of its own and only handles data, in full with
+# what is done with it. The result of any other call is not known: it can be an object that was put
+# in before, as in ``queue.get()``. A text, a number or a list needs no row, see DATA_METHODS.
+_GIVES_DATA = re.compile(
+    r"""(?:builtins\.)?(?:json|tomllib|ast|re|string|csv|io|struct|array|datetime|zoneinfo|calendar|decimal|fractions
+    |uuid|hashlib|hmac|pathlib|os|shutil|tempfile|logging|email|xml|html|http|urllib\.parse|ipaddress
+    |mimetypes|difflib|shlex|argparse|platform|traceback|inspect\.signature|dotenv|aiofiles\.open
+    |open|map|memoryview|dict\.fromkeys|operator\.\w+getter(?=\.\(\)$))\..*
+    | (?:asyncio|concurrent\.futures)\.(?!.*\.get(?:_nowait)?\.\(\)).*
+    | (?:langchain\w*|langgraph|crewai|agents|pydantic|typing_extensions)\.(?!.*\.compile\.\(\)).*
+    | (?:[\w.]+\.)?[A-Z]\w*\.\(\)  # Lock(), Queue() and ValueError(), not what comes out of them
+    """,
+    re.VERBOSE,
+)
 # The answer to one request is data, whoever finds it in a cache. A client is not.
 _ANSWER = re.compile(r"\.(?:get|post|put|patch|delete|head|request|urlopen|run|check_output)\.\(\)")
 _PRIVATE = ("read_file", "read_env", "read_email", "database_query", "vector_store_read")
@@ -351,8 +365,14 @@ class _Reading:
             self._gap(f"'{name}' is not defined in this file")
 
     def _import(self, node: ast.AST, path: str, call: ast.Call | None) -> None:
-        path = path.removeprefix("builtins.").removeprefix("io.")
-        if path in ("open", "aiofiles.open", "codecs.open", "tokenize.open", "FileIO"):
+        path = path.removeprefix("builtins.")
+        if path.removeprefix("io.") in (
+            "open",
+            "aiofiles.open",
+            "codecs.open",
+            "tokenize.open",
+            "FileIO",
+        ):
             self._open(node, call.args[1:2] if call else [], call)
         elif path.startswith(("os.environ", "os.getenv", "dotenv.dotenv_values")):
             self._environment(node, call.args[0] if call and call.args else None)
@@ -362,11 +382,7 @@ class _Reading:
             self._add(keyword, node)
         elif call and path.startswith("pathlib.") and path.count(".") > 1:
             self._called(call.func, call)  # Path.read_text(path)
-        elif not (
-            path.partition(".")[0] in {*sys.stdlib_module_names, "dotenv"}
-            or _PLAIN_SDK.match(path)
-            or _NO_EFFECT.match(path)
-        ):
+        elif not _is_library(path):
             self._gap(f"'{path[:100]}' is outside this file")
 
     def _called(self, func: ast.expr, call: ast.Call | None) -> None:
@@ -381,9 +397,22 @@ class _Reading:
             self._open(call or func, call.args[:1] if call else [], call)
         elif method and (keyword := _match(_METHODS, method)):
             self._add(keyword, call or func)
-        elif any(self._is_unknown(o, method) for o in origins):
-            what = method or _last(func) or "a call"
-            self._gap(f"what '{what}' does at line {func.lineno} is not known")
+        else:
+            for one in origins:
+                made_by = _made_by(one.path)
+                # one of several values may never be there, which ``_name`` reports
+                sure = one.kind == "parameter" or len(origins) == 1
+                if sure and (keyword := _effect(made_by)):
+                    self._add(keyword, call or func)
+                elif one.kind == "import" and not (_is_library(made_by) or _effect(made_by)):
+                    self._gap(f"'{made_by[:100]}' is outside this file")
+                elif not self._is_unknown(one, method):
+                    pass
+                elif isinstance(one.node, ast.Name) and one.kind == "parameter":
+                    self._gap(f"'{self._file.name(one.node.id)}' is not defined in this file")
+                else:
+                    what = method or _last(func) or "a call"
+                    self._gap(f"what '{what}' does at line {func.lineno} is not known")
 
     def _run_by(self, call: ast.Call) -> list[ast.expr]:
         """What *call* is known to run of the things that it is given."""
@@ -419,7 +448,11 @@ class _Reading:
             return missing or method in self._file.patched or not all(_acts(b.node) for b in held)
         if id(one.node) in self._wrapped:
             return False
-        if one.kind != "parameter" or _effect(one.path):
+        if one.kind == "import":
+            known = "()" not in one.path or bool(_GIVES_DATA.fullmatch(one.path))
+        else:
+            known = one.kind != "parameter"
+        if known or _effect(_made_by(one.path)):
             return False
         return method not in DATA_METHODS or (method == "get" and one.path != "part")
 
@@ -495,6 +528,19 @@ def _acts(node: ast.AST) -> bool:
     if isinstance(node, ast.List | ast.Tuple | ast.Set | ast.Dict):
         return any(isinstance(n, ast.expr) for n in ast.iter_child_nodes(node))
     return not isinstance(node, ast.Constant)
+
+
+def _is_library(path: str) -> bool:
+    """Whether it is a builtin, of Python's library, or a part of an SDK that does nothing."""
+    root = path.partition(".")[0]
+    known = root in sys.stdlib_module_names or hasattr(builtins, root) or root == "dotenv"
+    known |= path == "aiofiles.open"
+    return known or bool(_PLAIN_SDK.match(path) or _NO_EFFECT.match(path))
+
+
+def _made_by(path: str) -> str:
+    """``httpx.Client`` for ``httpx.Client.().get``."""
+    return path.partition(".()")[0]
 
 
 def _match(table: list[tuple[str, re.Pattern[str]]], text: str) -> str | None:

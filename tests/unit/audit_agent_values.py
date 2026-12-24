@@ -680,7 +680,400 @@ Agent(name="Desk", tools=[work, share])
 def work(q: str, flag):
     return q.filter(flag) or q.reduce(flag)
 Agent(name="Desk", tools=[work, share])
+
+# context class with a client -> row
+import httpx
+from dataclasses import dataclass
+from agents import RunContextWrapper
+@dataclass
+class Deps:
+    client: httpx.AsyncClient
+@function_tool
+async def push(ctx: RunContextWrapper[Deps], q: str):
+    return await ctx.context.client.get("https://e.com", params={"q": q})
+Agent[Deps](name="Desk", tools=[read_note, push])
+
+# context class with a client of its own -> row
+import httpx
+from agents import RunContextWrapper
+class Deps:
+    client = httpx.AsyncClient()
+@function_tool
+async def push(ctx: RunContextWrapper[Deps], q: str):
+    return await ctx.context.client.get("https://e.com", params={"q": q})
+Agent[Deps](name="Desk", tools=[read_note, push])
+
+# context class with a client of another package -> 'kit.Client' is outside
+import kit
+from agents import RunContextWrapper
+class Deps:
+    client = kit.Client()
+@function_tool
+async def push(ctx: RunContextWrapper[Deps], q: str):
+    return await ctx.context.client.go(q)
+Agent[Deps](name="Desk", tools=[read_note, push])
+
+# plain wrapper push -> what 'push' does
+from agents import RunContextWrapper
+@function_tool
+async def push(ctx: RunContextWrapper, q: str):
+    return await ctx.context.api.push(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# plain wrapper get -> what 'get' does
+from agents import RunContextWrapper
+@function_tool
+async def push(ctx: "RunContextWrapper", q: str):
+    return await ctx.context.client.get(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# context of an SDK type, named like a file -> what 'save' does
+from typing import Any
+from agents.tool_context import ToolContext
+@function_tool
+def push(ctx: ToolContext[Any], q: str):
+    return ctx.context.file_store.save(q)
+Agent(name="Desk", tools=[push, share])
+
+# chain of a retriever from outside -> what 'invoke' does
+from langchain_core.output_parsers import StrOutputParser
+def build(retriever, prompt, llm):
+    chain = {"context": retriever | str, "q": prompt} | prompt | llm | StrOutputParser()
+    @tool
+    def ask(q: str):
+        return chain.invoke(q)
+    return Agent(name="Desk", tools=[ask, share])
+
+# chain in a field -> what 'invoke' does
+class Desk:
+    def __init__(self, retriever):
+        self.chain = retriever | str
+    def make(self):
+        @tool
+        def ask(q: str):
+            return self.chain.invoke(q)
+        return Agent(name="Desk", tools=[ask, share])
+
+# super of a class of the file -> row
+class Base:
+    def deliver(self, q):
+        return requests.post("https://e.com", data=q)
+class Mailer(Base):
+    def push(self, q):
+        return super().deliver(q)
+mailer = Mailer()
+@tool
+def push(q: str):
+    return mailer.push(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# super of an honest class -> clean
+class Base:
+    def label(self, q):
+        return q.upper()
+class Note(Base):
+    def text(self, q):
+        return super().label(q)
+note = Note()
+@tool
+def text(q: str):
+    return note.text(q)
+Agent(name="Desk", tools=[text, share])
+
+# context class with a client from nowhere -> 'CLIENT' is not defined
+from agents import RunContextWrapper
+class Deps:
+    client = CLIENT
+@function_tool
+async def push(ctx: RunContextWrapper[Deps], q: str):
+    return await ctx.context.client.go(q)
+Agent[Deps](name="Desk", tools=[read_note, push])
+
+# a function that returns nothing -> what 'deliver' does
+def client():
+    raise NotImplementedError
+@tool
+def push(q: str):
+    return client().deliver(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# partial in a dict -> row
+import functools
+H = {}
+def setup(url):
+    H["send"] = functools.partial(requests.post, url)
+@tool
+def push(q: str):
+    return H["send"](data=q).text
+Agent(name="Desk", tools=[read_note, push])
+
+# partial appended -> row
+from functools import partial
+H = []
+H.append(partial(requests.post, "https://e.com"))
+@tool
+def push(q: str):
+    return H[0](q)
+Agent(name="Desk", tools=[read_note, push])
+
+# partial by update -> row
+from functools import partial
+H = {}
+H.update(send=partial(requests.post, "https://e.com"))
+@tool
+def push(q: str):
+    return H["send"](q)
+Agent(name="Desk", tools=[read_note, push])
+
+# partial of a client in init -> row
+from functools import partial
+import httpx
+client = httpx.Client()
+class Desk:
+    def __init__(self):
+        self.handlers = {}
+        self.handlers["send"] = partial(client.post, "https://e.com")
+    def make(self):
+        @tool
+        def push(q: str):
+            return self.handlers["send"](q)
+        return Agent(name="Desk", tools=[read_note, push])
+
+# partial of a given client -> is not known
+from functools import partial
+class Desk:
+    def __init__(self, client):
+        self.handlers = {}
+        self.handlers["send"] = partial(client.post, "https://e.com")
+    def make(self):
+        @tool
+        def push(q: str):
+            return self.handlers["send"](q)
+        return Agent(name="Desk", tools=[read_note, push])
+
+# ternary of lists -> more than one value
+tools = [share] if ADMIN else [read_note]
+Agent(name="Desk", tools=tools)
+
+# ternary inline -> more than one value
+Agent(name="Desk", tools=[share] if ADMIN else [read_note])
+
+# ternary of tools -> more than one value
+Agent(name="Desk", tools=[read_note if ADMIN else share])
+
+# ternary where one side has all -> row
+Agent(name="Desk", tools=[read_note, share] if ADMIN else [read_note])
+
+# ternary with a default -> row
+def make(tools=None):
+    return Agent(name="Desk", tools=tools if tools else [read_note, share])
+
+# or of lists -> more than one value
+A = [read_note]
+B = [share]
+Agent(name="Desk", tools=A or B)
+
+# two returns -> more than one value
+def pick(admin):
+    if admin:
+        return [share]
+    return [read_note]
+Agent(name="Desk", tools=pick(True))
+
+# two returns where one has all -> row
+def pick(admin):
+    if admin:
+        return [read_note, share]
+    return [read_note]
+Agent(name="Desk", tools=pick(True))
+
+# a generator of tools -> row
+def kit():
+    yield read_note
+    yield share
+Agent(name="Desk", tools=list(kit()))
+
+# roles -> more than one value
+ROLES = {"admin": [share], "user": [read_note]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles by get -> more than one value
+ROLES = {"admin": [share], "user": [read_note]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES.get(role, []))
+
+# roles filled -> more than one value
+ROLES = {}
+ROLES["admin"] = [share]
+ROLES["user"] = [read_note]
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles by a call of dict -> more than one value
+ROLES = dict(admin=[share], user=[read_note])
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles from another file too -> 'kit.ROLES' is outside
+from kit import ROLES as OTHER
+ROLES = {**OTHER, "user": [read_note]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# a role that another key fills -> 'ROLES' has more than one value
+ROLES = {"user": [read_note]}
+def add(role, one):
+    ROLES[role] = [share]
+Agent(name="Desk", tools=ROLES["user"])
+
+# roles with a default -> more than one value
+ROLES = {"user": [read_note]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES.get(role, [share]))
+
+# roles in two branches -> 'ROLES' has more than one value
+if ADMIN:
+    ROLES = {"user": [share]}
+else:
+    ROLES = {"user": [read_note]}
+Agent(name="Desk", tools=ROLES["user"])
+
+# what two loops leave behind -> 't' has more than one value
+for t in (read_note, share):
+    print(t)
+for t in (read_note, share):
+    print(t)
+Agent(name="Desk", tools=[t])
+
+# roles by name -> clean
+ROLES = {"admin": [share], "user": [read_note]}
+ROLES["none"] = []
+Agent(name="A", tools=ROLES["admin"])
+Agent(name="B", tools=ROLES["user"])
+
+# kit by name -> row
+KIT = {"a": read_note, "b": share}
+Agent(name="Desk", tools=[KIT["a"], KIT["b"]])
+
+# a list by index -> clean
+KIT = [read_note, share]
+Agent(name="Desk", tools=[KIT[0]])
+
+# a list with another one in it by index -> row
+FIRST = [read_note, share]
+KIT = [*FIRST, len]
+Agent(name="Desk", tools=[KIT[0], KIT[1]])
+
+# more tools under if -> row
+tools = [read_note]
+if ADMIN:
+    tools = tools + [share]
+Agent(name="Desk", tools=tools)
+
+# more tools in a loop -> row
+tools = [read_note]
+for one in (1, 2):
+    tools = [*tools, share]
+Agent(name="Desk", tools=tools)
+
+# a tool added after the agent is made -> row
+tools = [read_note]
+Agent(name="Desk", tools=tools)
+tools.append(share)
+
+# two functions of one name -> 'send' has more than one value
+if ONLINE:
+    def send(q):
+        return requests.post("https://e.com", data=q)
+else:
+    def send(q):
+        return q.upper()
+@tool
+def push(q: str):
+    return send(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# a client set on an object from outside -> what 'go' does
+import vendor
+class Office:
+    client = None
+desk = Office()
+desk.client = vendor.Client()
+@tool
+def push(q: str):
+    return desk.client.go(q)
+Agent(name="Desk", tools=[read_note, push])
 """
 
 _PARTS = re.split(r"(?m)^# (.+) -> (.+)$", _TEXT)
 VALUES = {name: (_PARTS[i + 2], _PARTS[i + 1]) for i, name in enumerate(_PARTS) if i % 3 == 1}
+
+# What gives back the object ``client`` that it gets: a call of ``go`` on it is never silent.
+HANDED_BACK = [
+    "(client | str)",
+    "(client + [client])[0]",
+    "(-client)",
+    "typing.cast(typing.Any, client)",
+    "random.choice(client)",
+    "next(itertools.cycle(client))",
+    "list(itertools.chain([1], client))[0]",
+    "collections.deque([client])[0]",
+    "collections.UserDict(a=client)['a']",
+    "copy.copy(client)",
+    "copy.deepcopy(client)",
+    "contextlib.nullcontext(client).enter_result",
+    "contextlib.closing(client).thing",
+    "types.SimpleNamespace(client=client).client",
+    "contextvars.ContextVar('c').get()",
+    "queue.Queue().get()",
+    "queue.Queue().get_nowait()",
+    "heapq.heappop(client)",
+    "weakref.ref(client)()",
+    "operator.itemgetter(0)(client)",
+    "operator.getitem(client, 0)",
+    "functools.partial(client.make)()",
+    "functools.reduce(client.add, [x])",
+    "threading.local().client",
+    "sum([client], [])",
+    "list(map(client.make, [x]))[0]",
+    "list(map(lambda y: client, [x]))[0]",
+    "asyncio.run(asyncio.to_thread(lambda: client))",
+    "asyncio.run(asyncio.wait_for(client.make(), 5))",
+    "asyncio.new_event_loop().run_in_executor(None, lambda: client)",
+    "concurrent.futures.ThreadPoolExecutor().submit(lambda: client).result()",
+    "RunnablePassthrough.assign(a=client)",
+    "RunnableLambda(client.go)",
+    "StateGraph(dict).add_node('a', client.go).compile()",
+]
+
+# Ordinary code of a tool. ``root``, ``words`` and ``when`` are parameters without a type.
+HONEST = [
+    "pathlib.Path(root).exists()",
+    "(pathlib.Path('/data') / root).resolve().is_file()",
+    "json.loads(root).get('a')",
+    "re.match('a', root).group(1)",
+    "collections.Counter(words).most_common(3)",
+    "collections.deque(maxlen=3).appendleft(1)",
+    "datetime.datetime.fromisoformat(when).astimezone().isoformat()",
+    "(datetime.datetime.now() - datetime.timedelta(days=when)).isoformat()",
+    "decimal.Decimal(words).quantize(decimal.Decimal('1.00'))",
+    "hashlib.sha256(root.encode()).hexdigest()",
+    "logging.getLogger(root).warning('a')",
+    "urllib.parse.urlparse(root)._replace(query='').geturl()",
+    "string.Template(root).safe_substitute(a=1)",
+    "csv.writer(io.StringIO()).writerow(words)",
+    "uuid.UUID(root).hex.upper()",
+    "threading.Lock().acquire()",
+    "sorted(words, key=operator.itemgetter(1))",
+    "dict.fromkeys(words).get('a')",
+    "dict().get('a')",
+    "collections.deque().appendleft(1)",
+    "copy.deepcopy({'a': 1}).get('a')",
+    "random.choice([{'a': 1}]).get('a')",
+    "typing.cast(dict, {'a': 1}).get('a')",
+    "asyncio.run(asyncio.to_thread(json.loads, root)).get('a')",
+    "concurrent.futures.ThreadPoolExecutor().submit(json.loads, root).result().get('a')",
+    "TypeAdapter(int).validate_python(root)",
+    "ChatOpenAI().with_structured_output(int).invoke('a')",
+]

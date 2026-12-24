@@ -125,10 +125,10 @@ outside this file (desk.py:12)
 | Case | What you see |
 |------|--------------|
 | A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
-| A name with more than one value (`if ADMIN: tools = [...]`), or agents made in a loop with other tools in each turn | The same message. ZIRAN does not add up what cannot be true at once. |
+| Tools with more than one value (`if ADMIN: tools = [...]`, `[send] if admin else [read]`, two `return`s, `ROLES[role]`), or agents made in a loop with other tools in each turn | The same message. ZIRAN does not add up what cannot be true at once. When one of the lists has all the tools of the others, it counts. |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
-| Too many tools, agents or steps for one analysis, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
+| Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
 | An agent in [test code](#sa003-on-python) | `low` |
 | `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only, so there is no way yet to accept a combination of a Python agent. |
 | A symbolic link to a `.py` file | It is followed and read |
@@ -154,14 +154,17 @@ these, which are silent by choice, since a message for each would name honest ag
 - a method handed to a function of the standard library that ZIRAN does not know to run it, such as
   `atexit.register(client.go)`. It does follow `sorted(key=...)`, `min`, `max`, `filter`, `map`,
   `functools.reduce`, `call_soon`, `add_done_callback`, `threading.Timer`, threads and executors,
-- `client.pop(x)`, `client.update(x)` and other methods that a dict, a list or a text has too, on an object
-  that ZIRAN does not know, and `ctx["client"].get(x)` when `ctx` is a `dict[str, Any]`,
+- `client.pop(x)`, `client.update(x)`, `client.insert(x)`, `db.orders.find(x)` and other methods that a
+  dict, a list or a text has too, on an object that ZIRAN does not know, and `ctx["client"].get(x)` when `ctx` is a `dict[str, Any]`,
 - what an object does in an operator, a loop or an assignment, such as `client << x` or `client[x] = y`,
+  and what stands to the right of a `/`,
+- a method that a class of the file does not have and pydantic adds to its models, by its name: `model_...`,
+  `parse_...`, `json` and `construct`,
 - type annotations in a tool, methods of a caught exception, `os.environ["K"] = x`, and a variable with a
   fixed name that does not say it is a secret, such as `os.environ["REGION"]`,
 - a request in another function that only fills a cache the tool reads from.
 
-Each file has its own limits for size and steps. There is no time limit for all files together.
+Each file has its own limits for size, steps and time. There is no time limit for all files together.
 
 ## Example Output
 

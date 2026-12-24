@@ -598,6 +598,37 @@ def build(go):
         return await go(context, x)
     {agent}
 """,
+    "a plain wrapper": """
+from agents import RunContextWrapper
+def reach(context: RunContextWrapper):
+    return context.context.worker
+{tool}
+    return await reach(context).go(context, x)
+{agent}
+""",
+    "an operator": """
+def build(worker):
+    chain = worker | str
+    {tool}
+        return await chain.go(context, x)
+    {agent}
+""",
+    "the standard library": """
+import typing
+def build(worker):
+    {tool}
+        return await typing.cast(typing.Any, worker).go(context, x)
+    {agent}
+""",
+    "a partial in a dict": """
+import functools
+KIT = {}
+def start(worker):
+    KIT["go"] = functools.partial(worker.go, 1)
+{tool}
+    return await KIT["go"](x)
+{agent}
+""",
     "a thread": """
 import asyncio
 def build(worker):

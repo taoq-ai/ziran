@@ -8,7 +8,9 @@ cannot explain comes back as such, so that the caller reports it.
 from __future__ import annotations
 
 import ast
+import builtins
 import re
+import time
 from collections import defaultdict
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -21,22 +23,34 @@ MAX_NAME = 200  # characters; the providers of models allow 64 for a tool
 MAX_PATH = 500  # of an imported name in full
 _MAX_STEPS = 300_000  # names and values looked at for one agent
 _MAX_STEPS_OF_FILE = 2_000_000
+_MAX_SECONDS = 10  # for one file, since not every loop below counts its steps
 _MAX_VISITS = 8  # of one value on the way to its ends: node = node.left if small else node.right
 _NOWHERE = -1  # the block of what another function sets, which can happen at any time
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 _Scope = ast.Module | Function | ast.Lambda | ast.ClassDef | Comprehension
+_Gives = ast.Return | ast.Yield | ast.YieldFrom
 _Loop = ast.For | ast.AsyncFor | ast.While
 
 DATA_METHODS = {m for kind in (str, bytes, list, dict, set, tuple, int, float) for m in dir(kind)}
 _PLAIN_TYPE = re.compile(
     "str|bytes|int|float|bool|list|dict|set|tuple|List|Dict|Literal|date|datetime"
 )
-# Builtins that give back what they get, or a part of it.
+# What gives back what it gets, a part of it, or a thing that holds it.
 _HANDS_BACK = re.compile(
-    "list|tuple|set|dict|sorted|reversed|filter|iter|next|zip|enumerate|getattr|min|max"
+    r"""list|tuple|set|frozenset|dict|sorted|reversed|filter|iter|next|zip|enumerate|getattr|min|max|sum
+    |aiter|anext | (?:copy|itertools|functools|contextlib|types|heapq|weakref|dataclasses)\.[\w.]+
+    | collections\.(?!Counter)[\w.]+ | typing\.cast | (?:random|secrets)\.(?:choices?|sample)
+    | asyncio\.(?:run|gather|wait|wait_for|shield|create_task|ensure_future|as_completed)
+    | langchain_core\.runnables\.[\w.]+""",
+    re.VERBOSE,
 )
+# What gives back the result of a function it gets, by the place of that function.
+_RUNS_FOR_RESULT = {
+    **dict.fromkeys(("map", "to_thread", "run_sync", "submit", "create_task"), 0),
+    "run_in_executor": 1,
+}
 
 
 class Bound(NamedTuple):
@@ -59,6 +73,7 @@ class Names:
         self.cut = False  # a name was longer than the limit
         self.patched: set[str] = set()  # attributes that are set from outside: api.post = other
         self._steps = self._steps_of_agent = 0
+        self._end = time.monotonic() + _MAX_SECONDS
         # by the id of a node or of a list of statements; the tree keeps the ids alive
         self._scope: dict[int, _Scope] = {}
         self._block: dict[int, int] = {}
@@ -168,9 +183,10 @@ class Names:
                     for one in given:
                         self._add(node, node.func.value, one)
 
-    def _add(self, node: ast.AST, target: ast.AST, value: ast.AST) -> None:
+    def _add(self, node: ast.AST, target: ast.AST, value: ast.expr) -> None:
         while isinstance(target, ast.Subscript):  # KIT["web"].append(send)
-            target = target.value
+            key = target.slice if isinstance(target.slice, ast.Constant) else ast.Constant(None)
+            target, value = target.value, ast.Dict([key], [value], lineno=value.lineno)
         base, parts = _dotted(target)
         if isinstance(base, ast.Call) and parts[-1:] == ["setdefault"]:
             return
@@ -209,7 +225,7 @@ class Names:
         if isinstance(target, ast.Starred):
             target = target.value
         if isinstance(target, ast.Subscript):  # TOOLS["read"] = read_note
-            self._add(target, target.value, _list_of(value))
+            self._add(target, target, value)
             return
         base, parts = _dotted(target)
         if base is not None:
@@ -262,7 +278,11 @@ class Names:
     def spend(self, steps: int = 1) -> None:
         self._steps += steps
         self._steps_of_agent += steps
-        if self._steps_of_agent > _MAX_STEPS or self._steps > _MAX_STEPS_OF_FILE:
+        if (
+            self._steps_of_agent > _MAX_STEPS
+            or self._steps > _MAX_STEPS_OF_FILE
+            or time.monotonic() > self._end
+        ):
             raise _TooLargeError
 
     def nodes(self, node: ast.AST) -> Iterator[ast.AST]:
@@ -369,9 +389,10 @@ class Names:
         """All that *node* can be, followed to the ends.
 
         A "definition" is a class of the file, or an object of it, or a function. An "import" is a
-        thing from outside, and its path goes on with what is done with it. A "parameter" is what
-        the file does not explain; its path is that of its type, or "part" in data such as
-        ``dict[str, Any]``. A "value" is data. Whoever calls something harmless has to look at each.
+        thing from outside or a builtin, and its path goes on with what is done with it. A
+        "parameter" is what the file does not explain; its path is that of its type, or "part" in
+        data such as ``dict[str, Any]``. A "value" is data. Whoever calls something harmless has to
+        look at each. Only what is listed here is data: all else is not explained.
         """
         found: list[Bound] = []
         visits: defaultdict[int, int] = defaultdict(int)
@@ -391,16 +412,25 @@ class Names:
             match one:
                 case ast.Attribute():
                     stack.append((one.value, (self.name(one.attr), *path)))
-                case ast.Call(func=ast.Name(id=name)) if _HANDS_BACK.fullmatch(
-                    name[:MAX_NAME]
-                ) and not self._near(one, name, True):
+                case ast.Call() if _HANDS_BACK.fullmatch(self._outside(one.func)):
+                    found.append(Bound("value", one))  # a list, or another thing that holds them
                     below = [*one.args, *(k.value for k in one.keywords)]
+                case ast.Call(func=ast.Name(id="super")) if owner := self._class_of(
+                    self.scope(one)
+                ):
+                    below = owner.bases
                 case ast.Call():
                     stack.append((one.func, ("()", *path)))
+                    at = _RUNS_FOR_RESULT.get((_dotted(one.func)[1] or [""])[-1], len(one.args))
+                    stack += [(run, ("()", *path)) for run in one.args[at : at + 1]]
                 case ast.Await() | ast.Starred() | ast.NamedExpr() | ast.Subscript():
                     below = [one.value]
                 case ast.BoolOp():
                     below = one.values
+                case ast.UnaryOp():
+                    below = [one.operand]
+                case ast.BinOp():  # a path and a name below it are a path
+                    below = [one.left] if isinstance(one.op, ast.Div) else [one.left, one.right]
                 case ast.IfExp():
                     below = [one.body, one.orelse]
                 case ast.ListComp() | ast.SetComp() | ast.GeneratorExp():
@@ -439,14 +469,23 @@ class Names:
                     bounds = self._near(one, self.name(one.id), True)
                     for b in bounds:
                         self._follow(b, path, stack, found)
-                    if not bounds:  # str.upper
-                        found.append(Bound("value", one))
-                case ast.MatchAs() | ast.MatchStar() | ast.MatchMapping():
-                    found.append(Bound("parameter", one))
-                case _:
+                    if not bounds and hasattr(builtins, one.id):  # str.upper
+                        found.append(Bound("import", one, self._then(one.id, path)))
+                    elif not bounds:
+                        found.append(Bound("parameter", one))
+                # what a caught exception does is silent by choice (spec 229)
+                case ast.Constant() | ast.JoinedStr() | ast.Compare() | ast.ExceptHandler():
                     found.append(Bound("value", one))
+                case _:
+                    found.append(Bound("parameter", one))
             stack += [(value, path) for value in below if value]
-        return found
+        return found or [Bound("parameter", node)]  # a RunContextWrapper without a type in it
+
+    def _outside(self, func: ast.expr) -> str:
+        """The full name of a builtin or an imported thing, else an empty text."""
+        if isinstance(func, ast.Name) and not self._near(func, self.name(func.id), True):
+            return self.name(func.id)
+        return self.path(func)
 
     def _follow(
         self,
@@ -508,14 +547,13 @@ class Names:
             stack += [(one, path) for one in classes]
             if not classes:
                 full = "".join([self.full(b, parts) for b in named if b.kind == "import"][:1])
-                full = "part" if part else full and self._then(full, path)
-                found.append(Bound("parameter", bound.node, full))
+                found.append(Bound("parameter", bound.node, "part" if part else full))
 
-    def returned(self, function: ast.AST) -> list[ast.expr]:
+    def returned(self, function: ast.AST, kinds: tuple[type[_Gives], ...] = ()) -> list[ast.expr]:
         return [
             n.value
             for n in self.nodes(function)
-            if isinstance(n, ast.Return | ast.Yield) and n.value and self.scope(n) is function
+            if isinstance(n, kinds or _Gives) and n.value and self.scope(n) is function
         ]
 
 

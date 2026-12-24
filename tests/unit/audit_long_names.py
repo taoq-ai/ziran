@@ -83,8 +83,10 @@ def main(folder: Path) -> None:
         text = b"x" * 500_000 + b"-" + b"a" * 500_000
         long, short = (b"# coding: %s\nimport agents\n" % codec.encode() + t for t in (text, b""))
         found[f"codec {codec[:20]}"] = [read(long), read(short)]
-    found["memory"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
-    print(json.dumps(found))
+    # ru_maxrss starts at the peak of the process that started this one, here the whole test run
+    status = Path("/proc/self/status").read_text()
+    memory = int(status.partition("VmHWM:")[2].split()[0]) // 1024
+    print(json.dumps({"places": found, "memory": memory}))
 
 
 if __name__ == "__main__":

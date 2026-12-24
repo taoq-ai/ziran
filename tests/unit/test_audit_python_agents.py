@@ -15,10 +15,10 @@ from click.testing import CliRunner
 
 from tests.unit import audit_agent_cases as cases
 from tests.unit.audit_agent_cases import TOOLS
-from tests.unit.audit_agent_values import VALUES
+from tests.unit.audit_agent_values import HANDED_BACK, HONEST, VALUES
 from ziran.application.cicd.sarif import generate_audit_sarif
 from ziran.application.knowledge_graph import chain_analyzer
-from ziran.application.static_analysis import python_agent_audit
+from ziran.application.static_analysis import python_agent_audit, python_scopes
 from ziran.application.static_analysis.analyzer import (
     AnalysisReport,
     StaticAnalyzer,
@@ -300,6 +300,52 @@ def test_what_a_call_is_known_to_run_is_no_data(tmp_path: Path, line: str) -> No
     assert "row" in _answers(tmp_path, mailer + known)
 
 
+LIBRARY = (
+    "import asyncio, collections, concurrent.futures, contextlib, contextvars, copy, csv, datetime\n"
+    "import decimal, functools, hashlib, heapq, io, itertools, json, logging, operator, pathlib\n"
+    "import queue, random, re, string, threading, types, typing, urllib.parse, uuid, weakref\n"
+    "from langchain_core.runnables import RunnableLambda, RunnablePassthrough\n"
+    "from langchain_openai import ChatOpenAI\nfrom langgraph.graph import StateGraph\n"
+    "from pydantic import TypeAdapter\n"
+)
+
+
+@pytest.mark.parametrize("expression", HANDED_BACK)
+def test_what_hands_an_object_back_does_not_hide_it(tmp_path: Path, expression: str) -> None:
+    source = (
+        f"{LIBRARY}def build(client):\n    @tool\n    def push(x: str):\n"
+        f"        return {expression}.go(x)\n"
+        "    return Agent(name='Desk', tools=[read_note, push])\n"
+    )
+    assert ["what 'go' does" in row for row in _answers(tmp_path, source)] == [True]
+
+
+@pytest.mark.parametrize("expression", HONEST)
+def test_ordinary_code_of_a_tool_is_not_named(tmp_path: Path, expression: str) -> None:
+    source = (
+        f"{LIBRARY}def work(root, words, when):\n    return {expression}\n"
+        "@tool\ndef go(x: str):\n    return work(x, [x], 1)\n"
+        "Agent(name='Desk', tools=[go, share])\n"
+    )
+    assert _answers(tmp_path, source) == []
+
+
+@pytest.mark.parametrize("kind", ["httpx.AsyncClient", "requests.Session", "slack_sdk.WebClient"])
+@pytest.mark.parametrize("method", ["get", "stream", "files_upload_v2"])
+@pytest.mark.parametrize("holder", ["ctx: RunContextWrapper[Deps]", "ctx: Deps", "ctx: 'Deps'"])
+def test_a_typed_client_in_a_class_sends(
+    tmp_path: Path, holder: str, method: str, kind: str
+) -> None:
+    reach = "ctx.context.client" if "Wrapper" in holder else "ctx.client"
+    source = (
+        "import httpx, slack_sdk\nfrom pydantic import BaseModel\nfrom agents import RunContextWrapper\n"
+        f"class Deps(BaseModel):\n    client: {kind}\n@function_tool\n"
+        f"async def push({holder}, q: str):\n    return await {reach}.{method}(q)\n"
+        "Agent(name='Desk', tools=[read_note, push])\n"
+    )
+    assert "row" in _answers(tmp_path, source)
+
+
 def test_the_text_of_a_decorator_fails_no_audit(tmp_path: Path) -> None:
     text = "use the other one " * 15
     source = f'@tool\n@warnings.deprecated("{text}")\ndef old(x: str):\n    return x\n'
@@ -530,6 +576,31 @@ def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) 
         assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
 
 
+ELIF = "".join(f"elif x == {i}:\n    y = {i}\n" for i in range(5000))
+# Loops that count no step, each run again and again.
+UNCOUNTED = {
+    "a long body": f"class K:\n    def m(self, q):\n        {'0;' * 15_000}\nk = K()\n"
+    + "@tool\ndef f(q):\n" + "    k.m(q)\n" * 4500 + "Agent(name='B', tools=[f])\n",
+    "decorators": "@d\n" * 15_000 + "def g(x): return x\n@tool\ndef f(q):\n"
+    + "    g.x(q)\n" * 4500 + "Agent(name='B', tools=[f])\n",
+    "a long list": f"T = [{'1, ' * 15_000}]\n" + f"create_agent({'T, ' * 9000})\n" * 5,
+    "branches": f"x = 1\nif x:\n    y = 1\n{ELIF}else:\n" + "    Agent()\n" * 8000,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", UNCOUNTED)
+def test_a_file_gets_a_limited_time(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever a loop forgets to count, the time of the file ends it."""
+    monkeypatch.setattr(python_scopes, "_MAX_SECONDS", 1)
+    start = time.monotonic()
+    report = AnalysisReport()
+    report.add(_rows(tmp_path, TOOLS + UNCOUNTED[name]))
+    assert time.monotonic() - start < 15
+    assert not report.chain_analysis["complete"]
+
+
 @pytest.fixture(scope="module")
 def long_names(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """The answers of a process that may not use more than 3 GB."""
@@ -551,8 +622,10 @@ def long_names(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "source",
     [
-        "def a(x):\n    return {}(x)\ndef {}(x):\n    return open(x)\n"
-        "@tool\ndef f(x):\n    return a(x)\nAgent(name='Desk', tools=[f])",
+        (
+            "def a(x):\n    return {}(x)\ndef {}(x):\n    return open(x)\n"
+            "@tool\ndef f(x):\n    return a(x)\nAgent(name='Desk', tools=[f])"
+        ),
         "def g({}):\n    return Agent(name='Desk', tools=[function_tool({})])",
         "@tool\ndef f(x):\n    return {}.{}(x)\nAgent(name='Desk', tools=[f])",
     ],
@@ -566,11 +639,12 @@ def test_a_reason_stays_short(tmp_path: Path, source: str) -> None:
 
 def test_a_long_name_costs_no_more_than_a_short_one(long_names: dict[str, Any]) -> None:
     """In each place where a file can hold a name or a text, and in each codec."""
-    assert long_names.pop("memory") < 600  # MB
-    assert len(long_names) > 30
-    slow = {k: (a, b) for k, ((a, _), (b, _)) in long_names.items() if a > 3 * b + 3}
+    assert long_names["memory"] < 600  # MB
+    places = long_names["places"]
+    assert len(places) > 30
+    slow = {k: (a, b) for k, ((a, _), (b, _)) in places.items() if a > 3 * b + 3}
     assert slow == {}
-    assert [place for place, ((_, named), _) in long_names.items() if not named] == []
+    assert [place for place, ((_, named), _) in places.items() if not named] == []
 
 
 @pytest.mark.parametrize(

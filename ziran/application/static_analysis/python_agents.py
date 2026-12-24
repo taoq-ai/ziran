@@ -9,7 +9,9 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
+from ziran.application.static_analysis.python_names import _dotted
 from ziran.application.static_analysis.python_scopes import (
     Bound,
     Function,
@@ -18,6 +20,9 @@ from ziran.application.static_analysis.python_scopes import (
     _is_property,
 )
 from ziran.application.static_analysis.python_tools import SDK, PythonTool, read_tool, string
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 _MAX_DEPTH = 20  # a list in a variable in a call in a variable ...
 _MAKES_AGENT = re.compile(
@@ -126,6 +131,7 @@ class SourceFile(Names):
         agent = PythonAgent(fallback, call.lineno, named=False, scope=scope)
         self._taken, self._around, self._steps_of_agent = set(), self.around(call), 0
         try:
+            self.spend()
             # prompt.partial(tools="...") writes a text, functools.partial(Agent, ...) does not
             if last in _TEXT_CALLS and not self.path(func):
                 return None
@@ -224,14 +230,16 @@ class SourceFile(Names):
                 pass
             case ast.List() | ast.Tuple() | ast.Set():
                 below += node.elts
+            case ast.Subscript(slice=key) if not isinstance(key, ast.Slice):
+                self._collect_item(agent, node.value, key, [], depth)
             case ast.Starred() | ast.Await() | ast.NamedExpr() | ast.Subscript():
                 below.append(node.value)
             case ast.BinOp():
                 below += [node.left, node.right]
             case ast.BoolOp():
-                below += node.values
+                self._one_of(agent, [[v] for v in node.values], f"the list at line {line}", depth)
             case ast.IfExp():
-                below += [node.body, node.orelse]
+                self._one_of(agent, [[node.body], [node.orelse]], f"the list at line {line}", depth)
             case ast.ListComp(
                 elt=ast.Name(id=item), generators=[ast.comprehension(target=ast.Name(id=one))]
             ) if item == one:
@@ -278,7 +286,10 @@ class SourceFile(Names):
         bound = self._whole(node)
         lists = [b for b in bound if b.kind == "value" and not _is_empty(b.node)]
         if len(lists) > 1:  # if ADMIN: tools = [...]
-            agent.gaps.append(f"'{name}' has more than one value")
+            if any(b.loop for b in lists):
+                agent.gaps.append(f"'{name}' has more than one value")
+            else:
+                self._one_of(agent, [[b.node] for b in lists], f"'{name}'", depth)
             bound = [b for b in bound if b.kind != "value"]
             if not bound:
                 return
@@ -304,6 +315,9 @@ class SourceFile(Names):
         base, parts = self.names(node.func)
         name = parts[-1] if parts else "tool"
         used = [b.node for b in self._whole(node.func) if b.kind == "definition"]
+        if name == "get" and isinstance(node.func, ast.Attribute) and node.args and not used:
+            self._collect_item(agent, node.func.value, node.args[0], node.args[1:], depth)
+            return
         if name in _SAME_TOOLS and not used:
             same = [node.func.value] if isinstance(node.func, ast.Attribute) else node.args[-1:]
             if name == "dict":
@@ -344,11 +358,93 @@ class SourceFile(Names):
     def _collect_returned(
         self, agent: PythonAgent, function: ast.AST, name: str, depth: int
     ) -> None:
-        returned = self.returned(function)
-        for value in returned:
+        returned = self.returned(function, (ast.Return,))
+        yielded = self.returned(function, (ast.Yield, ast.YieldFrom))
+        self._one_of(agent, [[value] for value in returned], f"'{name}'", depth)
+        for value in yielded:
             self._collect(agent, value, depth + 1)
-        if not returned:
+        if not returned + yielded:
             agent.gaps.append(f"'{name}' returns no tools that can be read")
+
+    def _one_of(
+        self, agent: PythonAgent, choices: Sequence[Sequence[ast.AST]], what: str, depth: int
+    ) -> None:
+        """Add the tools of the one of *choices* that has all that the others have.
+
+        Without such a one the agent never holds all of them at once, and that is a gap.
+        """
+        before, after = self._taken, set(self._taken)
+        sides = []
+        for values in choices:
+            self._taken = set(before)
+            side = PythonAgent(agent.name, agent.line, named=False)
+            for value in values:
+                self._collect(side, value, depth + 1)
+            agent.gaps += side.gaps
+            sides.append({id(t): t for t in side.tools})
+            after |= self._taken
+        self._taken = after
+        largest = max(sides, key=len, default={})
+        if any(side.keys() - largest.keys() for side in sides):
+            agent.gaps.append(f"{what} has more than one value")
+        else:
+            agent.tools += largest.values()
+
+    def _collect_item(
+        self,
+        agent: PythonAgent,
+        holder: ast.expr,
+        key: ast.expr,
+        default: list[ast.expr],
+        depth: int,
+    ) -> None:
+        """Add what ``KIT[key]`` is: the tools under a fixed key, else those of one of the keys."""
+        items = self._items(holder)
+        fixed = key.value if isinstance(key, ast.Constant) else None
+        if items:
+            found = list(items.values())
+            if fixed is not None and fixed in items:
+                found, default = [items[k] for k in (fixed, None) if k in items], []
+            name = (self.names(holder)[1] or ["the value"])[-1]
+            self._one_of(agent, [*found, *([value] for value in default)], f"'{name}'", depth)
+        else:
+            for value in (holder, *default):
+                self._collect(agent, value, depth + 1)
+
+    def _items(self, holder: ast.AST) -> dict[object, list[ast.expr]]:
+        """The values of a dict or a list by key, None for one that is not known. Empty if unsure."""
+        self.spend()
+        if isinstance(holder, ast.Subscript):  # SPECS["desk"]["tools"]
+            fixed = holder.slice.value if isinstance(holder.slice, ast.Constant) else None
+            inner = self._items(holder.value).get(fixed, [])
+            return self._items(inner[0]) if len(inner) == 1 else {}
+        bound = [Bound("value", holder)]
+        if isinstance(holder, ast.Name | ast.Attribute):
+            bound = self._whole(holder)
+        held = [b.node for b in bound if b.kind == "value"]
+        if len(held) != 1 or any(b.loop or b.kind not in ("value", "added") for b in bound):
+            return {}
+        if isinstance(held[0], ast.Name | ast.Attribute) and len(bound) == 1:
+            return self._items(held[0])
+        items: dict[object, list[ast.expr]] = {}
+        for node in (b.node for b in bound):
+            pairs: list[tuple[object, ast.expr]] = []
+            if isinstance(node, ast.List | ast.Tuple) and len(bound) == 1:
+                if any(isinstance(value, ast.Starred) for value in node.elts):
+                    return {}
+                pairs = [*enumerate(node.elts)]
+            elif isinstance(node, ast.Dict) and None not in node.keys:  # as in {**OTHER}
+                keys = [k.value if isinstance(k, ast.Constant) else None for k in node.keys]
+                pairs = [*zip(keys, node.values, strict=True)]
+            elif isinstance(node, ast.Call) and _dotted(node.func)[1] == ["dict"]:
+                pairs = [(k.arg, k.value) for k in node.keywords]
+                if node.args or None in dict(pairs):
+                    return {}
+            elif not _is_empty(node):
+                return {}
+            for key, value in pairs:
+                items.setdefault(key, []).append(value)
+        return items
 
     def _tool(self, node: ast.AST, name: str) -> PythonTool:
         """The tool that a definition, a call or an imported name stands for."""

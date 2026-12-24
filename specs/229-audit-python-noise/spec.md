@@ -74,7 +74,7 @@ The audit starts from the whole. A name, a method or a list that no table and no
 
 **Rule, severity and exit code** are those of the chains that the audit reports for a Claude Code agent, so a gate or a baseline needs no new rule: `CC001`, and `LT001` for the lethal trifecta, with the severity of the chain. A critical one gives exit code `1`. The place is the line that makes the agent, and the message has each tool with its line. An agent that was not read in full is a `CC001` row of the possible tier, `medium`, of the type `incomplete_inventory`. Such a row does not change the exit code, as for Claude Code agents: an agent with tools from another file is ordinary code, and its owner could not make the audit pass. The text output names it, and `--severity` never hides it.
 
-An analysis that a limit cut short names the agent or the file and fails the audit, as it does for a Claude Code agent: more than 100 things that the tools of one agent do, more agents than one analysis takes, code that takes too many steps, a name over 200 characters, an imported name over 500, or a file that imports an SDK and that Python cannot parse because of its size or its nesting. This holds for the scripts of a skill too. The checks `SA001` to `SA010` still read all of such a file. At most ten tools that do the same are analysed for one agent. More of them make no new kind of combination.
+An analysis that a limit cut short names the agent or the file and fails the audit, as it does for a Claude Code agent: more than 100 things that the tools of one agent do, more agents than one analysis takes, code that takes too many steps or more than 10 seconds for one file, a name over 200 characters, an imported name over 500, or a file that imports an SDK and that Python cannot parse because of its size or its nesting. This holds for the scripts of a skill too. The checks `SA001` to `SA010` still read all of such a file. At most ten tools that do the same are analysed for one agent. More of them make no new kind of combination.
 
 A combination in test code is `low`. A baseline holds no Python agent, so `--baseline` never accepts one.
 
@@ -97,7 +97,7 @@ The file is untrusted, and each review found new ways around single checks. So t
 | The text of a decorator without "tool" in its name, as `@deprecated("...")` | It is not read, so a long one fails no audit. |
 | A reason in a message | It holds no name that did not pass the second door. |
 
-**Rule 2: nothing is dropped in silence.** `Names.origins` follows a value to all of its ends. Whoever calls a value harmless looks at each end. An end that the file does not explain is a gap.
+**Rule 2: nothing is dropped in silence.** `Names.origins` follows a value to all of its ends. Whoever calls a value harmless looks at each end. An end is harmless only when this table or the list `_GIVES_DATA` in `python_tools.py` says so. Any other end is not known, and that is a gap.
 
 | Where a value ends | Answer |
 |---|---|
@@ -107,8 +107,12 @@ The file is untrusted, and each review found new ways around single checks. So t
 | An import that a table knows | What the table says |
 | Any other import, or `os`, `builtins`, `shutil` or `importlib` as a whole | Gap |
 | A parameter or a field with a class of this file as its type | The code of that class |
-| Any other parameter or field, a value that a `match` takes out | Gap when a method of it is called or when it is called itself, except the methods in the list below |
-| A text, a number, a list or a dict of this file | Data. What is put into it later, by `append`, `extend`, `+=`, `setdefault` or a key, is followed too. |
+| A parameter or a field with a type that a table knows, also a field of a class such as `Deps` in `RunContextWrapper[Deps]` | What the table says |
+| Any other parameter or field, a value that a `match` takes out, the context of a `RunContextWrapper` without a type, the result of a function that returns nothing | Gap when a method of it is called or when it is called itself, except the methods in the list below |
+| The result of an operator, of a builtin such as `next`, or of a call that gives back what it gets: `typing.cast`, `random.choice`, `copy`, `itertools`, `functools`, `collections`, `contextlib`, `types`, `heapq`, `weakref`, `dataclasses`, `asyncio.gather`, the runnables of LangChain (`_HANDS_BACK`) | The ends of all that goes in. Of `path / name` only the left side. |
+| The result of `map`, `to_thread`, `run_sync`, `submit`, `create_task` and `run_in_executor` | What the function that they run gives back |
+| Any other result of Python's library or of the SDK parts that do nothing | Data when `_GIVES_DATA` has it, as `json.loads(x)`, `Path(x)`, `re.match(...)` or `datetime.now()`. Else gap when a method of it is called: `queue.get()`, `ContextVar.get()`, `itemgetter(0)(x)`, a graph after `compile()`. |
+| A text, a number, a comparison, a list or a dict of this file | Data. What is put into it later, by `append`, `extend`, `+=`, `setdefault` or a key, is followed too. |
 | `getattr` with an object that is not known, `globals`, `locals`, `vars`, `__builtins__`, a name that nothing defines | Gap |
 | More than 8 ways to the same place | Gap |
 | `config=` of a CrewAI agent without `tools=`, in a class that has methods with `@tool` | Gap, since `agents.yaml` can name them |
@@ -119,9 +123,11 @@ These ends are **silent by choice**. The tree does not prove them harmless. A ga
 | Code in a tool | What is silent |
 |---|---|
 | `atexit.register(client.go)`, `re.sub("a", client.go, x)`, `json.loads(x, object_hook=client.go)` | A method handed to a function of the standard library that is not in the list above. Nothing says that it is run. |
-| `client.pop(x)`, `client.update(x)` | Methods that a dict, a list or a text has as well, on an object that is not known. `client.get(x)` is a gap. |
+| `client.pop(x)`, `client.update(x)`, `client.insert(x)`, `db.orders.find(x)` | Methods that a dict, a list or a text has as well, on an object that is not known. So the usual read of a MongoDB collection is silent when nothing tells the type. `client.get(x)` is a gap. |
+| `api.model_send(x)`, `api.parse_it(x)`, `api.json()`, `api.construct(x)` | A method that a class of this file does not have, when its name starts with `model_` or `parse_`, or is `json` or `construct`. Pydantic adds these, and the tree does not tell which class is a pydantic model. |
+| `(BASE / client).go(x)` | What stands to the right of a `/`, since that is nearly always the name of a file |
 | `ctx["client"].get(x)` with `ctx: dict[str, Any]` | `get` on a part of a dict. `post` there counts as a request, and other methods are gaps. |
-| `client << x`, `client == x`, `for x in client`, `client[x] = y`, `client.outbox = x`, `f"{client}"` | What an object does when an operator, a loop or an assignment uses it |
+| `client << x`, `client == x`, `for x in client`, `client[x] = y`, `client.outbox = x`, `f"{client}"` | What an object does when an operator, a loop or an assignment uses it. A method of the result, as in `(client \| x).go(y)`, is followed. |
 | `y: Annotated[str, requests.post] = x` | Annotations in a tool |
 | `os.environ["K"] = x`, `os.environ["REGION"]` | Setting a variable, and reading one with a fixed name that does not say it is a secret |
 | `CACHE[u] = requests.post(u).text` in another function, and `return CACHE[x]` in the tool | A request that only fills the cache. The tool gets data. What was read from a file does count. |
@@ -136,6 +142,7 @@ These ends are **silent by choice**. The tree does not prove them harmless. A ga
 | One, or a later one in the same block or around it | The last one. `{tool.name: tool for tool in tools}` does not change what `@tool` is, because a comprehension has names of its own, and neither does a loop after it. |
 | A value that a loop sets further down | It counts, because the next turn sees it. |
 | Values in branches, or set by another function, that do not do the same | Gap: "has more than one value". Never all effects together, because a false critical row fails the build of an honest user. |
+| Lists of tools of which one agent gets only one: in branches, in a ternary, on the sides of `or`, in several `return`s, or under a key that is not known (`ROLES[role]`, `ROLES.get(role)`) | The one that has all that the others have, as after `if ADMIN: tools = tools + [send]`. When none has, the same gap. `ROLES["user"]` is what stands under that key. |
 | Values that do the same, as two HTTP clients | What they do |
 | The variable of a loop or a comprehension around the call that makes the agent | Gap: "is another one in each turn of a loop" |
 | What is added to a list or a dict | All of it, up to where the name gets a new value |
@@ -184,6 +191,7 @@ A user's pattern may look for an argument, such as `shell=True`, which no name h
 - An honest agent fails a build. The fixtures hold three agents for each SDK as its documentation writes them, five of them clean.
 - A very long name makes a pattern slow or a message huge. Names and texts are cut or refused at the two doors. One test puts a long name in each place and compares the time with a short one, in a process with a limit on its memory.
 - A hostile agent uses up the time so that another one is not read. Each agent has its own limit, one of the file is above it, and a cut analysis fails the audit.
+- A loop in the reader counts no step. The limit of 10 seconds for a file ends it.
 
 ## Dangerous lines that are silent now
 
