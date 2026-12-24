@@ -165,10 +165,11 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
   not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
 - A name that can have more than one value gives such a row too, and so do two lists in a ternary, in
-  several `return`s or in a dict of roles. Values that cannot be true at once are never added up to a
+  several `return`s or in a dict of roles. Lists that ZIRAN sees as alternatives are not added up to a
   combination. When one list has all the tools of the others, it counts.
-- The guide lists [what is not found and what a clean result does not
-  promise](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
+- ZIRAN names each gap it recognises. Reading source is best effort, so a clean result is no proof that an
+  agent is safe. The text output says this in one line, with the number of agents that had no combination
+  and no gap. The guide lists [what is known to be silent](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
 
 ### `ziran audit`: SA003 on Python leaves out text that is no code
 

@@ -33,6 +33,8 @@
 - [x] Turn the last branch of the follower around: what no table calls harmless is a gap.
 - [x] Never add up the lists of a ternary, of several returns or of a dict with roles.
 - [x] Limit the time for one file.
+- [x] Say in the text output that a clean result is best effort.
+- [x] Read clients made later, untyped containers, methods that become tools, and roles by an enum.
 - [x] Run the new tests on Python 3.11, 3.12, 3.13 and 3.14.
 
 ## Out of this PR: part 3, the other checks

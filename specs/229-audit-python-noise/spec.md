@@ -13,11 +13,12 @@ In our words: someone runs `ziran audit` on the source of a LangGraph, CrewAI or
 
 ## Story 2 (part 2): combinations per agent
 
-In our words: the audit names each agent of a Python file and says which of its tools together can do harm, such as one that reads a file and one that sends a request. It says so from the source alone. When it cannot read an agent in full it says that too.
+In our words: the audit names each agent of a Python file and says which of its tools together can do harm, such as one that reads a file and one that sends a request. It says so from the source alone. When it sees that it cannot read an agent in full it says that too. A clean result is no proof: reading source is best effort, and the text output says so.
 
 - Given a Python agent whose tools read a private file and send an HTTP request, when `ziran audit` runs on its source without importing it, then the read-to-send combination is reported with the agent's name.
 - Given an agent whose list of tools comes from another file, when `ziran audit` runs, then the report names the agent and what was not read, and the exit code does not change.
 - Given an agent with one tool, or with tools that cannot pass anything on to each other, when `ziran audit` runs, then no combination is reported.
+- Given a Python agent with no combination and no gap, when `ziran audit` runs with text output, then one line gives the number of such agents and of all that were read, and says that reading source is best effort.
 
 ## Story 3 (part 3, open): the other checks
 
@@ -97,7 +98,7 @@ The file is untrusted, and each review found new ways around single checks. So t
 | The text of a decorator without "tool" in its name, as `@deprecated("...")` | It is not read, so a long one fails no audit. |
 | A reason in a message | It holds no name that did not pass the second door. |
 
-**Rule 2: nothing is dropped in silence.** `Names.origins` follows a value to all of its ends. Whoever calls a value harmless looks at each end. An end is harmless only when this table or the list `_GIVES_DATA` in `python_tools.py` says so. Any other end is not known, and that is a gap.
+**Rule 2: each gap that is recognised is named.** This is best effort. Python has more ways to reach an object than a reader of its source can know, so a clean result is no proof. A way that turns out to be silent is work for part 3, unless the tables below say that it is read. `Names.origins` follows a value to all of its ends. Whoever calls a value harmless looks at each end. An end is harmless only when this table or the list `_GIVES_DATA` in `python_tools.py` says so. Any other end is not known, and that is a gap.
 
 | Where a value ends | Answer |
 |---|---|
@@ -108,6 +109,8 @@ The file is untrusted, and each review found new ways around single checks. So t
 | Any other import, or `os`, `builtins`, `shutil` or `importlib` as a whole | Gap |
 | A parameter or a field with a class of this file as its type | The code of that class |
 | A parameter or a field with a type that a table knows, also a field of a class such as `Deps` in `RunContextWrapper[Deps]` | What the table says |
+| A parameter or a field with a bare `dict`, `list`, `tuple` or `set` as its type | Its own methods are data. What it holds is not known, as with `dict[str, Any]`: a gap when a method of a part is called. |
+| An object with more than one value, as `self.client = None` and later `= httpx.AsyncClient()` in `connect()` | `None` does not count. What the others do, when that is the same. Else gap, except when one of them is a list or a dict. |
 | Any other parameter or field, a value that a `match` takes out, the context of a `RunContextWrapper` without a type, the result of a function that returns nothing | Gap when a method of it is called or when it is called itself, except the methods in the list below |
 | The result of an operator, of a builtin such as `next`, or of a call that gives back what it gets: `typing.cast`, `random.choice`, `copy`, `itertools`, `functools`, `collections`, `contextlib`, `types`, `heapq`, `weakref`, `dataclasses`, `asyncio.gather`, the runnables of LangChain (`_HANDS_BACK`) | The ends of all that goes in. Of `path / name` only the left side. |
 | The result of `map`, `to_thread`, `run_sync`, `submit`, `create_task` and `run_in_executor` | What the function that they run gives back |
@@ -117,6 +120,7 @@ The file is untrusted, and each review found new ways around single checks. So t
 | More than 8 ways to the same place | Gap |
 | `config=` of a CrewAI agent without `tools=`, in a class that has methods with `@tool` | Gap, since `agents.yaml` can name them |
 | A method or a function handed to a call that is known to run it: `key=` of `sorted`, `min`, `max`, `sort`, `nlargest`, `nsmallest` and `groupby`, the builtin `filter`, `map`, `functools.reduce`, `starmap`, `partial`, `submit`, `to_thread`, `run_sync`, `run_in_executor`, `call_soon`, `call_soon_threadsafe`, `call_later`, `call_at`, `add_done_callback`, `Timer`, and `target=` | As if it was called here. `query.filter(x)` is not the builtin and runs nothing. |
+| The function that becomes a tool: `Tool(func=crm.lookup)`, `Tool("n", crm.lookup, "d")`, `StructuredTool.from_function(...)`, `function_tool(...)`, `FunctionTool(on_invoke_tool=...)`, `tool("n")(crm.lookup)`, also as `getattr(crm, name)` or by a variable | As if it was called here |
 
 These ends are **silent by choice**. The tree does not prove them harmless. A gap for each would name honest agents too, so a clean result does not promise anything about them:
 
@@ -126,7 +130,13 @@ These ends are **silent by choice**. The tree does not prove them harmless. A ga
 | `client.pop(x)`, `client.update(x)`, `client.insert(x)`, `db.orders.find(x)` | Methods that a dict, a list or a text has as well, on an object that is not known. So the usual read of a MongoDB collection is silent when nothing tells the type. `client.get(x)` is a gap. |
 | `api.model_send(x)`, `api.parse_it(x)`, `api.json()`, `api.construct(x)` | A method that a class of this file does not have, when its name starts with `model_` or `parse_`, or is `json` or `construct`. Pydantic adds these, and the tree does not tell which class is a pydantic model. |
 | `(BASE / client).go(x)` | What stands to the right of a `/`, since that is nearly always the name of a file |
-| `ctx["client"].get(x)` with `ctx: dict[str, Any]` | `get` on a part of a dict. `post` there counts as a request, and other methods are gaps. |
+| `ctx["client"].get(x)` with `ctx: dict[str, Any]`, `clients[0].get(x)` with `clients: list[httpx.Client]`, and the same in a `TypedDict` | `get` on a part of a dict or a list, also when its type is known. `post` there counts as a request, and other methods are gaps. |
+| `get_config()["configurable"]["mailer"].send(x)`, `ensure_config()`, `prompt.pipe(retriever).invoke(x)` | What the SDK parts hand out at run time. The same on a parameter `config: RunnableConfig`, or with `prompt \| retriever`, is a gap. |
+| `retriever = None` or `STATE = {}` in this file, filled by another file; `setattr(Deps, "client", x)`; a CrewAI field `clients: dict = {}` that the constructor fills | An object that nothing in this file puts there. An empty list of tools is a gap. |
+| `loop.create_connection(...)`, `loop.subprocess_shell(...)`, the result of awaiting a future that other code sets | Parts of `asyncio` that act by a loop or a transport |
+| `log.info(x)` on a logger with an `HTTPHandler`, `jobs.put(x)` on a queue that a thread empties with `requests.post` | A request that other code makes from what the tool leaves there |
+| `base.clone(name="Desk")` and later `desk.tools.append(send)` | A tool added to an agent that no call with `tools=` makes |
+| `ctx.context.http.stream(x)` when the field is a dict in one branch and a client in the other | A method that can be that of the dict |
 | `client << x`, `client == x`, `for x in client`, `client[x] = y`, `client.outbox = x`, `f"{client}"` | What an object does when an operator, a loop or an assignment uses it. A method of the result, as in `(client \| x).go(y)`, is followed. |
 | `y: Annotated[str, requests.post] = x` | Annotations in a tool |
 | `os.environ["K"] = x`, `os.environ["REGION"]` | Setting a variable, and reading one with a fixed name that does not say it is a secret |
@@ -142,10 +152,10 @@ These ends are **silent by choice**. The tree does not prove them harmless. A ga
 | One, or a later one in the same block or around it | The last one. `{tool.name: tool for tool in tools}` does not change what `@tool` is, because a comprehension has names of its own, and neither does a loop after it. |
 | A value that a loop sets further down | It counts, because the next turn sees it. |
 | Values in branches, or set by another function, that do not do the same | Gap: "has more than one value". Never all effects together, because a false critical row fails the build of an honest user. |
-| Lists of tools of which one agent gets only one: in branches, in a ternary, on the sides of `or`, in several `return`s, or under a key that is not known (`ROLES[role]`, `ROLES.get(role)`) | The one that has all that the others have, as after `if ADMIN: tools = tools + [send]`. When none has, the same gap. `ROLES["user"]` is what stands under that key. |
+| Lists of tools of which one agent gets only one: in branches, in a ternary, on the sides of `or`, in several `return`s, or under a key that is not known (`ROLES[role]`, `ROLES.get(role)`, and the keys of `{Role.ADMIN: [send], Role.USER: [read]}`, of which each counts as one of its own) | The one that has all that the others have, as after `if ADMIN: tools = tools + [send]`. When none has, the same gap. `ROLES["user"]` is what stands under that key. |
 | Values that do the same, as two HTTP clients | What they do |
 | The variable of a loop or a comprehension around the call that makes the agent | Gap: "is another one in each turn of a loop" |
-| What is added to a list or a dict | All of it, up to where the name gets a new value |
+| What is added to a list or a dict | All of it, up to where the name gets a new value. So two branches that append different tools, or that set the same key, are added up. |
 
 ### Combinations that are not found
 
@@ -187,11 +197,11 @@ A user's pattern may look for an argument, such as `shell=True`, which no name h
 - A dangerous tool that the line search found is now silent. The tests hold a table of such lines, from the reviews of this change among others.
 - A hostile file makes the parser slow or fills the memory. The size limits hold that, and a file beyond them is searched as text.
 - A user's own pattern goes silent. It does not, because its default is the old meaning.
-- A combination is missed and the agent reads as clean. So all that is not understood is a gap or stands in the list of what is silent by choice. The tests hold each shape that was tried, and reach each reading and sending body in 22 other ways.
+- A combination is missed and the agent reads as clean. So what is recognised as not understood is a gap, the known silent shapes stand in a list, and the output says that a clean result is no proof. The tests hold each shape that was tried, and reach each reading and sending body in 29 other ways.
 - An honest agent fails a build. The fixtures hold three agents for each SDK as its documentation writes them, five of them clean.
 - A very long name makes a pattern slow or a message huge. Names and texts are cut or refused at the two doors. One test puts a long name in each place and compares the time with a short one, in a process with a limit on its memory.
 - A hostile agent uses up the time so that another one is not read. Each agent has its own limit, one of the file is above it, and a cut analysis fails the audit.
-- A loop in the reader counts no step. The limit of 10 seconds for a file ends it.
+- A loop in the reader counts no step. The limit of 10 seconds for a file ends it, and each agent looks at it before anything else.
 
 ## Dangerous lines that are silent now
 

@@ -125,7 +125,7 @@ outside this file (desk.py:12)
 | Case | What you see |
 |------|--------------|
 | A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
-| Tools with more than one value (`if ADMIN: tools = [...]`, `[send] if admin else [read]`, two `return`s, `ROLES[role]`), or agents made in a loop with other tools in each turn | The same message. ZIRAN does not add up what cannot be true at once. When one of the lists has all the tools of the others, it counts. |
+| Tools with more than one value (`if ADMIN: tools = [...]`, `[send] if admin else [read]`, two `return`s, `ROLES[role]` with texts, constants or an enum as keys), or agents made in a loop with other tools in each turn | The same message. ZIRAN does not add up what cannot be true at once. When one of the lists has all the tools of the others, it counts. What is appended to one list, or put under one key of a dict, counts in full, also from two branches. |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
 | Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
@@ -148,14 +148,30 @@ What is not found:
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
 
-A clean result says that ZIRAN found no combination and no gap in what it reads. It says nothing about
-these, which are silent by choice, since a message for each would name honest agents too:
+A clean result is no proof that an agent is safe. ZIRAN names each gap it recognises, and reading source
+is best effort. When agents have no combination and no gap, the text output says so:
+
+```
+No combination and no gap found for 2 of 3 Python agents. Reading source is best effort, so this is no
+proof that they are safe.
+```
+
+These cases are known to be silent. A message for each would name honest agents too:
 
 - a method handed to a function of the standard library that ZIRAN does not know to run it, such as
   `atexit.register(client.go)`. It does follow `sorted(key=...)`, `min`, `max`, `filter`, `map`,
   `functools.reduce`, `call_soon`, `add_done_callback`, `threading.Timer`, threads and executors,
 - `client.pop(x)`, `client.update(x)`, `client.insert(x)`, `db.orders.find(x)` and other methods that a
-  dict, a list or a text has too, on an object that ZIRAN does not know, and `ctx["client"].get(x)` when `ctx` is a `dict[str, Any]`,
+  dict, a list or a text has too, on an object that ZIRAN does not know,
+  and `get` on a part of a dict or a list, such as `ctx["client"].get(x)`, also when its type is known,
+- what the SDK hands out at run time, such as `get_config()["configurable"]["mailer"].send(x)` or
+  `prompt.pipe(retriever).invoke(x)`,
+- a variable or a field that this file only sets to `None` or `{}` and other code fills, also with
+  `setattr`, and a tool added to the copy that `clone()` makes of an agent,
+- `loop.create_connection(...)`, `loop.subprocess_shell(...)` and the result of a future that other code
+  sets,
+- a logger with an `HTTPHandler`, and a queue that a thread empties into a request,
+- a field that is a dict in one branch and a client in the other,
 - what an object does in an operator, a loop or an assignment, such as `client << x` or `client[x] = y`,
   and what stands to the right of a `/`,
 - a method that a class of the file does not have and pydantic adds to its models, by its name: `model_...`,
