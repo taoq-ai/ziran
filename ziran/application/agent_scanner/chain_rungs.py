@@ -168,6 +168,8 @@ class Ladder:
             self._gone[vector.id] = "claimed_by_another_chain" if bound else "no_bindable_vector"
             if bound is not None:
                 chosen.append(bound)
+        if key in self._planned:
+            return chosen  # the stored target has what ran, and the reasons
         order: tuple[RungReason, ...] = ("claimed_by_another_chain", "no_session_isolation")
         return chosen or next((r for r in order if r in reasons), "no_bindable_vector")
 
