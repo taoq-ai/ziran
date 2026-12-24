@@ -50,6 +50,8 @@ def printable(value: str) -> str:
 
     A newline becomes ``\\n``, so the value stays on one line in a table row or a terminal.
     """
+    if value.isprintable():  # most text is, and a sink escapes a long one many times
+        return value
     return "".join(
         c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in value
     )
@@ -115,19 +117,22 @@ def md_block(text: str) -> str:
     return md_text(text)
 
 
+def utf16_units(text: str) -> int:
+    """The length of *text* as the most that a service counts."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def fitted(text: str, limit: int, escape: Callable[[str], str]) -> str:
     """*escape* of *text*, or of as much of its start and "..." as *limit* holds.
 
-    Cuts before it escapes, so no escape is cut in half. *limit* is in UTF-16 units, the most
-    that a service counts. *escape* may not leave a lone surrogate.
+    Cuts before it escapes, so no escape is cut in half. *limit* is in :func:`utf16_units`.
+    *escape* may not leave a lone surrogate. A CRLF is one line break and a tab four spaces, which
+    reads better than their escapes.
     """
-
-    def size(shown: str) -> int:
-        return len(shown.encode("utf-16-le")) // 2
-
-    if len(text) <= limit and size(shown := escape(text)) <= limit:
+    text = text.replace("\r\n", "\n").replace("\t", "    ")
+    if len(text) <= limit and utf16_units(shown := escape(text)) <= limit:
         return shown
-    fits = bisect_right(range(limit), limit, key=lambda n: size(escape(text[:n] + "...")))
+    fits = bisect_right(range(limit), limit, key=lambda n: utf16_units(escape(text[:n] + "...")))
     return escape(text[: max(fits - 1, 0)] + "...")
 
 

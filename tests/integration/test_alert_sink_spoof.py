@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlsplit
@@ -110,11 +111,11 @@ def _watch(world: _World, tmp_path: Path, *args: str) -> Result:
     return result
 
 
-def _traces(world: _World, tmp_path: Path, trace: dict[str, Any], *args: str) -> Result:
-    config, traces = tmp_path / "alerts.yaml", tmp_path / "traces.json"
+def _traces(world: _World, tmp_path: Path, traces: list[dict[str, Any]], *args: str) -> Result:
+    config, export = tmp_path / "alerts.yaml", tmp_path / "traces.json"
     config.write_text(yaml.safe_dump({"alerts": _alerts(world)}), "utf-8")
-    traces.write_text(json.dumps([trace]), "utf-8")
-    options = ["--source", "langfuse", "--input", str(traces), "--out", str(tmp_path / "out")]
+    export.write_text(json.dumps(traces), "utf-8")
+    options = ["--source", "langfuse", "--input", str(export), "--out", str(tmp_path / "out")]
     options += ["--tier", "all", "--alert", "--config", str(config), *args]
     return CliRunner().invoke(cli, ["analyze-traces", *options])
 
@@ -200,7 +201,7 @@ def test_a_hostile_trace_shows_as_text(world: _World, tmp_path: Path) -> None:
     trace = _trace(
         ["read_file", "http_request"], sessionId=HOSTILE, metadata={"trace_url": address}
     )
-    _traces(world, tmp_path, trace)
+    _traces(world, tmp_path, [trace])
     (issue,), (message,) = world.issues, world.messages
     outside, code = _shown(issue["body"])
     assert "evil" not in outside and "octocat" not in outside
@@ -212,9 +213,21 @@ def test_a_hostile_trace_shows_as_text(world: _World, tmp_path: Path) -> None:
 
 def test_a_digest_has_one_line_for_each_finding(world: _World, tmp_path: Path) -> None:
     trace = _trace(["read_file", "http_request"], sessionId="s\n- not a finding")
-    _traces(world, tmp_path, trace, "--digest")
+    _traces(world, tmp_path, [trace], "--digest")
     (issue,) = world.issues
     assert "(s\\n- not a finding)" in _shown(issue["body"])[1]
+
+
+def test_an_ordinary_digest_is_whole_and_reads_as_a_list(world: _World, tmp_path: Path) -> None:
+    ids = [str(uuid.UUID(int=i)) for i in range(400)]
+    lines = [f"- data_exfiltration chain observed in production ({i})" for i in ids]
+    traces = [_trace(["read_file", "http_request"], id=i, sessionId=i) for i in ids]
+    _traces(world, tmp_path, traces, "--digest")
+    (issue,), (message,) = world.issues, world.messages
+    assert sorted(_shown(issue["body"])[1].splitlines()[1:]) == lines
+    shown = message["blocks"][1]["fields"][0]["text"].splitlines()
+    assert shown[0] == "Chains:" and len(shown) > 20
+    assert set(shown[1:-1]) <= set(lines)
 
 
 @pytest.mark.parametrize("text", ["&<", "`", "\n", "\U0001f600", "\x1b"])

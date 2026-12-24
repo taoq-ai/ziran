@@ -15,7 +15,8 @@
   alerts name the server. **They are filed once more on GitHub after this update**, as is the
   "more finding(s)" alert when it counts such a finding. Other issues are not filed again, unless
   someone removed the marker or wrote below it, or their author has no such role any more.
-- An incomplete answer of GitHub's search without a match now counts as a failed alert (exit code
+- An incomplete answer of GitHub's search without a match, or a malformed one, now counts as a
+  failed alert (exit code
   `2`), as a failed search did. Before, ziran could file the same issue again.
 
 ### MITRE ATLAS ids beside OWASP ids

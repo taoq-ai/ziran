@@ -101,10 +101,13 @@ async def test_dedup_lookup_non_json_does_not_create_issue() -> None:
     assert not create_route.called
 
 
+@pytest.mark.parametrize("answer", [{"items": {"unexpected": True}}, {}])
 @respx.mock
-async def test_dedup_lookup_unexpected_items_type_does_not_create_issue() -> None:
+async def test_dedup_lookup_unexpected_items_type_does_not_create_issue(
+    answer: dict[str, Any],
+) -> None:
     """A 200 whose 'items' is not a list must not be treated as empty."""
-    respx.get(SEARCH).mock(return_value=httpx.Response(200, json={"items": {"unexpected": True}}))
+    respx.get(SEARCH).mock(return_value=httpx.Response(200, json=answer))
     create_route = respx.post(CREATE)
     sink = GitHubIssueSink(repo=REPO, token="tok")
 
@@ -137,7 +140,7 @@ async def test_recovered_search_still_dedups_after_a_failure() -> None:
     assert len(created) == 1
 
 
-STRANGER = {"user": {"login": "zoe", "type": "User"}, "author_association": "CONTRIBUTOR"}
+STRANGER = {"user": {"login": "zoe", "type": "User"}, "author_association": "NONE"}
 MINE = f"Text\n\n{marker('abcdef0123456789')}"
 
 
@@ -158,11 +161,14 @@ async def test_an_issue_of_an_insider_counts(role: str, body: str) -> None:
 
 
 @pytest.mark.parametrize("login", ["", "ann"])
+@pytest.mark.parametrize(
+    "role", ["NONE", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]
+)
 @respx.mock
-async def test_a_stranger_cannot_file_the_marker(login: str) -> None:
+async def test_a_stranger_cannot_file_the_marker(role: str, login: str) -> None:
     """*login*: the account of ziran's token, if it has one."""
     issues: list[dict[str, Any]] = []
-    file_issue(issues, MINE, **STRANGER)
+    file_issue(issues, MINE, user=STRANGER["user"], author_association=role)
     account = httpx.Response(200, json={"login": login}) if login else None
     assert await _emit(issues, account) == "sent"
     assert await _emit(issues, account) == "deduped"
@@ -175,12 +181,46 @@ async def test_the_tokens_own_account_needs_no_role() -> None:
     assert await _emit(issues, httpx.Response(200, json={"login": "zoe"})) == "deduped"
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(502),
+        httpx.Response(403, headers={"retry-after": "60"}),
+        httpx.Response(403, headers={"x-ratelimit-remaining": "0"}),
+        httpx.Response(403, json={"message": "You have exceeded a secondary rate limit."}),
+        httpx.Response(200, text="<html>gateway</html>"),
+        httpx.Response(200, json={}),
+        httpx.Response(200, json=[]),
+    ],
+)
 @respx.mock
-async def test_an_unknown_account_does_not_create_issue() -> None:
+async def test_an_unknown_account_does_not_create_issue(answer: httpx.Response) -> None:
     issues: list[dict[str, Any]] = []
     file_issue(issues, MINE, **STRANGER)
-    assert await _emit(issues, httpx.Response(502)) == "failed"
+    assert await _emit(issues, answer) == "failed"
     assert len(issues) == 1
+
+
+@pytest.mark.parametrize("missing", ["user", "body", "author_association", "html_url", ""])
+@respx.mock
+async def test_a_malformed_hit_is_a_failed_alert(missing: str) -> None:
+    issues: list[dict[str, Any]] = []
+    wire_github(issues)
+    hit: Any = file_issue(
+        [], MINE, user={"login": "ann", "type": "User"}, author_association="OWNER"
+    )
+    hit = {k: v for k, v in hit.items() if k != missing} if missing else "text"
+    respx.get(SEARCH).mock(return_value=httpx.Response(200, json={"items": [hit]}))
+    result = await GitHubIssueSink(repo=REPO, token="tok").emit(make_finding())
+    assert (result.status, issues) == ("failed", [])
+
+
+@respx.mock
+async def test_a_created_issue_counts_as_sent_whatever_the_answer_says() -> None:
+    wire_github([])
+    respx.post(CREATE).mock(return_value=httpx.Response(201, text="<html>gateway</html>"))
+    result = await GitHubIssueSink(repo=REPO, token="tok").emit(make_finding())
+    assert (result.status, result.detail) == ("sent", None)
 
 
 @pytest.mark.parametrize(

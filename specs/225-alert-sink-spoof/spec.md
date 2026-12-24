@@ -17,7 +17,7 @@ GitHub's search finds words anywhere in a body, so a hit is only a candidate. It
 
 The search asks for the 100 newest candidates. When more than 100 others are newer than the real issue, ziran files it once more. The new issue is then the newest, so the next run finds it.
 
-A search that fails, or that GitHub marks as incomplete without a match, proves nothing. The alert then counts as failed and the exit status is 2, as for a failed search before. Filing without that proof could repeat an issue in every run.
+A search that fails, a malformed answer, a rate limit on the account name, or a search that GitHub marks as incomplete without a match proves nothing. The alert then counts as failed and the exit status is 2, as for a failed search before. Filing without that proof could repeat an issue in every run.
 
 ## Fingerprints
 
@@ -28,11 +28,13 @@ Only a typosquat finding on a tool's name changes: its fingerprint now holds the
 | Place | Form | Why |
 |---|---|---|
 | GitHub title and body | A code span, or a code block for several lines | GitHub makes links from `#1`, a commit SHA, an address or a mention after it has read the Markdown, so a backslash does not stop them. Code does. |
-| Slack fields, header and links | `plain_text` | Slack shows such text as written. |
+| Slack fields, header and links | `plain_text` | Slack documents that it shows such text as written. |
 | Slack notification text | `&`, `<` and `>` as entities, link parsing and unfurling off | It is the one place without `plain_text`. |
 | Dry run | JSON in ASCII, as before | A control character shows as its escape. |
 
-Control characters, bidi marks and zero-width characters show as their escapes in all of them. A link in a trace alert shows its address as text, because the address comes from the trace.
+This follows the documentation of both services. We have not observed it on Slack or GitHub, nor whether Slack links a bare address in `plain_text`. Slack turns `:name:` codes in `plain_text` into emoji, by our reading also those in untrusted text.
+
+Control characters, bidi marks and zero-width characters show as their escapes in all of them. A CRLF counts as one line break and a tab as four spaces. In a Slack field each later line of a text starts with `> `, so that it cannot look like the next field. A list item does not need that, and a digest is a list. A link in a trace alert shows its address as text, because the address comes from the trace.
 
 ## Limits of the services
 
@@ -44,7 +46,7 @@ Control characters, bidi marks and zero-width characters show as their escapes i
 | Slack field | 2,000 |
 | Slack notification text | 3,000 of the 4,000 that Slack advises |
 
-A longer text is cut before it is escaped, so no escape is cut in half, and ends in `...`. In an issue every text gets the same share of the body, so the marker always fits. Lengths are counted in UTF-16 units, which is never less than the services count.
+A longer text is cut before it is escaped, so no escape is cut in half, and ends in `...`. In an issue short texts leave their unused room to the longer ones, so a digest is cut only at the limit of the whole body. The marker always fits. Lengths are counted in UTF-16 units, which is never less than the services count.
 
 ## How this fails
 
@@ -57,6 +59,8 @@ A longer text is cut before it is escaped, so no escape is cut in half, and ends
 - Someone who can edit issues can remove the marker or write below it. The issue is then filed once more.
 - An issue filed by a person's token is filed once more when that person has left the repository and another account runs ziran. The same can happen when an App token cannot see that the person is a member.
 - An App that copies a stranger's text to the end of its own issues can carry a marker. ziran trusts the Apps a repository has installed.
+- A drift alert that failed is not sent by a rerun, because the snapshot is stored before the alerts are sent. That was so before and is its own item.
+- An App that adds text to the end of every new issue hides the marker, and an alert that repeats is then filed in every run.
 - GitHub allows 30 searches a minute. A run with more alerts than that fails for the rest, as before.
 - A code span that holds only a colour, such as `#0969DA`, gets a small colour sample.
 - In a trace, tools named `a->b` and `c` have the same fingerprint as `a` and `b->c` in one session. Keeping the two apart would file existing issues again.

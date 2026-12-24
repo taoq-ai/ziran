@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -29,8 +30,9 @@ _MAX_TEXT = 3000
 
 
 def _lines(text: str) -> str:
-    """*text* with its lines kept, each later one marked: a value must not look like a field."""
-    return printable_lines(text).replace("\n", "\n> ")
+    """*text* with its lines kept, each later one marked: a value must not look like a field. A
+    list item cannot, and a digest is a list."""
+    return re.sub("\n(?!- )", "\n> ", printable_lines(text))
 
 
 def _plain(
@@ -75,7 +77,7 @@ class SlackWebhookSink(AlertSink):
                     "type": "context",
                     "elements": [
                         _plain(f"{link.label}: {link.url}", _MAX_FIELD) for link in finding.links
-                    ][:10],
+                    ],
                 }
             )
         text = f"{emoji} [{finding.kind}] {finding.summary}"

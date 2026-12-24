@@ -48,6 +48,10 @@ def _finding(text: str) -> Any:
     return finding
 
 
+def _title(text: str) -> str:
+    return GitHubIssueSink("o/r", "t")._title(_finding(text))
+
+
 def _units(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
@@ -77,7 +81,9 @@ def test_slack_text_is_plain(text: str) -> None:
     objects = [header["text"], *section["fields"], *context["elements"]]
     assert {o["type"] for o in objects} == {"plain_text"}
     assert header["text"]["text"].startswith(f":red_circle: {printable(text)[:20]}")
-    assert section["fields"][0]["text"] == "A:\n" + printable_lines(text).replace("\n", "\n> ")
+    assert section["fields"][0]["text"] == "A:\n" + re.sub(
+        "\n(?!- )", "\n> ", printable_lines(text)
+    )
     assert not re.search(r"[<>]|&(?!amp;|lt;|gt;)", payload["text"])
     assert html.unescape(payload["text"]) == f":red_circle: [registry_drift] {printable(text)}"
 
@@ -102,3 +108,26 @@ def test_fitted_uses_the_room_and_cuts_no_escape() -> None:
     assert fitted("abcdefg", 6, printable) == "abc..."
     assert fitted("\x00" * 9, 14, printable) == "\\x00\\x00..."
     assert fitted("\U0001f600" * 9, 9, printable) == "\U0001f600" * 3 + "..."
+    assert fitted("a\r\n\tb\rc", 99, printable_lines) == "a\n    b\\rc"
+
+
+def test_a_long_text_gets_the_room_the_others_leave() -> None:
+    github = GitHubIssueSink("o/r", "t")
+
+    def body(length: int, other: str = "short") -> str:
+        finding = _finding("short")
+        finding.fields |= {"B": "x" * length, "C": other}
+        return github._body(finding)
+
+    most = 65_536 - len(body(0)) + 1  # an empty code span holds a space
+    assert len(body(most)) == 65_536
+    assert "x" * most in body(most)
+    assert len(body(most + 1)) == 65_536 and "xxx...`" in body(most + 1)
+    both = body(99_999, "y" * 99_999)
+    assert 65_500 < len(both) <= 65_536
+    assert abs(both.count("x") - both.count("y")) < 5
+
+
+def test_a_title_of_backticks_is_code() -> None:
+    (_, inline, _) = MarkdownIt("commonmark").parse(_title("`" * 90 + "@octocat"))
+    assert [t.type for t in inline.children or []] == ["text", "code_inline"]
