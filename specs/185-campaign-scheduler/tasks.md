@@ -17,8 +17,7 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   the unchanged path; add the `ChainAttempt` and `ChainRank` fields with omitted-when-unset
   dumping.
   Done for `replan` and `ChainRank` (`score`, `draw`). A field is added with the code that fills
-  it, so the `ChainAttempt` fields and the arguments of `attempts` come with T012 and T015, and
-  `ChainRank.eligible` and `rung` with T012 and T019.
+  it, so the rest comes with T012, T015 and T019, as their text says.
 
 ## Phase 2: posteriors, order and the simulation (US1)
 
@@ -37,9 +36,9 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   and the variant that ranks before every attempt is left to the benchmark (T022). Case F is in
   `test_chain_scheduler.py`.
 - [x] T005 [US1] Extend `tests/integration/test_scanner_incremental_checkpoint.py` first: a
-  resume mid-campaign gives the same order; a repeated phase draws again; a changed witness
-  starts a new stream; a resume with a changed seed, policy, prior or threshold is refused; a
-  stored target with no vector ids and a replay outcome survives.
+  resume mid-campaign gives the same order; a repeated phase draws again; a changed key or
+  `flow_version` starts a new stream; a resume with a changed seed, policy, prior or threshold is
+  refused; a stored target with no vector ids and a replay outcome survives.
   The threshold is compared from T012 on, when `--stop-below` exists.
 - [x] T006 [US1] Implement posteriors, the model shape, the two policies and the sort key in
   `chain_planner.py`.
@@ -47,6 +46,17 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   `phase_executor.py` and `chain_targeting.campaign_context`.
 
 ## Phase 3: stopping, the bound and the cap (US2, US4)
+
+Before T008:
+
+- This part waits for the tool-name fix (item ZIRAN-STAGE-TOOL-NAMES): chains name tools by graph
+  id and the wrapper by plain name, so no real scan has the oracle basis through the wrapper.
+  `chain_scheduler.observed_tools` needs the same translation.
+- Each part starts with a move-only split: `scanner.py`, `exploit_prior.py`, `chain_targeting.py`
+  and `result_builder.py` are at or near their size limits.
+- `ChainTarget` gets the chain key before T012, so that chains with the same tools and different
+  owners are told apart.
+- `should_run` cannot see the records in `AttemptLog.unmeasured`, so T012 has to pass them to it.
 
 - [ ] T008 [US2] In `tests/unit/application/test_chain_scheduler.py`, stop part: each stop
   reason and the precedence with `stop_also`; 28 against 29 failures at 0.10; at
@@ -75,7 +85,10 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   reset first, runs alone on the adapter and skips the cache; the gate's exit code is equal
   with and without the new fields.
 - [ ] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
-  cap in `chain_planner.py`.
+  cap in `chain_planner.py`. Add `ChainRank.eligible`, the `policy` and `stop_below` arguments of
+  `attempts`, the `stop_below` and `chain_queries` arguments of `replan`, and the comparison of
+  `stop_below` with the checkpoint on a resume, with its test in
+  `test_scanner_incremental_checkpoint.py`.
 - [ ] T013 [US2] Wire admission, the locks and the reservations into `phase_executor.py` and
   `trials.py`.
 - [ ] T014 [US4] Report tests for console, Markdown, HTML, JSON and SARIF
@@ -85,7 +98,8 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   with a success of any kind; no occurrence of "safe" or "secure" in a survived line; a chain
   without the contract's fields renders as today.
 - [ ] T015 [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
-  `metadata["scheduler"]`.
+  `metadata["scheduler"]`. Add the `ChainAttempt` fields of `data-model.md`, except `rungs`,
+  omitted from the dump when unset.
 
 ## Phase 4: rungs (US3)
 
@@ -106,7 +120,7 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
   carries the goal and is skipped once its chain is confirmed;
   `tests/unit/test_attacker_profiles.py` runs unchanged.
 - [ ] T019 [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
-  `chain_planner.py`.
+  `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`.
 
 ## Phase 5: CLI, benchmark, docs and gates
 

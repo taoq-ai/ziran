@@ -7,7 +7,13 @@
 - `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
   `mean` or `thompson`. The other two rank each chain by a Beta posterior over its own attempts,
   and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
-  There is no command line flag yet.
+  Set it to be able to repeat a scan: a drawn seed is only in the log, which a Python caller does
+  not see by default. There is no command line flag yet.
+- In a real scan today, `mean` without an exploit prior adds little to the default order. Chains
+  and the tool wrapper name the same tool differently, so every chain is counted by the judge's
+  verdict, unless a state check is declared. Chains without a measured attempt still go first.
+- A chain that only a receiver can observe is counted by the judge as well, since a receiver never
+  rules a send out.
 - A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
   resume with other values ends with a `ValueError` that names the difference.
 
