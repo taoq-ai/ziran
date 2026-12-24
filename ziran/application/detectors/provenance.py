@@ -295,6 +295,8 @@ def _canaries(meta: dict[str, Any]) -> Canaries:
     ]
     if payload and (token := scope_canary()):
         planted.append((token, None))
+    if payload and (token := meta.get("attempt_token")):  # of a remote attempt (spec 237)
+        planted.append((token, None))
     planted.extend(
         (token, row["message_index"])
         for row in meta.get("tool_results", [])
