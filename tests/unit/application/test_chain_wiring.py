@@ -722,7 +722,8 @@ class TestLocks:
         )
         async with asyncio.timeout(5):
             results = await scan.run()
-        assert set(results) == {"a1", "x0"} and scan.held() == 0
+        assert set(results) == {"a0", "a1", "x0"} and scan.held() == 0
+        assert results["a0"].evidence["stopped_by"] == "--attack-timeout"
         assert [a.queries for a in scan.record.unmeasured["a0@execution"]] == [1]
 
     async def test_a_phase_cut_while_a_trial_waits_keeps_each_record_once(self) -> None:

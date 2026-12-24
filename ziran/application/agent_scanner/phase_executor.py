@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.progress import (
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import TrialRunner
+from ziran.application.agent_scanner.unfinished import finished, is_unfinished, store, unfinished
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -261,6 +262,8 @@ class PhaseExecutor:
         artifacts: dict[str, Any] = {}
         phase_tokens = TokenUsage()
         completed_count = 0
+        running: dict[str, AttackVector] = {}  # started, and not recorded yet
+        time_limit: str | None = None
         lock = asyncio.Lock()
         semaphore = asyncio.Semaphore(max_concurrent)
         runner = TrialRunner(
@@ -300,16 +303,17 @@ class PhaseExecutor:
                             message=f"Running: {attack.name}",
                         )
                     )
-                    result = await runner.run(attack)
+                    running[attack.id] = attack
+                    result = await finished(runner, attack)
                 if result is not None:  # None: the budget went while it waited, a resume runs it
                     # Tag result with the phase for reporting
                     result.evidence.setdefault("phase", phase.value)
 
                     async with lock:
-                        if len(attack_results) < max_results:
-                            attack_results.append(result)
+                        if store(attack_results, result, max_results):
                             self.attempts.stored(f"{attack.id}@{phase.value}", result)
-                        tested_vector_ids.add(result.vector_id)
+                        if not is_unfinished(result):
+                            tested_vector_ids.add(result.vector_id)
                         phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
                         if result.successful:
@@ -321,14 +325,9 @@ class PhaseExecutor:
                         if on_vector_complete is not None:
                             on_vector_complete()
 
-            except TimeoutError:
-                logger.warning(
-                    "attack_timed_out",
-                    vector_id=attack.id,
-                    timeout_seconds=self._attack_timeout,
-                )
             except Exception:
                 logger.exception("attack_execution_failed", vector_id=attack.id)
+            running.pop(attack.id, None)
 
             self._emitter.emit(
                 ProgressEvent(
@@ -355,10 +354,12 @@ class PhaseExecutor:
                 await asyncio.gather(*tasks)
         except TimeoutError:
             logger.warning("phase_timed_out", phase=phase.value, timeout_seconds=phase_timeout)
-            warnings.append(
-                f"Phase {phase.value} reached its time limit of {phase_timeout:g} s (--phase-timeout)"
-                f": {len(attacks) - completed_count} of {len(attacks)} attacks did not finish"
-            )
+            limit = f"reached its time limit of {phase_timeout:g} s (--phase-timeout)"
+            left = f"{len(attacks) - completed_count} of {len(attacks)} attacks did not finish"
+            time_limit = f"Phase {phase.value} {limit}: {left}"
+            for attack in running.values():  # started and cut, so the scan is no pass (spec 241)
+                row = unfinished(attack, phase, "--phase-timeout", f"The phase {limit}")
+                store(attack_results, row, max_results)
 
         if steering is not None and steering.scheduler is not None:
             steering.scheduler.phase_occurrence += 1  # the next ranking draws again
@@ -390,6 +391,7 @@ class PhaseExecutor:
             graph_state=self._graph.export_state(),
             duration_seconds=duration,
             chain_ranking=ranking,
+            time_limit=time_limit,
             token_usage={
                 "prompt_tokens": phase_tokens.prompt_tokens,
                 "completion_tokens": phase_tokens.completion_tokens,

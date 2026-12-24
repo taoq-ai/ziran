@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.chain_attempts import graded
 from ziran.application.agent_scanner.stage_summary import _measured, combine
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
+from ziran.application.run_limits import until_free
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
 from ziran.domain.entities.capability import chain_key
@@ -222,10 +223,8 @@ class TrialRunner:
         }
         with attempt_scope() as attempt:
             try:
-                lock = getattr(self.executor, "run_lock", None)
-                if isinstance(lock, asyncio.Lock):  # an attack that was stopped may still run there
-                    async with lock:  # this one's reset and its time limit start after it (241)
-                        pass
+                # this reset and time limit start when an attack that was stopped is over (spec 241)
+                await until_free(getattr(self.executor, "run_lock", None))
                 if reset:  # in here, so a reset that fails leaves a record too
                     self.executor.reset_state()
                 alone = aimed and self._counts(attack)

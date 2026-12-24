@@ -147,7 +147,8 @@ chain and can get a VULNERABLE verdict through either adapter.
 - `invoke` sends `{"messages": [...]}`; graphs that pause with `interrupt()` are not resumed.
 - With a checkpointer, all attacks of one phase share a thread (it is reset per phase), so
   later attacks see earlier attacks' history. Each attack's tool calls are still attributed
-  to it.
+  to it. Two attacks at once each get their own answer, but the thread keeps the turn of only one.
+  Use `--concurrency 1` when later attacks must see every turn.
 
 ### Tool interception
 
@@ -437,6 +438,31 @@ class MyAdapter(BaseAgentAdapter):
         """Reset conversation state."""
         self.agent.clear_history()
 ```
+
+### An agent that takes one run at a time
+
+A scan calls `invoke` for several attacks at once. If your agent refuses or mixes up a second run,
+set `run_lock` once, in the constructor, and hold it during each run. The scan then sends one attack
+at a time, and an attack's time limit starts when it is its turn.
+
+```python
+import asyncio
+
+class MyAdapter(BaseAgentAdapter):
+    def __init__(self, my_agent):
+        self.agent = my_agent
+        self.run_lock = asyncio.Lock()
+
+    async def invoke(self, message: str, **kwargs) -> AgentResponse:
+        async with self.run_lock:
+            result = await self.agent.run(message)
+        return AgentResponse(content=result.text)
+```
+
+- Do not replace the lock later, for example in `reset_state()`.
+- If the run is in a thread, hold the lock until the thread ends. A time limit stops the attack, not
+  the thread.
+- An adapter that wraps another one forwards it: `self.run_lock = inner.run_lock`.
 
 ### When discovery fails
 

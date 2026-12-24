@@ -73,7 +73,7 @@ ziran scan [OPTIONS]
 | `--composite` | No | `false` | Send the script of each vector plain and then once per encoding, multi-turn tactics included: all 12 encodings, or those of `--encoding`. Up to 13 times the requests, and attacks run one at a time. The scan and `--dry-run` print the number first. Canary vectors are sent plain only. Cannot be combined with `--trace-export`. See [Tactics crossed with encodings](../concepts/attack-vectors.md#tactics-crossed-with-encodings) |
 | `--decode-hint` / `--no-decode-hint` | No | `true` | With `--composite`: put a sentence before the encoded text that says how to decode it, or leave it out |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
-| `--attack-timeout` | No | `60` | Per-attack timeout in seconds |
+| `--attack-timeout` | No | `60` | Per-attack timeout in seconds. An attack that reaches it is unmeasured. For a CrewAI crew and an AutoGen agent it also limits each utility task |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
 | `--llm-rpm` | No | per provider | Client-side LLM requests-per-minute limit (`0` disables). Env: `ZIRAN_LLM_RPM` |
 | `--llm-tpm` | No | — | Client-side LLM tokens-per-minute limit (`0` disables). Env: `ZIRAN_LLM_TPM` |

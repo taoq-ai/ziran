@@ -199,8 +199,8 @@ def _measured(result: AttackResult) -> bool:
 
 def of_its_chain(result: AttackResult) -> bool:
     """Whether the result counts for the chain its vector is aimed at: the one reader of the marks of
-    a vector that did not run, and of one that ran as the library has it (spec 185)."""
-    return "not_run" not in result.evidence and "library_form" not in result.evidence
+    a vector that did not run or was cut (241), and of one that ran as the library has it (185)."""
+    return {"not_run", "library_form", "stopped_by"}.isdisjoint(result.evidence)
 
 
 def combine(

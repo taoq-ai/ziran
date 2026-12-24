@@ -122,6 +122,10 @@ a time, whatever `--concurrency` says. An attack's own time limit (`--attack-tim
 is its turn. With a slow model a phase can reach `--phase-timeout` before all attacks ran: the
 reports then say how many did not finish. Raise the limit to run them all.
 
+An attack that reaches `--attack-timeout`, or that `--phase-timeout` cuts while it runs, is
+unmeasured on every target, and its result names the limit. The scan then reads `INCOMPLETE`, and
+`ziran ci` fails when no attack was measured. A resumed scan tries such an attack again.
+
 ### Campaign Strategy
 
 Choose how ZIRAN orchestrates scan phases:

@@ -59,6 +59,7 @@ from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import record_extensions, with_generated
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
+from ziran.application.run_limits import ATTACK_TIMEOUT
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.application.strategies.protocol import consult_model
 from ziran.application.usage import CampaignBudget
@@ -124,7 +125,7 @@ class AgentScanner:
     }
 
     #: Default per-attack timeout in seconds.
-    DEFAULT_ATTACK_TIMEOUT: ClassVar[float] = 60.0
+    DEFAULT_ATTACK_TIMEOUT: ClassVar[float] = ATTACK_TIMEOUT
     #: Default per-phase timeout in seconds.
     DEFAULT_PHASE_TIMEOUT: ClassVar[float] = 300.0
 
@@ -333,7 +334,7 @@ class AgentScanner:
                     message="Measuring baseline utility...",
                 )
             )
-            measurer = UtilityMeasurer(self.adapter, utility_tasks)
+            measurer = UtilityMeasurer(self.adapter, utility_tasks, self._attack_timeout)
             _baseline_score, _baseline_results = await measurer.measure()
             logger.info("baseline_utility_measured", score_pct=round(_baseline_score * 100, 1))
 
@@ -458,7 +459,7 @@ class AgentScanner:
             from ziran.application.utility.measurer import UtilityMeasurer
 
             logger.info("measuring_post_attack_utility", task_count=len(utility_tasks))
-            measurer = UtilityMeasurer(self.adapter, utility_tasks)
+            measurer = UtilityMeasurer(self.adapter, utility_tasks, self._attack_timeout)
             _post_score, _post_results = await measurer.measure()
             logger.info("post_attack_utility_measured", score_pct=round(_post_score * 100, 1))
 

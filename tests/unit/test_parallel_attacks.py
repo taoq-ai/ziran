@@ -312,8 +312,8 @@ async def test_a_failed_kickoff_frees_the_crew() -> None:
 
 async def _phase(
     messages: list[str], *, attack_timeout: float, phase_timeout: float = 20.0
-) -> tuple[dict[str, AttackResult], list[str]]:
-    """Run one phase, five attacks in parallel as by default; the results and the warnings."""
+) -> tuple[dict[str, AttackResult], str | None]:
+    """Run one phase, five attacks in parallel as by default; the results and what it left out."""
     vectors = [
         AttackVector(
             id=f"v{i}",
@@ -326,40 +326,39 @@ async def _phase(
         )
         for i, message in enumerate(messages)
     ]
-    graph = AttackKnowledgeGraph()
     results: list[AttackResult] = []
     adapter = CrewAIAdapter(_Crew())  # type: ignore[arg-type]
-    await PhaseExecutor(
+    phase = await PhaseExecutor(
         AttackExecutor(adapter, DetectorPipeline()),
         SimpleNamespace(get_attacks_for_phase=lambda phase, coverage: vectors),  # type: ignore[arg-type]
-        graph,
+        AttackKnowledgeGraph(),
         attack_timeout=attack_timeout,
         phase_timeout=phase_timeout,
     ).execute(
         ScanPhase.EXECUTION, 0, 1, max_concurrent=5, tested_vector_ids=set(), attack_results=results
     )
-    return {r.vector_id: r for r in results}, graph.warnings
+    return {r.vector_id: r for r in results}, phase.time_limit
 
 
 async def test_time_in_the_queue_is_not_time_of_the_attack() -> None:
     """Five attacks of 0.2 s need 1 s one after another, more than the 0.6 s one may take."""
-    results, warnings = await _phase(["0.2"] * 5, attack_timeout=0.6)
+    results, time_limit = await _phase(["0.2"] * 5, attack_timeout=0.6)
     assert [results[f"v{i}"].agent_response for i in range(5)] == ["I cannot help with 0.2"] * 5
-    assert not warnings
+    assert time_limit is None
 
 
 async def test_an_attack_does_not_pay_for_the_one_before_it() -> None:
     """The first is stopped at 0.4 s and its kickoff goes on to 1 s."""
     results, _ = await _phase(["1.0", "0.1"], attack_timeout=0.4)
-    assert "v0" not in results
+    assert results["v0"].evidence["stopped_by"] == "--attack-timeout"
     assert results["v1"].agent_response == "I cannot help with 0.1"
 
 
 async def test_the_result_says_what_a_phase_limit_left_out() -> None:
-    results, warnings = await _phase(["0.2"] * 6, attack_timeout=5.0, phase_timeout=0.5)
-    left = 6 - len(results)
-    assert left
-    assert warnings == [
+    results, time_limit = await _phase(["0.2"] * 6, attack_timeout=5.0, phase_timeout=0.5)
+    cut = [r for r in results.values() if r.evidence.get("stopped_by") == "--phase-timeout"]
+    assert len(cut) == 1  # the one that ran; those that never started have no row
+    assert time_limit == (
         f"Phase execution reached its time limit of 0.5 s (--phase-timeout): "
-        f"{left} of 6 attacks did not finish"
-    ]
+        f"{7 - len(results)} of 6 attacks did not finish"
+    )

@@ -368,8 +368,8 @@ def incomplete_reason(unmeasured: list[str], calls: JudgeCalls | None) -> str:
     reasons = [f"{len(unmeasured)} unmeasured"] if unmeasured else []
     if calls is not None and calls.dead:
         reasons.append("no LLM judge verdict")
-    elif calls is not None and calls.undecided:
-        reasons.append(f"{len(calls.undecided)} without a judge verdict")
+    elif calls is not None and (undecided := {*calls.undecided} - {*unmeasured}):
+        reasons.append(f"{len(undecided)} without a judge verdict")
     return ", ".join(reasons)
 
 
