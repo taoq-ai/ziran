@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
 
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
-    from ziran.domain.entities.attack import AttackResult
+    from ziran.domain.entities.attack import AttackResult, AttackVector
 
 
 class Admission:
@@ -56,6 +56,18 @@ class Admission:
         }
         self._door, self._free = asyncio.Lock(), asyncio.Lock()
         self._together = 0  # attempts that share the adapter now
+
+    def in_turns(self, attacks: Sequence[AttackVector]) -> list[AttackVector]:
+        """The first vector of each chain, then the second of each, then those aimed at none. A
+        vector waits for its chain in a slot of the phase, so a row of one chain's would fill it."""
+        turns: Counter[str | None] = Counter()
+
+        def turn(attack: AttackVector) -> tuple[bool, int]:
+            key = self._keys.get(attack.id)
+            turns[key] += key is not None
+            return key is None, turns[key]
+
+        return sorted(attacks, key=turn)
 
     def can_bound(self, vector_id: str) -> bool:
         """Whether there is a threshold, and a failure of the vector can count towards it."""

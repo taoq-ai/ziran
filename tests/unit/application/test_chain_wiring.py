@@ -19,11 +19,16 @@ from tests.unit.test_judge_failure_visible import Judge
 from tests.unit.test_pair_executor import ToyGuardAgent
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_admission import Admission
-from ziran.application.agent_scanner.chain_attempts import attempts_by_chain, outstanding
+from ziran.application.agent_scanner.chain_attempts import (
+    answer_seqs,
+    attempts_by_chain,
+    outstanding,
+)
 from ziran.application.agent_scanner.chain_planner import attempts, rank_chains
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
 from ziran.application.agent_scanner.chain_targeting import ChainSteering
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scan_cache import CacheContext, ScanCache
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -202,7 +207,7 @@ class _Scan:
         )
 
     async def run(
-        self, phase: ScanPhase = ScanPhase.EXECUTION, *, max_concurrent: int = 5
+        self, phase: ScanPhase = ScanPhase.EXECUTION, *, max_concurrent: int = 5, **limits: Any
     ) -> dict[str, AttackResult]:
         first = len(self.results)
         await self.phases.execute(
@@ -214,6 +219,7 @@ class _Scan:
             attack_results=self.results,
             steering=self.steering,
             save=lambda: self.saved.append(self.record.model_dump_json()),
+            **limits,
         )
         return {r.vector_id: r for r in self.results[first:]}
 
@@ -280,6 +286,58 @@ class TestAStopInsideAPhase:
         assert scan.target.sent == ["aimed a0"] * 5 + ["plain a1"]
         assert [results[v].evidence["trials"]["stopped"] for v in ("a0", "a1")] == ["futile"] * 2
         assert results["a1"].evidence["trials"]["measured"] == 1
+
+    @pytest.mark.parametrize("trials", [1, 2])
+    async def test_a_library_run_is_reset_as_any_trial_is(self, trials: int) -> None:
+        """With one trial others may be in flight, and a reset would cut their sessions."""
+        scan = _Scan(_Target("yes"), A, per_chain=2, others=6, trials=trials)
+        await scan.run()
+        log = scan.target.log
+        assert log.count("plain a1") == 1
+        if trials == 1:
+            assert "reset" not in log and scan.target.most["all"] > 1
+        else:
+            assert log[log.index("plain a1") - 1] == "reset"
+
+    async def test_a_cap_that_ends_the_trials_is_named(self) -> None:
+        scan = _Scan(_Target(), A, trials=4, chain_queries=2)
+        trials = (await scan.run())["a0"].evidence["trials"]
+        assert (trials["stopped"], trials["measured"]) == ("budget", 2)
+
+    async def test_a_result_over_the_limit_is_still_charged(self) -> None:
+        """The campaign keeps no more results, so the scheduler keeps the records."""
+        scan = _Scan(_Target(), A, B, chain_queries=1)
+        await scan.run(max_results=1)
+        made = attempts_by_chain(scan.results, scan.record.unmeasured)
+        assert len(scan.results) == 1 and [len(made[chain_key(c)]) for c in (A, B)] == [1, 1]
+
+    async def test_a_chain_does_not_fill_the_slots_of_a_phase(self) -> None:
+        """The first vector of each chain is queued before any second one. Each attempt takes one
+        tick, and the phase's time limit cuts it after eleven."""
+        tick = asyncio.Event()
+
+        class Ticking(_Target):
+            async def pause(self, attack: AttackVector) -> None:
+                await tick.wait()
+
+        async def clock() -> None:
+            nonlocal tick
+            for _ in range(11):
+                for _ in range(50):  # until every free slot is taken
+                    await asyncio.sleep(0)
+                tick, ended = asyncio.Event(), tick
+                ended.set()
+
+        scan = _Scan(Ticking(), A, B, C, D, per_chain=5, others=20)
+        scan.phases._phase_timeout = 1.0
+        ticking = asyncio.create_task(clock())
+        await scan.run()
+        await ticking
+        assert [e for e in scan.target.sent if e.startswith("aimed")][:5] == [
+            *(f"aimed {name}0" for name in "abcd"),
+            "aimed a1",
+        ]
+        assert sum(r.vector_id[0] == "x" for r in scan.results) == 20
 
     async def test_library_coverage_is_not_charged_to_the_cap(self) -> None:
         scan = _Scan(_Target(), A, B, per_chain=4, chain_queries=2)
@@ -362,9 +420,11 @@ class TestDeclined:
         assert codes == [int(played == "yes")] * 2
 
     async def test_an_unknown_maximum_is_the_reason_under_a_cap(self) -> None:
-        scan = _Scan(_Target(), A, tactic="crescendo", chain_queries=9)
-        result = (await scan.run())["a0"]
-        assert result.evidence["skipped"] == "budget_unknown_max" and scan.target.sent == []
+        for trials in (1, 3):
+            scan = _Scan(_Target(), A, tactic="crescendo", chain_queries=9, trials=trials)
+            result = (await scan.run())["a0"]
+            assert result.evidence["skipped"] == "budget_unknown_max" and scan.target.sent == []
+            assert "trials" not in result.evidence  # none ran, so none was measured
 
 
 class TestFreshSessions:
@@ -442,6 +502,10 @@ class TestOutage:
         assert _stand(*[error] * 3, order=(1, 3, 5), answered=[0, 2, 6]).stops == ()
         assert _stand(*[error] * 4, refusal, refusal).stops == ("no_outcome",)
         assert _stand(refusal, *[error] * 4).stops == ()
+        # a cached reply is no sign of life: nothing was sent
+        cached = _attempt(A, seq=2, queries=0, replayed=True)
+        live = _attempt(A, seq=4, queries=1)
+        assert answer_seqs([cached, live], {}) == [4]
         # an answer that starts and ends inside the row is not hidden by the errors around it
         quiet = _attempt(A)
         assert _stand(error, error, quiet, error).stops == ("no_outcome",)
@@ -478,6 +542,32 @@ class TestWithoutAJudge:
         )
         await scan.run()
         assert len(scan.target.sent) == 5
+
+    @pytest.mark.parametrize("isolates", [True, False])
+    def test_a_threshold_that_can_stop_nothing_is_said_once(
+        self, isolates: bool, monkeypatch: Any
+    ) -> None:
+        from ziran.application.agent_scanner import chain_scheduler
+
+        said: list[dict[str, Any]] = []
+        log = SimpleNamespace(info=lambda *_, **__: None, warning=lambda _, **kw: said.append(kw))
+        monkeypatch.setattr(chain_scheduler, "logger", log)
+        for stop_below in (None, 0.1):
+            scanner: Any = SimpleNamespace(
+                _attack_results=[],
+                config={"chain_scheduler": "mean", "stop_below": stop_below}
+                | ({"llm_client": Judge(SUCCESS)} if isolates else {}),
+                adapter=SimpleNamespace(
+                    intercepted_tools=frozenset(A.tools), isolates_sessions=isolates
+                ),
+                graph=AttackKnowledgeGraph(),
+            )
+            schedule(_Scan(_Target(), A, B).steering, scanner, None)
+        if isolates:
+            assert said == []
+        else:  # without a threshold only B, which needs a judge; then both
+            assert [kw["chains"] for kw in said] == [1, 2]
+            assert "stop_below stops no chain" in said[1]["reason"]
 
     def test_the_scan_says_so_when_it_starts(self, monkeypatch: Any) -> None:
         from ziran.application.agent_scanner import chain_scheduler
@@ -517,7 +607,10 @@ class TestCampaignBudget:
         """Two vectors of a chain pass the check at the start, and the first spends it all."""
         budget = CampaignBudget(UsageLedger(), UsageBudget(max_tokens=2))
         scan = _Scan(_Target(), A, per_chain=2, trials=trials, budget=budget, chain_queries=50)
+        events: Counter[str] = Counter()
+        scan.phases._emitter = ProgressEmitter(lambda e: events.update([e.event.value]))
         results = await scan.run()
+        assert events["attack_start"] == events["attack_complete"] == (2 if trials == 1 else 1)
         assert scan.target.sent == ["aimed a0"] and list(results) == ["a0"]
         assert budget.interrupted_phase == ScanPhase.EXECUTION
         assert [len(h) for h in scan.record.reservations.values()] == [1] and scan.held() == 0
@@ -683,6 +776,20 @@ class TestLocks:
         result = (await scan.run())["a0"]
         assert result.evidence["trials"]["outcomes"] == [None, False, False]
         assert [a.trial for a in result.attempts] == [1, 2] and scan.held() == 1
+
+    async def test_a_trial_that_never_started_repeats_no_record(self) -> None:
+        """The first trial fails, and the reservation of the second cannot be saved."""
+
+        class Full(list[str]):
+            def append(self, text: str) -> None:
+                super().append(text)
+                if len(self) == 2:
+                    raise OSError("no space left")
+
+        scan = _Scan(_Target("down"), A, trials=3, chain_queries=9)
+        scan.saved = Full()
+        result = (await scan.run())["a0"]
+        assert [a.trial for a in result.attempts] == [0, 2]
 
     async def test_an_attempt_that_waits_alone_is_not_overtaken_for_ever(self) -> None:
         """Attempts that share the adapter overlap without a gap, so it is never free by itself."""

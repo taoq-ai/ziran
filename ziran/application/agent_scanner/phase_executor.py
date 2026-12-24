@@ -219,6 +219,8 @@ class PhaseExecutor:
         if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
+        if self._admission is not None and max_concurrent > 1:
+            attacks = self._admission.in_turns(attacks)
         base_timeout = self._phase_timeout * runs  # k runs per vector
         attacks, phase_timeout = queue_pair_last(attacks, base_timeout, max_concurrent)
         attacks = sorted(attacks, key=lambda a: a.id not in self._first)  # after every cap
@@ -294,27 +296,25 @@ class PhaseExecutor:
                         )
                     )
                     result = await runner.run(attack)
-                if result is None:  # the budget went while it waited: a resume runs it
-                    return
+                if result is not None:  # None: the budget went while it waited, a resume runs it
+                    # Tag result with the phase for reporting
+                    result.evidence.setdefault("phase", phase.value)
 
-                # Tag result with the phase for reporting
-                result.evidence.setdefault("phase", phase.value)
+                    async with lock:
+                        if len(attack_results) < max_results:
+                            attack_results.append(result)
+                            self.attempts.stored(f"{attack.id}@{phase.value}", result)
+                        tested_vector_ids.add(result.vector_id)
+                        phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
-                async with lock:
-                    if len(attack_results) < max_results:
-                        attack_results.append(result)
-                        self.attempts.stored(f"{attack.id}@{phase.value}", result)
-                    tested_vector_ids.add(result.vector_id)
-                    phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
+                        if result.successful:
+                            record_finding(self._graph, result, phase, vulnerabilities, artifacts)
+                        extracted_capabilities(self._graph, result)  # spec 194, after the record
 
-                    if result.successful:
-                        record_finding(self._graph, result, phase, vulnerabilities, artifacts)
-                    extracted_capabilities(self._graph, result)  # spec 194, after the record
-
-                    # Incremental checkpoint hook: fire under the lock so the
-                    # snapshot it flushes is consistent with tested_vector_ids.
-                    if on_vector_complete is not None:
-                        on_vector_complete()
+                        # Incremental checkpoint hook: fire under the lock so the
+                        # snapshot it flushes is consistent with tested_vector_ids.
+                        if on_vector_complete is not None:
+                            on_vector_complete()
 
             except TimeoutError:
                 logger.warning(

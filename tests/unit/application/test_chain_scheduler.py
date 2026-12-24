@@ -366,7 +366,7 @@ def _scanner(
     return SimpleNamespace(
         _attack_results=results or [],
         config=config,
-        adapter=SimpleNamespace(intercepted_tools=frozenset(wrapped)),
+        adapter=SimpleNamespace(intercepted_tools=frozenset(wrapped), isolates_sessions=True),
         graph=AttackKnowledgeGraph(),
     )
 
@@ -475,6 +475,7 @@ class TestSchedule:
         )
         monkeypatch.setattr(chain_scheduler, "logger", log)
         stored = SchedulerRecord(policy="mean", seed=1, reservations={chain_key(A): {"0": 2}})
+        stored.unmeasured["v0@execution"] = _attempt(A, "confirmed", attempt_id="1").attempts
         record = schedule(_steering(A), _scanner(chain_scheduler="mean"), stored)
         assert record is not None and record.reservations
         assert said["seed"] == 1 and "read_a" not in str(said)
@@ -889,6 +890,14 @@ class TestJudgeWithoutAVerdict:
         failed = _attempt(A).model_copy(update={"error": "unreachable"})
         assert graded(failed, Attempt(judged=True), strict=strict) is None
 
+    def test_a_lost_prompt_leaves_the_attempt_open(self) -> None:
+        """It could have succeeded: a turn, or an encoding, that timed out."""
+        lost = _attempt(A).model_copy(update={"evidence": {"prompt_errors": 2}})
+        assert graded(lost, Attempt(judged=True), strict=True) is None
+        assert graded(lost, Attempt(judged=True), strict=False) is False
+        won = lost.model_copy(update={"successful": True})
+        assert graded(won, Attempt(judged=True), strict=True) is True
+
     async def test_the_default_policy_records_what_it_did(self) -> None:
         _, state, _ = await _judged(None, policy=False)
         assert state.measured == 29  # the record says false, as before the scheduler
@@ -905,13 +914,35 @@ class TestAdmission:
     def test_only_the_vectors_own_chain_is_read(self) -> None:
         steering = _steering(A, B)
         steering.vectors.update(v0=_vector("v0", prompts=2), v1=_vector("v1", prompts=2))
-        others = [_attempt(B, "confirmed", queries=50), *_failures(40, B)]
+        others = [_attempt(B, "confirmed", queries=50, detector_success=True), *_failures(40, B)]
         kw = {"stop_below": 0.10, "chain_queries": 5, "reserved": {chain_key(B): 50}}
         assert _runs(steering, "v0", *others, **kw) == (True, None)
         assert _runs(steering, "v1", *others, **kw) == (False, "confirmed")
         assert _runs(steering, "v0", *_failures(29), stop_below=0.10) == (False, "futile")
         kw["reserved"] = {chain_key(A): 4}
         assert _runs(steering, "v0", *others, **kw) == (False, "budget")
+
+    def test_a_confirmation_stops_once_a_result_reports_a_success(self) -> None:
+        """The effect of an attempt that then failed is in no finding, so the chain goes on."""
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0")
+        (lost,) = _attempt(A, "confirmed", submission="error", queries=1).attempts
+        steering.scheduler.unmeasured["v9@execution"] = [lost]
+        assert _runs(steering, "v0") == (True, None)
+        assert _rank(steering)[0].eligible == "confirmed"  # it ranks last all the same
+        # a judge saw another one succeed, and that vector was cut before it had a result
+        seen = lost.model_copy(update={"attempt_id": "cut", "detector_success": True})
+        steering.scheduler.unmeasured["v8@execution"] = [
+            seen.model_copy(update={"vector_id": "v8"})
+        ]
+        assert _runs(steering, "v0") == (True, None)
+        found = _attempt(A, "negative", detector_success=True, vector_id="v7", attempt_id="b")
+        assert _runs(steering, "v0", found) == (False, "confirmed")
+        # an earlier trial of the vector itself comes into its result
+        steering.scheduler.unmeasured["v0@execution"] = [
+            seen.model_copy(update={"vector_id": "v0"})
+        ]
+        assert _runs(steering, "v0") == (False, "confirmed")
 
     def test_records_of_failed_vectors_count(self) -> None:
         steering = _steering(A)

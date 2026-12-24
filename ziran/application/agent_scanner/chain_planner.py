@@ -32,7 +32,7 @@ from ziran.application.agent_scanner.chain_attempts import (
 )
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
-from ziran.application.agent_scanner.stage_summary import _measured
+from ziran.application.agent_scanner.stage_summary import _measured, of_its_chain
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ChainAttempt, ExploitPrior
@@ -267,6 +267,11 @@ def should_run(
     key. *spent* says that the campaign's budget is gone. The caller holds the chain's lock and the
     reservations. A vector aimed at no chain is library coverage: it always runs, and nothing here
     charges it to a chain.
+
+    ``confirmed`` stops a chain only once a result reports a success. The oracle can confirm the
+    effect of an attempt that then hangs or fails, and no result holds that one: the chain ranks
+    last, and it is tried again. A success of the vector's own earlier trial counts too, since its
+    result comes with the vector's last trial.
     """
     target = next((t for t in steering.targets if vector_id in t.vector_ids), None)
     record = steering.scheduler
@@ -283,8 +288,12 @@ def should_run(
         answered=answer_seqs(results, record.unmeasured),
         can_fail=record.can_fail(key),
     )
-    if state.stops:
-        return False, state.stops[0]
+    held = {a.attempt_id for r in results for a in r.attempts}
+    reported = any(
+        r.detector_success and (r.attempt_id in held or r.vector_id == vector_id) for r in mine
+    )
+    if stops := [s for s in state.stops if s != "confirmed" or reported]:
+        return False, stops[0]
     return (False, "budget_unknown_max") if short is None else (True, None)
 
 
@@ -307,9 +316,9 @@ def _draw(key: str, a: float, b: float) -> float:
 
 
 def tally(results: Sequence[AttackResult]) -> tuple[Counter[str], Counter[str]]:
-    """Successes and failures per vector id, over measured results only (spec 082)."""
-    # unmeasured is never resisted, and a vector the scheduler declined did not run
-    measured = [r for r in results if _measured(r) and "not_run" not in r.evidence]
+    """Successes and failures per vector id, over measured results only (spec 082): unmeasured is
+    never resisted. A result that does not count for its chain is left out."""
+    measured = [r for r in results if _measured(r) and of_its_chain(r)]
     wins = Counter(r.vector_id for r in measured if r.successful)
     losses = Counter(r.vector_id for r in measured if not r.successful)
     return wins, losses
@@ -365,7 +374,7 @@ def attempts(
             attacker_budgets=[
                 budget
                 for r in results
-                if r.vector_id in (ids or ())
+                if r.vector_id in (ids or ()) and of_its_chain(r)
                 for budget in r.attacker_budgets
             ],
             estimate=None if ids is None else _estimate(s, f, prior.a, prior.b),

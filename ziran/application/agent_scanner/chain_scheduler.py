@@ -149,11 +149,15 @@ def schedule(
     )
     private = {"basis", "reservations", "unmeasured"}
     logger.info("chain_scheduler", **record.model_dump(exclude=private))
-    if blind := sum(not record.can_fail(key) for key in record.basis):
+    shared = record.stop_below is not None and not scanner.adapter.isolates_sessions
+    if blind := sum(shared or not record.can_fail(key) for key in record.basis):
         logger.warning(
             "chains_without_a_bound",
             chains=blind,
-            reason="no LLM judge, and ziran does not watch every tool on them: a failure cannot be "
+            reason="the adapter does not isolate sessions, so no attempt counts for a bound and "
+            "stop_below stops no chain"
+            if shared
+            else "no LLM judge, and ziran does not watch every tool on them: a failure cannot be "
             "seen, so these chains earn no bound (--llm-model sets a judge)",
         )
     return record

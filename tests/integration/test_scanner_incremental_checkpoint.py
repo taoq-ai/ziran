@@ -265,8 +265,8 @@ class TestSchedulerRecord:
     async def test_a_resume_knows_the_attempts_of_vectors_that_failed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """They leave no result. A resume charges what they sent, and a chain that one of them
-        confirmed takes no further attempt."""
+        """They leave no result. A resume charges what they sent. A chain that one of them confirmed
+        is tried again, since no finding tells of it, and it reads as confirmed."""
         execute, sent = AttackExecutor.execute, 0
 
         async def timing_out(self: Any, attack: Any, **kw: Any) -> Any:
@@ -297,7 +297,10 @@ class TestSchedulerRecord:
         resumed = await _scan(tmp_path, config, resume=True, phases=phases)
 
         new = [a for r in resumed.attack_results for a in r["attempts"] if a["chain_key"]]
-        assert new and confirmed not in {a["chain_key"] for a in new}
+        assert confirmed in {a["chain_key"] for a in new}
+        ranks = resumed.phases_executed[0].chain_ranking
+        assert [r.eligible for r in ranks if r.eligible != "live"] == ["confirmed"]
+        assert ranks[-1].eligible == "confirmed"
         assert not {a["attempt_id"] for a in new} & {a["attempt_id"] for a in kept}
         charged = Counter({chain: len(held) for chain, held in reserved.items()})  # one each
         charged.update(a["chain_key"] for a in new)

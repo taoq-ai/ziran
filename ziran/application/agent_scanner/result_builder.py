@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
-from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure
+from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure, of_its_chain
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
@@ -207,7 +207,7 @@ class ResultBuilder:
         critical_paths = self._graph.find_all_attack_paths()
 
         serialized_results = [r.model_dump(mode="json") for r in attack_results]
-        ran = {r.vector_id for r in attack_results if "not_run" not in r.evidence}
+        ran = {r.vector_id for r in attack_results if of_its_chain(r)}
         total_vulnerabilities = sum(len(p.vulnerabilities_found) for p in phase_results)
         critical_chain_count = len([c for c in dangerous_chains if c.risk_level == "critical"])
 
