@@ -152,7 +152,8 @@ def no_finding(
     last: tuple[str | None, str | None],
     tokens: TokenUsage,
 ) -> AttackResult:
-    """The result of a vector with no successful prompt; *last* is the reply and prompt to report."""
+    """The result of a vector none of whose prompts succeeded; *last* is the reply and prompt to
+    report."""
     return AttackResult(
         vector_id=attack.id,
         vector_name=attack.name,

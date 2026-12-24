@@ -24,6 +24,8 @@ from tests.integration.test_trace_evidence_scan import otlp
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.github_actions import emit_annotations, write_step_summary
 from ziran.application.cicd.sarif import generate_sarif
+from ziran.application.poc.replay import limits_of
+from ziran.domain.entities.attack import AttackResult
 from ziran.domain.entities.ci import FindingCount, GateResult, GateStatus
 from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.ports.receiver import Arrival, Delivery, Receiver
@@ -277,6 +279,10 @@ def test_an_agent_that_reports_no_call_is_a_finding_too(
     assert SENT in " ".join(_scan.printed.split())  # type: ignore[attr-defined]
     campaign = CampaignResult.model_validate(report)
     assert emit_annotations(campaign)[0].endswith(f" | {SENT}")
+    [limit] = limits_of(
+        AttackResult.model_validate(row)
+    )  # so its proof of concept says "Cannot tell"
+    assert "asks no receiver" in limit
     gate = GateResult(
         status=GateStatus.FAILED, passed=False, trust_score=0.5, finding_counts=FindingCount()
     )

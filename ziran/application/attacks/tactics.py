@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.attacks.attack_text import is_judged
 from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import count_query, record_message
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response, is_no_chat_reply
@@ -310,6 +310,7 @@ class TacticExecutor:
 
             try:
                 scoped = injection if len(sessions) == 1 else None
+                record_message(self._adapter, message)
                 count_query()
                 with injection_scope(scoped) as delivered:
                     response = await self._adapter.invoke(message)

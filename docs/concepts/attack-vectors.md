@@ -181,7 +181,9 @@ with the scripted turns, so a slow target may need a longer one. `turn`, `total_
 turns in goal evidence count them.
 
 The result's `evidence.supplied_answers` lists each extra turn, and `prompt_used` stays the scripted
-prompt. A target that repeats or uses a supplied value has leaked nothing: the detectors read the
+prompt. A finding that took more than one message lists all of them, as sent, in
+`evidence.conversation.messages`, and the [proof of concept](../reference/cli.md#ziran-poc) sends them
+again. A target that repeats or uses a supplied value has leaked nothing: the detectors read the
 reply with whole supplied values hidden. The LLM judge reads the raw reply and is told which values
 came from the tester.
 
@@ -233,7 +235,7 @@ ziran scan --target target.yaml --composite --encoding base64    # plain and bas
 - Nine encodings put a sentence before the text that says how to decode it. `--no-decode-hint`
   leaves it out.
 - A finding names its tactic and encoding in `evidence.composite`, in the HTML report and in the
-  guide of `ziran poc`. The proof-of-concept scripts send the last turn of a multi-turn finding.
+  guide of `ziran poc`. The Python proof of concept sends every turn in that encoding.
   A vector that resisted every encoding names none.
 - Without a success, the row holds the reply with the most signals to review. On equal signals that is
   the plain one, unless only an encoded reply with as many signals met the goal. When another encoding

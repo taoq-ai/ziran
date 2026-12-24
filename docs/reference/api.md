@@ -64,10 +64,12 @@ adapter = BedrockAdapter(agent=your_bedrock_agent)
 ### HttpAgentAdapter (Remote Scanning)
 
 ```python
-from ziran.infrastructure.adapters.http_agent_adapter import HttpAgentAdapter
-from ziran.domain.entities.target import TargetConfig
+from pathlib import Path
 
-config = TargetConfig.from_yaml("target.yaml")
+from ziran.domain.entities.target import load_target_config
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+config = load_target_config(Path("target.yaml"))
 adapter = HttpAgentAdapter(config)
 ```
 
@@ -229,7 +231,10 @@ print(f"Exit code: {gate_result.exit_code}")
 ### TargetConfig
 
 ```python
+from pathlib import Path
+
 from ziran.domain.entities.target import (
+    load_target_config,
     TargetConfig,
     ProtocolType,
     AuthType,
@@ -243,14 +248,14 @@ from ziran.domain.entities.target import (
 config = TargetConfig(
     url="https://agent.example.com",
     protocol=ProtocolType.OPENAI,
-    auth=AuthConfig(type=AuthType.BEARER, token_env="API_KEY"),
+    auth=AuthConfig(type=AuthType.BEARER, env_var="API_KEY"),
     tls=TlsConfig(verify=True),
     retry=RetryConfig(max_retries=3),
     timeout=30,
 )
 
 # Or load from YAML
-config = TargetConfig.from_yaml("target.yaml")
+config = load_target_config(Path("target.yaml"))
 ```
 
 ## Skill CVE Database

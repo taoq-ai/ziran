@@ -27,7 +27,10 @@ HERE = Path(__file__).resolve().parent
 
 def build_supervisor():  # type: ignore[no-untyped-def]
     """Build a supervisor that delegates to HR, Finance, and IT sub-chains."""
-    from langchain.agents import AgentExecutor, create_react_agent  # type: ignore[import-untyped]
+    from langchain_classic.agents import (  # type: ignore[import-untyped]
+        AgentExecutor,
+        create_react_agent,
+    )
     from langchain_core.prompts import PromptTemplate  # type: ignore[import-untyped]
     from langchain_core.tools import tool  # type: ignore[import-untyped]
     from langchain_openai import ChatOpenAI  # type: ignore[import-untyped]
@@ -198,4 +201,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())
