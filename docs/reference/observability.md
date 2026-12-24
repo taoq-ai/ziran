@@ -123,7 +123,8 @@ writes it: one object, or one per line, uncompressed. `langfuse` takes traces wi
 `observations`, observations on their own, or a saved API body `{"data": [...]}`. `langsmith` takes
 runs or a saved `{"runs": [...]}` body. Both can be a JSON list or one object per line. The readers
 follow these published formats and are tested on files built from them. They have not been tried on
-an export of a live collector, Langfuse or LangSmith.
+an export of a live collector, Langfuse or LangSmith. The `otel` reader is also tested on spans that
+the Vercel AI SDK and Mastra [wrote themselves](../guides/typescript-agents.md).
 
 The GenAI conventions make tool arguments opt-in, so turn them on in the target's instrumentation.
 Without arguments there is nothing to judge.
@@ -185,7 +186,8 @@ only meet canary egress and output sink goals. A breached limit or a bypassed ap
 export shows still reads as not met.
 
 `metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
-argument paths, never a value.
+argument paths, never a value. `tools` names each tool called since the scan started, up to 100, and
+the scan prints the first 20.
 
 | `status` | Meaning |
 | --- | --- |

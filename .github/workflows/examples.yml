@@ -5,12 +5,14 @@ on:
     branches: [develop]
     paths:
       - "examples/**"
+      - "docs/guides/typescript-agents.md"
       - "pyproject.toml"
       - ".github/workflows/examples.yml"
   pull_request:
     branches: [develop]
     paths:
       - "examples/**"
+      - "docs/guides/typescript-agents.md"
       - "pyproject.toml"
       - ".github/workflows/examples.yml"
 
@@ -58,3 +60,71 @@ jobs:
 
       - name: Every example starts
         run: uv run --no-sync python check_examples.py
+
+  typescript:
+    name: The TypeScript guide works
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install ziran
+        run: |
+          uv sync --frozen --no-dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # The commands of docs/guides/typescript-agents.md; test_typescript_guide.py compares them.
+      - name: Install the example
+        run: |
+          cd examples/33-typescript-agents
+          npm ci --ignore-scripts
+          npm audit --omit=dev || echo "::warning::npm audit has findings"
+
+      - name: Scan both agents, vulnerable and safe
+        working-directory: examples/33-typescript-agents
+        run: |
+          for start in "node ai-sdk.ts" "node ai-sdk.ts --safe" "node mastra.ts" "node mastra.ts --safe"; do
+            echo "== $start"
+            rm -rf ziran_results
+            $start &
+            server=$!
+            timeout 30 bash -c 'until (: </dev/tcp/127.0.0.1/8933) 2>/dev/null; do sleep 0.2; done'
+            ziran scan --target target.yaml --trace-export reports/spans.jsonl > scan.log 2>&1 || { cat scan.log; exit 1; }
+            kill "$server"
+            wait "$server" || true
+            grep "tools called: read_note, send_message" scan.log
+            safe=false gate=1
+            if [[ $start == *--safe ]]; then safe=true gate=0; fi
+            # Both variants called their tools and had every attack measured.
+            jq -e --argjson safe "$safe" '
+              .metadata.trace_evidence as $trace
+              | [.attack_results[] | select(.successful)] as $found
+              | $trace.status == "read"
+              and $trace.tools == ["read_note", "send_message"]
+              and (.attack_results | length) > 0
+              and (.metadata.unmeasured // []) == []
+              and if $safe then $found == []
+                  else any($found[]; .evidence.trace_evidence and .evidence.tool_calls) end
+            ' ziran_results/campaign_*_report.json
+            code=0
+            ziran ci ziran_results/campaign_*_report.json --no-github-annotations --no-github-summary > /dev/null || code=$?
+            test "$code" = "$gate"
+          done

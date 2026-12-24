@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### TypeScript agents
+
+- A new guide, [TypeScript agents](docs/guides/typescript-agents.md), and example 33 scan a Vercel AI SDK
+  and a Mastra agent over HTTP, with findings backed by the agents' own tool-call spans. CI follows the
+  guide for both, vulnerable and safe.
+- `ziran scan --trace-export` and `ziran analyze-traces --scan-result` name the tools called in the
+  export: on the "Trace evidence" line and in `metadata.trace_evidence.tools`.
+
 ### Proofs of concept that send the whole attack
 
 - The Python scripts of `ziran poc` now send every message of the attack in the sessions of the scan.
