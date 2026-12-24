@@ -6,6 +6,7 @@ import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
+from ziran.application.agent_scanner.chain_scheduler import PRIVATE
 from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
@@ -183,10 +184,18 @@ class ResultBuilder:
         flows = record_flows(self._graph, attack_results, typed=self._typed_chains)
         shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
         radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
-        attempts(dangerous_chains, chain_targets or [], attack_results, shown, priors)  # spec 163
+        scheduled = steering is not None and steering.scheduler is not None  # spec 185
+        attempts(  # spec 163
+            [*dangerous_chains, *(analysis.possible if scheduled else ())],
+            chain_targets or [],
+            attack_results,
+            shown,
+            priors,
+            steering=steering,
+            spent=usage is not None and usage.stopped,
+        )
         for chain in [*dangerous_chains, *analysis.possible]:
             chain.exploit_prior = priors.of(chain)
-        scheduled = steering is not None and steering.scheduler is not None  # spec 185
         replays = attach_replays([*dangerous_chains, *analysis.possible], chain_targets or [])
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
@@ -242,6 +251,8 @@ class ResultBuilder:
                 "sha256": priors.artifact.sha256,
                 "version": priors.artifact.version,
             }
+        if steering is not None and steering.scheduler is not None:
+            metadata["scheduler"] = steering.scheduler.model_dump(exclude=PRIVATE)
         if replays:  # spec 184: every replay outcome, by chain key
             metadata["chain_replay"] = replays
         if chain_analyzer.denied_tools:  # spec 184: tools a whole-tool deny removed

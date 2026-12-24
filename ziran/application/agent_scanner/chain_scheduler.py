@@ -35,6 +35,8 @@ logger = get_logger(__name__)
 
 Policy = Literal["legacy", "mean", "thompson"]
 POLICY_VERSION = 1  # part of every draw's key: raise it when a policy ranks differently
+#: The part of the record that only a resume needs; no result or report shows it.
+PRIVATE = {"phase_occurrence", "reservations", "judge", "unmeasured"}
 LOST = "lost"  # what an interruption left without a record; no attempt id reads like it
 
 

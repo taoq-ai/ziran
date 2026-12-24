@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from math import comb
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.tool_extraction import all_extracted
@@ -201,6 +201,33 @@ def of_its_chain(result: AttackResult) -> bool:
     """Whether the result counts for the chain its vector is aimed at: the one reader of the marks of
     a vector that did not run, and of one that ran as the library has it (spec 185)."""
     return "not_run" not in result.evidence and "library_form" not in result.evidence
+
+
+class Declined(NamedTuple):
+    """What of a vector did not run against its chain (spec 185), and the reason for each part."""
+
+    library: str | None = None  # it ran once as the library has it
+    skipped: str | None = None  # nothing was sent
+    trials: int = 0  # trials of it that never started, of *planned*
+    planned: int = 0
+    why: str | None = None  # why they did not; None when no stop declined them
+
+
+def declined(evidence: Mapping[str, Any]) -> Declined:
+    """The marks a chain scheduler leaves in a result's *evidence*. Without one, a trial that never
+    started reads unmeasured, as before."""
+    trials = evidence.get("trials") or {}
+    table = trials.get("stages") or {}
+    left = 0
+    if table.get("sampling") == "adaptive":  # a scheduler's trials only
+        left = max(0, trials["k"] - table["started"] - table["replayed"])
+    return Declined(
+        library=evidence.get("library_form"),
+        skipped=evidence.get("skipped") if "not_run" in evidence else None,
+        trials=left,
+        planned=trials.get("k", 0),
+        why=trials.get("stopped"),
+    )
 
 
 def combine(

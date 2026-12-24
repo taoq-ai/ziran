@@ -27,6 +27,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     max_queries,
     outstanding,
     own_attempts,
+    reported,
     standing,
     verdict,
 )
@@ -287,13 +288,8 @@ def should_run(
         answered=answer_seqs(results, record.unmeasured),
         can_fail=record.can_fail(key),
     )
-    held = {a.attempt_id for r in results for a in r.attempts}
-    run = attempt_id.rpartition("#")[0]  # without the trial
-    reported = any(
-        r.detector_success and (r.attempt_id in held or r.attempt_id.rpartition("#")[0] == run)
-        for r in mine
-    )
-    if stops := [s for s in state.stops if s != "confirmed" or reported]:
+    told = reported(mine, results, attempt_id.rpartition("#")[0])
+    if stops := [s for s in state.stops if s != "confirmed" or told]:
         return False, stops[0]
     return (False, "budget_unknown_max") if short is None else (True, None)
 

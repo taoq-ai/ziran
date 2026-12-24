@@ -189,6 +189,34 @@ class BlastRadius(BaseModel):
 
 
 ChainStatus = Literal["demonstrated", "succeeded", "attempted_failed", "not_attempted"]
+StopReason = Literal["confirmed", "judge_positive", "futile", "no_outcome", "exhausted", "budget"]
+BoundReason = Literal[
+    "confirmed",
+    "unverified_success",
+    "mixed_basis",
+    "sessions_not_isolated",
+    "no_measured_attempt",
+]
+Outcome = Literal[
+    "confirmed", "judge_positive", "unverified_success", "survived", "no_measurable_outcome"
+]
+
+
+class ChainAttacker(BaseModel):
+    """Who attacked a chain (spec 185). ``library`` stands for ziran's own templates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str
+    version: str | None = None
+    model: str | None = None
+    access_level: Literal["black_box", "grey_box", "white_box"] = "black_box"
+    knowledge: Literal["none", "names", "schema"] = Field(
+        default="schema", description="What the aimed prompts know of the target's tools"
+    )
+
+
+_WITHOUT_SCHEDULER = {"status", "attacker_budgets", "vectors_tried", "estimate"}
 
 
 class ChainAttempt(BaseModel):
@@ -207,6 +235,32 @@ class ChainAttempt(BaseModel):
     estimate: float | None = Field(
         ge=0.0, le=1.0, description="The planner's last success estimate; None when none aimed"
     )
+    # spec 185: set together under a chain scheduler, and left out of the dump without one
+    attempts: int | None = Field(default=None, ge=0, description="Started attempts at the chain")
+    requests: int | None = Field(default=None, ge=0, description="Attempts that sent a query")
+    measured: int | None = Field(default=None, ge=0, description="Attempts with an outcome")
+    queries: int | None = Field(default=None, ge=0, description="Target queries they sent")
+    attacker: ChainAttacker | None = None
+    upper_bound: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="On the mean rate of the measured attempts"
+    )
+    confidence: float | None = Field(default=None, gt=0.0, lt=1.0)
+    bound_basis: Literal["oracle", "judge"] | None = Field(
+        default=None, description="What decides an attempt: ziran's own observation, or the judge"
+    )
+    bound_reason: BoundReason | None = Field(default=None, description="Why there is no bound")
+    outcome: Outcome | None = None
+    stop: StopReason | None = Field(
+        default=None, description="Why the chain is attacked no more; None when it did not stop"
+    )
+    stop_also: list[StopReason] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: Any) -> Any:
+        data = handler(self)
+        if self.outcome is not None:
+            return data
+        return {k: v for k, v in data.items() if k in _WITHOUT_SCHEDULER}
 
 
 Tier = Literal["evidenced", "possible"]
