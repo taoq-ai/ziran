@@ -5,6 +5,10 @@ and the code task under it are separate tasks. `[P]` marks tasks on different fi
 dependency between them; tasks that share a test file carry none. A skipped test is reported as
 skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when present.
 
+ZIRAN-CAMPAIGN-SCHEDULER builds this in parts, one pull request each, and an open task names its part:
+1 is T001 to T007, 2a is T008 to T010 and T012, 2b wires them into a scan, 2c is the reports, and
+3 is T016 to T025.
+
 ## Phase 1: default off (US1)
 
 - [x] T001 [US1] Extend `tests/unit/application/test_graph_planner.py` and
@@ -47,7 +51,8 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 ## Phase 3: stopping, the bound and the cap (US2, US4)
 
-Before T008:
+Before T008 (the first point is settled in `spec.md`, US2 scenario 10 and FR-008; the last two are
+done with T012; the split holds for each later part):
 
 - The tool-name fix this part waited for is in (spec 227): real scans have the oracle basis through
   the wrapper. An attempt there can stay unmeasured (`no_marker`), so the stop part has to say what
@@ -58,7 +63,7 @@ Before T008:
   owners are told apart.
 - `should_run` cannot see the records in `AttemptLog.unmeasured`, so T012 has to pass them to it.
 
-- [ ] T008 [US2] In `tests/unit/application/test_chain_scheduler.py`, stop part: each stop
+- [x] T008 [US2] In `tests/unit/application/test_chain_scheduler.py`, stop part: each stop
   reason and the precedence with `stop_also`; 28 against 29 failures at 0.10; at
   `stop_below = U(20)`, 20 continue and 21 stop; `attempts_needed` at the four thresholds;
   refused, blocked and errored attempts are not failures; a detector-level success and an
@@ -67,16 +72,26 @@ Before T008:
   one measured attempt lacks `fresh_session`; `mixed_basis`; a replayed record in no count;
   `status` equal to today's rule under every policy with `outcome` beside it; `should_run`
   reads only its own chain's records and reservations.
-- [ ] T009 [US2] Same file, cap part: two admissions racing for the last query admit one; a
+- [x] T009 [US2] Same file, cap part: two admissions racing for the last query admit one; a
   vector with no configured maximum is refused under a cap; a timeout after one sent query
   charges one; a partial run charges what it sent; an interruption before the record is written
   charges the reservation in full on resume; a second resume charges nothing twice; library
   vectors of a stopped chain are not charged to it.
-- [ ] T010 [US2] Same file, anytime-validity part: a seeded simulation with history-dependent
+- [x] T010 [US2] Same file, anytime-validity part: a seeded simulation with history-dependent
   success chances and a stop at an arbitrary n, in which the share of runs that reach "zero
   successes and mean chance above the bound" is at most 0.05 plus three standard errors; one
   stream for the chances and another for the outcomes.
-- [ ] T011 [US2] Extend `tests/unit/test_phase_executor_pair.py` and
+- [x] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
+  cap in `chain_planner.py` and `chain_attempts.py`, and the chain's lock with its reservations in
+  `chain_admission.py`. Add `ChainRank.eligible`, the `stop_below` and `chain_queries` arguments of
+  `replan`, and the comparison of both with the checkpoint on a resume, with its test in
+  `test_scanner_incremental_checkpoint.py`.
+
+## Out of this PR: parts 2b, 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
+
+### Rest of phase 3: wiring (2b) and reports (2c)
+
+- [ ] T011 (part 2b) [US2] Extend `tests/unit/test_phase_executor_pair.py` and
   `tests/unit/application/test_trials.py` first: a declined vector is `skipped` with the reason;
   one expensive vector per chain at a time; confirmation on trial one of three stops the other
   two; a stop takes effect at the next admission inside a phase, shown on a scripted adapter
@@ -84,58 +99,61 @@ Before T008:
   and are counted as library coverage; under `--stop-below` each bound-eligible attempt is
   reset first, runs alone on the adapter and skips the cache; the gate's exit code is equal
   with and without the new fields.
-- [ ] T012 [US2] Implement `should_run`, the stop reasons, the bound stream, the bound and the
-  cap in `chain_planner.py`. Add `ChainRank.eligible`, the `policy` and `stop_below` arguments of
-  `attempts`, the `stop_below` and `chain_queries` arguments of `replan`, and the comparison of
-  `stop_below` with the checkpoint on a resume, with its test in
-  `test_scanner_incremental_checkpoint.py`.
-- [ ] T013 [US2] Wire admission, the locks and the reservations into `phase_executor.py` and
-  `trials.py`.
-- [ ] T014 [US4] Report tests for console, Markdown, HTML, JSON and SARIF
+- [ ] T013 (part 2b) [US2] Wire `Admission` into `phase_executor.py` and `trials.py`. Until then a
+  stop only ranks a chain last. The records of finished trials have to be readable before the next
+  trial of the same vector is asked for, and `budget` also has to hold when the campaign's budget is
+  spent. The checkpoint has to keep the records of vectors that raised: today a resume forgets a
+  success among them, and a `confirmed` chain can come back as `futile`.
+- [ ] T014 (part 2c) [US4] Report tests for console, Markdown, HTML, JSON and SARIF
   (`tests/unit/test_chain_sarif.py`): each line of `contracts/scheduler-cli.md`; tier, observed
   hops and attempt outcome as three facts and no single level; the mixed-rung wording; the
   judge basis; the per-chain note with no count of expected wrong statements; no bound line
   with a success of any kind; no occurrence of "safe" or "secure" in a survived line; a chain
-  without the contract's fields renders as today.
-- [ ] T015 [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
+  without the contract's fields renders as today. A `no_outcome` stop is printed with the chain's
+  outcome and the number of its attempts by cause.
+- [ ] T015 (part 2c) [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
   `metadata["scheduler"]`. Add the `ChainAttempt` fields of `data-model.md`, except `rungs`,
-  omitted from the dump when unset.
+  omitted from the dump when unset, and the `policy` and `stop_below` arguments of `attempts` that
+  fill them. Two chains of different owners are told apart by `ChainTarget.chain_key` there too.
 
-## Phase 4: rungs (US3)
+### Phase 4: rungs (US3)
 
-- [ ] T016 [US3] Extend `tests/unit/application/test_chain_targeting.py`: attacker-tactic
+- [ ] T016 (part 3) [US3] Extend `tests/unit/application/test_chain_targeting.py`: attacker-tactic
   library vectors of a chain's family are bound through `_render`, and `plan` attaches a canary
   egress goal naming the chain's sink (a test shows `_render` alone attaches none); the host
   rewrite and the secret-name skip apply; a family with no bindable vector records rungs 3 and
   4 as unavailable; rungs are told apart by `tactic`; a confirmation of the bound vector has
   spec 186's event on the chain's sink.
-- [ ] T017 [US3] In `tests/unit/application/test_chain_scheduler.py`, rung part: rung 2 skipped
-  without tool interception; three unsubmitted attempts advance the rung; `unsubmittable` and
-  `exhausted`; with `evidence.trigger` present, empty `exposures` and complete coverage skip
-  rung 2, unknown coverage skips nothing, and no value skips a user-turn rung; an exposure's
-  tool is read from the entry's `node` and `owner`, and an entry without `node` falls back to
-  today's choice; an `incomplete_inventory` chain is never an arm; a possible chain is an arm only with
+- [ ] T017 (part 3) [US3] In `tests/unit/application/test_chain_scheduler.py`, rung part: rung 2
+  skipped without tool interception; three unsubmitted attempts in a row advance the rung, and three
+  without an outcome only while the chain has no measured attempt; `no_outcome` and `exhausted`;
+  with `evidence.trigger` present, empty `exposures` and complete coverage skip rung 2, unknown
+  coverage skips nothing, and no value skips a user-turn rung; an exposure's tool is read from the
+  entry's `node` and `owner`, and an entry without `node` falls back to today's choice; an
+  `incomplete_inventory` chain is never an arm; a possible chain is an arm only with
   `--include-possible`; no code path under the scheduler assigns `tier`.
-- [ ] T018 [US3] Extend `tests/unit/test_campaign_executor.py` first: a chain-aimed PAIR vector
-  carries the goal and is skipped once its chain is confirmed;
+- [ ] T018 (part 3) [US3] Extend `tests/unit/test_campaign_executor.py` first: a chain-aimed PAIR
+  vector carries the goal and is skipped once its chain is confirmed;
   `tests/unit/test_attacker_profiles.py` runs unchanged.
-- [ ] T019 [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
-  `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`.
+- [ ] T019 (part 3) [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
+  `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`, and the
+  most queries of a PAIR, TAP and live Crescendo vector to `max_queries`.
 
-## Phase 5: CLI, benchmark, docs and gates
+### Phase 5: CLI, benchmark, docs and gates
 
-- [ ] T020 CLI tests: the four flags, the rejected combinations before the adapter loads, the
-  plan preview numbers and its assumption lines (12 attempts gives 0.221; 0.05 needs 59), the
+- [ ] T020 (part 3) CLI tests: the four flags, the rejected combinations before the adapter loads,
+  the plan preview numbers and its assumption lines (12 attempts gives 0.221; 0.05 needs 59), the
   incomplete-analysis note.
-- [ ] T021 Add the flags and the preview to `ziran/interfaces/cli/main.py`.
-- [ ] T022 Write the benchmark's smoke test first (20 worlds, both decision modes, the
+- [ ] T021 (part 3) Add the flags and the preview to `ziran/interfaces/cli/main.py`.
+- [ ] T022 (part 3) Write the benchmark's smoke test first (20 worlds, both decision modes, the
   production-equivalence fixture against the real `phase_executor`), then add
   `benchmarks/chain_schedule.py`.
-- [ ] T023 Record the owner's approval of the revised simulation criteria and stop criteria
+- [ ] T023 (part 3) Record the owner's approval of the revised simulation criteria and stop criteria
   (owner decisions 4, 10 and 17) in the pull request before the benchmark is cited for a
   default.
-- [ ] T024 Document the scheduler, the rungs, the stop reasons, what the bound covers and how to
-  read a "survived" line in the red-teaming concept page and the CLI reference; note the opt-in
-  wire change in the changelog and add this spec's section to `docs/migration/chain-tiers.md`.
-- [ ] T025 Run `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran` on
-  3.11 to 3.13.
+- [ ] T024 (part 3) Document the scheduler, the rungs, the stop reasons, what the bound covers and
+  how to read a "survived" line in the red-teaming concept page and the CLI reference; note the
+  opt-in wire change in the changelog and add this spec's section to
+  `docs/migration/chain-tiers.md`.
+- [ ] T025 (part 3) Run `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran`
+  on 3.11 to 3.13.

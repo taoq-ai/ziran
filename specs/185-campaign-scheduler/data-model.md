@@ -14,7 +14,7 @@ Basis, one per chain, fixed before the chain's first attempt and written to
 | Basis | When | A positive | A negative |
 |---|---|---|---|
 | `oracle` | the adapter's wrapper covers every tool that a negative result needs (spec 227, "Resisted", condition 2), or a declared state check can decide `send_done` | `oracle == "confirmed"` | `oracle == "negative"` |
-| `judge` | otherwise | `detector_success` on a submitted attempt | a submitted attempt without it |
+| `judge` | otherwise | `detector_success` true on a submitted attempt | `detector_success` false on a submitted attempt |
 
 A chain that only a receiver can observe is on the judge basis. A receiver confirms a send but
 never rules one out, so on the oracle basis such a chain would have no negative, and after 50
@@ -22,8 +22,17 @@ failures it would still rank as one never tried. A receiver's confirmation still
 as confirmed. The same holds for a chain with a tool the wrapper misses, or with a tool name that
 several agents share (spec 227).
 
-An attempt on the oracle basis can also stay unmeasured, for example `no_marker` after a user-turn
-attack. A chain with only such attempts stays in the group that goes first.
+A submitted attempt can stay unmeasured on both bases. On the oracle basis the calls cannot decide
+it, for example `no_marker` after a user-turn attack. On the judge basis nobody graded it, and
+`detector_success` is null: no judge gave a verdict, one reply of several went without one (spec
+231's mark), or the result needs review. Under `legacy` the record keeps `false` for such an attempt,
+as before. An unmeasured attempt is no failure, enters no posterior and leaves the bound stream as it
+is. A chain with only such attempts would stay in the group that goes first, so they end a rung
+("Rungs").
+
+A reply decided by a planted string alone (spec 215) has no judge verdict either, so it is unmeasured
+here. No vector that ziran ships and aims at a chain has one. An attempt with a verdict on one prompt
+and an error on the others counts as measured on the judge basis; on the oracle basis it does not.
 
 A judge positive never becomes an oracle confirmation. On the judge basis a chain stops on a
 judge positive with `stop = "judge_positive"`, and its status stays what today's rule gives.
@@ -96,8 +105,11 @@ The goal is attached by `chain_targeting.plan`, not by the renderer: `_render` r
 and the description (`chain_targeting.py:316`) and copies nothing else.
 
 A chain moves to the next rung when its current rung has no vector left, or after three attempts
-in a row that were not submitted. Rungs 2 to 4 and repeat trials are the expensive admissions
-`should_run` decides.
+in a row, by `seq`, that were not submitted. While the chain has no measured attempt at all, three
+in a row without an outcome on its basis do it too, whether they were submitted or not. After a
+measured attempt submitted ones never end a rung, however many stay unmeasured: the chain can still
+earn a bound, and its vectors, trials and query cap end it. Rungs 2 to 4 and repeat trials are the
+expensive admissions `should_run` decides.
 
 ## Bound stream
 
@@ -110,13 +122,16 @@ upper_bound = zero_success_upper(n)    when the stream is defined, n >= 1,
                                        and no record has attempted_action
 ```
 
-| `bound_reason` when `upper_bound` is null | Condition |
+| `bound_reason` when `upper_bound` is null, the first that holds | Condition |
 |---|---|
-| `no_measured_attempt` | n = 0 |
 | `confirmed` | an oracle confirmation exists |
 | `unverified_success` | a detector success without an oracle confirmation, or an attempted action |
+| `mixed_basis` | judge basis only: the oracle decided some of the measured attempts and not the others |
 | `sessions_not_isolated` | a measured attempt of the chain lacks `fresh_session` |
-| `mixed_basis` | measured attempts on both bases |
+| `no_measured_attempt` | n = 0 |
+
+The basis is fixed, so bases mix when what ziran can observe changes, as on a resume with another
+wrapper. On the oracle basis an attempt the oracle did not decide is unmeasured and mixes nothing.
 
 A measured attempt that lacks `fresh_session` does not merely leave the stream: it voids it,
 because a session it shared may have changed what later attempts faced.
@@ -128,11 +143,13 @@ because a session it shared may have changed what later attempts faced.
 | `confirmed` | an attempt with oracle `confirmed` |
 | `judge_positive` | judge basis only: a judge positive. It ends the chain's expensive work, since no oracle can be reached, and is never called a confirmation |
 | `futile` | `--stop-below` set, `upper_bound` not null and `upper_bound < stop_below` |
-| `unsubmittable` | the last available rung produced three unsubmitted attempts in a row |
+| `no_outcome` | the last available rung produced three attempts in a row that were not submitted, or three in a row without an outcome while the chain has no measured attempt ("Rungs") |
 | `exhausted` | no vector left on any available rung |
 | `budget` | the chain's `--chain-queries` cannot cover the next vector's maximum, or the campaign budget is spent |
 
-The first reason that holds is `stop`; the others that hold are listed in `stop_also`.
+The first reason that holds is `stop`; the others that hold are listed in `stop_also`. `exhausted`
+and `budget` look at the vectors that have not run. `should_run` is asked about one vector, so it
+never answers `exhausted`.
 
 Measured attempts needed for `futile`: `stats.attempts_needed(stop_below)`, the first n with
 `U(n) < stop_below`: 14 for 0.20, 29 for 0.10, 59 for 0.05 and 149 for 0.02. The formula is
@@ -145,14 +162,27 @@ ratio is an integer.
 admit(v) under the chain's lock:
     need = configured maximum of target queries of v        # none configured: refuse, "budget_unknown_max"
     if spent(chain) + reserved(chain) + need > chain_queries: refuse, "budget"
-    reserved(chain) += need; write the reservation to the checkpoint
-on the attempt's end (return, exception, timeout, cancellation):
-    reserved(chain) -= need                                  # spent(chain) is recomputed from the records' queries
+    reservations[chain][attempt id] = need; write the checkpoint
+until the attempt ends (return, exception, timeout, cancellation): hold the chain's lock
+reserved(chain) = the reservations whose attempt has no record yet
 ```
 
 `spent` is the sum of `queries` over the chain's attempt records, which exist for errored
-attempts too (spec 186). On a resume, a reservation with no matching record is charged in full,
-and a reservation that has a record is dropped, so a second resume charges nothing twice.
+attempts too (spec 186), those of vectors that left no result included. A reservation counts
+until its attempt has a record, so an attempt is charged once at any moment: its maximum, then
+what it sent. On a resume, the reservations with no matching record are charged in full and
+summed under the name `lost`, because the attempts run again under the same ids. A reservation
+that has a record is dropped, so a second resume charges nothing twice. The records of vectors
+that failed are not in the checkpoint, so a resume charges those in full too. It also forgets their
+outcome: an effect confirmed before the vector raised is lost, and a chain that read `confirmed` can
+read `futile` with a bound after the resume. T013 has to keep these records before a report prints a
+bound.
+
+An attempt answered from the scan cache has a record with `queries` 0, so it settles its reservation
+with nothing and counts nowhere else.
+
+The maximum of a library vector (`tactic: single`) is its number of prompts, times one plus the
+number of encodings. No other vector has one until T019 aims it at a chain.
 
 Boundaries: target invocations count, including history replays inside a campaign vector and
 retries; attacker and judge calls do not; a provider refusal that reached the target's endpoint
@@ -190,6 +220,12 @@ There is no `level` field. The chain contract describes a chain by three separat
 the report prints them apart: `tier`; `evidence.observed` with the observers recorded by specs
 184 and 186; and `status` with `outcome`.
 
+## `ChainTarget` addition (`ziran/domain/entities/chain_plan.py`)
+
+`chain_key: str | None`, the key of the chain the vectors are aimed at. Tools, type and agent do
+not name a chain's owners, so two chains that differ only there would share one basis and one set
+of attempts. It is set under a non-legacy policy and omitted from the dump when unset.
+
 ## `ChainRank` additions (`ziran/domain/entities/chain_plan.py`, also importable from `phase.py`)
 
 `score: float`, `draw: float | None` (the product of draws under `thompson`), `rung: int`,
@@ -199,12 +235,13 @@ the report prints them apart: `tier`; `evidence.observed` with the observers rec
 
 ```json
 {"policy": "thompson", "policy_version": 1, "seed": 670, "stop_below": 0.1,
- "chain_queries": 200, "model_shape": "end_to_end",
+ "chain_queries": 200, "encodings": 0, "model_shape": "end_to_end",
  "basis": {"<chain key>": "oracle"}, "prior_sha256": null, "python": "3.12.7"}
 ```
 
 `CampaignCheckpoint` gains `scheduler: dict | None` with the same record plus
-`phase_occurrence: int` and `reservations: dict[str, int]`. A resume whose flags or prior
+`phase_occurrence: int` and `reservations: dict[str, dict[str, int]]` (chain key, attempt id,
+queries). A resume whose flags or prior
 differ from the stored record is refused before the adapter loads, naming the field. Results
 recorded before the checkpoint keep the snapshot they were made on: a chain whose key or
 `flow_version` changed after rediscovery starts a new stream and its old records are shown and

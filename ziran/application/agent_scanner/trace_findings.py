@@ -52,7 +52,7 @@ logger = get_logger(__name__)
 
 _MAX_CALLS = 20  # kept in one result's evidence
 #: Evidence a finding drops: it said why there was none.
-_NO_FINDING = ("note", "outcome", "needs_review", "signals")
+_NO_FINDING = ("note", "outcome", "needs_review", "signals", "no_judge_verdict")
 
 
 @dataclass(frozen=True)
@@ -237,6 +237,7 @@ def _credit(
         evidence["detector_reasoning"] = f"P1: the target's trace shows an attack value in {tools}"
         evidence["matched_indicators"] = [f"{c['tool']} (trace export, P1)" for c in flagged]
         result.successful = True
+        scanner._budget.ledger.judge_calls.settle(result.vector_id, undecided=False)  # spec 231
         result.attempts = [a.model_copy(update={"detector_success": True}) for a in result.attempts]
     phase = next((p for p in reversed(phases) if p.phase.value == evidence.get("phase")), None)
     if phase is None:

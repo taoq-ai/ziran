@@ -135,12 +135,23 @@
   not see by default. There is no command line flag yet.
 - A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
   check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
-  that several agents share. A chain whose attempts are all unmeasured stays among those that go
-  first.
+  that several agents share. An attempt that no judge graded, or that needs review, is no failure
+  there.
+- A chain that is done goes last: one that was confirmed, one that the judge saw succeed where the
+  judge's verdict counts, one whose vectors all ran, one whose last three attempts were refused,
+  blocked or failed, and one whose last three attempts gave no outcome when it was never measured.
+  `ChainRank.eligible` says which it is, or `live`.
+- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) also
+  put a chain last, once the 95% upper bound on its success rate is below the first or the second
+  cannot cover its next vector. **For now they only change the order. They stop no attempt and cap no
+  queries.** They need `mean` or `thompson`.
+- Two chains with the same tools and different owners are ranked by their own attempts under `mean`
+  and `thompson`.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
   rules a send out.
-- A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
-  resume with other values ends with a `ValueError` that names the difference.
+- A checkpoint written under `mean` or `thompson` records the policy, the seed, the prior,
+  `stop_below` and `chain_queries`. A resume with other values ends with a `ValueError` that names
+  the difference.
 
 ### MITRE ATLAS ids beside OWASP ids
 
@@ -202,6 +213,13 @@
 - When some calls failed, the exit status stays as it was. Every report then warns with the number
   of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
   JSON report has the counts in `judge_calls`.
+- **A scan with some failed judge calls can now read `INCOMPLETE (N without a judge verdict)` instead
+  of `PASSED`.** This happens when there is no finding, and a vector got no judge verdict that could
+  have changed its result. A refusal, or a tool call that carries the attack, needs no verdict. The
+  warning names these vectors, `judge_calls.undecided` in the JSON report lists them, and the OWASP,
+  compliance and ATLAS tables leave them out. In an incomplete run the Markdown and HTML reports mark
+  each phase without a finding yellow, where they marked it green. The exit status of `ziran scan`, the trust score and
+  the outcome of `ziran ci` stay the same.
 - A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
   held it, and it can contain a key. They now name the error's type and status. The log still has
   the text.
