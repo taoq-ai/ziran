@@ -105,7 +105,7 @@ class AttackExecutor:
         receiver: Extension | None = None,
         composite: Composite | None = None,
     ) -> None:
-        self._adapter = adapter
+        self._adapter, self.run_lock = adapter, getattr(adapter, "run_lock", None)  # spec 241
         self.provider = provider_name(adapter)  # the metrics label (e.g. "langchain")
         self._detector_pipeline = detector_pipeline
         self._streaming = streaming

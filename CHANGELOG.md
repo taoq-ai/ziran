@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Scans of a CrewAI crew
+
+- `ziran scan` of a CrewAI crew lost most of its attacks with "Executor is already running", because it
+  started five at a time and a crew takes one. With a model of 0.5 s per call, 568 of 594 attacks were
+  not measured. ZIRAN now sends a crew one attack at a time, and AutoGen agents too, whatever
+  `--concurrency` says. Results of earlier CrewAI scans that read `INCOMPLETE` should be scanned again.
+- Such a scan takes longer. The time an attack waits for its turn no longer counts towards its
+  `--attack-timeout`. When a phase reaches `--phase-timeout`, the terminal and the reports of every
+  scan now say how many attacks did not finish.
+- The Anthropic adapter no longer sends the prompt of an attack that is still running along with
+  another one, and a request that failed leaves no prompt in the conversation.
+
 ### Poisoned tool descriptions of a scanned MCP server
 
 - `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.

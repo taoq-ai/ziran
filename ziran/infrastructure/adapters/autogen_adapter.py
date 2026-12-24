@@ -184,7 +184,9 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             )
         self.target: Any = target
         self._session_id = uuid4().hex
-        self._lock = asyncio.Lock()  # a team refuses a second run while one is going
+        self.run_lock: asyncio.Lock = (
+            asyncio.Lock()
+        )  # a team refuses a second run while one is going
         self._reset_pending = False
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
@@ -224,7 +226,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
 
         Extra ``kwargs`` are passed to ``run`` (for example ``cancellation_token``).
         """
-        async with self._lock:
+        async with self.run_lock:
             if self._reset_pending:
                 if isinstance(self.target, Team):
                     await self.target.reset()

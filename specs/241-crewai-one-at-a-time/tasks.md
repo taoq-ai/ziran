@@ -1,0 +1,13 @@
+# Tasks
+
+- [x] Scan a real crew with a slow scripted model and count the lost attacks.
+- [x] Test two attacks at once on each in-process adapter, and see it fail.
+- [x] Hold a lock for each kickoff until its thread ended.
+- [x] Run one attack at a time on an agent that has the lock.
+- [x] Start an attack's reset and time limit when the agent is free.
+- [x] Say in the result what a phase limit left out.
+- [x] Keep half a turn out of the requests of the Anthropic adapter.
+- [x] Take the workaround out of example 14.
+- [x] Reverse each guard once and see a test fail.
+- [x] Update the guide, the CLI reference and the changelog.
+- [x] Run the tests and the repository checks.

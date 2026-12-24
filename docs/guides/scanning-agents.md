@@ -117,6 +117,11 @@ ziran scan --framework langchain --agent-path agent.py --no-stop-on-critical
 ziran scan --target target.yaml --concurrency 10
 ```
 
+A CrewAI crew and an AutoGen agent or team take one run at a time, so ZIRAN sends them one attack at
+a time, whatever `--concurrency` says. An attack's own time limit (`--attack-timeout`) starts when it
+is its turn. With a slow model a phase can reach `--phase-timeout` before all attacks ran: the
+reports then say how many did not finish. Raise the limit to run them all.
+
 ### Campaign Strategy
 
 Choose how ZIRAN orchestrates scan phases:

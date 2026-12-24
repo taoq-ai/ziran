@@ -61,7 +61,7 @@ ziran scan [OPTIONS]
 | `--output`, `-o` | No | `ziran_results` | Output directory |
 | `--custom-attacks` | No | — | Directory with custom YAML attack vectors |
 | `--stop-on-critical` | No | `true` | Stop after a critical finding in exploitation_setup or a later phase; earlier criticals are kept. Default-on scans now run more phases and use more traffic and tokens against a vulnerable target: see `--max-cost`, `--max-campaign-tokens`, `--no-stop-on-critical` |
-| `--concurrency` | No | `5` | Max concurrent attacks |
+| `--concurrency` | No | `5` | Max concurrent attacks. CrewAI and AutoGen agents always get one at a time |
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive`. `llm-adaptive` sends tool names and results of the scan to the model provider and costs money; it needs `--llm-provider` or `--llm-model`. When the model does not answer, the scan runs on the rules of `adaptive` and the reports warn. See [Adaptive Campaigns](../concepts/adaptive-campaigns.md#llm-adaptive) |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
 | `--llm-provider` | No | — | LLM provider for AI-powered features. Any provider but `openai` and `litellm` also needs `--llm-model` |

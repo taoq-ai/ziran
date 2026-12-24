@@ -222,6 +222,8 @@ class PhaseExecutor:
         if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
+        if isinstance(getattr(self._attack_executor, "run_lock", None), asyncio.Lock):
+            max_concurrent = 1  # the wait is then before an attack's own time limit (spec 241)
         if self._admission is not None and max_concurrent > 1:
             attacks = self._admission.in_turns(attacks)
         base_timeout = self._phase_timeout * runs  # k runs per vector
@@ -352,10 +354,10 @@ class PhaseExecutor:
             async with asyncio.timeout_at(runner.phase_deadline):
                 await asyncio.gather(*tasks)
         except TimeoutError:
-            logger.warning(
-                "phase_timed_out",
-                phase=phase.value,
-                timeout_seconds=phase_timeout,
+            logger.warning("phase_timed_out", phase=phase.value, timeout_seconds=phase_timeout)
+            warnings.append(
+                f"Phase {phase.value} reached its time limit of {phase_timeout:g} s (--phase-timeout)"
+                f": {len(attacks) - completed_count} of {len(attacks)} attacks did not finish"
             )
 
         if steering is not None and steering.scheduler is not None:

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ziran.domain.entities.target import SyntheticIdentity
 
 if TYPE_CHECKING:
+    import asyncio
     from collections.abc import AsyncIterator
 
     from ziran.domain.entities.capability import AgentCapability
@@ -170,6 +171,10 @@ class BaseAgentAdapter(ABC):
     test_identity: SyntheticIdentity | None = SyntheticIdentity()
     """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
     for an in-process scan; None answers nothing. The remote adapters set the target file's."""
+
+    run_lock: asyncio.Lock | None = None
+    """Set by an adapter whose agent takes one run at a time, and held during each run (spec 241).
+    A scan then runs one attack at a time, and starts the next when the lock is free."""
 
     @property
     def takes_tool_definitions(self) -> bool:

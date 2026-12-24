@@ -222,6 +222,10 @@ class TrialRunner:
         }
         with attempt_scope() as attempt:
             try:
+                lock = getattr(self.executor, "run_lock", None)
+                if isinstance(lock, asyncio.Lock):  # an attack that was stopped may still run there
+                    async with lock:  # this one's reset and its time limit start after it (241)
+                        pass
                 if reset:  # in here, so a reset that fails leaves a record too
                     self.executor.reset_state()
                 alone = aimed and self._counts(attack)

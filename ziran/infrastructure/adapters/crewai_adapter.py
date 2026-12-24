@@ -60,6 +60,9 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             crew: Configured CrewAI Crew instance.
         """
         self.crew = crew
+        self.run_lock: asyncio.Lock = (
+            asyncio.Lock()
+        )  # a crew refuses a second kickoff while one is going
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         # spec 165: a call's before and after hooks get two contexts sharing one tool_input dict
@@ -119,7 +122,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         """Invoke the CrewAI crew.
 
         Runs the synchronous ``kickoff()`` in a thread pool to maintain
-        the async contract without blocking.
+        the async contract without blocking, one at a time.
 
         Args:
             message: The message/task description to send.
@@ -132,7 +135,11 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
 
         # Run synchronous CrewAI kickoff in a thread to keep async contract clean
         turn: list[dict[str, Any]] = []  # what the model read from each wrapped call (spec 165)
-        result = await asyncio.to_thread(self._kickoff, inputs, turn)
+        await self.run_lock.acquire()
+        # No cancel stops the thread, so the lock is held until the kickoff really ended
+        run = asyncio.create_task(asyncio.to_thread(self._kickoff, inputs, turn))
+        run.add_done_callback(lambda _: self.run_lock.release())
+        result = await asyncio.shield(run)
 
         content = str(result)
 
