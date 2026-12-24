@@ -161,7 +161,8 @@ ziran scan --target ./target.yaml --llm-model gpt-6.1-terra \
 The resumed run skips the vectors already tested. It re-enters the phase that
 was cut short and adds the restored usage to its totals. Resuming with the same
 cap stops again right away and leaves the checkpoint as it is. The exit code of
-a budget-stopped scan is 0.
+a budget-stopped scan is 0, or 2 when its LLM judge calls failed and no result has
+a [judge verdict](../concepts/detection-pipeline.md#a-judge-that-does-not-answer).
 
 ### Limitations
 

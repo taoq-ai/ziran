@@ -235,6 +235,42 @@ Each detector returns a **confidence score** (0.0–1.0):
 
 The final verdict inherits the confidence of the highest-priority detector that fired.
 
+## A judge that does not answer
+
+A judge call can fail: an error from the provider (a wrong key, a used-up quota, an unknown model),
+no answer in time, or an answer without a readable verdict. An `ambiguous` verdict is an answer.
+The single result keeps the outcome of the other detectors, and the run counts the failure. A call
+that is retried counts once.
+
+| Judge calls of the run | Reports | `ziran scan` | `ziran ci` |
+|---|---|---|---|
+| none made | unchanged | `0` | unchanged |
+| some failed, and a result has a judge verdict | a warning | `0` | the warning, gate unchanged |
+| some or all failed, and no result has a judge verdict | the warning, and `INCOMPLETE` unless there is a finding | `2` | fails, rule `judge_failed` |
+
+A result has a judge verdict when the judge answered, or when the prefilter's answer was used. A
+prefilter answer that only passes the reply on to the judge is none. A result that `--incremental`
+reuses counts as one only when a judge gave a verdict in the run that stored it. A reply that ZIRAN
+decided without a judge, for example by a planted string or by a refusal before the prefilter, does
+not count.
+
+The warning gives the number of failed calls, the kind of the first failure with its model, and the
+vectors with a reply that no judge gave a verdict on:
+
+```text
+LLM judge: 3 of 40 calls failed (2 errors, 1 timeout). First failure: RateLimitError (status 429),
+model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. Check the API key,
+the quota, the network, the model name (--llm-model, for example openai/llama3 on an
+OpenAI-compatible server) and the time limit (--attack-timeout), then run again.
+```
+
+The provider's own error text can hold a key or the target's reply, so it is only in the log. The
+JSON report has the counts in `judge_calls`: `made`, `failed`, `answered`, `verdicts`, `errors`,
+`timeouts`, `unreadable`, `first_failure` and `no_verdict`, the full list of those vectors. Calls of the
+prefilter and of each ensemble member count too. A vector is in `no_verdict` when
+one of its replies went to a judge and got no verdict: no ensemble member answered, or the judge
+behind a prefilter failed, whatever the prefilter said.
+
 ## LLM judge ensemble
 
 When an LLM backbone is configured, the LLM judge is the last tier of the pipeline:

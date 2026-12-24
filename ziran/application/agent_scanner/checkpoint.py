@@ -30,6 +30,7 @@ from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, che
 from ziran.application.extensions import restore_extensions, stored_extensions
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -117,6 +118,9 @@ class CampaignCheckpoint(BaseModel):
     usage: list[UsageEntry] = Field(
         default_factory=list,
         description="Usage ledger snapshot (spec 047)",
+    )
+    judge_calls: JudgeCalls = Field(
+        default_factory=JudgeCalls, description="LLM judge calls so far (spec 221)"
     )
     chain_targets: list[ChainTarget] | None = Field(
         default=None,
@@ -206,6 +210,7 @@ class CheckpointManager:
         coverage: str,
         remaining_phases: list[str],
         usage: list[UsageEntry] | None = None,
+        judge_calls: JudgeCalls | None = None,
         chain_targets: list[ChainTarget] | None = None,
         extensions: list[dict[str, Any]] | None = None,
         scheduler: SchedulerRecord | None = None,
@@ -229,6 +234,7 @@ class CheckpointManager:
             coverage=coverage,
             remaining_phases=remaining_phases,
             usage=usage or [],
+            judge_calls=judge_calls or JudgeCalls(),
             chain_targets=chain_targets,
             extensions=extensions or [],
             scheduler=scheduler,
@@ -300,6 +306,7 @@ class IncrementalCheckpointer:
                 coverage=self._coverage,
                 remaining_phases=remaining,
                 usage=self._budget.ledger.entries() if self._budget is not None else None,
+                judge_calls=self._budget.ledger.judge_calls if self._budget is not None else None,
                 chain_targets=self._chain_targets,
                 extensions=stored_extensions(self._config),
                 scheduler=self._scheduler,
@@ -342,6 +349,7 @@ def load_resume_state(
         check_resume(config, ckpt.scheduler)
     if ledger is not None:
         ledger.restore(ckpt.usage)
+        ledger.judge_calls.add(ckpt.judge_calls)
     if config is not None:
         restore_extensions(config, ckpt.extensions)
     phase_results = [PhaseResult.model_validate(p) for p in ckpt.completed_phases]

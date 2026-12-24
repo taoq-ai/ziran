@@ -54,8 +54,8 @@ ziran scan [OPTIONS]
 | `--concurrency` | No | `5` | Max concurrent attacks |
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive` |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
-| `--llm-provider` | No | — | LLM provider for AI-powered features |
-| `--llm-model` | No | — | LLM model name (e.g. `gpt-6.1-terra`, `claude-sonnet-5-5`). With `--llm-provider` alone it is `gpt-6-luna`. ziran turns reasoning off for `gpt-6-luna` and `gpt-6.1-terra`, so the temperature and the token limit apply |
+| `--llm-provider` | No | — | LLM provider for AI-powered features. Any provider but `openai` and `litellm` also needs `--llm-model` |
+| `--llm-model` | No | — | LLM model name (e.g. `gpt-6.1-terra`, `claude-sonnet-5-5`). Write a model on Ollama as `ollama/<name>` and one on another OpenAI-compatible server as `openai/<name>`: with a plain name that LiteLLM does not know, no request is sent. With `--llm-provider openai` or `litellm` alone it is `gpt-6-luna`. ziran turns reasoning off for `gpt-6-luna` and `gpt-6.1-terra`, so the temperature and the token limit apply |
 | `--attacker-model` | No | — | LiteLLM model id of the attacker LLM that runs attacker vectors (`tactic: pair`, `tap` and `crescendo_live`; requires `ziran[llm]`; the key comes from the provider's usual environment variable). Without it (or with a blank value) those vectors are not run, the dry run does not count them, and the report's warnings list them, one line per phase. Its tokens count towards `--max-campaign-tokens` and `--max-cost`. See [Attacker-LLM refinement](../concepts/attack-vectors.md#attacker-llm-refinement). |
 | `--attacker-profile` | No | — | Named attacker profile: `fast`, `standard` or `strong`. Each fixes the attacker model, temperature, prompts and default budgets, and is versioned per release. Every adaptive result records the profile, version, model, access level, attempts, tokens and cost. `--attacker-model` overrides the model, and results then record the profile as `custom`. See [Attacker profiles](../concepts/attack-vectors.md#attacker-profiles). |
 | `--attacker-cassette` | No | — | File of the attacker's replies as spec 064 outcome rows. With `--attacker-model` or `--attacker-profile` it records them, with the attacker profile (written atomically; a symlink path is refused); without it, an existing file is replayed with no key, so a campaign tree repeats offline. A request with no stored reply stops its vector as pending (unmeasured). See [Record and replay](../concepts/attack-vectors.md#record-and-replay-the-attacker). |
@@ -100,6 +100,14 @@ ziran scan [OPTIONS]
 | `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. ziran sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
 
 \* Either `--framework` + `--agent-path` (local) or `--target` (remote) is required.
+
+**Exit codes:**
+
+| Code | Meaning |
+|------|---------|
+| `0` | The scan finished. Findings do not change the code: gate them with [`ziran ci`](#ziran-ci) |
+| `1` | The scan could not start or was stopped, for example an agent that does not load or an LLM client that cannot be created |
+| `2` | Usage error, or LLM judge calls failed and no result has a judge verdict. The reports are saved in the second case; see [A judge that does not answer](../concepts/detection-pipeline.md#a-judge-that-does-not-answer) |
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -841,6 +849,9 @@ ziran pentest --goal TEXT --llm-provider NAME --llm-model NAME (--target FILE | 
 | `--llm-rpm`, `--llm-tpm`, `--llm-max-retries` | — | Client-side rate limits and retries, as for `scan` |
 | `--output`, `-o` | — | Output directory |
 
+Exits `2` when LLM judge calls of its scans failed and no result has a judge verdict, and in
+autonomous mode when the agent's own model fails. The reports are saved first.
+
 See [Pentesting Agent](../concepts/pentesting-agent.md).
 
 ---
@@ -939,6 +950,30 @@ time, but that process may keep running. SIGKILL to ZIRAN leaves no time to end 
 ordinary server then exits because its stdin closes. On Windows ZIRAN ends only the process it
 started, not that process's children. A container ends them all.
 
+**Size limits.** A server can be hostile, so ZIRAN does only a limited amount of work for each one:
+
+| Limit for one server | Value |
+|----------------------|-------|
+| A line of a stdio server, or the three answers of an HTTP server together, after decompression | 16 MiB |
+| Tools | 10,000 |
+| Length of a tool name | 1024 characters |
+| Findings in one run | 20,000 |
+
+A server over a limit counts as unreachable: stderr names it with the reason, for example
+`Could not reach server(s): big (too large: more than 10000 tools)`, and the exit code is `2`. The
+report has no findings for it and its stored snapshot stays as it was. The other servers are still
+read. The same happens to a server whose schema is nested too deeply to store (about 250 levels).
+If a server you trust has more than 20,000 changes at once, delete its snapshot to register it again;
+the first registration has the same limit for its own findings.
+
+The terminal table and the alerts take at most 100 findings of each server, the most severe first.
+The table then says how many are only in the report. For each such server one more alert names the
+server, their number and the first of their tools. A GitHub issue for that alert is filed again only
+when other findings are left out. The report always has all findings.
+
+A snapshot over 1 MiB, or one that indentation would make more than 8 times larger, is written as one
+line.
+
 **First registration.** When a server has no stored snapshot, its `tools/list` is scanned by the
 MCP metadata analyzer; suspicious descriptions or parameter hints are reported as
 `tool_poisoning` findings (severity `critical`, `high`, `medium` or `low`). Later runs diff against
@@ -959,10 +994,11 @@ output-contract imperatives exits `0`.
 |------|---------|
 | `0` | Every server processed; no `high`/`critical` finding (medium/low drift is still reported) |
 | `1` | Every server processed; at least one `high`/`critical` finding (drift, typosquat or `tool_poisoning`) |
-| `2` | Could not run completely: usage error, unreadable or invalid config, at least one unreachable server or timeout (names printed to stderr), or alert delivery failure |
+| `2` | Could not run completely: usage error, unreadable or invalid config, at least one server that is unreachable, too slow or over a size limit (names printed to stderr), or alert delivery failure |
 
 An unreachable server never overwrites its stored snapshot; the report is still written for the
-servers that were reached.
+servers that were reached. The JSON report lists findings only, so an empty list with exit code `2`
+does not mean that nothing changed. The Markdown report also names the unreachable servers.
 
 **JSON report.** `registry-watch-report.json` is a list of findings, each with `server_name`,
 `drift_type` (`tool_added`, `tool_removed`, `description_changed`, `schema_changed`,
@@ -1001,6 +1037,10 @@ skipped for a SARIF input. See
 | `--min-corroboration` | — | Set a corroboration floor of `text_only`, `tool_call`, `tool_call_canary` or `effect_observed`; see [Corroboration levels](../guides/ci-integrations.md#corroboration-levels) |
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
+
+The gate always fails a result with failed LLM judge calls and no judge verdict (rule
+`judge_failed`). When only some calls failed, it prints the scan's warning and gates as usual. A result without a judge, or from a
+release before this rule, gates as before.
 
 With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
 met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and

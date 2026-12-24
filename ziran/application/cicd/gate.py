@@ -311,6 +311,16 @@ class QualityGate:
                 )
             )
 
+        # 9. Nor a run without any LLM judge verdict (spec 221)
+        if (calls := result.judge_calls) is not None and calls.dead:
+            violations.append(
+                GateViolation(
+                    rule="judge_failed",
+                    message=f"No LLM judge verdict: {calls.failed} of {calls.made} calls failed",
+                    severity="high",
+                )
+            )
+
         status = GateStatus.FAILED if violations else GateStatus.PASSED
         summary = self._build_summary(status, violations, counts, result)
         new, sup, reg = (

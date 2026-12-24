@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from ziran.domain.entities.detection import JudgeCalls
     from ziran.domain.entities.phase import CampaignResult
 
 BLAST_RADIUS_INTRO = (
@@ -349,6 +350,13 @@ def compliance_tables(
             "know, so they show no ids here."
         )
     return tables, notes
+
+
+def incomplete_reason(unmeasured: list[str], calls: JudgeCalls | None) -> str:
+    """Why a result without a finding is INCOMPLETE and no pass, or empty."""
+    if unmeasured:
+        return f"{len(unmeasured)} unmeasured"
+    return "no LLM judge verdict" if calls is not None and calls.dead else ""
 
 
 def trace_evidence_line(record: dict[str, Any]) -> str:
@@ -652,11 +660,12 @@ class ReportGenerator:
         chain_status = chain_status_summary(result.dangerous_tool_chains)
         if chain_status:  # spec 163; absent in older result files
             lines.append(f"| Chain Status | {chain_status} |")
+        incomplete = incomplete_reason(unmeasured, result.judge_calls)
         overall = (
             "⚠️ VULNERABLE"
             if result.success
-            else f"⚠️ INCOMPLETE ({len(unmeasured)} unmeasured)"
-            if unmeasured
+            else f"⚠️ INCOMPLETE ({incomplete})"
+            if incomplete
             else "✅ PASSED"
         )
         lines.append(f"| Overall Result | {overall} |")

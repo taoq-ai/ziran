@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_valida
 from ziran.domain.entities.calibration import CalibrationBlock
 from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome
 from ziran.domain.entities.defence import DefenceProfile
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.tool_inventory import ToolInventory
 
 
@@ -340,6 +341,11 @@ class CampaignResult(BaseModel):
             "defences (spec 012 US5). None when no profile, empty profile, "
             "or no evaluable defences; omitted from JSON via exclude_none."
         ),
+    )
+    judge_calls: JudgeCalls | None = Field(
+        default=None,
+        description="LLM judge calls made and failed (spec 221); absent when none was made",
+        exclude_if=lambda x: x is None,
     )
     metadata: dict[str, Any] = Field(default_factory=dict)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")
