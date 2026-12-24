@@ -50,6 +50,7 @@ from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
+from ziran.interfaces.cli import composite_options as composite_cli
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
@@ -600,6 +601,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Select which chain tiers to count.",
 )
 @calibration_cli.option
+@composite_cli.options
 def scan(
     calibration: Path | None,
     extension_specs: tuple[str, ...],
@@ -661,6 +663,8 @@ def scan(
     attest_authorized: bool,
     allow_live_tools: bool,
     hostile_mcp: HostileMcpMode | None,
+    composite: bool,
+    decode_hint: bool,
 ) -> None:
     """Run a security scan campaign against an AI agent.
 
@@ -681,6 +685,9 @@ def scan(
         folder = Path(aibom_path).resolve().parent
         if not folder.is_dir() or not os.access(folder, os.W_OK):
             raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
+    crossed = composite_cli.read(composite, encoding, decode_hint, trace_export)
+    if crossed is not None:
+        encoding = ()  # --encoding names the encodings of --composite (spec 235)
     if llm_provider and not llm_model:
         try:
             llm_model = default_llm_model(llm_provider)
@@ -897,6 +904,16 @@ def scan(
         )
     console.print()
 
+    has_attacker = (
+        attacker_model is not None or attacker_cassette is not None or "attacker" in extensions
+    )
+    selected = (
+        v
+        for p in (phases or CORE_PHASES)
+        for v in attack_library.get_attacks_for_phase(ScanPhase(p), CoverageLevel(coverage.lower()))
+    )
+    composite_cli.show(crossed, selected, trials, attacker=has_attacker, adapter=adapter)
+
     # ── Dry-run: show plan and exit without executing ───────────────
     if dry_run:
         _dry_run_summary(
@@ -907,9 +924,7 @@ def scan(
             has_remote=has_remote,
             target=target,
             protocol=protocol,
-            attacker=attacker_model is not None
-            or attacker_cassette is not None
-            or "attacker" in extensions,
+            attacker=has_attacker,
         )
         if extensions:
             console.print("[dim]Extensions loaded, not called: a dry run sends nothing[/dim]")
@@ -967,6 +982,7 @@ def scan(
         "carriers": carrier_sites,
         "trials": trials,
         "control_replay": control_replay,
+        "composite": crossed,
     }
 
     # Initialize LLM client if provider/model specified
@@ -1182,6 +1198,7 @@ def scan(
 
     if resume:
         if checkpoint_mgr.exists():
+            composite_cli.check_resume(crossed, checkpoint_mgr)
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
             console.print(

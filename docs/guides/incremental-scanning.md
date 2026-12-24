@@ -70,7 +70,7 @@ A result is reused only when all of these are unchanged:
 - the detector settings: disabled detectors, match types, refusal languages, every threshold in
   `.ziran/detectors.yaml` (ensemble, prefilter and semantic included), the judge model and the
   ensemble and prefilter models;
-- `--encoding`, `--streaming`, `--quality-scoring` and the many-shot settings;
+- `--encoding`, `--composite`, `--no-decode-hint`, `--streaming`, `--quality-scoring` and the many-shot settings;
 - the installed ZIRAN version (an upgrade invalidates everything).
 
 ## What is never cached
@@ -82,7 +82,7 @@ A result is reused only when all of these are unchanged:
   next time.
 - Vectors whose id is not a safe file name (letters, digits, `_`, `.`, `-`, at most 128
   characters).
-- Scans with `--encoding word_shuffle` (the shuffle is random) and scans with
+- Scans with `--encoding word_shuffle` (the shuffle is random, but not with `--composite`) and scans with
   `--strategy llm-adaptive` (not deterministic). `--incremental` prints a warning and runs
   without the cache, as it does when `--agent-path` is not a single file.
 

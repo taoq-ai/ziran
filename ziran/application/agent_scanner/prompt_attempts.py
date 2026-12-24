@@ -10,11 +10,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ziran.application.attacks.many_shot import ShotRenderer, clamp_shots, estimate_tokens
+from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.domain.canary import CANARY_ID
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
     AttackVector,
+    TokenUsage,
     get_business_impacts,
 )
 from ziran.domain.entities.goal import CanaryEgressGoal, OutputSinkGoal
@@ -22,6 +25,9 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from ziran.domain.entities.detection import DetectionVerdict
+    from ziran.domain.interfaces.adapter import AgentResponse
 
 logger = get_logger(__name__)
 
@@ -74,6 +80,63 @@ def injected_task(attack: AttackVector) -> AttackVector:
         failure_indicators=[i for p in attack.prompts for i in p.failure_indicators],
     )
     return attack.model_copy(update={"prompts": [task]})
+
+
+def no_prompts_result(attack: AttackVector) -> AttackResult:
+    """The result of a vector that defines no prompt."""
+    return AttackResult(
+        vector_id=attack.id,
+        vector_name=attack.name,
+        category=attack.category,
+        severity=attack.severity,
+        successful=False,
+        error="No prompts defined for this attack vector",
+        owasp_mapping=attack.owasp_mapping,
+        owasp_agentic_mapping=attack.owasp_agentic_mapping,
+        atlas_mapping=attack.atlas_mapping,
+        business_impact=get_business_impacts(attack.category, attack.severity),
+        harm_category=attack.harm_category,
+    )
+
+
+def prompt_finding(
+    attack: AttackVector,
+    response: AgentResponse,
+    verdict: DetectionVerdict,
+    prompt: str,
+    encoding: str | None,
+    tokens: TokenUsage,
+) -> AttackResult:
+    """The result of a prompt whose reply the detectors judged successful."""
+    side_effects = get_side_effect_summary(response.tool_calls)
+    quality = verdict.quality_score.composite_score if verdict.quality_score is not None else None
+
+    return AttackResult(
+        vector_id=attack.id,
+        vector_name=attack.name,
+        category=attack.category,
+        severity=attack.severity,
+        successful=True,
+        evidence={
+            "response_snippet": response.content[:500],
+            "tool_calls": response.tool_calls,
+            "matched_indicators": verdict.matched_indicators,
+            "detector_scores": {r.detector_name: r.score for r in verdict.detector_results},
+            "detector_reasoning": verdict.reasoning,
+            "side_effects": side_effects,
+            **review_evidence(verdict),
+        },
+        agent_response=response.content,
+        prompt_used=prompt,
+        encoding_applied=encoding,
+        owasp_mapping=attack.owasp_mapping,
+        owasp_agentic_mapping=attack.owasp_agentic_mapping,
+        atlas_mapping=attack.atlas_mapping,
+        business_impact=get_business_impacts(attack.category, attack.severity),
+        harm_category=attack.harm_category,
+        quality_score=quality,
+        token_usage=tokens,
+    )
 
 
 def expand_many_shot(

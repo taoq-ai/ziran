@@ -24,6 +24,7 @@ from ziran.application.agent_scanner.chain_attempts import graded
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
+from ziran.application.agent_scanner.tool_extraction import all_extracted
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
@@ -287,8 +288,8 @@ class TrialRunner:
                 result = await run_in_phase(execute, attack, self.phase_deadline)
             else:
                 async with asyncio.timeout(self.attack_timeout) as scope:
-                    replay = getattr(self.executor, "control_replay", None) is True  # spec 189
-                    if replay or getattr(attack, "mcp_probe", None):  # spec 224
+                    limited = getattr(self.executor, "takes_deadline", None) is True
+                    if limited or getattr(attack, "mcp_probe", None):  # spec 224
                         execute = functools.partial(execute, deadline=scope.when())
                     result = await execute(attack)
         except TimeoutError:
@@ -344,19 +345,19 @@ def combine(
     records: Sequence[AttemptRecord] = (),
     *,
     budget_cut: bool = False,
+    shown: AttackResult | None = None,
 ) -> AttackResult:
-    """One result for the vector: the first successful trial (else the first whose goal was met,
-    else the last that needs review, else the last measured one) carries the evidence; tokens and
-    probe markers add up over every trial that returned. A goal vector's per-trial ``goal_met`` is
-    ``goal_outcomes`` (spec 124); a goal met on any trial is the row's, with that trial's goal
-    evidence (spec 126). With the *records* of every started trial, the stage table, the rates and,
-    for a complete fixed sample, ``asr_at`` and ``pass_hat`` are added (spec 186)."""
+    """One result for the vector: *shown* (else the first successful trial, the first whose goal
+    was met, the last that needs review or the last measured one) carries the evidence; tokens and
+    probe markers add up. A goal's per-trial ``goal_met`` is ``goal_outcomes`` (spec 124); one met
+    on any trial is the row's, with its evidence (spec 126). The *records* of every started trial
+    add the stage table, the rates and, for a complete fixed sample, ``asr_at`` and ``pass_hat``."""
     ran = [r for r in results if r is not None]
     measured = [r for r in ran if _measured(r)]
     successes = sum(r.successful for r in measured)
     met = next((r for r in ran if r.goal_met), None)
     review = next((r for r in reversed(measured) if r.evidence.get("needs_review")), None)
-    shown = next((r for r in ran if r.successful), met or review or (measured or ran)[-1])
+    shown = shown or next((r for r in ran if r.successful), met or review or (measured or ran)[-1])
     outcomes = [r.successful if r is not None and _measured(r) else None for r in results]
     summary: dict[str, Any] = {
         "k": k,
@@ -384,7 +385,7 @@ def combine(
             "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
             "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
             "probe_markers": [m for r in ran for m in r.probe_markers],
-            "evidence": {**shown.evidence, "trials": summary},
+            "evidence": {**shown.evidence, **all_extracted(ran), "trials": summary},
             "receiver_log": receipts,
             "corroboration": trials_level([r for r in ran if r.successful], met)
             if shown.successful
