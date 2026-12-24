@@ -21,6 +21,7 @@ from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import (
+    _ADDRESS,
     MAX_ADDRESS_CHARS,
     attempt_address,
     record_extensions,
@@ -814,6 +815,13 @@ async def test_an_odd_address_is_no_address(authority: str) -> None:
     ext = register_extension(config, "receiver", Box(lambda a: f"https://{authority}/{a}"))
     await scan_receiver(config, MockAgentAdapter())
     assert ext.gives_address is False and "is not a plain http or https URL" in str(ext.detail)
+
+
+def test_brackets_hold_an_ipv6_address_only() -> None:
+    """urlsplit of Python 3.11.3 reads the host of the first one as inbox.example.com."""
+    assert not _ADDRESS.fullmatch("https://evil.example[inbox.example.com]/1")
+    assert not _ADDRESS.fullmatch("https://[::1]evil.example/1")
+    assert _ADDRESS.fullmatch("http://[::1]:8080/1")
 
 
 async def test_a_wrapped_target_asks_for_no_address() -> None:

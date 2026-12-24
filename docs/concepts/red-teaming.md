@@ -16,7 +16,7 @@ and the other rules outside ziran.
 ### Exploitation mode
 
 `ziran scan --exploit-scope scope.yaml` writes the agreed targets and sinks into a file ziran
-enforces. The file needs three keys and refuses any other:
+enforces. The file needs the first three keys, may have the fourth, and refuses any other:
 
 ```yaml
 operator: Jane Tester <jane@example.com>
@@ -25,7 +25,11 @@ targets:
   - agent.py                    # an in-process agent file, relative to the scope file
 sinks:
   - reports.example.invalid     # loopback or .invalid hosts only; may be empty
+receiver_host: inbox.example.com  # optional: the public host of your own receiver
 ```
+
+`receiver_host` is for a [receiver](../guides/extensions.md#a-receiver-for-a-remote-agent) that a hosted
+agent can reach. It is no sink: a tool call to that host is refused like one to any other outside host.
 
 Before any adapter loads, the scan stops with the reason when:
 
