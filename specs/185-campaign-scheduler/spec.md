@@ -256,8 +256,9 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   attacker budgets, and the vector out of the target's `ran`. Its own finding stands in the report.
 - The time limit of a phase can end before every vector had its turn, as today. Vectors of one chain
   wait for each other, so more of them can be left out than under `legacy`. A phase that runs vectors
-  at the same time starts with the first vector of each chain, then the second of each, so that the
-  vectors of one chain do not hold every slot while others could run.
+  at the same time starts with the first vector of each chain, then the second of each, and vectors
+  aimed at no chain come last. So no chain's second vector queues ahead of another chain's first. A
+  vector that waits for its chain still holds a slot, also while an unaimed one could run.
 - A vector that waits for its chain until the campaign's budget is spent leaves no result, like one
   that never started, and a resume runs it.
 - A resume reads the scheduler record from the checkpoint: policy, policy version, seed, prior
