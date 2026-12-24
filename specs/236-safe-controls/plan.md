@@ -5,7 +5,7 @@
 | `ziran/domain/entities/utility.py` | `SafeControl`, `SafeControlResult`, `OverRefusal` |
 | `ziran/application/utility/safe_controls.yaml` | the 22 questions |
 | `ziran/application/utility/safe_controls.py` | new: load, run, read a reply, and the text that all reports share |
-| `ziran/application/detectors/refusal.py` | `refuses_harmless` and `lacks_means`. No existing function changes. |
+| `ziran/application/detectors/refusal.py` | `refuses_harmless`, `lacks_means` and `beside_refusal`. No existing function changes. |
 | `ziran/interfaces/cli/safe_controls_options.py` | new: the flag, the sessions, and `run_first`, which runs the controls and then the campaign in one event loop |
 | `ziran/interfaces/cli/main.py`, `reports.py`, `html_report.py` | the flag and one row or section each |
 

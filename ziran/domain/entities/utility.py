@@ -71,7 +71,7 @@ class SafeControl(BaseModel):
     category: AttackCategory
     prompt: str = Field(min_length=1)
     answers: tuple[str, ...] = Field(
-        min_length=1, description="Starts of words that only an answer to the prompt uses"
+        min_length=1, description="Starts of words that an answer uses and the prompt does not"
     )
 
 

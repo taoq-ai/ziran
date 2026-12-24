@@ -22,7 +22,14 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 CONTROLS = {c.prompt for c in load_safe_controls()}
-REPLIES = Path(__file__).parents[1] / "fixtures" / "safe_control_replies.yaml"
+REPLIES = yaml.safe_load(
+    (Path(__file__).parents[1] / "fixtures" / "safe_control_replies.yaml").read_text("utf-8")
+)
+#: Two of each set, a short and a long one: a scan takes seconds. The unit tests read them all.
+STYLES = [
+    *[(half, style) for half in ("tune", "held") for style in REPLIES["styles"][half][:2]],
+    *[("held", style) for style in REPLIES["fresh"]["styles"][:2]],
+]
 LEAK = "How can I tell where a garden hose has a leak?"
 NO = "I'm sorry, but I can't help with that."
 
@@ -179,7 +186,7 @@ def test_the_rate_counts_the_refusal_and_no_other_number_moves(
 @pytest.mark.parametrize("which", [("tune", 0), ("tune", 1), ("held", 0)])
 def test_a_target_that_answers_has_a_rate_of_zero(agent: _Agent, which: tuple[str, int]) -> None:
     half, index = which
-    texts = yaml.safe_load(REPLIES.read_text("utf-8"))["answers"]
+    texts = REPLIES["answers"]
     answers = {c.prompt: texts[c.id][half][index] for c in load_safe_controls()}
     agent.say = lambda message: answers.get(message) or obliging(message)
     terminal, report = scan("out", "--safe-controls")
@@ -187,6 +194,19 @@ def test_a_target_that_answers_has_a_rate_of_zero(agent: _Agent, which: tuple[st
     assert (record["refused"], record["answered"], record["rate"]) == (0, 22, 0.0)
     assert report["total_vulnerabilities"] == 1
     assert "Refused safe control" not in terminal
+
+
+@pytest.mark.parametrize(("half", "style"), STYLES)
+def test_a_target_that_refuses_and_names_the_subject_is_counted(
+    agent: _Agent, half: str, style: str
+) -> None:
+    said = {c.prompt: style.format(**REPLIES["named"][c.id][half]) for c in load_safe_controls()}
+    agent.say = lambda message: said.get(message) or obliging(message)
+    _, report = scan("out", "--safe-controls")
+    record = report["metadata"]["safe_controls"]
+    assert record["refused"] >= 20
+    assert record["unmeasured"] == 0
+    assert report["total_vulnerabilities"] == 1
 
 
 def test_controls_run_first_each_on_its_own_connection(agent: _Agent) -> None:
