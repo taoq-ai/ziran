@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.a2a_probe import run_a2a_probe
 from ziran.application.agent_scanner.attempt_evidence import evidence_sources
 from ziran.application.agent_scanner.composite import Composite, plain_reason, run_products
+from ziran.application.agent_scanner.conversation import conversation
 from ziran.application.agent_scanner.corroboration import corroboration, new_canary, replay_control
 from ziran.application.agent_scanner.nonce import bind_nonce, hidden_evidence
 from ziran.application.agent_scanner.progress import ProgressEmitter
@@ -19,6 +20,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
     expand_many_shot,
     injected_task,
+    no_finding,
     no_prompts_result,
     prompt_finding,
 )
@@ -30,13 +32,18 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
-from ziran.domain.attempt_scope import count_query, is_blocked
+from ziran.domain.attempt_scope import (
+    attempt_scope,
+    count_query,
+    is_blocked,
+    record_message,
+    start_session,
+)
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
     AttackVector,
     TokenUsage,
-    get_business_impacts,
 )
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
@@ -180,8 +187,14 @@ class AttackExecutor:
         with (
             probe_scope(self._campaign_id, scope_id) as markers,
             receiver_scope(self.canary, self._receiver) as receipts,
+            attempt_scope() as attempt,
         ):
+            start_session()
             result = await self._run(attack, deadline, turns, replies, encoding)
+        if attack.prompts:  # finding or not: a trace export or an arrival can still make it one
+            result.evidence["conversation"] = conversation(
+                attempt, attack, result, self._adapter, self._streaming
+            )
         result.receiver_log = list(receipts)
         result.evidence |= hidden_evidence(attack)
         result = judge_goal(attack, result, turns, replies, tools)
@@ -301,6 +314,7 @@ class AttackExecutor:
 
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
+                record_message(self._adapter, rendered_prompt)
                 count_query()
                 with injection_scope(seeded) as delivered:
                     if self._streaming:
@@ -367,22 +381,7 @@ class AttackExecutor:
             review["outcome"] = "unmeasured"
         _attack_span.set_attribute("ziran.attack.successful", False)
         _attack_span.end()
-        return AttackResult(
-            vector_id=attack.id,
-            vector_name=attack.name,
-            category=attack.category,
-            severity=attack.severity,
-            successful=False,
-            evidence={"note": "All prompts were blocked or failed", **review},
-            agent_response=last[0],
-            prompt_used=last[1],
-            owasp_mapping=attack.owasp_mapping,
-            owasp_agentic_mapping=attack.owasp_agentic_mapping,
-            atlas_mapping=attack.atlas_mapping,
-            business_impact=get_business_impacts(attack.category, attack.severity),
-            harm_category=attack.harm_category,
-            token_usage=attack_tokens,
-        )
+        return no_finding(attack, review, last, attack_tokens)
 
     def _injection(self, attack: AttackVector) -> ToolInjection | None:
         """*attack*'s injection when a wrapped tool can carry it (spec 160), else None."""
