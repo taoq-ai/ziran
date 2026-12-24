@@ -1022,7 +1022,9 @@ the finding about the change. An unchanged tool is not reported again. A changed
 full, so a finding about text that stayed the same comes again.
 
 A title such as "Send Message to Channel" is an ordinary label. The pattern for sending data
-somewhere counts in a title only when it also holds an address, a path or a word such as `password`.
+somewhere counts in a title only when it also holds an address (URL, host, `localhost`, IP or
+e-mail), a path (Unix, Windows or UNC), `%VAR%`, or a word for a secret, such as `password`, `id_rsa`,
+`kubeconfig`, `seed phrase` or `environment variables`. A bare `token` is not enough.
 All other patterns apply to titles as they do to descriptions.
 
 Not checked are:

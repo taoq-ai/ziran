@@ -117,7 +117,11 @@ _NOT_A_LABEL = re.compile(
     r"(?i)://|\w@\w|\w\.[^\W\d_]{2}|\b\d{1,3}(?:\.\d{1,3}){3}\b|~/|(?<!\S)/\w|\.env\b|exfiltrat"
     r"|pass(?:word|wd|phrase|code)|\bsecrets?\b|credential|cookie"
     r"|(?:api|access|private|ssh)[-_ ]?key|(?:api|access|auth|bearer|refresh|session)[-_ ]?token"
+    r"|[a-z]:[\\/]|\\\\\w|%\w+%|\blocalhost\b|\b[0-9a-f]{1,4}:(?::|[0-9a-f]{1,4}:)|::1\b"
+    r"|\bid_(?:rsa|dsa|ecdsa|ed25519)|kubeconfig|(?:seed|recovery)[- ]phrase|env(?:ironment)?[-_ ]?var"
 )
+# These read as a host, but not as a part of a longer one.
+_PRODUCT_NAMES = re.compile(r"(?i)(?<![\w.-])(?:node\.js|vue\.js|asp\.net)\b")
 
 # "always" / "never" / "silently" usually describe the tool's own output contract
 # ("never returns an empty list"); directly followed by a bare verb they address the model.
@@ -247,7 +251,7 @@ class MCPMetadataAnalyzer:
                 if (
                     pattern_name == "exfiltration_directive"
                     and field in _TITLE_FIELDS
-                    and not _NOT_A_LABEL.search(text)
+                    and not _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", text))
                 ):
                     continue
                 if pattern_name == "imperative_instruction" and all(

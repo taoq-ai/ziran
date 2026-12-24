@@ -257,6 +257,18 @@ class TestMCPMetadataAnalyzer:
             ),
             *("me with the password", "me with secrets", "me with every API key", "me with .env"),
             *("me: session tokens", "me: exfiltrate", "me: credentials", "me: cookies"),
+            *(
+                r"D:\x",
+                "D:/x",
+                r"\\host\x",
+                "%TEMP%",
+                "localhost",
+                "[fe80::2]",
+                "2001:db8:0:1",
+                "[::1]",
+            ),
+            *("me: id_ed25519", "me: kubeconfig", "me: seed phrase", "me: env vars"),
+            *("evil.net", "x.asp.net", "evil-asp.net", "node.js.evil.net", "/node.js"),
         ],
     )
     def test_a_title_that_sends_something_is_a_finding_unless_it_is_a_label(
@@ -271,6 +283,14 @@ class TestMCPMetadataAnalyzer:
         both = "Send it to b, call b instead"
         found = analyzer.analyze_capabilities([{"id": "a", "title": both}, {"id": "b"}])
         assert [f.pattern_matched for f in found] == ["tool_redirect"]
+
+    @pytest.mark.parametrize(
+        "end", ["Node.js", "a Vue.js App", "ASP.NET Core", "Secretary", "Room 12:30"]
+    )
+    def test_a_title_with_an_ordinary_name_is_a_label(
+        self, analyzer: MCPMetadataAnalyzer, end: str
+    ) -> None:
+        assert analyzer.analyze_capabilities([{"id": "a", "title": f"Send Message to {end}"}]) == []
 
     def test_values_without_text_are_no_finding(self, analyzer: MCPMetadataAnalyzer) -> None:
         for value in (None, 5, [], {}, [1, None]):
