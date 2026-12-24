@@ -1,6 +1,9 @@
-"""The names a Python file calls, hands on or defines, read from its syntax tree.
+"""What is left of a Python file for a name check, once harmless text is taken away.
 
-The file is untrusted: it is parsed, never imported or run.
+Every identifier and every text counts, except what the syntax tree shows to be harmless:
+comments, docstrings, imports alone, type annotations, prose, and the word "terminal" as data.
+A new exception needs a reason in spec 229 and a test. The file is untrusted: it is parsed,
+never imported or run.
 """
 
 from __future__ import annotations
@@ -9,192 +12,273 @@ import ast
 import re
 import warnings
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-MAX_SOURCE = 1_048_576  # characters; parsing takes many times the size of the source
+MAX_SOURCE = 262_144  # bytes; Python 3.11 and 3.12 parse a long f-string in quadratic time
 _MAX_NAMES = 16 * MAX_SOURCE  # characters; an alias can make a small file name a lot
-_BUILTINS = ("eval", "exec", "__import__")
-# Calls whose text argument is a program to start or a module to load.
-_RUNNER = re.compile(
-    r"(?i)(?:^|[._])(?:exec[lv]\w*|exec_(?:run|command|create)|p?spawn\w*|popen|shell|import_module)$"
-)
-# Calls that make a tool, and so whose text argument can be the name of one.
-_TOOL_MAKER = re.compile(r"(?:^|\.)(?:tool|function_tool|load_tools|\w*Tool(?:\.from_\w+)?)$")
-_TOOL_NAME = re.compile(r"[\w.-]+")
-# A variable, an argument or a key that holds tools or their names: tools, allowed_tools.
-_TOOL_VARIABLE = re.compile(r"(?i)(?:^|[._])tools?(?:_names?)?$")
-_NAME_KEYS = ("name", "type", "name_override")
-_TYPE_FIELDS = ("annotation", "returns", "type")
+# "Bash(git status:*)" is one tool, in spite of its space.
+_PERMISSION = re.compile(r"[\w.-]+\([^()]*\)")
+# The one word of the patterns that is ordinary English.
+_TERMINAL = re.compile(r"(?i)\W*terminals?\W*")
+_TERMINAL_WORD = re.compile(r"(?i)\bterminals?\b")
+# Only for "terminal": a call, variable, argument, key or class with such a name names tools.
+_NAMES_TOOLS = re.compile(r"(?i)(?<!func)(?<!iter)tool(?!tip|bar)|function|regist")
+_SCHEMA_KEYS = ("parameters", "input_schema", "inputSchema")
+# Calls that may run the text they get.
+_RUNS = re.compile(r"(?i)(?:^|_)(?:run|exec|eval|p?spawn|popen|shell|system|command)")
 
 
-def parse_python(source: str) -> ast.Module | None:
-    """The tree of *source*, or None when it is too large or not valid Python 3."""
+class _Place(NamedTuple):
+    typed: bool = False  # in an annotation
+    names_tools: bool = False
+    tool_class: bool = False
+    runs: bool = False  # in the arguments of a call that may run text
+    targets: tuple[str, ...] = ()  # the variables the value goes to
+
+
+_Below = list[tuple[ast.AST, _Place]]
+
+
+def read_python(source: bytes) -> tuple[dict[int, list[str]], bool] | None:
+    """The texts a name check searches, by line, and whether the file holds tests.
+
+    A call and a definition read as ``name(``, and imports are written in full: ``run()`` after
+    ``from subprocess import run`` gives ``subprocess.run(`` too. None when the file is too large
+    or cannot be read as Python 3.
+    """
     if len(source) > MAX_SOURCE:
         return None
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return ast.parse(source.removeprefix("\ufeff"))
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
+            tree = ast.parse(source)
+        reader = _Reader(tree, len(source.splitlines()))
+        reader.read(tree)
+    except Exception:  # whatever a hostile file provokes, it must not end the audit
         return None
+    return reader.names, reader.has_tests
 
 
-def used_names(tree: ast.Module) -> dict[int, list[str]] | None:
-    """Texts per line: ``name(`` for a call, a definition and a function handed on by name,
-    ``object.name`` for an attribute, and the names tools get as text.
+class _Reader:
+    def __init__(self, tree: ast.Module, last_line: int) -> None:
+        self.names: defaultdict[int, list[str]] = defaultdict(list)
+        self.has_tests = False
+        self._last_line = last_line
+        self._size = 0
+        self._imports: defaultdict[str, set[str]] = defaultdict(set)
+        self._prose: list[tuple[int, str, tuple[str, ...]]] = []
+        self._run: set[str] = set()  # the variables handed to a call that may run text
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                module = f"{node.module or ''}." if isinstance(node, ast.ImportFrom) else ""
+                for alias in node.names:
+                    if alias.asname or module:
+                        self._imports[alias.asname or alias.name].add(module + alias.name)
+                    root = (module + alias.name).partition(".")[0]
+                    self.has_tests |= root in ("pytest", "unittest")
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                self.has_tests |= node.name.startswith("test_")
+            elif isinstance(node, ast.ClassDef):
+                self.has_tests |= node.name.startswith("Test")
 
-    Names of imports are written in full: ``run()`` after ``from subprocess import run`` gives
-    ``subprocess.run(`` too. None when the names of the file would take too much memory.
-    """
-    imports: defaultdict[str, set[str]] = defaultdict(set)
-    functions = set(_BUILTINS)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            module = f"{node.module or ''}." if isinstance(node, ast.ImportFrom) else ""
-            for alias in node.names:
-                bound = alias.asname or alias.name.partition(".")[0]
-                imports[bound].add(module + alias.name if alias.asname or module else bound)
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            functions.add(node.name)
-    functions |= imports.keys()
+    def _add(self, line: int, text: str) -> None:
+        self._size += len(text)
+        if self._size > _MAX_NAMES:
+            raise MemoryError
+        # an encoding such as UTF-7 can hold lines that the bytes do not show
+        self.names[min(line, self._last_line)].append(text)
 
-    names: defaultdict[int, list[str]] = defaultdict(list)
-    size = 0
-    for line, text, in_full in _uses(tree, functions):
-        first, dot, rest = text.partition(".")
-        bare = first.removesuffix("(")
-        full = imports.get(bare, ()) if in_full else ()
-        for name in (text, *(target + first[len(bare) :] + dot + rest for target in full)):
-            size += len(name)
-            if size > _MAX_NAMES:
-                return None
-            names[line].append(name)
-    return names
+    def _add_name(self, line: int, name: str, *, imported: bool) -> None:
+        self._add(line, name)
+        root = re.split(r"[.(]", name, maxsplit=1)[0]
+        for full in self._imports.get(root, ()) if imported else ():
+            self._add(line, full + name[len(root) :])
 
+    def _add_text(self, line: int, text: str, place: _Place) -> None:
+        text = text.strip()
+        parts = [text] if _PERMISSION.fullmatch(text) else [p.strip() for p in text.split(",")]
+        if all(_PERMISSION.fullmatch(p) or len(p.split()) < 2 for p in parts):
+            for part in parts:
+                if place.names_tools or not _TERMINAL.fullmatch(part):
+                    self._add(line, part)
+        elif place.runs:
+            self._add(line, _TERMINAL_WORD.sub("", text))
+        elif place.targets:
+            self._prose.append((line, text, place.targets))
 
-def _uses(tree: ast.Module, functions: set[str]) -> Iterator[tuple[int, str, bool]]:
-    """(line, text, whether its first part can be an import) for each use of a name."""
-    stack: list[tuple[ast.AST, bool]] = [(tree, False)]  # (node, inside a type)
-    while stack:
-        node, typed = stack.pop()
-        if isinstance(node, ast.Call):
-            base, name = _dotted(node.func)
-            if name:
-                yield node.func.end_lineno or node.lineno, f"{name}(", base is None
-            # not typed: Annotated[str, Depends(run_command)] hands the function on
-            stack += [(child, False) for child in (*node.args, *node.keywords)]
-            if base is not None:
-                stack.append((base, False))
-            yield from _named_tools(node, name)
-            continue
-        if isinstance(node, ast.Name | ast.Attribute):
-            base, name = _dotted(node)
-            if base is not None:
-                stack.append((base, typed))
-            line = node.end_lineno or node.lineno
-            if typed or not isinstance(node.ctx, ast.Load):
-                continue
-            if isinstance(node, ast.Name):
-                if name in functions:
-                    yield line, f"{name}(", not name.isupper()  # from subprocess import PIPE
-            elif not node.attr.isupper():  # subprocess.PIPE is a value
-                root, _, rest = name.partition(".")
-                imported = base is None and root in functions
-                yield line, name if imported or base is not None else rest, imported
-            continue
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            yield node.lineno, f"{node.name}(", False
-        elif isinstance(node, ast.ImportFrom) and node.names[0].name == "*":
-            yield node.lineno, node.module or "", False  # its functions cannot be told apart
-        yield from _named_tools(node, "")
+    def read(self, tree: ast.Module) -> None:
+        # a stack of its own, so that deep code cannot exhaust Python's
+        stack: list[tuple[ast.AST, _Place]] = [(tree, _Place())]
+        while stack:
+            node, place = stack.pop()
+            stack += self._visit(node, place)
+        for line, text, targets in self._prose:
+            if not self._run.isdisjoint(targets):
+                self._add(line, _TERMINAL_WORD.sub("", text))
+
+    def _visit(self, node: ast.AST, place: _Place) -> _Below:
+        """Add the names of *node* itself; return the nodes below it that are still to visit."""
+        below: _Below = []
+        match node:
+            case ast.Import() | ast.Expr(value=ast.Constant()):
+                return []
+            case ast.ImportFrom():
+                if node.names[0].name == "*":  # the uses cannot be told apart
+                    self._add(node.lineno, node.module or "")
+                return []
+            case ast.Constant(value=str() | bytes() as value):
+                if not place.typed:
+                    text = value if isinstance(value, str) else value.decode("latin-1")
+                    self._add_text(node.lineno, text, place)
+                return []
+            case ast.JoinedStr():
+                fixed = [v.value if isinstance(v, ast.Constant) else "{}" for v in node.values]
+                if not place.typed:
+                    self._add_text(node.lineno, "".join(map(str, fixed)), place)
+                return [(v, place) for v in node.values if not isinstance(v, ast.Constant)]
+            case ast.Name() | ast.Attribute():
+                return self._visit_name(node, place)
+            case ast.Call():
+                return self._visit_call(node, place)
+            case ast.Dict():
+                return self._visit_dict(node, place)
+            case ast.Assign() | ast.AugAssign() | ast.AnnAssign() | ast.NamedExpr():
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                below += [(t, place) for t in targets]
+                if isinstance(node, ast.AnnAssign):
+                    below.append((node.annotation, place._replace(typed=True)))
+                if node.value:
+                    below.append((node.value, _named(place, *map(_label, targets))))
+                return below
+            case ast.keyword():
+                self._add(node.lineno, node.arg or "")
+                return [(node.value, _named(place, node.arg or "", target=False))]
+            case ast.arguments():
+                positional = [*node.posonlyargs, *node.args]
+                args = [*positional, *node.kwonlyargs, node.vararg, node.kwarg]
+                pairs = [
+                    *zip(positional[::-1], node.defaults[::-1], strict=False),
+                    *zip(node.kwonlyargs, node.kw_defaults, strict=True),
+                ]
+                return [(a, place) for a in args if a] + [
+                    (default, _named(place, a.arg)) for a, default in pairs if default
+                ]
+            case ast.Subscript():
+                key = _named(place, _label(node.value), target=False)
+                return [(node.value, place), (node.slice, key)]
+            case ast.Compare():
+                sides = [node.left, *node.comparators]
+                either = _named(place, *map(_label, sides), target=False)
+                return [(side, either) for side in sides]
+            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
+                return self._visit_definition(node, place)
         for field, value in ast.iter_fields(node):
-            children = value if isinstance(value, list) else [value]
-            in_type = typed or field in _TYPE_FIELDS
-            stack += [(child, in_type) for child in children if isinstance(child, ast.AST)]
+            for item in value if isinstance(value, list) else [value]:
+                if isinstance(item, ast.AST):
+                    typed = place.typed or field == "annotation"
+                    below.append((item, place._replace(typed=typed)))
+                elif isinstance(item, str) and field != "type_comment":
+                    self._add(getattr(node, "lineno", 1), item)
+        return below
+
+    def _visit_name(self, node: ast.Name | ast.Attribute, place: _Place) -> _Below:
+        base, parts = _dotted(node)
+        if place.runs:
+            self._run.update(parts)
+        if not place.typed:
+            if isinstance(node.ctx, ast.Load) and not place.names_tools:
+                kept = 0 if base else 1  # flight.terminal is data, a variable of its own is not
+                parts[kept:] = [p for p in parts[kept:] if not _TERMINAL.fullmatch(p)]
+            name = ".".join(parts)
+            if name in ("eval", "exec") and isinstance(node.ctx, ast.Load):  # Tool(func=exec)
+                name += "("
+            self._add_name(node.end_lineno or node.lineno, name, imported=base is None)
+        return [(base, place)] if base else []
+
+    def _visit_call(self, node: ast.Call, place: _Place) -> _Below:
+        base, parts = _dotted(node.func)
+        if place.runs:
+            self._run.update(parts)
+        name = ".".join(parts)
+        if name:
+            line = node.func.end_lineno or node.lineno
+            self._add_name(line, f"{name}(", imported=base is None)
+        # Agent(instructions="...") makes an object: running that does not run its text
+        makes_object = bool(name) and parts[-1][:1].isupper()
+        inside = place._replace(
+            typed=False,  # Annotated[str, Depends(run_command)] hands the function on
+            names_tools=place.names_tools or bool(_NAMES_TOOLS.search(name)),
+            runs=not makes_object and (place.runs or bool(name and _RUNS.search(parts[-1]))),
+            targets=() if makes_object else place.targets,
+        )
+        below: _Below = [(a, inside) for a in (*node.args, *node.keywords)]
+        if base:
+            below.append((base, place._replace(typed=False)))
+        return below
+
+    def _visit_dict(self, node: ast.Dict, place: _Place) -> _Below:
+        labels = [
+            k.value if isinstance(k, ast.Constant) and isinstance(k.value, str) else ""
+            for k in node.keys
+        ]
+        if not set(labels).isdisjoint(_SCHEMA_KEYS):
+            place = place._replace(names_tools=True)
+        below: _Below = []
+        for key, label, value in zip(node.keys, labels, node.values, strict=True):
+            if key:
+                below.append((key, place))
+            if label in _SCHEMA_KEYS:  # the arguments of a tool are data again
+                below.append((value, place._replace(names_tools=False)))
+            else:
+                below.append((value, _named(place, label, target=False)))
+        return below
+
+    def _visit_definition(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, place: _Place
+    ) -> _Below:
+        self._add(node.lineno, f"{node.name}(")
+        below: _Below = [(d, place) for d in node.decorator_list]
+        body = _Place(tool_class=place.tool_class)
+        if isinstance(node, ast.ClassDef):
+            below += [(b, place) for b in (*node.bases, *node.keywords)]
+            title = " ".join((node.name, *map(_label, node.bases)))
+            body = _Place(tool_class=place.tool_class or bool(_NAMES_TOOLS.search(title)))
+        else:
+            below.append((node.args, body))
+            if node.returns:
+                below.append((node.returns, _Place(typed=True)))
+            if place.tool_class and node.name.endswith("name"):
+                body = body._replace(names_tools=True)
+        for parameter in getattr(node, "type_params", ()):
+            below.append((parameter, _Place(typed=True)))
+        return below + [(statement, body) for statement in node.body]
 
 
-def _dotted(node: ast.expr) -> tuple[ast.expr | None, str]:
-    """(None, ``a.b.c``) for a plain name, (the expression, ``b.c``) for ``f(x).b.c``."""
+def _named(place: _Place, *labels: str, target: bool = True) -> _Place:
+    """The place of a value that goes by *labels*: a variable, an argument or a key."""
+    names_tools = place.names_tools or any(
+        _NAMES_TOOLS.search(label) or (place.tool_class and label.endswith("name"))
+        for label in labels
+    )
+    targets = tuple(label.rpartition(".")[2] for label in labels) if target else place.targets
+    return place._replace(names_tools=names_tools, targets=targets)
+
+
+def _label(node: ast.AST) -> str:
+    """``a.b`` for ``a.b``, ``a.b[c]`` and ``a.b(c)``."""
+    while isinstance(node, ast.Subscript | ast.Call):
+        node = node.value if isinstance(node, ast.Subscript) else node.func
+    return ".".join(_dotted(node)[1])
+
+
+def _dotted(node: ast.AST) -> tuple[ast.AST | None, list[str]]:
+    """(None, [a, b, c]) for ``a.b.c``, (the expression, [b, c]) for ``f(x).b.c``."""
     parts: list[str] = []
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
-    base: ast.expr | None = node
+    base: ast.AST | None = node
     if isinstance(node, ast.Name):
         parts.append(node.id)
         base = None
-    return base, ".".join(reversed(parts))
-
-
-def _makes_tool(node: ast.expr) -> bool:
-    if isinstance(node, ast.Call):
-        return bool(_TOOL_MAKER.search(_dotted(node.func)[1]))
-    return isinstance(node, ast.Lambda)
-
-
-def _named_tools(node: ast.AST, called: str) -> Iterator[tuple[int, str, bool]]:
-    """Text that names a tool, and the text a runner is told to start."""
-    values: list[ast.expr | None] = []
-    if isinstance(node, ast.Call):
-        if _RUNNER.search(called):
-            for text in _texts([*node.args, *(k.value for k in node.keywords)]):
-                yield text.lineno, str(text.value), False
-        maker = _TOOL_MAKER.search(called)
-        values += node.args if maker else ()
-        values += [
-            k.value
-            for k in node.keywords
-            if _TOOL_VARIABLE.search(k.arg or "") or (maker and k.arg in _NAME_KEYS)
-        ]
-    elif isinstance(node, ast.Assign | ast.AnnAssign):
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if any(_TOOL_VARIABLE.search(_dotted(t)[1]) for t in targets):
-            values.append(node.value)
-        elif node.value and _makes_tool(node.value):
-            for t in targets:
-                if isinstance(t, ast.Name):
-                    yield t.lineno, f"{t.id}(", False
-    elif isinstance(node, ast.Dict):
-        fields = {
-            k.value: v
-            for k, v in zip(node.keys, node.values, strict=True)
-            if isinstance(k, ast.Constant)
-        }
-        if not fields.keys().isdisjoint(("parameters", "input_schema", "inputSchema")):
-            values.append(fields.get("name"))
-        values += [v for k, v in fields.items() if _TOOL_VARIABLE.search(str(k))]
-    elif isinstance(node, ast.ClassDef) and any("Tool" in _dotted(b)[1] for b in node.bases):
-        for item in node.body:
-            if isinstance(item, ast.Assign | ast.AnnAssign):
-                target = item.targets[0] if isinstance(item, ast.Assign) else item.target
-                if _dotted(target)[1] == "name":
-                    values.append(item.value)
-    for text in _texts(values):
-        if _TOOL_NAME.fullmatch(str(text.value)):
-            yield text.lineno, str(text.value), False
-
-
-def _texts(values: list[ast.expr | None]) -> Iterator[ast.Constant]:
-    """The text in *values*, in lists and joined text, and under the name keys of a dict."""
-    stack = list(values)
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, str):
-                yield node
-        elif isinstance(node, ast.List | ast.Tuple | ast.Set):
-            stack += node.elts
-        elif isinstance(node, ast.JoinedStr):
-            stack += node.values
-        elif isinstance(node, ast.BinOp):
-            stack += [node.left, node.right]
-        elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values, strict=True):
-                if isinstance(key, ast.Constant) and (
-                    key.value == "function"
-                    or (key.value in _NAME_KEYS and isinstance(value, ast.Constant))
-                ):
-                    stack.append(value)
+    return base, parts[::-1]

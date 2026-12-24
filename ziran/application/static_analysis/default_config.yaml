@@ -31,7 +31,7 @@ secret_checks:
 
 # ── SA003 — Dangerous tool permissions ──────────────────────────────
 
-# match: name searches the names Python code calls, hands on or defines, not its text.
+# match: name leaves out comments, prose, types and bare imports of Python code (python_names.py).
 dangerous_tool_checks:
   - pattern: '(?i)(subprocess|os\.system|os\.popen|exec\(|eval\(|__import__)'
     description: "Direct shell/code execution — agent could run arbitrary commands"

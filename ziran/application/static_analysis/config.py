@@ -87,10 +87,11 @@ class DangerousToolCheck(BaseModel):
     skip_comments: bool = True
 
     match: Literal["line", "name"] = "line"
-    """What the pattern is searched in: each line of the file, or only the names Python code uses.
+    """What the pattern is searched in: each line of the file, or the names in Python code.
 
     With ``name`` a call and a definition read as ``name(``, with imports written in full, and
-    text in strings and comments does not count. A file that cannot be parsed is read by line.
+    comments, docstrings, annotations, bare imports and prose do not count. A file that cannot be
+    parsed is read by line.
     """
 
     compiled_pattern: re.Pattern[str] = Field(default=None, exclude=True)  # type: ignore[arg-type]

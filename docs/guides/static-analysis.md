@@ -39,7 +39,7 @@ ziran audit ./src/ --severity high
 The static analyzer uses pattern matching and AST analysis:
 
 1. **Pattern rules** — Regex patterns that match dangerous code constructs
-2. **Dangerous tool checks** — Identifies tools with risky capabilities, from the names Python code uses ([SA003](#sa003-on-python))
+2. **Dangerous tool checks** — Identifies tools with risky capabilities, from the names in Python code ([SA003](#sa003-on-python))
 3. **Input validation checks** — Traces data flow from user input to tool calls
 4. **Credential detection** — Scans for hardcoded secrets and API keys
 
@@ -61,25 +61,33 @@ graph LR
 
 ## SA003 on Python
 
-`SA003` reads the syntax tree of a `.py` file. The file is parsed, never imported or run. It reports a
-line when the code there does one of these:
+`SA003` reads the syntax tree of a `.py` file. The file is parsed, never imported or run. A dangerous
+name counts wherever the code uses it: a call (`subprocess.run(...)`), a function handed on
+(`Tool(func=os.system)`), a definition, an argument, or a text that is a tool name as a whole
+(`"run_command"`, `"Bash(curl:*)"`). Imports are followed under their new names: `from os import system`
+and then `system(...)` is reported at the call.
 
-- calls a dangerous function (`subprocess.run(...)`), or hands it on (`Tool(func=os.system)`),
-- defines one (`def run_command(...)`, `class BashTool`),
-- names a tool so (`Tool(name="bash")`, `@function_tool(name_override="bash")`, `tools=["terminal"]`),
-- starts one from text (`os.execv("/bin/bash", ...)`).
+Only these are left out:
 
-Imports are followed under their new names: `from subprocess import run` and then `run(...)` is
-reported at the call. The word "terminal" in other text, a comment, a docstring, a type or an import
-alone is not.
+- comments, docstrings, type annotations, and an import that nothing uses,
+- prose, which is text with other words in it, unless a call such as `run`, `exec` or `spawn` gets it,
+- the word "terminal" on its own, and an attribute such as `flight.terminal`, outside a place that
+  names tools (`tools=["terminal"]`, `Tool(name="terminal")`).
 
 | Case | What you see |
 |------|--------------|
-| Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py`, `conftest.py` | `low`, and the message says that it is test code. A file you name yourself and the scripts of a skill keep the full severity. |
+| Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py` or `conftest.py`, that imports pytest or unittest or defines tests | `low`, and the message says that it is test code. A file you name yourself, the scripts of a skill and a script that a plugin's hook starts keep the full severity. |
 | A function no agent seems to use | Full severity. ZIRAN cannot yet tell which functions an agent reaches. |
-| A file over 1 MiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
+| A variable or a field called `terminal` | Still reported, also when it holds the terminal of an airport. |
+| A file over 256 KiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
 
-A dangerous call is still missed when the code hides its name, as `getattr(os, "sys" + "tem")` does.
+What is not found:
+
+- names built at run time or hidden, such as `getattr(os, "system")`,
+- a tool whose name is a title (`Tool(name="Bash Runner")`), unless its body calls something dangerous,
+- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")`,
+- a command in text that reaches the call through a function, a loop or an object
+  (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text.
 
 ## Example Output
 
@@ -126,14 +134,14 @@ patterns:
 dangerous_tool_checks:
   - pattern: 'shell\s*=\s*True'    # searched in each line, text included (the default)
     description: "Shell started from Python"
-  - pattern: '(?i)drop_table\('     # searched in the names the code uses
+  - pattern: '(?i)drop_table\('     # searched in the names, as SA003 does
     description: "Deletes a table"
     severity: critical
     match: name
 ```
 
 With `match: name` a call and a definition read as `name(`, with imports written in full:
-`subprocess.run(`. The arguments are not part of it. The built-in `SA003` patterns use it.
+`subprocess.run(`. Each argument is searched on its own. The built-in `SA003` patterns use it.
 
 ## Python API
 

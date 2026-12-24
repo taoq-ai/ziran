@@ -45,7 +45,7 @@ from ziran.application.static_analysis.config import (
     InputValidationCheck,
     StaticAnalysisConfig,
 )
-from ziran.application.static_analysis.python_names import parse_python, used_names
+from ziran.application.static_analysis.python_names import read_python
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -149,8 +149,8 @@ class StaticAnalyzer:
 
         Args:
             path: Path to the file to analyse.
-            test_code: The file belongs to a project's tests, so an agent is unlikely to reach
-                it: checks with ``match: name`` report it as low.
+            test_code: The file stands where a project keeps its tests. When it also holds
+                tests, checks with ``match: name`` report it as low.
 
         Returns:
             List of findings from this file.
@@ -159,9 +159,11 @@ class StaticAnalyzer:
             return []
 
         try:
-            content = path.read_text(encoding="utf-8", errors="replace")
+            source = path.read_bytes()
         except OSError:
             return []
+        content = source.decode("utf-8", errors="replace")
+        content = content.replace("\r\n", "\n").replace("\r", "\n")
 
         lines = content.splitlines()
         findings: list[StaticFinding] = []
@@ -171,9 +173,11 @@ class StaticAnalyzer:
         for check_def in self.config.secret_checks:
             findings.extend(_run_check(check_def, lines, file_str))
 
-        is_python = path.suffix.lower() == ".py"
-        tree = parse_python(content) if is_python else None
-        names = used_names(tree) if tree else None
+        by_name = any(c.match == "name" for c in self.config.dangerous_tool_checks)
+        is_python = by_name and path.suffix.lower() == ".py"
+        read = read_python(source) if is_python else None
+        names, has_tests = read or (None, False)
+        test_code = test_code and has_tests
         note = _NOT_PARSED if is_python and names is None else ""
         note += _IN_TESTS if test_code else ""
         dangerous = [
@@ -209,12 +213,16 @@ class StaticAnalyzer:
 
         return findings
 
-    def analyze_directory(self, directory: Path, exclude: Iterable[Path] = ()) -> AnalysisReport:
+    def analyze_directory(
+        self, directory: Path, exclude: Iterable[Path] = (), commands: Iterable[str] = ()
+    ) -> AnalysisReport:
         """Recursively analyse all Python files in *directory*.
 
         Args:
             directory: Root directory to scan.
             exclude: Files another pass analyses (a skill's bundled Python files).
+            commands: Commands an agent's client runs (a plugin's hooks). A file they name is
+                never test code.
 
         Returns:
             An :class:`AnalysisReport` with aggregated findings.
@@ -222,10 +230,11 @@ class StaticAnalyzer:
         report = AnalysisReport()
         skip = set(self.config.skip_directories)
         excluded = set(exclude)
+        started = "\n".join(commands)
         for path in sorted(directory.rglob("*.py")):
             if _should_skip(path, skip) or path in excluded:
                 continue
-            test_code = _is_test_code(path.relative_to(directory))
+            test_code = path.stem not in started and _is_test_path(path.relative_to(directory))
             file_findings = self.analyze_file(path, test_code=test_code)
             report.findings.extend(file_findings)
             report.files_analyzed += 1
@@ -329,7 +338,7 @@ def _is_comment_or_docstring(line: str) -> bool:
     return stripped.startswith("#") or stripped.startswith('"""') or stripped.startswith("'''")
 
 
-def _is_test_code(relative: Path) -> bool:
+def _is_test_path(relative: Path) -> bool:
     """Whether pytest or unittest would collect the file, by its place in the scanned folder."""
     name = relative.name
     return (

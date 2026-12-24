@@ -2044,7 +2044,9 @@ def audit(
     elif target.is_file():
         report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
-        report = analyzer.analyze_directory(target, bundled)
+        report = analyzer.analyze_directory(
+            target, bundled, [h.command for h in scan.hooks if h.command]
+        )
 
     kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
     annotation = calibration_cli.read(calibration, target, kind, typed_chains)

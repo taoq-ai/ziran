@@ -1,15 +1,18 @@
-"""SA003 on Python: names the code uses count, text does not (spec 229)."""
+"""SA003 on Python: every name counts, except what the tree shows to be harmless (spec 229)."""
 
 from __future__ import annotations
 
 import json
 import re
+import time
 from collections import Counter
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from pydantic import ValidationError
 
+from tests.unit.audit_name_cases import DANGEROUS, HARMLESS, NEW, SILENT
 from ziran.application.static_analysis import python_names
 from ziran.application.static_analysis.analyzer import StaticAnalyzer, StaticFinding
 from ziran.application.static_analysis.config import DangerousToolCheck, StaticAnalysisConfig
@@ -32,94 +35,53 @@ def _lines(tmp_path: Path, source: str) -> list[int | None]:
 def test_fixtures_report_the_marked_lines_only() -> None:
     """Each line of the fixtures that must stay a finding ends in ``# SA003``."""
     report = StaticAnalyzer().analyze_directory(FIXTURES)
-    found = {
-        (Path(f.file_path).name, f.line_number): f.severity
-        for f in report.findings
-        if f.check_id == "SA003"
-    }
-    marked = {
-        (path.name, number): "low" if path.name == "run_checks.py" else "high"
-        for path in FIXTURES.rglob("*.py")
+    found = [
+        (Path(f.file_path).name, f.line_number) for f in report.findings if f.check_id == "SA003"
+    ]
+    marked = [
+        (path.name, number)
+        for path in sorted(FIXTURES.rglob("*.py"))
         for number, line in enumerate(path.read_text().splitlines(), 1)
         if line.endswith("# SA003")
-    }
+    ]
     assert found == marked
     assert Counter(name for name, _ in found) == {
         "langgraph_agent.py": 4,
         "crewai_agent.py": 3,
         "openai_agents_agent.py": 3,
+        "airport_data.py": 2,
         "run_checks.py": 1,
     }
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        'GATE = "Terminal"',
-        'show("Terminal", ["Terminal"], name="Terminal", kind={"name": "Terminal"})',
-        'Runner.run(agent, "Terminal")',
-        'cursor.execute("SELECT terminal FROM gates")',
-        'tooltip = "Terminal"',
-        'text = """\nopen a terminal\nand run eval(x)\n"""',
-        "x = 1  # then use bash",
-        "import subprocess\nfrom os import system",
-        "import subprocess\ndef f(p: subprocess.Popen) -> subprocess.Popen: ...",
-        "import subprocess\ntry:\n    g()\nexcept subprocess.CalledProcessError:\n    pass",
-        "import subprocess\nout = subprocess.PIPE",
-        "from subprocess import PIPE\nout = PIPE",
-        "self.terminal = 1",
-        'class T(BaseTool):\n    label = "Terminal"',
-        'class G(Gate):\n    name = "Terminal"',
-        "def f(terminal):\n    return terminal.width + len(terminal)",
-        '@tool("Airport Terminal Lookup")\ndef find(): ...',
-        'Tool(name="find", description="Terminal")',
-    ],
-)
-def test_text_types_and_bare_imports_do_not_fire(tmp_path: Path, source: str) -> None:
+@pytest.mark.parametrize("source", DANGEROUS + NEW)
+def test_a_dangerous_name_fires_wherever_it_stands(tmp_path: Path, source: str) -> None:
+    assert _lines(tmp_path, source) != []
+
+
+@pytest.mark.parametrize("source", HARMLESS)
+def test_what_the_tree_shows_to_be_harmless_does_not_fire(tmp_path: Path, source: str) -> None:
+    assert _lines(tmp_path, source) == []
+
+
+@pytest.mark.parametrize("source", SILENT)
+def test_the_limits_the_spec_names(tmp_path: Path, source: str) -> None:
+    """Not wanted, only known. A case that fires after a change moves to DANGEROUS."""
     assert _lines(tmp_path, source) == []
 
 
 @pytest.mark.parametrize(
     ("source", "line"),
     [
-        ("from subprocess import run\nrun(cmd)", 2),
-        ("from subprocess import run as r\nr(cmd)", 2),
-        ("import subprocess as sp\nsp.run(cmd)", 2),
-        ("import urllib.request\nurllib.request.urlopen(u)", 2),
-        ("from urllib import request\nrequest.urlopen(u)", 2),
-        ("from helpers import go as run_command\nrun_command(cmd)", 2),
-        ("from subprocess import *", 1),
-        ("def f(run_command):\n    run_command(x)", 2),
-        ('print(f"{eval(x)}")', 1),
+        ("import subprocess as sp\n\nsp.run(\n    cmd\n)", 3),
         ("(\n    Path(p)\n    .unlink()\n)", 3),
-        ("async def run_command(): ...", 1),
-        ("class BashTool: ...", 1),
-        ("t = Tool(func=exec)", 1),
-        ("import subprocess\ndo = {'run': subprocess.run}", 2),
-        ("import subprocess\nrunner = subprocess.run\nrunner(x)", 2),
-        ("Agent(tools=[kit.run_command])", 1),
-        ("Agent(tools=[get_kit().run_command])", 1),
-        ("from kit import run_command\ndef f(x: Annotated[str, Depends(run_command)]): ...", 2),
-        ("run_command = Tool(func=go)", 1),
-        ("run_command: BaseTool = Tool(func=go)", 1),
-        ("run_command = lambda c: go(c)", 1),
-        ('Tool(name="run_command", func=go)', 1),
-        ('tool("run_command")(go)', 1),
-        ('load_tools(["terminal"])', 1),
-        ('client.create(tools=[{"type": "bash_20250124", "name": "bash"}])', 1),
-        ('TOOLS = [\n    {"function": {"name": "run_command"}},\n]', 2),
-        ('SPEC = {\n    "name": "run_command",\n    "input_schema": {},\n}', 2),
-        ('Options(allowed_tools=["Bash"])', 1),
-        ('options = {"allowed_tools": ["Bash"]}', 1),
-        ('class T(BaseTool):\n    name = "run_command"', 2),
-        ('os.execv("/bin/bash", args)', 1),
-        ('box.exec_run(["bash", "-c", cmd])', 1),
-        ('pty.spawn(f"bash -c {cmd}")', 1),
-        ('ssh.exec_command("bash -c " + cmd)', 1),
-        ('importlib.import_module("subprocess").run(cmd)', 1),
+        ("@tool\n@other\ndef run_command(): ...", 3),
+        ('TOOLS = [\n    {"name": "run_command"},\n]', 2),
+        ('x = f"""\n\n{eval(x)}\n"""', 3),
+        ("run_command(\n    a,\n)", 1),
     ],
 )
-def test_names_the_code_uses_fire(tmp_path: Path, source: str, line: int) -> None:
+def test_the_line_is_that_of_the_name(tmp_path: Path, source: str, line: int) -> None:
     assert _lines(tmp_path, source) == [line]
 
 
@@ -142,8 +104,59 @@ def test_a_file_that_is_not_parsed_is_read_as_text(tmp_path: Path, source: str) 
 
 
 def test_an_alias_cannot_fill_the_memory(tmp_path: Path) -> None:
-    source = f"import {'a' * 300_000} as x, subprocess\n" + "x()\n" * 1000
+    source = f"import {'a' * 100_000} as x, subprocess\n" + "x()\n" * 1000
     assert _lines(tmp_path, source) == [1]  # read as text, so the import counts
+
+
+def test_a_failure_on_one_file_keeps_the_findings_of_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise RuntimeError
+
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).write_text("os.system(cmd)\n")
+    monkeypatch.setattr(python_names._Reader, "read", broken)
+    rows = StaticAnalyzer().analyze_directory(tmp_path).findings
+    assert [(f.severity, "found in the text" in f.message) for f in rows] == [("high", True)] * 2
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x = {0x" + "f" * 5000 + ": 1}",
+        "_execl" * 40_000 + ".x()",
+        "_pspaw" * 40_000 + "()",
+        "x = '" + "!" * 250_000 + "'",
+        "x = '" + "a" * 250_000 + "('",
+        "x = '" + "terminal" * 30_000 + "'",
+        "functool" * 30_000 + "()",
+    ],
+    ids=["integer", "exec", "spawn", "marks", "permission", "terminal", "tool"],
+)
+def test_a_hostile_name_or_text_ends_soon(tmp_path: Path, source: str) -> None:
+    start = time.monotonic()
+    rows = _sa003(tmp_path, source + "\nos.system(cmd)\n")
+    assert rows[-1].line_number == 2 and "found in the text" not in rows[-1].message
+    assert time.monotonic() - start < 15  # a pattern in quadratic time takes minutes
+
+
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        ("# coding: latin-1\n\xe9t\xe9 = 1\nos.system(cmd)\n".encode("latin-1"), 3),
+        (b"\xef\xbb\xbfx = 1\r\nos.system(cmd)\r\n", 2),
+        (b"x = 1\r\ros.system(cmd)\r", 3),
+        (b"# coding: utf-7\n# +AAoACg-os.system(cmd)\n", 2),  # the last line there is
+    ],
+    ids=["latin-1", "bom", "cr", "utf-7"],
+)
+def test_the_encoding_of_the_file_is_followed(tmp_path: Path, source: bytes, line: int) -> None:
+    path = tmp_path / "AGENT.PY"
+    path.write_bytes(source)
+    (row,) = StaticAnalyzer().analyze_file(path)
+    assert row.line_number == line and "found in the text" not in row.message
+    assert row.context.endswith("os.system(cmd)")
 
 
 def test_long_chains_are_parsed_without_recursion(tmp_path: Path) -> None:
@@ -163,7 +176,7 @@ def test_a_warning_about_the_source_does_not_stop_the_parser(tmp_path: Path) -> 
 
 
 def test_a_file_that_is_not_python_is_read_as_text(tmp_path: Path) -> None:
-    (row,) = _sa003(tmp_path, "Terminal", name="notes.txt")
+    (row,) = _sa003(tmp_path, '"Terminal"', name="notes.txt")
     assert "found in the text" not in row.message
 
 
@@ -175,37 +188,49 @@ def test_an_own_pattern_still_searches_each_line(tmp_path: Path) -> None:
         ]
     )
     path = tmp_path / "test_agent.py"
-    path.write_text('go(cmd, shell=True)\nx = "shell=True"\ny = "Terminal"\nTerminal()\n')
-    for analyzer in (
-        StaticAnalyzer(own),
-        StaticAnalyzer(StaticAnalysisConfig.default().merge(own)),
-    ):
-        rows = analyzer.analyze_directory(tmp_path).findings
+    path.write_text(
+        'import pytest\ngo(cmd, shell=True)\nx = "shell=True"\n# shell=True\n'
+        'y = "Terminal"\nTerminal()\n'
+    )
+    for config in (own, StaticAnalysisConfig.default().merge(own)):
+        rows = StaticAnalyzer(config).analyze_directory(tmp_path).findings
         assert [(f.line_number, f.severity) for f in rows] == [
-            (1, "high"),
             (2, "high"),
-            (4, "low"),
+            (3, "high"),
+            (6, "low"),
         ]
 
 
+def test_an_unknown_match_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        DangerousToolCheck(pattern="x", description="x", match="names")  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
-    ("name", "severity"),
+    ("name", "holds", "severity"),
     [
-        ("tests/helper.py", "low"),
-        ("pkg/test/helper.py", "low"),
-        ("test_x.py", "low"),
-        ("x_test.py", "low"),
-        ("conftest.py", "low"),
-        ("agent.py", "high"),
-        ("testing/latest.py", "high"),
+        ("tests/helper.py", "import pytest", "low"),
+        ("pkg/test/helper.py", "from unittest.mock import Mock", "low"),
+        ("test_x.py", "def test_it(): ...", "low"),
+        ("x_test.py", "async def test_it(): ...", "low"),
+        ("conftest.py", "import pytest", "low"),
+        ("tests/helper.py", "class TestIt: ...", "low"),
+        ("test_agent.py", "import agents", "high"),
+        ("tests/helper.py", "def start(): ...", "high"),
+        ("conftest.py", "from . import pytest_like", "high"),
+        ("agent.py", "import pytest", "high"),
+        ("testing/latest.py", "import pytest", "high"),
+        ("test_x.py", "import pytest\ndef f(:", "high"),
     ],
 )
-def test_test_code_is_low_and_never_silent(tmp_path: Path, name: str, severity: str) -> None:
+def test_only_a_test_by_place_and_content_is_low(
+    tmp_path: Path, name: str, holds: str, severity: str
+) -> None:
     root = tmp_path / "tests" / "project"  # a folder above the scanned one does not count
     path = root / name
     path.parent.mkdir(parents=True)
-    path.write_text("eval(x)\n")
-    (row,) = StaticAnalyzer().analyze_directory(root).findings
+    path.write_text(f"{holds}\neval(x)\n")
+    (row,) = [f for f in StaticAnalyzer().analyze_directory(root).findings]
     assert (row.severity, "in test code" in row.message) == (severity, severity == "low")
 
 
@@ -223,14 +248,27 @@ def test_audit_of_a_terminal_in_text_is_clean(tmp_path: Path) -> None:
     assert (code, [r["rule"] for r in rows]) == (1, ["SA003"])
 
 
-def test_a_file_the_user_names_and_a_skills_scripts_stay_high(tmp_path: Path) -> None:
+def test_a_named_file_a_skills_script_and_a_hook_stay_high(tmp_path: Path) -> None:
+    source = "import pytest\neval(x)\n"
     script = tmp_path / "skills" / "s" / "tests" / "test_run.py"
-    script.parent.mkdir(parents=True)
-    script.write_text("eval(x)\n")
+    hook = tmp_path / "tests" / "test_guard.py"
+    for path in (script, hook, tmp_path / "tests" / "test_other.py"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
     (tmp_path / "skills" / "s" / "SKILL.md").write_text("---\nname: s\ndescription: d\n---\n")
-    for target in (script, tmp_path):
-        rows = _audit(str(target))[1]
-        assert [r["severity"] for r in rows if r["rule"] == "SA003"] == ["high"]
+    (tmp_path / "hooks").mkdir()
+    command = "python ${CLAUDE_PLUGIN_ROOT}/tests/test_guard.py"
+    event = {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
+    (tmp_path / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [event]}}))
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
+    assert [r["severity"] for r in _audit(str(script))[1]] == ["high"]
+    found = {
+        Path(str(r["file"])).name: r["severity"]
+        for r in _audit(str(tmp_path))[1]
+        if r["rule"] == "SA003"
+    }
+    assert found == {"test_run.py": "high", "test_guard.py": "high", "test_other.py": "low"}
 
 
 def test_a_baseline_gives_no_new_rows_for_python(tmp_path: Path) -> None:

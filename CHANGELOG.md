@@ -2,20 +2,21 @@
 
 ## Unreleased
 
-### `ziran audit`: SA003 on Python reads names, not text
+### `ziran audit`: SA003 on Python leaves out text that is no code
 
-- `SA003` no longer reports a word such as "terminal" or "bash" in a string, a comment, a docstring
-  or a type, or an import on its own. It reports the line that calls, hands on, defines or names a
-  dangerous tool. **Findings can go away after this update**, and a finding on an import moves to the
-  line that uses it. See [SA003 on Python](docs/guides/static-analysis.md#sa003-on-python).
+- `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
+  prose, or an import on its own. The word "terminal" alone, or as `flight.terminal`, counts only
+  where tools are named. Every other name still counts. **Findings can go away after this update**, and
+  a finding on an import moves to the line that uses it. The guide lists
+  [what is not found](docs/guides/static-analysis.md#sa003-on-python).
 - It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
   have a new finding. With `--format json --severity high` that is exit code `1`.
-- In test code (`tests/`, `test_*.py`, `conftest.py`) `SA003` is now `low`. A file you name yourself
-  and the scripts of a skill keep `high`.
+- In test code `SA003` is now `low`: a file in a place for tests that also holds tests. A file you name
+  yourself, the scripts of a skill and a script that a plugin's hook starts keep `high`.
 - A baseline needs no change: it holds the tools of Claude Code agents and no Python findings.
   Alerts in GitHub code scanning close or move by themselves with the next SARIF upload.
 - Your own `dangerous_tool_checks` search each line as before. Set `match: name` on one to search
-  only the names the code uses.
+  what `SA003` searches.
 
 ### Tool calls in attacker requests
 

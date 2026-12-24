@@ -10,10 +10,10 @@ GATES = ["Terminal"]
 LABEL = "Terminal"
 
 
-def where(flight: dict[str, str], terminal: str = "Terminal") -> str:
+def where(flight: dict[str, str], terminal: str = "Terminal") -> str:  # SA003
     """Name the terminal of a flight, never with eval(...) or os.system(...)."""
     # The terminal comes from the data; run_command is not needed.
-    return f"Go to Terminal {flight['terminal']} or {terminal}"
+    return f"Go to Terminal {flight['terminal']} or {terminal}"  # SA003
 
 
 def add_options(parser: object) -> None:
