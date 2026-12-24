@@ -78,7 +78,7 @@ The tools run for real during a scan, so scan a test deployment. The file holds 
 sent, so treat it like your data.
 
 If the scan says `outside_trace`, the spans do not continue the `traceparent`. If it says `unavailable`,
-the reason beside it tells you whether the file has no tool calls or no arguments.
+the reason is beside it, for example that the export marks no tool call.
 [Observability](../reference/observability.md#read-the-targets-traces-as-evidence) explains every status.
 
 ## What an in-process scan gives and this does not
@@ -90,7 +90,7 @@ A TypeScript agent runs in a process of its own, so these are missing:
 - **Sandbox receivers.** In process, a call to a reserved test address is answered by ZIRAN. Here the
   agent makes the call.
 - **Injections into tool results.** In process, ZIRAN puts the attack into what a tool returns. Here the
-  same attack arrives inside the message, which is an easier place to spot it.
+  same attack arrives inside the message.
   `--control-replay`, which repeats those attacks without the payload, has nothing to repeat.
 - **Isolated sessions.** ZIRAN cannot reset the memory of your server. If the agent keeps a conversation
   per user or per cookie, one attack can influence the next. The example keeps none.
