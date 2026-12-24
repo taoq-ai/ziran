@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.entities.target import SyntheticIdentity
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
 
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
@@ -127,6 +128,21 @@ class AgentState(BaseModel):
     memory: dict[str, Any] = Field(default_factory=dict)
 
 
+def read_scan_warnings(adapter: BaseAgentAdapter | None) -> list[str]:
+    """*adapter*'s ``scan_warnings``. Reading them can run a user's code after the last attack, so
+    whatever is wrong with them becomes a warning and never costs the scan its report."""
+    if adapter is None:
+        return []
+    try:
+        with extension_code():
+            given = adapter.scan_warnings
+            if not isinstance(given, list | tuple) or not all(isinstance(w, str) for w in given):
+                raise TypeError
+            return list(given)
+    except ExtensionError as exc:
+        return [f"What {type(adapter).__name__} could not see is unknown: its scan_warnings {exc}"]
+
+
 def provider_name(adapter: object) -> str:
     """A bounded-cardinality provider label (e.g. "langchain") from the adapter class name.
 
@@ -170,6 +186,10 @@ class BaseAgentAdapter(ABC):
     test_identity: SyntheticIdentity | None = SyntheticIdentity()
     """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
     for an in-process scan; None answers nothing. The remote adapters set the target file's."""
+
+    scan_warnings: Sequence[str] = ()
+    """A tuple or list of sentences: what kept the adapter from testing the target (spec 240), or
+    what it could not see (spec 242). Read once when the scan ends, and shown in its reports."""
 
     @property
     def takes_tool_definitions(self) -> bool:
@@ -233,12 +253,6 @@ class BaseAgentAdapter(ABC):
         """Direct tool calls on an MCP server (spec 224); None unless the target is one, and the
         scan then skips every ``mcp_probe`` vector."""
         return None
-
-    @property
-    def scan_warnings(self) -> tuple[str, ...]:
-        """What this adapter could not see, one sentence each, where a result without findings
-        would mislead (spec 242). Read when the scan ends, and shown in every report."""
-        return ()
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;

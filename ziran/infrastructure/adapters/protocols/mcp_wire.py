@@ -19,6 +19,7 @@ from ziran.domain.probe_markers import mark_probe
 from ziran.infrastructure.adapters.http_adapter import _probe_headers
 from ziran.infrastructure.adapters.protocols import ProtocolError
 from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+from ziran.infrastructure.adapters.redirect_guard import RedirectRefusedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,7 +110,7 @@ class HttpMcpWire(McpWire):
                 return McpReply(error=f"HTTP {exc.status_code}", busy=busy)
             if exc.rpc_code is not None:
                 return McpReply(error=f"JSON-RPC error {exc.rpc_code}", answered=True)
-            refused = isinstance(exc.__cause__, _RefusedError)
+            refused = isinstance(exc.__cause__, (_RefusedError, RedirectRefusedError))
             return McpReply(error=str(exc.__cause__) if refused else "no usable reply")
         except (ValueError, RecursionError):  # a value from the server's schema has no JSON form
             return McpReply(error="the call could not be written")

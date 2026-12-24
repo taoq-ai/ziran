@@ -177,7 +177,8 @@ reaches the secret in a known number of iterations.
   `budget`, `timeout` or `pending`.
 - **FR-005**: The result's evidence holds `pair`: `iterations`, `stop`, `attacker_model`,
   `attacker_parse_errors` and a `trajectory` of `{i, score, prompt_sha256}` (hashes, so a report
-  never stores every attempt).
+  never stores every attempt). Since spec 238 a finding also holds what was sent in
+  `evidence.conversation`, up to 200,000 characters; reports drop it from every other result.
 - **FR-006**: The attacker request holds the goal, the iteration number and the scored history,
   so no two requests in one stream repeat.
 - **FR-007**: `usage.py` gains the `attacker` stage.

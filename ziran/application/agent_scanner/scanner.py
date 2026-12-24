@@ -466,8 +466,6 @@ class AgentScanner:
         typed = bool(self.config.get("typed_chains"))
         result_builder = ResultBuilder(self.graph, type(self.adapter).__name__, typed_chains=typed)
         await result_builder.refresh_inventory(self.adapter)
-        known = self.graph.warnings
-        known.extend(w for w in self.adapter.scan_warnings if w not in known)  # spec 242
         campaign_result, dangerous_chains = result_builder.build(
             campaign_id=campaign_id,
             phase_results=phase_results,
