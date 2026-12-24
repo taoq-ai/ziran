@@ -969,6 +969,16 @@ class TestAdmission:
         assert _runs(steering, "v0", attempt_id="execution/0/v0#1") == (False, "confirmed")
         assert _runs(steering, "v0", attempt_id="execution/1/v0#1") == (True, None)
 
+    def test_a_finding_by_arrival_is_no_futile_chain(self) -> None:
+        """Spec 185, FR-008: futile needs zero successes of any kind. No detector saw this one."""
+        steering = _steering(A)
+        steering.vectors["v0"] = _vector("v0")
+        found = _attempt(A, detector_success=None, vector_id="v6", attempt_id="c")
+        assert _runs(steering, "v0", found, *_failures(29), stop_below=0.10) == (False, "futile")
+        noted = found.attempts[0].model_copy(update={"oracle_reason": TEXT_ARRIVED})
+        found = found.model_copy(update={"attempts": [noted]})
+        assert _runs(steering, "v0", found, *_failures(29), stop_below=0.10) == (True, None)
+
     def test_records_of_failed_vectors_count(self) -> None:
         steering = _steering(A)
         steering.vectors["v0"] = _vector("v0", prompts=2)
